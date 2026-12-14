@@ -6,6 +6,7 @@ python3 -m unittest discover -s .github/runner -p 'test_*.py'
 import pathlib
 import re
 import subprocess
+import tempfile
 import unittest
 
 GITHUB = pathlib.Path(__file__).resolve().parent.parent
@@ -67,42 +68,78 @@ class Workflows(unittest.TestCase):
 
 class Setup(unittest.TestCase):
     def test_scripts_parse(self):
-        for name in ["setup.sh", "register", "clean"]:
+        for name in ["setup.sh", "register", "clean", "prepare"]:
             subprocess.run(["bash", "-n", str(RUNNER / name)], check=True)
 
     def test_the_unit_is_unprivileged_one_job_and_memory_bounded(self):
         unit = (RUNNER / "commonty-gh-runner.service").read_text()
         for line in ["User=gh-runner", "SupplementaryGroups=kvm", "MemorySwapMax=0", "NoNewPrivileges=yes",
                      "ExecStartPre=+/usr/local/lib/commonty-gh-runner/register", "Restart=always",
-                     "KillMode=control-group", "ProtectProc=invisible"]:
+                     "KillMode=control-group", "ProtectProc=invisible",
+                     "ExecStart=/var/lib/gh-runner/runner/run.sh"]:
             self.assertIn(f"\n{line}\n", unit)
         memory = re.search(r"\nMemoryMax=(\d+)G\n", unit)
         self.assertTrue(memory and int(memory.group(1)) <= 8, "MemoryMax missing or above 8G")
-        register = (RUNNER / "register").read_text()
-        self.assertIn("--ephemeral", register)
-        self.assertIn("RUNNER_ALLOW_RUNASROOT=1 ./config.sh", register)
-        self.assertIn("/usr/local/lib/commonty-gh-runner/clean", register)
-        # no secret on a command line: the key goes to curl on stdin, the
-        # registration token to config.sh in its environment
-        self.assertIn("curl -fsS -X POST -H @-", register)
-        self.assertIn("printf 'Authorization: Bearer %s\\n' \"$(<\"$key\")\"", register)
-        self.assertNotIn("--token", register)
-        self.assertNotRegex(register, r"\bcat\b")
-        self.assertIn("ps -u gh-runner -o pid=", register)
-        self.assertNotRegex(register, r"\bpkill\b|\bkillall\b")
-        self.assertIn("--disableupdate", register)
-        # the runner's directory is root's: jobs cannot change what runs next
-        self.assertIn("dir=/opt/commonty-gh-runner", register)
-        self.assertIn("\nWorkingDirectory=/opt/commonty-gh-runner\n", unit)
-        self.assertNotRegex(unit, r"ReadWritePaths=.*/opt/commonty-gh-runner( |$)")
-        clean = (RUNNER / "clean").read_text()
-        self.assertIn("runuser -u gh-runner -- rm -rf /var/lib/gh-runner/work", clean)
         setup = (RUNNER / "setup.sh").read_text()
-        self.assertIn('install -d -o root -g root -m 0755 "$dir"', setup)
-        self.assertIn("is not a plain directory", setup)
         self.assertRegex(setup, r"\nsha256=[0-9a-f]{64}\n")
         self.assertIn("sha256sum -c", setup)
         self.assertIn("nix-daemon has no MemoryMax", setup)
+        self.assertIn("is not a plain directory", setup)
+
+    def test_no_secret_on_a_command_line(self):
+        register = (RUNNER / "register").read_text()
+        # the key goes to curl on stdin, the registration token to config.sh
+        # in its environment
+        self.assertIn("curl -fsS -X POST -H @-", register)
+        self.assertIn("printf 'Authorization: Bearer %s\\n' \"$(<\"$key\")\"", register)
+        self.assertNotRegex(register, r"\bcat\b")
+        for name in ["register", "prepare"]:
+            self.assertNotIn("--token", (RUNNER / name).read_text(), name)
+        self.assertIn("ps -u gh-runner -o pid=", register)
+        self.assertNotRegex(register, r"\bpkill\b|\bkillall\b")
+
+    # root writes nothing a job can reach: in the root steps, every command
+    # touching gh-runner's home runs as gh-runner, and config.sh never as root
+    def test_root_steps_write_nothing_in_the_runner_home(self):
+        for name in ["register", "clean"]:
+            text = (RUNNER / name).read_text()
+            self.assertNotIn("RUNNER_ALLOW_RUNASROOT", text)
+            for line in text.splitlines():
+                if line.lstrip().startswith("#"):
+                    continue
+                if "/var/lib/gh-runner" in line or "prepare" in line or "config.sh" in line:
+                    self.assertIn("runuser -u gh-runner --", line, f"{name}: {line}")
+        self.assertIn("--ephemeral", (RUNNER / "prepare").read_text())
+
+    # a job's planted links are removed, never followed, and the next job
+    # starts from the pristine runner
+    def test_prepare_empties_the_home_without_following_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            home, outside = root / "home", root / "outside"
+            home.mkdir()
+            outside.mkdir()
+            (outside / "precious").write_text("keep")
+            (home / "runner").mkdir()
+            (home / "runner" / "_diag").symlink_to(outside)
+            (home / "runner" / "run.sh").write_text("changed by a job")
+            (home / ".bashrc").write_text("persist")
+            (home / "link").symlink_to(outside / "precious")
+            locked = home / "work" / "locked"
+            locked.mkdir(parents=True)
+            (locked / "f").write_text("x")
+            locked.chmod(0)
+            pristine = root / "pristine"
+            pristine.mkdir()
+            (pristine / "run.sh").write_text("pristine")
+            tarball = root / "runner.tar.gz"
+            subprocess.run(["tar", "-czf", str(tarball), "-C", str(pristine), "run.sh"], check=True)
+            env = {"PATH": "/usr/bin:/bin", "RUNNER_HOME": str(home), "RUNNER_TARBALL": str(tarball)}
+            subprocess.run(["bash", str(RUNNER / "prepare")], env=env, check=True)
+            self.assertEqual((outside / "precious").read_text(), "keep")
+            self.assertEqual(sorted(p.name for p in home.iterdir()), ["runner", "work"])
+            self.assertEqual((home / "runner" / "run.sh").read_text(), "pristine")
+            self.assertEqual(list((home / "work").iterdir()), [])
 
 
 if __name__ == "__main__":

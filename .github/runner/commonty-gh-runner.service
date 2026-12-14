@@ -2,9 +2,9 @@
 # docs/design/repository-ci.md). Installed by setup.sh.
 #
 # Each start registers a fresh ephemeral runner, which takes one job and
-# leaves; systemd starts the next. The registration token is fetched by root
-# (the + steps) and the job runs as gh-runner, which cannot read the key
-# that fetches it.
+# leaves; systemd starts the next. Root (the + step) only fetches the
+# registration token, with a key gh-runner cannot read; the rest runs as
+# gh-runner, in its own home, emptied before and after each job.
 [Unit]
 Description=Commonty GitHub Actions runner (VM tests, one job per registration)
 Wants=network-online.target
@@ -14,10 +14,9 @@ After=network-online.target nix-daemon.service
 User=gh-runner
 Group=gh-runner
 SupplementaryGroups=kvm
-WorkingDirectory=/opt/commonty-gh-runner
 Environment=HOME=/var/lib/gh-runner
 ExecStartPre=+/usr/local/lib/commonty-gh-runner/register
-ExecStart=/opt/commonty-gh-runner/run.sh
+ExecStart=/var/lib/gh-runner/runner/run.sh
 ExecStopPost=+/usr/local/lib/commonty-gh-runner/clean
 Restart=always
 RestartSec=15
@@ -38,9 +37,8 @@ ProtectProc=invisible
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-# the runner's own files are root's and read-only here; it writes its logs
-# and the job's work only
-ReadWritePaths=/var/lib/gh-runner /opt/commonty-gh-runner/_diag /nix/var/nix/daemon-socket
+# gh-runner's home: a fresh runner and the job's work, emptied after each job
+ReadWritePaths=/var/lib/gh-runner /nix/var/nix/daemon-socket
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

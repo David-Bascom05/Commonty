@@ -109,15 +109,18 @@ branches reach it:
   label.
 
 The runner (`.github/runner`): an unprivileged `gh-runner` user in the `kvm`
-group, the pinned GitHub runner (hash-checked, never self-updating) in
-`/opt/commonty-gh-runner`, a root-owned directory jobs cannot change (they
-work in `/var/lib/gh-runner/work`), and `commonty-gh-runner.service`. Each start registers a fresh ephemeral runner
-that takes one job and leaves; the job's files and registration are removed
-before the next. The unit has `MemoryMax=6G` and no swap; the VM tests
-themselves are built by the nix-daemon under its own `MemoryMax`, which
-`setup.sh` requires. The key that fetches registration tokens is read only
-by root steps of the unit, never passed on a command line, and never visible
-to the job (`ProtectProc=invisible`).
+group and `commonty-gh-runner.service`. The pinned GitHub runner (checked by
+hash, never self-updating) is kept pristine in `/opt/commonty-gh-runner`,
+root's alone. Each start empties gh-runner's home, unpacks a fresh runner
+there and registers it for one job, all as gh-runner (`prepare`); after the
+job the home is emptied again. Root only reads the key and asks GitHub for a
+registration token (`register`): it writes nothing a job could reach, runs
+no runner code, and passes no secret on a command line. Nothing a job
+leaves, files, links or a changed runner, reaches the next one
+(`test_prepare_empties_the_home_without_following_links`). The unit has
+`MemoryMax=6G` and no swap, and a job sees only its own processes
+(`ProtectProc=invisible`); the VM tests themselves are built by the
+nix-daemon under its own `MemoryMax`, which `setup.sh` requires.
 
 To bring the runner up (David):
 
