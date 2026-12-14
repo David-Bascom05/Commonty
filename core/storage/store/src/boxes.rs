@@ -609,7 +609,7 @@ impl PieceStore for DirStore {
         }
         self.checked_name(name)?;
         self.up()?;
-        let mut f = crate::nofollow::open(&self.root.join(name))?;
+        let mut f = crate::nofollow::open(self.root.join(name))?;
         f.seek(SeekFrom::Start(offset))?;
         let remaining=f.metadata()?.len().saturating_sub(offset).min(len);
         if remaining>30*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidInput,"range exceeds 30 MiB; split the read"));}
@@ -646,7 +646,7 @@ impl PieceStore for DirStore {
                 let bytes=self.read_retained(name,&hex::encode(digest))?;
                 if original.is_none(){original=Some(bytes);}
             }
-            let current=crate::nofollow::read(&self.root.join(name))?;
+            let current=crate::nofollow::read(self.root.join(name))?;
             if !pins.contains(blake3::hash(&current).as_bytes()) {
                 let bytes=original.expect("nonempty pins");
                 let object=crate::retention::capture(&self.root,name,&bytes,self.faults.as_deref())?;
@@ -733,7 +733,7 @@ impl PieceStore for DirStore {
     fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>> {
         if let Some(remote)=&self.remote {return remote.call(remote.request(crate::retention_rpc::Op::ProtectionReceipt,namespace),&[]);}
         if let Some(socket)=&self.receipt_custodian {return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Protection{namespace:namespace.into()});}
-        if !self.writable {return crate::nofollow::read(&self.root.join(format!(".retained-v1/protection-proofs/{}",blake3::hash(namespace.trim_end_matches('/').as_bytes()).to_hex())));}
+        if !self.writable {return crate::nofollow::read(self.root.join(format!(".retained-v1/protection-proofs/{}",blake3::hash(namespace.trim_end_matches('/').as_bytes()).to_hex())));}
         self.with_authority_lock(|_| {
             if !crate::retention::protected(&self.root,namespace)? {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"protection not established"));}
             let key=crate::retention::authority_key(&self.root,self.writable)?;
@@ -760,7 +760,7 @@ impl PieceStore for DirStore {
             return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Identity)?.try_into().map_err(|_|io::Error::other("invalid custodian identity"));
         }
         if !self.writable {
-            match crate::nofollow::read(&self.root.join(".retained-v1/authority-public")) {
+            match crate::nofollow::read(self.root.join(".retained-v1/authority-public")) {
                 Ok(bytes)=>return bytes.try_into().map_err(|_|io::Error::other("invalid retained authority identity")),
                 Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
             }
@@ -775,7 +775,7 @@ impl PieceStore for DirStore {
         self.checked_name(name)?;
         if let Some(socket)=&self.receipt_custodian {return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Expiry{name:name.into()});}
         if !self.writable {
-            match crate::nofollow::read(&self.root.join(format!(".retained-v1/expiry-proofs/{}",blake3::hash(name.as_bytes()).to_hex()))) {
+            match crate::nofollow::read(self.root.join(format!(".retained-v1/expiry-proofs/{}",blake3::hash(name.as_bytes()).to_hex()))) {
                 Ok(bytes)=>return Ok(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
             }
             return serde_json::to_vec(&crate::retention_lifecycle::retirement_proof(&self.root,name)?).map_err(io::Error::other);

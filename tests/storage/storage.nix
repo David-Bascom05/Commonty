@@ -171,7 +171,7 @@ let
       ];
       # a failed data disk never holds up a shutdown, as on a box
       commonty.disks.release = map (i: "data${toString i}") (lib.range 0 (extra name - 1));
-      virtualisation.memorySize = 768;
+      virtualisation.memorySize = 2048;
       virtualisation.tpm.enable = true;
       # the other data disks after the first, each with its pool's name as
       # serial, so the test knows which to pull (empty<i+1>.qcow2)
@@ -264,7 +264,7 @@ in
 {
   nodes = lib.mapAttrs box boxes // {
     cloud = {
-      virtualisation.memorySize = 768;
+      virtualisation.memorySize = 2048;
       virtualisation.vlans = [
         1
         2
@@ -322,7 +322,7 @@ in
     };
     laptop = {
       imports = [ (address "10.1.0.20" 1) ];
-      virtualisation.memorySize = 1024;
+      virtualisation.memorySize = 2048;
       environment.systemPackages = [
         package
         pkgs.curl

@@ -80,7 +80,10 @@ impl Index {
         #[cfg(test)] {self.updates+=1;}
         self.touch_capture(path)?;
         self.remove(path)?;if self.entries.len()>=self.limit{return Err(bad("accounting entry budget exhausted (100000); capacity admission held"));}
-        let inode=(m.dev(),m.ino());let(owner,payload,version)=metadata_owner(&self.root,path,m,self.custody)?;
+        let inode=(m.dev(),m.ino());
+        // gone between its stat and this read (a staged write renamed away): its
+        // removal is already queued, so it is not counted
+        let(owner,payload,version)=match metadata_owner(&self.root,path,m,self.custody){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
         let cost=768usize.saturating_add(path.as_os_str().len().saturating_mul(4)).saturating_add(owner.len().saturating_mul(2));
         if cost>self.byte_limit.saturating_sub(self.bytes.saturating_add(self.queued_bytes)){return Err(bad("accounting entry budget exhausted (resident byte allowance); capacity admission held"));}
         self.bytes+=cost;
@@ -252,6 +255,20 @@ fn list_page_slice(store:&DirStore,prefix:&str,after:&str,limit:usize)->io::Resu
     }).map(|(_,page)|page)
 }
 
+/// Per-digest kernel-observed capture generation. New directories are watched
+/// before scanning, and discovery of a matching fallback alias advances its
+/// target token. Unrelated writes cannot starve an ongoing canonical sweep.
+pub(crate) fn capture_epoch(root:&Path,digest:&str)->io::Result<(u64,u64,u64)>{
+    let (_,found)=with_index(root,false,Report::None,|index|index.capture_targets.get(digest).map(|(id,epoch)|(index.instance,*id,*epoch)))?;
+    if let Some(found)=found{return Ok(found);}
+    let mut caches=CACHES.get().unwrap().lock().unwrap_or_else(|e|e.into_inner());let index=caches.get_mut(root).ok_or_else(||io::Error::new(io::ErrorKind::WouldBlock,"capture observer rebuilding"))?;
+    if index.capture_targets.len()>=64{let oldest=index.capture_targets.iter().min_by_key(|(_,value)|value.0).map(|(name,_)|name.clone()).unwrap();index.capture_targets.remove(&oldest);}
+    let (id,epoch)=*index.capture_targets.entry(digest.to_string()).or_insert_with(||(NEXT_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed),0));Ok((index.instance,id,epoch))
+}
+
+#[cfg(test)]
+pub(crate) fn inject_queue_overflow(root:&Path){CACHES.get().unwrap().lock().unwrap_or_else(|e|e.into_inner()).get_mut(root).unwrap().injected_flags=Some(ReadFlags::QUEUE_OVERFLOW);}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +306,16 @@ mod tests {
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
         fs::create_dir_all(dir.path().join("o/a")).unwrap();for i in 0..entries{fs::write(dir.path().join(format!("o/a/file-{i:05}")),b"data").unwrap();}
         (dir,store)
+    }
+    // a custody journal file removed between its stat and its read dropped the whole cache
+    #[test]
+    fn a_file_gone_before_its_owner_is_read_is_not_an_error(){
+        let dir=tempfile::tempdir().unwrap();let root=dir.path();fs::create_dir_all(root.join("commits")).unwrap();
+        fs::write(root.join("commits/x"),br#"{"name":"o/a/recovery/commits/x"}"#).unwrap();
+        let mut index=Index::build(root,true,1000,1<<20).unwrap();while index.reconcile().is_err(){}
+        let m=fs::metadata(root.join("commits/x")).unwrap();fs::remove_file(root.join("commits/x")).unwrap();
+        index.update(&root.join("commits/x"),&m).unwrap();
+        assert!(!index.entries.contains_key(&root.join("commits/x")));
     }
     // review: N concurrent listings during reconciliation must not spin
     #[test]
@@ -342,17 +369,3 @@ mod tests {
         fs::remove_dir_all(dir.path().join("external")).unwrap();assert!(usage(&store).is_err());assert_eq!(accounted(&usage(&store).unwrap()),actual_bytes(dir.path()));
     }
 }
-
-/// Per-digest kernel-observed capture generation. New directories are watched
-/// before scanning, and discovery of a matching fallback alias advances its
-/// target token. Unrelated writes cannot starve an ongoing canonical sweep.
-pub(crate) fn capture_epoch(root:&Path,digest:&str)->io::Result<(u64,u64,u64)>{
-    let (_,found)=with_index(root,false,Report::None,|index|index.capture_targets.get(digest).map(|(id,epoch)|(index.instance,*id,*epoch)))?;
-    if let Some(found)=found{return Ok(found);}
-    let mut caches=CACHES.get().unwrap().lock().unwrap_or_else(|e|e.into_inner());let index=caches.get_mut(root).ok_or_else(||io::Error::new(io::ErrorKind::WouldBlock,"capture observer rebuilding"))?;
-    if index.capture_targets.len()>=64{let oldest=index.capture_targets.iter().min_by_key(|(_,value)|value.0).map(|(name,_)|name.clone()).unwrap();index.capture_targets.remove(&oldest);}
-    let (id,epoch)=*index.capture_targets.entry(digest.to_string()).or_insert_with(||(NEXT_ID.fetch_add(1,std::sync::atomic::Ordering::Relaxed),0));Ok((index.instance,id,epoch))
-}
-
-#[cfg(test)]
-pub(crate) fn inject_queue_overflow(root:&Path){CACHES.get().unwrap().lock().unwrap_or_else(|e|e.into_inner()).get_mut(root).unwrap().injected_flags=Some(ReadFlags::QUEUE_OVERFLOW);}
