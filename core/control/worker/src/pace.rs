@@ -3,9 +3,12 @@
 //! budget in an hour). It counts each asker's client requests per minute,
 //! the challenge included; past the ceiling the asker is refused with a
 //! retry-after until the minute is over, and is sent no hints meanwhile. A
-//! box is hinted at most once a minute however much changes for it. Kept in
-//! the controller's memory only: nothing is written for it.
-use std::collections::BTreeMap;
+//! box is hinted at most once a minute however much changes for it. The
+//! counts live in the controller's memory only; a hint kept for a box is
+//! also written to the object's storage (`changes`, `restore`): an object
+//! evicted or restarted before its alarm sends it lost it otherwise
+//! (2026-12-14, a create order waited 12 minutes and a purge 45 on home3).
+use std::collections::{BTreeMap, BTreeSet};
 
 /// client requests one asker may make in a minute: a member's device or a
 /// box asks a handful at most (each call is a challenge and the call itself)
@@ -14,6 +17,11 @@ pub const CEILING: u32 = 12;
 pub const HINTS: u32 = 1;
 /// askers kept at once: the oldest minute's go first past it
 pub const MOST: usize = 4096;
+/// the hints a box may be kept, by name (`restore` reads only these)
+pub const KINDS: &[&str] = &["net-v2", "compute-v1"];
+/// A kept hint as stored: the box, its hints joined by commas, and the
+/// minute it was held in (it waits for the next)
+pub type Row = (String, String, u64);
 
 #[derive(Default, Debug)]
 pub struct Pace {
@@ -21,7 +29,9 @@ pub struct Pace {
     seen: BTreeMap<String, (u64, u32, u32)>,
     /// hints a box could not be sent yet, by box: never dropped, sent
     /// together once its minute rolls over (`due`)
-    pending: BTreeMap<String, std::collections::BTreeSet<&'static str>>,
+    pending: BTreeMap<String, (BTreeSet<&'static str>, u64)>,
+    /// boxes whose kept hints changed since storage was last told
+    dirty: BTreeSet<String>,
 }
 
 impl Pace {
@@ -57,8 +67,19 @@ impl Pace {
     /// is kept for it, to go when its minute rolls over (`due`), so a
     /// change (a revocation, a removal) is never lost, only paced
     pub fn hint(&mut self, who: &str, what: &'static str, now: u64) -> Vec<&'static str> {
-        self.pending.entry(who.to_string()).or_default().insert(what);
-        self.send(who, now)
+        let before = self.pending.get(who).map(|p| p.0.clone());
+        self.pending.entry(who.to_string()).or_insert_with(|| (BTreeSet::new(), now / 60)).0.insert(what);
+        let sent = self.send(who, now);
+        if let Some(p) = self.pending.get_mut(who) {
+            if Some(&p.0) != before.as_ref() {
+                // held in this minute: the brake's minute after a restart
+                p.1 = now / 60;
+                self.dirty.insert(who.to_string());
+            }
+        } else if before.is_some() {
+            self.dirty.insert(who.to_string());
+        }
+        sent
     }
 
     fn send(&mut self, who: &str, now: u64) -> Vec<&'static str> {
@@ -67,7 +88,7 @@ impl Pace {
             return vec![];
         }
         s.2 += 1;
-        self.pending.remove(who).map(|w| w.into_iter().collect()).unwrap_or_default()
+        self.pending.remove(who).map(|w| w.0.into_iter().collect()).unwrap_or_default()
     }
 
     /// Hints kept for boxes that may be hinted now (the alarm sends them)
@@ -75,8 +96,41 @@ impl Pace {
         let boxes: Vec<String> = self.pending.keys().cloned().collect();
         boxes.into_iter().filter_map(|b| {
             let what = self.send(&b, now);
-            (!what.is_empty()).then_some((b, what))
+            if what.is_empty() {
+                return None;
+            }
+            self.dirty.insert(b.clone());
+            Some((b, what))
         }).collect()
+    }
+
+    /// What storage must be told since it was last: a box's kept hints to
+    /// write (`Some`), or to delete (`None`). Nothing is written for a hint
+    /// sent at once, only for one kept
+    pub fn changes(&mut self) -> Vec<(String, Option<Row>)> {
+        std::mem::take(&mut self.dirty).into_iter().map(|b| {
+            let row = self.pending.get(&b).map(|(what, held)| {
+                (b.clone(), what.iter().copied().collect::<Vec<_>>().join(","), *held)
+            });
+            (b, row)
+        }).collect()
+    }
+
+    /// The hints kept in storage, read by an object that starts: each box
+    /// counts as hinted in the minute its hints were held in, so the brake
+    /// holds across a restart, and the alarm sends them when it rolls over
+    pub fn restore(&mut self, rows: impl IntoIterator<Item = Row>) {
+        for (b, what, held) in rows.into_iter().take(MOST) {
+            let what: BTreeSet<&'static str> = what.split(',').filter_map(|w| KINDS.iter().copied().find(|k| *k == w)).collect();
+            if what.is_empty() {
+                // nothing this controller knows: storage drops the row
+                self.dirty.insert(b);
+                continue;
+            }
+            let p = self.pending.entry(b.clone()).or_insert_with(|| (BTreeSet::new(), held));
+            p.0.extend(what);
+            self.seen.entry(b).or_insert((held, 0, HINTS));
+        }
     }
 
     /// Whether some hint waits: the alarm is wanted within a minute
@@ -198,6 +252,110 @@ mod tests {
         assert!(p.hint("a", "compute-v1", start + 61).is_empty(), "one hint a minute");
         assert_eq!(p.due(start + 120), vec![("a".to_string(), vec!["compute-v1"])]);
         assert!(!p.waiting());
+    }
+
+    // storage as the object's SQLite keeps it: the rows `changes` says
+    fn write(store: &mut BTreeMap<String, Row>, p: &mut Pace) {
+        for (b, row) in p.changes() {
+            match row {
+                Some(r) => store.insert(b, r),
+                None => store.remove(&b),
+            };
+        }
+    }
+
+    // home3, 2026-12-14: a purge given within a minute of other orders was
+    // kept, and the object was evicted (hibernation, a deploy) before its
+    // alarm: the hint went with its memory. Kept in storage, a fresh
+    // object reads it and the alarm sends it in the next minute
+    #[test]
+    fn a_kept_hint_survives_eviction_and_is_sent_by_the_alarm() {
+        let start = 29_950_000 * 60;
+        let mut store = BTreeMap::new();
+        let mut p = Pace::default();
+        assert_eq!(p.hint("home3", "compute-v1", start + 5), vec!["compute-v1"]);
+        write(&mut store, &mut p);
+        assert!(store.is_empty(), "a hint sent at once writes nothing");
+        assert!(p.hint("home3", "compute-v1", start + 40).is_empty(), "paced");
+        write(&mut store, &mut p);
+        assert_eq!(store.len(), 1, "the kept hint is written");
+        drop(p);
+        // a fresh object: the same minute keeps the brake, the alarm in
+        // the next sends what was kept
+        let mut p = Pace::default();
+        p.restore(store.values().cloned());
+        assert!(p.waiting(), "the alarm is wanted");
+        assert!(p.hint("home3", "net-v2", start + 50).is_empty(), "still one hint a minute");
+        assert!(p.due(start + 55).is_empty());
+        write(&mut store, &mut p);
+        assert_eq!(store["home3"].1, "compute-v1,net-v2", "coalesced and written");
+        drop(p);
+        let mut p = Pace::default();
+        p.restore(store.values().cloned());
+        assert_eq!(p.due(start + 70), vec![("home3".to_string(), vec!["compute-v1", "net-v2"])]);
+        write(&mut store, &mut p);
+        assert!(store.is_empty(), "sent: the row goes");
+        assert!(!p.waiting());
+        // and a restart after that finds nothing to send twice
+        let mut p = Pace::default();
+        p.restore(store.values().cloned());
+        assert!(p.due(start + 130).is_empty());
+    }
+
+    // evicted at any step of a kept hint's life: the hint reaches the box
+    // within two minutes of being kept, exactly once
+    #[test]
+    fn a_kept_hint_is_sent_once_whenever_the_object_restarts() {
+        let start = 29_950_000 * 60;
+        for evict in 0..12u64 {
+            let mut store = BTreeMap::new();
+            let mut p = Pace::default();
+            p.hint("home3", "net-v2", start + 1);
+            assert!(p.hint("home3", "compute-v1", start + 2).is_empty());
+            write(&mut store, &mut p);
+            let mut sent = Vec::new();
+            // the alarm every 30 s while one waits
+            for (i, t) in (start + 10..start + 370).step_by(30).enumerate() {
+                if i as u64 == evict {
+                    p = Pace::default();
+                    p.restore(store.values().cloned());
+                }
+                for (b, what) in p.due(t) {
+                    sent.push((b, what, t));
+                }
+                write(&mut store, &mut p);
+            }
+            assert_eq!(sent.len(), 1, "evicted at step {evict}: {sent:?}");
+            assert_eq!(sent[0].1, vec!["compute-v1"]);
+            assert!(sent[0].2 - (start + 2) <= 120, "evicted at step {evict}: {sent:?}");
+            assert!(store.is_empty());
+        }
+    }
+
+    // what a kept hint costs in rows (cost.rs): every change a box's kept
+    // hints can go through in a minute, counted as storage is told
+    #[test]
+    fn a_kept_hint_costs_at_most_its_rows() {
+        let start = 29_950_000 * 60;
+        let mut p = Pace::default();
+        let mut rows = 0;
+        p.hint("home3", "compute-v1", start + 1);
+        rows += p.changes().len();
+        for (i, what) in ["compute-v1", "net-v2"].iter().cycle().take(40).enumerate() {
+            p.hint("home3", what, start + 2 + i as u64);
+            rows += p.changes().len();
+        }
+        assert_eq!(p.due(start + 61).len(), 1);
+        rows += p.changes().len();
+        assert!(rows as u64 <= crate::cost::ROWS_PER_KEPT_HINT, "{rows} rows");
+    }
+
+    #[test]
+    fn an_unknown_kept_hint_is_dropped() {
+        let mut p = Pace::default();
+        p.restore([("b".to_string(), "gone-v9".to_string(), 7)]);
+        assert!(!p.waiting());
+        assert_eq!(p.changes(), vec![("b".to_string(), None)]);
     }
 
     #[test]

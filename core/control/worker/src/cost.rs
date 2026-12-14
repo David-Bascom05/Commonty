@@ -37,3 +37,7 @@ pub const ROWS_PER_COMPUTE_ASK: u64 = 0;
 /// snapshot (measured: 3), and the computer's record when one failed or a
 /// purge is done
 pub const ROWS_PER_COMPUTE_REPORT: u64 = 4;
+/// A hint a box could not be sent at once (pace.rs), kept until its minute
+/// rolls over: its row written, rewritten when the other kind joins it, and
+/// deleted once sent. Nothing for a hint sent at once
+pub const ROWS_PER_KEPT_HINT: u64 = 3;
