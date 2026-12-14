@@ -712,10 +712,27 @@ impl Client {
             available.sort_by_key(|p|(p.home,p.id));
             let mut seen=BTreeSet::new();let homes:Vec<_>=available.iter().copied().filter(|p|seen.insert(p.home)).collect();
             if homes.len()<2{return Err(Error::NoRoom{pieces:k+m});}
-            let mut next_holders:Vec<_>=match choose(&eligible,&[],k+m,size){
-                Some(chosen)=>chosen.into_iter().enumerate().map(|(i,place)|Holder{piece:i as u64,place,gen:0}).collect(),
-                None=>(0..k+m).map(|piece|Holder{piece,place:homes[piece as usize%homes.len()].id,gen:0}).collect(),
-            };
+            // Pieces stay where a verified copy already is, one per box and
+            // home; only the others are placed. Placing every piece afresh
+            // moved pieces between boxes that both held the stripe, and each
+            // kept its old copy too (b1 with pieces 1 and 2, storage-expiry)
+            let home_of=|place:u64|eligible.iter().find(|p|p.id==place&&p.up).map(|p|p.home);
+            let mut next_holders:Vec<Holder>=Vec::new();
+            for piece in 0..k+m {
+                let used=|h:&Holder|next_holders.iter().any(|o|o.place==h.place||home_of(o.place)==home_of(h.place));
+                let mut copies:Vec<&Holder>=holders.iter().filter(|h|h.piece==piece&&home_of(h.place).is_some()).collect();
+                copies.sort_by_key(|h|std::cmp::Reverse(h.place));
+                if let Some(h)=copies.into_iter().find(|h|!used(h)) {next_holders.push(Holder{gen:0,..*h});}
+            }
+            for piece in 0..k+m {
+                if next_holders.iter().any(|h|h.piece==piece) {continue;}
+                let taken:BTreeSet<u64>=next_holders.iter().map(|h|h.place).collect();
+                let homes_taken:BTreeSet<u64>=next_holders.iter().filter_map(|h|home_of(h.place)).collect();
+                let place=available.iter().find(|p|!taken.contains(&p.id)&&!homes_taken.contains(&p.home))
+                    .or_else(||available.iter().find(|p|!taken.contains(&p.id))).map(|p|p.id);
+                match place {Some(place)=>next_holders.push(Holder{piece,place,gen:0}),None=>return Err(Error::NoRoom{pieces:k+m})}
+            }
+            next_holders.sort_by_key(|h|h.piece);
             for piece in 0..k+m {
                 if commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){break;}
                 let home=eligible.iter().find(|p|p.id==next_holders.iter().find(|h|h.piece==piece).unwrap().place).unwrap().home;
@@ -731,6 +748,8 @@ impl Client {
             let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
             next.holders=next_holders;next.sign(self.device.as_ref());
             for holder in &next.holders {
+                // a verified copy already there is not written again
+                if holders.iter().any(|h|h.piece==holder.piece&&h.place==holder.place) {continue;}
                 let file=&files[holder.piece as usize];let name=piece_name(&id,st.k,st.m,holder.piece as u32);
                 eprintln!("commonty-storage: placing {name} again at place {} for home-loss spread",holder.place);
                 recovery::reserve_write(self.stores[&holder.place].as_ref(),&name,&file.file)?;
