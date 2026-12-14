@@ -2197,9 +2197,8 @@ impl Client {
         step(self.faults.as_deref())?;
         // a log made here for the first time: its name on the disk before a
         // record's flush relies on it
-        #[cfg(unix)]
         if new {
-            File::open(&self.dir)?.sync_all()?;
+            crate::boxes::sync_dir(&self.dir)?;
         }
         #[cfg(not(unix))]
         let _ = new;

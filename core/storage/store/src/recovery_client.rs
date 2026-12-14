@@ -595,7 +595,7 @@ impl Client {
                 if let Some(digest)=path.file_name(){let _=fs::remove_file(self.dir.join("recovery-index").join(digest));}
                 fs::remove_file(path)?;
             }
-            File::open(self.dir.join(JOURNAL))?.sync_all()?;
+            crate::boxes::sync_dir(&self.dir.join(JOURNAL))?;
         }
         // This is only a reconstructible client cache. Journal roots, including
         // every unexpired embedded original, remain the reference authority.
@@ -612,7 +612,7 @@ impl Client {
                 fs::remove_file(entry.path())?;removed=true;
             }
         }
-        if removed {File::open(cache)?.sync_all()?;}
+        if removed {crate::boxes::sync_dir(&cache)?;}
         Ok(records)
     }
 
