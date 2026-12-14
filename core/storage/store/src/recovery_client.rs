@@ -721,6 +721,14 @@ impl Client {
             debug_assert_eq!(plen,st.piece_len);
             // The recovery commit includes this signed stripe, so it does not
             // depend on overwriting the live stripe/keep records.
+            // The boxes and the owner's keep record learn the new placement
+            // too: left to the commit alone, the record still let the new
+            // copies go, and each commit wrote them back (storage-expiry)
+            self.put_stripe_records(&next)?;
+            let (last,top)=self.last_keep(&next);
+            let seen=last.map(|k|k.seen).filter(|s|s.len()==next.n() as usize).unwrap_or_else(||vec![0;next.n() as usize]);
+            self.put_keep(&next,&next.holders,top.saturating_add(1),seen);
+            self.set_stripe(&id,next.clone());
             snapshot.catalog.bundles.get_mut(&id).unwrap().stripe = Some(next);
         }
         Ok(())
