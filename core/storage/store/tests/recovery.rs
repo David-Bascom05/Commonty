@@ -183,7 +183,7 @@ fn recovered_device_reaching_only_an_unlatched_box_learns_protection_from_the_si
 }
 
 #[test]
-fn a_box_that_cannot_be_asked_is_unknown_only_before_the_device_holds_a_signed_chain() {
+fn a_box_that_cannot_be_asked_is_unknown_only_until_the_device_confirms_its_chain() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
     let store=attach(&mut c,1).pop().unwrap();c.put("old",b"one house").unwrap();c.flush().unwrap();c.sync().unwrap();drop(c);
     let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
@@ -226,6 +226,42 @@ fn a_device_that_saw_the_mark_stays_protected_and_refuses_a_stale_chain() {
     assert_eq!(again.protection_state().unwrap(),commonty_storage::client::Protection::Established);
     assert!(commonty_storage::account::Account::decode(&stale.get("account").unwrap()).unwrap().protected(),
         "the stale box is given the marked chain");
+}
+
+#[test]
+fn a_recovering_device_with_the_latched_boxes_down_waits() {
+    let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
+    let mut stores=attach(&mut c,1);c.put("first",b"before protection").unwrap();c.flush().unwrap();c.sync().unwrap();
+    let unmarked=stores[0].get("account").unwrap();
+    for i in 1..3 {let s=Arc::new(MemStore::retaining(256<<20));c.attach(100+i,"region",&format!("home{i}"),&format!("box{i}"),s.clone());stores.push(s);}
+    c.commit_recovery().unwrap();c.sync().unwrap();drop(c);
+    // a box that missed the protection serves the old chain; a latched box is down
+    let missed=Arc::new(MemStore::retaining(256<<20));missed.put("account",&unmarked).unwrap();
+    let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
+    recovered.attach(300,"region","home9","box9",missed.clone());
+    recovered.attach(101,"region","home1","box1",stores[1].clone());
+    stores[1].offline.store(true,Ordering::SeqCst);
+    let _=recovered.sync();
+    assert!(!recovered.account().protected());
+    assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::Unknown,"a chain learned with a box away decides nothing");
+    recovered.put("new",b"waits").unwrap();let _=recovered.flush();
+    assert!(missed.list("pieces/").unwrap().is_empty(),"nothing placed at best effort");
+    // the box answers: its latch and its marked chain decide
+    stores[1].offline.store(false,Ordering::SeqCst);
+    let _=recovered.sync();
+    assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::Established);
+}
+
+#[test]
+fn an_established_device_keeps_saving_with_a_box_away() {
+    let dir=tempfile::tempdir().unwrap();let (mut c,_)=Client::init(dir.path(),"owner").unwrap();
+    // two homes: too few for protection, so best effort
+    let stores=attach(&mut c,2);c.put("old",b"two houses").unwrap();c.flush().unwrap();c.sync().unwrap();
+    assert!(!c.protection_status().established);
+    stores[1].offline.store(true,Ordering::SeqCst);
+    assert_eq!(c.protection_state().unwrap(),commonty_storage::client::Protection::BestEffort);
+    c.put("new",b"saved while a box is away").unwrap();c.flush().unwrap();
+    assert!(!c.protection_status().established);
 }
 
 #[test]

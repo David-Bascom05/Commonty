@@ -109,7 +109,15 @@
           "path": "core/storage/store/tests/recovery.rs"
         },
         {
-          "id": "a_box_that_cannot_be_asked_is_unknown_only_before_the_device_holds_a_signed_chain",
+          "id": "a_box_that_cannot_be_asked_is_unknown_only_until_the_device_confirms_its_chain",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "a_recovering_device_with_the_latched_boxes_down_waits",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "an_established_device_keeps_saving_with_a_box_away",
           "path": "core/storage/store/tests/recovery.rs"
         },
         {
