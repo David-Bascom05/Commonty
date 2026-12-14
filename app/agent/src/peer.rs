@@ -835,6 +835,20 @@ mod tests {
         }
     }
 
+    // a sleep to copy under other names, and the arguments that make it sleep
+    // 30 s whatever it is called: /bin or /usr/bin, else PATH (the Nix build
+    // has only coreutils there, one binary that picks its program by the
+    // name it is run as unless --coreutils-prog says)
+    #[cfg(unix)]
+    fn sleeper() -> (PathBuf, Vec<&'static str>) {
+        let found = ["/bin/sleep", "/usr/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file())
+            .or_else(|| std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|d| d.join("sleep")).find(|p| p.is_file()))
+            .expect("sleep");
+        let real = std::fs::canonicalize(found).unwrap();
+        let multicall = real.file_name().is_some_and(|n| n == "coreutils");
+        (real, if multicall { vec!["--coreutils-prog=sleep", "30"] } else { vec!["30"] })
+    }
+
     // the same file run again is the same program; another file, or other
     // bytes put at the same path, is another
     #[cfg(unix)]
@@ -842,10 +856,8 @@ mod tests {
     fn a_program_is_its_file_and_bytes_not_its_process() {
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Child, Command};
-        let real = ["/bin/sleep", "/usr/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file())
-            .or_else(|| std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|d| d.join("sleep")).find(|p| p.is_file()))
-            .expect("sleep");
-        let bytes = std::fs::read(std::fs::canonicalize(&real).unwrap()).unwrap();
+        let (real, sleep_30) = sleeper();
+        let bytes = std::fs::read(&real).unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let put = |name: &str, extra: &[u8]| {
             let f = tmp.path().join(name);
@@ -859,7 +871,7 @@ mod tests {
         };
         let run = |f: &Path| -> (Child, Program) {
             let c = (0..50)
-                .find_map(|_| Command::new(f).arg("30").spawn().ok().or_else(|| {
+                .find_map(|_| Command::new(f).args(&sleep_30).spawn().ok().or_else(|| {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     None
                 }))
@@ -931,17 +943,17 @@ mod tests {
     fn a_script_host_run_again_is_asked_again() {
         use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
-        let real = ["/bin/sleep", "/usr/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file()).expect("sleep");
+        let (real, sleep_30) = sleeper();
         let tmp = tempfile::tempdir().unwrap();
         let py = tmp.path().join("python3");
-        std::fs::copy(std::fs::canonicalize(&real).unwrap(), &py).unwrap();
+        std::fs::copy(&real, &py).unwrap();
         std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut kids = Vec::new();
         let mut seen = Vec::new();
         for _ in 0..2 {
             // another test's fork may hold the new file open for writing a moment
             let c = (0..50)
-                .find_map(|_| Command::new(&py).arg("30").spawn().ok().or_else(|| {
+                .find_map(|_| Command::new(&py).args(&sleep_30).spawn().ok().or_else(|| {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     None
                 }))
@@ -979,15 +991,15 @@ mod tests {
     fn a_shell_linked_to_busybox_is_its_process() {
         use std::os::unix::fs::PermissionsExt;
         use std::process::Command;
-        let real = ["/bin/sleep", "/usr/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file()).expect("sleep");
+        let (real, sleep_30) = sleeper();
         let tmp = tempfile::tempdir().unwrap();
         let busybox = tmp.path().join("busybox");
-        std::fs::copy(std::fs::canonicalize(&real).unwrap(), &busybox).unwrap();
+        std::fs::copy(&real, &busybox).unwrap();
         std::fs::set_permissions(&busybox, std::fs::Permissions::from_mode(0o755)).unwrap();
         let sh = tmp.path().join("sh");
         std::os::unix::fs::symlink(&busybox, &sh).unwrap();
         let mut c = (0..50)
-            .find_map(|_| Command::new(&sh).arg("30").spawn().ok().or_else(|| {
+            .find_map(|_| Command::new(&sh).args(&sleep_30).spawn().ok().or_else(|| {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 None
             }))
@@ -1011,8 +1023,8 @@ mod tests {
         assert!(same_namespaces(std::process::id()));
         assert!(!plain(u32::MAX - 1), "unreadable");
         assert!(!same_namespaces(u32::MAX - 1), "unreadable");
-        let sleep = ["/usr/bin/sleep", "/bin/sleep"].iter().map(PathBuf::from).find(|p| p.is_file()).expect("sleep");
-        let mut c = Command::new(&sleep).arg("30").spawn().unwrap();
+        let (sleep, sleep_30) = sleeper();
+        let mut c = Command::new(&sleep).args(&sleep_30).spawn().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(50));
         let status = std::fs::read_to_string(format!("/proc/{}/status", c.id())).unwrap();
         assert_eq!(plain(c.id()), status.contains("TracerPid:\t0"));
@@ -1021,10 +1033,10 @@ mod tests {
         // unprivileged user namespaces may be refused here (AppArmor): then
         // the child never runs in one, and there is nothing to see
         if let Some(unshare) = ["/usr/bin/unshare", "/bin/unshare"].iter().map(PathBuf::from).find(|p| p.is_file()) {
-            if let Ok(mut c) = Command::new(unshare).args(["-Urm"]).arg(&sleep).arg("30").stderr(std::process::Stdio::null()).spawn() {
+            if let Ok(mut c) = Command::new(unshare).args(["-Urm"]).arg(&sleep).args(&sleep_30).stderr(std::process::Stdio::null()).spawn() {
                 for _ in 0..100 {
                     std::thread::sleep(std::time::Duration::from_millis(20));
-                    if std::fs::read_link(format!("/proc/{}/exe", c.id())).is_ok_and(|e| e.ends_with("sleep")) {
+                    if std::fs::read_link(format!("/proc/{}/exe", c.id())).is_ok_and(|e| e == sleep) {
                         assert!(!plain(c.id()), "in its own namespaces");
                         break;
                     }
@@ -1037,7 +1049,7 @@ mod tests {
             }
         }
         // traced: a child stopped under ptrace by this test
-        let mut t = Command::new(&sleep).arg("30").spawn().unwrap();
+        let mut t = Command::new(&sleep).args(&sleep_30).spawn().unwrap();
         let pid = t.id() as libc::pid_t;
         if unsafe { libc::ptrace(libc::PTRACE_ATTACH, pid, std::ptr::null_mut::<libc::c_void>(), std::ptr::null_mut::<libc::c_void>()) } == 0 {
             let mut st = 0;
