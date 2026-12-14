@@ -790,7 +790,8 @@ in
     in if lean.build == null then pkgs.runCommand "ci-windows-lean-no-lock-yet" { } "touch $out" else lean.build;
   # GitHub's whole Windows tool set, a later option built on no box: its
   # recorder (core/ci/images/windows-full)
-  ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { }).record;
+  # lean given: callPackage would otherwise fill it with pkgs.lean, a derivation
+  ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { lean = false; }).record;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;
