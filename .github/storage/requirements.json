@@ -64,6 +64,10 @@
         {
           "id": "full_stripe_padding_cannot_amplify_a_one_byte_bundle",
           "path": "core/storage/store/tests/repair_budget.rs"
+        },
+        {
+          "id": "a_holder_that_does_not_answer_is_silent_not_lost",
+          "path": "core/storage/store/tests/repair_budget.rs"
         }
       ],
       "gaps": [

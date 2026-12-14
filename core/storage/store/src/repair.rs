@@ -333,6 +333,23 @@ pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 // A cheap sign that a sibling holds a piece: its header, checked against the
 // signed fingerprint. A box answering "yes" proves nothing; this costs a few
 // kilobytes, and the Worker's spot checks cover the data behind it.
+// Some(whether the box holds the piece whole at its header), or None when
+// the box did not answer: a missing piece is NotFound, anything else unknown
+fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
+    let Some(fp) = st.fingerprints.get(piece as usize) else {
+        return Some(false);
+    };
+    let size = piece::header_size_for(st.piece_len) as u64;
+    match store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) {
+        Ok(bytes) => Some(match piece::parse_header(&bytes, fp) {
+            Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
+            Err(_) => false,
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
 fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
     let Some(fp) = st.fingerprints.get(piece as usize) else {
         return false;
@@ -779,15 +796,23 @@ fn run_box_names(
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
                 Some(s) => {
+                    // a box that answered without the piece has lost it; one
+                    // that did not answer (a timeout on a slow link) is only
+                    // silent, as a box away is: rebuilding then made a copy
+                    // the upload in flight was still writing
                     let present = if h.place == my_place {
-                        own_good.contains(&(h.piece as u32))
+                        Some(own_good.contains(&(h.piece as u32)))
                     } else {
-                        header_ok(s.as_ref(), &st, h.piece as u32)
+                        header_state(s.as_ref(), &st, h.piece as u32)
                     };
                     Seen {
                         holder: *h,
-                        alive: present,
-                        silent_for: if present { 0 } else { LOST },
+                        alive: present == Some(true),
+                        silent_for: match present {
+                            Some(true) => 0,
+                            Some(false) => LOST,
+                            None => silence(h.place),
+                        },
                     }
                 }
                 None => Seen {

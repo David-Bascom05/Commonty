@@ -1,15 +1,92 @@
 # Storage implementation and validation status
 
-**Release blocked by the [hardware/resource audit](storage-hardware-audit.md).**
-Earlier safety/proof/VM tests passed their scenarios, but did not cover the
-resource and physical-reclamation defects found in the audit. Known blockers
-are recorded in the requirement catalogue; it no longer passes release readiness.
+## Readiness (ret-e, 2026-12-14)
 
-The implementation follows [storage requirements](../design/storage.md) and
-[repository CI](../design/repository-ci.md). This document separates implemented
-mechanisms from validation evidence; a passing model or unit test does not certify
-the operating-system boundary. The executable requirement inventory is
-[requirements.json](../../.github/storage/requirements.json).
+storage-retention is rebased on main (c8b4fc57), and PR #270 is open. It is
+held, not merged: one blocker below waits on David. The first box release
+(format migrations) waits for the morning too.
+
+Blocker, for David: privacy of a repository made private again. The Nix `git`
+check fails (core/git/testing/tests/e2e.rs, `stock_git_end_to_end`).
+Retention keeps every write for 90 days, so the public plaintext a box
+deletes when a repository goes private stays in `.retained-v1`. Leaving the
+public namespace out of retention would not do: going public deletes the
+encrypted copy and later public pushes are written only in the clear
+(git.md, Large files; core/git/remote/src/repo.rs, `finish_move`), so that
+plaintext is the only copy. The two options:
+
+```
+1 Purge on going private        2 Encrypted copy kept for public repos
+  effort: authority, custodian,    effort: git move and every public push
+  git (days)                       also write storage (a day or two)
+  risk:   new destructive path     risk:   double writes; space x2 for public
+          in the retention core            repos; no change to retention
+  keeps:  90-day recovery until    keeps:  90-day recovery from the encrypted
+          the purge, then none of          copy; public plaintext leaves
+          the public copy                  retention (exactly git/pub/)
+```
+
+Passed:
+
+- On GitHub at 10cee724: `storage` (crate tests), `cli`, `cargo-nix`,
+  `docs-links`, `worker`. `transport` at 5c5e20b0.
+- On GitHub, before the rebase: `storage-protected` at c8a263af (three homes:
+  protected, one piece a home, never best effort again with a home gone).
+- On the laptop at 10cee724: `storage-disks`, `storage-retention`,
+  `storage-config`. `storage-disks` also passed four times running at
+  86941bee, forced rebuilds included.
+- On the PR: `required`, `cargo-deny`, the Android check.
+- Locally at the head: the CI app clippy (`-D warnings`, rustup stable inside
+  `nix develop .#commonty-app`), `cargo check --workspace --all-targets`,
+  `cargo deny --locked check`, gitleaks over origin/main..HEAD, the
+  `core/storage` crates' tests, and the storage Worker's JS tests (74/74).
+
+Fixed in this round:
+
+- Recovered and joined devices were protected from the start, so every
+  one-house fleet's saves stayed pending. Protection is now best effort until
+  three independent homes, then permanent. Reaching it adds a protection mark
+  to the signed account chain (`PROTECT1`). Boxes, devices and the storage
+  Worker accept a device link whose only change is the mark, and refuse
+  dropping it. A device takes the state from the mark or from a box's latch,
+  and keeps the newest chain it has seen. Until its chain is confirmed (it
+  made the chain, or read it with every box answering), a box it cannot ask
+  leaves the state unknown, and its saves wait.
+- `storage-disks` and `storage-boxes` skipped two steps a recovered device
+  takes: syncing after adding the boxes, and pinning each box's home. Both
+  tests now assert best-effort status. `storage-protected` is new.
+- Repair kept every duplicate that a recovery commitment pins, silently and
+  for good. The copy now leaves the stripe record (logged as "retained"); its
+  bytes stay until the pin expires.
+- Repair treated a holder that did not answer (a timeout) as having lost its
+  piece. It rebuilt the copy right away, while the upload was still writing
+  it, which left an extra copy: the storage-boxes failure on the slow runner.
+  A holder that does not answer is now silent, as a box away is
+  (`a_holder_that_does_not_answer_is_silent_not_lost`).
+- Also: the retention units' stop is bounded, so a box with a dead disk shuts
+  down in 21 s, not 362 s. The transport test's Nix sources now include
+  firewall.nft and its rustls dev-dependencies. `ci-windows-full-record`
+  evaluates (`lean = false`). rusqlite 0.41 fixes RUSTSEC-2026-0459. The
+  retention code is allowed as dead code off Linux, for the Windows and
+  macOS app builds.
+
+Open:
+
+- `git` (the blocker above).
+- `storage-boxes` (six VMs, advisory on GitHub's AMD runners) has passed its
+  record checks but not a whole run yet. The run with the silent-holder fix
+  had not finished when this was written.
+- Pinned copies have no VM test for expiry. Expiry itself is unit-tested
+  (`retention_lifecycle`). Which boxes admit a commit varies, so the VM sees
+  either "removed" or "retained".
+- VM tests are not a required check: the self-hosted KVM runner is not
+  registered yet.
+- Two tests failed once each under heavy parallel load on the laptop and
+  passed alone or on rerun, not root-caused:
+  `a_relay_passes_only_when_a_box_of_another_home_reaches_it` (net) and
+  `usage_index::tests::concurrent_waiters_take_turns_instead_of_spinning`.
+- Disk to clean by hand: `/home/david-bascom/data/retc-load` (about 4 GB) and
+  `/home/david-bascom/data/ret-h-artifact` (about 760 MB).
 
 ## Mechanisms
 
@@ -151,53 +228,8 @@ Remaining gaps, stated rather than closed:
 
 ## Handoff (retention-a, 2026-12-14)
 
-State at the head of storage-retention (2f10e769 or later):
-
-- Passing at the head: full `core/storage` cargo suite; clippy -D warnings on
-  the storage crates; the CI app clippy (`cargo clippy -p commonty-app-core
-  -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p
-  commonty-app --all-targets -- -D warnings`, run inside `nix develop
-  .#commonty-app`); `storage-config`; the `storage-retention` ZFS VM (laptop).
-- retention-d merged at de6dcb88: pin ledger and custodian commitments
-  format 2 (paged, migrated at start), a usage index without inotify (writers
-  call `note_change`; new store writers outside the helpers must too), the
-  accounting SQLite under `COMMONTY_USAGE_CACHE` with new `CacheDirectory`
-  settings in the NixOS units (this changes the storage VMs), and a release
-  step in storage.yml for the scale tests. File ownership is back with
-  whoever does the final runs.
-- Still to run at the head (de6dcb88 or later):
-  1. `ghbuild <worktree> storage` (Nix `storage` check). Last pass: ff1c0fff.
-     The run launched at ffbbac29 fails on a stale RPC test that c8fbfda7
-     fixed; ignore it.
-  2. `ghbuild <worktree> storage-boxes` (six VMs at 2 GiB; too big for the
-     laptop lane). Never run green on this branch yet: before the memory
-     floor work its boxes had 768 MiB and the authority refused to start.
-  3. `lapbuild <worktree> storage-disks` after the fix below.
-  4. `lapbuild <worktree> storage-retention` once more on the final head.
-- `storage-disks` fails at "each box takes a piece before either takes a
-  second": `no room on the boxes for 3 pieces`. The device (`commonty-storage
-  status`, printed by the test) sees a1 up and a2 down. `Client::status`
-  and placement treat a box the storage Worker has not located as down, and
-  that stays (decision 2026-12-14: never place on an unlocated box). The
-  fix belongs in the test: the test's storage Worker answers every
-  `/storage/where` made while adding a2 with 403 "not a key this service
-  knows" (`workers/storage/worker.js`, `signed()`: the signer is neither in
-  `allSigners()` nor `knows()`). Make the test Worker know what a real
-  fleet's Worker knows for a2 (tests/storage/disks.py builds `BOXES` from
-  each box's TPM SPKI; compare with how storage.py's boxes test registers
-  its boxes), then rerun. Main passes this test only because main's
-  placement does not require a located box.
-- The 2 GiB floor is tight in practice: a 2048 MiB VM reports MemTotal of
-  about 1,927 MiB, which gives exactly one network frame and one authority
-  worker.
-- Pending David: dependencies (`rusqlite` bundled, `socket2`, `proc-macro2`
-  and `toml` in the proof source guard). PR #253 (main clippy fix) is open.
-- Decided (retention-f): no iroh fork, iroh's default pre-accept limits plus
-  the box firewall (audit-network-hardware.md); SQLite only for the usage
-  cache; VM tests gate on GitHub through a self-hosted KVM runner
-  (repository-ci.md), the "inconclusive" change reverted.
-- Disk: retention-c left about 4 GB at `/home/david-bascom/data/retc-load`
-  that the delete hook blocked it from removing.
+Superseded by the readiness summary at the top: every item it left to run or
+fix is done or listed there as open.
 
 ## Explicit assumptions and deferred work
 
