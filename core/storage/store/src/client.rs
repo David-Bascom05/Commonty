@@ -3987,7 +3987,7 @@ impl Client {
     // The newest keep record for a stripe that a current signer made, and
     // the highest revision any record there has (one a revoked device
     // signed included: a new record must go above it to be taken)
-    fn last_keep(&self, st: &Stripe) -> (Option<Keep>, u64) {
+    pub(crate) fn last_keep(&self, st: &Stripe) -> (Option<Keep>, u64) {
         let name = keep_name(&st.bundle, st.k, st.m);
         let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
         let signers = self.signers();
