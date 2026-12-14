@@ -793,10 +793,8 @@ fn a_vouched_device_hands_over_a_lost_recovery_key() {
     let (mut phone, _) = finish_join(&pd, bs[0].clone()).unwrap();
     attach(&mut phone, &bs);
     phone.sync().unwrap();
-    // the phone asks its users log, which does not hold the new root yet
-    let holds = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let h = holds.clone();
-    phone.root_check = Some(Arc::new(move |_| h.load(std::sync::atomic::Ordering::SeqCst)));
+    // the phone's users log does not hold the new root yet
+    phone.root_anchor = Some(old.owner());
 
     let new = Keys::generate().unwrap();
     let before = a.account().gen();
@@ -817,7 +815,7 @@ fn a_vouched_device_hands_over_a_lost_recovery_key() {
     // the phone keeps its chain until its users log holds the new root
     phone.sync().unwrap();
     assert_eq!(phone.account().root(), old.owner());
-    holds.store(true, std::sync::atomic::Ordering::SeqCst);
+    phone.root_anchor = Some(new.owner());
     phone.sync().unwrap();
     assert_eq!(phone.account().root(), new.owner());
     assert_eq!(phone.get("f").unwrap(), data(150_000, 3));
