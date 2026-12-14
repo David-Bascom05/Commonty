@@ -298,7 +298,7 @@ pub(crate) fn reserve(store: &DirStore, namespace: &str, desired: u64, reserve_b
     Ok(desired)
 }
 
-pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
+pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], dependencies: Vec<(String, [u8; 32])>) -> io::Result<()> {
     let root = store.root();
     if crate::retention_lifecycle::commit_retired(root, name)? { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "retired recovery commit cannot be resurrected")); }
     commit_shape(root, name, bytes)?;
@@ -321,7 +321,7 @@ pub(crate) fn admit_commit(store: &DirStore, name: &str, bytes: &[u8], dependenc
         atomic_write(root,&path,&serde_json::to_vec(&envelope.bootstrap_anchors).map_err(io::Error::other)?,store.faults.as_deref())?;
         sync_parents(root,root.join(path).parent().unwrap())?;
     }
-    let mut pins = Pins { name: name.into(), digest: blake3::hash(bytes).to_hex().to_string(), dependencies: dependencies.to_vec() };
+    let mut pins = Pins { name: name.into(), digest: blake3::hash(bytes).to_hex().to_string(), dependencies };
     let path = pin_path(name);
     match read_bounded(checked(root, &path)?) {
         Ok(old) => {
@@ -822,8 +822,10 @@ pub(crate) fn read_limited(root: &Path, name: &str, digest: &str,limit:u64) -> i
 
 fn admit_shared_certificate(store:&DirStore,name:&str,bytes:&[u8])->io::Result<()> {
     let bad=|s:&str|io::Error::new(io::ErrorKind::PermissionDenied,s);
-    let certificate:crate::shared_recovery::Certificate=serde_json::from_slice(bytes).map_err(io::Error::other)?;
+    let mut certificate:crate::shared_recovery::Certificate=serde_json::from_slice(bytes).map_err(io::Error::other)?;
     if certificate.name().map_err(io::Error::other)?!=name {return Err(bad("shared certificate digest mismatch"));}
+    let namespace_prefix=certificate.namespace.clone();
+    certificate.load(&list_fetch(store,&namespace_prefix)).map_err(io::Error::other)?;
     let namespace=certificate.namespace.trim_end_matches('/');
     if protected(store.root(),namespace)? && !certificate.protected {return Err(bad("established protection refuses best-effort certificate"));}
     let commit_name=format!("{}recovery/commits/{}",certificate.namespace,hex::encode(certificate.commit));
@@ -831,7 +833,7 @@ fn admit_shared_certificate(store:&DirStore,name:&str,bytes:&[u8])->io::Result<(
     check_commit_put(store.root(),&commit_name,&commit)?;
     (if certificate.upgrade {certificate.verify_placement_for_envelope(&commit)} else {certificate.verify_for_envelope(&commit)}).map_err(io::Error::other)?;
     let own:crate::recovery_certificate::Receipt=serde_json::from_slice(&receipt(store,&commit_name,certificate.assignment_epoch)?).map_err(io::Error::other)?;
-    if !certificate.receipts.iter().any(|r|r.authority==own.authority && r.signature==own.signature && r.dependencies==own.dependencies) {return Err(bad("shared certificate omits exact durable admission"));}
+    if !certificate.receipts.iter().any(|r|r.authority==own.authority && r.signature==own.signature && r.dependencies==own.dependencies && r.dependency_list==own.dependency_list && r.manifest==own.manifest) {return Err(bad("shared certificate omits exact durable admission"));}
     let base=format!("{DIRECTORY}/shared-assignments/{}",hex::encode(certificate.owner()));
     atomic_write(store.root(),&format!("{base}/namespace"),namespace.as_bytes(),store.faults.as_deref())?;
     let epoch_path=format!("{base}/epoch");
@@ -899,10 +901,13 @@ pub fn protection_coverage(root:&Path,namespace:&str)->io::Result<ProtectionCove
     let canonical=protection_namespace(root,namespace)?;let mut coverage=ProtectionCoverage{digests:Default::default()};
     let entries=match crate::nofollow::read_dir(checked(root,&format!("{DIRECTORY}/certificates"))?){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(coverage),Err(e)=>return Err(e)};
     for entry in entries{let entry=entry?;if !entry.file_type()?.is_file(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid certificate inventory"));}let bytes=read_bounded(entry.path())?;
-        let digests=if let Ok(cert)=serde_json::from_slice::<crate::shared_recovery::Certificate>(&bytes){
+        let digests=if let Ok(mut cert)=serde_json::from_slice::<crate::shared_recovery::Certificate>(&bytes){
             if !cert.protected || cert.namespace.trim_end_matches('/')!=canonical{continue;}
             let name=format!("{}recovery/commits/{}",cert.namespace,hex::encode(cert.commit));let candidate=match read_bounded(checked(root,&name)?).or_else(|_|read(root,&name,&hex::encode(cert.commit))){Ok(bytes)=>bytes,Err(_)=>continue};
-            match cert.placement_covered_digests(&candidate){Ok(digests)=>digests,Err(_)=>continue}
+            let store=match DirStore::reading_local(root){Ok(store)=>store,Err(_)=>continue};
+            let namespace_prefix=cert.namespace.clone();let fetch=list_fetch(&store,&namespace_prefix);
+            if cert.load(&fetch).is_err(){continue;}
+            match cert.placement_covered_digests_with(&candidate,&fetch){Ok(digests)=>digests,Err(_)=>continue}
         }else if let Ok(cert)=serde_json::from_slice::<crate::recovery_certificate::Certificate>(&bytes){
             if !cert.protected || format!("o/{}",hex::encode(cert.owner))!=canonical{continue;}
             let prefix=if namespace.trim_end_matches('/').is_empty(){String::new()}else{format!("{canonical}/")};let name=format!("{prefix}recovery/commits/{}",hex::encode(cert.commit));

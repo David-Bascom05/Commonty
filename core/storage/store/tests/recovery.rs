@@ -237,6 +237,7 @@ impl PieceStore for InterruptedAuthority {
     fn latch_protection(&self,n:&str)->std::io::Result<()>{self.inner.latch_protection(n)}
     fn protection_receipt(&self,n:&str)->std::io::Result<Vec<u8>>{self.inner.protection_receipt(n)}
     fn commit_recovery(&self,n:&str,b:&[u8],d:&[(String,[u8;32])])->std::io::Result<()>{self.inner.commit_recovery(n,b,d)}
+    fn commit_recovery_listed(&self,n:&str,b:&[u8],l:&commonty_storage::recovery_list::ListRef)->std::io::Result<()>{self.inner.commit_recovery_listed(n,b,l)}
     fn recovery_receipt(&self,n:&str,e:u64)->std::io::Result<Vec<u8>>{self.inner.recovery_receipt(n,e)}
     fn reserve_capacity(&self,n:&str,b:u64)->std::io::Result<u64>{self.inner.reserve_capacity(n,b)}
     fn capacity_grant(&self,n:&str)->std::io::Result<u64>{self.inner.capacity_grant(n)}

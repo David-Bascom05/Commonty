@@ -443,6 +443,17 @@ impl PieceStore for RemoteStore {
         self.ok(Op::RecoveryCommit, name, 0, 0, w.buf).map(|_| ())
     }
 
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
+        let index = serde_json::to_vec(list).map_err(other)?;
+        if bytes.len().saturating_add(index.len()).saturating_add(16) > MOST_FRAME - 4096 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "recovery commit exceeds wire budget"));
+        }
+        let mut w = commonty_storage::codec::Writer::default();
+        w.bytes(bytes);
+        w.bytes(&index);
+        self.ok(Op::RecoveryCommitListed, name, 0, 0, w.buf).map(|_| ())
+    }
+
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         self.ok(Op::Put, name, 0, 0, bytes.to_vec()).map(|_| ())
     }

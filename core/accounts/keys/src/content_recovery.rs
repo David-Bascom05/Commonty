@@ -41,6 +41,8 @@ struct CertificateIndex {
 fn read_certificate(path:&std::path::Path)->Option<Certificate>{
     let bytes=std::fs::read(path).ok()?;serde_json::from_slice(&bytes).ok()
 }
+// a group's identity, for set membership instead of list scans
+fn group_id(group:&RequiredGroup)->Result<Key,String>{Ok(digest(&serde_json::to_vec(group).map_err(err)?))}
 #[derive(Clone,Default,Serialize,Deserialize)]
 pub struct ScrubProgress {
     identity:Key,
@@ -127,6 +129,15 @@ fn embedded_value(bytes:Vec<u8>,name:&str)->Option<Vec<u8>> {
     None
 }
 impl Content<'_> {
+    /// A chunk of a long shared list (requirements, placements, receipt
+    /// pins) from any box: content-addressed, so any copy will do.
+    fn list_chunk(&self,part:&commonty_storage::recovery::MetadataChunk)->Result<Vec<u8>,commonty_storage::Error> {
+        let name=format!("{}{}",prefix(&self.namespace),part.name());
+        self.boxes.iter().find_map(|b|b.store.get_range(&name,0,part.len as u64+1).ok().filter(|bytes|blake3::hash(bytes).as_bytes()==&part.digest))
+            .ok_or_else(||commonty_storage::Error::NotFound(format!("shared list chunk {name}")))
+    }
+    fn loaded(&self,mut envelope:Envelope)->Result<Envelope,String>{envelope.load(&|part|self.list_chunk(part)).map_err(err)?;Ok(envelope)}
+    fn certificate_at(&self,path:&std::path::Path)->Option<Certificate>{let mut c=read_certificate(path)?;c.load(&|part|self.list_chunk(part)).ok()?;Some(c)}
     /// A device-authenticated durable frontier remembers acknowledged history
     /// independently of an untrusted holder's future inventory responses.
     pub fn import_recovery_roots(&mut self,bytes:&[u8])->Result<(),String>{
@@ -271,7 +282,7 @@ impl Content<'_> {
                 if let Some(old)=old {
                     let mut calls=requests.get();let limit=(calls+32).min(128);
                     if self.expired_with_budget(predecessor,&mut optional,&mut calls,limit)?==Some(false){
-                        for group in old.requirements{covered.insert(digest(&serde_json::to_vec(&group).map_err(err)?));}
+                        if let Ok(old)=self.loaded(old){for group in old.groups().map_err(err)?{covered.insert(group_id(group)?);}}
                     }
                     requests.set(calls);
                 }
@@ -279,8 +290,10 @@ impl Content<'_> {
             }
             let mut jobs=Vec::new();let mut pending=vec![envelope];let mut seen=BTreeSet::new();
             while let Some(envelope)=pending.pop(){
+                let envelope=self.loaded(envelope)?;
+                let groups=envelope.groups().map_err(err)?.to_vec();
                 let payload=Arc::new(envelope.payload);
-                for group in &envelope.requirements {let hash=digest(&serde_json::to_vec(group).map_err(err)?);if seen.insert(hash){jobs.push((group.clone(),envelope.keyset.clone(),envelope.epoch,envelope.generation,payload.clone()));}}
+                for group in &groups {let hash=group_id(group)?;if seen.insert(hash){jobs.push((group.clone(),envelope.keyset.clone(),envelope.epoch,envelope.generation,payload.clone()));}}
                 for bytes in envelope.retained_envelopes {if let Ok(child)=Envelope::parse(&bytes){if child.namespace==prefix{pending.push(child);}}}
             }
             while cursor.group<jobs.len(){
@@ -498,9 +511,12 @@ impl Content<'_> {
         let plain=Zeroizing::new(serde_json::to_vec(manifest).map_err(err)?);
         let key=self.recovery_key();
         let mut retained_envelopes=Vec::new();let mut retained_bytes=0usize;
+        let required:BTreeSet<Key>=requirements.iter().map(group_id).collect::<Result<_,_>>()?;
         for item in known.iter(){let (name,bytes,e)=item?;
-            if predecessors.contains(&name) && (!e.protected || !self.has_placement_certificate(&bytes) || !self.recovery_placement_current(&e))
-                && e.requirements.iter().all(|group|requirements.contains(group)) {
+            if !predecessors.contains(&name){continue;}
+            let e=self.loaded(e)?;
+            if (!e.protected || !self.has_placement_certificate(&bytes) || !self.recovery_placement_current(&e))
+                && e.groups().map_err(err)?.iter().map(group_id).collect::<Result<Vec<_>,_>>()?.iter().all(|g|required.contains(g)) {
                 retained_bytes=retained_bytes.checked_add(bytes.len()).ok_or("shared retained metadata overflow")?;
                 if retained_bytes>commonty_storage::shared_recovery::MAX_ENVELOPE{return Err("shared successor metadata exceeds wire budget".into());}
                 retained_envelopes.push(bytes);
@@ -515,12 +531,15 @@ impl Content<'_> {
             }
         }
         self.repair_recovery_manifest(manifest,protected)?;
+        // Long lists (requirements, placements, receipt pins) as chunks,
+        // stored on every holder beside the metadata that names them.
+        let mut lists:BTreeMap<String,Vec<u8>>=BTreeMap::new();
         let (bytes,envelope)=match existing {
             Some(pair)=>pair,
             None=>{
                 let mut envelope=Envelope{schema:1,namespace:prefix.clone(),signer:key.public(),keyset:self.current.place.clone(),epoch:self.current.epoch,generation:self.current.generation,
                     sequence,assignment_epoch,protected,payload:crypto::seal(&self.key,&aad(&self.namespace),&plain).map_err(err)?,
-                    requirements:requirements.clone(),bindings:bindings.clone(),retained_envelopes,bootstrap_anchors:self.bootstrap_anchors.clone(),protection_witnesses:self.protection_witnesses.clone(),predecessors,continuity:vec![],signature:vec![]};
+                    requirements:requirements.clone(),bindings:bindings.clone(),retained_envelopes,bootstrap_anchors:self.bootstrap_anchors.clone(),protection_witnesses:self.protection_witnesses.clone(),predecessors,continuity:vec![],signature:vec![],requirement_list:None,loaded:None};
                 let mut previous_keys=BTreeSet::new();
                 for item in known.iter() {
                     let (_,_,previous)=item?;
@@ -530,9 +549,19 @@ impl Content<'_> {
                     if previous_key.public()!=previous.signer{return Err("retained namespace signer differs from recovered MLS key".into());}
                     envelope.sign_continuity(&previous_key).map_err(err)?;
                 }
+                envelope.externalize(&mut |name,chunk|{lists.insert(name.to_string(),chunk.to_vec());Ok(())}).map_err(err)?;
                 let bytes=envelope.sign(&key).map_err(err)?;(bytes,envelope)
             }
         };
+        let store_lists=|b:&BoxStore,lists:&BTreeMap<String,Vec<u8>>|->Result<(),String>{
+            for (relative,chunk) in lists {
+                let name=format!("{prefix}{relative}");
+                if b.store.get_range(&name,0,chunk.len() as u64+1).is_ok_and(|held|held==*chunk){continue;}
+                commonty_storage::recovery::reserve_write(b.store.as_ref(),&name,chunk).map_err(err)?;b.store.put(&name,chunk).map_err(err)?;
+            }
+            Ok(())
+        };
+        let mut sent:BTreeMap<Key,Vec<(String,Key)>>=BTreeMap::new();
         let name=commonty_storage::shared_recovery::name(&bytes).map_err(err)?;
         let mut receipts=Vec::new();let mut placements=Vec::new();let mut admitted=Vec::new();let mut admission_errors=Vec::new();
         for b in self.boxes {
@@ -549,6 +578,7 @@ impl Content<'_> {
                 }
             }}
             commonty_storage::recovery::reserve_write(b.store.as_ref(),&name,&bytes).map_err(err)?;
+            if let Err(error)=store_lists(b,&lists){admission_errors.push(error);continue;}
             let challenge=b.store.shared_challenge(&prefix).map_err(err)?;
             let authorization_key=FileDeviceKey::from_secret(crypto::random_bytes::<32>().map_err(err)?);
             let ticket=self.users.content_ticket(&self.namespace,&self.account,self.way,false,&authorization_key.public(),&authority)?;
@@ -558,7 +588,8 @@ impl Content<'_> {
                 ticket_message:ticket.bytes(&self.users.owner()),ticket_signature:hex::decode(&ticket.signature).map_err(err)?,
                 proof:authorization_key.sign(&commonty_storage::shared_recovery::Authorization::proof_message(&commit,&challenge)).to_vec()};
             b.store.authorize_shared(&prefix,commit,&serde_json::to_vec(&authorization).map_err(err)?).map_err(err)?;
-            if let Err(error)=b.store.commit_recovery(&name,&bytes,&dependencies){admission_errors.push(error.to_string());continue;}
+            if let Err(error)=commonty_storage::recovery::send_commit(b.store.as_ref(),&name,&bytes,&dependencies){admission_errors.push(error.to_string());continue;}
+            sent.insert(authority,dependencies);
             if bindings.iter().any(|binding|binding.authority==authority){
                 let receipt:DurableReceipt=serde_json::from_slice(&b.store.recovery_receipt(&name,envelope.assignment_epoch).map_err(err)?).map_err(err)?;
                 if receipt.authority!=authority{return Err("shared receipt authority changed".into());}
@@ -570,12 +601,26 @@ impl Content<'_> {
             let holders:Vec<_>=placements.iter().filter(|p|p.group==i).map(|p|Holder{piece:p.piece as u64,place:bindings.iter().find(|b|b.authority==p.authority).unwrap().place,gen:0}).collect();
             if !survives_home_loss(&holders,&places,group.k as u64,group.m as u64){return Err("shared recovery is pending home-loss-safe piece pins".into());}
         }}
-        let mut certificate=Certificate{schema:1,namespace:prefix,commit:digest(&bytes),signer:key.public(),protected,upgrade:protected,protection_witnesses:vec![],assignment_epoch:envelope.assignment_epoch,
-            requirements,bindings,placements,receipts,signature:vec![]};
+        let mut pins_of=BTreeMap::new();
+        for receipt in receipts.iter().filter(|r|r.dependency_list.is_some()) {
+            // the authority chunks its pins deterministically: recreate them
+            let mut pins:Vec<(String,Key)>=sent.get(&receipt.authority).ok_or("shared receipt pins were not sent")?.iter()
+                .map(|(n,d)|n.strip_prefix(&prefix).map(|r|(r.to_string(),*d)).ok_or("shared pin outside its namespace")).collect::<Result<_,_>>()?;
+            pins.sort();pins.dedup();
+            if commonty_storage::recovery_certificate::manifest(&pins)!=receipt.manifest
+                || commonty_storage::recovery_list::split(&pins,&mut |n,c|{lists.insert(n.to_string(),c.to_vec());Ok(())}).map_err(err)?!=*receipt.dependency_list.as_ref().unwrap() {
+                return Err("shared receipt pins differ from the pins sent".into());
+            }
+            pins_of.insert(receipt.authority,pins.into_iter().collect::<BTreeSet<_>>());
+        }
+        let mut certificate=Certificate{schema:1,namespace:prefix.clone(),commit:digest(&bytes),signer:key.public(),protected,upgrade:protected,protection_witnesses:vec![],assignment_epoch:envelope.assignment_epoch,
+            requirements,bindings,placements,receipts,signature:vec![],requirement_list:None,placement_list:None,loaded:None};
+        certificate.externalize(envelope.requirement_list.as_ref(),&mut |n,c|{lists.insert(n.to_string(),c.to_vec());Ok(())}).map_err(err)?;
+        for (authority,pins) in pins_of {certificate.with_receipt_pins(authority,pins);}
         let certificate_bytes=certificate.sign(&key).map_err(err)?;certificate.verify_placement_for_envelope(&bytes).map_err(err)?;
         let certificate_name=certificate.name().map_err(err)?;let mut homes=BTreeSet::new();
         for b in admitted {
-            if b.store.admit_recovery_certificate(&certificate_name,&certificate_bytes).is_ok()
+            if store_lists(b,&lists).is_ok() && b.store.admit_recovery_certificate(&certificate_name,&certificate_bytes).is_ok()
                 && b.store.get_range(&certificate_name,0,commonty_storage::shared_recovery::MAX_ENVELOPE as u64+1).is_ok_and(|b|b==certificate_bytes){if let Some(home)=b.home{homes.insert(home);}}
         }
         if homes.len()<if protected {2}else{1}{return Err("shared admission certificate awaits independent holders".into());}
@@ -595,7 +640,7 @@ impl Content<'_> {
             if size>RECOVERY_METADATA_BUDGET{return Err("shared certificate maintenance exceeds metadata budget; protection remains pending".into());}
             if bytes.len()>commonty_storage::shared_recovery::MAX_ENVELOPE{return Err("shared certificate exceeds wire budget".into());}
             let Ok(certificate)=serde_json::from_slice::<Certificate>(&bytes)else{continue};
-            if certificate.namespace==prefix && certificate.name().is_ok_and(|actual|actual==name) && certificate.verify().is_ok(){
+            if certificate.namespace==prefix && certificate.name().is_ok_and(|actual|actual==name) && {let mut c=certificate.clone();c.load(&|part|self.list_chunk(part)).is_ok() && c.verify().is_ok()}{
                 seen.insert(name);let path=index.scratch.put(&bytes).map_err(err)?;
                 index.paths.entry(certificate.commit).or_default().push(path);
             }
@@ -608,10 +653,10 @@ impl Content<'_> {
             .and_then(|index|index.paths.get(&digest(envelope))).cloned().unwrap_or_default()
     }
     fn has_placement_certificate(&self,envelope:&[u8])->bool {
-        self.certificate_paths_for(envelope).iter().filter_map(|path|read_certificate(path)).any(|c|c.protected && c.verify_placement_for_envelope(envelope).is_ok())
+        self.certificate_paths_for(envelope).iter().filter_map(|path|self.certificate_at(path)).any(|c|c.protected && c.verify_placement_for_envelope(envelope).is_ok())
     }
     fn has_final_certificate(&self,envelope:&[u8])->bool {
-        self.certificate_paths_for(envelope).iter().filter_map(|path|read_certificate(path)).any(|c|c.verify_for_envelope(envelope).is_ok())
+        self.certificate_paths_for(envelope).iter().filter_map(|path|self.certificate_at(path)).any(|c|c.verify_for_envelope(envelope).is_ok())
     }
     fn checked_piece(&self,b:&BoxStore,name:&str,hash:&Key)->bool {
         let cache_key=(b.disk,*hash);
@@ -628,7 +673,7 @@ impl Content<'_> {
         let prefix=prefix(&self.namespace);
         let envelope=self.boxes.iter().find_map(|b|b.store.get_range(name,0,commonty_storage::shared_recovery::MAX_ENVELOPE as u64+1).ok()).ok_or("staged shared metadata unavailable")?;
         if self.has_final_certificate(&envelope){return Ok(());}
-        let mut certificate=self.certificate_paths_for(&envelope).iter().filter_map(|path|read_certificate(path)).find(|certificate|
+        let mut certificate=self.certificate_paths_for(&envelope).iter().filter_map(|path|self.certificate_at(path)).find(|certificate|
             certificate.protected && certificate.verify_placement_for_envelope(&envelope).is_ok()).ok_or("shared placement certificate unavailable")?;
         for anchor in &self.bootstrap_anchors {
             if self.protection_witnesses.iter().any(|p|p.authority==anchor.authority && p.verify(&prefix).is_ok()){continue;}
@@ -673,7 +718,10 @@ impl Content<'_> {
         for b in self.boxes {if b.store.get_range(&name,0,commonty_storage::shared_recovery::MAX_ENVELOPE as u64+1).is_ok_and(|held|held==bytes){if let Some(home)=b.home{metadata.insert(home);}}}
         if metadata.len()<2{return false;}
         if !self.recovery_scrub && self.has_placement_certificate(&bytes){return true;}
-        envelope.requirements.iter().all(|group|{
+        let loaded;let envelope=if envelope.requirement_list.is_some() && envelope.groups().is_err(){
+            let Ok(e)=self.loaded(envelope.clone())else{return false};loaded=e;&loaded}else{envelope};
+        let Ok(groups)=envelope.groups()else{return false};
+        groups.iter().all(|group|{
             let mut holders=Vec::new();
             for (i,(name,hash)) in group.pieces.iter().enumerate(){for b in self.boxes {
                 if self.checked_piece(b,&format!("{}{name}",envelope.namespace),hash){holders.push(Holder{piece:i as u64,place:disk_place(&b.disk),gen:0});}
@@ -833,8 +881,11 @@ impl Content<'_> {
             if envelope.protected && self.has_placement_certificate(&bytes) && self.recovery_placement_current(&envelope) && !self.has_final_certificate(&bytes){staged.push(name.clone());continue;}
             if self.recovery_home_safe(&envelope){continue;}
             let mut covered=false;
+            let mine:Vec<Key>=self.loaded(envelope.clone())?.groups().map_err(err)?.iter().map(group_id).collect::<Result<_,_>>()?;
             for parent in successors.get(&name).into_iter().flatten(){let (_,other)=known.get(parent)?;
-                if envelope.requirements.iter().all(|group|other.requirements.contains(group)) && self.recovery_home_safe(&other){covered=true;break;}
+                let other=self.loaded(other)?;
+                let theirs:BTreeSet<Key>=other.groups().map_err(err)?.iter().map(group_id).collect::<Result<_,_>>()?;
+                if mine.iter().all(|g|theirs.contains(g)) && self.recovery_home_safe(&other){covered=true;break;}
             }
             if covered{continue;}
             let id=KeyId{place:envelope.keyset.clone(),epoch:envelope.epoch,generation:envelope.generation};
@@ -1074,7 +1125,7 @@ mod resource_tests {
         for sequence in 1..=24 {
             let mut envelope=Envelope{schema:1,namespace:"s/record/files/thing/".into(),signer:signer.public(),keyset:"00".into(),epoch:1,generation:0,
                 sequence,assignment_epoch:1,protected:false,payload:vec![0;400*1024],requirements:vec![],bindings:vec![],
-                retained_envelopes:vec![],bootstrap_anchors:vec![],protection_witnesses:vec![],predecessors:vec![],continuity:vec![],signature:vec![]};
+                retained_envelopes:vec![],bootstrap_anchors:vec![],protection_witnesses:vec![],predecessors:vec![],continuity:vec![],signature:vec![],requirement_list:None,loaded:None};
             let bytes=envelope.sign(&signer).unwrap();total+=bytes.len();
             history.insert(commonty_storage::shared_recovery::name(&bytes).unwrap(),&bytes,&envelope).unwrap();
         }
@@ -1089,7 +1140,7 @@ mod resource_tests {
         let signer=FileDeviceKey::from_secret([92;32]);
         let make=|sequence:u64,predecessors:Vec<String>,retained:Vec<Vec<u8>>|{let mut envelope=Envelope{schema:1,namespace:"s/record/files/thing/".into(),signer:signer.public(),keyset:"00".into(),epoch:1,generation:0,
             sequence,assignment_epoch:1,protected:false,payload:vec![sequence as u8],requirements:vec![],bindings:vec![],
-            retained_envelopes:retained,bootstrap_anchors:vec![],protection_witnesses:vec![],predecessors,continuity:vec![],signature:vec![]};
+            retained_envelopes:retained,bootstrap_anchors:vec![],protection_witnesses:vec![],predecessors,continuity:vec![],signature:vec![],requirement_list:None,loaded:None};
             let bytes=envelope.sign(&signer).unwrap();(envelope,bytes)};
         let mut history=History::new().unwrap();
         const N:u64=40;

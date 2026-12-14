@@ -103,8 +103,9 @@ fn admitted_certificate(root:&Path,name:&str)->io::Result<Transition> {
     let bytes=read_optional(root,&format!(".retained-v1/certificates/{}",key(name)))?
         .ok_or_else(||bad("retirement certificate was not admitted by this authority"))?;
     let (owner,successor,sequence,prefix,predecessors,shared)=if name.starts_with("s/") {
-        let cert:crate::shared_recovery::Certificate=serde_json::from_slice(&bytes).map_err(bad)?;
+        let mut cert:crate::shared_recovery::Certificate=serde_json::from_slice(&bytes).map_err(bad)?;
         if cert.name().map_err(bad)?!=name {return Err(bad("shared certificate namespace mismatch"));}
+        {let store=crate::boxes::DirStore::reading_local(root)?;let ns=cert.namespace.clone();cert.load(&crate::retention::list_fetch(&store,&ns)).map_err(bad)?;}
         let successor=format!("{}recovery/commits/{}",cert.namespace,hex::encode(cert.commit));
         let bytes=read_optional(root,&successor)?.ok_or_else(||bad("shared successor absent"))?;
         cert.verify_for_envelope(&bytes).map_err(bad)?;
@@ -721,7 +722,7 @@ mod tests {
         let mut envelope=shared::Envelope{schema:1,namespace:"s/record/files/thing/".into(),
             signer:writer.verifying_key().to_bytes(),keyset:"epoch-keyset".into(),epoch:1,generation:1,
             sequence:1,assignment_epoch:1,protected:false,payload:b"sealed catalog".to_vec(),
-            requirements:vec![],bindings:vec![binding.clone()],predecessors:vec![],continuity:vec![],retained_envelopes:vec![],bootstrap_anchors:vec![binding.clone()],protection_witnesses:vec![],signature:vec![]};
+            requirements:vec![],bindings:vec![binding.clone()],predecessors:vec![],continuity:vec![],retained_envelopes:vec![],bootstrap_anchors:vec![binding.clone()],protection_witnesses:vec![],signature:vec![],requirement_list:None,loaded:None};
         let old=envelope.sign(&writer).unwrap();let old_name=shared::name(&old).unwrap();
         envelope.sequence=2;envelope.predecessors.push(old_name.clone());
         let next=envelope.sign(&writer).unwrap();let next_name=shared::name(&next).unwrap();
@@ -729,7 +730,7 @@ mod tests {
         let receipt=Receipt::issue(envelope.owner(),digest,1,vec![],&authority).unwrap();
         let mut cert=shared::Certificate{schema:1,namespace:envelope.namespace.clone(),commit:digest,
             signer:envelope.signer,protected:false,upgrade:false,protection_witnesses:vec![],assignment_epoch:1,requirements:vec![],bindings:vec![binding],
-            placements:vec![],receipts:vec![receipt],signature:vec![]};
+            placements:vec![],receipts:vec![receipt],signature:vec![],requirement_list:None,placement_list:None,loaded:None};
         let cert_bytes=cert.sign(&writer).unwrap();let cert_name=cert.name().unwrap();
         // Fixture models the durable outputs of independent admission; this
         // test exercises lifecycle validation, not shared authorization itself.
