@@ -82,11 +82,9 @@ Code, tests and OS use the same areas.
 Run one with `nix build .#checks.x86_64-linux.<name> -L`, or all of them with
 `nix flake check -L`.
 
-VM tests gate on the laptop (`lapbuild <worktree> <check>`, one VM test at a
-time): a VM check counts as passed when it passes there at the same commit.
-On GitHub's AMD runners a VM
-test is advisory only, and its job says so (CI, [VM tests of this
-repository](../design/ci.md#vm-tests-of-this-repository)).
+VM tests gate on GitHub: the `vm` workflow runs every one on the
+repository's own KVM runner, and its `required` job is a required check
+([repository-ci.md, VM tests](../design/repository-ci.md#vm-tests)).
 
 | Name               | Shows                                         |
 |--------------------|-----------------------------------------------|

@@ -1,6 +1,8 @@
-# One flake check at one commit, on a free runner: the GitHub lane beside the
-# laptop (ghbuild <worktree> <check>). The commit comes as a
-# scratch branch ci/<rev>, deleted again when the run ends
+# One flake check at one commit: the GitHub lane beside the laptop
+# (ghbuild <worktree> <check>). The commit comes as a scratch branch
+# ci/<rev>, deleted again when the run ends. A VM test (vm-test-run-*) runs
+# on the repository's own KVM runner, like vm.yml; anything else on a free
+# GitHub runner. Only people who can write to the repository can dispatch it
 name: check
 run-name: check ${{ inputs.check }} ${{ inputs.rev }}
 
@@ -18,16 +20,41 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  kind:
     runs-on: ubuntu-latest
+    outputs:
+      vm: ${{ steps.kind.outputs.vm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.rev }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - id: kind
+        env:
+          CHECK: ${{ inputs.check }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CHECK" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "::error::not a check name: $CHECK"; exit 1; }
+          name=$(nix eval --raw ".#checks.x86_64-linux.$CHECK.name")
+          if [[ "$name" == vm-test-run-* ]]; then echo vm=true; else echo vm=false; fi >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: kind
+    # GitHub's AMD runners nest KVM three levels deep and VM tests crawl
+    # there (docs/design/ci.md, VM tests of this repository)
+    runs-on: ${{ needs.kind.outputs.vm == 'true' && fromJSON('["self-hosted","linux","kvm"]') || 'ubuntu-latest' }}
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.rev }}
           persist-credentials: false
-      # install-nix-action opens /dev/kvm to the build users (enable_kvm), for the VM tests
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # the KVM runner has its own Nix and store (.github/runner/setup.sh)
+      # install-nix-action opens /dev/kvm to the build users (enable_kvm)
+      - if: runner.environment == 'github-hosted'
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
@@ -36,9 +63,24 @@ jobs:
             http-connections = 8
             fallback = true
       # the GitHub Actions cache as a binary cache: free, 10 GB a repository
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - if: runner.environment == 'github-hosted'
+        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
       - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
         env:
           CHECK: ${{ inputs.check }}
         shell: bash
-        run: bash .github/run-check.sh
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback --max-jobs 1 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          # Cache throttling is infrastructure failure, not a failed test.
+          # Retry once using the public Nix cache and local source builds.
+          if grep -Eq 'rate limit exceeded|Cache throttled|substituter .*temporarily disabled' "$log"; then
+            nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --fallback --max-jobs 1 \
+              --option substituters https://cache.nixos.org --option extra-substituters ''
+          else
+            exit 1
+          fi
