@@ -7,6 +7,14 @@ const JOURNAL: &str = "recovery-journal";
 const POLICY: &str = "recovery-protected";
 const ACK: &str = "recovery-ack";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+    BestEffort,
+    // a box of the account could not be asked, and nothing signed settles it
+    Unknown,
+    Established,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct ProtectionStatus {
     pub established: bool,
@@ -390,18 +398,31 @@ impl Client {
 
     // a recovered or joined device: best effort until its signed account says
     // protected, or a box holds the latch (or a record a witness,
-    // bootstrap_policy); the first seen is kept
-    pub fn protection_established(&self) -> bool {
-        if self.dir.join(POLICY).exists() { return true; }
+    // bootstrap_policy); the first seen is kept. A box that cannot be asked
+    // leaves it unknown, and unknown writes wait as protected ones do.
+    pub fn protection_state(&self) -> Result<Protection, Error> {
+        if self.dir.join(POLICY).exists() { return Ok(Protection::Established); }
         if self.account.protected() {
-            let _ = self.latch_local();
-            return true;
+            self.latch_local()?;
+            return Ok(Protection::Established);
         }
-        if self.stores.values().any(|s| s.retention_protected("").unwrap_or(false)) {
-            let _ = self.latch_local();
-            return true;
+        let mut unknown = false;
+        for s in self.stores.values() {
+            match s.retention_protected("") {
+                Ok(true) => {
+                    self.latch_local()?;
+                    return Ok(Protection::Established);
+                }
+                Ok(false) => {}
+                Err(_) => unknown = true,
+            }
         }
-        false
+        Ok(if unknown { Protection::Unknown } else { Protection::BestEffort })
+    }
+
+    // protected, or not known not to be: never best effort by mistake
+    pub fn protection_established(&self) -> bool {
+        !matches!(self.protection_state(), Ok(Protection::BestEffort))
     }
 
     fn recovery_ack_hash(&self)->Result<String,Error> {

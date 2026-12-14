@@ -470,6 +470,10 @@ impl Account {
             k
         };
         for (i, l) in self.links.iter().enumerate() {
+            // protection is never taken back
+            if i > 0 && self.links[i - 1].protected && !l.protected {
+                return false;
+            }
             if i > 0 {
                 // the root's link, or a hand-over (a device's is taken only
                 // where the users log holds its new root, server.rs)
@@ -482,7 +486,8 @@ impl Account {
                     // most DEVICE_RUN in a row before the root signs again
                     if i >= MOST_LINKS - HEADROOM
                         || run > DEVICE_RUN
-                        || (l.gen == prev.gen && keys(&l.devices) == keys(&prev.devices))
+                        || (l.gen == prev.gen && keys(&l.devices) == keys(&prev.devices)
+                            && !(l.protected && !prev.protected))
                     {
                         return false;
                     }
@@ -1313,6 +1318,45 @@ mod tests {
     // What a box decodes is bounded before any check runs: devices and seals
     // per link, hand-overs per chain; and a chain whose first signature is bad
     // is refused before the rule checks
+    // A device may add the protection mark and nothing else; a later link
+    // without it, by a device or the root, is refused; a chain without it
+    // never replaces one holding it
+    #[test]
+    fn a_device_marks_protection_and_nobody_takes_it_back() {
+        let root = Keys::generate().unwrap();
+        let g0 = root.gen0();
+        let (laptop, lm) = dev(1);
+        let mut a = Account::new(root.owner());
+        a.append(root.signer(), 0, root.recovery_public(), vec![lm.clone()], &g0, None, &[]).unwrap();
+        let before = a.clone();
+        assert!(!a.protected());
+        a.mark_protected(&laptop).unwrap();
+        assert!(a.protected() && a.valid());
+        let back = Account::decode(&a.encode()).unwrap();
+        assert!(back.protected() && back.valid());
+        assert!(a.replaces(&before) && !before.replaces(&a));
+        // a second mark changes nothing: refused as any empty device link
+        let mut again = a.clone();
+        let mut l = again.links.last().unwrap().clone();
+        l.signature = laptop.sign(&again.signed(again.links.len(), &l));
+        assert!(again.push_checked(l).is_err());
+        // true to false: refused whoever signs it
+        for signer in [&laptop as &dyn KeySigner, root.signer()] {
+            let mut dropped = a.clone();
+            let mut l = dropped.links.last().unwrap().clone();
+            l.protected = false;
+            l.signer = signer.public();
+            l.devices = vec![lm.clone()];
+            l.signature = signer.sign(&dropped.signed(dropped.links.len(), &l));
+            assert!(dropped.push_checked(l).is_err());
+        }
+        // links appended later keep the mark
+        let (_, pm) = dev(2);
+        let fresh = [pm.seal];
+        a.append(&laptop, 0, root.recovery_public(), vec![lm, pm], &g0, None, &fresh).unwrap();
+        assert!(a.links.last().unwrap().protected);
+    }
+
     #[test]
     fn a_box_checks_only_bounded_chains_and_signatures_first() {
         let root = Keys::generate().unwrap();
