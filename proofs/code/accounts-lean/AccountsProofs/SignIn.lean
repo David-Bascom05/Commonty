@@ -1985,10 +1985,8 @@ theorem signin.check_root_by_device_spec (s : signin.SignIn) (n : log.Names) (a 
     rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
     exact no _ (fun h : False => h) (fun _ _ _ _ _ _ _ _ _ _ h10 _ _ => by scalar_tac)
   rename_i hfar
-  step as ⟨ s3, hs3 ⟩
-  step as ⟨ q, hq ⟩
-  have hs3v : s3.val = [] := by rw [hs3]; rfl
-  rw [hs3v] at hq
+  step as ⟨ q, hq0 ⟩
+  have hq : q = .Ok () ↔ MayTable w [] by_ .Witness := by rw [hq0]; exact Iff.rfl
   rcases q with ⟨⟩ | er
   swap
   · have hm : ¬ MayTable w [] by_ .Witness := fun h => by
@@ -2813,6 +2811,24 @@ theorem signin.root_hand_over (s : signin.SignIn) (n : log.Names) (st : signin.S
     · intro x hx
       rw [hways] at hx; rw [hvou, hend]
       simpa using (List.mem_filter.mp hx).2
+
+/-- A lost recovery key replaced from a device: a step completing it passes only for the ask
+standing in the account, made by this same device, of the root still in force, for this same
+key, a week (`WAIT`) or more of log time before, by a device still listed and vouched, the new
+key co-signing. So no device replaces the root sooner than the week its ask was shown to every
+device (and mailed), nor without an ask that was not called off. -/
+theorem signin.device_root_waits (s : signin.SignIn) (n : log.Names) (st : signin.Step) (k : Key)
+    (hcap : WaysCaps s) (h : signin.check s n st = ok (.Ok ())) (hc : st.change = .RootByDevice k) :
+    ∃ (i : ℕ) (hi : FirstReg s.accounts.val st.account i) (r : signin.RootAsk),
+      (s.accounts.val[i]'hi.1).root_ask = some r ∧ r.«by» = st.«by» ∧ r.new = k ∧
+      r.old = (s.accounts.val[i]'hi.1).root ∧ st.«by» ∈ (s.accounts.val[i]'hi.1).vouched.val ∧
+      min U64.max (r.since.val + 604800) ≤ st.«at».val ∧ st.proven = true := by
+  have hs := signin.check_spec s n st hcap
+  rw [h, WP.spec_ok] at hs
+  have hok := (hs.1 rfl).2
+  rw [hc] at hok
+  obtain ⟨i, hi, r, h1, h2, h3, h4, -, h6, h7, h8, -⟩ := hok
+  exact ⟨i, hi, r, h1, h2, h3, h4, h6, h7, h8⟩
 
 /-- `apply`: `Ok` exactly when `check` allows; a refused step changes nothing. -/
 theorem signin.apply_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step) (hcap : WaysCaps s)
