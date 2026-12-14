@@ -1090,18 +1090,19 @@ impl Client {
     }
 
     // a chain whose root moved by a device's hand-over past what is held here
-    // (a lost recovery key replaced): followed only at the root the users log
-    // holds (root_anchor); with no anchor set, as the boxes say (they take
-    // such a chain only where their read of the log holds it)
+    // (a lost recovery key replaced): followed only at the root this device
+    // stands on (`anchor`: the users log's, or the recovery key it was set up
+    // with). With no anchor known it is refused, fail closed; a device that
+    // holds no chain yet (being approved) takes what its approver wrote
     fn handed_over_ok(&self, a: &Account) -> bool {
-        let Some(anchor) = self.root_anchor else {
+        if self.account.links.is_empty() {
             return true;
-        };
+        }
         let from = self.account.common(a);
         let by_device = a.links.iter().enumerate().skip(from.max(1)).any(|(i, l)| {
             l.hand_over.is_some() && l.signer != a.root_at(i)
         });
-        !by_device || a.root() == anchor
+        !by_device || self.anchor().is_some_and(|k| a.root() == k)
     }
 
     pub fn refresh_account(&mut self) -> Result<(), Error> {

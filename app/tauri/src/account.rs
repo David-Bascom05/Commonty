@@ -876,6 +876,10 @@ impl Device {
     fn signed_in(&self, client: Client, b: Bound, transport: Zeroizing<[u8; 32]>) -> Result<(), String> {
         self.keep_bound(&b)?;
         let mut client = client;
+        // the log fetched and checked now: the root this device stands on
+        // before its first sync (a device's hand-over is followed only at it)
+        let _ = self.fresh_state();
+        client.root_anchor = self.root_anchor_seen();
         if !self.again.load(std::sync::atomic::Ordering::SeqCst) {
             self.keep_device_public(&client.device_key().public());
         }
@@ -1001,16 +1005,23 @@ impl Device {
             .collect()
     }
 
+    /// The root the users log holds for this device's account, as the log
+    /// was last fetched and checked (`fresh_state`); none while joining or
+    /// unknown, and then a device's hand-over is not followed (client.rs,
+    /// handed_over_ok)
+    pub(crate) fn root_anchor_seen(&self) -> Option<Key> {
+        let account = self.bound().filter(|b| !b.joining).and_then(|b| b.key())?;
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        rules::find(&seen.signin, &account).map(|i| seen.signin.accounts[i].root)
+    }
+
     /// The fleet's boxes into this device's catalog (net.rs, Net::learn)
     pub(crate) fn learn_boxes(&self, c: &mut Client) {
         // the root the checked log holds for this account (as last read): the
-        // device takes a chain from a checkpoint only from it or its own
-        // chain's root (storage.md, Checkpoints)
-        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let (Some(st), Some(account)) = (seen, self.bound().and_then(|b| b.key())) {
-            if let Some(i) = rules::find(&st.signin, &account) {
-                c.root_anchor = Some(st.signin.accounts[i].root);
-            }
+        // device takes a chain from a checkpoint, or a device's hand-over, only
+        // at it or its own chain's root (storage.md, Checkpoints)
+        if let Some(root) = self.root_anchor_seen() {
+            c.root_anchor = Some(root);
         }
         // the boxes it was built with (tests), as the fleet's would be
         for b in &self.cfg.boxes {

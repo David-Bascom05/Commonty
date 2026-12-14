@@ -793,8 +793,9 @@ fn a_vouched_device_hands_over_a_lost_recovery_key() {
     let (mut phone, _) = finish_join(&pd, bs[0].clone()).unwrap();
     attach(&mut phone, &bs);
     phone.sync().unwrap();
-    // the phone's users log does not hold the new root yet
-    phone.root_anchor = Some(old.owner());
+    // the phone knows no root to stand on yet: a device's hand-over is
+    // refused, fail closed; then its users log holds the old root
+    phone.root_anchor = None;
 
     let new = Keys::generate().unwrap();
     let before = a.account().gen();
@@ -814,7 +815,10 @@ fn a_vouched_device_hands_over_a_lost_recovery_key() {
     assert_eq!(a.get("f").unwrap(), data(150_000, 3));
     // the phone keeps its chain until its users log holds the new root
     phone.sync().unwrap();
-    assert_eq!(phone.account().root(), old.owner());
+    assert_eq!(phone.account().root(), old.owner(), "no anchor: refused");
+    phone.root_anchor = Some(old.owner());
+    phone.sync().unwrap();
+    assert_eq!(phone.account().root(), old.owner(), "the log still holds the old root");
     phone.root_anchor = Some(new.owner());
     phone.sync().unwrap();
     assert_eq!(phone.account().root(), new.owner());
