@@ -685,6 +685,31 @@ theorem account.witness_ok_spec (first : Hash) (links : Slice account.Link) (i :
     step as ⟨ c, hc ⟩
     rw [hc]; subst hl; simp [Vec.deref_val, hv]
 
+/-- A hand-over by a device instead of the root (`device_hands_over`): signed and witnessed by
+the same key, vouched for at the link before. -/
+def DeviceHandsOver (first : Hash) (L : List account.Link) (i : ℕ) (hi : i < L.length) : Prop :=
+  (L[i]).signer = (L[i]).witness ∧ (L[i]).signer ∈ Vouched first L i
+
+@[step]
+theorem account.device_hands_over_spec (first : Hash) (links : Slice account.Link) (i : Usize)
+    (hi : i.val < links.length) :
+    account.device_hands_over first links i ⦃ r => r = true ↔
+      DeviceHandsOver first links.val i.val (by scalar_tac) ⦄ := by
+  unfold account.device_hands_over DeviceHandsOver
+  step as ⟨ next, hnext ⟩
+  step as ⟨ v, hv ⟩
+  step as ⟨ b, hb ⟩
+  have en : links.val[i.val]'(by scalar_tac) = next := hnext.symm
+  rw [en]
+  split
+  · rename_i hbt
+    step as ⟨ c, hc ⟩
+    rw [hc]
+    simp [Vec.deref_val, hv, hb.mp hbt]
+  · rename_i hbt
+    rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
+    intro h; exact absurd (hb.mpr h) hbt
+
 /-- `k` is a device of a link before `upto` (`was_device`). -/
 def WasDevice (L : List account.Link) (upto : ℕ) (k : Hash) : Prop :=
   ∃ j, j < upto ∧ ∃ (h : j < L.length), k ∈ (L[j]).devices.val
@@ -737,11 +762,13 @@ theorem account.was_device_spec (links : Slice account.Link) (upto : Usize) (k :
   · rintro ⟨j, _, hj2, hj3, hj4⟩; exact ⟨j, hj2, hj3, hj4⟩
   · rintro ⟨j, hj2, hj3, hj4⟩; exact ⟨j, by simp, hj2, hj3, hj4⟩
 
-/-- A hand-over at link `i`: by the root in force, moving the generation and sealing the one
-before, to a key never a root before nor a device of the link before. -/
+/-- A hand-over at link `i`: by the root in force or a vouched device (`DeviceHandsOver`),
+moving the generation and sealing the one before, to a key never a root before nor a device of
+the link before. -/
 def HandOverOk (first : Hash) (L : List account.Link) (i : ℕ) (hi : i < L.length) (h1 : 1 ≤ i)
     (byRoot : Prop) : Prop :=
-  byRoot ∧ (L[i - 1]'(by omega)).gen.val < (L[i]).gen.val ∧ (L[i]).sealed_prev = true ∧
+  (byRoot ∨ DeviceHandsOver first L i hi) ∧
+    (L[i - 1]'(by omega)).gen.val < (L[i]).gen.val ∧ (L[i]).sealed_prev = true ∧
     WitnessOk first L i hi h1 ∧
     ¬ WasRoot first L i (L[i]).new_root ∧ ¬ WasDevice L i (L[i]).new_root
 
@@ -762,10 +789,14 @@ theorem account.hand_over_ok_spec (first : Hash) (links : Slice account.Link) (i
   step as ⟨ next, hnext ⟩
   have ep : links.val[i.val - 1]'(by scalar_tac) = prev := by subst hprev; congr 1; scalar_tac
   have en : links.val[i.val]'(by scalar_tac) = next := hnext.symm
+  step as ⟨ by_, hby ⟩
+  have hby' : by_ = true ↔ (byRoot = true ∨ DeviceHandsOver first links.val i.val (by scalar_tac)) := by
+    rw [hby]; cases byRoot <;> simp
   unfold HandOverOk
-  simp only [ep, en]
+  simp only [ep, en] at hby' ⊢
   split
   · rename_i hbr
+    have hbr := hby'.mp hbr
     split
     · rename_i hg
       split
@@ -798,7 +829,7 @@ theorem account.hand_over_ok_spec (first : Hash) (links : Slice account.Link) (i
       intro _ h; exfalso; scalar_tac
   · rename_i hbr
     rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
-    intro h; simp_all
+    intro h; exact absurd (hby'.mpr h) hbr
 
 @[step]
 theorem account.recovery_ok_spec (first : Hash) (links : Slice account.Link) (i : Usize)
@@ -1362,32 +1393,33 @@ theorem RootAt_after (first : Hash) (L : List account.Link) (i : ℕ) (hi : i < 
 
 /-- The headline on the code (accounts.md, storage.md: what is proved 13): in a chain
 `chain_ok` takes with a hand-over at link `i`, signed by the old root `R` (the root in force
-there), no later link is signed by `R`, no link from `i` on lists `R` as a device, and the root
-in force after any later link is not `R`. So the box's `Signers` (the root in force and the
-newest devices, `may_sign`) never accept `R` once it holds the hand-over. -/
+there) or by a vouched device of the link before witnessing it itself (a lost key replaced,
+where the users log holds the new root), no later link is signed by `R`, no link from `i` on
+lists `R` as a device, and the root in force after any later link is not `R`. So the box's
+`Signers` (the root in force and the newest devices, `may_sign`) never accept `R` once it holds
+the hand-over. -/
 theorem account.old_root_refused (first : Hash) (L : List account.Link) (h0 : 0 < L.length)
     (hfirst : FirstOk first L h0)
     (hlinks : ∀ j (hj : j < L.length) (h1 : 1 ≤ j), LinkOk first L j hj h1)
     (i : ℕ) (hi : i < L.length) (hh : (L[i]).hands_over = true) :
-    (L[i]).signer = RootAt first L i ∧
-      (∀ j (hj : j < L.length), i < j → (L[j]).signer ≠ (L[i]).signer) ∧
-      (∀ j (hj : j < L.length), i ≤ j → (L[i]).signer ∉ (L[j]).devices.val) ∧
-      (∀ u, i < u → u ≤ L.length → RootAt first L u ≠ (L[i]).signer) := by
+    ((L[i]).signer = RootAt first L i ∨ DeviceHandsOver first L i hi) ∧
+      (∀ j (hj : j < L.length), i < j → (L[j]).signer ≠ RootAt first L i) ∧
+      (∀ j (hj : j < L.length), i ≤ j → RootAt first L i ∉ (L[j]).devices.val) ∧
+      (∀ u, i < u → u ≤ L.length → RootAt first L u ≠ RootAt first L i) := by
   have hi1 : 1 ≤ i := by
     rcases Nat.eq_zero_or_pos i with h | h
     · subst h; simp [hfirst.2.1] at hh
     · exact h
   have hlink := hlinks i hi hi1
-  -- the hand-over is the root's: RecOk at i
+  -- the hand-over is the root's or a vouched device's: RecOk at i
   have hrec := hlink.2.2.2.1
   unfold RecOk at hrec
   rw [if_pos hh] at hrec
   obtain ⟨hby, _, _, _, hfresh, _⟩ := hrec
-  set R := (L[i]).signer with hR
-  have hRroot : R = RootAt first L i := hby
-  -- R was a root before i, so a root at or before any later point
+  set R := RootAt first L i with hR
+  -- R is the root before i, so a root at or before any later point
   have hRwas : ∀ u, i ≤ u → WasRoot first L u R := fun u hu =>
-    WasRoot.mono hu (hRroot ▸ RootAt_was first L i (by omega))
+    WasRoot.mono hu (RootAt_was first L i (by omega))
   -- every root handed over to at or after i is not R
   have hnew : ∀ m (hm : m < L.length), i ≤ m → (L[m]).hands_over = true → (L[m]).new_root ≠ R := by
     intro m hm him hmh he
@@ -1405,11 +1437,11 @@ theorem account.old_root_refused (first : Hash) (L : List account.Link) (h0 : 0 
     intro j hj hij hd
     have := (hlinks j hj (by omega)).2.2.2.2 R hd
     exact this (hRwas (j + 1) (by omega))
-  refine ⟨hRroot, ?_, hdev, hroots⟩
+  refine ⟨hby, ?_, hdev, hroots⟩
   intro j hj hij he
   have hl := (hlinks j hj (by omega)).1
   rcases hl with h | h
-  · exact hroots j hij (by omega) (h ▸ he ▸ rfl)
+  · exact hroots j hij (by omega) (by rw [← h]; exact he)
   · rw [he] at h; exact hdev (j - 1) (by omega) (by omega) h
 
 /-- Every generation made after a hand-over to the new root, until the next hand-over, is sealed

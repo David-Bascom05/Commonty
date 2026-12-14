@@ -531,8 +531,24 @@ def account.witness_ok
     let l ← Slice.index_usize links i
     account.contains_key s l.witness
 
+/-- [commonty_storage_core::account::device_hands_over]:
+    Source: 'core/storage/core/src/account.rs', lines 247:0-251:1
+    Visibility: public -/
+def account.device_hands_over
+  (first : Array Std.U8 32#usize) (links : Slice account.Link) (i : Std.Usize)
+  :
+  Result Bool
+  := do
+  let next ← Slice.index_usize links i
+  let v ← account.vouched first links i
+  let b ← account.same_hash next.signer next.witness
+  if b
+  then let s := alloc.vec.Vec.deref v
+       account.contains_key s next.signer
+  else ok false
+
 /-- [commonty_storage_core::account::was_device]: loop 0:
-    Source: 'core/storage/core/src/account.rs', lines 260:4-267:1
+    Source: 'core/storage/core/src/account.rs', lines 272:4-279:1
     Visibility: public -/
 @[rust_loop]
 def account.was_device_loop
@@ -557,7 +573,7 @@ def account.was_device_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::account::was_device]:
-    Source: 'core/storage/core/src/account.rs', lines 258:0-267:1
+    Source: 'core/storage/core/src/account.rs', lines 270:0-279:1
     Visibility: public -/
 @[reducible]
 def account.was_device
@@ -567,7 +583,7 @@ def account.was_device
   account.was_device_loop links upto k 0#usize
 
 /-- [commonty_storage_core::account::hand_over_ok]:
-    Source: 'core/storage/core/src/account.rs', lines 245:0-254:1 -/
+    Source: 'core/storage/core/src/account.rs', lines 257:0-266:1 -/
 def account.hand_over_ok
   (first : Array Std.U8 32#usize) (links : Slice account.Link) (i : Std.Usize)
   (by_root : Bool) :
@@ -576,7 +592,11 @@ def account.hand_over_ok
   let i1 ← i - 1#usize
   let prev ← Slice.index_usize links i1
   let next ← Slice.index_usize links i
-  if by_root
+  let «by» ←
+    if by_root
+    then ok true
+    else account.device_hands_over first links i
+  if «by»
   then
     if next.gen > prev.gen
     then
@@ -596,7 +616,7 @@ def account.hand_over_ok
   else ok false
 
 /-- [commonty_storage_core::account::hands_over_after]: loop 0:
-    Source: 'core/storage/core/src/account.rs', lines 272:4-279:1
+    Source: 'core/storage/core/src/account.rs', lines 284:4-291:1
     Visibility: public -/
 @[rust_loop]
 def account.hands_over_after_loop
@@ -613,7 +633,7 @@ def account.hands_over_after_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::account::hands_over_after]:
-    Source: 'core/storage/core/src/account.rs', lines 270:0-279:1
+    Source: 'core/storage/core/src/account.rs', lines 282:0-291:1
     Visibility: public -/
 @[reducible]
 def account.hands_over_after
@@ -621,7 +641,7 @@ def account.hands_over_after
   account.hands_over_after_loop links «from»
 
 /-- [commonty_storage_core::account::backed_from]: loop 0:
-    Source: 'core/storage/core/src/account.rs', lines 291:4-300:1
+    Source: 'core/storage/core/src/account.rs', lines 303:4-312:1
     Visibility: public -/
 @[rust_loop]
 def account.backed_from_loop
@@ -664,7 +684,7 @@ def account.backed_from_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::account::backed_from]:
-    Source: 'core/storage/core/src/account.rs', lines 287:0-300:1
+    Source: 'core/storage/core/src/account.rs', lines 299:0-312:1
     Visibility: public -/
 def account.backed_from
   (links : Slice account.Link) («from» : Std.Usize)
@@ -676,7 +696,7 @@ def account.backed_from
   account.backed_from_loop links v «from»
 
 /-- [commonty_storage_core::account::race_wins]:
-    Source: 'core/storage/core/src/account.rs', lines 314:0-320:1
+    Source: 'core/storage/core/src/account.rs', lines 326:0-332:1
     Visibility: public -/
 def account.race_wins
   (first : Array Std.U8 32#usize) (held : Slice account.Link)
@@ -709,7 +729,7 @@ def account.race_wins
         else ok false
 
 /-- [commonty_storage_core::account::recovery_ok]:
-    Source: 'core/storage/core/src/account.rs', lines 323:0-329:1 -/
+    Source: 'core/storage/core/src/account.rs', lines 335:0-341:1 -/
 def account.recovery_ok
   (first : Array Std.U8 32#usize) (links : Slice account.Link) (i : Std.Usize)
   (by_root : Bool) :
@@ -724,7 +744,7 @@ def account.recovery_ok
     account.same_hash l.recovery l1.recovery
 
 /-- [commonty_storage_core::account::links_ok]:
-    Source: 'core/storage/core/src/account.rs', lines 331:0-358:1 -/
+    Source: 'core/storage/core/src/account.rs', lines 343:0-370:1 -/
 def account.links_ok
   (first : Array Std.U8 32#usize) (root : Array Std.U8 32#usize)
   (links : Slice account.Link) (i : Std.Usize) :
@@ -770,7 +790,7 @@ def account.links_ok
 partial_fixpoint
 
 /-- [commonty_storage_core::account::chain_ok]:
-    Source: 'core/storage/core/src/account.rs', lines 364:0-377:1
+    Source: 'core/storage/core/src/account.rs', lines 376:0-389:1
     Visibility: public -/
 def account.chain_ok
   (first : Array Std.U8 32#usize) (links : Slice account.Link) :
@@ -799,20 +819,20 @@ def account.chain_ok
     else ok false
 
 /-- [commonty_storage_core::account::opens]:
-    Source: 'core/storage/core/src/account.rs', lines 381:0-383:1
+    Source: 'core/storage/core/src/account.rs', lines 393:0-395:1
     Visibility: public -/
 def account.opens (held : Std.U64) (bundle_gen : Std.U64) : Result Bool := do
   ok (bundle_gen <= held)
 
 /-- [commonty_storage_core::account::needs_rewrite]:
-    Source: 'core/storage/core/src/account.rs', lines 386:0-388:1
+    Source: 'core/storage/core/src/account.rs', lines 398:0-400:1
     Visibility: public -/
 def account.needs_rewrite
   (bundle_gen : Std.U64) (current : Std.U64) : Result Bool := do
   ok (bundle_gen < current)
 
 /-- [commonty_storage_core::account::next_rewrite]: loop 0:
-    Source: 'core/storage/core/src/account.rs', lines 394:4-401:1
+    Source: 'core/storage/core/src/account.rs', lines 406:4-413:1
     Visibility: public -/
 @[rust_loop]
 def account.next_rewrite_loop
@@ -832,7 +852,7 @@ def account.next_rewrite_loop
 partial_fixpoint
 
 /-- [commonty_storage_core::account::next_rewrite]:
-    Source: 'core/storage/core/src/account.rs', lines 392:0-401:1
+    Source: 'core/storage/core/src/account.rs', lines 404:0-413:1
     Visibility: public -/
 @[reducible]
 def account.next_rewrite
@@ -840,7 +860,7 @@ def account.next_rewrite
   account.next_rewrite_loop gens current 0#usize
 
 /-- [commonty_storage_core::account::may_replace]:
-    Source: 'core/storage/core/src/account.rs', lines 415:0-423:1
+    Source: 'core/storage/core/src/account.rs', lines 427:0-435:1
     Visibility: public -/
 def account.may_replace
   (stored : Std.U64) (new : Std.U64) (common : Std.U64) (fork_by_root : Bool)
