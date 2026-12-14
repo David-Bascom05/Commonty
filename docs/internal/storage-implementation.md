@@ -153,6 +153,28 @@ Remaining gaps, stated rather than closed:
 - No HDD latency, peak RSS under mixed load or large-history throughput has
   been measured on real ZFS; the bounds above are counts, not SLOs.
 
+## Handoff (retention-a, 2026-12-14)
+
+Final reconciliation state at the head of storage-retention:
+
+- Passing: full `core/storage` cargo suite, clippy -D warnings on the
+  storage crates, the CI app clippy (run in `nix develop .#commonty-app`),
+  `storage-config`, and the `storage-retention` ZFS VM (laptop). The Nix
+  `storage` check passed on GitHub at ff1c0fff; it needs a run at the head.
+- Failing, not yet root-caused: `storage-disks` (laptop) fails at
+  "each box takes a piece before either takes a second" with `no room on the
+  boxes for 3 pieces`. `commonty-storage status` (printed by the test) shows
+  a1 up and a2 UNREACHABLE within 0.4 s, so it is not a busy wait. The same
+  test passes on main (18b280a3). Its first subtest was failing before
+  because the authority started before the test's pools; that is fixed.
+  Next: find why the device cannot reach a2 (its direct route answers
+  immediately; neither box logs an alert or a refusal).
+- Not yet run at the head: `storage-boxes` (six VMs; use ghbuild, the
+  laptop cannot hold them at 2 GiB each).
+- Memory floor in practice: a 2048 MiB VM reports MemTotal of about
+  1,927 MiB, which gives exactly one network frame and one authority worker.
+  The floor holds but leaves no concurrency; real boxes have 8 GB or more.
+
 ## Explicit assumptions and deferred work
 
 - Physical home labels are trusted owner enrollment facts, not server claims.
