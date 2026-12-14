@@ -142,17 +142,14 @@ Remaining gaps, stated rather than closed:
   use the strictly walked parent.
 - The live store is still listed once per snapshot maintenance run to find
   which snapshot-held versions are still live.
-- Owned by the network work (retention-b; per-instance budget, backpressure,
-  explicit busy): `files_survive_a_box_going_away_and_coming_back`
-  (net/tests/net.rs) failed once at fd58290d with `NotEnoughPieces { have: 1,
-  need: 2 }` and passed at 1f60d0c1 and on GitHub at a0ab1d0e. Cause: the
-  frame budget (`resource::network()`, at most four frames) is process-wide
-  and refuses by dropping the stream (`noise.rs`, `link.rs`, `service.rs`,
-  plus two streams per connection). The test runs four boxes in one process,
-  so parallel reads can exceed it, and the client counts a refused piece as
-  missing. storage.md says an operation that cannot fit "reports pending or
-  unavailable"; a dropped stream is indistinguishable from a missing piece.
-  The same can fail real reads on a busy box.
+- Resolved by retention-b and retention-c: the process-wide frame budget that
+  dropped streams (per-server budgets, bounded wait, explicit busy), and the
+  net suite's load failures (see the retention-c notes below). Repair state
+  and peer observations are per daemon (`one_daemon_shares_repair_state_and_separate_daemons_do_not`).
+- A box that stores needs 2 GiB of memory (storage.md, Bounded hardware work).
+  The capability rule withholds storage below it (`storage-config` check), and
+  a box running below it anyway answers unavailable and alerts
+  (`a_box_below_the_memory_floor_answers_unavailable_instead_of_exiting`).
 - No HDD latency, peak RSS under mixed load or large-history throughput has
   been measured on real ZFS; the bounds above are counts, not SLOs.
 
