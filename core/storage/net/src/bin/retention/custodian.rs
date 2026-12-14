@@ -647,9 +647,10 @@ fn register_checkpoint(state:&Path,kind:&str,a:&str,b:&str,views:&[&Path])->io::
 }
 fn remove_view_checkpoints(state:&Path,view:&Path,budget:&mut usize)->io::Result<()> {
     let mut index=commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(state),true)?;
-    let records=index.lookup(&checkpoint_view(view))?;
+    let mut records=Vec::new();let take=(*budget).min(64);
+    index.each_reference(&checkpoint_view(view),&mut |ledger|{records.push(ledger.to_string());Ok(records.len()<take)})?;
     index.begin_batch()?;
-    for ledger in records.into_iter().take((*budget).min(64)) {
+    for ledger in records {
         let fields:Vec<_>=ledger.split('/').collect();
         if fields.len()!=4||fields[0]!="checkpoint"||!fields[2..].iter().all(|v|v.len()==64&&v.bytes().all(|b|b.is_ascii_hexdigit())){continue;}
         let directory=match fields[1]{"root"=>"source-audits","pins"=>"pin-audits","coverage"=>"coverage-audits",_=>continue};
@@ -894,7 +895,8 @@ mod tests {
         assert!(make(binding.clone(),[8;32]).get(&path).unwrap().is_none());
         for field in 0..4 {let mut changed=binding.clone();match field{0=>changed.dataset_guid+=1,1=>changed.snapshot_guid+=1,2=>changed.ledger_generation.push(99),_=>changed.capture_generation.push(99)};assert!(make(changed,[7;32]).get(&path).unwrap().is_none());}
         let mut index=commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&dir.path().join("state")),true).unwrap();
-        for row in index.lookup(path.to_str().unwrap()).unwrap(){index.remove(&row).unwrap();}
+        let mut rows=Vec::new();index.each_reference(path.to_str().unwrap(),&mut |row|{rows.push(row.to_string());Ok(true)}).unwrap();
+        for row in rows{index.remove(&row).unwrap();}
         index.replace(&format!("memo/{digest}/{}","00".repeat(32)),"",&[path.to_str().unwrap().into()]).unwrap();
         assert!(make(binding,[7;32]).get(&path).unwrap().is_none());
     }
@@ -1339,12 +1341,17 @@ impl commonty_storage::retention_lifecycle::SnapshotMemo for RootMemo {
     fn get(&mut self,path:&Path)->io::Result<Option<String>>{
         let name=path.to_str().ok_or_else(||bad("non-UTF8 verification path"))?;
         let index=match commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&self.state),false){Ok(index)=>index,Err(_)=>return Ok(None)};
-        let rows=match index.lookup(name){Ok(rows)=>rows,Err(_)=>return Ok(None)};
-        for row in rows {
-            let fields:Vec<_>=row.split('/').collect();if fields.len()!=3 || fields[0]!="memo" || fields[1].len()!=64{continue;}
-            let (_,message)=self.context(path,fields[1])?;let expected=blake3::keyed_hash(&self.key,&message).to_hex().to_string();
-            if expected.as_bytes().iter().zip(fields[2].as_bytes()).fold(expected.len()^fields[2].len(),|diff,(a,b)|diff|usize::from(a^b))==0{return Ok(Some(fields[1].into()));}
-        }Ok(None)
+        // the first memo whose MAC checks, read one ledger at a time
+        let mut found=None;let mut failed=None;
+        if index.each_reference(name,&mut |row|{
+            let fields:Vec<_>=row.split('/').collect();if fields.len()!=3 || fields[0]!="memo" || fields[1].len()!=64{return Ok(true);}
+            let message=match self.context(path,fields[1]){Ok((_,message))=>message,Err(e)=>{failed=Some(e);return Ok(false);}};
+            let expected=blake3::keyed_hash(&self.key,&message).to_hex().to_string();
+            if expected.as_bytes().iter().zip(fields[2].as_bytes()).fold(expected.len()^fields[2].len(),|diff,(a,b)|diff|usize::from(a^b))==0{found=Some(fields[1].to_string());return Ok(false);}
+            Ok(true)
+        }).is_err(){return Ok(None);}
+        if let Some(e)=failed{return Err(e);}
+        Ok(found)
     }
     fn remember(&mut self,path:&Path,digest:&str)->io::Result<()>{
         let (owner,message)=self.context(path,digest)?;let mac=blake3::keyed_hash(&self.key,&message).to_hex();
@@ -1381,7 +1388,7 @@ pub fn drain_checkpoint_gc(cfg:&BoxConfig)->io::Result<()> {
             let prefix=format!("{}/",view.to_str().ok_or_else(||bad("non-UTF8 checkpoint scope"))?.trim_end_matches('/'));
             let mut index=commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&state),true)?;
             while budget>0 {let count=index.remove_memos(&prefix,budget.min(128))?;budget-=count;
-                if count==0{if !index.lookup(&checkpoint_view(&view))?.is_empty(){break;}commonty_storage::nofollow::remove_file(entry.path())?;fs::File::open(state.join("verification-gc"))?.sync_all()?;break;}
+                if count==0{if index.referenced(&checkpoint_view(&view))?{break;}commonty_storage::nofollow::remove_file(entry.path())?;fs::File::open(state.join("verification-gc"))?.sync_all()?;break;}
             }
         }
     }Ok(())

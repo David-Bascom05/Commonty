@@ -44,6 +44,8 @@ const RUN: usize = if cfg!(test) { 100 } else { 32 * 1024 };
 // merges sort instead
 const FILTER: u64 = if cfg!(test) { 64 } else { 64 * 1024 };
 const MAX_LEVELS: usize = 32;
+/// The longest ledger id: they are hashes and short fixed paths.
+pub const LEDGER_ID: usize = 256;
 
 struct Pending { refs: Sorter<Pair>, rows: Sorter<RowItem>, seen: BTreeMap<String, Option<Row>>, rebuild: bool }
 
@@ -113,6 +115,7 @@ impl ReferenceIndex {
     /// a sort run, however many names there are.
     pub fn replace_streamed(&mut self, ledger: &str, owner: &str, names: ReplayNames<'_>) -> io::Result<()> {
         self.writable()?;
+        if ledger.is_empty() || ledger.len() > LEDGER_ID { return Err(bad("malformed ledger id")); }
         let mut hash = blake3::Hasher::new();
         hash.update(owner.as_bytes());
         let mut weight = ledger.len() as u64 + owner.len() as u64 + 64;
@@ -148,16 +151,50 @@ impl ReferenceIndex {
         if !self.batch { self.flush()?; }
         Ok(())
     }
-    /// Every ledger naming `name`.
-    pub fn lookup(&self, name: &str) -> io::Result<Vec<String>> {
-        let mut out = BTreeSet::new();
+    /// Every ledger naming `name`, one at a time to `visit`, which returns
+    /// whether to go on. Memory is a page per tree level of each level,
+    /// however many ledgers name it; a malformed ledger id is an error.
+    pub fn each_reference(&self, name: &str, visit: &mut dyn FnMut(&str) -> io::Result<bool>) -> io::Result<()> {
+        let row_pages: Vec<PageDir> = self.root.levels.iter().map(|l| self.pages(l)).collect();
         for (at, level) in self.root.levels.iter().enumerate() {
             let pages = self.pages(level);
-            for (_, ledger) in paged::equal_range(&pages, &level.refs, &|p: &Pair| p.0.as_str().cmp(name))? {
-                if self.newest(&ledger, at)? { out.insert(ledger); }
+            // the ledgers come in order, so the rows of this level and the
+            // newer ones are walked beside them, each cursor only forward
+            let mut rows: Vec<Option<std::iter::Peekable<Cursor<RowItem>>>> = (0..=at).map(|_| None).collect();
+            for pair in Cursor::seek(&pages, &level.refs, &|p: &Pair| p.0.as_str().cmp(name))? {
+                let (found, ledger) = pair?;
+                if found != name { break; }
+                if ledger.is_empty() || ledger.len() > LEDGER_ID { return Err(bad("malformed ledger id")); }
+                // a ledger's live pairs are in one level only: its newest
+                let mut newest = None;
+                for (i, cursor) in rows.iter_mut().enumerate() {
+                    if cursor.is_none() {
+                        *cursor = Some(Cursor::seek(&row_pages[i], &self.root.levels[i].rows, &|r: &RowItem| r.0.as_str().cmp(&ledger))?.peekable());
+                    }
+                    let cursor = cursor.as_mut().ok_or_else(|| bad("row cursor"))?;
+                    while matches!(cursor.peek(), Some(Ok((id, _))) if *id < ledger) { cursor.next(); }
+                    if let Some(Err(_)) = cursor.peek() { return Err(cursor.next().and_then(|r| r.err()).unwrap_or_else(|| bad("rows"))); }
+                    if let Some(Ok((id, row))) = cursor.peek() {
+                        if *id == ledger { newest = Some((i, row.is_some())); break; }
+                    }
+                }
+                if newest == Some((at, true)) && !visit(&ledger)? { return Ok(()); }
             }
         }
-        Ok(out.into_iter().collect())
+        Ok(())
+    }
+    /// Whether any ledger names `name`.
+    pub fn referenced(&self, name: &str) -> io::Result<bool> {
+        let mut any = false;
+        self.each_reference(name, &mut |_| { any = true; Ok(false) })?;
+        Ok(any)
+    }
+    #[cfg(test)]
+    fn lookup(&self, name: &str) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        self.each_reference(name, &mut |l| { out.push(l.to_string()); Ok(true) })?;
+        out.sort();
+        Ok(out)
     }
     /// Reclaim only checkpoint acceleration rows for a destroyed immutable
     /// view: at most `limit` memo ledgers naming something under `prefix`.
