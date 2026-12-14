@@ -14,6 +14,15 @@ crate, and feature flags that pull in more than we use.
 Verdicts: **Keep**, **Replace** (with what is named), **Remove** (declared but
 unused, or covered by what is already there).
 
+A new direct dependency gets a row here in the same pull request; cargo-deny
+(`deny.toml`, run on every pull request) refuses advisories, licences outside
+the list and sources other than crates.io.
+
+Feature flags were checked crate by crate: no crate asks for tokio's `full`;
+each feature asked for is used (clap's `env` included), and Cargo unifies
+tokio's across the workspace anyway, so trimming one crate's list would
+build nothing less.
+
 Crate names drop the `commonty-` prefix. (d) dev-dependency, (b) build
 dependency, (t) target-specific.
 
@@ -21,7 +30,7 @@ dependency, (t) target-specific.
 
 | Dependency | Used by | For | Verdict |
 |---|---|---|---|
-| ab_glyph | photos-render | filling glyph outlines for text drawn into pictures | **Keep**; takes over kerning from rustybuzz |
+| ab_glyph | photos-render | filling glyph outlines for text drawn into pictures | **Keep**, at 0.2.33 (0.2.32 brought the yanked owned_ttf_parser 0.25.1) |
 | aes-gcm 0.10 | feed, mail | AES-GCM sealing | **Keep**: crypto |
 | ammonia | app-core | sanitising mail HTML before it is shown | **Keep**: untrusted-input parser, XSS |
 | anyhow | cli (24 files) | error context in the admin's command | **Keep** |
@@ -43,7 +52,7 @@ dependency, (t) target-specific.
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | flate2 | git, photos-store | zlib/deflate | **Keep**: compression |
-| fs2 | ci-executor | file locks, free disk space | **Replace**: std `File::lock` for the locks; free space through `statvfs` (libc) and `GetDiskFreeSpaceExW` (windows-sys), both already dependencies. Unmaintained since 2018 |
+| fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
 | getrandom 0.2 / 0.3 | 16 crates | OS randomness | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
 | gix, gix-pack | git, git-view, git-box | reading and writing git objects and packs | **Keep**: untrusted parser, data loss |
@@ -63,12 +72,12 @@ dependency, (t) target-specific.
 | num-bigint 0.5 | app | SRP for AirPlay pairing | **Keep**: crypto arithmetic |
 | objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication | app, app-keystore (t macOS) | macOS bindings | **Keep**: platform binding |
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
-| openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; update (libcrux advisories) |
-| p256 0.13 | feed, storage-net | ECDSA P-256, ECIES notify seal | **Keep**: crypto |
+| openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; at 0.9.2 / 0.6.0 (hpke-rs 0.7, libcrux fixed) |
+| p256 | feed, storage-net | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
 | poly1305 0.8 | photos-import | libsodium secretstream | **Keep**: crypto |
 | proptest | 15 crates (d) | property tests | **Keep**: it guards storage |
 | qrcode | app | the sign-in QR code | **Keep** |
-| rand_chacha 0.3 (d) | control-worker | a seeded RNG for a test RSA key | **Replace** with what rsa 0.10's test key needs (rand_core 0.10 or a fixed key) |
+| rand_chacha (d) | control-worker | a seeded RNG for a test RSA key | **Keep**, at 0.10 (rsa 0.10's); 0.3 went with rsa 0.9 |
 | rand_core 0.6 | accounts, accounts-worker | `OsRng` for crypto_box and opaque-ke APIs | **Keep**: those APIs take it |
 | rayon | photos-store, storage | parallel encode/erasure of pieces | **Keep** |
 | rcgen | transport, network-testing, transport-testing, app (d) | self-signed certificates for QUIC/TLS | **Keep**: TLS |
@@ -76,27 +85,27 @@ dependency, (t) target-specific.
 | regex | movies-core | parsing film and episode file names | **Keep** |
 | reqwest | app (t desktop) | the release list over the updater's TLS | **Keep**: tauri-plugin-updater brings it anyway (unavoidable with Tauri's updater) |
 | ring | app | Chromecast device auth, rustls provider | **Keep**: crypto |
-| rsa 0.9 / 0.10 (d) | control-worker / app | RS256 OIDC tokens in the control Worker; a test Chromecast key in the app | **Keep** 0.10 in app tests (ring cannot make RSA keys); control-worker: see Fixes |
+| rsa 0.10 | control-worker, app (d) | RS256 OIDC tokens in the control Worker; a test Chromecast key in the app | **Keep**, 0.10 in both (0.9 had Marvin, RUSTSEC-2023-0071). ring would need its C cross-compiled for the Worker's wasm; ring cannot make RSA keys for the app's test |
 | rustix | storage | `statvfs` | **Keep**: syscalls (storage-retention adds the `net` feature) |
 | rustls, rustls-webpki | app, git-testing, network-testing, storage-net, transport* | TLS, certificate chains | **Keep**: TLS |
 | rustls-pki-types | transport | — | **Remove**: unused (rustls re-exports it) |
-| rustybuzz | photos-render | text shaping for captions | **Remove**: unmaintained (with ttf-parser); ab_glyph's kerning is enough, and editor and export share the renderer, so they stay consistent |
+| rustybuzz | photos-render | text shaping for words on photos | **Keep**: unmaintained, but Public Sans kerns only in GPOS, which ab_glyph does not read; without it an export no longer matches the editor (tests/text.rs). Listed in deny.toml |
 | secret-service, zvariant | app-keystore (t Linux) | the desktop keyring | **Keep**: platform binding (zbus_names/zvariant unmaintained warnings come with it) |
 | security-framework | app-keystore (t macOS) | Keychain | **Keep**: platform binding |
 | serde | 32 crates | (de)serialisation | **Keep**: data; **Remove** from accounts client and network-testing (unused) |
-| serde_json | 37 crates | JSON | **Keep**: untrusted parser; update to 1.0.157 |
-| serde_yaml | ci-executor, ci-workflow | reading workflow YAML | **Replace** with serde-saphyr: serde_yaml is deprecated and unmaintained, and the input is untrusted |
+| serde_json | 37 crates | JSON | **Keep**: untrusted parser; at 1.0.157 (RUSTSEC-2026-0649, -0650, -0659 fixed) |
+| serde_yaml | ci-executor, ci-workflow | reading workflow YAML | **Replaced** by yaml_serde (the YAML organisation's continuation of serde_yaml: same parser, emitter and refusals); serde_yaml was deprecated and the input is untrusted |
 | sha1 0.10 | git | git object ids | **Keep**: crypto |
 | sha2 0.10 | 19 crates | SHA-256/512 | **Keep**: crypto |
-| smoltcp | network | userspace TCP/IP | **Keep**: network stack; update (heapless advisories) |
+| smoltcp | network | userspace TCP/IP | **Keep**: network stack; at 0.14 (heapless 0.9) |
 | snow | storage-net | Noise handshake | **Keep**: crypto |
-| ssh-key | 12 crates | parsing and signing SSH keys | **Keep**: key parser, signatures |
+| ssh-key | 12 crates | parsing and signing SSH keys, SSHSIG | **Keep**: key parser, signatures; at 0.7 (crypto-bigint 0.7, curve25519-dalek 5.1) |
 | tar | ci-executor, ci-testing, git, git-box (d) | archives | **Keep**: untrusted archive parser |
 | tauri, tauri-build (b), tauri-plugin-autostart, -dialog, -opener, -updater | app | the app | **Keep**: unavoidable |
 | tempfile | 24 crates (d), transport-testing | temporary directories in tests | **Keep** |
 | tokio | 12 crates | async runtime | **Keep**: unavoidable for iroh, axum |
 | tokio-tungstenite, tungstenite | app, storage-net, transport-testing, control-agent, mail-box | websockets | **Keep**: untrusted frame parser; one stack (tokio-tungstenite wraps the same tungstenite) |
-| tokio-util | git-box | `ReaderStream` for a download body | **Replace**: one `futures_util::stream::unfold` over the reader, futures-util already being in the tree |
+| tokio-util | git-box | `ReaderStream` for a download body | **Keep**: in the tree through hyper's h2 and iroh anyway; one line here |
 | toml | git | reading a pushed package's Cargo.toml | **Keep**: untrusted parser |
 | tracing-subscriber | network-testing, transport-testing | log output of two test programs | **Keep** |
 | tss-esapi | app-keystore (t Linux) | TPM | **Keep**: platform binding, keys |
@@ -112,36 +121,77 @@ dependency, (t) target-specific.
 Unused internal dependency, removed with the above: ci-client's
 `commonty-accounts-worker`.
 
-## Fixes to what is kept
+## What changed (2026-12-14)
 
-Advisories (`cargo audit`, 2026-12-14) and what is done about each:
+One pull request each, merged in this order:
 
-- **libcrux-aesgcm, -chacha20poly1305, -kem, -secrets, -sha3** (via hpke-rs
-  via openmls 0.8.3): update openmls. Group state and messages must still
-  read; checked with test vectors before and after.
-- **serde_json 1.0.154**: lockfile update to 1.0.157.
-- **serde 1.0.229** (yanked): lockfile update to 1.0.230.
-- **curve25519-dalek 4.1.3** (AVX-512 backend): 4.x enables that backend only
-  when compiled with nightly; every build here is stable, so the bug is not
-  reachable. 4.x stays as long as crypto_box 0.9, opaque-ke 4 and snow need
-  it (none has a stable release on curve25519-dalek 5). Ignored in deny.toml
-  with that reason.
-- **crypto-bigint 0.5.5** (via elliptic-curve 0.13, i.e. p256 0.13 and
-  ssh-key 0.6): the RustCrypto 0.11 generation (p256 0.14, ssh-key 0.7), with
-  wire-format test vectors before and after.
-- **rsa 0.9.10** (Marvin): control-worker signs RS256 in wasm. ring would
-  need its C compiled to wasm32 in the Worker build; rsa 0.10, already in the
-  tree, is the patched release, and stays in the Worker (decided 2026-12-14). PKCS#1 v1.5 signatures are deterministic, so a
-  fixed key and message give the same bytes before and after.
-- **heapless 0.8** (unsound, via smoltcp 0.12): smoltcp 0.14 uses heapless 0.9.
-- Unmaintained, all transitive except serde_yaml and rustybuzz: chrono
-  (iroh's netwatch, the `worker` crate), serde_yaml/unsafe-libyaml,
-  rustybuzz/ttf-parser, zbus_names/zvariant (zbus, secret-service,
-  tauri-plugin-opener), proc-macro-error2 (openmls' libcrux, hax). Those we
-  cannot drop are listed in deny.toml with who brings them.
+- #256: commonty-agent's process tests find a `sleep` in the Nix build
+  (the `git` check had been red since 2026-12-10).
+- The `git` check's second failure: the repository list after a lock comes
+  from the last complete list kept on the device.
+- #257: this audit; serde_json 1.0.157, serde 1.0.230; unused declarations
+  removed.
+- Fixes: fs2 replaced by std's file locks and rustix's statvfs; smoltcp
+  0.14 (heapless 0.9); the control Worker's RS256 on rsa 0.10; ab_glyph
+  0.2.33 (off the yanked owned_ttf_parser).
+- serde_yaml replaced by yaml_serde (the YAML organisation's continuation:
+  same parser, emitter and refusals; a key given twice is refused, tested).
+- openmls 0.9.2 (hpke-rs 0.7, libcrux fixed).
+- p256 0.14 and ssh-key 0.7 (crypto-bigint 0.7 for our P-256 and SSHSIG).
+- cargo-deny on every pull request (`deny.toml`, `.github/workflows/deps.yml`),
+  required on main.
 
-Duplicate versions: 95 crates. The RustCrypto 0.10/0.11 split is the bulk;
-it collapses only as far as crypto_box, opaque-ke, snow and voprf allow.
+How the crypto changes were checked, outside the repository (scratch
+harnesses linking both versions):
+
+- rsa 0.9 and 0.10: the same PKCS#1 v1.5 signature bytes for the same key.
+  In the repository: the Worker's token checked against ring.
+- openmls 0.8.3 and 0.9.2 with the key sets' own configuration: rings saved
+  by 0.8.3 load in 0.9.2 and derive the same exporter secret; commits,
+  welcomes and messages are read across versions both ways. 0.9.2's saved
+  state does not load in 0.8.3 (no downgrade; the updater refuses one).
+- p256 0.13 and 0.14: public points, ECDH, the preview reduce, ECDSA (DER
+  and r||s), low-s, SPKI, on 2,970 keys. In the repository: notify's
+  derivations and a signature pinned as 0.13 made them.
+- ssh-key 0.6 and 0.7: 768 Ed25519 SSHSIGs byte for byte; 0.6's P-256
+  SSHSIGs verify in 0.7. In the repository: OpenSSH 9.6 SSHSIG vectors.
+
+## What deny.toml still lets through, and why
+
+- curve25519-dalek 4.1.3 (RUSTSEC-2026-0620): the AVX-512 backend is
+  nightly-only in 4.x; every build is stable. Kept by crypto_box 0.9,
+  opaque-ke 4 and snow 0.9 (no stable release on 5.x).
+- crypto-bigint 0.5.5 (RUSTSEC-2026-0387): only under openmls_rust_crypto
+  0.6's hpke-rs-rust-crypto (p256/p384/k256 0.13), whose P-curves the key
+  sets' ciphersuite never reaches. Drop at openmls 0.10.
+- rustybuzz and ttf-parser (unmaintained): Public Sans kerns only in GPOS,
+  which ab_glyph does not read; without rustybuzz an export no longer
+  matches the editor's canvas (photos-render's text test). ttf-parser
+  comes with ab_glyph either way. harfrust, rustybuzz's maintained
+  successor, would be a new dependency.
+- chrono (unmaintained): iroh's netwatch and the `worker` crate.
+- zvariant, zvariant_derive, zbus_names (unmaintained): zbus, under
+  secret-service, tauri-plugin-opener and the app's logind watch.
+- proc-macro-error2 (unmaintained), if reported: openmls' hax/libcrux macros.
+
+## Duplicate versions
+
+cargo-deny warns on each. Those that stay, and why:
+
+- The RustCrypto 0.10 and 0.11 generations (sha2, hmac, hkdf, aes-gcm,
+  digest, cipher and their families): crypto_box, opaque-ke, snow, openmls'
+  providers and our ed25519-dalek 2 are on 0.10; iroh, hpke, ssh-key 0.7,
+  p256 0.14 and rsa 0.10 on 0.11. ed25519-dalek 2 to 3 across 24 crates was
+  left (churn, not a fix).
+- rand 0.8/0.9/0.10, getrandom 0.2/0.3/0.4, rand_core: the same split, and
+  iroh's.
+- base64 0.21/0.22/0.23: ours is 0.22; reqwest, ureq, tauri and others
+  bring 0.23.
+- ureq and reqwest: reqwest is tauri-plugin-updater's; the app reads the
+  release list over the updater's own TLS. ureq is everyone else's blocking
+  client.
+- tungstenite and tokio-tungstenite are one stack (the second wraps the
+  first, same version).
 
 ## Not on main yet: storage-retention
 
