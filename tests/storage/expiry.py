@@ -100,24 +100,24 @@ with subtest("protected over three homes, the first home's pieces all on a1"):
     moved = held("a1")
     assert moved and not held("a2"), (moved, held("a2"))
 
-with subtest("a1 away: its pieces are rebuilt on a2, and a commit pins them there"):
+with subtest("a1 away: its pieces are rebuilt on a2"):
     a1.succeed("systemctl stop commonty-storage")
     # held, and in the records the device reads, so its commit pins them
     until(
         "a2 holds the first home's pieces, and the records say so",
         lambda: moved <= held("a2") and str(boxes["a2"]["place"]) in listed_places(),
     )
+    # the device learns them, and signs that both copies are kept
     laptop.succeed("commonty-storage sync")
-    # a protected commit of what is held now, the rebuilt copies included
-    # (each try syncs first: the catalog learns the rebuilt copies from the records)
-    laptop.wait_until_succeeds(
-        "commonty-storage sync; commonty-storage protect 2>&1 | tee /dev/stderr | grep -q '\"current_protected\":true'",
-        timeout=180,
-    )
 
-with subtest("a1 back: a2 lets its copies go, and keeps them while the commit pins them"):
+with subtest("a1 back: a commit pins a2's copies, then a2 lets them go and keeps them while pinned"):
     a1.succeed("systemctl start commonty-storage")
     a1.wait_for_open_port(7480)
+    # a protected commit (no sync: the owner's record still keeps both
+    # copies), which pins a2's rebuilt copy
+    laptop.wait_until_succeeds(
+        "commonty-storage protect 2>&1 | tee /dev/stderr | grep -q '\"current_protected\":true'", timeout=180
+    )
 
     def let_go():
         laptop.succeed("commonty-storage sync")
