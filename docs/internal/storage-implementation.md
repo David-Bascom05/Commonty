@@ -29,13 +29,10 @@ plaintext is the only copy. The two options:
 VM tests at 9e8408d3 and after (the laptop is their gate; GitHub's AMD runners are
 advisory):
 
-- `storage-boxes` passed whole on the laptop, twice: at eb4ba8ea (1248 s)
-  and at 9e8408d3 (927 s). The commits after 9e8408d3 change the recovery
-  client's pins, retention's successor ordering and index, the macOS build
-  and the expiry test; the storage crate tests pass at the head.
-- `storage-expiry` (new) gets a retained copy deterministically and anchors
-  every retirement, but has not passed whole: the last laptop run (d20a2cbe)
-  ended with no retirement pending and a copy still on a2 (see Open).
+- `storage-boxes` passed whole on the laptop three times: at eb4ba8ea
+  (1248 s), at 9e8408d3 (927 s), and at a52f5566 (1098 s), the code at the
+  head (later commits change only tests and this file).
+- `storage-expiry` (new) has not passed whole yet (see Open).
 
 Before this round, at f1a2ad6e: `storage`, `transport`, `accounts`, `cli`,
 `cargo-nix`, `docs-links` and `worker` on GitHub; `storage-disks`,
@@ -87,6 +84,18 @@ Fixed in this round (storage-boxes now runs every subtest):
   written before the task and removed after it, checked against the task
   it names, built once from older journals), not the whole journal
   (review; tests for O(1) reads with 3000 tasks and both crash orders).
+- The owner's keep record kept two pieces of a stripe on one box when that
+  box was the highest holder of both; it now keeps a piece on a box holding
+  no other piece of the stripe when one has a whole copy
+  (`a_keep_record_keeps_each_piece_on_a_box_of_its_own`). A recovery
+  re-placement now also writes its stripe record, a keep record keeping
+  its placement, and the catalog's stripe.
+- `canonical_reference_sweep_yields_and_rechecks_kernel_generation` failed
+  on GitHub in 3 of 4 storage runs: ext4 reads a directory in a hash order
+  fixed per filesystem, so the alias it writes fell in a part the sweep had
+  read on the laptop and in a part still to read on the runners (where the
+  sweep finds it: "kept", which the test called a failure). Both orders are
+  now tested on purpose; the object stays in both.
 - Removing a box: placement stays fail-closed (reviewed). A box counts as
   holding a piece of the stripe unless it answers that it has none, so a
   damaged copy kept as evidence, or a box that does not answer, never takes a
@@ -160,13 +169,20 @@ Fixed in the round before (ret-e, morning):
 Open:
 
 - `git` (the blocker above).
-- `storage-expiry` does not pass yet. Fixed on the way: the pinning
-  commit's timing, a copy pinned again by every later commit, and two
-  retirement orderings ("successor commit absent"). In the last run the
-  retained copy got its commit retired and no task was left pending, yet a
-  copy stayed on a2; the test now prints which copy and what the records
-  list. The likely next step is whether a2's copy was published again (a
-  repair put), which drops its pending version task.
+- `storage-expiry` does not pass yet. It now gets a retained copy that a
+  protected commit pinned while a1 was away, and the retention log says
+  when a write withdraws a deletion ("written again"). Fixed on the way
+  (each found by this test): the pinning commit's timing; a copy pinned
+  again by every later commit; two retirement orderings ("successor commit
+  absent"); keep records keeping two pieces of a stripe on one box while
+  the recovery commit placed the piece elsewhere, round after round; and a
+  recovery re-placement the boxes and the keep record never learned. In
+  the last run (a52f5566) the device's sync wrote a2's retained copy back
+  (its deletion withdrawn) though no record lists a2 for it. The likely
+  writer is the protected commit's re-placement (recovery_client.rs,
+  repair_recovery), which picks the lowest place of each home; whether its
+  check saw a box without retention capability at that moment, and why the
+  records do not list the copy afterwards, is the next thing to find.
 - The app's Windows tests fail ("Access is denied" in device.rs and net.rs
   tests), as they did before this round; they are not required checks.
 - VM tests are not a required check: the self-hosted KVM runner is not
