@@ -54,11 +54,25 @@ struct Known {
     forked: Option<String>,
 }
 
-// what is kept beside the records
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+// what is kept beside the records, as JSON {"signed": head, "forked": why}
+#[derive(Default)]
 struct Side {
     signed: Option<SignedHead>,
     forked: Option<String>,
+}
+
+impl Side {
+    fn read(b: &[u8]) -> Side {
+        let Ok(v) = serde_json::from_slice::<Value>(b) else { return Side::default() };
+        Side {
+            signed: serde_json::from_value(v["signed"].clone()).ok(),
+            forked: v["forked"].as_str().map(String::from),
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        json!({ "signed": self.signed, "forked": self.forked }).to_string().into_bytes()
+    }
 }
 
 pub use commonty_accounts_worker::service::LogCopy;
@@ -189,10 +203,7 @@ impl Users {
         let records = read_kept(&path);
         let mut st = State::new(self.owner);
         let mut head = [0u8; 32];
-        let side: Side = std::fs::read(head_path(&path))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let side = std::fs::read(head_path(&path)).map(|b| Side::read(&b)).unwrap_or_default();
         let k = self.known.get_mut().unwrap_or_else(|e| e.into_inner());
         match check_more(self.owner, &self.admins, &mut st, &mut head, 0, &records) {
             Ok(()) => {
@@ -473,10 +484,7 @@ impl Users {
         let Some(path) = &self.file else { return };
         let hp = head_path(path);
         let tmp = hp.with_extension("tmp");
-        let wrote = serde_json::to_vec(side)
-            .map_err(std::io::Error::other)
-            .and_then(|b| std::fs::write(&tmp, b))
-            .and_then(|_| std::fs::rename(&tmp, &hp));
+        let wrote = std::fs::write(&tmp, side.bytes()).and_then(|_| std::fs::rename(&tmp, &hp));
         if let Err(e) = wrote {
             eprintln!("users log head not kept at {}: {e}", hp.display());
         }
