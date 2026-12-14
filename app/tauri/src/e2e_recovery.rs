@@ -332,9 +332,10 @@ fn a_forgotten_pin_a_cleared_tpm_and_every_device_lost_all_come_back() {
                 .manage(&Manage::DecideRemoval { key: hex::encode(k), recovery: Zeroizing::new(recovery.clone()), remove: false, pin: z(PIN) })
                 .unwrap();
         }
-        found.manage(&Manage::Revoke { key: hex::encode(k), pin: z(PIN) }).unwrap();
-        // an unvouched way asks at most once an hour
+        // an unvouched way asks at most once an hour (the new key the forgotten
+        // PIN made asked the first key's removal not long ago)
         w.later(ASK_EVERY + 1);
+        found.manage(&Manage::Revoke { key: hex::encode(k), pin: z(PIN) }).unwrap();
     }
     // the approved ones wait the week, which nobody's device contests
     let waiting: Vec<Key> = w.ways(&account).pending.iter().map(|p| p.key).collect();
