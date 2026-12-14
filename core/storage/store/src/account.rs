@@ -1501,7 +1501,7 @@ mod tests {
         // recovery key's rings open generation 0 (data from the first day)
         let lring = back.ring(&lm.seal, &|b| crate::keys::DeviceKey::unseal(&laptop, b));
         assert_eq!(lring.gens.len() as u64, g + 1);
-        assert_eq!(lring.gens[&0], g0);
+        assert!(lring.gens[&0].to_bytes() == g0.to_bytes());
         let rring = back.ring(&root.recovery_public(), &|b| root.unseal(b));
         assert_eq!(rring.gens.len() as u64, g + 1);
         // the phone, revoked before any checkpoint, is sealed nothing here
