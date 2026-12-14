@@ -441,6 +441,10 @@ pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option
 fn refuse_all(listener:std::os::unix::net::UnixListener)->io::Result<()> {
     for connection in listener.incoming() {
         let mut stream=crate::coverage::DeadlineStream::new(connection?,std::time::Duration::from_secs(5));
+        // take the request off the socket without keeping it, so the caller
+        // reads this answer instead of a broken pipe
+        let drained=(||->io::Result<()>{let _=frame(&mut stream,MAX_HEADER)?;let mut n=[0;8];stream.read_exact(&mut n)?;io::copy(&mut (&mut stream).take(u64::from_le_bytes(n).min(MAX_BODY as u64)),&mut io::sink())?;Ok(())})();
+        if drained.is_err(){continue;}
         let response=Response{error:Some(("unavailable".into(),MEMORY_FLOOR_MESSAGE.into()))};
         if let Ok(header)=json(&response){let _=write_frame(&mut stream,&header).and_then(|_|write_frame(&mut stream,&[]));}
     }
@@ -502,6 +506,7 @@ mod resource_tests {
             let mut stream=crate::coverage::DeadlineStream::connect(&socket,std::time::Duration::from_secs(60)).unwrap();
             let req=Request{disk:0,op:Op::Put,name:"o/a/x".into(),offset:0,len:0,digest:String::new(),dependencies:vec![],list:None};
             write_frame(&mut stream,&json_limit(&req,MAX_HEADER).unwrap()).unwrap();
+            write_frame(&mut stream,&[7u8;100_000]).unwrap();
             let response:Response=serde_json::from_slice(&frame(&mut stream,MAX_HEADER).unwrap()).unwrap();
             assert_eq!(response.error.unwrap().0,"unavailable");
         }
