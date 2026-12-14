@@ -32,3 +32,6 @@ relay = ["iroh-relay/server", "dep:rcgen", "dep:portmapper", "dep:noq"]
 iroh-relay = { version = "=1.6.0", default-features = false, features = ["server", "tls-ring", "test-utils"] }
 # real QUIC Initial packets for the pre-accept memory test
 noq = { version = "=1.6.0", default-features = false, features = ["ring", "rustls", "runtime-tokio"] }
+# its client accepts the test relay's self-signed certificate
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = "1"
