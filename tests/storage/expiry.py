@@ -108,6 +108,10 @@ with subtest("a1 away: its pieces are rebuilt on a2, and a commit pins them ther
         lambda: moved <= held("a2") and str(boxes["a2"]["place"]) in listed_places(),
     )
     laptop.succeed("commonty-storage sync")
+    # a protected commit of what is held now, the rebuilt copies included
+    laptop.wait_until_succeeds(
+        "commonty-storage protect 2>&1 | tee /dev/stderr | grep -q '\"current_protected\":true'", timeout=180
+    )
 
 with subtest("a1 back: a2 lets its copies go, and keeps them while the commit pins them"):
     a1.succeed("systemctl start commonty-storage")
