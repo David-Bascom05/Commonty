@@ -888,3 +888,39 @@ fn a_box_that_may_hold_a_piece_of_the_stripe_never_takes_another() {
         assert!(w.c.held_at(gone) > 0);
     }
 }
+
+// The owner's keep record keeps a piece on a box of its own when one has a
+// whole copy, not on a higher box already keeping another piece of the
+// stripe: two pieces there is no spread, and the recovery commit put the
+// piece back on its own box round after round (storage-expiry)
+#[test]
+fn a_keep_record_keeps_each_piece_on_a_box_of_its_own() {
+    use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep};
+    use commonty_storage_core::durable::Holder;
+    let mut w = world(4);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 62)).unwrap();
+    w.c.flush().unwrap();
+    let mut st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    // a copy of a lower box's piece goes on the highest holder too
+    let hi = *st.holders.iter().max_by_key(|h| h.place).unwrap();
+    let lo = *st.holders.iter().filter(|h| h.place < hi.place).min_by_key(|h| h.place).unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, lo.piece as u32);
+    let copy = w.boxes[(lo.place - 100) as usize].get(&pname).unwrap();
+    w.boxes[(hi.place - 100) as usize].put(&pname, &copy).unwrap();
+    st.holders.push(Holder { piece: lo.piece, place: hi.place, gen: 0 });
+    st.rev += 1;
+    st.sign(w.c.device_key().as_ref());
+    for b in &w.boxes {
+        let _ = b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode());
+    }
+    // the lower box away: the record keeps both copies of its piece
+    w.boxes[(lo.place - 100) as usize].offline.store(true, Ordering::SeqCst);
+    w.c.sign_keeps();
+    w.boxes[(lo.place - 100) as usize].offline.store(false, Ordering::SeqCst);
+    // back: one copy is kept, on the box holding no other piece
+    w.c.sign_keeps();
+    let kp = Keep::decode(&w.boxes[(lo.place - 100) as usize].get(&keep_name(&st.bundle, st.k, st.m)).unwrap()).unwrap();
+    let at: Vec<u64> = kp.kept.iter().filter(|h| h.piece == lo.piece).map(|h| h.place).collect();
+    assert_eq!(at, vec![lo.place], "piece {} kept at {at:?}", lo.piece);
+}
