@@ -49,7 +49,9 @@ failure and trust assumptions in the retention protocol and implementation statu
   Reaching it is written into the account's signed chain (a protection mark
   on a link), so a device set up from the recovery key or another device's
   approval learns it from the account whatever boxes it reaches; until then
-  such a device is best effort, like the account.
+  such a device is best effort, like the account. A device keeps the newest
+  chain it has seen and never takes an older one; one that holds no chain
+  yet and cannot reach a box waits rather than saving at best effort.
   New uploads, cleanup and planned placement changes must preserve it.
   A write that cannot fit safely must remain pending or be refused, with an
   explicit protected-capacity shortage; an account allowance never permits

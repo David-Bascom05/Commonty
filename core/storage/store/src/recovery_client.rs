@@ -398,8 +398,10 @@ impl Client {
 
     // a recovered or joined device: best effort until its signed account says
     // protected, or a box holds the latch (or a record a witness,
-    // bootstrap_policy); the first seen is kept. A box that cannot be asked
-    // leaves it unknown, and unknown writes wait as protected ones do.
+    // bootstrap_policy); the first seen is kept. Before it holds any signed
+    // chain, a box that cannot be asked leaves it unknown, and unknown writes
+    // wait as protected ones do. The chain kept only ever moves forward
+    // (refresh_account, Account::replaces), so an older unmarked one never wins.
     pub fn protection_state(&self) -> Result<Protection, Error> {
         if self.dir.join(POLICY).exists() { return Ok(Protection::Established); }
         if self.account.protected() {
@@ -417,7 +419,9 @@ impl Client {
                 Err(_) => unknown = true,
             }
         }
-        Ok(if unknown { Protection::Unknown } else { Protection::BestEffort })
+        // with a signed chain the mark decides; only a device that has none
+        // yet cannot tell an unreachable latch from none
+        Ok(if unknown && self.account.links.is_empty() { Protection::Unknown } else { Protection::BestEffort })
     }
 
     // protected, or not known not to be: never best effort by mistake
@@ -920,6 +924,9 @@ impl Client {
     }
     pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
         if self.account.links.is_empty(){return Ok(self.protection_status());}
+        // the account says so before anything is hashed or staged, so this
+        // commit carries the marked account and the next rereads nothing
+        self.mark_when_protecting()?;
         // A successful immutable admission remains an admission, not a fresh
         // scrub. Reuse it only within this client session for the exact state
         // and the exact reachable, authenticated home topology. Failure,
@@ -962,14 +969,27 @@ impl Client {
         Ok(self.protection_status())
     }
 
+    // protected already, or enough independent homes to become so now
+    fn mark_when_protecting(&mut self) -> Result<(), Error> {
+        if self.account.protected() { return Ok(()); }
+        let state = self.protection_state()?;
+        let places = self.protection_places()?;
+        let homes:BTreeSet<_> = places.iter().filter(|p|p.up && self.stores.get(&p.id).is_some_and(|s|s.retention_capability().unwrap_or(false))).map(|p|p.home).collect();
+        if state == Protection::Established || homes.len()>=3 { self.mark_account_protected()?; }
+        Ok(())
+    }
+
     fn commit_recovery_inner(&mut self) -> Result<ProtectionStatus, Error> {
         if self.account.links.is_empty() { return Ok(self.protection_status()); }
         self.cat.check_encoded_budget(recovery::MAX_METADATA)?;
-        let established = self.protection_established();
-        if established { self.latch_local()?; }
+        // unknown waits as protected does, but marks and latches nothing
+        let state = self.protection_state()?;
+        let established = state != Protection::BestEffort;
+        if state == Protection::Established { self.latch_local()?; }
         let places = self.protection_places()?;
         let eligible_homes:BTreeSet<_> = places.iter().filter(|p|p.up && self.stores.get(&p.id).is_some_and(|s|s.retention_capability().unwrap_or(false))).map(|p|p.home).collect();
         let protect = established || eligible_homes.len()>=3;
+
         let records = self.recovery_records()?;
         let topology=self.recovery_topology_hash(&places);
         let mut staged=Vec::new();
