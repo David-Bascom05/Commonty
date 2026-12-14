@@ -715,6 +715,7 @@ impl Client {
             next.holders=next_holders;next.sign(self.device.as_ref());
             for holder in &next.holders {
                 let file=&files[holder.piece as usize];let name=piece_name(&id,st.k,st.m,holder.piece as u32);
+                eprintln!("commonty-storage: placing {name} again at place {} for home-loss spread",holder.place);
                 recovery::reserve_write(self.stores[&holder.place].as_ref(),&name,&file.file)?;
                 self.stores[&holder.place].put(&name,&file.file)?;
             }

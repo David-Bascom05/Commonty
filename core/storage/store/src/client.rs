@@ -2611,6 +2611,7 @@ impl Client {
                     moved_all = false;
                     continue;
                 };
+                eprintln!("commonty-storage: moving {name} off place {place} to place {to}");
                 if target.put(&name, &file).is_err()
                     || repair::good_piece(target.as_ref(), &st, i as u32).is_none()
                 {
