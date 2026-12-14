@@ -272,8 +272,8 @@ with subtest("a box goes away: files still read, and its pieces are rebuilt once
 with subtest("it comes back: one copy of each stays in the records once the laptop has checked both"):
     # the laptop checks the rebuilt copies while the box is away, and signs
     # where each piece is kept; only that lets a box drop a copy. Its commit
-    # here pins the rebuilt copies as well, every run: the dropped copy's
-    # bytes stay retained until that pin expires, outside every record
+    # here also pins the rebuilt copies where it is admitted: a dropped copy
+    # a commitment pins stays retained until the pin expires, outside the records
     laptop.succeed("commonty-storage sync")
     named[victim].succeed("systemctl start commonty-storage")
     named[victim].wait_for_open_port(7480)
@@ -295,12 +295,13 @@ with subtest("it comes back: one copy of each stays in the records once the lapt
         print(records())
         print(laptop.execute("commonty-storage status 2>&1")[1])
         raise
-    # every lost piece is held, and the pinned extra copies were let go
-    # visibly: retained, never deleted under a commitment
+    # every lost piece is held, and the extra copies were let go visibly:
+    # removed, or retained where a commitment admitted on that box still
+    # pins it (which boxes a commit is admitted on varies, so either may show)
     for p in lost:
         assert any(p in pieces(n) for n in named), p
     said = "".join(named[n].succeed("journalctl -u commonty-storage --no-pager") for n in named)
-    assert re.search(r"retained [1-9]", said), "no box reported a pinned copy it let go"
+    assert re.search(r"(removed|retained) [1-9]", said), "no box reported letting a copy go"
     # from here on, what the boxes hold includes those retained copies
     total = sum(len(pieces(n)) for n in named)
     fresh_read()
