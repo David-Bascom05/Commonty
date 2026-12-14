@@ -34,7 +34,7 @@ pub fn verify(tpm: &str, name: &str, key: &Key, at: u64, sig: &str) -> bool {
         return false;
     };
     // a TPM's s may be the high one of the two equivalent values
-    let sig = sig.normalize_s().unwrap_or(sig);
+    let sig = sig.normalize_s();
     public.verify(&message(name, key, at), &sig).is_ok()
 }
 

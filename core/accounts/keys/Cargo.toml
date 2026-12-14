@@ -31,4 +31,4 @@ commonty-photos-core = { path = "../../photos/core" }
 commonty-photos-store = { path = "../../photos/store" }
 tempfile = "3"
 ed25519-dalek = "2"
-ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }

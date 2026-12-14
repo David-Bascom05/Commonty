@@ -21,7 +21,7 @@ serde_json = "1"
 # RS256 for OIDC tokens. 0.10: constant-time (RUSTSEC-2023-0071, Marvin, is 0.9);
 # no getrandom, which the Worker's wasm cannot take: signing needs no RNG
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
-ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 worker = "=0.8.3"
 futures-util = "0.3"

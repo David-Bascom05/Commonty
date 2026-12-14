@@ -747,6 +747,12 @@ rec {
             packageId = "cpufeatures 0.3.1";
             target = { target, features }: (("aarch64" == target."arch" or null) || ("x86_64" == target."arch" or null) || ("x86" == target."arch" or null));
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         devDependencies = [
           {
@@ -758,6 +764,7 @@ rec {
         features = {
           "zeroize" = [ "dep:zeroize" ];
         };
+        resolvedDefaultFeatures = [ "zeroize" ];
       };
       "aes-gcm 0.10.3" = rec {
         crateName = "aes-gcm";
@@ -857,6 +864,12 @@ rec {
             packageId = "ghash 0.6.0";
             usesDefaultFeatures = false;
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         devDependencies = [
           {
@@ -876,7 +889,7 @@ rec {
           "rand_core" = [ "aead/rand_core" ];
           "zeroize" = [ "dep:zeroize" "aes?/zeroize" "ghash/zeroize" ];
         };
-        resolvedDefaultFeatures = [ "aes" "alloc" "default" "getrandom" ];
+        resolvedDefaultFeatures = [ "aes" "alloc" "default" "getrandom" "zeroize" ];
       };
       "aho-corasick" = rec {
         crateName = "aho-corasick";
@@ -2290,7 +2303,7 @@ rec {
         features = {
           "std" = [ "alloc" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "std" ];
+        resolvedDefaultFeatures = [ "alloc" ];
       };
       "bindgen" = rec {
         crateName = "bindgen";
@@ -3597,6 +3610,12 @@ rec {
             packageId = "cfg-if";
           }
           {
+            name = "cipher";
+            packageId = "cipher 0.5.2";
+            optional = true;
+            features = [ "stream-wrapper" ];
+          }
+          {
             name = "cpufeatures";
             packageId = "cpufeatures 0.3.1";
             target = { target, features }: (("x86_64" == target."arch" or null) || ("x86" == target."arch" or null));
@@ -3607,6 +3626,19 @@ rec {
             optional = true;
             usesDefaultFeatures = false;
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "cipher";
+            packageId = "cipher 0.5.2";
+            features = [ "dev" ];
+          }
         ];
         features = {
           "cipher" = [ "dep:cipher" ];
@@ -3616,7 +3648,7 @@ rec {
           "xchacha" = [ "cipher" ];
           "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "rng" ];
+        resolvedDefaultFeatures = [ "cipher" "legacy" "rng" "zeroize" ];
       };
       "chacha20 0.9.1" = rec {
         crateName = "chacha20";
@@ -3679,7 +3711,7 @@ rec {
           }
           {
             name = "poly1305";
-            packageId = "poly1305";
+            packageId = "poly1305 0.8.0";
           }
           {
             name = "zeroize";
@@ -3899,6 +3931,12 @@ rec {
             name = "inout";
             packageId = "inout 0.2.6";
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "blobby" = [ "dep:blobby" ];
@@ -3910,7 +3948,7 @@ rec {
           "stream-wrapper" = [ "block-buffer" ];
           "zeroize" = [ "dep:zeroize" "common/zeroize" "block-buffer?/zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "block-buffer" "block-padding" "stream-wrapper" ];
+        resolvedDefaultFeatures = [ "alloc" "block-buffer" "block-padding" "rand_core" "stream-wrapper" "zeroize" ];
       };
       "clang-sys" = rec {
         crateName = "clang-sys";
@@ -5066,7 +5104,7 @@ rec {
           }
           {
             name = "rsa";
-            packageId = "rsa 0.10.0";
+            packageId = "rsa";
           }
           {
             name = "tauri";
@@ -5848,7 +5886,7 @@ rec {
           }
           {
             name = "rsa";
-            packageId = "rsa 0.10.0";
+            packageId = "rsa";
             usesDefaultFeatures = false;
             features = [ "std" "encoding" "pkcs1v15" ];
           }
@@ -5947,7 +5985,7 @@ rec {
           }
           {
             name = "p256";
-            packageId = "p256";
+            packageId = "p256 0.14.0";
             features = [ "ecdsa" "pkcs8" ];
           }
           {
@@ -7007,7 +7045,7 @@ rec {
           }
           {
             name = "poly1305";
-            packageId = "poly1305";
+            packageId = "poly1305 0.8.0";
           }
           {
             name = "serde";
@@ -7376,7 +7414,7 @@ rec {
           }
           {
             name = "p256";
-            packageId = "p256";
+            packageId = "p256 0.14.0";
             features = [ "ecdsa" "pkcs8" ];
           }
           {
@@ -8285,6 +8323,11 @@ rec {
             features = [ "sys_rng" ];
           }
           {
+            name = "hybrid-array";
+            packageId = "hybrid-array";
+            optional = true;
+          }
+          {
             name = "num-traits";
             packageId = "num-traits";
             usesDefaultFeatures = false;
@@ -8298,6 +8341,12 @@ rec {
           {
             name = "serdect";
             packageId = "serdect";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -8326,7 +8375,7 @@ rec {
           "subtle" = [ "dep:subtle" "ctutils/subtle" "hybrid-array?/subtle" ];
           "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "getrandom" "rand_core" "zeroize" ];
+        resolvedDefaultFeatures = [ "alloc" "getrandom" "hybrid-array" "rand_core" "subtle" "zeroize" ];
       };
       "crypto-common 0.1.7" = rec {
         crateName = "crypto-common";
@@ -8390,7 +8439,7 @@ rec {
           "rand_core" = [ "dep:rand_core" ];
           "zeroize" = [ "hybrid-array/zeroize" ];
         };
-        resolvedDefaultFeatures = [ "getrandom" "rand_core" ];
+        resolvedDefaultFeatures = [ "getrandom" "rand_core" "zeroize" ];
       };
       "crypto-primes" = rec {
         crateName = "crypto-primes";
@@ -8520,7 +8569,7 @@ rec {
           }
           {
             name = "poly1305";
-            packageId = "poly1305";
+            packageId = "poly1305 0.8.0";
           }
           {
             name = "salsa20";
@@ -8612,7 +8661,7 @@ rec {
           }
           {
             name = "syn";
-            packageId = "syn 2.0.119";
+            packageId = "syn 3.0.10";
             features = [ "full" "extra-traits" ];
           }
         ];
@@ -8807,10 +8856,17 @@ rec {
             name = "cmov";
             packageId = "cmov";
           }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "subtle" = [ "dep:subtle" ];
         };
+        resolvedDefaultFeatures = [ "subtle" ];
       };
       "curve25519-dalek 4.1.3" = rec {
         crateName = "curve25519-dalek";
@@ -9274,7 +9330,7 @@ rec {
           }
           {
             name = "syn";
-            packageId = "syn 1.0.109";
+            packageId = "syn 3.0.10";
             usesDefaultFeatures = false;
             features = [ "parsing" "proc-macro" ];
           }
@@ -9846,6 +9902,32 @@ rec {
         };
         resolvedDefaultFeatures = [ "add" "add_assign" "debug" "default" "deref" "deref_mut" "display" "from" "from_str" "into_iterator" "try_into" ];
       };
+      "des" = rec {
+        crateName = "des";
+        version = "0.9.0";
+        edition = "2024";
+        sha256 = "0npyx9vz2ip2da80jh18sv71drfi9hilimqxsws90kxm0zj98sli";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "cipher";
+            packageId = "cipher 0.5.2";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "cipher";
+            packageId = "cipher 0.5.2";
+            features = [ "dev" ];
+          }
+        ];
+        features = {
+          "zeroize" = [ "cipher/zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "zeroize" ];
+      };
       "diatomic-waker" = rec {
         crateName = "diatomic-waker";
         version = "0.2.3";
@@ -10298,7 +10380,7 @@ rec {
         ];
 
       };
-      "ecdsa" = rec {
+      "ecdsa 0.16.9" = rec {
         crateName = "ecdsa";
         version = "0.16.9";
         edition = "2021";
@@ -10321,13 +10403,13 @@ rec {
           }
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             usesDefaultFeatures = false;
             features = [ "digest" "sec1" ];
           }
           {
             name = "rfc6979";
-            packageId = "rfc6979";
+            packageId = "rfc6979 0.4.0";
             optional = true;
           }
           {
@@ -10346,7 +10428,7 @@ rec {
         devDependencies = [
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             usesDefaultFeatures = false;
             features = [ "dev" ];
           }
@@ -10370,6 +10452,81 @@ rec {
           "verifying" = [ "arithmetic" "digest" "hazmat" ];
         };
         resolvedDefaultFeatures = [ "alloc" "arithmetic" "der" "digest" "hazmat" "pem" "pkcs8" "rfc6979" "signing" "spki" "std" "verifying" ];
+      };
+      "ecdsa 0.17.1" = rec {
+        crateName = "ecdsa";
+        version = "0.17.1";
+        edition = "2024";
+        sha256 = "0lrdhcf4cnf7bjhqvs3pq75gahbnc4mkdxqlqqfbxf5nbs23a5mk";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "der";
+            packageId = "der 0.8.3";
+            optional = true;
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "oid" ];
+          }
+          {
+            name = "elliptic-curve";
+            packageId = "elliptic-curve 0.14.3";
+            usesDefaultFeatures = false;
+            features = [ "sec1" ];
+          }
+          {
+            name = "rfc6979";
+            packageId = "rfc6979 0.6.0";
+            optional = true;
+          }
+          {
+            name = "signature";
+            packageId = "signature 3.0.0";
+            usesDefaultFeatures = false;
+            features = [ "rand_core" ];
+          }
+          {
+            name = "spki";
+            packageId = "spki 0.8.1";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "elliptic-curve";
+            packageId = "elliptic-curve 0.14.3";
+            usesDefaultFeatures = false;
+            features = [ "dev" ];
+          }
+        ];
+        features = {
+          "algorithm" = [ "dep:rfc6979" "digest" "elliptic-curve/arithmetic" ];
+          "alloc" = [ "elliptic-curve/alloc" "signature/alloc" "spki/alloc" ];
+          "default" = [ "digest" ];
+          "der" = [ "dep:der" ];
+          "dev" = [ "algorithm" "der" "digest/dev" "elliptic-curve/dev" ];
+          "digest" = [ "dep:digest" "elliptic-curve/digest" "signature/digest" ];
+          "getrandom" = [ "elliptic-curve/getrandom" ];
+          "pem" = [ "elliptic-curve/pem" "pkcs8" ];
+          "pkcs8" = [ "der" "digest" "elliptic-curve/pkcs8" ];
+          "serde" = [ "dep:serdect" "elliptic-curve/serde" "pkcs8" ];
+          "sha2" = [ "dep:sha2" ];
+          "spki" = [ "dep:spki" ];
+          "std" = [ "alloc" "elliptic-curve/std" ];
+        };
+        resolvedDefaultFeatures = [ "algorithm" "alloc" "der" "digest" "pem" "pkcs8" "spki" "std" ];
       };
       "ed25519 2.2.3" = rec {
         crateName = "ed25519";
@@ -10629,7 +10786,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "std" "use_std" ];
       };
-      "elliptic-curve" = rec {
+      "elliptic-curve 0.13.8" = rec {
         crateName = "elliptic-curve";
         version = "0.13.8";
         edition = "2021";
@@ -10656,7 +10813,7 @@ rec {
           }
           {
             name = "ff";
-            packageId = "ff";
+            packageId = "ff 0.13.1";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -10668,7 +10825,7 @@ rec {
           }
           {
             name = "group";
-            packageId = "group";
+            packageId = "group 0.13.0";
             optional = true;
             usesDefaultFeatures = false;
           }
@@ -10697,7 +10854,7 @@ rec {
           }
           {
             name = "sec1";
-            packageId = "sec1";
+            packageId = "sec1 0.7.3";
             optional = true;
             features = [ "subtle" "zeroize" ];
           }
@@ -10732,6 +10889,109 @@ rec {
           "voprf" = [ "digest" ];
         };
         resolvedDefaultFeatures = [ "alloc" "arithmetic" "default" "digest" "ecdh" "ff" "group" "hash2curve" "hazmat" "pem" "pkcs8" "sec1" "std" "voprf" ];
+      };
+      "elliptic-curve 0.14.3" = rec {
+        crateName = "elliptic-curve";
+        version = "0.14.3";
+        edition = "2024";
+        sha256 = "0z4wbskrlrv590040zv9kv6dac1skvb6rbw9fcsa4x4dw7kkf3wh";
+        libName = "elliptic_curve";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "base16ct";
+            packageId = "base16ct 1.0.0";
+          }
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            rename = "bigint";
+            usesDefaultFeatures = false;
+            features = [ "hybrid-array" "rand_core" "subtle" "zeroize" ];
+          }
+          {
+            name = "crypto-common";
+            packageId = "crypto-common 0.2.2";
+            rename = "common";
+            features = [ "rand_core" ];
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            optional = true;
+          }
+          {
+            name = "ff";
+            packageId = "ff 0.14.0";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "group";
+            packageId = "group 0.14.0";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hybrid-array";
+            packageId = "hybrid-array";
+            rename = "array";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "pem-rfc7468";
+            packageId = "pem-rfc7468 1.0.0";
+            optional = true;
+            features = [ "alloc" ];
+          }
+          {
+            name = "pkcs8";
+            packageId = "pkcs8 0.11.0";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "sec1";
+            packageId = "sec1 0.8.1";
+            optional = true;
+            features = [ "ctutils" "subtle" "zeroize" ];
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "alloc" = [ "base16ct/alloc" "ff?/alloc" "group?/alloc" "array/alloc" "pkcs8?/alloc" "sec1?/alloc" "zeroize/alloc" ];
+          "arithmetic" = [ "group" ];
+          "default" = [ "arithmetic" ];
+          "dev" = [ "arithmetic" "dep:hex-literal" "pem" "pkcs8" ];
+          "digest" = [ "dep:digest" ];
+          "ecdh" = [ "arithmetic" "digest" "dep:hkdf" ];
+          "ff" = [ "dep:ff" ];
+          "getrandom" = [ "arithmetic" "bigint/getrandom" "common/getrandom" ];
+          "group" = [ "dep:group" "ff" ];
+          "pem" = [ "dep:pem-rfc7468" "alloc" "arithmetic" "pkcs8/pem" "sec1/pem" ];
+          "pkcs8" = [ "dep:pkcs8" "sec1" ];
+          "sec1" = [ "dep:sec1" ];
+          "serde" = [ "dep:serdect" "alloc" "pkcs8" "sec1/serde" ];
+          "std" = [ "alloc" "pkcs8?/std" "sec1?/std" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "arithmetic" "digest" "ff" "getrandom" "group" "pem" "pkcs8" "sec1" "std" ];
       };
       "embed-resource" = rec {
         crateName = "embed-resource";
@@ -11319,7 +11579,7 @@ rec {
         ];
 
       };
-      "ff" = rec {
+      "ff 0.13.1" = rec {
         crateName = "ff";
         version = "0.13.1";
         edition = "2021";
@@ -11348,6 +11608,39 @@ rec {
           "default" = [ "bits" "std" ];
           "derive" = [ "byteorder" "ff_derive" ];
           "derive_bits" = [ "bits" "ff_derive/bits" ];
+          "ff_derive" = [ "dep:ff_derive" ];
+          "std" = [ "alloc" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" ];
+      };
+      "ff 0.14.0" = rec {
+        crateName = "ff";
+        version = "0.14.0";
+        edition = "2021";
+        sha256 = "17s889wpzi2dp924bnxhznkbm44lp23nqv4g32phxyx9jamqdxm1";
+        authors = [
+          "Sean Bowe <ewillbefull@gmail.com>"
+          "Jack Grigg <thestr4d@gmail.com>"
+        ];
+        dependencies = [
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+            features = [ "i128" ];
+          }
+        ];
+        features = {
+          "bits" = [ "bitvec" "ff_derive?/bits" ];
+          "bitvec" = [ "dep:bitvec" ];
+          "byteorder" = [ "dep:byteorder" ];
+          "default" = [ "bits" "std" ];
+          "derive" = [ "byteorder" "ff_derive" ];
           "ff_derive" = [ "dep:ff_derive" ];
           "std" = [ "alloc" ];
         };
@@ -11735,7 +12028,7 @@ rec {
           }
           {
             name = "spin";
-            packageId = "spin 0.10.1";
+            packageId = "spin";
             usesDefaultFeatures = false;
             features = [ "spin_mutex" ];
           }
@@ -12627,10 +12920,17 @@ rec {
             packageId = "polyval 0.7.3";
             features = [ "hazmat" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "zeroize" = [ "polyval/zeroize" "dep:zeroize" ];
         };
+        resolvedDefaultFeatures = [ "zeroize" ];
       };
       "gif" = rec {
         crateName = "gif";
@@ -15845,7 +16145,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "v2_58" "v2_62" "v2_66" "v2_68" "v2_70" ];
       };
-      "group" = rec {
+      "group 0.13.0" = rec {
         crateName = "group";
         version = "0.13.0";
         edition = "2021";
@@ -15857,12 +16157,48 @@ rec {
         dependencies = [
           {
             name = "ff";
-            packageId = "ff";
+            packageId = "ff 0.13.1";
             usesDefaultFeatures = false;
           }
           {
             name = "rand_core";
             packageId = "rand_core 0.6.4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "default" = [ "alloc" ];
+          "memuse" = [ "dep:memuse" ];
+          "rand" = [ "dep:rand" ];
+          "rand_xorshift" = [ "dep:rand_xorshift" ];
+          "tests" = [ "alloc" "rand" "rand_xorshift" ];
+          "wnaf-memuse" = [ "alloc" "memuse" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" ];
+      };
+      "group 0.14.0" = rec {
+        crateName = "group";
+        version = "0.14.0";
+        edition = "2021";
+        sha256 = "1x7m980b0m82d012mmika67hqpgq7z6pq3as7xx5nv10lp3s3lbz";
+        authors = [
+          "Sean Bowe <ewillbefull@gmail.com>"
+          "Jack Grigg <jack@z.cash>"
+        ];
+        dependencies = [
+          {
+            name = "ff";
+            packageId = "ff 0.14.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
             usesDefaultFeatures = false;
           }
           {
@@ -16986,7 +17322,7 @@ rec {
           }
           {
             name = "p256";
-            packageId = "p256";
+            packageId = "p256 0.13.2";
             usesDefaultFeatures = false;
             features = [ "arithmetic" "ecdh" ];
           }
@@ -17204,9 +17540,22 @@ rec {
             optional = true;
           }
           {
+            name = "subtle";
+            packageId = "subtle";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "const-generics" ];
+          }
+          {
             name = "typenum";
             packageId = "typenum";
             features = [ "const-generics" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
           }
         ];
         features = {
@@ -17218,7 +17567,7 @@ rec {
           "zerocopy" = [ "dep:zerocopy" ];
           "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "ctutils" "extra-sizes" ];
+        resolvedDefaultFeatures = [ "alloc" "ctutils" "extra-sizes" "subtle" "zeroize" ];
       };
       "hyper" = rec {
         crateName = "hyper";
@@ -20276,7 +20625,7 @@ rec {
           }
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             usesDefaultFeatures = false;
             features = [ "hazmat" "sec1" ];
           }
@@ -20395,20 +20744,10 @@ rec {
         authors = [
           "Marvin Löbel <loebel.marvin@gmail.com>"
         ];
-        dependencies = [
-          {
-            name = "spin";
-            packageId = "spin 0.9.9";
-            optional = true;
-            usesDefaultFeatures = false;
-            features = [ "once" ];
-          }
-        ];
         features = {
           "spin" = [ "dep:spin" ];
           "spin_no_std" = [ "spin" ];
         };
-        resolvedDefaultFeatures = [ "spin" "spin_no_std" ];
       };
       "lepton_jpeg" = rec {
         crateName = "lepton_jpeg";
@@ -22017,6 +22356,12 @@ rec {
             usesDefaultFeatures = false;
             features = [ "digest" ];
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         devDependencies = [
           {
@@ -22033,7 +22378,7 @@ rec {
           "rand_core" = [ "common/rand_core" "signature/rand_core" ];
           "zeroize" = [ "dep:zeroize" "hybrid-array/zeroize" "module-lattice/zeroize" "shake/zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "default" "getrandom" "pkcs8" "rand_core" ];
+        resolvedDefaultFeatures = [ "alloc" "default" "getrandom" "pkcs8" "rand_core" "zeroize" ];
       };
       "ml-kem" = rec {
         crateName = "ml-kem";
@@ -22104,11 +22449,17 @@ rec {
             packageId = "num-traits";
             usesDefaultFeatures = false;
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "zeroize" = [ "array/zeroize" "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "ctutils" ];
+        resolvedDefaultFeatures = [ "alloc" "ctutils" "zeroize" ];
       };
       "moxcms" = rec {
         crateName = "moxcms";
@@ -23618,81 +23969,6 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "std" ];
       };
-      "num-bigint-dig" = rec {
-        crateName = "num-bigint-dig";
-        version = "0.8.6";
-        edition = "2021";
-        sha256 = "1dxh3d8pzjc5k0kpy8gy2qhhhqs7zw8a7m564zl3ib8gcjkdsqg6";
-        libName = "num_bigint_dig";
-        authors = [
-          "dignifiedquire <dignifiedquire@gmail.com>"
-          "The Rust Project Developers"
-        ];
-        dependencies = [
-          {
-            name = "lazy_static";
-            packageId = "lazy_static";
-            usesDefaultFeatures = false;
-            features = [ "spin_no_std" ];
-          }
-          {
-            name = "libm";
-            packageId = "libm";
-          }
-          {
-            name = "num-integer";
-            packageId = "num-integer";
-            usesDefaultFeatures = false;
-            features = [ "i128" ];
-          }
-          {
-            name = "num-iter";
-            packageId = "num-iter";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "num-traits";
-            packageId = "num-traits";
-            usesDefaultFeatures = false;
-            features = [ "i128" ];
-          }
-          {
-            name = "rand";
-            packageId = "rand 0.8.8";
-            optional = true;
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "smallvec";
-            packageId = "smallvec";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "zeroize";
-            packageId = "zeroize";
-            optional = true;
-            usesDefaultFeatures = false;
-          }
-        ];
-        devDependencies = [
-          {
-            name = "rand";
-            packageId = "rand 0.8.8";
-            features = [ "small_rng" ];
-          }
-        ];
-        features = {
-          "arbitrary" = [ "dep:arbitrary" ];
-          "default" = [ "std" "u64_digit" ];
-          "fuzz" = [ "arbitrary" "smallvec/arbitrary" ];
-          "prime" = [ "rand/std_rng" ];
-          "rand" = [ "dep:rand" ];
-          "serde" = [ "dep:serde" ];
-          "std" = [ "num-integer/std" "num-traits/std" "smallvec/write" "rand/std" "serde/std" ];
-          "zeroize" = [ "dep:zeroize" ];
-        };
-        resolvedDefaultFeatures = [ "i128" "prime" "rand" "zeroize" ];
-      };
       "num-complex" = rec {
         crateName = "num-complex";
         version = "0.4.6";
@@ -23858,13 +24134,6 @@ rec {
         authors = [
           "The Rust Project Developers"
         ];
-        dependencies = [
-          {
-            name = "libm";
-            packageId = "libm";
-            optional = true;
-          }
-        ];
         buildDependencies = [
           {
             name = "autocfg";
@@ -23875,7 +24144,7 @@ rec {
           "default" = [ "std" ];
           "libm" = [ "dep:libm" ];
         };
-        resolvedDefaultFeatures = [ "default" "i128" "libm" "std" ];
+        resolvedDefaultFeatures = [ "default" "i128" "std" ];
       };
       "num_enum" = rec {
         crateName = "num_enum";
@@ -26468,7 +26737,7 @@ rec {
           }
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             features = [ "hash2curve" "sec1" ];
           }
           {
@@ -26515,7 +26784,7 @@ rec {
         devDependencies = [
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             features = [ "alloc" "pkcs8" ];
           }
           {
@@ -26742,7 +27011,7 @@ rec {
           }
           {
             name = "p256";
-            packageId = "p256";
+            packageId = "p256 0.13.2";
           }
           {
             name = "p384";
@@ -27015,7 +27284,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "apple-layout" "default" "glyph-names" "gvar-alloc" "opentype-layout" "std" "variable-fonts" ];
       };
-      "p256" = rec {
+      "p256 0.13.2" = rec {
         crateName = "p256";
         version = "0.13.2";
         edition = "2021";
@@ -27026,7 +27295,7 @@ rec {
         dependencies = [
           {
             name = "ecdsa";
-            packageId = "ecdsa";
+            packageId = "ecdsa 0.16.9";
             rename = "ecdsa-core";
             optional = true;
             usesDefaultFeatures = false;
@@ -27034,13 +27303,13 @@ rec {
           }
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             usesDefaultFeatures = false;
             features = [ "hazmat" "sec1" ];
           }
           {
             name = "primeorder";
-            packageId = "primeorder";
+            packageId = "primeorder 0.13.6";
             optional = true;
           }
           {
@@ -27053,14 +27322,14 @@ rec {
         devDependencies = [
           {
             name = "ecdsa";
-            packageId = "ecdsa";
+            packageId = "ecdsa 0.16.9";
             rename = "ecdsa-core";
             usesDefaultFeatures = false;
             features = [ "dev" ];
           }
           {
             name = "primeorder";
-            packageId = "primeorder";
+            packageId = "primeorder 0.13.6";
             features = [ "dev" ];
           }
         ];
@@ -27088,6 +27357,88 @@ rec {
         };
         resolvedDefaultFeatures = [ "alloc" "arithmetic" "default" "digest" "ecdh" "ecdsa" "ecdsa-core" "pem" "pkcs8" "sha2" "sha256" "std" ];
       };
+      "p256 0.14.0" = rec {
+        crateName = "p256";
+        version = "0.14.0";
+        edition = "2024";
+        sha256 = "0appw4ifrx2zwyw2rrmb18x0qid75vvqqzhlpvdpm05w5ndj7jfj";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "ecdsa";
+            packageId = "ecdsa 0.17.1";
+            rename = "ecdsa-core";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "der" ];
+          }
+          {
+            name = "elliptic-curve";
+            packageId = "elliptic-curve 0.14.3";
+            usesDefaultFeatures = false;
+            features = [ "sec1" ];
+          }
+          {
+            name = "primefield";
+            packageId = "primefield";
+            optional = true;
+          }
+          {
+            name = "primeorder";
+            packageId = "primeorder 0.14.0";
+            optional = true;
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.3";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "ecdsa";
+            packageId = "ecdsa 0.17.1";
+            rename = "ecdsa-core";
+            usesDefaultFeatures = false;
+            features = [ "dev" ];
+          }
+          {
+            name = "primefield";
+            packageId = "primefield";
+          }
+          {
+            name = "primeorder";
+            packageId = "primeorder 0.14.0";
+            features = [ "dev" ];
+          }
+        ];
+        features = {
+          "alloc" = [ "ecdsa-core?/alloc" "elliptic-curve/alloc" "primeorder?/alloc" ];
+          "arithmetic" = [ "dep:primefield" "dep:primeorder" "elliptic-curve/arithmetic" ];
+          "default" = [ "arithmetic" "ecdsa" "pem" "precomputed-tables" "std" ];
+          "digest" = [ "ecdsa-core/digest" ];
+          "ecdh" = [ "arithmetic" "elliptic-curve/ecdh" ];
+          "ecdsa" = [ "arithmetic" "ecdsa-core/algorithm" "sha256" ];
+          "ecdsa-core" = [ "dep:ecdsa-core" ];
+          "getrandom" = [ "elliptic-curve/getrandom" ];
+          "group-digest" = [ "hash2curve" "sha2" ];
+          "hash2curve" = [ "arithmetic" "dep:hash2curve" "primeorder/hash2curve" ];
+          "oprf" = [ "group-digest" ];
+          "pem" = [ "elliptic-curve/pem" "ecdsa-core/pem" "pkcs8" ];
+          "pkcs8" = [ "ecdsa-core?/pkcs8" "elliptic-curve/pkcs8" ];
+          "precomputed-tables" = [ "arithmetic" "primeorder/basepoint-table" ];
+          "serde" = [ "ecdsa-core?/serde" "elliptic-curve/serde" "primeorder?/serde" "serdect" ];
+          "serdect" = [ "dep:serdect" ];
+          "sha2" = [ "dep:sha2" ];
+          "sha256" = [ "digest" "sha2" ];
+          "std" = [ "alloc" "ecdsa-core?/std" "elliptic-curve/std" "getrandom" "primeorder?/std" ];
+          "test-vectors" = [ "dep:hex-literal" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "arithmetic" "default" "digest" "ecdsa" "ecdsa-core" "getrandom" "pem" "pkcs8" "precomputed-tables" "sha2" "sha256" "std" ];
+      };
       "p384" = rec {
         crateName = "p384";
         version = "0.13.1";
@@ -27100,7 +27451,7 @@ rec {
         dependencies = [
           {
             name = "ecdsa";
-            packageId = "ecdsa";
+            packageId = "ecdsa 0.16.9";
             rename = "ecdsa-core";
             optional = true;
             usesDefaultFeatures = false;
@@ -27108,13 +27459,13 @@ rec {
           }
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             usesDefaultFeatures = false;
             features = [ "hazmat" "sec1" ];
           }
           {
             name = "primeorder";
-            packageId = "primeorder";
+            packageId = "primeorder 0.13.6";
           }
           {
             name = "sha2";
@@ -27126,7 +27477,7 @@ rec {
         devDependencies = [
           {
             name = "ecdsa";
-            packageId = "ecdsa";
+            packageId = "ecdsa 0.16.9";
             rename = "ecdsa-core";
             usesDefaultFeatures = false;
             features = [ "dev" ];
@@ -27156,93 +27507,6 @@ rec {
           "voprf" = [ "elliptic-curve/voprf" "sha2" ];
         };
         resolvedDefaultFeatures = [ "alloc" "arithmetic" "default" "digest" "ecdh" "ecdsa" "ecdsa-core" "pem" "pkcs8" "sha2" "sha384" "std" ];
-      };
-      "p521" = rec {
-        crateName = "p521";
-        version = "0.13.3";
-        edition = "2021";
-        sha256 = "1cl5y2aypa1vxg181a0na3abndz1981pfdp2zkyml88z3wbf5j8g";
-        authors = [
-          "RustCrypto Developers"
-        ];
-        dependencies = [
-          {
-            name = "base16ct";
-            packageId = "base16ct 0.2.0";
-          }
-          {
-            name = "ecdsa";
-            packageId = "ecdsa";
-            rename = "ecdsa-core";
-            optional = true;
-            usesDefaultFeatures = false;
-            features = [ "der" ];
-          }
-          {
-            name = "elliptic-curve";
-            packageId = "elliptic-curve";
-            usesDefaultFeatures = false;
-            features = [ "hazmat" "sec1" ];
-          }
-          {
-            name = "primeorder";
-            packageId = "primeorder";
-            optional = true;
-          }
-          {
-            name = "rand_core";
-            packageId = "rand_core 0.6.4";
-            optional = true;
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "sha2";
-            packageId = "sha2 0.10.9";
-            optional = true;
-            usesDefaultFeatures = false;
-          }
-        ];
-        devDependencies = [
-          {
-            name = "ecdsa";
-            packageId = "ecdsa";
-            rename = "ecdsa-core";
-            usesDefaultFeatures = false;
-            features = [ "dev" ];
-          }
-          {
-            name = "primeorder";
-            packageId = "primeorder";
-            features = [ "dev" ];
-          }
-          {
-            name = "rand_core";
-            packageId = "rand_core 0.6.4";
-            features = [ "getrandom" ];
-          }
-        ];
-        features = {
-          "alloc" = [ "ecdsa-core?/alloc" "elliptic-curve/alloc" ];
-          "arithmetic" = [ "dep:primeorder" ];
-          "default" = [ "arithmetic" "ecdsa" "getrandom" "pem" "std" ];
-          "digest" = [ "ecdsa-core/digest" "ecdsa-core/hazmat" ];
-          "ecdh" = [ "arithmetic" "elliptic-curve/ecdh" ];
-          "ecdsa" = [ "arithmetic" "ecdsa-core/signing" "ecdsa-core/verifying" "sha512" ];
-          "ecdsa-core" = [ "dep:ecdsa-core" ];
-          "getrandom" = [ "rand_core/getrandom" ];
-          "hash2curve" = [ "arithmetic" "elliptic-curve/hash2curve" ];
-          "jwk" = [ "elliptic-curve/jwk" ];
-          "pem" = [ "elliptic-curve/pem" "pkcs8" ];
-          "pkcs8" = [ "ecdsa-core?/pkcs8" "elliptic-curve/pkcs8" ];
-          "rand_core" = [ "dep:rand_core" ];
-          "serde" = [ "ecdsa-core?/serde" "elliptic-curve/serde" "primeorder?/serde" "serdect" ];
-          "serdect" = [ "dep:serdect" ];
-          "sha512" = [ "digest" "dep:sha2" ];
-          "std" = [ "alloc" "ecdsa-core?/std" "elliptic-curve/std" ];
-          "test-vectors" = [ "dep:hex-literal" ];
-          "voprf" = [ "elliptic-curve/voprf" "dep:sha2" ];
-        };
-        resolvedDefaultFeatures = [ "alloc" "arithmetic" "digest" "ecdsa" "ecdsa-core" "getrandom" "rand_core" "sha512" "std" ];
       };
       "pad" = rec {
         crateName = "pad";
@@ -27643,7 +27907,7 @@ rec {
           "alloc" = [ "base64ct/alloc" ];
           "std" = [ "alloc" "base64ct/std" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "std" ];
+        resolvedDefaultFeatures = [ "alloc" ];
       };
       "pem-rfc7468 1.0.0" = rec {
         crateName = "pem-rfc7468";
@@ -28062,41 +28326,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "default" "futures-io" "std" ];
       };
-      "pkcs1 0.7.5" = rec {
-        crateName = "pkcs1";
-        version = "0.7.5";
-        edition = "2021";
-        sha256 = "0zz4mil3nchnxljdfs2k5ab1cjqn7kq5lqp62n9qfix01zqvkzy8";
-        authors = [
-          "RustCrypto Developers"
-        ];
-        dependencies = [
-          {
-            name = "der";
-            packageId = "der 0.7.10";
-            features = [ "oid" ];
-          }
-          {
-            name = "pkcs8";
-            packageId = "pkcs8 0.10.2";
-            optional = true;
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "spki";
-            packageId = "spki 0.7.3";
-          }
-        ];
-        features = {
-          "alloc" = [ "der/alloc" "zeroize" "pkcs8?/alloc" ];
-          "pem" = [ "alloc" "der/pem" "pkcs8?/pem" ];
-          "pkcs8" = [ "dep:pkcs8" ];
-          "std" = [ "der/std" "alloc" ];
-          "zeroize" = [ "der/zeroize" ];
-        };
-        resolvedDefaultFeatures = [ "alloc" "pkcs8" "std" "zeroize" ];
-      };
-      "pkcs1 0.8.0" = rec {
+      "pkcs1" = rec {
         crateName = "pkcs1";
         version = "0.8.0";
         edition = "2024";
@@ -28323,7 +28553,7 @@ rec {
           "tracing" = [ "dep:tracing" ];
         };
       };
-      "poly1305" = rec {
+      "poly1305 0.8.0" = rec {
         crateName = "poly1305";
         version = "0.8.0";
         edition = "2021";
@@ -28351,6 +28581,36 @@ rec {
           "std" = [ "universal-hash/std" ];
           "zeroize" = [ "dep:zeroize" ];
         };
+      };
+      "poly1305 0.9.1" = rec {
+        crateName = "poly1305";
+        version = "0.9.1";
+        edition = "2024";
+        sha256 = "0k4h0b52w29bhm337riz68aqln9dg6s6xpy3qwji814pn9rh0bbf";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "cpufeatures";
+            packageId = "cpufeatures 0.3.1";
+            target = { target, features }: (("x86_64" == target."arch" or null) || ("x86" == target."arch" or null));
+          }
+          {
+            name = "universal-hash";
+            packageId = "universal-hash 0.6.1";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "zeroize" = [ "dep:zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "zeroize" ];
       };
       "polyval 0.6.2" = rec {
         crateName = "polyval";
@@ -28407,11 +28667,17 @@ rec {
             name = "universal-hash";
             packageId = "universal-hash 0.6.1";
           }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "hazmat" ];
+        resolvedDefaultFeatures = [ "hazmat" "zeroize" ];
       };
       "portable-atomic" = rec {
         crateName = "portable-atomic";
@@ -28763,7 +29029,53 @@ rec {
         };
         resolvedDefaultFeatures = [ "verbatim" ];
       };
-      "primeorder" = rec {
+      "primefield" = rec {
+        crateName = "primefield";
+        version = "0.14.0";
+        edition = "2024";
+        sha256 = "1x4jnnysiy9f41mmr6r7vinj0hl67df87302rf7iakkxxgjacmf5";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            rename = "bigint";
+            usesDefaultFeatures = false;
+            features = [ "rand_core" "hybrid-array" "subtle" ];
+          }
+          {
+            name = "crypto-common";
+            packageId = "crypto-common 0.2.2";
+            rename = "common";
+            features = [ "rand_core" ];
+          }
+          {
+            name = "ff";
+            packageId = "ff 0.14.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            usesDefaultFeatures = false;
+            features = [ "const-generics" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            usesDefaultFeatures = false;
+          }
+        ];
+
+      };
+      "primeorder 0.13.6" = rec {
         crateName = "primeorder";
         version = "0.13.6";
         edition = "2021";
@@ -28774,7 +29086,7 @@ rec {
         dependencies = [
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             usesDefaultFeatures = false;
             features = [ "arithmetic" "sec1" ];
           }
@@ -28785,6 +29097,53 @@ rec {
           "serdect" = [ "dep:serdect" ];
           "std" = [ "alloc" "elliptic-curve/std" ];
         };
+      };
+      "primeorder 0.14.0" = rec {
+        crateName = "primeorder";
+        version = "0.14.0";
+        edition = "2024";
+        sha256 = "01kvs3fgr25m9w50594xwsxdwd52awzc17znd0yhx83qijbl57sw";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "elliptic-curve";
+            packageId = "elliptic-curve 0.14.3";
+            usesDefaultFeatures = false;
+            features = [ "arithmetic" "sec1" ];
+          }
+          {
+            name = "once_cell";
+            packageId = "once_cell";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "primefield";
+            packageId = "primefield";
+          }
+          {
+            name = "serdect";
+            packageId = "serdect";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "wnaf";
+            packageId = "wnaf";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "alloc" = [ "elliptic-curve/alloc" "serdect?/alloc" ];
+          "critical-section" = [ "basepoint-table" "once_cell/critical-section" ];
+          "once_cell" = [ "dep:once_cell" ];
+          "serde" = [ "elliptic-curve/serde" "serdect" ];
+          "serdect" = [ "dep:serdect" ];
+          "std" = [ "alloc" "elliptic-curve/std" "once_cell?/std" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "basepoint-table" "std" ];
       };
       "proc-macro-crate" = rec {
         crateName = "proc-macro-crate";
@@ -29197,12 +29556,6 @@ rec {
         ];
         dependencies = [
           {
-            name = "rand_chacha";
-            packageId = "rand_chacha 0.3.1";
-            optional = true;
-            usesDefaultFeatures = false;
-          }
-          {
             name = "rand_core";
             packageId = "rand_core 0.6.4";
           }
@@ -29218,7 +29571,6 @@ rec {
           "std" = [ "rand_core/std" "rand_chacha/std" "alloc" "getrandom" "libc" ];
           "std_rng" = [ "rand_chacha" ];
         };
-        resolvedDefaultFeatures = [ "rand_chacha" "std_rng" ];
       };
       "rand 0.9.5" = rec {
         crateName = "rand";
@@ -30149,7 +30501,7 @@ rec {
         };
         resolvedDefaultFeatures = [ "__rustls" "__tls" "http2" "json" "rustls-no-provider" "stream" "system-proxy" ];
       };
-      "rfc6979" = rec {
+      "rfc6979 0.4.0" = rec {
         crateName = "rfc6979";
         version = "0.4.0";
         edition = "2021";
@@ -30168,6 +30520,38 @@ rec {
             name = "subtle";
             packageId = "subtle";
             usesDefaultFeatures = false;
+          }
+        ];
+
+      };
+      "rfc6979 0.6.0" = rec {
+        crateName = "rfc6979";
+        version = "0.6.0";
+        edition = "2024";
+        sha256 = "0aqpi1rynmj6np3lvdpy041w8rkm004133zx65myfgzvvb6mk95l";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            rename = "bigint";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.13.0";
+            usesDefaultFeatures = false;
+          }
+        ];
+        devDependencies = [
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            rename = "bigint";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
           }
         ];
 
@@ -30394,7 +30778,7 @@ rec {
         ];
 
       };
-      "rsa 0.10.0" = rec {
+      "rsa" = rec {
         crateName = "rsa";
         version = "0.10.0";
         edition = "2024";
@@ -30440,7 +30824,7 @@ rec {
           }
           {
             name = "pkcs1";
-            packageId = "pkcs1 0.8.0";
+            packageId = "pkcs1";
             optional = true;
             usesDefaultFeatures = false;
             features = [ "alloc" "pem" ];
@@ -30499,119 +30883,6 @@ rec {
           "std" = [ "pkcs1?/std" "pkcs8?/std" ];
         };
         resolvedDefaultFeatures = [ "default" "encoding" "getrandom" "pkcs1v15" "std" ];
-      };
-      "rsa 0.9.10" = rec {
-        crateName = "rsa";
-        version = "0.9.10";
-        edition = "2021";
-        sha256 = "0bdikdwhcvl1gfh4637m5rdw3fgcl752aiygvzmwlgc8yl1kymxq";
-        authors = [
-          "RustCrypto Developers"
-          "dignifiedquire <dignifiedquire@gmail.com>"
-        ];
-        dependencies = [
-          {
-            name = "const-oid";
-            packageId = "const-oid 0.9.6";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "digest";
-            packageId = "digest 0.10.7";
-            usesDefaultFeatures = false;
-            features = [ "alloc" "oid" ];
-          }
-          {
-            name = "num-bigint-dig";
-            packageId = "num-bigint-dig";
-            rename = "num-bigint";
-            usesDefaultFeatures = false;
-            features = [ "i128" "prime" "zeroize" ];
-          }
-          {
-            name = "num-integer";
-            packageId = "num-integer";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "num-traits";
-            packageId = "num-traits";
-            usesDefaultFeatures = false;
-            features = [ "libm" ];
-          }
-          {
-            name = "pkcs1";
-            packageId = "pkcs1 0.7.5";
-            usesDefaultFeatures = false;
-            features = [ "alloc" "pkcs8" ];
-          }
-          {
-            name = "pkcs8";
-            packageId = "pkcs8 0.10.2";
-            usesDefaultFeatures = false;
-            features = [ "alloc" ];
-          }
-          {
-            name = "rand_core";
-            packageId = "rand_core 0.6.4";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "sha2";
-            packageId = "sha2 0.10.9";
-            optional = true;
-            usesDefaultFeatures = false;
-            features = [ "oid" ];
-          }
-          {
-            name = "signature";
-            packageId = "signature 2.2.0";
-            usesDefaultFeatures = false;
-            features = [ "alloc" "digest" "rand_core" ];
-          }
-          {
-            name = "spki";
-            packageId = "spki 0.7.3";
-            usesDefaultFeatures = false;
-            features = [ "alloc" ];
-          }
-          {
-            name = "subtle";
-            packageId = "subtle";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "zeroize";
-            packageId = "zeroize";
-            features = [ "alloc" ];
-          }
-        ];
-        devDependencies = [
-          {
-            name = "rand_core";
-            packageId = "rand_core 0.6.4";
-            usesDefaultFeatures = false;
-          }
-          {
-            name = "sha2";
-            packageId = "sha2 0.10.9";
-            usesDefaultFeatures = false;
-            features = [ "oid" ];
-          }
-        ];
-        features = {
-          "default" = [ "std" "pem" "u64_digit" ];
-          "getrandom" = [ "rand_core/getrandom" ];
-          "nightly" = [ "num-bigint/nightly" ];
-          "pem" = [ "pkcs1/pem" "pkcs8/pem" ];
-          "pkcs5" = [ "pkcs8/encryption" ];
-          "serde" = [ "dep:serde" "num-bigint/serde" ];
-          "sha1" = [ "dep:sha1" ];
-          "sha2" = [ "dep:sha2" ];
-          "std" = [ "digest/std" "pkcs1/std" "pkcs8/std" "rand_core/std" "signature/std" ];
-          "u64_digit" = [ "num-bigint/u64_digit" ];
-        };
-        resolvedDefaultFeatures = [ "sha2" "std" ];
       };
       "rtoolbox" = rec {
         crateName = "rtoolbox";
@@ -31699,7 +31970,7 @@ rec {
           "std" = [ "password-hash/std" ];
         };
       };
-      "sec1" = rec {
+      "sec1 0.7.3" = rec {
         crateName = "sec1";
         version = "0.7.3";
         edition = "2021";
@@ -31758,6 +32029,65 @@ rec {
           "zeroize" = [ "dep:zeroize" "der?/zeroize" ];
         };
         resolvedDefaultFeatures = [ "alloc" "default" "der" "pem" "pkcs8" "point" "std" "subtle" "zeroize" ];
+      };
+      "sec1 0.8.1" = rec {
+        crateName = "sec1";
+        version = "0.8.1";
+        edition = "2024";
+        sha256 = "0k8fm3c0j2hb9bs5mgnksk9g75ny65w50bhjyzjkq80r5xy46vfm";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "base16ct";
+            packageId = "base16ct 1.0.0";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ctutils";
+            packageId = "ctutils";
+            optional = true;
+          }
+          {
+            name = "der";
+            packageId = "der 0.8.3";
+            optional = true;
+            features = [ "oid" ];
+          }
+          {
+            name = "hybrid-array";
+            packageId = "hybrid-array";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "alloc" = [ "der?/alloc" "zeroize?/alloc" ];
+          "ctutils" = [ "dep:ctutils" ];
+          "default" = [ "der" "point" ];
+          "der" = [ "dep:der" "zeroize" ];
+          "pem" = [ "alloc" "der/pem" ];
+          "point" = [ "dep:base16ct" "dep:hybrid-array" ];
+          "serde" = [ "dep:serdect" ];
+          "std" = [ "alloc" "der?/std" ];
+          "subtle" = [ "dep:subtle" ];
+          "zeroize" = [ "dep:zeroize" "der?/zeroize" ];
+        };
+        resolvedDefaultFeatures = [ "alloc" "ctutils" "default" "der" "pem" "point" "std" "subtle" "zeroize" ];
       };
       "secret-service" = rec {
         crateName = "secret-service";
@@ -32820,7 +33150,7 @@ rec {
           "sha2-asm" = [ "dep:sha2-asm" ];
           "std" = [ "digest/std" ];
         };
-        resolvedDefaultFeatures = [ "default" "oid" "std" ];
+        resolvedDefaultFeatures = [ "default" "std" ];
       };
       "sha2 0.11.3" = rec {
         crateName = "sha2";
@@ -32934,6 +33264,7 @@ rec {
           "default" = [ "alloc" ];
           "zeroize" = [ "digest/zeroize" "sponge-cursor/zeroize" ];
         };
+        resolvedDefaultFeatures = [ "zeroize" ];
       };
       "sharded-slab" = rec {
         crateName = "sharded-slab";
@@ -33642,7 +33973,7 @@ rec {
         ];
 
       };
-      "spin 0.10.1" = rec {
+      "spin" = rec {
         crateName = "spin";
         version = "0.10.1";
         edition = "2015";
@@ -33665,31 +33996,6 @@ rec {
           "use_ticket_mutex" = [ "mutex" "ticket_mutex" ];
         };
         resolvedDefaultFeatures = [ "mutex" "spin_mutex" ];
-      };
-      "spin 0.9.9" = rec {
-        crateName = "spin";
-        version = "0.9.9";
-        edition = "2015";
-        sha256 = "03psal0vh1xdxp7agphw09p7kf50v3bj1zshijq1s5bkdd7jcqrp";
-        authors = [
-          "Mathijs van de Nes <git@mathijs.vd-nes.nl>"
-          "John Ericson <git@JohnEricson.me>"
-          "Joshua Barretto <joshua.s.barretto@gmail.com>"
-        ];
-        features = {
-          "barrier" = [ "mutex" ];
-          "default" = [ "lock_api" "mutex" "spin_mutex" "rwlock" "once" "lazy" "barrier" ];
-          "fair_mutex" = [ "mutex" ];
-          "lazy" = [ "once" ];
-          "lock_api" = [ "lock_api_crate" ];
-          "lock_api_crate" = [ "dep:lock_api_crate" ];
-          "portable-atomic" = [ "dep:portable-atomic" ];
-          "portable_atomic" = [ "portable-atomic" ];
-          "spin_mutex" = [ "mutex" ];
-          "ticket_mutex" = [ "mutex" ];
-          "use_ticket_mutex" = [ "mutex" "ticket_mutex" ];
-        };
-        resolvedDefaultFeatures = [ "once" ];
       };
       "spki 0.7.3" = rec {
         crateName = "spki";
@@ -33765,43 +34071,127 @@ rec {
         authors = [
           "RustCrypto Developers"
         ];
+        dependencies = [
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+        ];
         features = {
           "zeroize" = [ "dep:zeroize" ];
         };
+        resolvedDefaultFeatures = [ "zeroize" ];
       };
       "ssh-cipher" = rec {
         crateName = "ssh-cipher";
-        version = "0.2.0";
-        edition = "2021";
-        sha256 = "0kvq113x9fcy2jcxp00xk472zxm8d9zxxz2vyqx3rlzh88ki7b6a";
+        version = "0.4.0";
+        edition = "2024";
+        sha256 = "069y58y2qz9sqp5apfg6d4wlm998iy11fli7rxhl3yq5bfisvxs2";
         libName = "ssh_cipher";
         authors = [
           "RustCrypto Developers"
         ];
         dependencies = [
           {
+            name = "aead";
+            packageId = "aead 0.6.1";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "aes";
+            packageId = "aes 0.9.4";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.11.1";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "aes" ];
+          }
+          {
+            name = "chacha20";
+            packageId = "chacha20 0.10.2";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "cipher" "legacy" ];
+          }
+          {
             name = "cipher";
-            packageId = "cipher 0.4.4";
+            packageId = "cipher 0.5.2";
+          }
+          {
+            name = "des";
+            packageId = "des";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "poly1305";
+            packageId = "poly1305 0.9.1";
+            optional = true;
+            usesDefaultFeatures = false;
           }
           {
             name = "ssh-encoding";
             packageId = "ssh-encoding";
             rename = "encoding";
+            optional = true;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            optional = true;
+            usesDefaultFeatures = false;
           }
         ];
         features = {
-          "aes-cbc" = [ "dep:aes" "dep:cbc" ];
-          "aes-ctr" = [ "dep:aes" "dep:ctr" ];
-          "aes-gcm" = [ "dep:aes" "dep:aes-gcm" ];
-          "chacha20poly1305" = [ "dep:chacha20" "dep:poly1305" "dep:subtle" ];
-          "tdes" = [ "dep:des" "dep:cbc" ];
+          "aes" = [ "dep:aead" "dep:aes" "dep:aes-gcm" ];
+          "chacha20poly1305" = [ "dep:aead" "dep:chacha20" "dep:poly1305" "dep:ctutils" ];
+          "encoding" = [ "dep:encoding" ];
+          "getrandom" = [ "rand_core" "aead?/getrandom" "cipher/getrandom" ];
+          "rand_core" = [ "aead?/rand_core" "cipher/rand_core" ];
+          "tdes" = [ "dep:des" ];
+          "zeroize" = [ "dep:zeroize" "aes?/zeroize" "aes-gcm?/zeroize" "chacha20?/zeroize" "des?/zeroize" "poly1305?/zeroize" ];
         };
+        resolvedDefaultFeatures = [ "encoding" "rand_core" "zeroize" ];
+      };
+      "ssh-derive" = rec {
+        crateName = "ssh-derive";
+        version = "0.4.1";
+        edition = "2024";
+        sha256 = "1q6ahdjxa5ca5cahj4p3ag9gqf6g6629ji1siqs0iam1888ndg0b";
+        procMacro = true;
+        libName = "ssh_derive";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+          }
+          {
+            name = "syn";
+            packageId = "syn 3.0.10";
+            features = [ "extra-traits" ];
+          }
+        ];
+
       };
       "ssh-encoding" = rec {
         crateName = "ssh-encoding";
-        version = "0.2.0";
-        edition = "2021";
-        sha256 = "05aavlhk68vm60vbw8lcgx1p5wry367ck8niij7af221xywl54pb";
+        version = "0.4.1";
+        edition = "2024";
+        sha256 = "0fyw9b2dbbfcd7mfgh72f74bg45y89j00mwwhh8qs7i9bbblrb8r";
         libName = "ssh_encoding";
         authors = [
           "RustCrypto Developers"
@@ -33810,114 +34200,127 @@ rec {
           {
             name = "base64ct";
             packageId = "base64ct";
-            rename = "base64";
             optional = true;
+          }
+          {
+            name = "ctutils";
+            packageId = "ctutils";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            optional = true;
+            usesDefaultFeatures = false;
           }
           {
             name = "pem-rfc7468";
-            packageId = "pem-rfc7468 0.7.0";
-            rename = "pem";
+            packageId = "pem-rfc7468 1.0.0";
             optional = true;
           }
           {
-            name = "sha2";
-            packageId = "sha2 0.10.9";
+            name = "ssh-derive";
+            packageId = "ssh-derive";
+            optional = true;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
             optional = true;
             usesDefaultFeatures = false;
           }
         ];
         features = {
-          "alloc" = [ "base64?/alloc" "pem?/alloc" ];
-          "base64" = [ "dep:base64" ];
+          "alloc" = [ "base64ct?/alloc" "pem-rfc7468?/alloc" "zeroize?/alloc" ];
+          "base64" = [ "dep:base64ct" ];
+          "bigint" = [ "alloc" "zeroize" "dep:bigint" ];
           "bytes" = [ "alloc" "dep:bytes" ];
-          "pem" = [ "base64" "dep:pem" ];
-          "sha2" = [ "dep:sha2" ];
-          "std" = [ "alloc" "base64?/std" "pem?/std" "sha2?/std" ];
+          "ctutils" = [ "dep:ctutils" ];
+          "derive" = [ "ssh-derive" ];
+          "digest" = [ "dep:digest" ];
+          "pem" = [ "base64" "dep:pem-rfc7468" ];
+          "ssh-derive" = [ "dep:ssh-derive" ];
+          "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "base64" "pem" "sha2" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "base64" "ctutils" "derive" "digest" "pem" "ssh-derive" "zeroize" ];
       };
       "ssh-key" = rec {
         crateName = "ssh-key";
-        version = "0.6.7";
-        edition = "2021";
-        sha256 = "1hx8as8rvnk31ncqg7dlqgcw9bmngkznn3xamf6d010ggwlzb1iv";
+        version = "0.7.0";
+        edition = "2024";
+        sha256 = "09sscnjf4gh62igfy668qabxvzhh6q556rr1a6jdjl7rmghs1gpn";
         libName = "ssh_key";
         authors = [
           "RustCrypto Developers"
         ];
         dependencies = [
           {
-            name = "ed25519-dalek";
-            packageId = "ed25519-dalek 2.2.0";
+            name = "ctutils";
+            packageId = "ctutils";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 5.1.0";
             optional = true;
             usesDefaultFeatures = false;
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 3.0.0";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ml-dsa";
+            packageId = "ml-dsa";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
           }
           {
             name = "p256";
-            packageId = "p256";
+            packageId = "p256 0.14.0";
             optional = true;
             usesDefaultFeatures = false;
             features = [ "ecdsa" ];
-          }
-          {
-            name = "p384";
-            packageId = "p384";
-            optional = true;
-            usesDefaultFeatures = false;
-            features = [ "ecdsa" ];
-          }
-          {
-            name = "p521";
-            packageId = "p521";
-            optional = true;
-            usesDefaultFeatures = false;
-            features = [ "ecdsa" "getrandom" ];
           }
           {
             name = "rand_core";
-            packageId = "rand_core 0.6.4";
+            packageId = "rand_core 0.10.1";
             optional = true;
             usesDefaultFeatures = false;
-          }
-          {
-            name = "rsa";
-            packageId = "rsa 0.9.10";
-            optional = true;
-            usesDefaultFeatures = false;
-            features = [ "sha2" ];
           }
           {
             name = "sec1";
-            packageId = "sec1";
+            packageId = "sec1 0.8.1";
             optional = true;
             usesDefaultFeatures = false;
             features = [ "point" ];
           }
           {
             name = "sha2";
-            packageId = "sha2 0.10.9";
+            packageId = "sha2 0.11.3";
+            optional = true;
             usesDefaultFeatures = false;
           }
           {
             name = "signature";
-            packageId = "signature 2.2.0";
+            packageId = "signature 3.0.0";
             usesDefaultFeatures = false;
           }
           {
             name = "ssh-cipher";
             packageId = "ssh-cipher";
             rename = "cipher";
+            features = [ "encoding" "zeroize" ];
           }
           {
             name = "ssh-encoding";
             packageId = "ssh-encoding";
             rename = "encoding";
-            features = [ "base64" "pem" "sha2" ];
-          }
-          {
-            name = "subtle";
-            packageId = "subtle";
-            usesDefaultFeatures = false;
+            features = [ "base64" "derive" "digest" "pem" "ctutils" "zeroize" ];
           }
           {
             name = "zeroize";
@@ -33926,24 +34329,30 @@ rec {
           }
         ];
         features = {
-          "alloc" = [ "encoding/alloc" "signature/alloc" "zeroize/alloc" ];
+          "alloc" = [ "encoding/alloc" "ml-dsa?/alloc" "signature/alloc" "zeroize/alloc" ];
           "crypto" = [ "ed25519" "p256" "p384" "p521" "rsa" ];
-          "default" = [ "ecdsa" "rand_core" "std" ];
-          "dsa" = [ "dep:bigint" "dep:dsa" "dep:sha1" "alloc" "signature/rand_core" ];
+          "default" = [ "ecdsa" "rand_core" "sha2" "std" ];
+          "dsa" = [ "dep:dsa" "dep:sha1" "alloc" "encoding/bigint" "signature/rand_core" ];
           "ecdsa" = [ "dep:sec1" ];
-          "ed25519" = [ "dep:ed25519-dalek" "rand_core" ];
-          "encryption" = [ "dep:bcrypt-pbkdf" "alloc" "cipher/aes-cbc" "cipher/aes-ctr" "cipher/aes-gcm" "cipher/chacha20poly1305" "rand_core" ];
-          "getrandom" = [ "rand_core/getrandom" ];
-          "p256" = [ "dep:p256" "ecdsa" ];
-          "p384" = [ "dep:p384" "ecdsa" ];
-          "p521" = [ "dep:p521" "ecdsa" ];
-          "rand_core" = [ "dep:rand_core" ];
-          "rsa" = [ "dep:bigint" "dep:rsa" "alloc" "rand_core" ];
+          "ed25519" = [ "dep:curve25519-dalek" "dep:ed25519-dalek" "rand_core" "sha2" ];
+          "encryption" = [ "dep:bcrypt-pbkdf" "alloc" "cipher/aes" "cipher/chacha20poly1305" "rand_core" ];
+          "getrandom" = [ "cipher/getrandom" "rand_core" ];
+          "mldsa" = [ "dep:ml-dsa" "ml-dsa/rand_core" "rand_core" "sha2" "signature/rand_core" ];
+          "mldsa44-ed25519" = [ "mldsa" "ed25519" ];
+          "mldsa87-p384" = [ "mldsa" "p384" ];
+          "p256" = [ "dep:p256" "ecdsa" "sha2" ];
+          "p384" = [ "dep:p384" "ecdsa" "sha2" ];
+          "p521" = [ "dep:p521" "ecdsa" "sha2" ];
+          "ppk" = [ "dep:hex" "alloc" "cipher/aes" "dep:hmac" "dep:argon2" "dep:sha1" "sha2" ];
+          "rand_core" = [ "dep:rand_core" "cipher/rand_core" ];
+          "rsa" = [ "dep:rsa" "alloc" "encoding/bigint" "rand_core" "sha2" ];
           "serde" = [ "dep:serde" ];
-          "std" = [ "alloc" "encoding/std" "p256?/std" "p384?/std" "p521?/std" "rsa?/std" "sec1?/std" "signature/std" ];
+          "sha1" = [ "dep:sha1" ];
+          "sha2" = [ "dep:sha2" ];
+          "std" = [ "alloc" ];
           "tdes" = [ "cipher/tdes" "encryption" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "ecdsa" "ed25519" "p256" "rand_core" "std" ];
+        resolvedDefaultFeatures = [ "alloc" "ecdsa" "ed25519" "p256" "rand_core" "sha2" "std" ];
       };
       "stable_deref_trait" = rec {
         crateName = "stable_deref_trait";
@@ -39104,7 +39513,7 @@ rec {
           }
           {
             name = "elliptic-curve";
-            packageId = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
             features = [ "hash2curve" "sec1" "voprf" ];
           }
           {
@@ -43143,6 +43552,41 @@ rec {
           "time" = [ "dep:time" ];
         };
         resolvedDefaultFeatures = [ "chrono" "default" ];
+      };
+      "wnaf" = rec {
+        crateName = "wnaf";
+        version = "0.14.1";
+        edition = "2024";
+        sha256 = "1ypnjmp4jpfh58hmxqijgnzpxkyx861jg691k2zn4pnv7y5s2p3r";
+        authors = [
+          "RustCrypto Developers"
+        ];
+        dependencies = [
+          {
+            name = "ff";
+            packageId = "ff 0.14.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "group";
+            packageId = "group 0.14.0";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hybrid-array";
+            packageId = "hybrid-array";
+            rename = "array";
+          }
+          {
+            name = "primefield";
+            packageId = "primefield";
+            usesDefaultFeatures = false;
+          }
+        ];
+        features = {
+          "alloc" = [ "array/alloc" "ff/alloc" "group/alloc" ];
+          "default" = [ "alloc" ];
+        };
       };
       "worker" = rec {
         crateName = "worker";

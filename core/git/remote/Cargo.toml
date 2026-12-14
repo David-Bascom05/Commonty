@@ -37,7 +37,7 @@ zstd = { version = "0.13", default-features = false }
 commonty-accounts = { path = "../../accounts/client" }
 commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts-worker = { path = "../../accounts/worker" }
-ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
 hex = "0.4"
 tempfile = "3"
 
