@@ -646,9 +646,18 @@ impl Client {
             let cached=if reuse {self.recovery_facts.lock().unwrap().pieces.get(&key).cloned()}else{None};
             let mut holders = Vec::new();
             let mut dependencies=Vec::new();
-            if let Some((known,deps))=cached {holders=known;dependencies=deps;} else {
+            // A copy let go stands for the one kept in its place: that is the
+            // copy the box keeps, which the list in this catalog may not name
+            let mut candidates:Vec<Holder>=Vec::new();
             for h in &st.holders {
-                if let_go(h) { continue; }
+                let h=if let_go(h) {
+                    let Some(y)=keep.as_ref().and_then(|kp|commonty_storage_core::repair::give_way_to(&kp.kept,h.piece,h.place)) else {continue};
+                    Holder{place:y,gen:0,..*h}
+                } else {*h};
+                if !candidates.iter().any(|c|c.piece==h.piece&&c.place==h.place) {candidates.push(h);}
+            }
+            if let Some((known,deps))=cached {holders=known;dependencies=deps;} else {
+            for h in &candidates {
                 let Some(store) = self.stores.get(&h.place) else { continue };
                 if require_authority && !store.retention_capability().unwrap_or(false) { continue; }
                 let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
@@ -660,7 +669,7 @@ impl Client {
             // Facts certify immutable bytes previously checked in this session;
             // fresh diagnostics bypass this map. Authority admission still pins
             // the exact dependency digest for every new commitment.
-            if reuse && holders.len()==st.holders.iter().filter(|h|!let_go(h)).count() {
+            if reuse && holders.len()==candidates.len() {
                 let mut facts=self.recovery_facts.lock().unwrap();
                 let size=holders.len().saturating_mul(32).saturating_add(dependencies.iter().map(|(_,name,_)|name.len().saturating_add(96)).sum::<usize>()).saturating_add(128);
                 if facts.pieces.len()>=FACT_LIMIT || facts.piece_bytes.saturating_add(size)>4<<20 {
