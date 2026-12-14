@@ -36,6 +36,33 @@ def until(what, check, timeout=240):
     raise Exception(f"timed out: {what}")
 
 
+# the places the newest stripe records list, of any box
+def listed_places():
+    newest: dict[str, Any] = {}
+    for m in named.values():
+        if m.execute("systemctl is-active commonty-storage")[0] != 0:
+            continue
+        out = m.succeed(
+            "python3 - <<'EOF'\n"
+            "import glob, json, struct\n"
+            "out = {}\n"
+            f"for p in glob.glob('/data/storage/o/{owner}/stripes/*'):\n"
+            "    b = open(p, 'rb').read()\n"
+            "    if b[:18] != b'commonty stripe v2': continue\n"
+            "    at = 18 + 32 + 8 + 16\n"
+            "    for _ in range(2):\n"
+            "        n, = struct.unpack_from('<Q', b, at); at += 8 + 32 * n\n"
+            "    at += 32 + 64; rev, n = struct.unpack_from('<QQ', b, at); at += 16\n"
+            "    out[b[18:50].hex()] = [rev, [struct.unpack_from('<QQ', b, at + 24 * i)[1] for i in range(n)]]\n"
+            "print(json.dumps(out))\n"
+            "EOF"
+        )
+        for bundle, (rev, places) in json.loads(out).items():
+            if bundle not in newest or newest[bundle][0] < rev:
+                newest[bundle] = (rev, places)
+    return {str(p) for _, places in newest.values() for p in places}
+
+
 def repair_said(name):
     return named[name].succeed("journalctl -u commonty-storage --no-pager | grep 'repair (' || true")
 
@@ -75,7 +102,11 @@ with subtest("protected over three homes, the first home's pieces all on a1"):
 
 with subtest("a1 away: its pieces are rebuilt on a2, and a commit pins them there"):
     a1.succeed("systemctl stop commonty-storage")
-    until("a2 holds the first home's pieces", lambda: moved <= held("a2"))
+    # held, and in the records the device reads, so its commit pins them
+    until(
+        "a2 holds the first home's pieces, and the records say so",
+        lambda: moved <= held("a2") and str(boxes["a2"]["place"]) in listed_places(),
+    )
     laptop.succeed("commonty-storage sync")
 
 with subtest("a1 back: a2 lets its copies go, and keeps them while the commit pins them"):
