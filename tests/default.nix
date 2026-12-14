@@ -276,6 +276,11 @@ in
     assert on.worker == service.storageUrl && on.relay == service.storageUrl;
     assert on.workerKey == service.storageWorkerKey && on.checkers == [ service.storageWorkerKey ];
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
+    # every storage unit gives up on a thread stuck on a dead disk within
+    # seconds, so the box still shuts down (tests/storage/disks.py)
+    assert builtins.all (
+      u: builtins.elem (box.systemd.services.${u}.serviceConfig.TimeoutStopSec or "") [ "10s" "20s" ]
+    ) [ "commonty-storage" "commonty-retention" "commonty-retention-custodian" "commonty-retention-snapshots" ];
     # members an admin removed: read from the users log once the fleet names
     # its key, checked with the admin keys; nothing without it
     assert settings.users == null && settings.users_owner == null;
