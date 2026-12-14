@@ -730,12 +730,16 @@ impl Client {
             // too: left to the commit alone, the record still let the new
             // copies go (storage-expiry)
             self.put_stripe_records(&next)?;
-            // The record keeps what it kept as well: the owner's next record
-            // chooses among them (repair::give_way_to), so a higher copy that
-            // comes back whole is kept again and the new one let go
+            // The record keeps the copies it kept on boxes that do not answer
+            // as well (as sign_keeps does): one that comes back whole can be
+            // kept again, and the new copy let go. Copies on boxes that answer
+            // follow the new placement, which is the one with the spread
             let (last,top)=self.last_keep(&next);
             let mut kept=next.holders.clone();
-            for h in last.iter().flat_map(|k|k.kept.iter()) {if !kept.iter().any(|x|x.piece==h.piece&&x.place==h.place){kept.push(*h);}}
+            for h in last.iter().flat_map(|k|k.kept.iter()) {
+                let away=self.stores.get(&h.place).is_none_or(|s|s.free().is_err());
+                if away && !kept.iter().any(|x|x.piece==h.piece&&x.place==h.place){kept.push(*h);}
+            }
             let seen=last.map(|k|k.seen).filter(|s|s.len()==next.n() as usize).unwrap_or_else(||vec![0;next.n() as usize]);
             self.put_keep(&next,&kept,top.saturating_add(1),seen);
             self.set_stripe(&id,next.clone());
