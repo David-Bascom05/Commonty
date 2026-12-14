@@ -52,7 +52,7 @@ We do not weaken version 1 verification to accept them. The
 [reference implementation](https://github.com/tannerryan/roughtime/blob/master/protocol/wiregroup.go)
 uses the same explicit distinction.
 
-A manual `cargo run -p commonty-storage --example time-probe` successfully verified
+A manual one-off probe (since removed) successfully verified
 all three independently pinned operators during implementation. This operational
 probe is not a deterministic CI test, availability promise, or cleanup override.
 Deterministic tests cover signatures, exact protocol pinning, quorum, conflicts,

@@ -40,7 +40,7 @@ Fix direction: one validated existing-version read/hash, an explicit immutable i
 
 Counter-reading overhead is included. These are read-byte counts, not latency measurements. A small unrelated write scales with all retained commitment dependencies. Fix direction: a durable reverse index by name/digest with explicit rebuild/consistency rules; test that unrelated history does not increase hot-path reads.
 
-Reproduction: `cargo run --offline --manifest-path docs/internal/audit-fixtures/retention-hardware/Cargo.toml --quiet`. The fixture creates only a temporary directory, uses fake local authority keys, sends no network traffic, and performs no ZFS calls. It includes the canonical leak, repeat-write and pin-scan probes. Its fake ledger records exercise the parser/scanner, not admission of valid recovery commitments.
+Reproduction: the one-off fixture used for these measurements was removed on 2026-12-14. Its three probes are covered by regular tests: the canonical leak by `authorized_expiry_reclaims_canonical_only_after_last_name` in `core/storage/store/src/retention_lifecycle.rs`, repeat writes by `identical_put_reads_the_payload_once` in the same file, and pin scans by `core/storage/store/tests/scale_pins.rs` and the pin audit tests in `core/storage/store/src/retention.rs`. All use temporary directories and fake authority keys, with no network traffic or ZFS calls.
 
 ## High-impact source-confirmed defects
 
