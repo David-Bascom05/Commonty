@@ -1840,7 +1840,9 @@ impl Service {
                 .ok()
                 .and_then(|v| v["name"].as_str().map(str::to_string))
                 .unwrap_or_default();
-            if !self.limits.sign_in(&name, source, now) {
+            // only an account the log holds is counted: the count is bounded
+            // by the log, and no such account is answered as before
+            if self.state.member_named(&name).is_some() && !self.limits.sign_in(&name, source, now) {
                 return Reply::error(429, "too many sign-in tries: wait a while and try again");
             }
         }
