@@ -302,7 +302,7 @@ EOF""".replace("OWNER", owner),
     # honest boxes are not blamed
     for n in named:
         if n != liar:
-            assert fleet("status")["boxes"][boxes[n]["key"]]["fail"] == 0, n
+            assert fleet("status")["boxes"][boxes[n]["key"]]["fail"] == 0, (n, cloud.succeed("cat /tmp/mailbox"))
     fresh_read()
 
     # it turns honest: its own round throws the damaged pieces away, and the
