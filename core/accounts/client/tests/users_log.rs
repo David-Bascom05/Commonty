@@ -167,8 +167,14 @@ fn a_restarted_device_refuses_a_shorter_log_or_another_history() {
     sign_up(&other, 20, "anna");
     sign_up(&other, 30, "bo");
     assert!(other.count() > seen);
-    let again = Users::new(Box::new(rolled), fleet(), admins()).kept_at(file.clone());
+    // (on a copy of the file: the proof of a fork is kept, and stops that device for good)
+    let forked = dir.path().join("forked.jsonl");
+    std::fs::copy(&file, &forked).unwrap();
+    let again = Users::new(Box::new(rolled), fleet(), admins()).kept_at(forked.clone());
     assert!(again.state().unwrap_err().contains("different history"));
+    assert!(again.forked().is_some());
+    let restarted = Users::new(Box::new(w.clone()), fleet(), admins()).kept_at(forked);
+    assert!(restarted.state().unwrap_err().contains("different history"), "kept across a restart");
 
     // a line cut short by a crash is dropped, and the log read on from before it
     let whole = std::fs::read(&file).unwrap();

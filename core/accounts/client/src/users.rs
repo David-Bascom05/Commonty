@@ -250,7 +250,7 @@ impl Users {
         if let Some(why) = self.forked() {
             return Err(format!("{FORKED} ({why})"));
         }
-        let from = self.count();
+        let from = self.lock().records.len();
         let worker = self.fetch_worker(from);
         if let Ok((new, signed)) = &worker {
             self.take(from, new, signed.as_ref(), false)?;
@@ -329,10 +329,10 @@ impl Users {
     // signed head; whether anything was taken
     fn take_copy(&self) -> Result<bool, String> {
         let Some(c) = self.copy.get() else { return Ok(false) };
+        let from = self.lock().records.len();
         if c.forked() {
             return Err(self.fork("the boxes hold proof the users service signed two histories".into()));
         }
-        let from = self.count();
         let Some((new, signed)) = c.log_after(from as u64) else { return Ok(false) };
         if signed.count <= from as u64 {
             // nothing further; but a head that parts from the log here is a fork
