@@ -728,11 +728,16 @@ impl Client {
             // depend on overwriting the live stripe/keep records.
             // The boxes and the owner's keep record learn the new placement
             // too: left to the commit alone, the record still let the new
-            // copies go, and each commit wrote them back (storage-expiry)
+            // copies go (storage-expiry)
             self.put_stripe_records(&next)?;
+            // The record keeps what it kept as well: the owner's next record
+            // chooses among them (repair::give_way_to), so a higher copy that
+            // comes back whole is kept again and the new one let go
             let (last,top)=self.last_keep(&next);
+            let mut kept=next.holders.clone();
+            for h in last.iter().flat_map(|k|k.kept.iter()) {if !kept.iter().any(|x|x.piece==h.piece&&x.place==h.place){kept.push(*h);}}
             let seen=last.map(|k|k.seen).filter(|s|s.len()==next.n() as usize).unwrap_or_else(||vec![0;next.n() as usize]);
-            self.put_keep(&next,&next.holders,top.saturating_add(1),seen);
+            self.put_keep(&next,&kept,top.saturating_add(1),seen);
             self.set_stripe(&id,next.clone());
             snapshot.catalog.bundles.get_mut(&id).unwrap().stripe = Some(next);
         }
