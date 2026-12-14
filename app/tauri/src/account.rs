@@ -815,6 +815,8 @@ impl Device {
             }
         }
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
+        // what an unlock does behind Home: the boxes reached, a sync
+        self.after_unlock();
         // the old key opens nothing now: cut off at the boxes, its removal
         // asked at the users service (it waits as any device's does)
         let me = self.with_client(|c| Ok(c.device_key()))?;
