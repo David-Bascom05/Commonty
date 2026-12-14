@@ -573,9 +573,9 @@ rec {
     crates = {
       "ab_glyph" = rec {
         crateName = "ab_glyph";
-        version = "0.2.32";
-        edition = "2021";
-        sha256 = "1hkc7y8yjd261d5cm9771dawnwc26rgdlniv3jysb3n3f9s4bh01";
+        version = "0.2.33";
+        edition = "2024";
+        sha256 = "1sgz5gzsfn1n35f5adxby2kc79mw7dn2xazadxzcvf0yp1hsv5xi";
         authors = [
           "Alex Butler <alexheretic@gmail.com>"
         ];
@@ -26486,9 +26486,9 @@ rec {
       };
       "owned_ttf_parser" = rec {
         crateName = "owned_ttf_parser";
-        version = "0.25.1";
+        version = "0.25.3";
         edition = "2021";
-        sha256 = "0fsqzcbc4sq8qhkmc3rgcfg1xg389nmhlxvmvi6h38dca680x0in";
+        sha256 = "0zzi3im8vdp9pm2p2ll3jv9b0flzq7fkf4xk1yb5svs5zmdfch4r";
         authors = [
           "Alex Butler <alexheretic@gmail.com>"
         ];

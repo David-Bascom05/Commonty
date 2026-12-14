@@ -11,7 +11,7 @@ commonty-photos-core = { path = "../core" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 fast_image_resize = "6"
 jpeg-encoder = "0.7"
-ab_glyph = "0.2.32"
+ab_glyph = "0.2.33"
 rustybuzz = "0.20.1"
 
 [dev-dependencies]
