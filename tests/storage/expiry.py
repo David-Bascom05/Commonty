@@ -127,7 +127,14 @@ with subtest("92 days of signed time on: the commit's pin expires, and the retai
     try:
         until("the retained copies are reclaimed", gone, timeout=300)
     except Exception:
-        print(a2.execute("cat /data/storage/.retained-v1/lifecycle-status; journalctl -u commonty-retention --no-pager | tail -20")[1])
+        print(a2.execute(
+            "cat /data/storage/.retained-v1/lifecycle-status; echo; "
+            "for t in /data/storage/.retained-v1/lifecycle/*; do cat $t; echo; done; "
+            "ls -la /data/storage/.retained-v1/pins /data/storage/.retained-v1/certificates /data/storage/.retained-v1/retired-commits 2>&1; "
+            f"ls /data/storage/o/{owner}/recovery/commits /data/storage/o/{owner}/recovery/certificates 2>&1; "
+            "journalctl -u commonty-retention --no-pager | tail -20"
+        )[1])
+        print(repair_said("a2"), laptop.execute("commonty-storage status 2>&1")[1])
         raise
     # what a1 and the other homes hold is untouched, and the file reads
     assert moved <= held("a1"), (moved, held("a1"))
