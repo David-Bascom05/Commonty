@@ -14,10 +14,10 @@ After=network-online.target nix-daemon.service
 User=gh-runner
 Group=gh-runner
 SupplementaryGroups=kvm
-WorkingDirectory=/var/lib/gh-runner/actions-runner
+WorkingDirectory=/opt/commonty-gh-runner
 Environment=HOME=/var/lib/gh-runner
 ExecStartPre=+/usr/local/lib/commonty-gh-runner/register
-ExecStart=/var/lib/gh-runner/actions-runner/run.sh
+ExecStart=/opt/commonty-gh-runner/run.sh
 ExecStopPost=+/usr/local/lib/commonty-gh-runner/clean
 Restart=always
 RestartSec=15
@@ -38,7 +38,9 @@ ProtectProc=invisible
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/var/lib/gh-runner /nix/var/nix/daemon-socket
+# the runner's own files are root's and read-only here; it writes its logs
+# and the job's work only
+ReadWritePaths=/var/lib/gh-runner /opt/commonty-gh-runner/_diag /nix/var/nix/daemon-socket
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

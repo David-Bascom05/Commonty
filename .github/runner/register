@@ -5,7 +5,7 @@
 # and neither secret is put on a command line (/proc/*/cmdline).
 set -euo pipefail
 repo=David-Bascom05/Commonty
-dir=/var/lib/gh-runner/actions-runner
+dir=/opt/commonty-gh-runner
 key=/etc/credstore/commonty-gh-runner.token
 [ -r "$key" ] || { echo "no $key: see docs/design/repository-ci.md, VM tests" >&2; exit 1; }
 # nothing of the last job runs on: systemd stopped the unit's own processes,
@@ -21,8 +21,12 @@ token=$(printf 'Authorization: Bearer %s\n' "$(<"$key")" |
   curl -fsS -X POST -H @- -H "Accept: application/vnd.github+json" \
     "https://api.github.com/repos/$repo/actions/runners/registration-token" | jq -er .token)
 cd "$dir"
+# configured by root into root's directory, which gh-runner cannot change;
 # config.sh takes its registration token from this variable
-ACTIONS_RUNNER_INPUT_TOKEN=$token runuser -u gh-runner --whitelist-environment=ACTIONS_RUNNER_INPUT_TOKEN -- \
-  ./config.sh --unattended --ephemeral --replace \
-  --url "https://github.com/$repo" \
-  --name "$(hostname)-kvm" --labels kvm --work _work >/dev/null
+ACTIONS_RUNNER_INPUT_TOKEN=$token RUNNER_ALLOW_RUNASROOT=1 ./config.sh --unattended --ephemeral --replace \
+  --disableupdate --url "https://github.com/$repo" \
+  --name "$(hostname)-kvm" --labels kvm --work /var/lib/gh-runner/work >/dev/null
+# the runner's own identity, which it reads as gh-runner
+for f in .runner .credentials .credentials_rsaparams; do
+  if [ -f "$f" ] && [ ! -L "$f" ]; then chown gh-runner:gh-runner "$f"; chmod 0600 "$f"; fi
+done
