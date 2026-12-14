@@ -175,6 +175,12 @@ struct Draft {
     draft: bool,
 }
 
+/// Only a test's own server: plain http on 127.0.0.1, a port and nothing else
+fn loopback(api: &str) -> bool {
+    api.strip_prefix("http://127.0.0.1:")
+        .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+}
+
 impl Client {
     pub fn new(api: &str, token: &str, pace: Pace) -> Client {
         Client {
@@ -187,6 +193,14 @@ impl Client {
 
     /// GitHub, with the token `gh` signs in with
     pub fn from_env() -> Result<Client> {
+        // a VM test answers for GitHub on its own loopback address; the token
+        // is never read for it, so it goes nowhere but api.github.com
+        if let Ok(api) = std::env::var("COMMONTY_GITHUB_API") {
+            if !loopback(&api) {
+                bail!("COMMONTY_GITHUB_API may only name http://127.0.0.1:<port>");
+            }
+            return Ok(Client::new(&api, "", Pace::default()));
+        }
         let token = match std::env::var("GH_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN")) {
             Ok(t) if !t.is_empty() => t,
             _ => {
@@ -201,9 +215,17 @@ impl Client {
                 String::from_utf8(out.stdout)?.trim().to_string()
             }
         };
-        // tests answer for GitHub from their own address
-        let api = std::env::var("COMMONTY_GITHUB_API").unwrap_or_else(|_| API.to_string());
-        Ok(Client::new(&api, &token, Pace::default()))
+        Ok(Client::new(API, &token, Pace::default()))
+    }
+
+    /// GitHub's comparison of two commits: `status` says where `head` is
+    /// from `base` (ahead, behind, identical or diverged)
+    pub fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Value> {
+        let url = format!(
+            "{}/repos/{repo}/compare/{base}...{head}?per_page=1",
+            self.api
+        );
+        self.expect("GET", &url, Body::None, &[200])?.json()
     }
 
     /// Every workflow run on exactly this commit
@@ -297,7 +319,9 @@ impl Client {
             .spawn()
             .context("running curl")?;
         let mut stdin = child.stdin.take().context("curl's input")?;
-        writeln!(stdin, "Authorization: Bearer {}", self.token)?;
+        if !self.token.is_empty() {
+            writeln!(stdin, "Authorization: Bearer {}", self.token)?;
+        }
         drop(stdin);
         let out = child.wait_with_output()?;
         let text = out.stdout;

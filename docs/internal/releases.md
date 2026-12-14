@@ -18,20 +18,23 @@ plain downloads.
 ## GitHub is the gate
 
 Nothing is signed for a commit GitHub has not passed. Before signing,
-`commonty release`, `commonty approve` and `app/sign-update.sh` ask GitHub's
-workflow runs API about the exact commit being released: the newest run of
-each required workflow on that commit (`app`, `os`, `proofs`, `storage`;
-`REQUIRED` in `core/cli/src/releases/checks.rs`) must have finished with
-success. Pending, failed, cancelled, skipped or missing refuse. A pull
-request's run checked a merge with main, not the commit, so it does not
-count. The required workflows run on pushes to main, so release from main
-(or dispatch them for the commit first). `commonty checks <commit>` asks the
-same question on its own.
+`commonty release`, `commonty approve` and `app/sign-update.sh` ask GitHub
+about the exact commit being released. It must be on main (GitHub's compare
+API: main is that commit or comes after it), and the newest run of each
+required workflow (`app`, `os`, `proofs`, `storage`; `REQUIRED` in
+`core/cli/src/releases/checks.rs`) for the push of that commit to main must
+have finished with success. Pending, failed, cancelled, skipped or missing
+refuse. Runs on other branches, pull requests and manual dispatches do not
+count: they ran workflow files the commit's author could pick. Only a commit
+that was the head of a push to main has those runs. `commonty checks <commit>`
+asks the same question on its own.
 
 The release stays bound to that commit and its artifacts: `release.json`
 carries the commit and every box's exact closure, and an app package's
 signature names its version and commit. It uses `GH_TOKEN`, else
-`gh auth token`. Agents may release with the spare key
+`gh auth token`, and sends it only to api.github.com. `COMMONTY_GITHUB_API`
+(the VM tests' stand-in) may only name `http://127.0.0.1:<port>`, and no token
+is read for it. Agents may release with the spare key
 (`--key` the spare's file); the gate is the same for them.
 
 A rollback (below) re-signs systems an earlier release already carried, so

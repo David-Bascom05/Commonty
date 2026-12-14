@@ -1,6 +1,7 @@
-//! GitHub is the gate: a release is signed only for a commit on which every
-//! required workflow finished and passed. Pending, failed, cancelled or
-//! missing all refuse (docs/design/repository-ci.md)
+//! GitHub is the gate: a release is signed only for a commit on main on which
+//! every required workflow, run for the push to main, finished and passed.
+//! Pending, failed, cancelled or missing all refuse
+//! (docs/design/repository-ci.md)
 use super::github::Client;
 use anyhow::{bail, Result};
 use serde_json::Value;
@@ -28,19 +29,33 @@ pub fn run(args: &Checks) -> Result<()> {
     Ok(())
 }
 
-/// Refuses unless GitHub checked exactly this commit and every required
-/// workflow passed
+/// Refuses unless the commit is on main and GitHub checked exactly it, for
+/// the push to main, and every required workflow passed
 pub fn passed(rev: &str) -> Result<()> {
     if !matches!(rev.len(), 40 | 64) || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("{rev:?} is not a full commit id");
     }
-    let runs = Client::from_env()?.runs(REPO, rev)?;
-    verdict(&runs, rev)
+    let github = Client::from_env()?;
+    on_main(&github.compare(REPO, rev, "main")?, rev)?;
+    verdict(&github.runs(REPO, rev)?, rev)
 }
 
-/// For each required workflow, its newest run on this commit must have
-/// finished with success. A pull request's run checked a merge with main, not
-/// this commit, so it does not count
+/// GitHub's comparison of the commit with main: main must be the commit or
+/// come after it
+pub fn on_main(compared: &Value, rev: &str) -> Result<()> {
+    match compared["status"].as_str() {
+        Some("identical" | "ahead") => Ok(()),
+        other => bail!(
+            "{rev} is not on main ({}). Only merged commits are released. Nothing is signed",
+            other.unwrap_or("unknown")
+        ),
+    }
+}
+
+/// For each required workflow, its newest run for the push of this commit to
+/// main must have finished with success. A run on another branch, a pull
+/// request or a manual dispatch ran workflow files the commit's author could
+/// choose, so it does not count
 pub fn verdict(runs: &[Value], rev: &str) -> Result<()> {
     let mut wrong = Vec::new();
     for path in REQUIRED {
@@ -48,12 +63,8 @@ pub fn verdict(runs: &[Value], rev: &str) -> Result<()> {
             .iter()
             .filter(|r| r["path"].as_str() == Some(path))
             .filter(|r| r["head_sha"].as_str() == Some(rev))
-            .filter(|r| {
-                !matches!(
-                    r["event"].as_str(),
-                    Some("pull_request" | "pull_request_target")
-                )
-            })
+            .filter(|r| r["event"].as_str() == Some("push"))
+            .filter(|r| r["head_branch"].as_str() == Some("main"))
             .max_by_key(|r| (r["run_number"].as_u64(), r["run_attempt"].as_u64()));
         let name = path.trim_start_matches(".github/workflows/");
         match newest {
@@ -86,7 +97,7 @@ mod tests {
     const REV: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
     fn run(path: &str, number: u64, status: &str, conclusion: Option<&str>) -> Value {
-        json!({ "path": path, "head_sha": REV, "event": "push", "run_number": number,
+        json!({ "path": path, "head_sha": REV, "event": "push", "head_branch": "main", "run_number": number,
                 "run_attempt": 1, "status": status, "conclusion": conclusion })
     }
 
@@ -132,10 +143,28 @@ mod tests {
     }
 
     #[test]
-    fn a_pull_requests_run_is_not_this_commits() {
+    fn only_a_push_to_main_counts() {
+        for event in ["pull_request", "pull_request_target", "workflow_dispatch"] {
+            let mut runs = green();
+            runs[2]["event"] = json!(event);
+            assert!(verdict(&runs, REV).is_err(), "{event}");
+        }
         let mut runs = green();
-        runs[2]["event"] = json!("pull_request");
+        runs[2]["head_branch"] = json!("storage-retention");
         assert!(verdict(&runs, REV).is_err());
+    }
+
+    #[test]
+    fn only_a_commit_on_main_is_released() {
+        on_main(&json!({ "status": "identical" }), REV).unwrap();
+        on_main(&json!({ "status": "ahead" }), REV).unwrap();
+        for status in ["behind", "diverged"] {
+            assert!(
+                on_main(&json!({ "status": status }), REV).is_err(),
+                "{status}"
+            );
+        }
+        assert!(on_main(&json!({ "message": "Not Found" }), REV).is_err());
     }
 
     #[test]

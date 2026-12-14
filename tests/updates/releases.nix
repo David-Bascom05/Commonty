@@ -101,10 +101,7 @@ let
       wantedBy = [ "multi-user.target" ];
       serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 ${./github.py}";
     };
-    environment.variables = {
-      COMMONTY_GITHUB_API = "http://127.0.0.1:8099";
-      GH_TOKEN = "test";
-    };
+    environment.variables.COMMONTY_GITHUB_API = "http://127.0.0.1:8099";
   };
 in
 {
