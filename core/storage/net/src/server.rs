@@ -658,9 +658,10 @@ impl PieceServer {
             Op::Range => s.get_range(&req.name, req.a, req.b.min(MOST_FRAME as u64 / 2)),
             Op::Exists => s.exists(&req.name).map(|b| vec![b as u8]),
             // free bytes, then the total: older callers read only the first
+            // and what it can do (boxes::FEATURE_CHECKPOINTS)
             Op::Free => s
                 .space()
-                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes()].concat()),
+                .map(|(f, t)| [f.to_le_bytes(), t.to_le_bytes(), commonty_storage::boxes::FEATURE_CHECKPOINTS.to_le_bytes()].concat()),
             // a box serving one disk (DiskServers answers for several): it
             // as its number, free, total and up
             // after every check above, as any request: the box's disks

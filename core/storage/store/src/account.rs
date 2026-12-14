@@ -1456,7 +1456,8 @@ mod tests {
             for _ in 0..DEVICE_RUN {
                 g += 1;
                 let next = GenKeys::from_secret(prev.naming, blake3::hash(&g.to_le_bytes()).as_bytes());
-                a.append(&laptop, g, a.last().unwrap().recovery, vec![lm.clone()], &next, Some(&prev), &[]).unwrap();
+                let rec = a.last().unwrap().recovery;
+                a.append(&laptop, g, rec, vec![lm.clone()], &next, Some(&prev), &[]).unwrap();
                 ring.gens.insert(g, next.clone());
                 prev = next;
             }
@@ -1472,7 +1473,8 @@ mod tests {
                 hand_overs += 1;
             } else {
                 let devices = a.devices().to_vec();
-                a.append(root.signer(), g, a.last().unwrap().recovery, devices, &prev, None, &[]).unwrap();
+                let rec = a.last().unwrap().recovery;
+                a.append(root.signer(), g, rec, devices, &prev, None, &[]).unwrap();
             }
             if round % 40 == 0 {
                 a.checkpoint(root.signer(), &ring).unwrap();

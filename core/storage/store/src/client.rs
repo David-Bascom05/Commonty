@@ -1035,6 +1035,12 @@ impl Client {
     // set up with one, the generations sealed to it taken in, devices that
     // left retired, and the chain given to boxes that lack it. A device the
     // account no longer lists is refused: it was revoked.
+    // every box this device writes to takes chains from a checkpoint
+    // (storage.md, Checkpoints): until then none is written
+    fn boxes_take_checkpoints(&self) -> bool {
+        !self.stores.is_empty() && self.stores.values().all(|s| s.takes_checkpoints())
+    }
+
     // the root this device stands on besides its own chain's: the users
     // log's, or the recovery key it was set up with
     fn anchor(&self) -> Option<Key> {
@@ -1119,7 +1125,8 @@ impl Client {
                 self.account
                     .append(root.signer(), g, recovery, devices, &keys, None, &[seal])?;
                 // the recovery key typed: a checkpoint, the chain kept from it
-                if self.account.checkpoint(root.signer(), &ring).is_ok() {
+                // (when every box takes one)
+                if self.boxes_take_checkpoints() && self.account.checkpoint(root.signer(), &ring).is_ok() {
                     self.account = self.account.compacted();
                 }
             }
@@ -1303,9 +1310,18 @@ impl Client {
         }
         let before = self.account.clone();
         // a checkpoint (storage.md, Checkpoints): the chain starts from it
-        // from now on, so no cap on links or hand-overs is ever reached
-        self.account.checkpoint(root.signer(), &self.ring)?;
-        self.account = self.account.compacted();
+        // from now on, so no cap on links or hand-overs is ever reached; with
+        // a box too old to take one, a link that changes nothing, as before
+        if self.boxes_take_checkpoints() {
+            self.account.checkpoint(root.signer(), &self.ring)?;
+            self.account = self.account.compacted();
+        } else {
+            let (g, keys) = self.ring.current();
+            let (g, keys) = (g, keys.clone());
+            let recovery = self.account.last().map_or([0; 32], |l| l.recovery);
+            let devices = self.account.devices().to_vec();
+            self.account.append(root.signer(), g, recovery, devices, &keys, None, &[])?;
+        }
         let (taken, why) = self.push_account_why();
         if taken == 0 {
             self.account = before;
@@ -1679,9 +1695,12 @@ impl Client {
             next.append(root.signer(), plan.gen, recovery, devices, &new, None, &[])?;
         }
         self.ring.gens.insert(plan.gen, new);
-        // and a checkpoint: the chain kept from it
-        next.checkpoint(root.signer(), &self.ring)?;
-        self.account = next.compacted();
+        // and a checkpoint, when every box takes one: the chain kept from it
+        if self.boxes_take_checkpoints() {
+            next.checkpoint(root.signer(), &self.ring)?;
+            next = next.compacted();
+        }
+        self.account = next;
         self.save_keys()?;
         for d in &plan.removed {
             self.cat.retired.insert(d.id);

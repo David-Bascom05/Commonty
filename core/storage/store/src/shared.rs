@@ -378,4 +378,5 @@ impl PieceStore for Prefixed {
     fn delete(&self, _: &str) -> std::io::Result<()> { Err(read_only()) }
     fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Err(read_only()) }
     fn free(&self) -> std::io::Result<u64> { self.inner.free() }
+    fn takes_checkpoints(&self) -> bool { self.inner.takes_checkpoints() }
 }
