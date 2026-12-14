@@ -636,7 +636,9 @@ impl Client {
             // repair::give_way_to has the box drop it) is no longer pinned, so
             // a copy retention keeps for an older commit expires with it
             let keep=self.last_keep(st).0;
-            let let_go=|h:&Holder|keep.as_ref().and_then(|kp|commonty_storage_core::repair::give_way_to(&kp.kept,h.piece,h.place))
+            // (and the record saw the rebuild that made the copy, as the box requires)
+            let let_go=|h:&Holder|keep.as_ref().filter(|kp|kp.seen.get(h.piece as usize).copied().unwrap_or(0)>=h.gen)
+                .and_then(|kp|commonty_storage_core::repair::give_way_to(&kp.kept,h.piece,h.place))
                 .is_some_and(|y|self.stores.get(&y).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,h.piece as u32).is_some()));
             let mut key=blake3::Hasher::new();key.update(&topology);key.update(&st.encode());key.update(&[u8::from(require_authority)]);
             if let Some(kp)=&keep {key.update(&kp.encode());}
