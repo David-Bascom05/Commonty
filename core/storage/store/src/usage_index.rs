@@ -186,25 +186,41 @@ fn with_index<R>(root:&Path,custody:bool,report:Report<'_>,query:impl FnOnce(&In
     Ok((result,queried))
 }
 
-/// Admission waits for bounded reconciliation slices to finish instead of
-/// answering pending to a caller that cannot tell it from a failure; past
-/// ten seconds (a cold store) it still reports pending.
-fn when_reconciled<R>(mut query:impl FnMut()->io::Result<R>)->io::Result<R> {
-    let start=std::time::Instant::now();
+/// Admission and listings wait for bounded reconciliation slices instead of
+/// answering pending to a caller that cannot tell it from a failure. One caller
+/// per root runs a slice at a time; the others sleep on a condvar until it ends,
+/// so N waiters cost the reconciliation work, not N spinning threads. Past
+/// two seconds (a cold store) the answer is still pending.
+fn when_reconciled<R>(root:&Path,mut query:impl FnMut()->io::Result<R>)->io::Result<R> {
+    static ADVANCING:OnceLock<(Mutex<BTreeSet<PathBuf>>,std::sync::Condvar)>=OnceLock::new();
+    let (lock,wake)=ADVANCING.get_or_init(Default::default);
+    let deadline=std::time::Instant::now()+ADMISSION_WAIT;
     loop {
-        match query() {
-            Err(e) if e.kind()==io::ErrorKind::WouldBlock && start.elapsed()<ADMISSION_WAIT=>std::thread::yield_now(),
+        {
+            let mut busy=lock.lock().unwrap_or_else(|e|e.into_inner());
+            while busy.contains(root) {
+                let now=std::time::Instant::now();
+                if now>=deadline {return Err(io::Error::new(io::ErrorKind::WouldBlock,"accounting reconciliation pending"));}
+                busy=wake.wait_timeout(busy,deadline-now).unwrap_or_else(|e|e.into_inner()).0;
+            }
+            busy.insert(root.to_path_buf());
+        }
+        let result=query();
+        lock.lock().unwrap_or_else(|e|e.into_inner()).remove(root);
+        wake.notify_all();
+        match result {
+            Err(e) if e.kind()==io::ErrorKind::WouldBlock && std::time::Instant::now()<deadline=>{},
             result=>return result,
         }
     }
 }
-const ADMISSION_WAIT:std::time::Duration=std::time::Duration::from_secs(10);
-pub(crate) fn usage_namespace(store:&DirStore,namespace:&str)->io::Result<Usage>{when_reconciled(||usage_namespace_slice(store,namespace))}
+const ADMISSION_WAIT:std::time::Duration=std::time::Duration::from_secs(2);
+pub(crate) fn usage_namespace(store:&DirStore,namespace:&str)->io::Result<Usage>{when_reconciled(store.root(),||usage_namespace_slice(store,namespace))}
 fn usage_namespace_slice(store:&DirStore,namespace:&str)->io::Result<Usage>{
     if namespace=="system"{return Ok(usage(store)?.remove(namespace).unwrap_or_default());}
     with_index(store.root(),false,Report::Namespace(namespace),|_|()).map(|(mut rows,_)|rows.remove(namespace).unwrap_or_default())
 }
-pub(crate) fn user_bytes(store:&DirStore)->io::Result<u64>{when_reconciled(||user_bytes_slice(store))}
+pub(crate) fn user_bytes(store:&DirStore)->io::Result<u64>{when_reconciled(store.root(),||user_bytes_slice(store))}
 fn user_bytes_slice(store:&DirStore)->io::Result<u64>{
     let root=store.root();let (_,mut bytes)=with_index(root,false,Report::None,|index|index.user_bytes)?;
     for path in index_files(root){if path.exists(){let index=crate::reference_index::ReferenceIndex::open(&path,false)?;let(system,total,_)=index.ownership_share("system")?;if total>0{let physical=index_size(&path)?;let shared=((physical as u128)*(total.saturating_sub(system) as u128)/(total as u128)) as u64;bytes=bytes.checked_add(shared).ok_or_else(||bad("index aggregate charge overflow"))?;}}}
@@ -223,7 +239,7 @@ fn attribute_index(root:&Path,mut rows:BTreeMap<String,Usage>)->io::Result<BTree
     }Ok(rows)
 }
 
-pub(crate) fn list_page(store:&DirStore,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {when_reconciled(||list_page_slice(store,prefix,after,limit))}
+pub(crate) fn list_page(store:&DirStore,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {when_reconciled(store.root(),||list_page_slice(store,prefix,after,limit))}
 fn list_page_slice(store:&DirStore,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {
     with_index(store.root(),false,Report::None,|index|{
         let base=store.root().join(prefix);let cursor=store.root().join(after);let start=base.clone().max(cursor.clone());let mut out=Vec::new();
@@ -266,6 +282,26 @@ mod tests {
         assert!(user_bytes(&store).unwrap()>=8004);
         fs::write(dir.path().join("o/a/later"),b"more").unwrap();
         assert!(list_page(&store,"o/a/","o/a/k",1024).unwrap().iter().any(|n|n=="o/a/later"),"a listing waits for the same slices");
+    }
+    // this thread's CPU time in clock ticks (utime + stime)
+    fn thread_cpu()->u64{let stat=fs::read_to_string("/proc/thread-self/stat").unwrap();let fields:Vec<&str>=stat.rsplit_once(')').unwrap().1.split_whitespace().collect();fields[11].parse::<u64>().unwrap()+fields[12].parse::<u64>().unwrap()}
+    fn cold_store(entries:usize)->(tempfile::TempDir,DirStore){
+        let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
+        fs::create_dir_all(dir.path().join("o/a")).unwrap();for i in 0..entries{fs::write(dir.path().join(format!("o/a/file-{i:05}")),b"data").unwrap();}
+        (dir,store)
+    }
+    // review: N concurrent listings during reconciliation must not spin
+    #[test]
+    fn concurrent_waiters_take_turns_instead_of_spinning(){
+        let (_one,alone)=cold_store(6000);
+        let before=thread_cpu();assert_eq!(list_page(&alone,"o/a/","",8).unwrap().len(),8);let single=thread_cpu()-before;
+        let (_many,shared)=cold_store(6000);let start=std::time::Instant::now();
+        let spent:u64=std::thread::scope(|s|{
+            let handles:Vec<_>=(0..16).map(|_|s.spawn(||{let before=thread_cpu();assert_eq!(list_page(&shared,"o/a/","",8).unwrap().len(),8);thread_cpu()-before})).collect();
+            handles.into_iter().map(|h|h.join().unwrap()).sum()
+        });
+        assert!(start.elapsed()<ADMISSION_WAIT*2,"waiters finished in {:?}",start.elapsed());
+        assert!(spent<=single*3+16,"16 waiters spent {spent} ticks; one alone spent {single}");
     }
     // audit-retention-hardware P1: write admission rescanned the whole store for every write
     #[test]
