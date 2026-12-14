@@ -134,10 +134,30 @@ fn a_page_reads_from_the_copy_and_never_waits_on_the_boxes() {
         // (the app syncs storage before it, crate::git::wants_sync)
         assert!(calls > 0, "a fresh look reads storage again");
     }
-    // the list too, once its repositories are mirrored
+    // the list: read whole once from storage, the only time it may wait
+    // (a list drawn from the copies opened so far could miss some), and kept
+    // on the device as the last complete list
     let (calls, ms) = timed(&mut far, Action::Repos);
-    eprintln!("repos: {calls} calls, {ms} ms");
-    assert_eq!(calls, 0);
+    eprintln!("repos, first read whole: {calls} calls, {ms} ms");
+    assert!(calls > 0);
+    // every list after it waits on nothing, and is whole: in memory, and
+    // after a lock (nothing of Git's in memory) from the kept list
+    let names = |far: &mut Far| -> Vec<String> {
+        let list = app.run(far, Action::Repos).unwrap();
+        let mut n: Vec<String> = list.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_string()).collect();
+        n.sort();
+        n
+    };
+    for locked in [false, true] {
+        if locked {
+            commonty_git::app::forget_all();
+        }
+        let (calls, ms) = timed(&mut far, Action::Repos);
+        eprintln!("repos, locked {locked}: {calls} calls, {ms} ms");
+        assert_eq!(calls, 0, "locked {locked}: the list waited on storage");
+        assert!(ms < 200, "locked {locked}: the list took {ms} ms");
+        assert_eq!(names(&mut far), ["demo", "open"], "locked {locked}: the whole list");
+    }
 
     // a push from git (another process) shows after a fresh look, and a read
     // of what the copy lacks brings it up to date by itself

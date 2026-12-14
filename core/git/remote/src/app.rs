@@ -635,9 +635,14 @@ impl Local {
     // device (`cards.json`): Git's home page draws from it at once, with no
     // storage, no box and no network, and a fresh look rewrites it
     pub fn kept_cards(&self) -> Option<Value> {
+        to_json(self.saved_cards()?).ok()
+    }
+
+    // written only from a list read whole (`Repos`, `Refresh`), so it is
+    // always the complete list as of then; a change here drops it
+    fn saved_cards(&self) -> Option<Vec<Card>> {
         let b = std::fs::read(self.dir.join("cards.json")).ok()?;
-        let cards: Vec<Card> = serde_json::from_slice(&b).ok()?;
-        to_json(cards).ok()
+        serde_json::from_slice(&b).ok()
     }
 
     fn keep_cards(&self, cards: &[Card]) {
@@ -846,6 +851,16 @@ impl Local {
                     let l = LISTED.lock().unwrap_or_else(|e| e.into_inner());
                     (l.0, l.1.contains(&repos))
                 };
+                // a lock or restart since the list was last read whole: the
+                // last complete list, kept on the device, answers at once (never
+                // a few copies opened since, never a wait on the boxes); the
+                // window's fresh look behind it reads the list again. Only a
+                // device that never read its list whole waits for it, once
+                if !fresh && !whole {
+                    if let Some(saved) = self.saved_cards() {
+                        return to_json(saved);
+                    }
+                }
                 let mut cards: Vec<Card> = if fresh || !whole {
                     Vec::new()
                 } else {
