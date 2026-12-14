@@ -9186,7 +9186,7 @@ rec {
           "ip_in_core" = [ "defmt10/ip_in_core" ];
           "unstable-test" = [ "defmt10/unstable-test" ];
         };
-        resolvedDefaultFeatures = [ "alloc" "ip_in_core" ];
+        resolvedDefaultFeatures = [ "alloc" ];
       };
       "defmt 1.2.0" = rec {
         crateName = "defmt";
@@ -16288,9 +16288,9 @@ rec {
       };
       "heapless" = rec {
         crateName = "heapless";
-        version = "0.8.0";
+        version = "0.9.4";
         edition = "2021";
-        sha256 = "1b9zpdjv4qkl2511s2c80fz16fx9in4m9qkhbaa8j73032v9xyqb";
+        sha256 = "1wijbvbzvqmq7qqq9gf5zvd6b77rwyhcmy4yplbi2xckvzsdw7s1";
         authors = [
           "Jorge Aparicio <jorge@japaric.io>"
           "Per Lindgren <per.lindgren@ltu.se>"
@@ -16305,15 +16305,19 @@ rec {
             name = "stable_deref_trait";
             packageId = "stable_deref_trait";
             usesDefaultFeatures = false;
+            target = { target, features }: (("arm" == target."arch" or null) || ("32" == target."pointer_width" or null) || ("64" == target."pointer_width" or null));
           }
         ];
         features = {
-          "defmt-03" = [ "dep:defmt" ];
+          "bytes" = [ "dep:bytes" ];
+          "defmt" = [ "dep:defmt" ];
+          "embedded-io-v0.7" = [ "dep:embedded-io" ];
           "portable-atomic" = [ "dep:portable-atomic" ];
           "portable-atomic-critical-section" = [ "dep:portable-atomic" "portable-atomic" "portable-atomic?/critical-section" ];
           "portable-atomic-unsafe-assume-single-core" = [ "dep:portable-atomic" "portable-atomic" "portable-atomic?/unsafe-assume-single-core" ];
-          "serde" = [ "dep:serde" ];
-          "ufmt" = [ "dep:ufmt-write" ];
+          "serde" = [ "dep:serde_core" ];
+          "ufmt" = [ "dep:ufmt" "dep:ufmt-write" ];
+          "zeroize" = [ "dep:zeroize" ];
         };
       };
       "heck" = rec {
@@ -32610,9 +32614,9 @@ rec {
       };
       "smoltcp" = rec {
         crateName = "smoltcp";
-        version = "0.12.0";
-        edition = "2021";
-        sha256 = "1fzlyrxpxmmv0dnsrvf34cvxsa8k1bbyicfrcv1c2cqmkjc9bl6s";
+        version = "0.14.0";
+        edition = "2024";
+        sha256 = "03wq05ghg77q2b6pbld4w4qpx96iylm4kp9p9993avkcsn5b5y5n";
         authors = [
           "whitequark <whitequark@whitequark.org>"
         ];
@@ -32633,7 +32637,7 @@ rec {
           }
           {
             name = "defmt";
-            packageId = "defmt 0.3.101";
+            packageId = "defmt 1.2.0";
             optional = true;
             features = [ "ip_in_core" ];
           }
@@ -32650,21 +32654,22 @@ rec {
         ];
         features = {
           "alloc" = [ "managed/alloc" "defmt?/alloc" ];
-          "default" = [ "std" "log" "medium-ethernet" "medium-ip" "medium-ieee802154" "phy-raw_socket" "phy-tuntap_interface" "proto-ipv4" "proto-dhcpv4" "proto-ipv6" "proto-dns" "proto-ipv4-fragmentation" "proto-sixlowpan-fragmentation" "socket-raw" "socket-icmp" "socket-udp" "socket-tcp" "socket-dhcpv4" "socket-dns" "socket-mdns" "packetmeta-id" "async" "multicast" ];
-          "defmt" = [ "dep:defmt" "heapless/defmt-03" ];
+          "default" = [ "std" "log" "medium-ethernet" "medium-ip" "medium-ieee802154" "phy-raw_socket" "phy-tuntap_interface" "proto-ipv4" "proto-dhcpv4" "proto-ipv6" "proto-ipv6-slaac" "proto-dns" "proto-ipv4-fragmentation" "proto-sixlowpan-fragmentation" "socket-raw" "socket-icmp" "socket-udp" "socket-tcp" "socket-dhcpv4" "socket-dns" "socket-mdns" "packetmeta-id" "async" "multicast" "auto-icmp-echo-reply" ];
+          "defmt" = [ "dep:defmt" "heapless/defmt" ];
           "libc" = [ "dep:libc" ];
           "log" = [ "dep:log" ];
           "medium-ethernet" = [ "socket" ];
           "medium-ieee802154" = [ "socket" "proto-sixlowpan" ];
           "medium-ip" = [ "socket" ];
           "phy-raw_socket" = [ "std" "libc" ];
-          "phy-tuntap_interface" = [ "std" "libc" "medium-ethernet" ];
+          "phy-tuntap_interface" = [ "std" "libc" ];
           "proto-dhcpv4" = [ "proto-ipv4" ];
           "proto-ipsec" = [ "proto-ipsec-ah" "proto-ipsec-esp" ];
           "proto-ipv4-fragmentation" = [ "proto-ipv4" "_proto-fragmentation" ];
           "proto-ipv6-fragmentation" = [ "proto-ipv6" "_proto-fragmentation" ];
           "proto-ipv6-hbh" = [ "proto-ipv6" ];
           "proto-ipv6-routing" = [ "proto-ipv6" ];
+          "proto-ipv6-slaac" = [ "proto-ipv6" ];
           "proto-rpl" = [ "proto-ipv6-hbh" "proto-ipv6-routing" ];
           "proto-sixlowpan" = [ "proto-ipv6" ];
           "proto-sixlowpan-fragmentation" = [ "proto-sixlowpan" "_proto-fragmentation" ];
@@ -32674,6 +32679,7 @@ rec {
           "socket-mdns" = [ "socket-dns" ];
           "socket-raw" = [ "socket" ];
           "socket-tcp" = [ "socket" ];
+          "socket-tcp-pause-synack" = [ "socket-tcp" ];
           "socket-udp" = [ "socket" ];
           "std" = [ "managed/std" "alloc" ];
         };
