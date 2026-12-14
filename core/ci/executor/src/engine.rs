@@ -80,9 +80,9 @@ fn actual_os() -> Os {
 
 /// Reject mutable remote action refs before the engine can resolve them. The
 /// owner-side action importer rewrites approved pins to local content paths.
-pub fn check_actions(document: &serde_yaml::Value) -> Result<(), String> {
+pub fn check_actions(document: &yaml_serde::Value) -> Result<(), String> {
     match document {
-        serde_yaml::Value::Mapping(map) => {
+        yaml_serde::Value::Mapping(map) => {
             for (key, value) in map {
                 if key.as_str() == Some("uses") {
                     let uses = value.as_str().ok_or("action reference must be a string")?;
@@ -112,7 +112,7 @@ pub fn check_actions(document: &serde_yaml::Value) -> Result<(), String> {
                 check_actions(value)?;
             }
         }
-        serde_yaml::Value::Sequence(values) => {
+        yaml_serde::Value::Sequence(values) => {
             for value in values {
                 check_actions(value)?;
             }
@@ -149,7 +149,7 @@ pub fn event_args(input: &Input) -> Vec<String> {
 }
 
 /// Adds the inert event values to the derived workflow's top-level `env:`.
-pub fn event_env(executable: &mut serde_yaml::Value, input: &Input) -> Result<(), String> {
+pub fn event_env(executable: &mut yaml_serde::Value, input: &Input) -> Result<(), String> {
     // github.event.* : the engine's expressions read it from GITHUB_EVENT_*
     // names in its env context, which only the workflow's `env:` feeds (a
     // wall: upstream takes no event file). Only inert values go there; the
@@ -160,18 +160,18 @@ pub fn event_env(executable: &mut serde_yaml::Value, input: &Input) -> Result<()
         let root = executable
             .as_mapping_mut()
             .ok_or("workflow is not a mapping")?;
-        let key = serde_yaml::Value::String("env".into());
-        if !root.get(&key).is_some_and(serde_yaml::Value::is_mapping) {
-            root.insert(key.clone(), serde_yaml::Value::Mapping(Default::default()));
+        let key = yaml_serde::Value::String("env".into());
+        if !root.get(&key).is_some_and(yaml_serde::Value::is_mapping) {
+            root.insert(key.clone(), yaml_serde::Value::Mapping(Default::default()));
         }
         let env = root
             .get_mut(&key)
-            .and_then(serde_yaml::Value::as_mapping_mut)
+            .and_then(yaml_serde::Value::as_mapping_mut)
             .ok_or("workflow env")?;
         for (name, value) in context.env.iter().filter(|(_, v)| inert(v)) {
-            let name = serde_yaml::Value::String(name.clone());
+            let name = yaml_serde::Value::String(name.clone());
             if !env.contains_key(&name) {
-                env.insert(name, serde_yaml::Value::String(value.clone()));
+                env.insert(name, yaml_serde::Value::String(value.clone()));
             }
         }
     }
@@ -187,7 +187,7 @@ pub const OIDC_URL: &str = "https://oidc.commonty.org/token?v=1";
 /// remote actions, and knows nothing of id-token; a wall). The value is our
 /// own expression over the secret, never event data.
 pub fn oidc_env(
-    executable: &mut serde_yaml::Value,
+    executable: &mut yaml_serde::Value,
     job: &str,
     secrets: &BTreeMap<String, String>,
 ) -> Result<(), String> {
@@ -197,13 +197,13 @@ pub fn oidc_env(
     let job = executable
         .get_mut("jobs")
         .and_then(|j| j.get_mut(job))
-        .and_then(serde_yaml::Value::as_mapping_mut)
+        .and_then(yaml_serde::Value::as_mapping_mut)
         .ok_or("the job is not a mapping")?;
-    let key = serde_yaml::Value::String("env".into());
-    if !job.get(&key).is_some_and(serde_yaml::Value::is_mapping) {
-        job.insert(key.clone(), serde_yaml::Value::Mapping(Default::default()));
+    let key = yaml_serde::Value::String("env".into());
+    if !job.get(&key).is_some_and(yaml_serde::Value::is_mapping) {
+        job.insert(key.clone(), yaml_serde::Value::Mapping(Default::default()));
     }
-    let env = job.get_mut(&key).and_then(serde_yaml::Value::as_mapping_mut).ok_or("job env")?;
+    let env = job.get_mut(&key).and_then(yaml_serde::Value::as_mapping_mut).ok_or("job env")?;
     env.insert("ACTIONS_ID_TOKEN_REQUEST_URL".into(), OIDC_URL.into());
     env.insert(OIDC_TOKEN.into(), format!("${{{{ secrets.{OIDC_TOKEN} }}}}").into());
     Ok(())
@@ -329,7 +329,7 @@ pub fn run(
     if bytes.len() > MAX_MANIFEST || digest(&bytes) != input.workflow_digest {
         return Err("workflow differs from signed input".into());
     }
-    let mut document: serde_yaml::Value = serde_yaml::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let mut document: yaml_serde::Value = yaml_serde::from_slice(&bytes).map_err(|e| e.to_string())?;
     // the owner's action lock: each `uses:` to its pinned commit, and git
     // sending GitHub's addresses to the Commonty copies (actions.rs)
     if let Some(lock) = &input.actions {
@@ -362,9 +362,9 @@ pub fn run(
         .get_mut("jobs")
         .and_then(|j| j.get_mut(&input.job_name))
         .and_then(|j| j.get_mut("steps"))
-        .and_then(serde_yaml::Value::as_sequence_mut)
+        .and_then(yaml_serde::Value::as_sequence_mut)
         .ok_or("upstream reusable-job export requires a resolved workflow")?;
-    steps.push(serde_yaml::to_value(serde_json::json!({
+    steps.push(yaml_serde::to_value(serde_json::json!({
         "name":"Commonty: retain uploaded artifacts", "if":"${{ always() }}",
         "uses":format!("actions/download-artifact@commonty-engine-{}",commonty_ci_client::ENGINE_REV),
         "with":{"path":".commonty-ci-export"}
@@ -377,7 +377,7 @@ pub fn run(
         .replace('\\', "/")
         .replace('\'', "'\"'\"'");
     steps.push(
-        serde_yaml::to_value(serde_json::json!({
+        yaml_serde::to_value(serde_json::json!({
             "name":"Commonty: persist artifact output", "if":"${{ always() }}", "shell":"bash",
             "run":format!("'{helper}' collect-artifacts")
         }))
@@ -391,7 +391,7 @@ pub fn run(
         .join("execution.yml");
     fs::write(
         &derived,
-        serde_yaml::to_string(&executable).map_err(|e| e.to_string())?,
+        yaml_serde::to_string(&executable).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     let file = fs::File::create(log).map_err(|e| e.to_string())?;
@@ -541,13 +541,13 @@ mod tests {
             context.env.insert(k.into(), v.into());
         }
         input.context = Some(context);
-        let mut doc: serde_yaml::Value =
-            serde_yaml::from_str("on: pull_request\njobs: {test: {steps: []}}").unwrap();
+        let mut doc: yaml_serde::Value =
+            yaml_serde::from_str("on: pull_request\njobs: {test: {steps: []}}").unwrap();
         event_env(&mut doc, &input).unwrap();
-        let text = serde_yaml::to_string(&doc).unwrap();
+        let text = yaml_serde::to_string(&doc).unwrap();
         assert!(!text.contains("${{"), "{text}");
         assert!(!text.contains("}}"), "{text}");
-        assert_eq!(doc["env"]["GITHUB_EVENT_NUMBER"], serde_yaml::Value::String("7".into()));
+        assert_eq!(doc["env"]["GITHUB_EVENT_NUMBER"], yaml_serde::Value::String("7".into()));
         assert!(doc["env"].get("GITHUB_EVENT_PULL_REQUEST_TITLE").is_none());
         // the hostile values reach the engine's environment, unevaluated
         let tools = Tools {
@@ -574,15 +574,15 @@ mod tests {
 
     #[test]
     fn oidc_variables_only_with_a_grant() {
-        let mut doc: serde_yaml::Value = serde_yaml::from_str("jobs: {deploy: {steps: []}}").unwrap();
+        let mut doc: yaml_serde::Value = yaml_serde::from_str("jobs: {deploy: {steps: []}}").unwrap();
         oidc_env(&mut doc, "deploy", &BTreeMap::new()).unwrap();
         assert!(doc["jobs"]["deploy"].get("env").is_none());
         let mut secrets = BTreeMap::new();
         secrets.insert(OIDC_TOKEN.to_string(), "grant".to_string());
         oidc_env(&mut doc, "deploy", &secrets).unwrap();
         let env = &doc["jobs"]["deploy"]["env"];
-        assert_eq!(env["ACTIONS_ID_TOKEN_REQUEST_URL"], serde_yaml::Value::String(OIDC_URL.into()));
-        assert_eq!(env[OIDC_TOKEN], serde_yaml::Value::String("${{ secrets.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}".into()));
+        assert_eq!(env["ACTIONS_ID_TOKEN_REQUEST_URL"], yaml_serde::Value::String(OIDC_URL.into()));
+        assert_eq!(env[OIDC_TOKEN], yaml_serde::Value::String("${{ secrets.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}".into()));
     }
 
     #[test]
@@ -610,10 +610,10 @@ mod tests {
             "uses: ./../private",
             "uses: docker://alpine:latest",
         ] {
-            assert!(check_actions(&serde_yaml::from_str(source).unwrap()).is_err());
+            assert!(check_actions(&yaml_serde::from_str(source).unwrap()).is_err());
         }
         assert!(check_actions(
-            &serde_yaml::from_str("uses: ./.commonty/actions/checkout").unwrap()
+            &yaml_serde::from_str("uses: ./.commonty/actions/checkout").unwrap()
         )
         .is_ok());
     }

@@ -12,7 +12,7 @@
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use serde_yaml::Value;
+use yaml_serde::Value;
 use std::collections::BTreeMap;
 
 const LOCK_DOMAIN: &[u8] = b"commonty/ci/action-lock/v1\0";
@@ -70,7 +70,7 @@ pub fn parse(uses: &str) -> Result<Uses, String> {
 
 /// Every `uses:` of a workflow file's bytes
 pub fn all_of(bytes: &[u8]) -> Result<Vec<String>, String> {
-    serde_yaml::from_slice::<Value>(bytes).map(|d| all(&d)).map_err(|e| e.to_string())
+    yaml_serde::from_slice::<Value>(bytes).map(|d| all(&d)).map_err(|e| e.to_string())
 }
 
 /// Every `uses:` in a workflow, steps' and jobs' (reusable workflows).
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn resolve_commonty_first_then_github_pinned() {
-        let doc: Value = serde_yaml::from_str(
+        let doc: Value = yaml_serde::from_str(
             "jobs:\n  a:\n    steps:\n      - uses: commonty/checkout@v1\n      - uses: actions/setup-node@v4\n      - uses: github.com/commonty/checkout@v1\n      - uses: ./local\n",
         )
         .unwrap();
@@ -381,24 +381,24 @@ mod tests {
         assert!(matches!(lock.pins["github.com/commonty/checkout@v1"].source, Source::GitHub { .. }));
         let mut run = doc.clone();
         let config = rewrite(&mut run, &lock).unwrap();
-        let text = serde_yaml::to_string(&run).unwrap();
+        let text = yaml_serde::to_string(&run).unwrap();
         assert!(text.contains(&format!("actions/setup-node@{}", "a".repeat(40))));
         assert!(text.contains(&format!("commonty/checkout@{}", "d".repeat(40))));
         assert!(config.contains(&(
             "url.https://git.commonty.org/david/github--actions--setup-node.git.insteadOf".into(),
             "https://github.com/actions/setup-node.git".into()
         )));
-        let core: Value = serde_yaml::from_str("steps: [{uses: actions/checkout@v4}]").unwrap();
+        let core: Value = yaml_serde::from_str("steps: [{uses: actions/checkout@v4}]").unwrap();
         let lock = resolve(&lock, &all(&core), &mut Fake).unwrap();
         assert_eq!(lock.pins["actions/checkout@v4"].source, Source::Core("checkout".into()));
         let mut run = core.clone();
         let config = rewrite(&mut run, &lock).unwrap();
-        assert!(serde_yaml::to_string(&run).unwrap().contains(&format!("actions/checkout@{}", "d".repeat(40))));
+        assert!(yaml_serde::to_string(&run).unwrap().contains(&format!("actions/checkout@{}", "d".repeat(40))));
         assert!(config.contains(&(
             "url.https://git.commonty.org/commonty/checkout.git.insteadOf".into(),
             "https://github.com/actions/checkout.git".into()
         )));
-        let mut unknown: Value = serde_yaml::from_str("steps: [{uses: other/x@v1}]").unwrap();
+        let mut unknown: Value = yaml_serde::from_str("steps: [{uses: other/x@v1}]").unwrap();
         assert!(rewrite(&mut unknown, &lock).is_err());
     }
 

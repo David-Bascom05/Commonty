@@ -5,7 +5,7 @@
 
 use crate::cron::Cron;
 use crate::glob;
-use serde_yaml::Value;
+use yaml_serde::Value;
 use std::collections::BTreeMap;
 
 /// Every event GitHub Actions has, with the activity types a workflow may
@@ -143,14 +143,14 @@ fn strings(v: &Value, what: &str) -> Result<Vec<String>, String> {
     }
 }
 
-fn get<'a>(map: &'a serde_yaml::Mapping, key: &str) -> Option<&'a Value> {
+fn get<'a>(map: &'a yaml_serde::Mapping, key: &str) -> Option<&'a Value> {
     map.get(Value::String(key.into()))
 }
 
 /// patterns in one filter list (glob.rs keeps each one cheap)
 pub const MOST_PATTERNS: usize = 256;
 
-fn filters(map: &serde_yaml::Mapping, key: &str, event: &str) -> Result<Option<Vec<String>>, String> {
+fn filters(map: &yaml_serde::Mapping, key: &str, event: &str) -> Result<Option<Vec<String>>, String> {
     let Some(v) = get(map, key) else { return Ok(None) };
     let list = strings(v, &format!("on.{event}.{key}"))?;
     if list.len() > MOST_PATTERNS {
@@ -204,7 +204,7 @@ fn on_entry(event: &str, body: &Value) -> Result<On, String> {
         return Err(format!("unknown event: {event}"));
     }
     let mut on = On { event: event.into(), ..On::default() };
-    let empty = serde_yaml::Mapping::new();
+    let empty = yaml_serde::Mapping::new();
     let map = match body {
         Value::Null => &empty,
         Value::Mapping(m) => m,
@@ -287,7 +287,7 @@ fn mentions_secrets(v: &Value) -> bool {
     }
 }
 
-fn audiences(job: &serde_yaml::Mapping) -> Vec<String> {
+fn audiences(job: &yaml_serde::Mapping) -> Vec<String> {
     let mut out: Vec<String> = get(job, "steps")
         .and_then(Value::as_sequence)
         .map(|steps| {
@@ -306,7 +306,7 @@ fn audiences(job: &serde_yaml::Mapping) -> Vec<String> {
     out
 }
 
-fn oidc(map: &serde_yaml::Mapping) -> bool {
+fn oidc(map: &yaml_serde::Mapping) -> bool {
     match get(map, "permissions") {
         Some(Value::Mapping(p)) => get(p, "id-token").and_then(Value::as_str) == Some("write"),
         Some(Value::String(s)) => s == "write-all",
@@ -318,7 +318,7 @@ pub fn parse(path: &str, bytes: &[u8]) -> Result<Workflow, String> {
     if bytes.len() > 1024 * 1024 {
         return Err(format!("{path}: over 1 MB"));
     }
-    let doc: Value = serde_yaml::from_slice(bytes).map_err(|e| format!("{path}: {e}"))?;
+    let doc: Value = yaml_serde::from_slice(bytes).map_err(|e| format!("{path}: {e}"))?;
     let root = doc.as_mapping().ok_or_else(|| format!("{path}: not a mapping"))?;
     // YAML 1.1 reads a bare `on` key as true
     let on_value = get(root, "on")
@@ -423,6 +423,16 @@ pub fn dispatch_inputs(on: &On, given: &BTreeMap<String, String>) -> Result<BTre
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a key given twice is refused, never one of them taken: what checks a
+    // step's `uses:` and what runs it must read the same document
+    #[test]
+    fn a_key_given_twice_is_refused() {
+        let twice = b"on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ./.commonty/actions/ok\n        uses: evil/action@main\n";
+        assert!(parse("a.yml", twice).unwrap_err().contains("duplicate entry"));
+        assert!(crate::actions::all_of(twice).is_err());
+        assert!(parse("a.yml", b"on: push\non: pull_request\njobs: {a: {runs-on: x}}\n").is_err());
+    }
 
     #[test]
     fn every_shape_of_on() {
