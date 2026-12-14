@@ -368,4 +368,6 @@ Open items:
   sorts in bounded runs (`a_ledger_of_many_names_is_sorted_in_bounded_runs`);
   the stale-index reconcile builds a `next` root beside the live one and
   publishes it with one rename. Old `.sqlite` index files are removed on
-  first open.
+  first open. References to a name stream (`each_reference`), with no cap:
+  `scale_pins.rs` streams one name's 1,000,000 references in bounded heap,
+  and a ledger id over 256 bytes is refused as it is read.

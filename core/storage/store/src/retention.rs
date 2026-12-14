@@ -607,19 +607,26 @@ pub(crate) fn remove_pin_index(root:&Path,ledger:&str,previous_stamp:&[u8])->io:
 
 pub fn pins_for_name(root: &Path, name: &str) -> io::Result<Vec<[u8; 32]>> {
     let directory=checked(root,&format!("{DIRECTORY}/pins"))?;
-    let indexed=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),false).and_then(|index|if index.current(&directory)?{index.lookup(name).map(Some)}else{Ok(None)}).unwrap_or(None);
-    let Some(names)=indexed else{
+    // the index streams the ledgers naming it, each read as it comes; an
+    // index that fails (not a ledger) falls back to the independent audit
+    let mut out=Vec::new();let mut ledger_error=None;
+    let indexed=crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(root),false).and_then(|index|{
+        if !index.current(&directory)?{return Ok(false);}
+        index.each_reference(name,&mut |ledger|{
+            match crate::pin_ledger::open(root,&directory.join(ledger)).and_then(|stored|match stored{Some(stored)=>stored.lookup(name),None=>Ok(Vec::new())}){
+                Ok(digests)=>{out.extend(digests);Ok(true)},
+                Err(e)=>{ledger_error=Some(e);Ok(false)},
+            }
+        })?;Ok(true)
+    }).unwrap_or(false);
+    if let Some(e)=ledger_error{return Err(e);}
+    if !indexed {
         static RECONCILING:std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<(PathBuf,String),PinAudit>>>=std::sync::OnceLock::new();
         let mut jobs=RECONCILING.get_or_init(||std::sync::Mutex::new(Default::default())).lock().unwrap_or_else(|e|e.into_inner());
         jobs.retain(|(root,_),_|root.exists());let key=(root.to_path_buf(),name.to_string());
         let mut job=match jobs.remove(&key){Some(job)=>job,None=>{if jobs.len()>=32{return Err(io::Error::new(io::ErrorKind::WouldBlock,"pin reconciliation queue full"));}PinAudit::begin(root,std::collections::BTreeSet::from([name.to_string()]))?}};
         if !job.advance(root,&mut |_|{})?{jobs.insert(key,job);return Err(io::Error::new(io::ErrorKind::WouldBlock,"independent pin lookup reconciliation pending"));}
         return Ok(job.finish()?.pins.remove(name).unwrap_or_default().into_iter().collect());
-    };
-    let mut out = Vec::new();
-    for ledger in names {
-        let Some(stored)=crate::pin_ledger::open(root,&directory.join(ledger))? else{continue};
-        out.extend(stored.lookup(name)?);
     }
     out.sort(); out.dedup(); Ok(out)
 }
