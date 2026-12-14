@@ -118,7 +118,12 @@ with subtest("a1 away: its pieces are rebuilt on a2, and a commit pins them ther
         current = laptop.succeed("cat /root/.local/share/commonty-storage/recovery-current").strip().split("/")[-1]
         return a2.execute(f"test -e /data/storage/o/{owner}/recovery/commits/{current}")[0] == 0
 
-    until("a protected commit admitted on a2", pinned_on_a2, timeout=240)
+    try:
+        until("a protected commit admitted on a2", pinned_on_a2, timeout=240)
+    except Exception:
+        print(laptop.execute("commonty-storage protect 2>&1; cat /root/.local/share/commonty-storage/recovery-current")[1])
+        print(a2.execute(f"ls /data/storage/o/{owner}/recovery/commits; journalctl -u commonty-retention -u commonty-storage --no-pager | tail -15")[1])
+        raise
 
 with subtest("a1 back: a2 lets its copies go, and keeps them while the commit pins them"):
     a1.succeed("systemctl start commonty-storage")
