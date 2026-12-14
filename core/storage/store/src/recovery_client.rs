@@ -687,6 +687,9 @@ impl Client {
             let rec = snapshot.catalog.bundles.get(&id).unwrap().clone();
             let st = rec.stripe.as_ref().unwrap();
             if commonty_storage_core::durable::survives_home_loss(&holders, &eligible, st.k as u64, st.m as u64) { continue; }
+            eprintln!("commonty-storage: {} short of home-loss spread: pinned {:?}, listed {:?}, up {:?}",crate::stripe::hex(&id),
+                holders.iter().map(|h|(h.piece,h.place)).collect::<Vec<_>>(),st.holders.iter().map(|h|(h.piece,h.place)).collect::<Vec<_>>(),
+                eligible.iter().filter(|p|p.up).map(|p|p.id).collect::<Vec<_>>());
             let bytes = recovery::rebuild(st, &|name| self.recovery_piece(st,name,None))?;
             // Retained ciphertext keeps its original encoding identity. An
             // authority can verify exact old dependencies without trusting a
@@ -713,7 +716,8 @@ impl Client {
             // never a copy the owner's keep record lets go: its box drops it
             // again, and the next commit writes it back (storage-expiry)
             let keep=self.last_keep(st).0;
-            respect_let_go(&mut next_holders,keep.as_ref(),&|piece,place|self.stores.get(&place).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,piece as u32).is_some()));
+            let candidates:Vec<(u64,u64)>=eligible.iter().filter(|p|p.up && p.home!=0 && p.free>=size).map(|p|(p.id,p.home)).collect();
+            respect_let_go(&mut next_holders,keep.as_ref(),&candidates,&|piece,place|self.stores.get(&place).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,piece as u32).is_some()));
             if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
             let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
             next.holders=next_holders;next.sign(self.device.as_ref());
@@ -1384,16 +1388,34 @@ impl Client {
 /// A placement the device writes never puts a piece where the owner's keep
 /// record lets that piece go (kept at a higher place, whose copy is whole):
 /// that copy goes to the kept place instead, or, when the placement already
-/// has the piece there, it is left out.
-pub(crate) fn respect_let_go(holders:&mut Vec<Holder>,keep:Option<&crate::stripe::Keep>,whole:&dyn Fn(u64,u64)->bool) {
+/// has the piece there, it is left out. When the kept place already holds
+/// another piece of the placement, the copy goes to another candidate
+/// (`places`, with their homes), one in a home the placement does not use
+/// first, that the record does not let it go from.
+pub(crate) fn respect_let_go(holders:&mut Vec<Holder>,keep:Option<&crate::stripe::Keep>,places:&[(u64,u64)],whole:&dyn Fn(u64,u64)->bool) {
     let Some(kp)=keep else {return};
+    let lets_go=|piece:u64,place:u64|commonty_storage_core::repair::give_way_to(&kp.kept,piece,place).filter(|y|whole(piece,*y));
+    let home=|place:u64|places.iter().find(|(p,_)|*p==place).map(|(_,h)|*h);
+    let original=holders.clone();
     let mut out:Vec<Holder>=Vec::with_capacity(holders.len());
-    for h in holders.iter() {
-        let place=match commonty_storage_core::repair::give_way_to(&kp.kept,h.piece,h.place) {
-            Some(y) if whole(h.piece,y)=>y,
-            _=>h.place,
+    for h in &original {
+        let Some(y)=lets_go(h.piece,h.place) else {
+            if !out.iter().any(|o|o.piece==h.piece&&o.place==h.place) {out.push(*h);}
+            continue;
         };
-        if !out.iter().any(|o|o.piece==h.piece&&o.place==place) {out.push(Holder{place,..*h});}
+        if out.iter().any(|o|o.piece==h.piece&&o.place==y) {continue;}
+        let taken=|place:u64|out.iter().chain(original.iter()).any(|o|o.place==place&&o.piece!=h.piece);
+        let place=if !taken(y) {Some(y)} else {
+            let homes:BTreeSet<u64>=out.iter().chain(original.iter()).filter(|o|o.piece!=h.piece).filter_map(|o|home(o.place)).collect();
+            let free=|p:&&(u64,u64)|!taken(p.0)&&lets_go(h.piece,p.0).is_none()&&p.0!=h.place;
+            places.iter().filter(free).find(|(_,hm)|!homes.contains(hm)).or_else(||places.iter().find(free)).map(|(p,_)|*p)
+        };
+        match place {
+            Some(place)=>out.push(Holder{place,..*h}),
+            // nowhere else: the placement keeps it, and the commit check
+            // decides; the box will not drop a copy that is listed
+            None=>out.push(*h),
+        }
     }
     *holders=out;
 }
@@ -1410,23 +1432,29 @@ mod let_go_tests {
         // piece 0 kept at 9 (higher), whole: a placement at 5 goes to 9
         let kp=keep(&[(0,9),(1,7),(2,8)]);
         let mut hs=vec![h(0,5),h(1,7),h(2,8)];
-        respect_let_go(&mut hs,Some(&kp),&|_,_|true);
+        respect_let_go(&mut hs,Some(&kp),&[],&|_,_|true);
         assert_eq!(hs,vec![h(0,9),h(1,7),h(2,8)]);
         // the placement already has piece 0 at 9 too: the copy at 5 is left out
         let mut hs=vec![h(0,5),h(0,9),h(1,7),h(2,8)];
-        respect_let_go(&mut hs,Some(&kp),&|_,_|true);
+        respect_let_go(&mut hs,Some(&kp),&[],&|_,_|true);
         assert_eq!(hs,vec![h(0,9),h(1,7),h(2,8)]);
         // the kept copy is not whole: the record lets nothing go there, the placement stands
         let mut hs=vec![h(0,5),h(1,7),h(2,8)];
-        respect_let_go(&mut hs,Some(&kp),&|piece,place|!(piece==0&&place==9));
+        respect_let_go(&mut hs,Some(&kp),&[],&|piece,place|!(piece==0&&place==9));
         assert_eq!(hs,vec![h(0,5),h(1,7),h(2,8)]);
         // a place above the kept one, or kept itself, is not let go
         let mut hs=vec![h(0,12),h(1,7),h(2,8)];
-        respect_let_go(&mut hs,Some(&kp),&|_,_|true);
+        respect_let_go(&mut hs,Some(&kp),&[],&|_,_|true);
         assert_eq!(hs,vec![h(0,12),h(1,7),h(2,8)]);
+        // the kept place holds another piece of the placement: another
+        // candidate, in a home the placement does not use, takes it
+        let kp=keep(&[(0,9),(1,9),(2,8)]);
+        let mut hs=vec![h(0,5),h(1,9),h(2,8)];
+        respect_let_go(&mut hs,Some(&kp),&[(5,1),(6,1),(8,3),(9,2),(11,4)],&|_,_|true);
+        assert_eq!(hs,vec![h(0,11),h(1,9),h(2,8)]);
         // no record: nothing changes
         let mut hs=vec![h(0,5)];
-        respect_let_go(&mut hs,None,&|_,_|true);
+        respect_let_go(&mut hs,None,&[],&|_,_|true);
         assert_eq!(hs,vec![h(0,5)]);
     }
 }
