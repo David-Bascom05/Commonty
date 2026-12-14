@@ -10,7 +10,7 @@ pub use plan::{FilePlan, Plans};
 #[path = "recovery_client.rs"]
 mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
-use crate::account::{newer, newer_anchored, Account, Member, ACCOUNT};
+use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
 const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);

@@ -108,6 +108,7 @@ fn main() {
                 devices: { let mut v: Vec<_> = last.devices.iter().map(|d| d.sign).collect(); v.sort(); v },
                 archive: vec![],
             }),
+            protected: false,
             signature: [0; 64],
         };
         l.signature = KeySigner::sign(mallory.signer(), &forged.link_message(0, &l));
