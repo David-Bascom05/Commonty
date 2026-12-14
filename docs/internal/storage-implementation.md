@@ -1,11 +1,10 @@
 # Storage implementation and validation status
 
-## Readiness (ret-e, 2026-12-14)
+## Readiness (ret-e, 2026-12-14, afternoon)
 
-storage-retention is rebased on main (ec6db184), and PR #271 is open (#270
-closed during a rebase). It is held, not merged: one blocker below waits on
-David. The first box release
-(format migrations) waits for the morning too.
+storage-retention is rebased on main (a913b883), and PR #271 is open. It is
+held, not merged: one blocker below waits on David. The first box release
+(format migrations) waits for him too.
 
 Blocker, for David: privacy of a repository made private again. The Nix `git`
 check fails (core/git/testing/tests/e2e.rs, `stock_git_end_to_end`).
@@ -27,24 +26,106 @@ plaintext is the only copy. The two options:
           the public copy                  retention (exactly git/pub/)
 ```
 
-Passed at f1a2ad6e (the rebase on ec6db184; the commits after it change only
-app/tauri/src/photos.rs and this file):
+VM tests at 9e8408d3 and after (the laptop is their gate; GitHub's AMD runners are
+advisory):
 
-- On GitHub: `storage` (crate tests), `transport`, `accounts`, `cli`,
-  `cargo-nix`, `docs-links`, `worker`.
-- On the laptop: `storage-disks`, `storage-retention`, `storage-config`.
-  `storage-disks` also passed four times running at 86941bee, forced rebuilds
-  included.
-- `storage-protected` (three homes: protected, one piece a home, never best
-  effort again with a home gone): passed on GitHub at f1a2ad6e (an AMD
-  runner, advisory) and at c8a263af.
-- Locally: the CI app clippy (`-D warnings`, rustup stable inside
-  `nix develop .#commonty-app`), `cargo check --workspace --all-targets`,
-  `cargo deny --locked check`, gitleaks over origin/main..HEAD, the
-  `core/storage` crates' tests, and the storage Worker's JS tests.
-- On the PR: `cargo-deny`, and the Android check.
+- `storage-boxes` passed whole on the laptop, twice: at eb4ba8ea (1248 s)
+  and at 9e8408d3 (927 s). The commits after 9e8408d3 change the recovery
+  client's pins, retention's successor ordering and index, the macOS build
+  and the expiry test; the storage crate tests pass at the head.
+- `storage-expiry` (new) gets a retained copy deterministically and anchors
+  every retirement, but has not passed whole: the last laptop run (d20a2cbe)
+  ended with no retirement pending and a copy still on a2 (see Open).
 
-Fixed in this round:
+Before this round, at f1a2ad6e: `storage`, `transport`, `accounts`, `cli`,
+`cargo-nix`, `docs-links` and `worker` on GitHub; `storage-disks`,
+`storage-retention` and `storage-config` on the laptop; `storage-protected`
+on GitHub. In this round, locally: the `core/storage` crates' tests, the
+storage Worker's JS tests, clippy `-D warnings` on the storage crates, and
+gitleaks over origin/main..HEAD.
+
+Fixed in this round (storage-boxes now runs every subtest):
+
+- The Worker blamed an honest box that had not been given a rebuild yet. A
+  second claim of a lease moved its target at once, while its generation
+  stayed the last committed one, so a check asked the new target for a
+  rebuild it had not received ("a2 failed a storage check: could not prove it
+  holds piece 2 ... rebuilt onto it"). The claim's target now becomes the
+  lease's target only at the commit. Test: the Worker's `a piece claimed
+  again is checked where its last rebuild was committed`.
+- The Worker also blamed b2 when a piece was rebuilt onto it twice
+  (generations 1 and 2). b2 let the second rebuild go on the owner's record
+  that had seen only the first, because the device's newer record had not
+  reached b2, and the Worker excuses a dropped rebuild only on a record that
+  saw it. A box now keeps a copy rebuilt onto it until a record whose seen
+  generation covers it lets it go (`a_record_signed_before_a_second_rebuild_
+  does_not_drop_it`). This was the suspected exact-generation cause, but the
+  fix belongs on the box: the Worker's rule is right.
+- A copy damaged on the disk, whose retained archive is the same damaged
+  file, is kept as evidence while a commitment pins it. Repair counted it bad
+  every round but left the box listed as its holder, so the piece was never
+  rebuilt (the liar turned honest: "bad 2" forever). The box now takes itself
+  out of the record and another box rebuilds the piece
+  (`a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt`).
+- A copy let go while a commitment pins it stays readable at its name. The
+  box's next round found it good and unlisted and put it back in the record,
+  and the round after let it go again ("retained 2" every round). While
+  listed, it counted as a second piece of its stripe on that box. A copy the
+  owner's record lets go is no longer put back.
+- The device's next recovery commit pinned that copy again. The catalog's
+  holder list only grows (records from boxes are hints, joined), so a
+  retained copy would never expire. A commit now leaves out a copy the
+  owner's last keep record lets go, exactly as the box does (kept at a
+  higher place whose copy is whole now, by a record that saw the rebuild
+  that made the copy).
+- Retention reclaimed a commit's envelope while an older commit's pending
+  retirement still named it as successor; that retirement could then never
+  verify its certificate ("successor commit absent") and the copies the
+  older commit pinned stayed for good. A commit envelope now waits until no
+  pending retirement names it. The lookup reads an index
+  (`.retained-v1/successors`, one entry per successor and predecessor,
+  written before the task and removed after it, checked against the task
+  it names, built once from older journals), not the whole journal
+  (review; tests for O(1) reads with 3000 tasks and both crash orders).
+- Removing a box: placement stays fail-closed (reviewed). A box counts as
+  holding a piece of the stripe unless it answers that it has none, so a
+  damaged copy kept as evidence, or a box that does not answer, never takes a
+  second piece (`a_box_that_may_hold_a_piece_of_the_stripe_never_takes_
+  another`). storage-boxes therefore removes the liar box, whose own damaged
+  copies take only its own disk.
+- The app's macOS build of the storage crate used Linux-only flags
+  (`O_PATH`, socket creation flags); they are now Linux-only, with portable
+  equivalents elsewhere. The Windows app tests still fail ("Access is
+  denied" in device.rs and net.rs tests); not required checks, open below.
+- Rebasing on main (a913b883): sign-up takes main's flow (the root made
+  when the key is shown, `init_keys_with`), and the extracted proofs'
+  SOURCE_REV keeps the branch's re-extraction.
+- storage-boxes test fixes: the store is the retention authority's (owner
+  check); "whole again" is judged by the records (a damaged pinned copy
+  stays on the liar); removed members are read from the server's state dir;
+  a name clash (`records`) in the removal subtest; a 30-minute budget now
+  that every subtest runs (about 25 minutes on the laptop).
+- Flaky tests, root-caused and proven under load (stress-ng on all 16 CPUs
+  plus memory and IO; never retried, no timeout loosened):
+  - `concurrent_waiters_take_turns_instead_of_spinning`: a cold 6000-entry
+    scan outlasts the 2 s admission wait on a starved machine, and the
+    listing answers "pending", which a caller asks again. The test unwrapped
+    that answer. Reproduced every time at a 5% CPU quota; the test now asks
+    again and bounds CPU time, not wall time. 0 failures in 30 runs under
+    stress-ng and 30 at 5% CPU.
+  - `a_relay_passes_only_when_a_box_of_another_home_reaches_it`: the failures
+    (2026-12-13, "transport relay readiness timed out: []") predate d7fed272,
+    which asks iroh for a new net report when a loaded host misses the 3 s
+    probe window instead of waiting for the 20-26 s timer. 0 failures in 40
+    runs alone and 7 full net suites under stress-ng.
+- New VM test `storage-expiry`: four boxes in three homes, each with three
+  test Roughtime authorities (tests/storage/roughtime.py) that the retention
+  policy trusts; a copy repair lets go while a commit pins it is retained,
+  then reclaimed once a newer commit supersedes the pin and signed time is
+  92 days on. The retention authority's round interval is a test setting
+  (`retentionPollEvery`).
+
+Fixed in the round before (ret-e, morning):
 
 - Recovered and joined devices were protected from the start, so every
   one-house fleet's saves stayed pending. Protection is now best effort until
@@ -79,28 +160,17 @@ Fixed in this round:
 Open:
 
 - `git` (the blocker above).
-- `storage-boxes` (six VMs, advisory on GitHub's AMD runners) has not
-  passed a whole run yet. At f1a2ad6e it got through every subtest up to the
-  liar box, where:
-  - A test check written before retention expected the store to be owned by
-    the piece server's user. It is now the retention authority's; fixed at
-    84c0a171, and a run of that commit was going when this was written.
-  - One of two attempts blamed an honest box: the Worker mailed "a2 failed a
-    storage check: could not prove it holds piece 2 ... rebuilt onto it". a2
-    had given that rebuilt copy away (repair "removed"), so the Worker's
-    `movedAway` should have excused it. Likely cause, not yet confirmed: it
-    needs the keep record's seen generation for the piece to equal the
-    lease's exactly (`kp.seen[l.piece] !== e.gen`), and a piece rebuilt
-    twice leaves them different.
-- Pinned copies have no VM test for expiry. Expiry itself is unit-tested
-  (`retention_lifecycle`). Which boxes admit a commit varies, so the VM sees
-  either "removed" or "retained".
+- `storage-expiry` does not pass yet. Fixed on the way: the pinning
+  commit's timing, a copy pinned again by every later commit, and two
+  retirement orderings ("successor commit absent"). In the last run the
+  retained copy got its commit retired and no task was left pending, yet a
+  copy stayed on a2; the test now prints which copy and what the records
+  list. The likely next step is whether a2's copy was published again (a
+  repair put), which drops its pending version task.
+- The app's Windows tests fail ("Access is denied" in device.rs and net.rs
+  tests), as they did before this round; they are not required checks.
 - VM tests are not a required check: the self-hosted KVM runner is not
   registered yet.
-- Two tests failed once each under heavy parallel load on the laptop and
-  passed alone or on rerun, not root-caused:
-  `a_relay_passes_only_when_a_box_of_another_home_reaches_it` (net) and
-  `usage_index::tests::concurrent_waiters_take_turns_instead_of_spinning`.
 - Disk to clean by hand: `/home/david-bascom/data/retc-load` (about 4 GB) and
   `/home/david-bascom/data/ret-h-artifact` (about 760 MB).
 
