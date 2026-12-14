@@ -1,5 +1,6 @@
-# Files from a laptop over four boxes in two homes, at 2+1, placed by where the
-# Worker saw each box connect from (each box claims a made-up place): read back, a box
+# Files from a laptop over four boxes in two homes, at 2+1, placed by the homes the
+# owner pinned and located by where the Worker saw each box connect from (each box
+# claims a made-up place): read back, a box
 # lost and repaired around, one copy of each rebuilt piece removed when it
 # returns and the laptop has checked them, and a
 # box with damaged or missing data caught by the Worker's checks, losing nothing.
@@ -39,7 +40,21 @@ def device(d):
             f"{env} commonty-storage boxes add {spec(name)} "
             f"--region {b['region']} --home {b['homeName']} --name {name}"
         )
+    known_and_pinned(env)
     return env
+
+
+# As `init --recover` says: add the boxes, then sync. The sync puts the device
+# in the account and gives that to the Worker, which says where boxes are only
+# to keys it knows. A recovered account is protected: the owner pins each
+# box's home, and only pinned boxes take pieces.
+def known_and_pinned(env):
+    laptop.succeed(f"{env} commonty-storage sync")
+    for name, b in boxes.items():
+        laptop.succeed(f"{env} commonty-storage protect-home {name} {pinned[b['home']]} house{b['home']}")
+
+
+pinned = {1: "NA-US-northeast", 2: "EU-DE"}
 
 
 readers = 0
@@ -162,7 +177,7 @@ with subtest("where a box is, the Worker says, never the box"):
     assert at[key_of["a1"]]["home"] != at[key_of["b1"]]["home"], out
     said = json.dumps(out)
     assert "198.51.100" not in said and "203.0.113" not in said and "York" not in said, said
-    # every box said it was in "claimed": the laptop places by what was signed
+    # every box said it was in "claimed": the laptop shows what was signed
     listing = laptop.succeed("commonty-storage boxes")
     assert "claimed" not in listing and "NA-US-northeast" in listing and "EU-DE" in listing, listing
     # and the files went to both regions, every stripe of them
@@ -192,6 +207,7 @@ with subtest("a second owner's files live apart on the same boxes"):
             f"{env} commonty-storage boxes add {spec(name)} "
             f"--region {b['region']} --home {b['homeName']} --name {name}"
         )
+    known_and_pinned(env)
     laptop.succeed("head -c 2000000 /dev/urandom > /tmp/theirs")
     laptop.succeed(f"{env} commonty-storage put /tmp/theirs theirs", f"{env} commonty-storage sync")
     laptop.succeed(f"{env} commonty-storage get theirs /tmp/out-theirs", "cmp /tmp/theirs /tmp/out-theirs")
