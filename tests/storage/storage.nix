@@ -242,6 +242,12 @@ let
         restartSec = "1s";
         maxDelay = "4s";
       };
+      # the authorities start once the pools are there, as a box imports its
+      # pools at boot before any service
+      systemd.services.commonty-retention-custodian.after = [ "test-pool.service" ];
+      systemd.services.commonty-retention-custodian.wants = [ "test-pool.service" ];
+      systemd.services.commonty-retention.after = [ "test-pool.service" ];
+      systemd.services.commonty-retention.wants = [ "test-pool.service" ];
       # started by the test, once the Worker knows the boxes' TPM keys
       systemd.services.commonty-storage = {
         wantedBy = lib.mkForce [ ];
