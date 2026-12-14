@@ -894,6 +894,8 @@ mod tests {
         let sig = ssh_key::SshSig::sign(&admin, SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
         u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], serde_json::json!({})).unwrap();
         u.sign_up(&k(1), "david", &k(2), &k(3), None).unwrap();
+        // read back: the log held, and its head, after the sign-up
+        u.state().unwrap();
         (u, fleet, admins)
     }
 
