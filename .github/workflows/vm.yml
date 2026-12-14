@@ -1,4 +1,4 @@
-# The VM tests (every vm-test-run-* check), on the repository's own KVM
+# The VM tests (every check that is a NixOS test), on the repository's own KVM
 # runner (.github/runner): GitHub is their gate. "required" is the check
 # branch protection names.
 #
@@ -38,9 +38,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # each check's name only: no test box is evaluated whole
+          # a NixOS test has a driver; nothing else of a check is evaluated
+          # (a name can fail to evaluate where the attribute set does not)
           checks=$(nix eval --json .#checks.x86_64-linux --apply \
-            'cs: builtins.filter (n: builtins.substring 0 12 cs.${n}.name == "vm-test-run-") (builtins.attrNames cs)')
+            'cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)')
           echo "$checks" | jq -r '.[]'
           [ "$(echo "$checks" | jq length)" -gt 0 ] || { echo "::error::no VM tests found"; exit 1; }
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
