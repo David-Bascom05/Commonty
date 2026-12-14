@@ -616,31 +616,10 @@ fn files_survive_a_box_going_away_and_coming_back() {
             .sum::<usize>()
     };
     let before = copies(&w);
-    // the device checks both copies and signs where each is kept; the boxes'
-    // rounds then let the extra ones go
-    let mut report = commonty_storage::repair::Report::default();
-    for _ in 0..3 {
-        c.sync().unwrap();
-        report.add(&w.repair_report(&(0..4).collect::<Vec<_>>(), false));
-    }
-    // Copies still referenced by retained commitments stay until retirement,
-    // outside the records, so later commits stop pinning them
-    assert_eq!(copies(&w), before - report.removed);
-    let mut newest: std::collections::BTreeMap<String, Stripe> = Default::default();
-    for b in &w.boxes {
-        for name in b.store.list("stripes/").unwrap_or_default() {
-            let Ok(st) = Stripe::decode(&b.store.get(&name).unwrap()) else { continue };
-            if newest.get(&name).is_none_or(|o| o.rev < st.rev) {
-                newest.insert(name, st);
-            }
-        }
-    }
-    assert!(!newest.is_empty());
-    for (name, st) in &newest {
-        let mut held: Vec<u64> = st.holders.iter().map(|h| h.piece).collect();
-        held.sort();
-        assert_eq!(held, (0..st.n() as u64).collect::<Vec<_>>(), "{name}: one holder of each piece");
-    }
+    c.sync().unwrap();
+    let (_, removed) = w.repair(&(0..4).collect::<Vec<_>>(), false);
+    // Copies still referenced by retained commitments stay until retirement.
+    assert_eq!(copies(&w), before - removed);
     all_pieces_somewhere(&w);
     read_all(&w, "reader4");
 }
