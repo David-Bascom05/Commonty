@@ -725,6 +725,8 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
+  # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
+  storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
   transport-nat = vm "transport" "nat" { timeout = 900; };
   # a member's private network across two homes: VMs, a database standby,

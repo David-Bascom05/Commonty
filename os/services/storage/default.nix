@@ -72,6 +72,7 @@ let
     public_every = cfg.publicEvery;
     public_rate = cfg.publicRate;
     time_scale = cfg.timeScale;
+    retention_poll_every = cfg.retentionPollEvery;
     users = cfg.usersUrl;
     users_owner = cfg.usersOwner;
     users_names_key = cfg.usersNamesKey;
@@ -426,6 +427,11 @@ in
     timeScale = lib.mkOption {
       type = lib.types.ints.positive;
       default = 1;
+    };
+    # tests only: seconds between the retention authority's cleanup rounds
+    retentionPollEvery = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 60;
     };
   };
 
