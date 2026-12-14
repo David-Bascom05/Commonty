@@ -435,10 +435,10 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     assert named_boxes(theirs) == [("b1", "cupboard")]
 
     # anyone may read the Worker's list: one length, no owner, no device, no box
-    records = listed()
-    assert len(records) == 3, records
-    assert all(len(r["sealed"]) == 518 for r in records), records
-    said = json.dumps(records)
+    sealed_list = listed()
+    assert len(sealed_list) == 3, sealed_list
+    assert all(len(r["sealed"]) == 518 for r in sealed_list), sealed_list
+    said = json.dumps(sealed_list)
     for secret in [owner, other, "attic", "garage", "cupboard", *(boxes[n]["key"] for n in named)]:
         assert secret not in said, secret
 
