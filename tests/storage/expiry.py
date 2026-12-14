@@ -113,8 +113,10 @@ with subtest("a1 away: its pieces are rebuilt on a2"):
 with subtest("a1 back: a commit pins a2's copies, then a2 lets them go and keeps them while pinned"):
     a1.succeed("systemctl start commonty-storage")
     a1.wait_for_open_port(7480)
-    # a protected commit (no sync: the owner's record still keeps both
-    # copies), which pins a2's rebuilt copy
+    # a new protected commit (something new goes up, so there is one; no
+    # sync: the owner's record still keeps both copies), which pins a2's
+    # rebuilt copy
+    laptop.succeed("echo between > /tmp/between", "commonty-storage put /tmp/between between")
     laptop.wait_until_succeeds(
         "commonty-storage protect 2>&1 | tee /dev/stderr | grep -q '\"current_protected\":true'", timeout=180
     )
