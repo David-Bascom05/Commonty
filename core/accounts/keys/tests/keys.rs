@@ -1681,6 +1681,7 @@ impl commonty_storage::boxes::PieceStore for Flaky {
     fn retention_protected(&self, namespace: &str)->std::io::Result<bool>{self.inner.retention_protected(namespace)}
     fn latch_protection(&self, namespace: &str)->std::io::Result<()>{self.inner.latch_protection(namespace)}
     fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8;32])])->std::io::Result<()>{self.inner.commit_recovery(name,bytes,dependencies)}
+    fn commit_recovery_listed(&self,n:&str,b:&[u8],l:&commonty_storage::recovery_list::ListRef)->std::io::Result<()>{self.inner.commit_recovery_listed(n,b,l)}
 
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         let mut left = self.left.lock().unwrap();

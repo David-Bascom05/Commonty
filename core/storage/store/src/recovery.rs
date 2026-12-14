@@ -19,6 +19,26 @@ pub fn reserve_write(store:&dyn crate::boxes::PieceStore,name:&str,bytes:&[u8])-
     Ok(())
 }
 
+/// Send a commit with its pins. A pin list past the inline limit goes as
+/// chunks stored first under `recovery/metadata/` (charged like any write),
+/// then a request carrying only their index, so a commit of any size fits a
+/// frame. Its packing is the receipt's, so the same chunk objects serve both.
+pub fn send_commit(store:&dyn crate::boxes::PieceStore,name:&str,bytes:&[u8],pins:&[(String,[u8;32])])->Result<(),Error> {
+    // sorted by reference: the list itself is never copied
+    let mut sorted:Vec<&(String,[u8;32])>=pins.iter().collect();sorted.sort();sorted.dedup();
+    if crate::recovery_list::fits_inline(&sorted) {return Ok(store.commit_recovery(name,bytes,&sorted.into_iter().cloned().collect::<Vec<_>>())?);}
+    let prefix=name.split_once(PREFIX).map(|(p,_)|p).ok_or(Error::Corrupt("recovery commit name"))?;
+    if sorted.iter().any(|(n,_)|!n.starts_with(prefix)) {return Err(Error::Corrupt("recovery pin outside its namespace"));}
+    // listed names are relative to the commit's namespace, as the receipt's are
+    let relative=sorted.iter().map(|(n,d)|(&n[prefix.len()..],d));
+    let list=crate::recovery_list::split_iter(relative,&mut |chunk_name,chunk|{
+        let at=format!("{prefix}{chunk_name}");
+        if store.get_range(&at,0,chunk.len() as u64+1).ok().as_deref()==Some(chunk){return Ok(());}
+        reserve_write(store,&at,chunk)?;Ok(store.put(&at,chunk)?)
+    })?;
+    Ok(store.commit_recovery_listed(name,bytes,&list)?)
+}
+
 pub const PREFIX: &str = "recovery/commits/";
 const DOMAIN: &[u8] = b"commonty immutable recovery commit v1\0";
 pub const MAX_ENVELOPE: usize = 8 << 20;

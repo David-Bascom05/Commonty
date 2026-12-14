@@ -320,3 +320,22 @@ and the pin manifest. Memory is one chunk per list. A missing, altered or
 reordered chunk fails verification; it never shortens a list. Inline lists
 remain valid, and envelopes and certificates without these fields read as
 before.
+
+A commit's own pin list travels the same way. Past the inline limit the
+client stores the sorted, namespace-relative pins as chunks under
+`recovery/metadata/` (charged like any write) and sends a commit request
+carrying only their index; the box and the authority read the chunks back,
+checking each chunk, the count and strict order, and every name against the
+rules an inline list obeys. The packing is the receipt's, so the receipt's
+chunks are the objects the client already stored. No request, frame or
+reader holds more than one chunk of the list; the authority's pin ledger
+remains its one whole copy.
+
+Shared envelopes and certificates chunk their long lists alike: an
+envelope's requirement groups, a certificate's placements (its requirements
+name the envelope's own list) and each receipt's pins. The client stores the
+chunks in the namespace (only content-addressed chunk names are writable
+there) on every holder beside the metadata that names them. A chunked list
+that has not been read answers an error, never an empty list, so no coverage
+or placement check passes vacuously. Shared verification reads the lists
+whole into memory; old inline envelopes and certificates read as before.

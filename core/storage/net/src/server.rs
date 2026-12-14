@@ -165,6 +165,14 @@ fn top(name: &str) -> &str {
     name.split('/').next().unwrap_or("")
 }
 
+// what a recovery commit may pin, in the owner's space: pieces, stripe
+// records, and the commit's own metadata chunks
+fn dependency_ok(name: &str) -> bool {
+    name_ok(name) && (matches!(top(name), "pieces" | "stripes")
+        || name.strip_prefix(commonty_storage::recovery::METADATA_PREFIX)
+            .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))))
+}
+
 fn reserved(name: &str) -> bool {
     matches!(top(name), "tmp" | "incoming" | "joinkeys")
         || name == "commonty-box"
@@ -566,7 +574,7 @@ impl PieceServer {
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
                     Op::Free | Op::Binding | Op::Disks => Purpose::CredentialMaintenance,
-                    Op::Put | Op::RecoveryCommit | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
+                    Op::Put | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
             if !gate.allows(owner, purpose, now()) {
@@ -652,7 +660,7 @@ impl PieceServer {
                     let mut dependencies = Vec::with_capacity(n);
                     for _ in 0..n {
                         let name = r.string()?;
-                        if !name_ok(&name) || !matches!(top(&name), "pieces" | "stripes") {
+                        if !dependency_ok(&name) {
                             return Err(commonty_storage::Error::Corrupt("invalid recovery dependency"));
                         }
                         dependencies.push((format!("{namespace}{name}"), r.hash()?));
@@ -668,6 +676,36 @@ impl PieceServer {
                     _ => return Answer::status(Status::Refused, "recovery commit is not authenticated for this owner"),
                 }
                 s.commit_recovery(&req.name, &bytes, &dependencies).map(|_| vec![])
+            }
+            Op::RecoveryCommitListed => {
+                if !inner.starts_with(commonty_storage::recovery::PREFIX) {
+                    return Answer::status(Status::Bad, "invalid recovery commit name");
+                }
+                let namespace = &req.name[..req.name.len() - inner.len()];
+                let parse = (|| -> Result<_, commonty_storage::Error> {
+                    let mut r = commonty_storage::codec::Reader::new(&req.body);
+                    let bytes = r.bytes()?.to_vec();
+                    let list: commonty_storage::recovery_list::ListRef = serde_json::from_slice(r.bytes()?)
+                        .map_err(|_| commonty_storage::Error::Corrupt("recovery pin list index"))?;
+                    if !r.done() { return Err(commonty_storage::Error::Corrupt("trailing recovery data")); }
+                    Ok((bytes, list))
+                })();
+                let (bytes, list) = match parse {
+                    Ok(v) => v, Err(e) => return Answer::status(Status::Bad, &e.to_string()),
+                };
+                match commonty_storage::recovery::Envelope::parse(&bytes) {
+                    Ok((_, account)) if Some(account.owner) == owner => {},
+                    _ => return Answer::status(Status::Refused, "recovery commit is not authenticated for this owner"),
+                }
+                // the same names as an inline list may carry, a chunk at a time
+                let checked = commonty_storage::recovery_list::each_pin(s.as_ref(), namespace, &list, &mut |(name, _)| {
+                    if dependency_ok(&name) { Ok(()) } else { Err(commonty_storage::Error::Corrupt("invalid recovery dependency")) }
+                });
+                match checked {
+                    Ok(()) => s.commit_recovery_listed(&req.name, &bytes, &list).map(|_| vec![]),
+                    Err(commonty_storage::Error::Io(e)) => Err(e),
+                    Err(e) => return Answer::status(Status::Bad, &e.to_string()),
+                }
             }
             Op::Get => crate::resource::get(s.as_ref(), &req.name),
             Op::Range => s.get_range(&req.name, req.a, req.b.min(MOST_FRAME as u64 / 2)),

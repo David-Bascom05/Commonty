@@ -222,26 +222,43 @@ Open items:
   and 6x. Signing no longer clones the envelope. Shrinking the envelope itself
   (raw bytes instead of hex, one sealed catalog plus sealed keys) is a format
   change left for review.
-- A commit request still carries its full pin list: about 10 MB of JSON at
-  50,000 bundles, over the 30 MiB frame at roughly 150,000.
-- Shared envelopes and certificates are not chunked (8 MiB each).
 - Client list chunks for certificates sit outside the record metadata set,
   so the local cache collector drops them; they are refetched from holders.
-- Handoff (net suite under load, still open). Two parallel 8-thread runs, three
-  rounds after the busy change: 4 of 6 runs pass. Reads after a box leaves no longer
-  fail. Remaining failures, each seen once:
-  - `files_survive_a_box_going_away_and_coming_back`: "nothing rebuilt"
-    (net.rs:581, repair after the box leaves).
-  - `a_relay_passes_only_when_a_box_of_another_home_reaches_it`: relay
-    readiness past 20 s (net.rs:2704).
-  - `over_the_transport_cloudflare_carries_no_frame`: "accounting
-    reconciliation pending (256-entry / 25 ms slice)" (net.rs:2235), a
-    time-sliced reconciliation answering pending under CPU load.
-
-  Suspects, unverified: process-wide repair state shared by every World in
-  the process, namely `resource::peer_observation` (a 30 s cache keyed by box
-  key and route, where test boxes reuse keys `key(10+i)` and a box that just
-  left still reads as up) and the single `resource::repair_rounds` permit.
-  Both are per daemon in production. Scope them per Repairer/daemon as the
-  frame budget now is, make callers of time-sliced reconciliation wait for
-  completion, then rerun the paired load runs.
+- Retention-c (2026-12-13), the net suite under parallel load. Root causes:
+  - `files_survive_a_box_going_away_and_coming_back` "nothing rebuilt": the
+    second reader's sync runs the device's recovery commit. That commit
+    re-places bundles that no longer survive a home loss
+    (`recovery_client`, retained placement), so under load the device
+    sometimes restored the gone box's pieces before the boxes' repair ran,
+    and the repair then had nothing to do. This is correct behaviour. The
+    test now requires repair to rebuild what is still missing when it runs
+    (a dump of holdings and stripe holders is printed on failure). Each World
+    also draws its own box keys: fixed `key(10+i)` keys let a test run in
+    another process on the same machine answer at a reused port.
+  - Relay readiness past 20 s: `home_relay_status` was empty, meaning no
+    home relay had been chosen. The net report after the relay was added
+    missed its probe window, and iroh retries only on its 20-26 s timer.
+    `IrohTransport::online` now asks for a new report each round while no
+    home relay is chosen.
+  - "accounting reconciliation pending": admission and listing answered the
+    25 ms slice's WouldBlock. Fixed on retention-a (per-daemon peer cache and
+    throttle, admission and `list_page` wait up to 10 s, and every slice
+    advances at least one entry).
+- Commit pins travel as chunks past the inline limit
+  (`PieceStore::commit_recovery_listed`, wire op 26, retention RPC
+  `CommitListed`). Before this, the authority's 1 MiB RPC header refused
+  inline lists from roughly 5,000 bundles. The box server also refused
+  personal commits that pin metadata chunks (`recovery/metadata/`). That
+  path is now allowed, and `a_device_commits_recovery_over_the_network_inline_and_chunked`
+  covers it. At 200,000 bundles (`net/tests/large_commit.rs`) the client peaks
+  near 3 MB and admission near 114 MB, the authority's whole pin ledger
+  (rows, JSON and index), about 4.75 times the 24 MB list. The bound is 6 times.
+- Shared envelopes and certificates chunk their requirements, placements and
+  receipt pins (`shared_recovery::tests::a_large_shared_library_travels_as_chunks`,
+  20,000 groups). Shared verification reads these lists whole into memory.
+- Open, needs a decision: the authority's pin ledger is one JSON file read
+  whole (64 to 80 MiB read bounds, about 330,000 pins). The accounting
+  index's 100,000-entry cap holds admission on any box with more files than
+  that, so a single box cannot hold 200,000 bundles' pieces today. A paged
+  ledger and an accounting cap that scales are format and architecture
+  changes.

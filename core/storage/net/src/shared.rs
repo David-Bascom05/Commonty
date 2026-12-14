@@ -277,6 +277,22 @@ impl SharedGate {
                     if !reader.done(){return Err(denied("trailing recovery request"));}
                     store.commit_recovery(&req.name,&bytes,&deps).map(|_|vec![])
                 },
+                Op::RecoveryCommitListed=>{
+                    let mut reader=commonty_storage::codec::Reader::new(&req.body);
+                    let bytes=reader.bytes().map_err(denied)?.to_vec();
+                    let envelope=commonty_storage::shared_recovery::Envelope::parse(&bytes).map_err(denied)?;
+                    if envelope.namespace!=scoped {return Err(denied("recovery commit belongs to another namespace"));}
+                    let list:commonty_storage::recovery_list::ListRef=serde_json::from_slice(reader.bytes().map_err(denied)?).map_err(denied)?;
+                    if !reader.done(){return Err(denied("trailing recovery request"));}
+                    commonty_storage::recovery_list::each_pin(store,&scoped,&list,&mut |(name,_)|{
+                        if !name.starts_with("pieces/") || name.split('/').any(|s|s.is_empty() || s=="." || s==".."){return Err(commonty_storage::Error::Refused("invalid shared recovery dependency".into()));}
+                        Ok(())
+                    }).map_err(denied)?;
+                    store.commit_recovery_listed(&req.name,&bytes,&list).map(|_|vec![])
+                },
+                // long recovery lists: content-addressed chunks, nothing else
+                Op::Put if rest.strip_prefix(commonty_storage::recovery::METADATA_PREFIX).is_some_and(|h|h.len()==64 && hex::encode(blake3::hash(&req.body).as_bytes())==h)=>
+                    store.put(&req.name,&req.body).map(|_|vec![]),
                 Op::RecoveryCertificate=>store.admit_recovery_certificate(&req.name,&req.body).map(|_|vec![]),
                 _=>Err(denied("not a recovery operation")),
             };
@@ -394,6 +410,9 @@ impl PieceStore for SharedStore {
     }
     fn commit_recovery(&self,name:&str,bytes:&[u8],deps:&[(String,[u8;32])])->io::Result<()> {
         self.write(name,false,|s|s.commit_recovery(name,bytes,deps))
+    }
+    fn commit_recovery_listed(&self,name:&str,bytes:&[u8],list:&commonty_storage::recovery_list::ListRef)->io::Result<()> {
+        self.write(name,false,|s|s.commit_recovery_listed(name,bytes,list))
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> { self.check(name)?; self.reads.get(name) }
     fn get_range(&self, name: &str, at: u64, len: u64) -> io::Result<Vec<u8>> { self.check(name)?; self.reads.get_range(name, at, len) }

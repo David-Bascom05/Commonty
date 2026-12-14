@@ -360,12 +360,27 @@ impl IrohTransport {
         if self.relays.lock().await.held.is_empty() {
             return true;
         }
-        let ready = tokio::time::timeout(max, self.ep.online()).await.is_ok();
-        if !ready {
-            use ::iroh::Watcher;
-            eprintln!("transport relay readiness timed out: {:?}", self.ep.home_relay_status().get());
+        use ::iroh::Watcher;
+        // iroh picks the home relay from a net report. A report whose probes
+        // miss their 3 s window (a loaded host) is retried only by the 20-26 s
+        // periodic timer, so with no home relay chosen after a round, ask for
+        // a new report rather than wait for that timer.
+        let deadline = tokio::time::Instant::now() + max;
+        let mut round = Duration::from_secs(3);
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if tokio::time::timeout(round.min(left), self.ep.online()).await.is_ok() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                eprintln!("transport relay readiness timed out: {:?}", self.ep.home_relay_status().get());
+                return false;
+            }
+            if self.ep.home_relay_status().get().is_empty() {
+                self.ep.network_change().await;
+            }
+            round = (round * 2).min(Duration::from_secs(10));
         }
-        ready
     }
 
     // the relays change with the signed boxes list

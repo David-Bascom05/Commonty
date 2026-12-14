@@ -32,8 +32,12 @@ pub fn fits_inline<T: Serialize>(items: &[T]) -> bool {
 /// Deterministic greedy packing into JSON arrays of at most METADATA_CHUNK
 /// bytes. Equal lists always give equal chunks, so any party holding the list
 /// can recreate and check the exact chunk objects.
-pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> {
+pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> { split_iter(items.iter(), sink) }
+
+/// The same packing from any ordered sequence, never held whole.
+pub fn split_iter<T: Serialize>(items: impl IntoIterator<Item = T>, sink: Sink) -> Result<ListRef, Error> {
     let mut chunks = Vec::new();
+    let mut count = 0u64;
     let mut buf = b"[".to_vec();
     let mut emit = |buf: &mut Vec<u8>, chunks: &mut Vec<MetadataChunk>| -> Result<(), Error> {
         buf.push(b']');
@@ -45,7 +49,8 @@ pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> {
         Ok(())
     };
     for item in items {
-        let json = serde_json::to_vec(item).map_err(|_| Error::Corrupt("recovery list item"))?;
+        count += 1;
+        let json = serde_json::to_vec(&item).map_err(|_| Error::Corrupt("recovery list item"))?;
         if json.len() + 2 > METADATA_CHUNK { return Err(Error::Refused("recovery list item exceeds its chunk".into())); }
         if buf.len() > 1 && buf.len() + 1 + json.len() + 1 > METADATA_CHUNK { emit(&mut buf, &mut chunks)?; }
         if buf.len() > 1 { buf.push(b','); }
@@ -53,7 +58,7 @@ pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> {
     }
     if buf.len() > 1 { emit(&mut buf, &mut chunks)?; }
     if chunks.len() > MOST_CHUNKS { return Err(Error::Refused("recovery list exceeds its chunk count".into())); }
-    Ok(ListRef { count: items.len() as u64, chunks })
+    Ok(ListRef { count, chunks })
 }
 
 /// Reads a list chunk by chunk, checking each chunk's length and digest
@@ -116,6 +121,34 @@ impl<'a, T: DeserializeOwned + Clone> Items<'a, T> {
             Items::Listed(cursor) => cursor.read(),
         }
     }
+}
+
+/// A commit's pin list sent as chunks (any size; the request carries only the
+/// index). Each chunk is read from `store` under the commit's namespace
+/// `prefix`, checked for length and digest, and every pin must follow the one
+/// before it (the sorted, deduplicated list `split` packs). `each` sees the
+/// namespace-relative pin; one chunk is held at a time.
+pub fn each_pin(store: &dyn crate::boxes::PieceStore, prefix: &str, list: &ListRef,
+    each: &mut dyn FnMut((String, [u8; 32])) -> Result<(), Error>) -> Result<(), Error> {
+    let fetch = |part: &MetadataChunk| Ok(store.get_range(&format!("{prefix}{}", part.name()), 0, part.len as u64 + 1)?);
+    let mut cursor = Cursor::<(String, [u8; 32])>::new(list, &fetch)?;
+    let mut last: Option<(String, [u8; 32])> = None;
+    while let Some(pin) = cursor.read()? {
+        if last.as_ref().is_some_and(|l| *l >= pin) { return Err(Error::Tampered("unordered recovery pin list")); }
+        last = Some(pin.clone());
+        each(pin)?;
+    }
+    Ok(())
+}
+
+/// The whole list, each pin under `prefix`: what the authority's ledger holds.
+pub fn read_pins(store: &dyn crate::boxes::PieceStore, prefix: &str, list: &ListRef) -> std::io::Result<Vec<(String, [u8; 32])>> {
+    let mut pins = Vec::with_capacity((list.count as usize).min(1 << 20));
+    each_pin(store, prefix, list, &mut |(name, digest)| { pins.push((format!("{prefix}{name}"), digest)); Ok(()) }).map_err(|e| match e {
+        Error::Io(e) => e,
+        e => std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()),
+    })?;
+    Ok(pins)
 }
 
 pub fn no_chunks(_: &MetadataChunk) -> Result<Vec<u8>, Error> {

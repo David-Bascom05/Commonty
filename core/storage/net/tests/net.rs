@@ -111,7 +111,14 @@ impl World {
         let dir = TempDir::new().unwrap();
         let keys = Keys::generate().unwrap();
         SPACE.with(|s| *s.borrow_mut() = owner_prefix(&keys.owner()));
-        let box_keys: Vec<SigningKey> = (0..n).map(|i| key(10 + i as u8)).collect();
+        // Box keys of this World alone. Fixed keys made a stopped box's port,
+        // rebound by another run's box with the same key, answer for it: the
+        // client checks the key, and the key was right.
+        let mut seed = [0u8; 32];
+        getrandom::getrandom(&mut seed).unwrap();
+        let box_keys: Vec<SigningKey> = (0..n)
+            .map(|i| SigningKey::from_bytes(blake3::keyed_hash(&seed, &[i as u8]).as_bytes()))
+            .collect();
         let pubs: Vec<[u8; 32]> = box_keys
             .iter()
             .map(|k| k.verifying_key().to_bytes())
@@ -304,8 +311,13 @@ impl World {
 
     // every live box's repair round, as each box's daemon runs it
     fn repair(&self, live: &[usize], lost: bool) -> (usize, usize) {
-        let mut rebuilt = 0;
-        let mut removed = 0;
+        let r = self.repair_report(live, lost);
+        (r.rebuilt, r.removed)
+    }
+
+    // the same rounds, every box's report summed, for a failure to say why
+    fn repair_report(&self, live: &[usize], lost: bool) -> commonty_storage::repair::Report {
+        let mut total = commonty_storage::repair::Report::default();
         for _ in 0..4 {
             let mut changed = false;
             for &i in live {
@@ -322,15 +334,14 @@ impl World {
                     &self.keys.owner(),
                 );
                 let r = run_box(&self.fleet(i), i, &signers, &silence, &helpers);
-                rebuilt += r.rebuilt;
-                removed += r.removed;
+                total.add(&r);
                 changed |= r.changed();
             }
             if !changed {
                 break;
             }
         }
-        (rebuilt, removed)
+        total
     }
 }
 
@@ -570,15 +581,20 @@ fn files_survive_a_box_going_away_and_coming_back() {
     read_all(&w, "reader1");
 
     // a box holding pieces of every stripe goes away; files still read
-    let gone = (0..4)
-        .find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty())
-        .unwrap();
+    let pieces: Vec<Vec<String>> = (0..4).map(|i| w.boxes[i].store.list("pieces/").unwrap()).collect();
+    let gone = (0..4).find(|&i| !pieces[i].is_empty()).unwrap();
     w.stop(gone);
+    assert!(w.remote(gone, &w.boxes[gone].key).free().is_err(), "a stopped box still answers");
     read_all(&w, "reader2");
 
     let live: Vec<usize> = (0..4).filter(|&i| i != gone).collect();
-    let (rebuilt, _) = w.repair(&live, true);
-    assert!(rebuilt >= 1, "nothing rebuilt");
+    // A device's recovery commit (reader2's sync) re-places bundles that no
+    // longer survive a home loss, so it may restore some of them first; the
+    // boxes' repair must rebuild whatever of the gone box is still missing.
+    let held: Vec<String> = live.iter().flat_map(|&i| w.boxes[i].store.list("pieces/").unwrap()).collect();
+    let missing = pieces[gone].iter().filter(|p| !held.contains(p)).count();
+    let report = w.repair_report(&live, true);
+    assert!(report.rebuilt >= missing, "rebuilt {} of {missing} missing: {report:?}", report.rebuilt);
     // the rebuilt pieces carry the whole files without the box that left
     let held_by_gone = w.boxes[gone].store.list("pieces/").unwrap();
     for name in &held_by_gone {
@@ -3116,4 +3132,32 @@ fn scrub_batches_resume_after_daemon_restart_and_report_pending() {
     assert!(restarted.round().scrub_pending);
     assert!(restarted.round().scrub_pending);
     assert!(!restarted.round().scrub_pending, "every name has now been revisited after restart");
+}
+
+// A device's recovery commit over the real wire: box server, retention RPC,
+// authority. With the inline limit lowered, every long list (pins,
+// requirements, placements) travels as chunks, the path a large library takes.
+#[test]
+fn a_device_commits_recovery_over_the_network_inline_and_chunked() {
+    let _scenario = scenario_resources();
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) { commonty_storage::recovery_list::set_inline_limit_for_tests(commonty_storage::recovery_list::INLINE_LIMIT); }
+    }
+    let _restore = Restore;
+    for limit in [commonty_storage::recovery_list::INLINE_LIMIT, 300] {
+        commonty_storage::recovery_list::set_inline_limit_for_tests(limit);
+        let w = World::new(3);
+        let mut c = w.device("laptop");
+        for i in 0..6 {
+            c.put(&format!("f{i}.txt"), &data(40_000, 70 + i)).unwrap();
+            c.flush().unwrap();
+        }
+        let status = c.commit_recovery().unwrap();
+        assert!(status.current_protected, "limit {limit}: {status:?}");
+        let commits = w.boxes[0].store.list("recovery/commits/").unwrap();
+        assert!(!commits.is_empty(), "limit {limit}: nothing committed on box0");
+        let listed = w.boxes[0].store.list("recovery/metadata/").unwrap().len();
+        if limit < 1000 { assert!(listed > 0, "the chunked path stored no list chunks"); }
+    }
 }

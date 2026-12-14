@@ -29,6 +29,7 @@ impl PieceStore for Meter {
     fn space(&self)->io::Result<(u64,u64)>{self.count.add(12,1);self.inner.space()}
     fn retention_capability(&self)->io::Result<bool>{self.count.add(12,1);self.inner.retention_capability()}
     fn commit_recovery(&self,n:&str,b:&[u8],d:&[(String,[u8;32])])->io::Result<()>{self.count.add(7,1);self.count.add(6,b.len());self.inner.commit_recovery(n,b,d)}
+    fn commit_recovery_listed(&self,n:&str,b:&[u8],l:&commonty_storage::recovery_list::ListRef)->std::io::Result<()>{self.inner.commit_recovery_listed(n,b,l)}
     fn retention_protected(&self,n:&str)->io::Result<bool>{self.count.add(12,1);self.inner.retention_protected(n)}
     fn latch_protection(&self,n:&str)->io::Result<()>{self.count.add(10,1);self.inner.latch_protection(n)}
     fn protection_receipt(&self,n:&str)->io::Result<Vec<u8>>{self.inner.protection_receipt(n)}

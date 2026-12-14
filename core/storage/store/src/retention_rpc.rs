@@ -36,7 +36,7 @@ pub fn mapped(root: &Path) -> io::Result<Option<DirStore>> {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub enum Op { Put, Get, Range, Exists, Delete, List, ListPage, Space, Versions, VersionsName, Retained, Usage, Commit, Capability, Protected, Latch, AuthorityKey, Receipt, Certificate, Reserve, Grant, Charged, LifecycleStatus, Expiry, SharedChallenge, SharedAuthorization, ProtectionReceipt }
+pub enum Op { Put, Get, Range, Exists, Delete, List, ListPage, Space, Versions, VersionsName, Retained, Usage, Commit, CommitListed, Capability, Protected, Latch, AuthorityKey, Receipt, Certificate, Reserve, Grant, Charged, LifecycleStatus, Expiry, SharedChallenge, SharedAuthorization, ProtectionReceipt }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +48,8 @@ pub struct Request {
     #[serde(default)] pub len: u64,
     #[serde(default)] pub digest: String,
     #[serde(default)] pub dependencies: Vec<(String, [u8; 32])>,
+    /// CommitListed: the pins as chunks the authority reads from the store
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub list: Option<crate::recovery_list::ListRef>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -78,7 +80,7 @@ pub struct Client { pub socket: PathBuf, pub disk: u64 }
 impl Client {
     pub fn new(socket: PathBuf, disk: u64) -> Self { Self { socket, disk } }
     pub fn request(&self, op: Op, name: &str) -> Request {
-        Request { disk: self.disk, op, name: name.into(), offset: 0, len: 0, digest: String::new(), dependencies: Vec::new() }
+        Request { disk: self.disk, op, name: name.into(), offset: 0, len: 0, digest: String::new(), dependencies: Vec::new(), list: None }
     }
     #[cfg(unix)]
     pub fn call(&self, request: Request, body: &[u8]) -> io::Result<Vec<u8>> {
@@ -314,6 +316,15 @@ impl Disk {
                 store.commit_recovery(&req.name, body, &req.dependencies)?;
                 Ok(Vec::new())
             },
+            Op::CommitListed => {
+                let list = req.list.as_ref().ok_or_else(|| invalid("chunked commit without its list"))?;
+                // the ledger grows by about the list's bytes
+                let listed = list.chunks.iter().map(|c| c.len as u64).sum::<u64>();
+                let _guard = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+                self.admit(&req.name, body, listed.saturating_mul(4).saturating_add((body.len() as u64).saturating_mul(4)))?;
+                store.commit_recovery_listed(&req.name, body, list)?;
+                Ok(Vec::new())
+            },
             Op::ProtectionReceipt=>store.protection_receipt(&req.name),
             Op::Protected => json(&store.retention_protected(&req.name)?),
             Op::Latch => {
@@ -389,7 +400,7 @@ pub fn serve_listener(listener:std::os::unix::net::UnixListener,disks:Vec<Option
             let Ok(mut stream) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() else { break };
             let result = (|| {
                 let req: Request = serde_json::from_slice(&frame(&mut stream, MAX_HEADER)?).map_err(invalid)?;
-                let limit=if matches!(req.op,Op::Put|Op::Commit|Op::Certificate|Op::SharedAuthorization){MAX_BODY}else{0};
+                let limit=if matches!(req.op,Op::Put|Op::Commit|Op::CommitListed|Op::Certificate|Op::SharedAuthorization){MAX_BODY}else{0};
                 let body = frame(&mut stream, limit)?;
                 let disk = disks.get(req.disk as usize).and_then(Option::as_ref).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "retention disk unavailable"))?;
                 disk.dispatch(req, &body)
@@ -469,7 +480,7 @@ mod resource_tests {
         let listener=std::os::unix::net::UnixListener::bind(&socket).unwrap();
         std::thread::spawn(move||serve_listener(listener,vec![]).unwrap());
         let mut stream=crate::coverage::DeadlineStream::connect(&socket,std::time::Duration::from_secs(60)).unwrap();
-        let req=Request{disk:0,op:Op::Exists,name:"some-object".into(),offset:0,len:0,digest:String::new(),dependencies:vec![]};
+        let req=Request{disk:0,op:Op::Exists,name:"some-object".into(),offset:0,len:0,digest:String::new(),dependencies:vec![],list:None};
         write_frame(&mut stream,&json_limit(&req,MAX_HEADER).unwrap()).unwrap();
         stream.write_all(&(MAX_BODY as u64).to_le_bytes()).unwrap();
         let response:Response=serde_json::from_slice(&frame(&mut stream,MAX_HEADER).unwrap()).unwrap();

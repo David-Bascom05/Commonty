@@ -59,6 +59,8 @@ pub enum Op {
     SharedAuthorization = 23,
     ProtectionReceipt = 24,
     ListPage = 25,
+    // RecoveryCommit with its pins as chunks already stored on the box
+    RecoveryCommitListed = 26,
 }
 
 impl Op {
@@ -89,6 +91,7 @@ impl Op {
             23 => Op::SharedAuthorization,
             24 => Op::ProtectionReceipt,
             25 => Op::ListPage,
+            26 => Op::RecoveryCommitListed,
             _ => return None,
         })
     }

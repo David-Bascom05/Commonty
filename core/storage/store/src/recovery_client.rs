@@ -728,7 +728,7 @@ impl Client {
                 deps.push((chunk_name,part.digest));
             }
             if !chunks_ready {continue;}
-            if recovery::reserve_write(store.as_ref(),&name,&bytes).is_ok() && store.commit_recovery(&name, &bytes, &deps).is_ok() && store.get(&name).ok().as_deref()==Some(bytes.as_slice()) {
+            if recovery::reserve_write(store.as_ref(),&name,&bytes).is_ok() && recovery::send_commit(store.as_ref(),&name,&bytes,&deps).is_ok() && store.get(&name).ok().as_deref()==Some(bytes.as_slice()) {
                 admitted.insert(p.id);sent.insert(p.id,deps);
             }
         }

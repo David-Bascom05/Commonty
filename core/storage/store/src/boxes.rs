@@ -40,6 +40,13 @@ pub trait PieceStore: Send + Sync {
     fn commit_recovery(&self, _name: &str, _bytes: &[u8], _dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "store has no recovery admission authority"))
     }
+    /// The same commit with its pins as a chunk list (recovery_list::split of
+    /// the sorted pins, names relative to the commit's namespace), each chunk
+    /// already stored there under `recovery/metadata/`. A list of any length
+    /// travels as its small index.
+    fn commit_recovery_listed(&self, _name: &str, _bytes: &[u8], _list: &crate::recovery_list::ListRef) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "store has no chunked recovery admission"))
+    }
     fn retention_protected(&self, _namespace: &str) -> io::Result<bool> { Ok(false) }
     fn latch_protection(&self, _namespace: &str) -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "store has no protection policy authority"))
@@ -54,6 +61,26 @@ pub trait PieceStore: Send + Sync {
     fn reserve_capacity(&self, _namespace: &str, _desired_total_bytes: u64) -> io::Result<u64> { Err(io::Error::new(io::ErrorKind::Unsupported, "no capacity authority")) }
     fn capacity_grant(&self, _namespace: &str) -> io::Result<u64> { Ok(0) }
     fn charged_usage(&self, _namespace: &str) -> io::Result<u64> { Err(io::Error::new(io::ErrorKind::Unsupported, "no authoritative usage")) }
+}
+
+impl DirStore {
+    // the authority's own admission; the pin list is the ledger's from here
+    fn commit_local(&self, name: &str, bytes: &[u8], dependencies: Vec<(String, [u8; 32])>) -> io::Result<()> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        {
+            let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+            let _disk_lock = mutation_lock(&self.root)?;
+            self.checked_name(name)?;
+            crate::retention::admit_commit(self, name, bytes, dependencies)?;
+        }
+        self.put(name, bytes)
+    }
+}
+
+/// The namespace a commit's chunked pins (and their chunks) are relative to.
+fn listed_prefix(name: &str) -> io::Result<&str> {
+    name.split_once("recovery/commits/").map(|(prefix, _)| prefix)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a recovery commit"))
 }
 
 /// Bound allocation even for sparse/corrupt legacy files. The limit includes
@@ -666,14 +693,17 @@ impl PieceStore for DirStore {
             let mut req = remote.request(crate::retention_rpc::Op::Commit, name); req.dependencies = dependencies.to_vec();
             return remote.call(req, bytes).map(|_| ());
         }
+        self.commit_local(name, bytes, dependencies.to_vec())
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &crate::recovery_list::ListRef) -> io::Result<()> {
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
-        {
-            let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
-            let _disk_lock = mutation_lock(&self.root)?;
-            self.checked_name(name)?;
-            crate::retention::admit_commit(self, name, bytes, dependencies)?;
+        if let Some(remote) = &self.remote {
+            let mut req = remote.request(crate::retention_rpc::Op::CommitListed, name); req.list = Some(list.clone());
+            return remote.call(req, bytes).map(|_| ());
         }
-        self.put(name, bytes)
+        let prefix = listed_prefix(name)?;
+        let dependencies = crate::recovery_list::read_pins(self, prefix, list)?;
+        self.commit_local(name, bytes, dependencies)
     }
     fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Protected, namespace); }
@@ -1087,14 +1117,15 @@ impl PieceStore for MemStore {
         if namespace.starts_with("s/") && !retention.protected.contains(namespace){
             let blobs=self.blobs.lock().unwrap_or_else(|e|e.into_inner());
             let certificates:Vec<_>=blobs.iter().filter(|(name,_)|crate::retention::certificate_namespace(name)==Some(namespace))
-                .filter_map(|(_,bytes)|serde_json::from_slice::<crate::shared_recovery::Certificate>(bytes).ok()).collect();
+                .filter_map(|(_,bytes)|serde_json::from_slice::<crate::shared_recovery::Certificate>(bytes).ok())
+                .filter_map(|mut c|{let ns=c.namespace.clone();c.load(&|part:&crate::recovery::MetadataChunk|blobs.get(&format!("{ns}{}",part.name())).cloned().ok_or(crate::Error::NotFound("chunk".into()))).ok().map(|_|c)}).collect();
             for (name,_) in retention.commits.iter().filter(|(name,_)|crate::retention::commit_namespace(name)==Some(namespace)){
                 let old=blobs.get(name).ok_or_else(||io::Error::other("retained recovery metadata is missing"))?;
                 if !certificates.iter().any(|certificate|{
                     let candidate_name=format!("{}recovery/commits/{}",certificate.namespace,hex::encode(certificate.commit));
                     blobs.get(&candidate_name).is_some_and(|candidate|certificate.protected
                         && ((candidate_name==*name && certificate.verify_placement_for_envelope(candidate).is_ok())
-                            || certificate.placement_covers(candidate,old)))
+                            || certificate.placement_covers_with(candidate,old,&|part:&crate::recovery::MetadataChunk|blobs.get(&format!("{}{}",certificate.namespace,part.name())).cloned().ok_or(crate::Error::NotFound("chunk".into())))))
                 }){return Err(io::Error::other("protected transition has uncovered retained shared history"));}
             }
         }
@@ -1155,6 +1186,11 @@ impl PieceStore for MemStore {
         blobs.insert(name.into(), bytes.to_vec());
         Ok(())
     }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &crate::recovery_list::ListRef) -> io::Result<()> {
+        self.up()?;
+        let dependencies = crate::recovery_list::read_pins(self, listed_prefix(name)?, list)?;
+        self.commit_recovery(name, bytes, &dependencies)
+    }
     fn authority_key(&self) -> io::Result<[u8; 32]> {
         self.up()?;
         self.retention.lock().unwrap_or_else(|e| e.into_inner()).key().map(|key| key.verifying_key().to_bytes())
@@ -1175,8 +1211,9 @@ impl PieceStore for MemStore {
         self.up()?;
         let namespace = crate::retention::certificate_namespace(name).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a certificate name"))?;
         if namespace.starts_with("s/") {
-            let certificate:crate::shared_recovery::Certificate=serde_json::from_slice(bytes).map_err(io::Error::other)?;
+            let mut certificate:crate::shared_recovery::Certificate=serde_json::from_slice(bytes).map_err(io::Error::other)?;
             if certificate.name().map_err(io::Error::other)?!=name || certificate.namespace.trim_end_matches('/')!=namespace{return Err(io::Error::other("shared certificate namespace"));}
+            {let ns=certificate.namespace.clone();certificate.load(&|part:&crate::recovery::MetadataChunk|self.get(&format!("{ns}{}",part.name())).map_err(crate::Error::from)).map_err(io::Error::other)?;}
             let commit_name=format!("{}recovery/commits/{}",certificate.namespace,hex::encode(certificate.commit));
             if certificate.upgrade{certificate.verify_placement_for_envelope(&self.get(&commit_name)?)}else{certificate.verify_for_envelope(&self.get(&commit_name)?)}.map_err(io::Error::other)?;
             let own:crate::recovery_certificate::Receipt=serde_json::from_slice(&self.recovery_receipt(&commit_name,certificate.assignment_epoch)?).map_err(io::Error::other)?;
@@ -1336,6 +1373,10 @@ impl PieceStore for Scoped {
     fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
         let dependencies = dependencies.iter().map(|(name, digest)| (self.name(name), *digest)).collect::<Vec<_>>();
         self.inner.commit_recovery(&self.name(name), bytes, &dependencies)
+    }
+    // the list's names are already relative to the namespace, as its chunks are
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &crate::recovery_list::ListRef) -> io::Result<()> {
+        self.inner.commit_recovery_listed(&self.name(name), bytes, list)
     }
     fn retention_protected(&self, namespace: &str) -> io::Result<bool> { self.inner.retention_protected(&self.name(namespace)) }
     fn latch_protection(&self, namespace: &str) -> io::Result<()> { self.inner.latch_protection(&self.name(namespace)) }
