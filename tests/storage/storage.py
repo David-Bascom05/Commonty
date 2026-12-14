@@ -251,7 +251,15 @@ with subtest("it comes back: one copy of each goes once the laptop has checked b
         laptop.succeed("commonty-storage sync")
         return sum(len(pieces(n)) for n in named) == total
 
-    until("one copy of each rebuilt piece removed", one_copy_each)
+    try:
+        until("one copy of each rebuilt piece removed", one_copy_each)
+    except Exception:
+        # which copies stayed, and what each box's rounds said
+        for n in named:
+            print(n, sorted(pieces(n)))
+            print(named[n].execute("journalctl -u commonty-storage --no-pager | grep -v 'removed 0, bad 0' | tail -15")[1])
+        print(laptop.execute("commonty-storage status 2>&1")[1])
+        raise
     for p in lost:
         assert sum(1 for n in named if p in pieces(n)) == 1, p
     fresh_read()
