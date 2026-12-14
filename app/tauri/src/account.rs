@@ -38,8 +38,8 @@ const ROOT_STEP: &str = "root-step.json";
 // how long a saved users step is sent again before it is dropped
 const ROOT_STEP_DAYS: u64 = 1;
 
-/// Tests stop a replacement after one of its steps, as a crash would
-// per test thread: tests running side by side never stop each other
+// Tests stop a replacement after one of its steps, as a crash would; per
+// test thread, so tests running side by side never stop each other
 #[cfg(test)]
 thread_local! {
     pub(crate) static CRASH_AT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
@@ -718,7 +718,7 @@ impl Device {
             SignIn::Poll { .. } => None,
             _ => return Err("this device is already signed in".into()),
         };
-        if self.is_unlocked() {
+        if self.inner().lock.is_unlocked() {
             return Err("this device is unlocked: change its PIN in Settings".into());
         }
         if let Some(n) = name {
