@@ -1,6 +1,6 @@
 # One flake check at one commit: the GitHub lane beside the laptop
 # (ghbuild <worktree> <check>). The commit comes as a scratch branch
-# ci/<rev>, deleted again when the run ends. A VM test (vm-test-run-*) runs
+# ci/<rev>, deleted again when the run ends. A VM test (a NixOS test) runs
 # on the repository's own KVM runner, like vm.yml; anything else on a free
 # GitHub runner. Only people who can write to the repository can dispatch it
 name: check
@@ -37,8 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$CHECK" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "::error::not a check name: $CHECK"; exit 1; }
-          name=$(nix eval --raw ".#checks.x86_64-linux.$CHECK.name")
-          if [[ "$name" == vm-test-run-* ]]; then echo vm=true; else echo vm=false; fi >> "$GITHUB_OUTPUT"
+          echo "vm=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? driverInteractive')" >> "$GITHUB_OUTPUT"
 
   check:
     needs: kind
