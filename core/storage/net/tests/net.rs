@@ -2962,3 +2962,39 @@ fn every_piece_has_one_turn_a_week() {
     assert!(FullCheck::ALWAYS.due(&bundles[0], 0, start));
     assert!(FullCheck { since: start, every: WEEK }.due(&bundles[0], 0, start + WEEK), "a week since: all due");
 }
+
+// The users Worker out of reach (accounts.md, Names: copies): a box keeps a
+// join as the Worker's mailbox does (the request, the new device's way,
+// the answer and the boxes sealed to it), so a device is added through it
+#[test]
+fn a_device_joins_through_a_box_kept_mailbox() {
+    use commonty_storage::client::{finish_join_in, join_mailbox_name, request_join_in, Access};
+    let w = World::serving(3, &[]);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(10_000, 3)).unwrap();
+    laptop.sync().unwrap();
+    let phone_key: Arc<dyn commonty_storage::keys::DeviceKey> =
+        Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([71; 32]));
+    let as_phone: Arc<dyn PieceStore> = Arc::new(w.remote_as(0, phone_key.clone()));
+    let phone_dir = w.dir.path().join("phone");
+    let code = request_join_in(&phone_dir, "phone", phone_key.as_ref(), as_phone.as_ref()).unwrap();
+    let jname = join_mailbox_name(&phone_dir).unwrap();
+    // the phone's way co-signature beside its request; nobody else's
+    as_phone.put(&format!("{jname}.way"), b"the way's signature").unwrap();
+    let other: Arc<dyn PieceStore> = Arc::new(w.remote(0, &key(63)));
+    assert!(other.put(&format!("{jname}.way"), b"another").is_err());
+    assert!(other.get(&format!("{jname}.way")).is_err());
+    assert!(other.put(&format!("{jname}.boxes"), b"boxes").is_err(), "a stranger answers nothing");
+    // the laptop reads the way and approves through the box as its mailbox
+    let as_laptop: Arc<dyn PieceStore> = Arc::new(w.remote_as(0, laptop.device_key()));
+    assert_eq!(as_laptop.get(&format!("{jname}.way")).unwrap(), b"the way's signature");
+    laptop.approve_in(&code, Some(as_laptop.clone())).unwrap();
+    assert!(as_laptop.put(&format!("{jname}.boxes"), b"again").is_err(), "answered once");
+    // the phone finishes from the box: the answer and the boxes it was given
+    let connect = |b: &commonty_storage::catalog::BoxRec, a: Access| {
+        let i: usize = b.name.trim_start_matches("box").parse().ok()?;
+        Some(Arc::new(w.space(i, a.signer)) as Arc<dyn PieceStore>)
+    };
+    let (phone, _) = finish_join_in(&phone_dir, phone_key, as_phone.as_ref(), &connect).unwrap();
+    assert!(phone.account().member(&phone.device_key().public()).is_some());
+}

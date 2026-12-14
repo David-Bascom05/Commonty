@@ -155,6 +155,69 @@ impl PieceStore for Mailbox {
     }
 }
 
+/// The join mailbox with the users Worker out of reach (accounts.md, Names:
+/// copies): the Worker's mailbox first, and the fleet's boxes, which keep a
+/// join's request, way, answer and boxes the same way, when it cannot be
+/// reached or does not hold the name
+pub struct FallbackMailbox {
+    pub worker: Mailbox,
+    pub boxes: Vec<Arc<dyn PieceStore>>,
+}
+
+fn unreachable(e: &io::Error) -> bool {
+    commonty_accounts::Users::unreachable(&e.to_string())
+}
+
+impl PieceStore for FallbackMailbox {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        match self.worker.put(name, bytes) {
+            Err(e) if unreachable(&e) => {
+                let mut last = e;
+                for b in &self.boxes {
+                    match b.put(name, bytes) {
+                        Ok(()) => return Ok(()),
+                        Err(e) => last = e,
+                    }
+                }
+                Err(last)
+            }
+            r => r,
+        }
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        let first = match self.worker.get(name) {
+            Ok(b) => return Ok(b),
+            Err(e) => e,
+        };
+        self.boxes.iter().find_map(|b| b.get(name).ok()).ok_or(first)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        let b = self.get(name)?;
+        let start = (offset as usize).min(b.len());
+        let end = start.saturating_add(len as usize).min(b.len());
+        Ok(b[start..end].to_vec())
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        Ok(self.get(name).is_ok())
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        let r = self.worker.delete(name);
+        for b in &self.boxes {
+            let _ = b.delete(name);
+        }
+        match r {
+            Err(e) if unreachable(&e) => Ok(()),
+            r => r,
+        }
+    }
+    fn list(&self, _prefix: &str) -> io::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+    fn free(&self) -> io::Result<u64> {
+        Ok(u64::MAX)
+    }
+}
+
 /// The account this device belongs to, or is joining: public, in the app's
 /// data folder (`account.json`)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

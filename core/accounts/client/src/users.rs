@@ -710,6 +710,21 @@ impl Users {
         s
     }
 
+    // `add_way_proven`'s step, signed against the log held and not sent
+    pub fn add_way_proven_signed(&self, st: &State, account: &Key, by: &dyn Speaker, w: Way, proof: String) -> Signed {
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: by.public(),
+            seq: Self::next_signin_seq(st, account),
+            change: Change::Add(w),
+            proven: true,
+            at: 0,
+        });
+        let mut s = self.signed(&act, by);
+        s.proof = Some(proof);
+        s
+    }
+
     // whether an error is the Worker out of reach (and not its refusal)
     pub fn unreachable(e: &str) -> bool {
         e.starts_with(UNREACHABLE)
