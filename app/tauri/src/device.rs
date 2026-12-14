@@ -352,7 +352,8 @@ impl Device {
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
-        let client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
+        let mut client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
+        client.root_check = self.root_check();
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
         self.keep_device_public(&client.device_key().public());

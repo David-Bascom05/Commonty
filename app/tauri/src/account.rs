@@ -501,6 +501,20 @@ impl Device {
         self.replacing_left(worker, Ok(()))
     }
 
+    /// What the client asks before following a chain a device handed over
+    /// (a lost recovery key replaced): whether the users log holds that root
+    pub(crate) fn root_check(&self) -> Option<commonty_storage::client::RootCheck> {
+        let users = self.users().ok()?;
+        let account = self.bound().filter(|b| !b.joining).and_then(|b| b.key())?;
+        Some(Arc::new(move |k: &Key| {
+            users
+                .state()
+                .ok()
+                .and_then(|st| rules::find(&st.signin, &account).map(|i| st.signin.accounts[i].root == *k))
+                .unwrap_or(false)
+        }))
+    }
+
     /// The users service takes this device as a rotation's witness: listed,
     /// and vouched for (or nothing is)
     fn witness_ok_at_users(&self, account: &Key, me: &Key) -> Result<(), String> {
@@ -875,10 +889,11 @@ impl Device {
     /// and the private networks run from the first sitting
     fn signed_in(&self, client: Client, b: Bound, transport: Zeroizing<[u8; 32]>) -> Result<(), String> {
         self.keep_bound(&b)?;
+        let mut client = client;
+        client.root_check = self.root_check();
         if !self.again.load(std::sync::atomic::Ordering::SeqCst) {
             self.keep_device_public(&client.device_key().public());
         }
-        let mut client = client;
         self.learn_boxes(&mut client);
         self.net.connect(&mut client);
         self.publish_mail_key(&client);
