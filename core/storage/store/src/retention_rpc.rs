@@ -500,7 +500,7 @@ mod resource_tests {
         let server=std::thread::spawn(move||refuse_all(listener));
         for _ in 0..2 {
             let mut stream=crate::coverage::DeadlineStream::connect(&socket,std::time::Duration::from_secs(60)).unwrap();
-            let req=Request{disk:0,op:Op::Put,name:"o/a/x".into(),offset:0,len:0,digest:String::new(),dependencies:vec![]};
+            let req=Request{disk:0,op:Op::Put,name:"o/a/x".into(),offset:0,len:0,digest:String::new(),dependencies:vec![],list:None};
             write_frame(&mut stream,&json_limit(&req,MAX_HEADER).unwrap()).unwrap();
             let response:Response=serde_json::from_slice(&frame(&mut stream,MAX_HEADER).unwrap()).unwrap();
             assert_eq!(response.error.unwrap().0,"unavailable");
