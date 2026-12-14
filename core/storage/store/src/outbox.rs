@@ -71,15 +71,27 @@ pub fn reclaim(base:&Path,intents:&Path,validate:Validate)->Result<usize,Error>{
     }
     crate::retention::sync_parents(base,base)?;Ok(removed)
 }
-/// Discover the legacy format's filenames once per app start. Only names are
-/// read; payload migration stays bounded and participates in the same cursor.
+/// Rebuild the index once per app start from the files themselves: the
+/// staged source directories and the queued intents are authoritative, the
+/// SQLite index is a disposable cache of their names and the upload cursor,
+/// never consulted to decide that something may be deleted.
 pub fn discover_legacy(base:&Path,intents:&Path)->Result<bool,Error>{
-    let Some(_lock)=lock(base,false)?else{return Ok(false);};let db=index(base)?;
-    let entries=match fs::read_dir(intents){Ok(entries)=>entries,Err(error) if error.kind()==std::io::ErrorKind::NotFound=>return Ok(true),Err(error)=>return Err(error.into())};
+    let Some(_lock)=lock(base,false)?else{return Ok(false);};
+    for suffix in ["","-wal","-shm","-journal"]{match fs::remove_file(base.join(format!("sources.sqlite{suffix}"))){Ok(())=>{},Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},Err(e)=>return Err(e.into())}}
+    let db=index(base)?;
     db.execute_batch("BEGIN IMMEDIATE").map_err(sql_error)?;let mut batch=0;
-    for entry in entries {let entry=entry?;if !entry.file_type()?.is_file(){continue;}let Some(name)=entry.file_name().to_str().map(str::to_owned)else{continue;};
-        if name.ends_with(".sealed") && name.len()<=255 {db.execute("INSERT OR IGNORE INTO intents(name) VALUES(?1)",[name]).map_err(sql_error)?;batch+=1;if batch==128{db.execute_batch("COMMIT; BEGIN IMMEDIATE").map_err(sql_error)?;batch=0;}}
-    }db.execute_batch("COMMIT").map_err(sql_error)?;Ok(true)
+    let commit=|db:&rusqlite::Connection,batch:&mut usize|->Result<(),Error>{*batch+=1;if *batch==128{db.execute_batch("COMMIT; BEGIN IMMEDIATE").map_err(sql_error)?;*batch=0;}Ok(())};
+    for entry in fs::read_dir(base)? {let entry=entry?;if !entry.file_type()?.is_dir(){continue;}let Some(name)=entry.file_name().to_str().map(str::to_owned)else{continue;};
+        if name.len()==64 && name.bytes().all(|b|b.is_ascii_hexdigit()) {db.execute("INSERT OR IGNORE INTO sources(id) VALUES(?1)",[name]).map_err(sql_error)?;commit(&db,&mut batch)?;}
+    }
+    match fs::read_dir(intents){
+        Ok(entries)=>for entry in entries {let entry=entry?;if !entry.file_type()?.is_file(){continue;}let Some(name)=entry.file_name().to_str().map(str::to_owned)else{continue;};
+            if (name.ends_with(".sealed")||name.ends_with(".stream")) && name.len()<=255 {db.execute("INSERT OR IGNORE INTO intents(name) VALUES(?1)",[name]).map_err(sql_error)?;commit(&db,&mut batch)?;}
+        },
+        Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},
+        Err(error)=>return Err(error.into()),
+    }
+    db.execute_batch("COMMIT").map_err(sql_error)?;Ok(true)
 }
 /// At most 32 indexed candidate lookups, never a whole directory scan.
 pub fn next_intent(base:&Path,intents:&Path)->Result<Option<PathBuf>,Error>{
@@ -169,6 +181,19 @@ pub fn read_chunk(base:&Path,source:&Source,index:u64,device:&dyn DeviceKey)->Re
         acknowledge(&base,&intent).unwrap();reclaim(&base,&intents,&mut |_,_|panic!("no remaining reference")).unwrap();assert!(!base.join(hex::encode(source.id)).exists());
     }
 
+    // the index is a cache: lost, it is rebuilt from the staged files and intents
+    #[test]fn a_lost_index_is_rebuilt_from_staged_sources_and_intents(){
+        let dir=tempfile::tempdir().unwrap();let base=dir.path().join("data");let intents=dir.path().join("intents");fs::create_dir(&intents).unwrap();let device=FileDeviceKey::from_secret([41;32]);
+        let staged=stage(&base,[46;32],&device.seal_public(),&mut std::io::Cursor::new(b"queued")).unwrap();let source=staged.source().clone();
+        let intent=intents.join(format!("{}.stream",hex::encode(source.id)));fs::write(&intent,b"intent").unwrap();staged.keep();
+        let orphan=stage(&base,[47;32],&device.seal_public(),&mut std::io::Cursor::new(b"orphan")).unwrap();let orphan_id=orphan.source().id;orphan.keep();
+        fs::remove_file(base.join("sources.sqlite")).unwrap();let _=fs::remove_file(base.join("sources.sqlite-wal"));
+        assert!(next_intent(&base,&intents).unwrap().is_none(),"an empty cache knows nothing");
+        assert!(discover_legacy(&base,&intents).unwrap());
+        assert_eq!(next_intent(&base,&intents).unwrap().unwrap(),intent);
+        while base.join(hex::encode(orphan_id)).exists(){reclaim(&base,&intents,&mut |_,_|Ok(())).unwrap();}
+        assert!(base.join(hex::encode(source.id)).exists(),"a source with an intent stays");
+    }
     #[test]fn queued_intent_selection_is_indexed_and_bounds_missing_candidate_work(){
         let dir=tempfile::tempdir().unwrap();let base=dir.path().join("data");let intents=dir.path().join("intents");fs::create_dir(&intents).unwrap();
         assert!(discover_legacy(&base,&intents).unwrap());let db=index(&base).unwrap();

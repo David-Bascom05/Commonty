@@ -33,7 +33,7 @@ pub(crate) fn challenge(store:&DirStore,namespace:&str)->io::Result<[u8;32]> {
         Err(e)=>return Err(e),
     };
     outstanding.sort();
-    while outstanding.len()>=MOST_CHALLENGES {fs::remove_file(dir.join(outstanding.remove(0)))?;}
+    while outstanding.len()>=MOST_CHALLENGES {crate::nofollow::remove_file(dir.join(outstanding.remove(0)))?;}
     let nonce=crate::crypto::random_bytes::<32>().map_err(|_|bad("secure randomness unavailable"))?;
     write(store,&format!("{base}/challenges/{}",hex::encode(nonce)),&nonce)?; Ok(nonce)
 }
@@ -50,7 +50,7 @@ pub(crate) fn authorize(store:&DirStore,namespace:&str,commit:[u8;32],authorizat
     if fs::read(&slot).map_err(|e|if e.kind()==io::ErrorKind::NotFound{bad("unknown or consumed authority challenge")}else{e})?!=challenge {return Err(bad("invalid authority challenge"));}
     let pending=Pending{namespace:namespace.trim_end_matches('/').into(),commit,challenge,authorization:authorization.to_vec()};
     write(store,&format!("{base}/pending/{}",hex::encode(commit)),&serde_json::to_vec(&pending).map_err(bad)?)?;
-    fs::remove_file(&slot)?;
+    crate::nofollow::remove_file(&slot)?;
     retention::sync_parents(store.root(),&store.root().join(format!("{base}/challenges")))
 }
 pub(crate) fn admit(store:&DirStore,bytes:&[u8],envelope:&Envelope)->io::Result<()> {
@@ -86,6 +86,6 @@ pub(crate) fn admit(store:&DirStore,bytes:&[u8],envelope:&Envelope)->io::Result<
     let admitted=serde_json::to_vec(&admitted).map_err(bad)?;
     write(store,&head_path,&admitted)?;
     write(store,&path,&admitted)?;
-    fs::remove_file(retention::checked(store.root(),&pending_path)?)?;
+    crate::nofollow::remove_file(retention::checked(store.root(),&pending_path)?)?;
     retention::sync_parents(store.root(),&store.root().join(base))
 }

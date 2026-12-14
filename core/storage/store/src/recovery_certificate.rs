@@ -21,6 +21,8 @@ fn signature(key:&[u8;32], message:&[u8], sig:&[u8])->bool {
     keys::verify(key,message,&sig)
 }
 
+/// A pin sequence a callback replays from the start on each call.
+pub type ReplayPins<'a>=&'a mut dyn FnMut(&mut dyn FnMut((String,[u8;32]))->Result<(),Error>)->Result<(),Error>;
 pub fn manifest(dependencies:&[(String,[u8;32])])->[u8;32] {
     *blake3::hash(&serde_json::to_vec(dependencies).expect("strings and fixed byte arrays serialize")).as_bytes()
 }
@@ -50,6 +52,29 @@ impl Receipt {
         // pins it sent and stores them beside the certificate.
         let dependency_list=if recovery_list::fits_inline(&dependencies){None}else{Some(recovery_list::split(&dependencies,&mut |_,_|Ok(()))?)};
         if dependency_list.is_some(){dependencies=Vec::new();}
+        let mut receipt=Self{schema:1,owner,commit,authority:key.public(),assignment_epoch,manifest,dependencies,dependency_list,signature:Vec::new()};
+        receipt.signature=key.sign(&message(RECEIPT,&receipt)?).to_vec();
+        Ok(receipt)
+    }
+    /// The same receipt from a sorted, deduplicated pin sequence that `pins`
+    /// replays from the start on each call (twice at most), never held whole.
+    pub fn issue_streamed(owner:[u8;32],commit:[u8;32],assignment_epoch:u64,pins:ReplayPins<'_>,key:&SigningKey)->Result<Self,Error> {
+        let limit=recovery_list::inline_limit();
+        let mut hash=blake3::Hasher::new();hash.update(b"[");
+        let (mut inline,mut bytes,mut first,mut last)=(Some(Vec::new()),1usize,true,None::<(String,[u8;32])>);
+        pins(&mut |pin|{
+            if last.as_ref().is_some_and(|l|*l>=pin){return Err(Error::Corrupt("receipt pins out of order"));}
+            let json=serde_json::to_vec(&pin).map_err(|_|Error::Corrupt("recovery receipt pin"))?;
+            if !first{hash.update(b",");}hash.update(&json);
+            bytes=bytes.saturating_add(json.len()+usize::from(!first));first=false;
+            if bytes+1>limit{inline=None;}else if let Some(v)=inline.as_mut(){v.push(pin.clone());}
+            last=Some(pin);Ok(())
+        })?;
+        hash.update(b"]");let manifest=*hash.finalize().as_bytes();
+        let (dependencies,dependency_list)=match inline {
+            Some(v)=>(v,None),
+            None=>{let mut sink=|_:&str,_:&[u8]|Ok(());let mut splitter=recovery_list::Splitter::new(&mut sink);pins(&mut |pin|splitter.push(&pin))?;(Vec::new(),Some(splitter.finish()?))},
+        };
         let mut receipt=Self{schema:1,owner,commit,authority:key.public(),assignment_epoch,manifest,dependencies,dependency_list,signature:Vec::new()};
         receipt.signature=key.sign(&message(RECEIPT,&receipt)?).to_vec();
         Ok(receipt)
@@ -430,5 +455,25 @@ impl ProtectionLatchReceipt {
         if self.schema!=1 || self.namespace!=namespace.trim_end_matches('/')
             || !signature(&self.authority,&message(Self::DOMAIN,&unsigned)?,&self.signature){return Err(Error::Tampered("permanent protection latch receipt"));}
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod streamed_tests {
+    use super::*;
+    // a receipt signed from a replayed sequence equals one signed from the whole list
+    #[test]
+    fn a_streamed_receipt_matches_the_whole_list_receipt_inline_and_chunked() {
+        let key = SigningKey::from_bytes(&[4; 32]);
+        for n in [0u32, 3, 12_000] {
+            let pins: Vec<(String, [u8; 32])> = (0..n).map(|i| (format!("pieces/{i:08x}"), *blake3::hash(&i.to_le_bytes()).as_bytes())).collect();
+            let whole = Receipt::issue([1; 32], [2; 32], 7, pins.clone(), &key).unwrap();
+            let streamed = Receipt::issue_streamed([1; 32], [2; 32], 7, &mut |f| { for p in &pins { f(p.clone())?; } Ok(()) }, &key).unwrap();
+            assert_eq!(serde_json::to_vec(&whole).unwrap(), serde_json::to_vec(&streamed).unwrap());
+            assert!(streamed.verify());
+            assert_eq!(streamed.dependency_list.is_some(), n == 12_000);
+        }
+        let backwards = Receipt::issue_streamed([1; 32], [2; 32], 7, &mut |f| { f(("b".into(), [0; 32]))?; f(("a".into(), [0; 32])) }, &key);
+        assert!(backwards.is_err(), "pins out of order are refused");
     }
 }

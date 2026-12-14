@@ -72,7 +72,7 @@ pub trait PieceStore: Send + Sync {
 
 impl DirStore {
     // the authority's own admission; the pin list is the ledger's from here
-    fn commit_local(&self, name: &str, bytes: &[u8], dependencies: Vec<(String, [u8; 32])>) -> io::Result<()> {
+    fn commit_local(&self, name: &str, bytes: &[u8], dependencies: crate::retention::Dependencies<'_>) -> io::Result<()> {
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
         {
             let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
@@ -223,6 +223,8 @@ fn write_whole(
     drop(f);
     step(faults)?;
     fs::rename(&tmp, &dest)?;
+    crate::note_change(&dest);
+    crate::note_change(&tmp);
     step(faults)?;
     // Windows opens no directory as a file; NTFS journals the rename itself
     #[cfg(unix)]
@@ -704,7 +706,7 @@ impl PieceStore for DirStore {
             let mut req = remote.request(crate::retention_rpc::Op::Commit, name); req.dependencies = dependencies.to_vec();
             return remote.call(req, bytes).map(|_| ());
         }
-        self.commit_local(name, bytes, dependencies.to_vec())
+        self.commit_local(name, bytes, crate::retention::Dependencies::Inline(dependencies.to_vec()))
     }
     fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &crate::recovery_list::ListRef) -> io::Result<()> {
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
@@ -713,8 +715,7 @@ impl PieceStore for DirStore {
             return remote.call(req, bytes).map(|_| ());
         }
         let prefix = listed_prefix(name)?;
-        let dependencies = crate::recovery_list::read_pins(self, prefix, list)?;
-        self.commit_local(name, bytes, dependencies)
+        self.commit_local(name, bytes, crate::retention::Dependencies::Listed { prefix, list })
     }
     fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Protected, namespace); }

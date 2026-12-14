@@ -328,9 +328,26 @@ Open items:
 - Shared envelopes and certificates chunk their requirements, placements and
   receipt pins (`shared_recovery::tests::a_large_shared_library_travels_as_chunks`,
   20,000 groups). Shared verification reads these lists whole into memory.
-- Open, needs a decision: the authority's pin ledger is one JSON file read
-  whole (64 to 80 MiB read bounds, about 330,000 pins). The accounting
-  index's 100,000-entry cap holds admission on any box with more files than
-  that, so a single box cannot hold 200,000 bundles' pieces today. A paged
-  ledger and an accounting cap that scales are format and architecture
-  changes.
+- The two caps are gone (retention-d, 2026-12-13, David's rule in
+  storage.md, "Authoritative state and caches"). The pin ledger is format 2:
+  a manifest plus sorted, content-addressed pages (`paged.rs`,
+  `pin_ledger.rs`); the root custodian's commitments page their dependencies
+  and retired membership alike. Both migrate from format 1 at start, one
+  atomic record at a time (`migration_survives_a_crash_at_every_step_and_is_idempotent`,
+  `format_one_root_commitments_migrate_once_and_keep_every_obligation`).
+  Accounting is a disposable SQLite cache in the process's private cache
+  directory, fed by the store's own writes (`note_change`) and a slow paged
+  walk, with no kernel watch per directory and no entry cap
+  (`an_out_of_band_change_is_picked_up_by_the_next_pass`). Scale tests run in
+  release with `--ignored`: `scale_pins.rs` (1,000,000 pins written,
+  reopened, looked up, audited and streamed, plus a 300,000-pin format 1
+  migration) and `scale_usage.rs` (1,000,000 entries in 500,000 name
+  directories), each held under 64 MB of heap with time bounds.
+- Found on the way and fixed: for a chunked receipt (pins past the 1 MiB
+  inline limit) the custodian saved the commitment with no dependencies and
+  verified and reset clocks for the inline list only, which was empty. It now
+  reads the snapshot's ledger
+  (`a_chunked_receipt_records_every_dependency_from_the_snapshot_ledger`).
+- The outbox's SQLite index was the only record of queued `.stream`
+  intents. It is now rebuilt from the staged sources and intent files at app
+  start (`a_lost_index_is_rebuilt_from_staged_sources_and_intents`).

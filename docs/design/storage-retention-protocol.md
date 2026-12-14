@@ -328,8 +328,12 @@ carrying only their index; the box and the authority read the chunks back,
 checking each chunk, the count and strict order, and every name against the
 rules an inline list obeys. The packing is the receipt's, so the receipt's
 chunks are the objects the client already stored. No request, frame or
-reader holds more than one chunk of the list; the authority's pin ledger
-remains its one whole copy.
+reader holds more than one chunk of the list. The authority merges it into
+its pin ledger as sorted pages, one page per tree level resident, and signs
+the receipt from the ledger in two streaming passes. The root custodian
+records the commitment from the snapshot's ledger, not the receipt, so a
+chunked receipt's pins are held there too (see storage.md, "Authoritative
+state and caches").
 
 Shared envelopes and certificates chunk their long lists alike: an
 envelope's requirement groups, a certificate's placements (its requirements

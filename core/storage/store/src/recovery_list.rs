@@ -24,6 +24,9 @@ pub const MOST_CHUNKS: usize = 1 << 16;
 pub type Fetch<'a> = &'a dyn Fn(&MetadataChunk) -> Result<Vec<u8>, Error>;
 pub type Sink<'a> = &'a mut dyn FnMut(&str, &[u8]) -> Result<(), Error>;
 
+/// The present inline limit.
+pub fn inline_limit() -> usize { INLINE.load(std::sync::atomic::Ordering::Relaxed) }
+
 /// Whether `items` stays inline: its compact JSON fits INLINE_LIMIT.
 pub fn fits_inline<T: Serialize>(items: &[T]) -> bool {
     crate::recovery::bounded_json(&items, INLINE.load(std::sync::atomic::Ordering::Relaxed)).is_ok()
@@ -36,29 +39,43 @@ pub fn split<T: Serialize>(items: &[T], sink: Sink) -> Result<ListRef, Error> { 
 
 /// The same packing from any ordered sequence, never held whole.
 pub fn split_iter<T: Serialize>(items: impl IntoIterator<Item = T>, sink: Sink) -> Result<ListRef, Error> {
-    let mut chunks = Vec::new();
-    let mut count = 0u64;
-    let mut buf = b"[".to_vec();
-    let mut emit = |buf: &mut Vec<u8>, chunks: &mut Vec<MetadataChunk>| -> Result<(), Error> {
-        buf.push(b']');
-        let part = MetadataChunk { digest: *blake3::hash(buf).as_bytes(), len: buf.len() as u32 };
-        sink(&part.name(), buf)?;
-        chunks.push(part);
-        buf.clear();
-        buf.push(b'[');
+    let mut splitter = Splitter::new(sink);
+    for item in items { splitter.push(&item)?; }
+    splitter.finish()
+}
+
+/// `split` one item at a time, for sequences produced by a callback.
+pub struct Splitter<'a> {
+    sink: Sink<'a>,
+    chunks: Vec<MetadataChunk>,
+    count: u64,
+    buf: Vec<u8>,
+}
+impl<'a> Splitter<'a> {
+    pub fn new(sink: Sink<'a>) -> Self { Self { sink, chunks: Vec::new(), count: 0, buf: b"[".to_vec() } }
+    fn emit(&mut self) -> Result<(), Error> {
+        self.buf.push(b']');
+        let part = MetadataChunk { digest: *blake3::hash(&self.buf).as_bytes(), len: self.buf.len() as u32 };
+        (self.sink)(&part.name(), &self.buf)?;
+        self.chunks.push(part);
+        if self.chunks.len() > MOST_CHUNKS { return Err(Error::Refused("recovery list exceeds its chunk count".into())); }
+        self.buf.clear();
+        self.buf.push(b'[');
         Ok(())
-    };
-    for item in items {
-        count += 1;
-        let json = serde_json::to_vec(&item).map_err(|_| Error::Corrupt("recovery list item"))?;
-        if json.len() + 2 > METADATA_CHUNK { return Err(Error::Refused("recovery list item exceeds its chunk".into())); }
-        if buf.len() > 1 && buf.len() + 1 + json.len() + 1 > METADATA_CHUNK { emit(&mut buf, &mut chunks)?; }
-        if buf.len() > 1 { buf.push(b','); }
-        buf.extend(json);
     }
-    if buf.len() > 1 { emit(&mut buf, &mut chunks)?; }
-    if chunks.len() > MOST_CHUNKS { return Err(Error::Refused("recovery list exceeds its chunk count".into())); }
-    Ok(ListRef { count, chunks })
+    pub fn push<T: Serialize>(&mut self, item: &T) -> Result<(), Error> {
+        self.count += 1;
+        let json = serde_json::to_vec(item).map_err(|_| Error::Corrupt("recovery list item"))?;
+        if json.len() + 2 > METADATA_CHUNK { return Err(Error::Refused("recovery list item exceeds its chunk".into())); }
+        if self.buf.len() > 1 && self.buf.len() + 1 + json.len() + 1 > METADATA_CHUNK { self.emit()?; }
+        if self.buf.len() > 1 { self.buf.push(b','); }
+        self.buf.extend(json);
+        Ok(())
+    }
+    pub fn finish(mut self) -> Result<ListRef, Error> {
+        if self.buf.len() > 1 { self.emit()?; }
+        Ok(ListRef { count: self.count, chunks: self.chunks })
+    }
 }
 
 /// Reads a list chunk by chunk, checking each chunk's length and digest
