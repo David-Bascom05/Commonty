@@ -17,9 +17,9 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rsa::{
     pkcs1v15::SigningKey as RsaSigner,
     pkcs8::DecodePrivateKey,
-    signature::SignatureEncoding,
+    signature::{SignatureEncoding, Signer as _},
     traits::PublicKeyParts,
-    RsaPrivateKey,
+    PrivateKey as RsaPrivateKey,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -315,8 +315,8 @@ impl Issuer {
         if key.size() < 256 {
             return Err("OIDC key under 2048 bits".into());
         }
-        let n = B64.encode(key.n().to_bytes_be());
-        let e = B64.encode(key.e().to_bytes_be());
+        let n = B64.encode(key.n_bytes());
+        let e = B64.encode(key.e_bytes());
         // RFC 7638 thumbprint
         let thumb = format!(r#"{{"e":"{e}","kty":"RSA","n":"{n}"}}"#);
         let kid = B64.encode(Sha256::digest(thumb.as_bytes()));
@@ -326,8 +326,8 @@ impl Issuer {
     pub fn jwks(&self) -> Value {
         json!({ "keys": [{
             "kty": "RSA", "use": "sig", "alg": "RS256", "kid": self.kid,
-            "n": B64.encode(self.key.n().to_bytes_be()),
-            "e": B64.encode(self.key.e().to_bytes_be()),
+            "n": B64.encode(self.key.n_bytes()),
+            "e": B64.encode(self.key.e_bytes()),
         }]})
     }
 
@@ -361,7 +361,7 @@ impl Issuer {
             B64.encode(serde_json::to_vec(&header).map_err(|e| e.to_string())?),
             B64.encode(serde_json::to_vec(&payload).map_err(|e| e.to_string())?)
         );
-        let signer = RsaSigner::<Sha256>::new(self.key.clone());
+        let signer = RsaSigner::<rsa::sha2::Sha256>::new(self.key.clone());
         let sig = signer.try_sign(signing.as_bytes()).map_err(|_| "signing")?;
         Ok(format!("{signing}.{}", B64.encode(sig.to_bytes())))
     }
@@ -385,7 +385,6 @@ pub fn discovery() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsa::{pkcs1v15::VerifyingKey as RsaVerifier, signature::Verifier, RsaPublicKey};
 
     pub fn claims() -> Claims {
         Claims {
@@ -527,21 +526,34 @@ mod tests {
     #[test]
     fn tokens_verify_against_the_published_key() {
         use rsa::pkcs8::EncodePrivateKey;
-        // a fixed test key: generated once with a seeded RNG
+        use ring::signature::{RsaKeyPair, RsaPublicKeyComponents, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_SHA256};
+        // a fixed test key: generated with a seeded RNG
         use rand_chacha::rand_core::SeedableRng;
         let mut rng = rand_chacha::ChaCha20Rng::from_seed([5; 32]);
         let key = RsaPrivateKey::new(&mut rng, 2048).unwrap();
-        let secret = base64::engine::general_purpose::STANDARD.encode(key.to_pkcs8_der().unwrap().as_bytes());
+        let der = key.to_pkcs8_der().unwrap();
+        let secret = base64::engine::general_purpose::STANDARD.encode(der.as_bytes());
         let issuer = Issuer::from_secret(&secret).unwrap();
         let jwt = issuer.token(&grant(1000), Some("sts.amazonaws.com"), 0, 1001).unwrap();
         let parts: Vec<&str> = jwt.split('.').collect();
         assert_eq!(parts.len(), 3);
         let jwks = issuer.jwks();
-        let n = rsa::BigUint::from_bytes_be(&B64.decode(jwks["keys"][0]["n"].as_str().unwrap()).unwrap());
-        let e = rsa::BigUint::from_bytes_be(&B64.decode(jwks["keys"][0]["e"].as_str().unwrap()).unwrap());
-        let public = RsaVerifier::<Sha256>::new(RsaPublicKey::new(n, e).unwrap());
-        let sig = rsa::pkcs1v15::Signature::try_from(B64.decode(parts[2]).unwrap().as_slice()).unwrap();
-        public.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig).unwrap();
+        // the published key and the signature, as another RS256 (ring) makes
+        // them: PKCS#1 v1.5 signatures are deterministic, so they are the
+        // bytes any implementation, the rsa crate's 0.9 included, signs
+        let ring_key = RsaKeyPair::from_pkcs8(der.as_bytes()).unwrap();
+        let public = ring_key.public().modulus_len();
+        assert_eq!(public, 256);
+        let n = B64.decode(jwks["keys"][0]["n"].as_str().unwrap()).unwrap();
+        let e = B64.decode(jwks["keys"][0]["e"].as_str().unwrap()).unwrap();
+        assert_eq!(jwks["keys"][0]["e"], "AQAB");
+        let components: RsaPublicKeyComponents<Vec<u8>> = ring_key.public().into();
+        assert_eq!((&components.n, &components.e), (&n, &e));
+        let signing = format!("{}.{}", parts[0], parts[1]);
+        let mut theirs = vec![0; public];
+        ring_key.sign(&RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), signing.as_bytes(), &mut theirs).unwrap();
+        assert_eq!(B64.decode(parts[2]).unwrap(), theirs);
+        RsaPublicKeyComponents { n: &n, e: &e }.verify(&RSA_PKCS1_2048_8192_SHA256, signing.as_bytes(), &theirs).unwrap();
         let payload: Value = serde_json::from_slice(&B64.decode(parts[1]).unwrap()).unwrap();
         assert_eq!(payload["iss"], ISSUER);
         assert_eq!(payload["aud"], "sts.amazonaws.com");

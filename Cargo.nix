@@ -5681,9 +5681,9 @@ rec {
           }
           {
             name = "rsa";
-            packageId = "rsa 0.9.10";
+            packageId = "rsa 0.10.0";
             usesDefaultFeatures = false;
-            features = [ "std" "sha2" ];
+            features = [ "std" "encoding" "pkcs1v15" ];
           }
           {
             name = "serde";
@@ -5727,7 +5727,11 @@ rec {
           }
           {
             name = "rand_chacha";
-            packageId = "rand_chacha 0.3.1";
+            packageId = "rand_chacha 0.10.0";
+          }
+          {
+            name = "ring";
+            packageId = "ring";
           }
         ];
         features = {
@@ -28738,7 +28742,7 @@ rec {
           "serde" = [ "dep:serde" ];
           "std" = [ "ppv-lite86/std" ];
         };
-        resolvedDefaultFeatures = [ "std" ];
+        resolvedDefaultFeatures = [ "default" "std" ];
       };
       "rand_chacha 0.3.1" = rec {
         crateName = "rand_chacha";
@@ -29957,7 +29961,7 @@ rec {
           "sha1" = [ "dep:sha1" ];
           "std" = [ "pkcs1?/std" "pkcs8?/std" ];
         };
-        resolvedDefaultFeatures = [ "default" "encoding" "getrandom" "std" ];
+        resolvedDefaultFeatures = [ "default" "encoding" "getrandom" "pkcs1v15" "std" ];
       };
       "rsa 0.9.10" = rec {
         crateName = "rsa";

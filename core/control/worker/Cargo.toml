@@ -18,7 +18,9 @@ hex = "0.4"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+# RS256 for OIDC tokens. 0.10: constant-time (RUSTSEC-2023-0071, Marvin, is 0.9);
+# no getrandom, which the Worker's wasm cannot take: signing needs no RNG
+rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 ssh-key = { version = "0.6", default-features = false, features = ["std", "ed25519", "p256"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 worker = "=0.8.3"
@@ -29,4 +31,7 @@ wasm-bindgen = "=0.2.121"
 # a real names log, built through the client, for the registry's tests
 commonty-accounts = { path = "../../accounts/client" }
 crypto_box = { version = "0.9", features = ["seal", "std"] }
-rand_chacha = "0.3"
+# a test key made from a fixed seed, and ring to check its tokens against
+# another RS256 implementation
+rand_chacha = "0.10"
+ring = "0.17"
