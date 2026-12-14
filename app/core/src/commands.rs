@@ -337,6 +337,9 @@ pub enum Manage {
     ConfirmAskRecovery { check: Zeroizing<String> },
     /// a replacement asked by any device, called off from this one
     CancelAskRecovery { pin: Option<Zeroizing<String>> },
+    /// after the wait, on the device that asked: the new key typed once more,
+    /// the users service and then the boxes take it
+    FinishAskRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> },
     /// a replacement the boxes hold and the users service does not, with no
     /// saved step left to finish it: both keys typed again
     FinishRecovery { old: Zeroizing<String>, new: Zeroizing<String>, pin: Option<Zeroizing<String>> },

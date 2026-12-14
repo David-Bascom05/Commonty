@@ -53,6 +53,7 @@ pub enum Kind {
     // a lost recovery key's replacement asked by a device, and called off
     AskRoot,
     CancelRoot,
+    RootByDevice,
     // an organisation's name (docs/design/accounts.md, Organisations)
     Found,
     // a member's invite of a guest, and a guest closing its account (games.md, Guests)
@@ -82,6 +83,7 @@ pub const KINDS: &[Kind] = &[
     Kind::DisputeRemoval,
     Kind::AskRoot,
     Kind::CancelRoot,
+    Kind::RootByDevice,
     Kind::Found,
     Kind::InviteGuest,
     Kind::Close,
@@ -117,6 +119,7 @@ impl Kind {
             Kind::DisputeRemoval => "dispute-removal",
             Kind::AskRoot => "ask-root",
             Kind::CancelRoot => "cancel-root",
+            Kind::RootByDevice => "rotate-root-by-device",
             Kind::Found => "found",
             Kind::InviteGuest => "invite-guest",
             Kind::Close => "close",
@@ -148,6 +151,7 @@ impl Kind {
             Kind::DisputeRemoval => 18,
             Kind::AskRoot => 19,
             Kind::CancelRoot => 20,
+            Kind::RootByDevice => 21,
             // kept clear of the sign-in kinds that come after 14
             Kind::Found => 32,
             Kind::InviteGuest => 33,
@@ -188,6 +192,7 @@ impl Kind {
                 Change::Dispute(_) => Kind::DisputeRemoval,
                 Change::AskRoot(_) => Kind::AskRoot,
                 Change::CancelRoot => Kind::CancelRoot,
+                Change::RootByDevice(_) => Kind::RootByDevice,
             },
         }
     }
@@ -499,6 +504,25 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 at,
             })
         }
+        Kind::RootByDevice => {
+            none(&s.name)?;
+            none(&s.key)?;
+            // the new key signs rotate_bytes with the device as signer and
+            // witness: bound to this account, the device and the step's number
+            let root = key(&s.root)?;
+            match root_proof {
+                Some(p) => proofs.push((root, rotate_bytes(owner, &signer, &by, &root, &by, s.seq), p)),
+                None => proven = false,
+            }
+            Act::SignIn(Step {
+                account: signer,
+                by,
+                seq: s.seq,
+                change: Change::RootByDevice(root),
+                proven,
+                at,
+            })
+        }
         Kind::CancelRoot => {
             none(&s.name)?;
             none(&s.key)?;
@@ -584,7 +608,7 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
     if !matches!(kind, Kind::Register | Kind::AddWay) {
         none(&s.way)?;
     }
-    if !matches!(kind, Kind::Register | Kind::RotateRoot | Kind::AskRoot) {
+    if !matches!(kind, Kind::Register | Kind::RotateRoot | Kind::AskRoot | Kind::RootByDevice) {
         none(&s.root)?;
         none(&s.root_proof)?;
     }
@@ -652,7 +676,7 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
                 b.extend_from_slice(w);
             }
             Change::Contest | Change::CancelRoot => {}
-            Change::Cancel(k) | Change::Dispute(k) | Change::AskRoot(k) => b.extend_from_slice(k),
+            Change::Cancel(k) | Change::Dispute(k) | Change::AskRoot(k) | Change::RootByDevice(k) => b.extend_from_slice(k),
         },
     }
     b
@@ -828,7 +852,7 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
             }
             Change::Contest | Change::CancelRoot => {}
             Change::Cancel(k) | Change::Dispute(k) => s.key = Some(hex::encode(k)),
-            Change::AskRoot(k) => s.root = Some(hex::encode(k)),
+            Change::AskRoot(k) | Change::RootByDevice(k) => s.root = Some(hex::encode(k)),
         },
     }
     match sig {
@@ -918,7 +942,7 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
             Change::Remove(k) => vec![*k],
             Change::Root(k, w) => vec![*k, *w],
             Change::Contest | Change::CancelRoot => vec![],
-            Change::Cancel(k) | Change::Dispute(k) | Change::AskRoot(k) => vec![*k],
+            Change::Cancel(k) | Change::Dispute(k) | Change::AskRoot(k) | Change::RootByDevice(k) => vec![*k],
         },
     };
     if named

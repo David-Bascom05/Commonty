@@ -116,14 +116,34 @@ function lostRow() {
 }
 
 function rootAskRow(r) {
+  const ready = r.byMe && Date.now() / 1000 >= r.until;
   const row = el("c-row", {
     icon: "recovery", title: "New recovery key waiting",
-    meta: `Asked by ${r.byMe ? "this device" : `“${r.by}”`}, takes over ${removalWhen(r.until)}`,
-    action: "Call off",
+    meta: ready ? "Type it once more to put it in force"
+      : `Asked by ${r.byMe ? "this device" : `“${r.by}”`}, takes over ${removalWhen(r.until)}`,
+    action: ready ? "Finish" : "Call off",
   });
-  row.onaction = () => go("cancelAskRecovery");
+  row.onaction = () => go(ready ? "finishAskRecovery" : "cancelAskRecovery");
   return row;
 }
+
+export const finishAskRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      const r = await invoke("manage", { action: { do: "finishAskRecovery", key: take("asked-recovery"), pin: status.needsPin ? take("again") : null } });
+      await replaced(r, body);
+    },
+    el("c-field", { id: "asked-recovery", label: "New recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    again(),
+    el("c-button", { label: "Finish", type: "submit", full: true })));
+    return flow("New recovery key", false, body);
+  },
+  back,
+};
 
 export const askRecovery = {
   frame: "app",

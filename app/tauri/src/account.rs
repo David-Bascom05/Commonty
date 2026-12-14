@@ -475,6 +475,32 @@ impl Device {
     }
 
 
+    /// A lost recovery key's replacement this device asked, after the wait:
+    /// the users service first (its step saved and sent as a rotation's), then
+    /// the hand-over at the boxes, signed by this device, which they take as
+    /// their read of the users log now holds the new key
+    fn finish_ask(&self, users: &Users, account: &Key, me: &dyn DeviceKey, new: &Keys) -> Result<Step, String> {
+        let st = self.fresh_state()?;
+        let i = rules::find(&st.signin, account).ok_or("that account has no ways in yet")?;
+        if st.signin.accounts[i].root != new.owner() {
+            let step = users.rotate_root_by_device(account, &Speak(me), &Speak(new.signer()))?;
+            let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;
+            self.send_root_step()?;
+        }
+        if self.with_client(|c| Ok(c.account().root() != new.owner())) == Ok(true) {
+            self.with_client_mut(|c| c.hand_over_by_device(new, true).map(|_| ()).map_err(|e| e.to_string()))
+                .map_err(|e| format!("The new key is in force for signing in, not yet on the boxes ({e}). Finish again when a box can be reached."))?;
+        }
+        let _ = self.with_client(|c| {
+            self.publish_mail_key(c);
+            Ok(())
+        });
+        self.recovery_checked();
+        let worker = self.tell_worker();
+        self.replacing_left(worker, Ok(()))
+    }
+
     /// The users service takes this device as a rotation's witness: listed,
     /// and vouched for (or nothing is)
     fn witness_ok_at_users(&self, account: &Key, me: &Key) -> Result<(), String> {
@@ -1602,6 +1628,11 @@ impl Device {
                     )),
                     ..Step::default()
                 }
+            }
+            Manage::FinishAskRecovery { key, pin } => {
+                self.ask_again(pin)?;
+                let new = Keys::from_recovery(key).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                self.finish_ask(&users, &account, me.as_ref(), &new)?
             }
             Manage::CancelAskRecovery { pin } => {
                 self.ask_again(pin)?;

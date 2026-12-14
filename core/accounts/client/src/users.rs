@@ -831,7 +831,7 @@ impl Users {
         let st = self.state()?;
         let i = signin::find(&st.signin, account).ok_or("that account has no ways in")?;
         match st.signin.accounts[i].root_ask {
-            Some(r) if r.by == me.public() && r.new == new.public() => {}
+            Some(r) if r.by == me.public() && r.new == new.public() && r.old == st.signin.accounts[i].root => {}
             _ => return Err("no replacement of the recovery key by this device is waiting".into()),
         }
         let device_now = std::time::SystemTime::now()
@@ -844,14 +844,13 @@ impl Users {
             account: *account,
             by: me.public(),
             seq,
-            change: Change::Root(new.public(), me.public()),
+            change: Change::RootByDevice(new.public()),
             proven: true,
             at: 0,
         });
         let mut s = self.signed(&act, me);
         let msg = rotate_bytes(&self.owner, account, &me.public(), &new.public(), &me.public(), seq);
         s.root_proof = Some(hex::encode(new.sign(&msg)));
-        s.proof = Some(hex::encode(me.sign(&msg)));
         Ok(s)
     }
 

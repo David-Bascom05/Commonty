@@ -907,9 +907,7 @@ impl Service {
             if let Act::SignIn(st) = &p.act {
                 self.held_refuses(&state, st)?;
                 // readers that do not know a device's ask yet refuse the log with it
-                let device_rotates = matches!(st.change, Change::Root(..))
-                    && signin::find(&state.signin, &st.account).is_some_and(|i| state.signin.accounts[i].root != st.by);
-                if !self.root_ask && (matches!(st.change, Change::AskRoot(_) | Change::CancelRoot) || device_rotates) {
+                if !self.root_ask && matches!(st.change, Change::AskRoot(_) | Change::CancelRoot | Change::RootByDevice(_)) {
                     return Err(Failure::Access("NotOpen".into()));
                 }
             }
@@ -1295,7 +1293,7 @@ impl Service {
                     }
                 }
                 // a replaced root's mail key goes with it, as a removed way's
-                if let Change::Root(..) = st.change {
+                if let Change::Root(..) | Change::RootByDevice(_) = st.change {
                     let speaks = |by: &str| {
                         signin::find(&state.signin, &st.account).is_some_and(|i| {
                             let ways = &state.signin.accounts[i];
