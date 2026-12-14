@@ -7552,6 +7552,12 @@ rec {
             usesDefaultFeatures = false;
             features = [ "server" "tls-ring" "test-utils" ];
           }
+          {
+            name = "noq";
+            packageId = "noq";
+            usesDefaultFeatures = false;
+            features = [ "ring" "rustls" "runtime-tokio" ];
+          }
         ];
         features = {
           "relay" = [ "iroh-relay/server" "dep:rcgen" "dep:portmapper" "dep:noq" ];

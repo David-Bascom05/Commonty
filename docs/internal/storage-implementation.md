@@ -195,8 +195,11 @@ State at the head of storage-retention (2f10e769 or later):
   about 1,927 MiB, which gives exactly one network frame and one authority
   worker.
 - Pending David: dependencies (`rusqlite` bundled, `socket2`, `proc-macro2`
-  and `toml` in the proof source guard, vendored iroh), and the AMD VM
-  "inconclusive" CI change. PR #253 (main clippy fix) is open.
+  and `toml` in the proof source guard). PR #253 (main clippy fix) is open.
+- Decided (retention-f): no iroh fork, iroh's default pre-accept limits plus
+  the box firewall (audit-network-hardware.md); SQLite only for the usage
+  cache; VM tests gate on GitHub through a self-hosted KVM runner
+  (repository-ci.md), the "inconclusive" change reverted.
 - Disk: retention-c left about 4 GB at `/home/david-bascom/data/retc-load`
   that the delete hook blocked it from removing.
 

@@ -30,3 +30,5 @@ relay = ["iroh-relay/server", "dep:rcgen", "dep:portmapper", "dep:noq"]
 [dev-dependencies]
 # a relay as a box runs it, with a self-signed certificate, for the tests
 iroh-relay = { version = "=1.6.0", default-features = false, features = ["server", "tls-ring", "test-utils"] }
+# real QUIC Initial packets for the pre-accept memory test
+noq = { version = "=1.6.0", default-features = false, features = ["ring", "rustls", "runtime-tokio"] }
