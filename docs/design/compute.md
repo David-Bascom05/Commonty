@@ -873,6 +873,17 @@ Handoff, 2026-12-12 evening (agent near its limit):
   check that /v2/version names that version (run deploy.sh again if not,
   which uploads the same build).
 
+Restart race, 2026-12-14 (branch `compute-restore`):
+
+- home3 rebooted into 0.40 at 08:02 UTC 2026-12-13 and verify1 stayed off:
+  the compute service tried to start it once, before the storage service's
+  attach socket was up ("the box's private network: No such file or
+  directory"), and never again. A computer left running is now tried again
+  beside the orders, waiting 5 s doubling to a minute, 30 tries (about half
+  an hour); compute-storage's last subtest stops storage and compute and
+  starts compute first. Ships with the next box release; until then
+  `systemctl restart commonty-compute` after a box's boot brings them back.
+
 Private network, built 2026-12-09 on branch `private-network`
 (`core/network`, `tests/network`, `proofs/model/Network`):
 
