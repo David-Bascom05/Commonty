@@ -102,7 +102,8 @@ pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>);
 /// of one daemon. Each daemon (and each test world) owns its cache, so a box
 /// observed by another daemon in the same process is never reported up here.
 #[derive(Default)]
-pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>>>);
+pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), PeerSlot>>);
+type PeerSlot = Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>;
 impl PeerCache {
     pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation {
         let entry = {

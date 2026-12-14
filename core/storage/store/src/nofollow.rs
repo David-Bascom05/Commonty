@@ -141,11 +141,9 @@ pub fn exists(path: impl AsRef<Path>) -> io::Result<bool> {
 }
 #[cfg(unix)]
 fn exists_strict(path: &Path) -> io::Result<bool> {
-    {
-        let (parent, name) = match parent_and_name(path) { Ok(v) => v, Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false), Err(e) => return Err(e) };
-        return match rustix::fs::statat(&parent, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(_) => Ok(true), Err(rustix::io::Errno::NOENT) => Ok(false), Err(e) => Err(e.into()),
-        };
+    let (parent, name) = match parent_and_name(path) { Ok(v) => v, Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false), Err(e) => return Err(e) };
+    match rustix::fs::statat(&parent, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Ok(true), Err(rustix::io::Errno::NOENT) => Ok(false), Err(e) => Err(e.into()),
     }
 }
 
