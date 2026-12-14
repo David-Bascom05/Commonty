@@ -152,6 +152,8 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
 // A box's own repair: its piece store, the other boxes through the network,
 // and the Worker's leases.
 pub struct Repairer {
+    // advisory peer observations; one per daemon, shared by its disks
+    pub peers: Arc<crate::resource::PeerCache>,
     pub cfg: BoxConfig,
     // the owners its sealed settings list, besides the log's members
     pub owners: Vec<Key>,
@@ -298,7 +300,8 @@ impl Repairer {
             places,
             arbiter,
             worker: worker_for(key),
-            throttle: crate::resource::repair_throttle(cfg.repair_rate),
+            // its own allowance; a daemon gives all its disks one (commonty-storage-box)
+            throttle: Arc::new(Throttle::new(cfg.repair_rate)),
             started: now(),
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
@@ -308,6 +311,7 @@ impl Repairer {
             located: Mutex::new(HashMap::new()),
             relay: std::sync::OnceLock::new(),
             removed: Arc::new(Removed::load(cfg.state(), cfg.removed_grace)?),
+            peers: Arc::new(crate::resource::PeerCache::default()),
             users: cfg.users_log()?.map(Arc::new),
             own_disks: Vec::new(),
             peer_ways,
@@ -457,7 +461,7 @@ impl Repairer {
             if *i == 0 { return (st.free().ok(), None); }
             let (key, routes) = &members.ways[*i - 1];
             let route_id = *blake3::hash(format!("{routes:?}").as_bytes()).as_bytes();
-            crate::resource::peer_observation((*key, route_id), || {
+            self.peers.observe((*key, route_id), || {
                 let free = st.free().ok();
                 let disks = if free.is_some() { st.disks().ok() } else { None };
                 (free, disks)
