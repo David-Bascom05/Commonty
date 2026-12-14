@@ -1285,7 +1285,7 @@ impl Client {
         }
         // a box's latch this device saw goes into the account, for devices
         // that reach no latched box
-        if !self.account.protected() && self.protection_established() {
+        if !self.account.protected() && self.protection_state()? == Protection::Established {
             self.mark_account_protected()?;
         }
         self.push_account();

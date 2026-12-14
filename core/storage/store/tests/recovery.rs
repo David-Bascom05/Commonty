@@ -183,18 +183,49 @@ fn recovered_device_reaching_only_an_unlatched_box_learns_protection_from_the_si
 }
 
 #[test]
-fn a_box_that_cannot_be_asked_leaves_protection_unknown_and_writes_wait() {
+fn a_box_that_cannot_be_asked_is_unknown_only_before_the_device_holds_a_signed_chain() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
-    let store=attach(&mut c,1).pop().unwrap();c.put("old",b"one house").unwrap();c.flush().unwrap();drop(c);
+    let store=attach(&mut c,1).pop().unwrap();c.put("old",b"one house").unwrap();c.flush().unwrap();c.sync().unwrap();drop(c);
     let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
-    recovered.attach(100,"region","home0","box0",store.clone());recovered.sync().unwrap();
-    assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::BestEffort);
+    recovered.attach(100,"region","home0","box0",store.clone());
+    // no chain yet: an unreachable box might hold the latch
     store.offline.store(true,Ordering::SeqCst);
     assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::Unknown);
     assert!(recovered.protection_status().established && recovered.protection_status().pending,"unknown is never best effort");
     assert!(recovered.status().warnings.iter().any(|w|w.starts_with("PROTECTION UNKNOWN")));
     store.offline.store(false,Ordering::SeqCst);
+    recovered.sync().unwrap();
     assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::BestEffort,"nothing was latched meanwhile");
+    // with the signed chain, the unmarked account decides: a box away blocks nothing
+    store.offline.store(true,Ordering::SeqCst);
+    assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::BestEffort);
+}
+
+#[test]
+fn a_device_that_saw_the_mark_stays_protected_and_refuses_a_stale_chain() {
+    let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
+    let stores=attach(&mut c,1);c.put("first",b"before protection").unwrap();c.flush().unwrap();c.sync().unwrap();
+    let unmarked=stores[0].get("account").unwrap();
+    assert!(!commonty_storage::account::Account::decode(&unmarked).unwrap().protected());
+    let mut stores=stores;
+    for i in 1..3 {let s=Arc::new(MemStore::retaining(256<<20));c.attach(100+i,"region",&format!("home{i}"),&format!("box{i}"),s.clone());stores.push(s);}
+    c.commit_recovery().unwrap();c.sync().unwrap();
+    assert!(commonty_storage::account::Account::decode(&stores[0].get("account").unwrap()).unwrap().protected());
+    drop(c);
+    let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
+    recovered.attach(100,"region","home0","box0",stores[0].clone());recovered.sync().unwrap();
+    assert!(recovered.account().protected());
+    drop(recovered);
+    // the local latch gone, the latched boxes away, one box serving the old unmarked chain
+    std::fs::remove_file(restored.path().join("recovery-protected")).unwrap();
+    let stale=Arc::new(MemStore::retaining(256<<20));stale.put("account",&unmarked).unwrap();
+    let mut again=Client::open(restored.path()).unwrap();
+    again.attach(300,"region","home9","box9",stale.clone());
+    let _=again.sync();
+    assert!(again.account().protected(),"the older unmarked chain is refused");
+    assert_eq!(again.protection_state().unwrap(),commonty_storage::client::Protection::Established);
+    assert!(commonty_storage::account::Account::decode(&stale.get("account").unwrap()).unwrap().protected(),
+        "the stale box is given the marked chain");
 }
 
 #[test]
@@ -213,7 +244,7 @@ fn supplied_owner_keys_take_protection_from_the_boxes() {
 #[test]
 fn recovered_one_home_account_stays_best_effort_and_saves() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
-    let store=attach(&mut c,1).pop().unwrap();c.put("old",b"one house").unwrap();c.flush().unwrap();
+    let store=attach(&mut c,1).pop().unwrap();c.put("old",b"one house").unwrap();c.flush().unwrap();c.sync().unwrap();
     assert!(!c.protection_status().established);drop(c);
     let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
     recovered.attach(100,"region","home0","box0",store.clone());recovered.sync().unwrap();

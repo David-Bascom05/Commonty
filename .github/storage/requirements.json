@@ -109,7 +109,11 @@
           "path": "core/storage/store/tests/recovery.rs"
         },
         {
-          "id": "a_box_that_cannot_be_asked_leaves_protection_unknown_and_writes_wait",
+          "id": "a_box_that_cannot_be_asked_is_unknown_only_before_the_device_holds_a_signed_chain",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "a_device_that_saw_the_mark_stays_protected_and_refuses_a_stale_chain",
           "path": "core/storage/store/tests/recovery.rs"
         },
         {
