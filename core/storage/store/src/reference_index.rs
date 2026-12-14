@@ -4,7 +4,11 @@
 use rusqlite::{Connection,OpenFlags,OptionalExtension,params};
 use std::{collections::BTreeMap,io,path::{Path,PathBuf},time::{Duration,UNIX_EPOCH}};
 fn bad(e:impl ToString)->io::Error{io::Error::other(format!("reference index: {}",e.to_string()))}
-pub struct ReferenceIndex {db:Connection}
+/// Names a callback replays from the start on each call.
+pub type ReplayNames<'a>=&'a mut dyn FnMut(&mut dyn FnMut(&str)->io::Result<()>)->io::Result<()>;
+pub struct ReferenceIndex {db:Connection,path:PathBuf,write:bool}
+// the index file sits in the store: its writes are the store's too
+impl Drop for ReferenceIndex {fn drop(&mut self){if self.write{crate::note_change(&self.path);crate::note_change(&self.path.with_file_name(format!("{}-journal",self.path.file_name().unwrap_or_default().to_string_lossy())));}}}
 impl ReferenceIndex {
     pub fn open(path:&Path,write:bool)->io::Result<Self>{
         if write {std::fs::create_dir_all(path.parent().ok_or_else(||bad("missing index parent"))?)?;}
@@ -21,7 +25,7 @@ impl ReferenceIndex {
               CREATE TABLE IF NOT EXISTS owners(name TEXT PRIMARY KEY,weight INTEGER NOT NULL) WITHOUT ROWID;
               CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value BLOB NOT NULL) WITHOUT ROWID;").map_err(bad)?;
         }
-        Ok(Self{db})
+        Ok(Self{db,path:path.to_path_buf(),write})
     }
     pub fn is_compactable(&self)->io::Result<bool>{self.db.query_row("PRAGMA auto_vacuum",[],|row|row.get::<_,i64>(0)).map(|mode|mode==2).map_err(bad)}
     pub fn current(&self,directory:&Path)->io::Result<bool>{
@@ -42,16 +46,23 @@ impl ReferenceIndex {
     }
     pub fn replace(&mut self,ledger:&str,owner:&str,names:&[String])->io::Result<()> {
         let mut sorted=names.to_vec();sorted.sort();sorted.dedup();
-        let mut hash=blake3::Hasher::new();hash.update(owner.as_bytes());for name in &sorted{hash.update(&(name.len() as u64).to_le_bytes());hash.update(name.as_bytes());}
+        self.replace_streamed(ledger,owner,&mut |f|{for name in &sorted{f(name)?;}Ok(())})
+    }
+    /// The same from names produced by `names`, which replays them from the
+    /// start on each call (twice at most); repeats are stored once. Nothing
+    /// is held but the current name.
+    pub fn replace_streamed(&mut self,ledger:&str,owner:&str,names:ReplayNames<'_>)->io::Result<()> {
+        let mut hash=blake3::Hasher::new();hash.update(owner.as_bytes());
+        let mut weight=ledger.len() as u64+owner.len() as u64+64;
+        names(&mut |name|{hash.update(&(name.len() as u64).to_le_bytes());hash.update(name.as_bytes());weight=weight.checked_add(name.len() as u64+ledger.len() as u64+32).ok_or_else(||bad("index weight overflow"))?;Ok(())})?;
         let fingerprint=hash.finalize();
         let old:Option<(String,i64,Vec<u8>)>=self.db.query_row("SELECT owner,weight,fingerprint FROM ledgers WHERE id=?1",[ledger],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(bad)?;
         if old.as_ref().is_some_and(|(_,_,digest)|digest.as_slice()==fingerprint.as_bytes()){return Ok(());}
-        let weight=sorted.iter().try_fold(ledger.len() as u64+owner.len() as u64+64,|n,name|n.checked_add(name.len() as u64+ledger.len() as u64+32)).ok_or_else(||bad("index weight overflow"))?;
         let weight=i64::try_from(weight).map_err(bad)?;
         let tx=self.db.savepoint().map_err(bad)?;
         if let Some((owner,weight,_))=old {tx.execute("UPDATE owners SET weight=weight-?2 WHERE name=?1",params![owner,weight]).map_err(bad)?;tx.execute("DELETE FROM owners WHERE name=?1 AND weight=0",[owner]).map_err(bad)?;}
         tx.execute("DELETE FROM refs WHERE ledger=?1",[ledger]).map_err(bad)?;
-        {let mut insert=tx.prepare("INSERT INTO refs(name,ledger) VALUES(?1,?2)").map_err(bad)?;for name in sorted{insert.execute(params![name,ledger]).map_err(bad)?;}}
+        {let mut insert=tx.prepare("INSERT OR IGNORE INTO refs(name,ledger) VALUES(?1,?2)").map_err(bad)?;names(&mut |name|{insert.execute(params![name,ledger]).map_err(bad)?;Ok(())})?;}
         tx.execute("INSERT OR REPLACE INTO ledgers(id,owner,weight,fingerprint) VALUES(?1,?2,?3,?4)",params![ledger,owner,weight,fingerprint.as_bytes().as_slice()]).map_err(bad)?;
         tx.execute("INSERT INTO owners(name,weight) VALUES(?1,?2) ON CONFLICT(name) DO UPDATE SET weight=weight+excluded.weight",params![owner,weight]).map_err(bad)?;
         tx.commit().map_err(bad)

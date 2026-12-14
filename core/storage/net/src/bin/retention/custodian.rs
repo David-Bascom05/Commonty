@@ -1,5 +1,5 @@
 //! Root owns receipt keys, snapshots and the only durable signing boundary.
-use commonty_storage::{boxes::{atomic_write,DirStore},coverage::{self,Operation,Request,Response}};
+use commonty_storage::{boxes::{atomic_write,DirStore},coverage::{self,Operation,Request,Response},paged::{self,Cursor,PageDir,Tree},pin_ledger::Dep};
 use commonty_storage_net::config::BoxConfig;
 use ed25519_dalek::SigningKey;
 use std::{fs,io,path::{Path,PathBuf},os::unix::{fs::PermissionsExt,net::UnixListener}};
@@ -38,6 +38,7 @@ pub fn prepare(cfg:&BoxConfig)->io::Result<()> {
     for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
         if !root.exists(){continue;}
         let root=fs::canonicalize(root)?;
+        migrate_commitments(&root)?;
         let target=custody_dir().join(id(&root));
         let initialized=rootfs::is_file(&root,".retained-v1/root-custody")?;
         if initialized && (!target.is_file() || !journal(&root).join("initialized").is_file()) {return Err(bad("root custody state is missing; recovery must not reset protection"));}
@@ -58,11 +59,12 @@ pub fn prepare(cfg:&BoxConfig)->io::Result<()> {
         // Existing commitments remain pins across key-custody migration.
         if let Some(entries)=rootfs::names(&root,".retained-v1/pins")? {
             for entry in entries {
-                let pin:commonty_storage::retention::Pins=serde_json::from_slice(&rootfs::read(&root,&format!(".retained-v1/pins/{entry}"))?).map_err(bad)?;
-                let digest:[u8;32]=hex::decode(&pin.digest).map_err(bad)?.try_into().map_err(|_|bad("invalid migrated commitment digest"))?;
-                let envelope=commonty_storage::boxes::PieceStore::get(&DirStore::reading_local(&root)?,&pin.name)?;
+                let pin=commonty_storage::pin_ledger::open(&root,&root.join(".retained-v1/pins").join(&entry))?.ok_or_else(||bad("pin ledger vanished during custody migration"))?;
+                let digest:[u8;32]=hex::decode(pin.digest()).map_err(bad)?.try_into().map_err(|_|bad("invalid migrated commitment digest"))?;
+                let envelope=commonty_storage::boxes::PieceStore::get(&DirStore::reading_local(&root)?,pin.name())?;
                 if blake3::hash(&envelope).as_bytes()!=&digest{return Err(bad("migrated commitment bytes mismatch"));}
-                save_commitment(&root,Commitment{name:pin.name,digest,dependencies:pin.dependencies,retired_membership:None,envelope})?;
+                let name=pin.name().to_string();
+                save_live(&root,&name,digest,envelope,&mut |f|pin.each(f))?;
             }
         }
         migrate_namespaces(&root,cfg)?;
@@ -115,16 +117,17 @@ fn dispatch(cfg:&BoxConfig,request:Request)->io::Result<Vec<u8>> {
                 // acknowledge a presently missing/corrupt ordinary capture.
                 let bytes=commonty_storage::retention::receipt_with_key(&DirStore::reading_local(&root)?,&name,epoch,&key)?;
                 let receipt:commonty_storage::recovery_certificate::Receipt=serde_json::from_slice(&bytes).map_err(bad)?;
-                let prefix=name.split_once("recovery/commits/").map(|(p,_)|p).ok_or_else(||bad("bad receipt namespace"))?;
+                // checked against the signed receipt before any dependency is read
+                let ledger=receipted_ledger(&snapshot,&name,&receipt)?;
                 verifier.logical(&snapshot,&name,&hex::encode(receipt.commit))?;
-                for (dependency,digest) in receipt.dependencies{verifier.logical(&snapshot,&format!("{prefix}{dependency}"),&hex::encode(digest))?;}
+                ledger.each(&mut |Dep(dependency,digest)|verifier.logical(&snapshot,&dependency,&hex::encode(digest)))?;
                 bytes
             }else{commonty_storage::retention::receipt_with_verified_paths(&store,&name,epoch,&key,&mut |path,digest|verifier.remember_verified(path,digest))?};
             verifier.flush()?;
-            observe_receipt_coverage(&root,&name,&bytes)?;
+            observe_receipt_coverage(&root,&snapshot,&name,&bytes)?;
             let envelope=commonty_storage::boxes::PieceStore::get(&store,&name)?;
             check_namespace(&root,&name,&envelope)?;
-            remember_receipt(&root,&name,&bytes,envelope)?;
+            remember_receipt(&root,&snapshot,&name,&bytes,envelope)?;
             Ok(bytes)
         },
         Operation::Expiry{name}=>{
@@ -153,12 +156,14 @@ fn answer(cfg:&BoxConfig,request:Request,dispatch:&dyn Fn(&BoxConfig,Request)->i
     result
 }
 pub fn serve(cfg:&BoxConfig)->io::Result<()> {
+    // records written in format 1 become format 2 before anything reads them
+    {let _lock=lock()?;for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {if root.exists(){migrate_commitments(&fs::canonicalize(root)?)?;}}}
     let worker_cfg=cfg.clone();
     std::thread::spawn(move||loop{if let Err(error)=collect_time_requests(&worker_cfg){eprintln!("root time collection held: {error}");}
         if let Err(error)=lock().and_then(|_lock|publish_usage(&worker_cfg)){eprintln!("custody accounting publication held: {error}");}
         if let Err(error)=drain_checkpoint_gc(&worker_cfg){eprintln!("checkpoint compaction held: {error}");}std::thread::sleep(std::time::Duration::from_secs(60));});
     let socket=cfg.retention_custodian_socket.as_ref().ok_or_else(||bad("custodian socket is required"))?;
-    if socket.exists(){fs::remove_file(socket)?;}
+    if socket.exists(){commonty_storage::nofollow::remove_file(socket)?;}
     let listener=UnixListener::bind(socket)?;fs::set_permissions(socket,fs::Permissions::from_mode(0o660))?;
     // Serial signing also bounds snapshot creation and shares the custodian
     // lock with periodic cleanup; no caller can supply a shell command/path.
@@ -171,17 +176,186 @@ pub fn serve(cfg:&BoxConfig)->io::Result<()> {
     Ok(())
 }
 
+/// A commitment as callers hand it over, and as format 1 stored it whole.
 #[derive(serde::Serialize,serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Commitment {name:String,digest:[u8;32],dependencies:Vec<(String,[u8;32])>,#[serde(default,skip_serializing_if="Option::is_none")] retired_membership:Option<Vec<String>>,#[serde(with="compact_envelope")] envelope:Vec<u8>}
 fn dependency_member(name:&str,digest:&[u8;32])->String {
     let mut hash=blake3::Hasher::new();hash.update(b"commonty retired root dependency membership v1\0");hash.update(&(name.len() as u64).to_le_bytes());hash.update(name.as_bytes());hash.update(digest);hash.finalize().to_hex().to_string()
 }
-fn compact_membership(dependencies:&[(String,[u8;32])])->Vec<String>{let mut hashes:Vec<_>=dependencies.iter().map(|(n,d)|dependency_member(n,d)).collect();hashes.sort();hashes.dedup();hashes}
 #[cfg(test)]
-fn covers(record:&Commitment,name:&str,digest:&str)->io::Result<bool>{
+fn compact_membership(dependencies:&[(String,[u8;32])])->Vec<String>{let mut hashes:Vec<_>=dependencies.iter().map(|(n,d)|dependency_member(n,d)).collect();hashes.sort();hashes.dedup();hashes}
+const RECORD_FORMAT:u32=2;
+/// Format 2 of a root commitment: the identity and envelope, with the
+/// dependency list (or, once retired, the membership hashes) as a paged tree
+/// under `commit-pages/<key>/<generation>/`. The record's atomic write is the
+/// commit point; its pages are flushed first.
+#[derive(Clone,serde::Serialize,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {format:u32,name:String,digest:[u8;32],generation:String,dependencies:Tree<Dep>,#[serde(default,skip_serializing_if="Option::is_none")] retired_membership:Option<Tree<String>>,#[serde(with="compact_envelope")] envelope:Vec<u8>}
+struct Held {record:Record,pages:PathBuf}
+fn pages_of(state:&Path,name:&str)->PathBuf {state.join("commit-pages").join(blake3::hash(name.as_bytes()).to_hex().as_str())}
+impl Held {
+    fn retired(&self)->bool {self.record.retired_membership.is_some()}
+    fn source(&self)->PageDir<'static> {PageDir::new(&self.pages,None)}
+    fn count(&self)->u64 {self.record.dependencies.count+self.record.retired_membership.as_ref().map_or(0,|t|t.count)}
+    fn each_dependency(&self,pace:&mut dyn FnMut(usize),f:&mut dyn FnMut(Dep)->io::Result<()>)->io::Result<()> {
+        let dir=self.source();let src=paged::Paced{inner:&dir,pace:std::cell::RefCell::new(pace)};
+        for d in Cursor::start(&src,&self.record.dependencies)? {f(d?)?;}Ok(())
+    }
+    /// Every membership hash this record holds an obligation for.
+    fn each_member(&self,pace:&mut dyn FnMut(usize),f:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
+        f(dependency_member(&self.record.name,&self.record.digest))?;
+        self.each_dependency(&mut *pace,&mut |d|f(dependency_member(&d.0,&d.1)))?;
+        if let Some(members)=&self.record.retired_membership {let dir=self.source();let src=paged::Paced{inner:&dir,pace:std::cell::RefCell::new(pace)};for m in Cursor::start(&src,members)? {f(m?)?;}}
+        Ok(())
+    }
+    fn covers(&self,name:&str,digest:&[u8;32],pace:&mut dyn FnMut(usize))->io::Result<bool> {
+        if self.record.name==name && &self.record.digest==digest {return Ok(true);}
+        let dir=self.source();let src=paged::Paced{inner:&dir,pace:std::cell::RefCell::new(pace)};
+        if paged::equal_range(&src,&self.record.dependencies,&|d:&Dep|d.0.as_str().cmp(name))?.iter().any(|d|&d.1==digest) {return Ok(true);}
+        let member=dependency_member(name,digest);
+        Ok(match &self.record.retired_membership {Some(t)=>!paged::equal_range(&src,t,&|m:&String|m.cmp(&member))?.is_empty(),None=>false})
+    }
+}
+fn load(path:&Path)->io::Result<Held> {
+    let bytes=read_bounded(path)?;
+    if !bytes.starts_with(b"{\"format\":") {return Err(io::Error::new(io::ErrorKind::WouldBlock,"root commitment awaits format 2 migration"));}
+    let record:Record=serde_json::from_slice(&bytes).map_err(bad)?;
+    if record.format!=RECORD_FORMAT || record.generation.is_empty() || !record.generation.bytes().all(|b|b.is_ascii_hexdigit()) {return Err(bad("unsupported root commitment record"));}
+    let state=path.parent().and_then(Path::parent).ok_or_else(||bad("root commitment path"))?;
+    let pages=pages_of(state,&record.name).join(&record.generation);
+    if path!=state.join(committed_path(&record.name)) {return Err(bad("root commitment ledger identity mismatch"));}
+    Ok(Held{record,pages})
+}
+fn load_name(state:&Path,name:&str)->io::Result<Option<Held>> {
+    match load(&state.join(committed_path(name))) {Ok(h)=>Ok(Some(h)),Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e)}
+}
+fn new_generation()->io::Result<String> {let mut g=[0u8;16];getrandom::getrandom(&mut g).map_err(bad)?;Ok(hex::encode(g))}
+// the record becomes durable after its pages; older generations go after it
+fn publish_record(state:&Path,record:&Record)->io::Result<()> {
+    bootstrap_root_index(state)?;
+    let held=Held{pages:pages_of(state,&record.name).join(&record.generation),record:record.clone()};
+    index_held(&mut commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(state),true)?,&held)?;
+    let mut nonce=[0u8;32];getrandom::getrandom(&mut nonce).map_err(bad)?;
+    write_generation(state,false,&nonce)?;
+    let bytes=serde_json::to_vec(record).map_err(bad)?;
+    atomic_write(state,&committed_path(&record.name),&bytes,None)?;
+    fs::File::open(state.join("commits"))?.sync_all()?;
+    commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(state),true)?.mark_current(&state.join("commits"))?;
+    write_generation(state,true,&nonce)?;
+    paged::remove_other_generations(&pages_of(state,&record.name),Some(&record.generation),usize::MAX)?;Ok(())
+}
+/// Saves a live commitment: `each` gives its dependencies in increasing
+/// order, merged with any already held. A retired record stays retired.
+fn save_live(root:&Path,name:&str,digest:[u8;32],envelope:Vec<u8>,each:paged::Produce<'_,Dep>)->io::Result<()> {
+    let state=journal(root);fs::create_dir_all(state.join("commits"))?;
+    let old=load_name(&state,name)?;
+    if let Some(old)=&old {
+        if old.record.name!=name||old.record.digest!=digest{return Err(bad("root commitment identity collision"));}
+        if old.retired(){return Err(bad("retired root commitment cannot be republished as live"));}
+    }
+    let generation=new_generation()?;
+    let dir=pages_of(&state,name).join(&generation);
+    let tree={
+        let mut pages=PageDir::new(&dir,None);let mut builder=paged::Builder::new(&mut pages);
+        let source=old.as_ref().map(|o|o.source());
+        let mut previous:Box<dyn Iterator<Item=io::Result<Dep>>>=match (&old,&source) {(Some(o),Some(src))=>Box::new(Cursor::start(src,&o.record.dependencies)?),_=>Box::new(std::iter::empty())};
+        let mut previous=previous.by_ref().peekable();
+        let mut last:Option<Dep>=None;
+        each(&mut |dep|{
+            if last.as_ref().is_some_and(|l|*l>=dep){return Err(io::Error::new(io::ErrorKind::InvalidInput,"root commitment dependencies out of order"));}
+            last=Some(dep.clone());
+            loop {match previous.peek(){Some(Ok(p)) if *p<dep=>{let p=previous.next().unwrap()?;builder.push(p)?;},Some(Ok(p)) if *p==dep=>{previous.next();break;},Some(Err(_))=>return Err(previous.next().unwrap().unwrap_err()),_=>break}}
+            builder.push(dep)
+        })?;
+        for p in previous {builder.push(p?)?;}
+        let tree=builder.finish()?;pages.seal()?;tree
+    };
+    if let Some(old)=&old {
+        if old.record.dependencies==tree && old.record.envelope==envelope {paged::remove_other_generations(&pages_of(&state,name),Some(&old.record.generation),usize::MAX)?;return Ok(());}
+    }
+    publish_record(&state,&Record{format:RECORD_FORMAT,name:name.into(),digest,generation,dependencies:tree,retired_membership:None,envelope})
+}
+/// Compacts a retired commitment to the sorted hashes of its dependency
+/// memberships: the names and envelope go, every obligation stays checkable.
+fn compact_commitment(root:&Path,name:&str)->io::Result<()> {
+    let state=journal(root);
+    let old=load_name(&state,name)?.ok_or_else(||bad("root never admitted the compacted commitment"))?;
+    if old.retired(){return Ok(());}
+    let generation=new_generation()?;let dir=pages_of(&state,name).join(&generation);
+    let mut pages=PageDir::new(&dir,None);
+    let members=paged::sort(&mut pages,&dir.join("scratch"),1<<16,&mut |f|old.each_dependency(&mut |_|{},&mut |d|f(dependency_member(&d.0,&d.1))))?;
+    pages.seal()?;
+    publish_record(&state,&Record{format:RECORD_FORMAT,name:name.into(),digest:old.record.digest,generation,dependencies:Tree::default(),retired_membership:Some(members),envelope:Vec::new()})
+}
+/// Tests: a whole commitment, live or compacted.
+#[cfg(test)]
+fn save_commitment(root:&Path,record:Commitment)->io::Result<()> {
+    match record.retired_membership {
+        None=>{let mut deps=record.dependencies;deps.sort();deps.dedup();save_live(root,&record.name,record.digest,record.envelope,&mut |f|{for (n,d) in &deps{f(Dep(n.clone(),*d))?;}Ok(())})},
+        Some(members)=>{
+            if !record.dependencies.is_empty() || !record.envelope.is_empty(){return Err(bad("root tombstone compaction changed a dependency obligation"));}
+            let state=journal(root);
+            if let Some(old)=load_name(&state,&record.name)? {
+                if old.record.digest!=record.digest{return Err(bad("root commitment identity collision"));}
+                let mut held=Vec::new();
+                if old.retired(){old.each_member(&mut |_|{},&mut |m|{held.push(m);Ok(())})?;held.remove(0);}
+                else {old.each_dependency(&mut |_|{},&mut |d|{held.push(dependency_member(&d.0,&d.1));Ok(())})?;held.sort();held.dedup();}
+                if held!=members{return Err(bad(if old.retired(){"retired root commitment cannot be republished as live"}else{"root tombstone compaction changed a dependency obligation"}));}
+                return compact_commitment(root,&record.name);
+            }
+            Err(bad("root never admitted the compacted commitment"))
+        }
+    }
+}
+/// Rewrites format 1 records (each held whole, within its read bound) as
+/// format 2, one atomic record write each, then drops pages no record names.
+/// Interrupted, a rerun converts the rest; converted records are skipped.
+fn migrate_commitments(root:&Path)->io::Result<usize> {
+    let state=journal(root);let mut converted=0;
+    let entries=match fs::read_dir(state.join("commits")){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+    for entry in entries.into_iter().flatten() {
+        let path=entry?.path();let bytes=read_bounded(&path)?;
+        if bytes.starts_with(b"{\"format\":") {continue;}
+        let old:Commitment=serde_json::from_slice(&bytes).map_err(bad)?;drop(bytes);
+        if path!=state.join(committed_path(&old.name)){return Err(bad("root commitment ledger identity mismatch"));}
+        let generation=new_generation()?;let dir=pages_of(&state,&old.name).join(&generation);
+        let mut pages=PageDir::new(&dir,None);
+        let mut deps=old.dependencies;deps.sort();deps.dedup();
+        let dependencies=paged::build(&mut pages,deps.into_iter().map(|(n,d)|Ok(Dep(n,d))))?;
+        let retired_membership=match old.retired_membership {Some(mut m)=>{m.sort();m.dedup();Some(paged::build(&mut pages,m.into_iter().map(Ok))?)},None=>None};
+        pages.seal()?;
+        // the index is rebuilt once every record is in format 2
+        let record=Record{format:RECORD_FORMAT,name:old.name,digest:old.digest,generation,dependencies,retired_membership,envelope:old.envelope};
+        let mut nonce=[0u8;32];getrandom::getrandom(&mut nonce).map_err(bad)?;
+        write_generation(&state,false,&nonce)?;
+        atomic_write(&state,&committed_path(&record.name),&serde_json::to_vec(&record).map_err(bad)?,None)?;
+        fs::File::open(state.join("commits"))?.sync_all()?;
+        write_generation(&state,true,&nonce)?;
+        paged::remove_other_generations(&pages_of(&state,&record.name),Some(&record.generation),usize::MAX)?;
+        converted+=1;
+    }
+    if converted>0 {
+        let file=commonty_storage::reference_index::path(&state);
+        for stale in [file.clone(),file.with_file_name("reference-index.sqlite-journal")] {match commonty_storage::nofollow::remove_file(stale){Ok(())=>{},Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e)}}
+    }
+    let pages=state.join("commit-pages");
+    let entries=match fs::read_dir(&pages){Ok(v)=>Some(v),Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e)};
+    for entry in entries.into_iter().flatten() {
+        let entry=entry?;let key=entry.file_name().to_string_lossy().into_owned();
+        match load(&state.join("commits").join(&key)) {
+            Ok(held)=>{paged::remove_other_generations(&entry.path(),Some(&held.record.generation),usize::MAX)?;},
+            Err(e) if e.kind()==io::ErrorKind::NotFound=>{paged::remove_other_generations(&entry.path(),None,usize::MAX)?;commonty_storage::nofollow::remove_dir(entry.path())?;},
+            Err(e)=>return Err(e),
+        }
+    }
+    Ok(converted)
+}
+#[cfg(test)]
+fn covers(record:&Held,name:&str,digest:&str,pace:&mut dyn FnMut(usize))->io::Result<bool>{
     let digest:[u8;32]=hex::decode(digest).map_err(bad)?.try_into().map_err(|_|bad("invalid retained version digest"))?;
-    Ok(record.name==name&&record.digest==digest || record.dependencies.iter().any(|(n,d)|n==name&&d==&digest) || record.retired_membership.as_ref().is_some_and(|members|members.binary_search(&dependency_member(name,&digest)).is_ok()))
+    record.covers(name,&digest,pace)
 }
 // Root-private records are not signed as JSON. Preserve exact signed envelope
 // bytes while avoiding numeric-array expansion; read older arrays for migration.
@@ -195,18 +369,23 @@ mod compact_envelope {
 }
 fn journal(root:&Path)->PathBuf {custody_dir().join(format!("journal-{}",id(root)))}
 fn committed_path(name:&str)->String {format!("commits/{}",blake3::hash(name.as_bytes()).to_hex())}
-fn index_commitment(state:&Path,record:&Commitment)->io::Result<()> {
-    let names=std::iter::once(record.name.clone()).chain(record.dependencies.iter().map(|(n,_)|n.clone())).collect::<Vec<_>>();
-    commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(state),true)?.replace(&blake3::hash(record.name.as_bytes()).to_hex(),&commonty_storage::retention_rpc::namespace(&record.name),&names)
+fn index_held(index:&mut commonty_storage::reference_index::ReferenceIndex,held:&Held)->io::Result<()> {
+    index.replace_streamed(blake3::hash(held.record.name.as_bytes()).to_hex().as_str(),&commonty_storage::retention_rpc::namespace(&held.record.name),&mut |f|{
+        f(&held.record.name)?;let mut last=String::new();held.each_dependency(&mut |_|{},&mut |d|{if d.0!=last{f(&d.0)?;last=d.0;}Ok(())})
+    })
 }
+// A cache: rebuilt once per process from the records, and whenever stale.
 fn bootstrap_root_index(state:&Path)->io::Result<()> {
     use commonty_storage::reference_index::{ReferenceIndex,path};let file=path(state);
-    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{if file.exists(){fs::remove_file(&file)?;}let journal=file.with_file_name("reference-index.sqlite-journal");if journal.exists(){fs::remove_file(journal)?;}ReferenceIndex::open(&file,true)?}};
-    if !index.is_compactable()?{drop(index);fs::remove_file(&file)?;let rollback=file.with_file_name("reference-index.sqlite-journal");if rollback.exists(){fs::remove_file(rollback)?;}index=ReferenceIndex::open(&file,true)?;}
-    let directory=state.join("commits");if index.current(&directory)?{return Ok(());}
+    static REBUILT:std::sync::Mutex<std::collections::BTreeSet<PathBuf>>=std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let first=!REBUILT.lock().unwrap_or_else(|e|e.into_inner()).contains(state);
+    let mut index=match ReferenceIndex::open(&file,true){Ok(index)=>index,Err(_)=>{if file.exists(){commonty_storage::nofollow::remove_file(&file)?;}let journal=file.with_file_name("reference-index.sqlite-journal");if journal.exists(){commonty_storage::nofollow::remove_file(journal)?;}ReferenceIndex::open(&file,true)?}};
+    if !index.is_compactable()?{drop(index);commonty_storage::nofollow::remove_file(&file)?;let rollback=file.with_file_name("reference-index.sqlite-journal");if rollback.exists(){commonty_storage::nofollow::remove_file(rollback)?;}index=ReferenceIndex::open(&file,true)?;}
+    let directory=state.join("commits");if !first && index.current(&directory)?{return Ok(());}
     index.begin_rebuild()?;
-    match fs::read_dir(&directory){Ok(entries)=>for entry in entries{let record:Commitment=serde_json::from_slice(&read_bounded(entry?.path())?).map_err(bad)?;let names=std::iter::once(record.name.clone()).chain(record.dependencies.iter().map(|(n,_)|n.clone())).collect::<Vec<_>>();index.replace(&blake3::hash(record.name.as_bytes()).to_hex(),&commonty_storage::retention_rpc::namespace(&record.name),&names)?;},Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
-    index.finish_rebuild(&directory)
+    match fs::read_dir(&directory){Ok(entries)=>for entry in entries{let held=load(&entry?.path())?;index_held(&mut index,&held)?;},Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
+    index.finish_rebuild(&directory)?;
+    REBUILT.lock().unwrap_or_else(|e|e.into_inner()).insert(state.to_path_buf());Ok(())
 }
 fn generation(state:&Path)->io::Result<Vec<u8>> {
     let bytes=read_bounded(state.join("commit-generation"))?;
@@ -215,37 +394,35 @@ fn generation(state:&Path)->io::Result<Vec<u8>> {
 fn write_generation(state:&Path,complete:bool,nonce:&[u8;32])->io::Result<()> {
     let mut bytes=vec![u8::from(complete)];bytes.extend(nonce);atomic_write(state,"commit-generation",&bytes,None)?;fs::File::open(state)?.sync_all()
 }
-fn save_commitment(root:&Path,record:Commitment)->io::Result<()> {
-    let state=journal(root);fs::create_dir_all(&state)?;
-    let path=committed_path(&record.name);
-    let mut record=record;
-    match read_bounded(state.join(&path)) {
-        Ok(bytes)=>{let old:Commitment=serde_json::from_slice(&bytes).map_err(bad)?;if old.name!=record.name||old.digest!=record.digest{return Err(bad("root commitment identity collision"));}
-            if let Some(held)=&old.retired_membership {
-                if record.retired_membership.as_ref()!=Some(held) || !record.dependencies.is_empty() || !record.envelope.is_empty(){return Err(bad("retired root commitment cannot be republished as live"));}
-                return Ok(());
-            }
-            if let Some(members)=&record.retired_membership {
-                if members!=&compact_membership(&old.dependencies) || !record.dependencies.is_empty() || !record.envelope.is_empty(){return Err(bad("root tombstone compaction changed a dependency obligation"));}
-            } else {
-                let mut merged=record.dependencies.clone();merged.extend(old.dependencies.iter().cloned());merged.sort();merged.dedup();
-                if merged==old.dependencies && record.envelope==old.envelope{return Ok(());}record.dependencies=merged;
-            }},
-        Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
-    }
-    record.dependencies.sort();record.dependencies.dedup();
-    bootstrap_root_index(&state)?;index_commitment(&state,&record)?;
-    let mut nonce=[0u8;32];getrandom::getrandom(&mut nonce).map_err(bad)?;
-    write_generation(&state,false,&nonce)?;
-    atomic_write(&state,&path,&serde_json::to_vec(&record).map_err(bad)?,None)?;
-    fs::File::open(state.join("commits"))?.sync_all()?;
-    commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&state),true)?.mark_current(&state.join("commits"))?;
-    write_generation(&state,true,&nonce)
+// a relative name with only plain parts: nothing absolute, empty, `.` or `..`
+fn plain(relative:&str)->bool {
+    !relative.is_empty() && relative.len()<=4096 && !relative.starts_with('/') && !relative.contains(['\\','\0'])
+        && relative.split('/').all(|p|!p.is_empty() && p!="." && p!=".." && p.len()<=255)
 }
-fn remember_receipt(root:&Path,name:&str,bytes:&[u8],envelope:Vec<u8>)->io::Result<()> {
-    let receipt:commonty_storage::recovery_certificate::Receipt=serde_json::from_slice(bytes).map_err(bad)?;
+/// The pin ledger a receipt was signed from, read from a snapshot the
+/// unprivileged daemon wrote, so nothing in it is trusted: its identity must
+/// be the commitment's, every dependency a plain name under the commitment's
+/// prefix, and the prefix-stripped list must hash to the signed receipt's
+/// manifest, all before any dependency is used.
+fn receipted_ledger(snapshot:&Path,name:&str,receipt:&commonty_storage::recovery_certificate::Receipt)->io::Result<commonty_storage::pin_ledger::Stored> {
+    let ledger=commonty_storage::retention::open_ledger(snapshot,name)?.ok_or_else(||bad("receipted commitment has no pin ledger"))?;
+    if ledger.name()!=name || ledger.digest()!=hex::encode(receipt.commit){return Err(bad("receipted commitment ledger identity mismatch"));}
     let prefix=name.split_once("recovery/commits/").map(|(p,_)|p).ok_or_else(||bad("invalid receipt commit name"))?;
-    save_commitment(root,Commitment{name:name.into(),digest:receipt.commit,dependencies:receipt.dependencies.into_iter().map(|(n,d)|(format!("{prefix}{n}"),d)).collect(),retired_membership:None,envelope})
+    let mut hash=blake3::Hasher::new();hash.update(b"[");let mut first=true;
+    ledger.each(&mut |Dep(dependency,digest)|{
+        let relative=dependency.strip_prefix(prefix).ok_or_else(||bad("ledger dependency outside the commitment's namespace"))?;
+        if !plain(relative){return Err(bad("ledger dependency is not a plain name"));}
+        if !first{hash.update(b",");}first=false;
+        hash.update(&serde_json::to_vec(&(relative,digest)).map_err(bad)?);Ok(())
+    })?;
+    hash.update(b"]");
+    if hash.finalize().as_bytes()!=&receipt.manifest{return Err(bad("pin ledger differs from the signed receipt"));}
+    Ok(ledger)
+}
+fn remember_receipt(root:&Path,snapshot:&Path,name:&str,bytes:&[u8],envelope:Vec<u8>)->io::Result<()> {
+    let receipt:commonty_storage::recovery_certificate::Receipt=serde_json::from_slice(bytes).map_err(bad)?;
+    let ledger=receipted_ledger(snapshot,name,&receipt)?;
+    save_live(root,name,receipt.commit,envelope,&mut |f|ledger.each(f))
 }
 fn expiry_path(name:&str)->String {format!("completed/{}",blake3::hash(name.as_bytes()).to_hex())}
 fn retired(cfg:&BoxConfig,root:&Path,name:&str)->io::Result<bool> {
@@ -277,8 +454,8 @@ fn cached_time(state:&Path,policy:&commonty_storage::time_evidence::Policy,nonce
             let evidence=serde_json::from_slice(&bytes).map_err(bad)?;commonty_storage::time_evidence::verify(policy,nonce,&evidence)?;
             // Consumption may be replayed after a crash; the authenticated
             // nonce stays bound to exactly this retirement generation.
-            fs::remove_file(state.join(&inbox))?;
-            if state.join(&pending).exists(){fs::remove_file(state.join(&pending))?;}
+            commonty_storage::nofollow::remove_file(state.join(&inbox))?;
+            if state.join(&pending).exists(){commonty_storage::nofollow::remove_file(state.join(&pending))?;}
             return Ok(evidence);
         },Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e),
     }
@@ -365,7 +542,7 @@ fn elapsed_with(cfg:&BoxConfig,root:&Path,record:&[u8],collect:&impl Fn(&commont
 fn root_expiry(cfg:&BoxConfig,root:&Path,snapshot:&Path,mut proof:commonty_storage::retention_lifecycle::ExpiryProof,key:&SigningKey)->io::Result<Vec<u8>> {
     use ed25519_dalek::Signer;
     let state=journal(root);
-    let accepted:Commitment=serde_json::from_slice(&read_bounded(state.join(committed_path(&proof.predecessor)))?).map_err(bad)?;
+    let accepted=load_name(&state,&proof.predecessor)?.ok_or_else(||bad("root never admitted predecessor"))?.record;
     if accepted.name!=proof.predecessor{return Err(bad("root never admitted predecessor"));}
     let successor=rootfs::read(snapshot,&proof.successor)?;
     if proof.predecessor.starts_with("s/") {
@@ -386,20 +563,22 @@ fn root_expiry(cfg:&BoxConfig,root:&Path,snapshot:&Path,mut proof:commonty_stora
     atomic_write(&state,&expiry_path(&proof.predecessor),&bytes,None)?;fs::File::open(state.join("completed"))?.sync_all()?;
     // The signed proof and dependency/identity tombstone remain. The obsolete
     // encrypted envelope is no longer needed to revalidate a finalized expiry.
-    let mut compact=accepted;compact.retired_membership=Some(compact_membership(&compact.dependencies));compact.dependencies.clear();compact.envelope.clear();save_commitment(root,compact)?;
+    compact_commitment(root,&accepted.name)?;
     Ok(bytes)
 }
 fn version_record(name:&str,digest:&str)->Vec<u8> {serde_json::to_vec(&serde_json::json!({"RootVersion":{"name":name,"digest":digest}})).unwrap()}
 /// Reset independent missing-version intervals when a root-observed snapshot
 /// covers that version again. Old signed time cannot authorize a later reuse.
-fn observe_receipt_coverage(root:&Path,name:&str,bytes:&[u8])->io::Result<()> {
+fn observe_receipt_coverage(root:&Path,snapshot:&Path,name:&str,bytes:&[u8])->io::Result<()> {
     let receipt:commonty_storage::recovery_certificate::Receipt=serde_json::from_slice(bytes).map_err(bad)?;
-    let prefix=name.split_once("recovery/commits/").map(|(prefix,_)|prefix).ok_or_else(||bad("invalid receipt namespace"))?;
+    let ledger=receipted_ledger(snapshot,name,&receipt)?;
     let state=journal(root);let mut changed=false;
-    for (name,digest) in std::iter::once((name.to_string(),receipt.commit)).chain(receipt.dependencies.into_iter().map(|(n,d)|(format!("{prefix}{n}"),d))) {
-        let path=state.join(format!("clocks/{}",blake3::hash(&version_record(&name,&hex::encode(digest))).to_hex()));
-        match fs::remove_file(path){Ok(())=>changed=true,Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
-    }
+    let mut reset=|name:&str,digest:&[u8;32]|->io::Result<()>{
+        let path=state.join(format!("clocks/{}",blake3::hash(&version_record(name,&hex::encode(digest))).to_hex()));
+        match commonty_storage::nofollow::remove_file(path){Ok(())=>changed=true,Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}Ok(())
+    };
+    reset(name,&receipt.commit)?;
+    ledger.each(&mut |Dep(n,d)|reset(&n,&d))?;
     if changed{fs::File::open(state.join("clocks"))?.sync_all()?;}Ok(())
 }
 #[derive(serde::Serialize,serde::Deserialize)]
@@ -423,7 +602,7 @@ pub fn observe_coverage_resumable(root:&Path,binding:MemoBinding)->io::Result<bo
             let retirement=commonty_storage::time_evidence::load(&state,id)?;let record:serde_json::Value=serde_json::from_slice(&retirement.record).map_err(bad)?;
             if let Some(version)=record.get("RootVersion") {
                 let name=version.get("name").and_then(|v|v.as_str()).ok_or_else(||bad("invalid root version clock"))?;let digest=version.get("digest").and_then(|v|v.as_str()).ok_or_else(||bad("invalid root version digest"))?;
-                if DirStore::reading(&audit.binding.view)?.retained_versions_for_name(name)?.iter().any(|v|v.digest==digest){fs::remove_file(path)?;}
+                if DirStore::reading(&audit.binding.view)?.retained_versions_for_name(name)?.iter().any(|v|v.digest==digest){commonty_storage::nofollow::remove_file(path)?;}
             }
             audit.cookie=entry.offset();count+=1;
         }
@@ -447,7 +626,7 @@ pub fn observe_coverage(root:&Path,view:&Path)->io::Result<()> {
         let name=version.get("name").and_then(|v|v.as_str()).ok_or_else(||bad("invalid root version clock"))?;
         let digest=version.get("digest").and_then(|v|v.as_str()).ok_or_else(||bad("invalid root version digest"))?;
         let covered=DirStore::reading(view)?.retained_versions_for_name(name)?.iter().any(|v|v.digest==digest);
-        if covered{match fs::remove_file(entry.path()){Ok(())=>changed=true,Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}}
+        if covered{match commonty_storage::nofollow::remove_file(entry.path()){Ok(())=>changed=true,Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}}
     }
     if changed{fs::File::open(state.join("clocks"))?.sync_all()?;}Ok(())
 }
@@ -475,7 +654,7 @@ fn remove_view_checkpoints(state:&Path,view:&Path,budget:&mut usize)->io::Result
         if fields.len()!=4||fields[0]!="checkpoint"||!fields[2..].iter().all(|v|v.len()==64&&v.bytes().all(|b|b.is_ascii_hexdigit())){continue;}
         let directory=match fields[1]{"root"=>"source-audits","pins"=>"pin-audits","coverage"=>"coverage-audits",_=>continue};
         let path=state.join(directory).join(fields[2]).join(fields[3]);
-        match fs::remove_file(&path){Ok(())=>fs::File::open(path.parent().unwrap())?.sync_all()?,Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
+        match commonty_storage::nofollow::remove_file(&path){Ok(())=>fs::File::open(path.parent().unwrap())?.sync_all()?,Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
         index.remove(&ledger)?;*budget-=1;
     }
     index.commit_batch()?;Ok(())
@@ -520,13 +699,21 @@ pub fn prepare_release_resumable(cfg:&BoxConfig,root:&Path,old:&Path,new:&Path,b
             let name=entry.file_name().to_str().map_err(bad)?;
             if name=="."||name==".."{audit.cookie=entry.offset();continue;}
             if name.len()!=64 || !name.bytes().all(|b|b.is_ascii_hexdigit()){return Err(bad("unexpected root ledger filename"));}
-            let path=directory.join(name);let raw=commonty_storage::retention::read_metadata_paced(&path,pace)?;bytes=bytes.saturating_add(raw.len());
-            let record:Commitment=serde_json::from_slice(&raw).map_err(bad)?;
-            if path!=state.join(committed_path(&record.name)){return Err(bad("root commitment ledger identity mismatch"));}
-            let held=!retired(cfg,root,&record.name)?;
-            for member in std::iter::once(dependency_member(&record.name,&record.digest)).chain(record.dependencies.iter().map(|(name,digest)|dependency_member(name,digest))).chain(record.retired_membership.iter().flatten().cloned()) {
-                if let Some(&index)=lookup.get(&member){let missing=&mut audit.missing[index];missing.covered=Some(missing.covered.unwrap_or(false)||held);}
+            let path=directory.join(name);let record=load(&path)?;
+            let held=!retired(cfg,root,&record.record.name)?;
+            let mut read=0usize;
+            if (audit.missing.len() as u64).saturating_mul(64)<=record.count().max(64) {
+                // few missing versions: a lookup each in this record's pages
+                for missing in audit.missing.iter_mut() {
+                    let digest:[u8;32]=hex::decode(&missing.digest).map_err(bad)?.try_into().map_err(|_|bad("invalid missing-version digest"))?;
+                    if record.covers(&missing.name,&digest,&mut |n|{read+=n;pace(n)})? {missing.covered=Some(missing.covered.unwrap_or(false)||held);}
+                }
+            } else {
+                record.each_member(&mut |n|{read+=n;pace(n)},&mut |member|{
+                    if let Some(&index)=lookup.get(&member){let missing=&mut audit.missing[index];missing.covered=Some(missing.covered.unwrap_or(false)||held);}Ok(())
+                })?;
             }
+            bytes=bytes.saturating_add(read.max(1));
             audit.cookie=entry.offset();scanned+=1;
         }
     }
@@ -553,10 +740,9 @@ pub fn prepare_release(cfg:&BoxConfig,root:&Path,old:&Path,new:&Path,pace:&mut d
     if !missing.is_empty(){
         match fs::read_dir(state.join("commits")) {
             Ok(entries)=>for entry in entries {
-                let entry=entry?;let commitment:Commitment=serde_json::from_slice(&commonty_storage::retention::read_metadata_paced(&entry.path(),pace)?).map_err(bad)?;
-                if entry.path()!=state.join(committed_path(&commitment.name)){return Err(bad("root commitment ledger identity mismatch"));}
-                let held=!retired(cfg,root,&commitment.name)?;
-                for ((name,digest),covered) in &mut missing{if covers(&commitment,name,digest)?{*covered=Some(covered.unwrap_or(false)||held);}}
+                let entry=entry?;let commitment=load(&entry.path())?;
+                let held=!retired(cfg,root,&commitment.record.name)?;
+                for ((name,digest),covered) in &mut missing{if covers(&commitment,name,digest,pace)?{*covered=Some(covered.unwrap_or(false)||held);}}
             },Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e),
         }
     }
@@ -583,11 +769,12 @@ pub fn refresh_retirements(cfg:&BoxConfig)->io::Result<()> {
         let state=journal(&root);
         let names=scheduled_names(&root,&state.join("commits"),"retirements",16,generation(&state)?)?;
         for name in names {
-            let commitment:Commitment=serde_json::from_slice(&read_bounded(state.join("commits").join(name))?).map_err(bad)?;
-            if retired(cfg,&root,&commitment.name)? {
-                if commitment.retired_membership.is_none(){let mut compact=commitment;compact.retired_membership=Some(compact_membership(&compact.dependencies));compact.dependencies.clear();compact.envelope.clear();save_commitment(&root,compact)?;}
+            let held=load(&state.join("commits").join(name))?;
+            if retired(cfg,&root,&held.record.name)? {
+                if !held.retired(){compact_commitment(&root,&held.record.name)?;}
                 continue;
             }
+            let commitment=held.record;
             if !rootfs::is_file(&root,&format!(".retained-v1/retired-commits/{}",blake3::hash(commitment.name.as_bytes()).to_hex()))?{
                 if let Some((record,successor))=commonty_storage::retention_lifecycle::validated_pending_retirement(&root,&commitment.name)? {
                     let successor=rootfs::read(&root,&successor)?;
@@ -656,7 +843,7 @@ fn migrate_namespaces(root:&Path,cfg:&BoxConfig)->io::Result<()> {
     let entries=match fs::read_dir(state.join("commits")){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
     let mut namespaces=std::collections::BTreeMap::<String,NamespaceState>::new();
     for entry in entries {
-        let commitment:Commitment=serde_json::from_slice(&read_bounded(entry?.path())?).map_err(bad)?;
+        let commitment=load(&entry?.path())?.record;
         if commitment.envelope.is_empty(){if retired(cfg,root,&commitment.name)?{continue;}return Err(bad("unexpired root commitment lacks its envelope"));}
         let anchors=envelope_anchors(&commitment.envelope)?;
         let next=if commitment.name.starts_with("s/") {
@@ -774,7 +961,7 @@ mod tests {
         assert_eq!(fs::metadata(outside.path().join(&file)).unwrap().permissions().mode()&0o777,0o600);
         assert_eq!(fs::metadata(outside.path()).unwrap().permissions().mode(),outside_mode);
         // the proof file itself as a symlink: replaced, the target untouched
-        fs::remove_file(&proofs).unwrap();fs::create_dir(&proofs).unwrap();symlink(outside.path().join(&file),proofs.join(&file)).unwrap();
+        commonty_storage::nofollow::remove_file(&proofs).unwrap();fs::create_dir(&proofs).unwrap();symlink(outside.path().join(&file),proofs.join(&file)).unwrap();
         let bytes=latch_receipt(dir.path(),namespace,&key(dir.path()).unwrap()).unwrap();
         assert_eq!(fs::read(outside.path().join(&file)).unwrap(),b"secret");
         assert_eq!(fs::metadata(outside.path().join(&file)).unwrap().permissions().mode()&0o777,0o600);
@@ -919,6 +1106,62 @@ mod tests {
         updated.audit.complete=true;fs::write(&checkpoint,serde_json::to_vec(&updated).unwrap()).unwrap();
         assert_eq!(prepare_release_resumable(&cfg,root.path(),old.path(),new.path(),bindings,&mut |_|{}).err().unwrap().kind(),io::ErrorKind::WouldBlock,"tampered completion cannot bypass the fresh source scan");
     }
+    // regression: a chunked receipt (pins past the inline limit) carries no
+    // inline pins, and the root's copy of the commitment was saved with none
+    #[test]
+    fn a_chunked_receipt_records_every_dependency_from_the_snapshot_ledger() {
+        use commonty_storage::{pin_ledger,recovery_certificate::Receipt};
+        let root=tempfile::tempdir().unwrap();let snapshot=tempfile::tempdir().unwrap();
+        let prefix=format!("o/{}/","ab".repeat(32));let name=format!("{prefix}recovery/commits/{:064x}",5);
+        let deps:Vec<Dep>=(0..12_000u32).map(|i|Dep(format!("{prefix}pieces/{i:08x}"),*blake3::hash(&i.to_le_bytes()).as_bytes())).collect();
+        let commit=[5u8;32];
+        let ledger=pin_ledger::stage(snapshot.path(),&name,&hex::encode(commit),deps.iter().cloned().map(Ok),None,None).unwrap();
+        atomic_write(snapshot.path(),&pin_ledger::manifest_path(&name),&pin_ledger::encode(&ledger).unwrap(),None).unwrap();
+        let relative:Vec<(String,[u8;32])>=deps.iter().map(|d|(d.0.strip_prefix(&prefix).unwrap().to_string(),d.1)).collect();
+        let receipt=Receipt::issue([1;32],commit,1,relative,&SigningKey::from_bytes(&[3;32])).unwrap();
+        assert!(receipt.dependencies.is_empty() && receipt.dependency_list.is_some(),"the receipt carries its pins as chunks");
+        remember_receipt(root.path(),snapshot.path(),&name,&serde_json::to_vec(&receipt).unwrap(),vec![]).unwrap();
+        let held=load_name(&journal(root.path()),&name).unwrap().unwrap();
+        assert_eq!(held.record.dependencies.count,12_000);
+        for d in deps.iter().step_by(997){assert!(held.covers(&d.0,&d.1,&mut |_|{}).unwrap());}
+    }
+    // the snapshot's ledger is the daemon's: a forged one is refused before use
+    #[test]
+    fn a_forged_snapshot_ledger_is_refused_before_any_dependency_is_used() {
+        use commonty_storage::{pin_ledger,recovery_certificate::Receipt};
+        let prefix=format!("o/{}/","ab".repeat(32));let name=format!("{prefix}recovery/commits/{:064x}",6);let commit=[6u8;32];
+        let honest:Vec<Dep>=(0..10u32).map(|i|Dep(format!("{prefix}pieces/{i:02}"),[i as u8;32])).collect();
+        let receipt=Receipt::issue([1;32],commit,1,honest.iter().map(|d|(d.0.strip_prefix(&prefix).unwrap().to_string(),d.1)).collect(),&SigningKey::from_bytes(&[3;32])).unwrap();
+        let write=|ledger_name:&str,digest:[u8;32],deps:Vec<Dep>|{
+            let snapshot=tempfile::tempdir().unwrap();let mut deps=deps;deps.sort();
+            let ledger=pin_ledger::stage(snapshot.path(),ledger_name,&hex::encode(digest),deps.into_iter().map(Ok),None,None).unwrap();
+            atomic_write(snapshot.path(),&pin_ledger::manifest_path(&name),&pin_ledger::encode(&ledger).unwrap(),None).unwrap();snapshot
+        };
+        let ok=write(&name,commit,honest.clone());receipted_ledger(ok.path(),&name,&receipt).unwrap();
+        let other=format!("{prefix}recovery/commits/{:064x}",7);
+        let mut outside=honest.clone();outside.push(Dep("o/someone-else/pieces/x".into(),[9;32]));
+        let mut dotted=honest.clone();dotted.push(Dep(format!("{prefix}pieces/../../etc"),[9;32]));
+        let mut extra=honest.clone();extra.push(Dep(format!("{prefix}pieces/zz"),[9;32]));
+        for (why,snapshot) in [("wrong name",write(&other,commit,honest.clone())),("wrong digest",write(&name,[8;32],honest.clone())),("outside the prefix",write(&name,commit,outside)),("dot-dot",write(&name,commit,dotted)),("not what was signed",write(&name,commit,extra)),("short",write(&name,commit,honest[..9].to_vec()))] {
+            assert!(receipted_ledger(snapshot.path(),&name,&receipt).is_err(),"{why} accepted");
+            let root=tempfile::tempdir().unwrap();
+            assert!(remember_receipt(root.path(),snapshot.path(),&name,&serde_json::to_vec(&receipt).unwrap(),vec![]).is_err(),"{why} remembered");
+            assert!(load_name(&journal(root.path()),&name).unwrap().is_none(),"{why} left a record");
+        }
+    }
+    #[test]
+    fn format_one_root_commitments_migrate_once_and_keep_every_obligation() {
+        let root=tempfile::tempdir().unwrap();let state=journal(root.path());fs::create_dir_all(state.join("commits")).unwrap();
+        let deps=vec![("o/member/pieces/a".to_string(),[1;32]),("o/member/pieces/b".to_string(),[2;32])];
+        let live=format!("o/member/recovery/commits/{:064x}",7);let gone=format!("o/member/recovery/commits/{:064x}",8);
+        fs::write(state.join(committed_path(&live)),serde_json::to_vec(&Commitment{name:live.clone(),digest:[7;32],dependencies:deps.clone(),retired_membership:None,envelope:vec![9;64]}).unwrap()).unwrap();
+        fs::write(state.join(committed_path(&gone)),serde_json::to_vec(&Commitment{name:gone.clone(),digest:[8;32],dependencies:vec![],retired_membership:Some(compact_membership(&deps)),envelope:vec![]}).unwrap()).unwrap();
+        assert_eq!(migrate_commitments(root.path()).unwrap(),2);
+        assert_eq!(migrate_commitments(root.path()).unwrap(),0,"a finished migration is a no-op");
+        let held=load_name(&state,&live).unwrap().unwrap();assert_eq!(held.record.envelope,vec![9;64]);assert!(!held.retired());
+        let retired=load_name(&state,&gone).unwrap().unwrap();assert!(retired.retired());
+        for (name,digest) in &deps {assert!(held.covers(name,digest,&mut |_|{}).unwrap());assert!(retired.covers(name,digest,&mut |_|{}).unwrap());assert!(!retired.covers(name,&[6;32],&mut |_|{}).unwrap());}
+    }
     #[test]
     fn retired_dependency_compaction_preserves_exact_membership_and_rejects_loss() {
         let root=tempfile::tempdir().unwrap();DirStore::create_local(root.path()).unwrap();prepare(&config(root.path())).unwrap();
@@ -927,10 +1170,10 @@ mod tests {
         let mut compact=Commitment{name:name.clone(),digest:[3;32],dependencies:vec![],retired_membership:Some(vec![]),envelope:vec![]};
         assert!(save_commitment(root.path(),compact).is_err(),"compaction may not omit any obligation");
         compact=Commitment{name:name.clone(),digest:[3;32],dependencies:vec![],retired_membership:Some(compact_membership(&deps)),envelope:vec![]};save_commitment(root.path(),compact).unwrap();
-        let record:Commitment=serde_json::from_slice(&read_bounded(journal(root.path()).join(committed_path(&name))).unwrap()).unwrap();
-        assert!(record.dependencies.is_empty()&&record.envelope.is_empty());
-        for (name,digest) in deps {assert!(covers(&record,&name,&hex::encode(digest)).unwrap());assert!(!covers(&record,&name,&hex::encode([8;32])).unwrap());}
-        assert!(covers(&record,&name,&hex::encode([3;32])).unwrap(),"commit identity survives compaction");
+        let record=load_name(&journal(root.path()),&name).unwrap().unwrap();
+        assert!(record.record.dependencies.count==0&&record.record.envelope.is_empty()&&record.retired());
+        for (name,digest) in deps {assert!(covers(&record,&name,&hex::encode(digest),&mut |_|{}).unwrap());assert!(!covers(&record,&name,&hex::encode([8;32]),&mut |_|{}).unwrap());}
+        assert!(covers(&record,&name,&hex::encode([3;32]),&mut |_|{}).unwrap(),"commit identity survives compaction");
     }
     #[test]
     fn root_scheduling_cookies_visit_bounded_pages_and_cycle_without_full_scan() {
@@ -1044,7 +1287,7 @@ fn complete_inventory(cfg:&BoxConfig,root:&Path,snapshot:&Path,namespace:&str)->
     let entries=match fs::read_dir(journal(root).join("commits")){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e)};
     let coverage=commonty_storage::retention::protection_coverage(snapshot,namespace)?;
     for entry in entries {
-        let commitment:Commitment=serde_json::from_slice(&read_bounded(entry?.path())?).map_err(bad)?;
+        let commitment=load(&entry?.path())?.record;
         if commitment.name.starts_with(&prefix) && !retired(cfg,root,&commitment.name)? && !coverage.covers(&commitment.envelope){return Ok(false);}
     }
     Ok(true)
@@ -1138,7 +1381,7 @@ pub fn drain_checkpoint_gc(cfg:&BoxConfig)->io::Result<()> {
             let prefix=format!("{}/",view.to_str().ok_or_else(||bad("non-UTF8 checkpoint scope"))?.trim_end_matches('/'));
             let mut index=commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&state),true)?;
             while budget>0 {let count=index.remove_memos(&prefix,budget.min(128))?;budget-=count;
-                if count==0{if !index.lookup(&checkpoint_view(&view))?.is_empty(){break;}fs::remove_file(entry.path())?;fs::File::open(state.join("verification-gc"))?.sync_all()?;break;}
+                if count==0{if !index.lookup(&checkpoint_view(&view))?.is_empty(){break;}commonty_storage::nofollow::remove_file(entry.path())?;fs::File::open(state.join("verification-gc"))?.sync_all()?;break;}
             }
         }
     }Ok(())

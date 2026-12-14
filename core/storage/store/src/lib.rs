@@ -24,6 +24,8 @@ pub mod recovery;
 pub mod recovery_list;
 pub mod recovery_certificate;
 pub mod nofollow;
+pub mod paged;
+pub mod pin_ledger;
 pub mod retention;
 pub mod retention_rpc;
 pub mod shared;
@@ -88,6 +90,13 @@ pub mod coverage;
 
 #[cfg(target_os="linux")]
 mod usage_index;
+/// The store changed `path`: its accounting cache re-examines it on the next
+/// slice. Every writer of a store's disk calls this after it writes, renames
+/// or removes; a slow background walk catches anything missed.
+pub fn note_change(path: &std::path::Path) {
+    #[cfg(target_os="linux")] usage_index::note(path);
+    #[cfg(not(target_os="linux"))] let _ = path;
+}
 
 pub mod reference_index;
 

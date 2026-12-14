@@ -475,6 +475,8 @@ in
       unitConfig.RequiresMountsFor = [ cfg.dataDir cfg.stateDir ];
       environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
       environment.RAYON_NUM_THREADS = "2";
+      # disposable accounting caches, rebuilt at start, on disk rather than in /tmp
+      environment.COMMONTY_USAGE_CACHE = "/var/cache/commonty-retention";
       serviceConfig = {
         Slice = lib.mkForce "commonty-storage.slice";
         MemoryMax = "20%";
@@ -492,6 +494,8 @@ in
         Group = "commonty-storage";
         RuntimeDirectory = "commonty-retention";
         RuntimeDirectoryMode = "0750";
+        CacheDirectory = "commonty-retention";
+        CacheDirectoryMode = "0700";
         UMask = "0077";
         Restart = "on-failure";
         ProtectSystem = "strict";
@@ -519,6 +523,7 @@ in
       after = [ "systemd-tmpfiles-setup.service" ];
       environment.COMMONTY_STORAGE_BOX_CONFIG = "${file}";
       environment.RAYON_NUM_THREADS = "2";
+      environment.COMMONTY_USAGE_CACHE = "/var/cache/commonty-retention-custodian";
       path = [ config.boot.zfs.package ];
       serviceConfig = {
         Slice = lib.mkForce "commonty-storage.slice";
@@ -532,6 +537,8 @@ in
         RuntimeDirectoryMode = "0750";
         StateDirectory = "commonty-retention-custodian";
         StateDirectoryMode = "0700";
+        CacheDirectory = "commonty-retention-custodian";
+        CacheDirectoryMode = "0700";
         UMask = "0077";
         Restart = "on-failure";
         NoNewPrivileges = true;

@@ -204,10 +204,55 @@
         {
           "id": "pin_lookup_reads_do_not_grow_with_unrelated_ledgers",
           "path": "core/storage/store/src/retention_lifecycle.rs"
+        },
+        {
+          "id": "a_built_list_reads_back_whole_and_from_any_position",
+          "path": "core/storage/store/src/paged.rs"
+        },
+        {
+          "id": "out_of_order_input_and_altered_pages_are_refused",
+          "path": "core/storage/store/src/paged.rs"
+        },
+        {
+          "id": "pages_on_disk_survive_a_crash_at_every_step_before_the_root",
+          "path": "core/storage/store/src/paged.rs"
+        },
+        {
+          "id": "an_external_sort_spills_runs_and_merges_them",
+          "path": "core/storage/store/src/paged.rs"
+        },
+        {
+          "id": "format_one_streams_and_its_digest_matches_the_file",
+          "path": "core/storage/store/src/pin_ledger.rs"
+        },
+        {
+          "id": "migration_survives_a_crash_at_every_step_and_is_idempotent",
+          "path": "core/storage/store/src/pin_ledger.rs"
+        },
+        {
+          "id": "a_staged_ledger_reads_back_after_publication",
+          "path": "core/storage/store/src/pin_ledger.rs"
+        },
+        {
+          "id": "a_million_pin_ledger_is_written_read_and_migrated_in_bounded_memory",
+          "path": "core/storage/store/tests/scale_pins.rs"
+        },
+        {
+          "id": "a_chunked_receipt_records_every_dependency_from_the_snapshot_ledger",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "format_one_root_commitments_migrate_once_and_keep_every_obligation",
+          "path": "core/storage/net/src/bin/retention/custodian.rs"
+        },
+        {
+          "id": "a_lost_index_is_rebuilt_from_staged_sources_and_intents",
+          "path": "core/storage/store/src/outbox.rs"
         }
       ],
       "gaps": [
-        "Hardware audit HW-04/HW-09 remediated: the storage-retention VM checks that repeated receipts and unsuccessful expiry queries create no snapshots, and root signed-time collection runs outside the custody lock. Receipt latency behind a large real-ZFS maintenance backlog is unmeasured."
+        "Hardware audit HW-04/HW-09 remediated: the storage-retention VM checks that repeated receipts and unsuccessful expiry queries create no snapshots, and root signed-time collection runs outside the custody lock. Receipt latency behind a large real-ZFS maintenance backlog is unmeasured.",
+        "Pin ledgers and root commitments have no entry cap (2026-12-13): sorted content-addressed pages behind an atomically written record; the 1,000,000-pin scale test runs in release with --ignored."
       ]
     },
     {
@@ -441,11 +486,11 @@
           "path": "core/storage/store/src/usage_index.rs"
         },
         {
-          "id": "lost_watch_fails_closed_then_reconstructs_from_authoritative_files",
+          "id": "an_out_of_band_change_is_picked_up_by_the_next_pass",
           "path": "core/storage/store/src/usage_index.rs"
         },
         {
-          "id": "new_subdirectory_is_watched_before_subsequent_changes",
+          "id": "new_out_of_band_subdirectories_are_found_by_the_walk",
           "path": "core/storage/store/src/usage_index.rs"
         },
         {
@@ -479,10 +524,19 @@
         {
           "id": "unreadable_or_oversized_size_caches_fall_back_to_listing",
           "path": "core/storage/net/src/bin/retention/snapshots.rs"
+        },
+        {
+          "id": "a_change_backlog_overflow_rebuilds_from_the_files",
+          "path": "core/storage/store/src/usage_index.rs"
+        },
+        {
+          "id": "a_million_entries_are_accounted_in_bounded_memory_without_per_name_watches",
+          "path": "core/storage/store/tests/scale_usage.rs"
         }
       ],
       "gaps": [
-        "Hardware audit HW-05 residual: byte reserves do not budget inodes, and large-history metadata throughput on real ZFS is unmeasured."
+        "Hardware audit HW-05 residual: byte reserves do not budget inodes, and large-history metadata throughput on real ZFS is unmeasured.",
+        "Accounting has no entry cap (2026-12-13): it is a disposable SQLite cache fed by the store's own writes and a slow background walk. A change made outside the store is counted only after the next walk pass, and canonical collection waits for such a pass."
       ]
     },
     {
@@ -573,7 +627,7 @@
         }
       ],
       "gaps": [
-        "Needs a decision: the authority's pin ledger is read whole (about 330,000 pins) and the accounting index caps a box at 100,000 entries, so one box cannot hold 200,000 bundles' pieces; a paged ledger and a scaling accounting cap are format changes. Commit and offline-recovery heap still grow with history (bounded at 9x and 6x the largest envelope)."
+        "Commit and offline-recovery heap still grow with history (bounded at 9x and 6x the largest envelope). The pin ledger and accounting caps were removed on 2026-12-13 (paged ledger, cache-backed accounting)."
       ]
     },
     {

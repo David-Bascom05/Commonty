@@ -629,6 +629,56 @@ mechanism implementation.
   a defect in the enforcement layer itself, or destruction of every
   holder's underlying disks.
 
+### Authoritative state and caches
+
+Rule (David, 2026-12-13): the file system is never put at risk.
+
+- Anything authoritative is kept in our own file format. That covers pin
+  ledgers, root commitments and their membership, namespace and lifecycle
+  records, queued-upload records, and anything else whose loss or corruption
+  could lose data or wrongly allow a delete. Our format means whole-file
+  `atomic_write` (temp file, flush, rename, directory flush), crash-fault
+  tests at every write step, strict no-follow reads on root paths, and an
+  independent audit before any destructive decision.
+- SQLite is allowed only for disposable caches. They are rebuilt from the
+  authoritative files at start and are never trusted for a delete decision.
+  Today these are the pin reference index (rebuilt on a disk's first open in
+  each process), the root custodian's commitment index (likewise), the
+  accounting cache (in the process's private cache directory, created empty
+  by every build) and the app's outbox name index (rebuilt from the staged
+  sources and intent files at app start).
+- No authoritative structure has an entry cap. Lists of any length are
+  sorted, content-addressed pages (`paged.rs`): a small root names its top
+  pages by digest, a lookup reads one page per level, and a full read holds
+  one page per level. A list's pages are written and flushed before the
+  record that names them, so that record's atomic write is the commit point;
+  older generations are removed only after it. A crash at any step leaves
+  the previous record whole, and a rerun completes or collects what was
+  stranded.
+
+The pin ledger (format 2) is a manifest at `.retained-v1/pins/<key>`: name,
+digest, page generation and the dependency tree. Its pages are under
+`.retained-v1/pin-pages/<key>/<generation>/`. A retirement names a ledger
+by its manifest's digest. A ledger migrated from format 1 (one JSON file
+holding every dependency) keeps that file's digest as `legacy`, so records
+made before the migration still name it until the ledger next changes. The
+root custodian's commitments (format 2) page their dependencies and, once
+retired, their membership hashes the same way under
+`commit-pages/<key>/<generation>/`. Both migrations run at start, one
+atomic record at a time. They are idempotent and resume where a crash left
+them. Format 1 stays readable, streaming, so snapshots taken before the
+migration still verify.
+
+Accounting is a cache. The store is the only writer of its disks: every
+write, rename and removal it performs notes the path, and the next
+accounting slice re-examines just those paths and their parent
+directories. A slow, paged, resumable walk of the whole tree catches
+anything else, such as an out-of-band change, on its next pass. The first
+pass is the build, and no total is exposed before it completes. No kernel
+watch is held per directory. Canonical collection, which removes the last
+copy of a payload, also waits for a full pass begun after its sweep
+started, so an alias that the store did not note still holds the payload.
+
 ### Verifiable retention time
 
 Design agreed 2026-12-12. The [retention protocol](storage-retention-protocol.md)
@@ -1273,6 +1323,6 @@ All storage processes, including privileged retention and snapshot authorities, 
 
 The current recovery protocol admits serialized envelopes up to 8 MiB, within the transport's 30 MiB frame limit including separately checked request overhead. Small personal snapshots retain the schema-1 inline encoding. Larger personal snapshots use schema 2: ordered authenticated 256 KiB encrypted metadata chunks, with their key sealed for the recovery key, device and member key in the signed root. Every metadata holder must pin every referenced chunk, including chunks referenced by embedded original envelopes, before a certificate or acknowledgement is valid. The compatibility catalog materializer has a separate 32 MiB decoded operation budget; chunking removes the former 1 MiB inline ceiling without making catalog heap growth unbounded. Embedded history still counts toward the root envelope ceiling. The personal inventory has a 16 MiB summary and 65,536-envelope bound, and sampling/export indexes have a 262,144-version bound. Exceeding those bounds is an explicit capacity/admission error. Catalogs above the decoded operation budget still require a streaming catalog representation; increasing that budget alone is not a scalability fix. These limits are new operational restrictions on the unreleased recovery implementation and must be reported when comparing implementation with the earlier specification.
 
-Resource regression oracles are part of mandatory release validation: unchanged saves and maintenance do no payload I/O, a small edit does not reread unrelated immutable payload, throttled repair does not reconstruct first, simultaneous degraded readers share reconstruction, oversized work is refused before amplified allocation, and authenticated expiry actually releases the last eligible inode. Kernel notification gaps invalidate incremental accounting rather than allowing stale undercounts. Maintenance remains resumable and bounded; local scheduling time never substitutes for independently authenticated expiry evidence.
+Resource regression oracles are part of mandatory release validation: unchanged saves and maintenance do no payload I/O, a small edit does not reread unrelated immutable payload, throttled repair does not reconstruct first, simultaneous degraded readers share reconstruction, oversized work is refused before amplified allocation, and authenticated expiry actually releases the last eligible inode. A change backlog past its byte budget rebuilds incremental accounting from the files rather than allowing stale undercounts. Maintenance remains resumable and bounded; local scheduling time never substitutes for independently authenticated expiry evidence.
 
 The [hardware remediation record](../internal/storage-hardware-remediation.md) tracks measured evidence and remaining validation. Physical-drive latency, endurance, thermal behavior and power-cut testing remain empirical results and must not be inferred from functional proofs or synthetic resource tests.
