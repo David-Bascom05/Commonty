@@ -513,7 +513,7 @@ export function decodeAccount(bytes) {
     let raw = r.bytes();
     let kind = null;
     if (v2) {
-      if (!raw.length || raw[0] > 3) throw new Error('account link: kind');
+      if (!raw.length || raw[0] > 7) throw new Error('account link: kind');
       kind = raw[0];
       raw = raw.subarray(1);
     }
@@ -550,9 +550,10 @@ export function decodeAccount(bytes) {
     let witness = null;
     let proof = null;
     let witnessed = null;
+    // and the protection mark after those (PROTECT1)
     const left = raw.length - l.at;
-    const handsOver = kind === null ? left === 256 : (kind & 1) === 1;
-    if (kind === null && left !== 256 && left !== 64) throw new Error('account link');
+    const handsOver = kind === null ? left === 256 || left === 264 : (kind & 1) === 1;
+    if (kind === null && ![64, 72, 256, 264].includes(left)) throw new Error('account link');
     if (handsOver) {
       newRoot = hex(l.raw(32));
       witness = hex(l.raw(32));
@@ -569,6 +570,8 @@ export function decodeAccount(bytes) {
       if (l.bytes().length > MOST_ARCHIVE) throw new Error('account link: archive too long');
       checkpoint = { root, vouched: lists[0], roots: lists[1], devices: lists[2] };
     }
+    const protectedMark = kind === null ? left === 72 || left === 264 : (kind & 4) === 4;
+    if (protectedMark && decoder.decode(l.raw(8)) !== 'PROTECT1') throw new Error('account link');
     const body = raw.subarray(0, l.at);
     if (newRoot !== null) {
       proof = l.raw(64);
@@ -576,7 +579,7 @@ export function decodeAccount(bytes) {
     }
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint });
+    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint, protected: protectedMark });
   }
   if (r.at !== bytes.length) throw new Error('account');
   // MOST_HAND_OVERS
@@ -660,7 +663,7 @@ const ACCOUNT_PART = 1024 * 1024;
 export const MOST_NAME = 64;
 export const MOST_SEALED = 160;
 export const MOST_PREV = 160;
-export const MOST_LINK_BYTES = 8 + 32 + 8 + 64 * (8 + 8 + MOST_NAME + 32 + 32) + 8 + 65 * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256;
+export const MOST_LINK_BYTES = 8 + 32 + 8 + 64 * (8 + 8 + MOST_NAME + 32 + 32) + 8 + 65 * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256 + 8;
 export const MOST_ACCOUNT_BYTES = 8 + 32 + 8 + 1024 * (8 + MOST_LINK_BYTES);
 // the body: the account in hex, in a little JSON
 export const MOST_ACCOUNT_BODY = 2 * MOST_ACCOUNT_BYTES + 1024;

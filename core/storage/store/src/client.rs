@@ -599,7 +599,6 @@ impl Client {
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save_keys()?;
         c.save()?;
-        c.latch_local()?;
         Ok(c)
     }
 
@@ -638,7 +637,6 @@ impl Client {
         device: Arc<dyn DeviceKey>,
     ) -> Result<Client, Error> {
         let c=Self::init_generated_with(dir,device_name,keys,device)?;
-        c.latch_local()?;
         Ok(c)
     }
 
@@ -691,7 +689,6 @@ impl Client {
         c.root = Some(keys);
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save()?;
-        c.latch_local()?;
         Ok(c)
     }
 
@@ -1286,6 +1283,11 @@ impl Client {
                 fs::remove_file(self.dir.join("recovery-pending"))?;
             }
         }
+        // a box's latch this device saw goes into the account, for devices
+        // that reach no latched box
+        if !self.account.protected() && self.protection_established() {
+            self.mark_account_protected()?;
+        }
         self.push_account();
         // the relay takes this device's requests once the Worker has an
         // account listing it: told now, not at the boxes' next round
@@ -1293,6 +1295,25 @@ impl Client {
             if let Some(svc) = &self.account_service {
                 svc.tell(&self.account.encode());
             }
+        }
+        Ok(())
+    }
+
+    // The account says from now on that it reached home-loss protection
+    // (Account::mark_protected), signed by this device while the account
+    // lists it; a chain that refuses one more device link keeps the latch
+    // alone until the root signs.
+    pub(crate) fn mark_account_protected(&mut self) -> Result<(), Error> {
+        if self.account.protected() || self.account.member(&self.device.public()).is_none() {
+            return Ok(());
+        }
+        if self.account.mark_protected(self.device.as_ref()).is_err() {
+            return Ok(());
+        }
+        self.save_keys()?;
+        self.push_account();
+        if let Some(svc) = &self.account_service {
+            svc.tell(&self.account.encode());
         }
         Ok(())
     }
@@ -5326,7 +5347,6 @@ pub fn finish_join_with(
     let mut c = Client::bare(dir, key, owner, cat);
     c.account = account;
     c.ring = ring;
-    c.latch_local()?;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
     c.save_keys()?;
     c.register(
@@ -5520,7 +5540,6 @@ pub fn finish_join_in(
     c.local = Some(local);
     c.account = account;
     c.ring = ring;
-    c.latch_local()?;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
     c.save_keys()?;
     for (b, s) in reached {
@@ -5634,7 +5653,6 @@ pub fn join_with_way_at(
     c.device = way;
     c.account = account;
     c.ring = ring;
-    c.latch_local()?;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
     for (b, s) in boxes {
         c.register(b.place, &b.path, &b.region, &b.home, &b.name, s);

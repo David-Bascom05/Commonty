@@ -97,11 +97,19 @@
           "path": "core/storage/store/tests/recovery.rs"
         },
         {
-          "id": "erased_client_import_cannot_bootstrap_on_a_new_unlatched_holder",
+          "id": "recovered_account_is_best_effort_until_a_box_holds_the_latch_then_never_falls_back",
           "path": "core/storage/store/tests/recovery.rs"
         },
         {
-          "id": "supplied_owner_keys_cannot_masquerade_as_new_bootstrap",
+          "id": "supplied_owner_keys_take_protection_from_the_boxes",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "recovered_device_reaching_only_an_unlatched_box_learns_protection_from_the_signed_account",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "recovered_one_home_account_stays_best_effort_and_saves",
           "path": "core/storage/store/tests/recovery.rs"
         },
         {

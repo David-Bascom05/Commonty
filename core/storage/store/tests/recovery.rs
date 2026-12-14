@@ -141,26 +141,71 @@ fn synthetic_round_trip_excludes_each_home_and_failure_preserves_prior_success()
 }
 
 #[test]
-fn erased_client_import_cannot_bootstrap_on_a_new_unlatched_holder() {
+fn recovered_account_is_best_effort_until_a_box_holds_the_latch_then_never_falls_back() {
     let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
-    attach(&mut c,3);c.put("protected",b"old independent homes").unwrap();c.flush().unwrap();
+    let stores=attach(&mut c,3);c.put("protected",b"old independent homes").unwrap();c.flush().unwrap();
     assert!(c.protection_status().established);drop(c);std::fs::remove_dir_all(original.path()).unwrap();
     let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
+    assert!(!recovered.protection_status().established,"no box seen yet: best effort");
     let new=attach(&mut recovered,1).pop().unwrap();assert!(!new.retention_protected("").unwrap());
-    assert!(recovered.protection_status().established);
-    assert!(!recovered.protection_status().current_protected);
+    assert!(!recovered.protection_status().established,"an unlatched box is no evidence of protection");
+    assert!(recovered.status().warnings.iter().any(|w|w.starts_with("BEST EFFORT")));
+    recovered.attach(200,"region","home0","box0",stores[0].clone());
+    assert!(recovered.protection_status().established,"a box holding the latch establishes protection");
+    stores[0].offline.store(true,Ordering::SeqCst);
+    assert!(recovered.protection_status().established,"the latch box away: never falls back");
     recovered.put("new",b"must await original policy and sufficient topology").unwrap();
     let _=recovered.flush();
     assert!(recovered.protection_status().established);assert!(recovered.protection_status().pending);
+    drop(recovered);
+    assert!(Client::open(restored.path()).unwrap().protection_status().established,"kept across restarts");
 }
 
 #[test]
-fn supplied_owner_keys_cannot_masquerade_as_new_bootstrap() {
-    let original=tempfile::tempdir().unwrap();let (_,key)=Client::init(original.path(),"owner").unwrap();
+fn recovered_device_reaching_only_an_unlatched_box_learns_protection_from_the_signed_account() {
+    let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
+    let stores=attach(&mut c,3);c.put("protected",b"old independent homes").unwrap();c.flush().unwrap();
+    assert!(c.protection_status().current_protected);
+    assert!(commonty_storage::account::Account::decode(&stores[0].get("account").unwrap()).unwrap().protected(),
+        "reaching protection is written into the signed account");
+    drop(c);
+    // a box holding the account but no latch (added later, or away at the latch)
+    let unlatched=Arc::new(MemStore::retaining(256<<20));
+    unlatched.put("account",&stores[0].get("account").unwrap()).unwrap();
+    let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
+    recovered.attach(300,"region","home9","box9",unlatched.clone());
+    let _=recovered.sync();
+    assert!(!unlatched.retention_protected("").unwrap());
+    assert!(recovered.protection_status().established,"the signed account says protected");
+    recovered.put("new",b"never lands at best effort").unwrap();let _=recovered.flush();
+    assert!(recovered.protection_status().pending);
+    assert!(unlatched.list("pieces/").unwrap().is_empty(),"no unprotected piece was written");
+}
+
+#[test]
+fn supplied_owner_keys_take_protection_from_the_boxes() {
+    let original=tempfile::tempdir().unwrap();let (mut owner,key)=Client::init(original.path(),"owner").unwrap();
+    let stores=attach(&mut owner,3);owner.put("file",b"protected").unwrap();owner.flush().unwrap();
+    assert!(owner.protection_status().established);
     let imported=tempfile::tempdir().unwrap();
-    let c=Client::init_keys_with(imported.path(),"import",&Keys::from_recovery(&key).unwrap(),
+    let mut c=Client::init_keys_with(imported.path(),"import",&Keys::from_recovery(&key).unwrap(),
         Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([91;32]))).unwrap();
+    assert!(!c.protection_status().established);
+    c.attach(100,"region","home0","box0",stores[0].clone());
     assert!(c.protection_status().established);assert!(c.protection_status().pending);
+}
+
+#[test]
+fn recovered_one_home_account_stays_best_effort_and_saves() {
+    let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
+    let store=attach(&mut c,1).pop().unwrap();c.put("old",b"one house").unwrap();c.flush().unwrap();
+    assert!(!c.protection_status().established);drop(c);
+    let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
+    recovered.attach(100,"region","home0","box0",store.clone());recovered.sync().unwrap();
+    assert!(!recovered.protection_status().established);
+    assert_eq!(recovered.get("old").unwrap(),b"one house");
+    recovered.put("new",b"still saved").unwrap();recovered.flush().unwrap();
+    assert!(!recovered.protection_status().established);assert!(!store.retention_protected("").unwrap());
 }
 
 #[test]

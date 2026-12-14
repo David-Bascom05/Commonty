@@ -8,6 +8,8 @@
   # its first (tests/storage/disks.nix)
   only ? null,
   disks ? { },
+  # boxes moved to a third home, behind its own address (tests/storage/protected.nix)
+  thirdHome ? [ ],
 }:
 { pkgs, lib, ... }:
 let
@@ -15,7 +17,17 @@ let
   extra = name: disks.${name} or 0;
   # test keys, made by core/storage/net/examples/fixture.rs and checked in
   # core/storage/net/src/config.rs (places_are_what_the_worker_computes)
-  boxes = lib.filterAttrs (n: _: only == null || lib.elem n only) allBoxes;
+  boxes = lib.mapAttrs (
+    n: b:
+    if lib.elem n thirdHome then
+      b
+      // {
+        home = 3;
+        ip = "10.3.0.${lib.last (lib.splitString "." b.ip)}";
+      }
+    else
+      b
+  ) (lib.filterAttrs (n: _: only == null || lib.elem n only) allBoxes);
   allBoxes = {
     a1 = {
       seed = "11";
@@ -86,6 +98,15 @@ let
         city = "Berlin";
       };
       address = "203.0.113.2";
+    };
+    "3" = {
+      cf = {
+        continent = "AS";
+        country = "JP";
+        regionCode = "13";
+        city = "Tokyo";
+      };
+      address = "192.0.2.3";
     };
   };
   service = pkgs.runCommand "storage-service" { } ''
@@ -274,7 +295,8 @@ in
       virtualisation.vlans = [
         1
         2
-      ];
+      ]
+      ++ lib.optional (thirdHome != [ ]) 3;
       networking.interfaces."eth1".ipv4.addresses = lib.mkForce [
         {
           address = cloudIp 1;
@@ -287,6 +309,14 @@ in
           prefixLength = 24;
         }
       ];
+      networking.interfaces."eth3" = lib.mkIf (thirdHome != [ ]) {
+        ipv4.addresses = lib.mkForce [
+          {
+            address = cloudIp 3;
+            prefixLength = 24;
+          }
+        ];
+      };
       networking.firewall.allowedTCPPorts = [
         8787
         8788

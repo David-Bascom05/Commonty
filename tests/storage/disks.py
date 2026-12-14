@@ -65,8 +65,7 @@ def device(d):
     # device in the account and gives that to the Worker, which says where
     # boxes are only to keys it knows; nothing is placed on an unlocated box
     laptop.succeed(f"{env} commonty-storage sync")
-    # a recovered account is protected: the owner pins each box's home (one
-    # house here), and only pinned boxes take pieces (docs/internal/storage-implementation.md)
+    # the owner pins each box's home (one house here)
     for name in boxes:
         laptop.succeed(f"{env} commonty-storage protect-home {name} NA-US-northeast house")
 
@@ -102,6 +101,8 @@ with subtest("each box takes a piece before either takes a second, never two on 
         timeout=120,
     )
     laptop.succeed("commonty-storage put /tmp/movie movie", "commonty-storage sync")
+    # one home is never enough for home-loss protection: best effort, and said so
+    assert "BEST EFFORT" in laptop.succeed("commonty-storage status")
     now = held()
     stripes = {s for by in now.values() for s in by}
     assert stripes, now

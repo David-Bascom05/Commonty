@@ -388,9 +388,20 @@ impl Client {
         Ok(self.protection_places()?.into_iter().filter(|p|p.home!=0).map(|p|(p.id,(p.home,p.region))).collect())
     }
 
+    // a recovered or joined device: best effort until its signed account says
+    // protected, or a box holds the latch (or a record a witness,
+    // bootstrap_policy); the first seen is kept
     pub fn protection_established(&self) -> bool {
-        self.dir.join(POLICY).exists()
-            || self.stores.values().any(|s| s.retention_protected("").unwrap_or(false))
+        if self.dir.join(POLICY).exists() { return true; }
+        if self.account.protected() {
+            let _ = self.latch_local();
+            return true;
+        }
+        if self.stores.values().any(|s| s.retention_protected("").unwrap_or(false)) {
+            let _ = self.latch_local();
+            return true;
+        }
+        false
     }
 
     fn recovery_ack_hash(&self)->Result<String,Error> {
@@ -1009,6 +1020,7 @@ impl Client {
             }
             if latched.len()<2 { return Err(Error::Refused("protected policy is pending durable home-diverse latches".into())); }
             self.latch_local()?;
+            self.mark_account_protected()?;
             atomic_write(&self.dir, ACK, self.recovery_ack_hash()?.as_bytes(),self.faults.as_deref())?;
         }
         Ok(self.protection_status())

@@ -1808,7 +1808,7 @@ test('account bodies are bounded as read', async () => {
 // The bounds on one link, and so on a whole account, match the boxes'
 test('an account body takes the longest chain the bounds allow', async () => {
   const { MOST_LINK_BYTES, MOST_ACCOUNT_BYTES, MOST_ACCOUNT_BODY } = await import('./worker.js');
-  assert.equal(MOST_LINK_BYTES, 22728, 'account.rs MOST_LINK_BYTES');
+  assert.equal(MOST_LINK_BYTES, 22736, 'account.rs MOST_LINK_BYTES');
   assert.ok(MOST_ACCOUNT_BODY >= 2 * MOST_ACCOUNT_BYTES + 32, 'the longest account in hex, with its JSON');
 });
 
