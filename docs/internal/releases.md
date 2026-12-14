@@ -19,14 +19,23 @@ plain downloads.
 
 Nothing is signed for a commit GitHub has not passed. Before signing,
 `commonty release`, `commonty approve` and `app/sign-update.sh` ask GitHub
-about the exact commit being released. It must be on main (GitHub's compare
-API: main is that commit or comes after it), and the newest run of each
-required workflow (`app`, `os`, `proofs`, `storage`; `REQUIRED` in
-`core/cli/src/releases/checks.rs`) for the push of that commit to main must
-have finished with success. Pending, failed, cancelled, skipped or missing
-refuse. Runs on other branches, pull requests and manual dispatches do not
-count: they ran workflow files the commit's author could pick. Only a commit
-that was the head of a push to main has those runs. `commonty checks <commit>`
+about the exact commit being released:
+
+- main is protected, and its protection requires at least one status check
+  (`branches/main/protection`, today `required`). No protection, or none
+  required, refuses.
+- No tag is named main, and the commit is on the branch main: the branches
+  API names main's commit, and GitHub's compare of the two says main is the
+  commit or comes after it.
+- The newest run of each workflow of the floor (`app`, `os`, `proofs`,
+  `storage`; `REQUIRED` in `core/cli/src/releases/checks.rs`) for the push of
+  that commit to main, in this repository, finished with success; and each
+  check the protection requires ran in those runs and passed every time.
+
+Pending, failed, cancelled, skipped or missing refuse. Runs on other branches,
+forks, pull requests and manual dispatches do not count: they ran workflow
+files the commit's author could pick. Only a commit that was the head of a
+push to main has those runs. `commonty checks <commit>`
 asks the same question on its own.
 
 The release stays bound to that commit and its artifacts: `release.json`

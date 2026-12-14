@@ -16,16 +16,17 @@ untested builds from being released.
   nothing.
 - Before signing, the release tools (`commonty release`, `commonty approve`,
   `app/sign-update.sh`, `app/android/sign-release.sh`) ask GitHub about the
-  exact commit being released. It must be on main, and the newest run of each
-  required workflow for the push of that commit to main must have finished
-  with success. Pending, failed, cancelled, skipped or missing refuse, and
-  nothing is signed. Runs on other branches, pull requests and manual
-  dispatches do not count. `commonty checks <commit>` asks the same question
-  alone.
-- The required list is fixed in the signing tool, not read from the commit.
-  main has no branch protection or rulesets today, so a commit merged to main
-  can still change what its own workflows check; protecting main is an open
-  decision.
+  exact commit being released. main must be protected (since 2026-12-14:
+  pull requests required, the status check `required`, no force pushes or
+  deletions) and its protection must name at least one check; no tag may be
+  named main; the commit must be on the branch main. The required checks are
+  the union of what main's protection names and a floor fixed in the signing
+  tool (the `app`, `os`, `proofs` and `storage` workflows), never read from
+  the commit. Each must have passed in this repository's runs for the push of
+  that commit to main. Pending, failed, cancelled, skipped or missing refuse,
+  and nothing is signed. Runs on other branches, forks, pull requests and
+  manual dispatches do not count. `commonty checks <commit>` asks the same
+  question alone.
 - The release stays bound to the commit and its artifacts: `release.json`
   carries the commit and each box's exact closure; an app package's signature
   names its version and commit. Rebuilding or changing an artifact after the

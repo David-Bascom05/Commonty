@@ -218,29 +218,22 @@ impl Client {
         Ok(Client::new(API, &token, Pace::default()))
     }
 
-    /// GitHub's comparison of two commits: `status` says where `head` is
-    /// from `base` (ahead, behind, identical or diverged)
-    pub fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Value> {
-        let url = format!(
-            "{}/repos/{repo}/compare/{base}...{head}?per_page=1",
-            self.api
-        );
+    /// One answer of the REST API, at a path under the API's root
+    pub fn get(&self, path: &str) -> Result<Value> {
+        let url = format!("{}/{path}", self.api);
         self.expect("GET", &url, Body::None, &[200])?.json()
     }
 
-    /// Every workflow run on exactly this commit
-    pub fn runs(&self, repo: &str, sha: &str) -> Result<Vec<Value>> {
+    /// Every item of a paged list that GitHub wraps in an object under `key`
+    /// (`workflow_runs`, `check_runs`)
+    pub fn listed(&self, path: &str, key: &str) -> Result<Vec<Value>> {
         let mut all = Vec::new();
+        let join = if path.contains('?') { '&' } else { '?' };
         for page in 1.. {
-            let url = format!(
-                "{}/repos/{repo}/actions/runs?head_sha={sha}&per_page=100&page={page}",
-                self.api
-            );
-            let answer = self.expect("GET", &url, Body::None, &[200])?.json()?;
-            let list = answer["workflow_runs"]
+            let list = self.get(&format!("{path}{join}per_page=100&page={page}"))?[key]
                 .as_array()
                 .cloned()
-                .context("a list of runs")?;
+                .with_context(|| format!("a list of {key}"))?;
             let more = list.len() == 100;
             all.extend(list);
             if !more {
