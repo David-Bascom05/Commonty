@@ -747,19 +747,38 @@ fn run_box_names(
         // my own copies: read in full when their turn comes, else their header
         // and length, and in full when those look wrong; one bad in full is
         // thrown away (and rebuilt), a good one the record forgot is put back
+        // The owner's record lets a copy of mine go when it keeps the piece at
+        // a higher place, and its device had seen the rebuild that made my
+        // copy (a record signed before it decided about another copy; the
+        // Worker excuses a dropped rebuild on no other record)
+        let keep = fresh_keep(fleet, &st, me, owner);
+        let lets_go = |st: &Stripe, i: u32| -> Option<u64> {
+            let kp = keep.as_ref()?;
+            let y = give_way_to(&kp.kept, i as u64, my_place)?;
+            let lease = Lease { owner: owner.owner, bundle: st.bundle, k: st.k, m: st.m, piece: i as u64 };
+            let rebuilt_here = mine
+                .get(&receipt_name(&st.bundle, st.k, st.m, i as u64))
+                .ok()
+                .and_then(|b| Receipt::decode(&b).ok())
+                .filter(|r| r.lease == lease && r.place == my_place && arbiter.trusts(r))
+                .map_or(0, |r| r.gen);
+            (kp.seen.get(i as usize).copied().unwrap_or(0) >= rebuilt_here).then_some(y)
+        };
         let mut own_good: BTreeSet<u32> = BTreeSet::new();
         for i in 0..st.n() {
             let pname = piece_name(&st.bundle, st.k, st.m, i);
             if !mine.exists(&pname).unwrap_or(false) {
                 continue;
             }
+            let listed = st.holders.iter().any(|h| h.piece == i as u64 && h.place == my_place);
             let good = if h.full.due(&st.bundle, i, now) || !shape_ok(mine.as_ref(), &st, i) {
                 good_piece(mine.as_ref(), &st, i).is_some()
             } else {
                 true
             };
             if !good {
-                report.bad_pieces += 1;
+                // a damaged copy kept as evidence (below) is counted once, while listed
+                if listed { report.bad_pieces += 1; }
                 let _ = mine.delete(&pname);
                 // Retention may atomically restore a pinned alias from its
                 // verified archive instead of removing it. A bad copy it keeps
@@ -773,11 +792,12 @@ fn run_box_names(
                 }
             }
             own_good.insert(i);
-            if !st
-                .holders
-                .iter()
-                .any(|h| h.piece == i as u64 && h.place == my_place)
-            {
+            // a copy the owner let go stays out of the record while retention
+            // keeps its bytes: put back, it would be let go again every round
+            if !listed && lets_go(&st, i).is_some_and(|y| fleet.store(y).is_some_and(|s| good_piece(s.as_ref(), &st, i).is_some())) {
+                continue;
+            }
+            if !listed {
                 st.holders.push(Holder {
                     piece: i as u64,
                     place: my_place,
@@ -908,12 +928,8 @@ fn run_box_names(
         // keeps the piece at a higher place, whose copy checks out in full now,
         // and the rest is proven to stand without it. The Worker and the
         // holder lists cannot make a box delete a good copy.
-        let keep = fresh_keep(fleet, &st, me, owner);
         for i in 0..st.n() {
-            let Some(y) = keep
-                .as_ref()
-                .and_then(|kp| give_way_to(&kp.kept, i as u64, my_place))
-            else {
+            let Some(y) = lets_go(&st, i) else {
                 continue;
             };
             let pname = piece_name(&st.bundle, st.k, st.m, i);
@@ -922,19 +938,6 @@ fn run_box_names(
                     .store(y)
                     .is_some_and(|s| good_piece(s.as_ref(), &st, i).is_some())
             {
-                continue;
-            }
-            // A copy rebuilt here goes only on a record whose device had seen
-            // that rebuild: one signed before it decided about another copy
-            // (the Worker excuses a dropped rebuild on no other record)
-            let lease = Lease { owner: owner.owner, bundle: st.bundle, k: st.k, m: st.m, piece: i as u64 };
-            let rebuilt_here = mine
-                .get(&receipt_name(&st.bundle, st.k, st.m, i as u64))
-                .ok()
-                .and_then(|b| Receipt::decode(&b).ok())
-                .filter(|r| r.lease == lease && r.place == my_place && arbiter.trusts(r))
-                .map_or(0, |r| r.gen);
-            if keep.as_ref().is_some_and(|kp| kp.seen.get(i as usize).copied().unwrap_or(0) < rebuilt_here) {
                 continue;
             }
             if !st

@@ -302,8 +302,6 @@ with subtest("it comes back: one copy of each stays in the records once the lapt
         assert any(p in pieces(n) for n in named), p
     said = "".join(named[n].succeed("journalctl -u commonty-storage --no-pager") for n in named)
     assert re.search(r"(removed|retained) [1-9]", said), "no box reported letting a copy go"
-    # from here on, what the boxes hold includes those retained copies
-    total = sum(len(pieces(n)) for n in named)
     fresh_read()
 
 with subtest("a box with changed and missing data fails its checks and loses nothing"):
@@ -404,8 +402,6 @@ EOF""".replace("OWNER", owner),
 
     until("repair puts every piece back", whole_again)
     fresh_read()
-    # from here on, what the boxes hold includes the damaged copies kept
-    total = sum(len(pieces(n)) for n in named)
 
 with subtest("this box is mine: each member sees their own boxes, renames one, removes one and loses nothing"):
     theirs = "COMMONTY_STORAGE_DIR=/tmp/other"
@@ -458,9 +454,14 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     print(laptop.succeed(f"commonty-storage mine remove {gone}"))
     assert named_boxes() == [("a1", "loft")]
 
+    # the pieces the newest records list on a box (a copy a commitment pins
+    # stays on it, retained, outside the records, until the pin expires)
+    def listed_on(name):
+        return {(b, i) for b, (_, hs) in records().items() for i, place in hs if str(place) == str(boxes[name]["place"])}
+
     def drained():
         laptop.succeed("commonty-storage mine")
-        return not pieces(gone)
+        return not listed_on(gone)
 
     try:
         until(f"the first owner's pieces off {gone}", drained)
@@ -470,15 +471,15 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
         print(laptop.execute("commonty-storage mine; commonty-storage status 2>&1")[1])
         raise
     assert space(gone, other) == others_on_b2
-    # every stripe still has all its pieces, on the other boxes
-    assert sum(len(pieces(n)) for n in named) == total, {n: len(pieces(n)) for n in named}
+    # every stripe still has all its pieces, whole, on the other boxes
+    assert whole_again(), records()
     fresh_read()
     # its record stays, marked removed and sealed like any: nothing new goes there
     assert len(listed()) == 3
     laptop.succeed("commonty-storage mine")
     laptop.succeed("head -c 3000000 /dev/urandom > /tmp/later", "commonty-storage put /tmp/later later")
     laptop.succeed("commonty-storage sync", "commonty-storage mine")
-    assert not pieces(gone)
+    assert not listed_on(gone), records()
     # the spare still counts: a box lost, everything reads
     a1.succeed("systemctl stop commonty-storage")
     files.append("later")
