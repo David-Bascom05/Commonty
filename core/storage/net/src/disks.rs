@@ -88,7 +88,7 @@ impl PieceStore for Watched {
         self.up()?;
         self.inner.free()
     }
-    fn takes_checkpoints(&self) -> bool {
+    fn takes_checkpoints(&self) -> io::Result<bool> {
         self.inner.takes_checkpoints()
     }
     fn space(&self) -> io::Result<(u64, u64)> {

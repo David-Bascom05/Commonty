@@ -231,6 +231,8 @@ pub struct Client {
     // it from the checked log): a chain from a checkpoint is taken only from
     // this root or the root of the chain held, never for its length
     pub root_anchor: Option<Key>,
+    // each box's word on taking chains from a checkpoint, by place
+    checkpoint_caps: HashMap<u64, bool>,
     // what a sync last told each place of this device's catalog (its change
     // key, when), and which of the other devices' catalogs it took in (their
     // marks): a sync with nothing new writes and reads no catalog
@@ -682,6 +684,7 @@ impl Client {
             held: false,
             stripped: false,
             root_anchor: None,
+            checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
             health_told: Mutex::new(None),
@@ -1035,10 +1038,36 @@ impl Client {
     // set up with one, the generations sealed to it taken in, devices that
     // left retired, and the chain given to boxes that lack it. A device the
     // account no longer lists is refused: it was revoked.
-    // every box this device writes to takes chains from a checkpoint
-    // (storage.md, Checkpoints): until then none is written
-    fn boxes_take_checkpoints(&self) -> bool {
-        !self.stores.is_empty() && self.stores.values().all(|s| s.takes_checkpoints())
+    // Every box this device writes to takes chains from a checkpoint
+    // (storage.md, Checkpoints): until then none is written, since a chain
+    // holding one is one an older box cannot read at all. Each box's answer
+    // is kept; a box that does not answer is asked again (twice now, then at
+    // the next look) and never counts as old for it
+    fn boxes_take_checkpoints(&mut self) -> bool {
+        if self.stores.is_empty() {
+            return false;
+        }
+        let places: Vec<u64> = self.stores.keys().copied().collect();
+        for p in places {
+            if self.checkpoint_caps.contains_key(&p) {
+                continue;
+            }
+            let s = self.stores[&p].clone();
+            if let Some(v) = (0..2).find_map(|_| s.takes_checkpoints().ok()) {
+                self.checkpoint_caps.insert(p, v);
+            }
+        }
+        self.old_boxes().is_empty()
+    }
+
+    // the boxes known (by their own answer) to be too old for checkpoints:
+    // what to update or remove before the account's chain is kept short
+    pub fn old_boxes(&self) -> Vec<String> {
+        self.stores
+            .keys()
+            .filter(|p| self.checkpoint_caps.get(p) == Some(&false))
+            .map(|p| self.cat.boxes.iter().find(|b| b.place == *p).map_or_else(|| p.to_string(), |b| b.name.clone()))
+            .collect()
     }
 
     // the root this device stands on besides its own chain's: the users

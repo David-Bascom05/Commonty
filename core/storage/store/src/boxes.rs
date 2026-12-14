@@ -30,9 +30,10 @@ pub trait PieceStore: Send + Sync {
     }
     // whether the store takes account chains from a checkpoint (CTYACCT2,
     // storage.md, Checkpoints): a box says so (`FEATURE_CHECKPOINTS`), one
-    // too old to read them does not; a store that checks no chain takes any
-    fn takes_checkpoints(&self) -> bool {
-        true
+    // too old to read them answers without saying; an error is neither (ask
+    // again). A store that checks no chain takes any
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -556,7 +557,7 @@ impl PieceStore for Scoped {
     fn free(&self) -> io::Result<u64> {
         self.inner.free()
     }
-    fn takes_checkpoints(&self) -> bool {
+    fn takes_checkpoints(&self) -> io::Result<bool> {
         self.inner.takes_checkpoints()
     }
     fn space(&self) -> io::Result<(u64, u64)> {

@@ -133,6 +133,8 @@ pub struct AccountView {
     /// the account's chain is long: typing the recovery key once writes a
     /// checkpoint it starts from (storage.md, Checkpoints)
     pub checkpoint_due: bool,
+    /// boxes too old to take a checkpoint: named while one is due
+    pub old_boxes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

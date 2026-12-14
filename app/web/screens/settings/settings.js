@@ -93,9 +93,11 @@ function recoveryRow() {
   // devices make at most 10 changes in a row before the recovery key is typed once
   const left = status.account?.deviceChangesLeft ?? 10;
   const due = Boolean(status.account?.checkpointDue);
+  const old = status.account?.oldBoxes ?? [];
   const renew = !unfinished && !elsewhere && (left <= 3 || due);
   const meta = unfinished ? "Replacement not finished" : elsewhere ? "Used elsewhere to take your devices away: replace it now"
     : left <= 3 && renew ? `Your devices can add or remove ${left} more device${left === 1 ? "" : "s"}: type your recovery key once to reset this`
+    : renew && old.length ? `Update or remove ${old.join(", ")} first: ${old.length === 1 ? "it is" : "they are"} too old to keep your account's history short`
     : renew ? "Type your recovery key once to keep your account's history short"
     : undefined;
   const row = el("c-row", { icon: "recovery", title: "Recovery key", meta, action: unfinished ? "Finish" : renew ? "Type it" : "Replace" });
