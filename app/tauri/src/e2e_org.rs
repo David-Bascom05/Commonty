@@ -92,7 +92,7 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
         let secret = new_secret().unwrap();
         u.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
         d.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: name.into() }).unwrap();
-        d.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+        d.test_sign_up(pin()).unwrap();
         d
     };
     let ann = device("ann");

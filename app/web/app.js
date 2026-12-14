@@ -46,14 +46,14 @@ export let status = null;
 // back(), onSearch(text) for a search of its own }
 const screens = {
   login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
-  join: signin.join, pickName: signin.pickName, devicePin: signin.devicePin, recoveryShow: signin.recoveryShow,
+  join: signin.join, pickName: signin.pickName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
   locked: signin.locked,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
   files: files.files, file: files.file,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
-  licences: settings.licences, replaceRecovery: settings.replaceRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
+  licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
   games: games.games, gameServer: games.gameServer,
   ...computerScreens.screens,
@@ -127,16 +127,19 @@ function settle() {
   const s = status;
   const at = current?.screen.frame;
   if (!s.setUp) {
-    if (at === "gate" && current.name !== "recoveryShow") return;
+    if (at === "gate") return;
     if (s.joining) go("approve");
     else if (s.holding) go("pickName", { name: s.holding.name });
     else go("login");
   } else if (!s.unlocked) {
+    // signing in another way to set this device up again
+    if (at === "gate" && current.params?.again) return;
+    if (s.joining && current?.name === "approve") return;
     // a lock ends Photos' session: its picture addresses show nothing now
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
     if (current?.name !== "locked") go("locked");
-  } else if (at !== "app" && current?.name !== "recoveryShow") {
+  } else if (at !== "app") {
     go("home");
   }
 }

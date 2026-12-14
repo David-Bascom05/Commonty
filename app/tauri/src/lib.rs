@@ -38,6 +38,8 @@ mod e2e_mail;
 mod e2e_git;
 #[cfg(all(test, unix))]
 mod e2e_org;
+#[cfg(all(test, unix))]
+mod e2e_recovery;
 mod net;
 mod online;
 mod oslock;

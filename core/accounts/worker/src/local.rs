@@ -6,6 +6,7 @@
 use crate::service::Service;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,7 +17,9 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn one(stream: TcpStream, service: &Mutex<Service>) -> std::io::Result<()> {
+fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64) -> std::io::Result<()> {
+    // the peer as the Worker's CF-Connecting-IP names it
+    let source = stream.peer_addr().ok().map(|a| a.ip().to_string());
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -46,12 +49,13 @@ fn one(stream: TcpStream, service: &Mutex<Service>) -> std::io::Result<()> {
     };
     let reply = {
         let mut s = service.lock().unwrap_or_else(|e| e.into_inner());
-        s.handle(
+        s.handle_from(
+            source.as_deref(),
             &method,
             &path,
             query.as_deref(),
             &body,
-            now(),
+            now() + ahead.load(Ordering::SeqCst),
             &mut rand_core::OsRng,
         )
     };
@@ -79,13 +83,25 @@ pub fn serve(service: Service) -> std::io::Result<(SocketAddr, Arc<Mutex<Service
     Ok((addr, service))
 }
 
+// serve with a clock the test moves on: the seconds in `ahead` are added to
+// every request's time (a week's wait, without the week)
+pub fn serve_ahead(service: Service) -> std::io::Result<(SocketAddr, Arc<Mutex<Service>>, Arc<AtomicU64>)> {
+    let service = Arc::new(Mutex::new(service));
+    let ahead = Arc::new(AtomicU64::new(0));
+    let addr = serve_with(TcpListener::bind("127.0.0.1:0")?, service.clone(), ahead.clone())?;
+    Ok((addr, service, ahead))
+}
+
 // the same on a given address (tests across machines: tests/storage)
 pub fn serve_at(listen: &str, service: Arc<Mutex<Service>>) -> std::io::Result<SocketAddr> {
-    let listener = TcpListener::bind(listen)?;
+    serve_with(TcpListener::bind(listen)?, service, Arc::new(AtomicU64::new(0)))
+}
+
+fn serve_with(listener: TcpListener, service: Arc<Mutex<Service>>, ahead: Arc<AtomicU64>) -> std::io::Result<SocketAddr> {
     let addr = listener.local_addr()?;
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            if let Err(e) = one(stream, &service) {
+            if let Err(e) = one(stream, &service, &ahead) {
                 eprintln!("users (local): {e}");
             }
         }

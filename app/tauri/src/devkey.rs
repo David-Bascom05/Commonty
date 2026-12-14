@@ -7,6 +7,10 @@ use commonty_storage::Error;
 use zeroize::Zeroizing;
 
 pub const DEVICE_KEY: &str = "device-key";
+/// the key a device being set up again makes, until it signs in with it
+pub const DEVICE_KEY_AGAIN: &str = "device-key-again";
+/// what an unlock says when the key store's key is gone (keystore Error::Gone)
+pub const KEY_GONE: &str = "this device's key is gone";
 
 pub struct HeldKey(FileDeviceKey);
 
@@ -26,7 +30,27 @@ impl HeldKey {
     /// The device's key, opened with the system's own check; the first
     /// unlock makes it
     pub fn load(store: &dyn KeyStore, pin: Option<&str>) -> Result<HeldKey, String> {
-        let secret = match store.get(DEVICE_KEY, pin).map_err(|e| e.to_string())? {
+        HeldKey::load_named(store, DEVICE_KEY, pin)
+    }
+
+    /// A new key under `name`, replacing what was there: a device being set
+    /// up again, once the person signs in another way
+    pub fn make(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<HeldKey, String> {
+        if store.needs_pin() {
+            check_new_pin(pin.unwrap_or_default())?;
+        }
+        let mut k = Zeroizing::new(vec![0u8; 32]);
+        getrandom::getrandom(&mut k).map_err(|e| format!("no randomness: {e}"))?;
+        store.put(name, &k, pin).map_err(|e| e.to_string())?;
+        HeldKey::load_named(store, name, pin)
+    }
+
+    pub fn load_named(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<HeldKey, String> {
+        let got = match store.get(name, pin) {
+            Err(commonty_app_keystore::Error::Gone) => return Err(KEY_GONE.into()),
+            other => other.map_err(|e| e.to_string())?,
+        };
+        let secret = match got {
             Some(k) => k,
             None => {
                 if store.needs_pin() {
@@ -34,10 +58,10 @@ impl HeldKey {
                 }
                 let mut k = Zeroizing::new(vec![0u8; 32]);
                 getrandom::getrandom(&mut k).map_err(|e| format!("no randomness: {e}"))?;
-                store.put(DEVICE_KEY, &k, pin).map_err(|e| e.to_string())?;
+                store.put(name, &k, pin).map_err(|e| e.to_string())?;
                 // read back: a store that kept something else is found now
                 store
-                    .get(DEVICE_KEY, pin)
+                    .get(name, pin)
                     .map_err(|e| e.to_string())?
                     .filter(|back| back.as_slice() == k.as_slice())
                     .ok_or("the key store did not keep the device key")?
@@ -98,6 +122,21 @@ pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> R
         // kept under the PIN it had, as before
         store.put(DEVICE_KEY, &secret, Some(now)).map_err(|e| e.to_string())?;
         return Err("the key store did not keep the key under the new PIN".into());
+    }
+    Ok(())
+}
+
+/// The key a device set up again made, kept as its device key from now on
+/// (read back under `pin`); the one it replaces is not opened
+pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String> {
+    let secret = store
+        .get(DEVICE_KEY_AGAIN, pin)
+        .map_err(|e| e.to_string())?
+        .ok_or("no new key was made for this device")?;
+    store.put(DEVICE_KEY, &secret, pin).map_err(|e| e.to_string())?;
+    let back = store.get(DEVICE_KEY, pin).map_err(|e| e.to_string())?;
+    if back.as_deref().map(|b| b.as_slice()) != Some(secret.as_slice()) {
+        return Err("the key store did not keep the new device key".into());
     }
     Ok(())
 }

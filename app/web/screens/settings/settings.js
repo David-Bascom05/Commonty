@@ -92,18 +92,21 @@ function recoveryRow() {
   const elsewhere = Boolean(status.account?.recoveryUsedElsewhere);
   // devices make at most 10 changes in a row before the recovery key is typed once
   const left = status.account?.deviceChangesLeft ?? 10;
-  const due = Boolean(status.account?.checkpointDue);
+  const cp = Boolean(status.account?.checkpointDue);
   const old = status.account?.oldBoxes ?? [];
-  const renew = !unfinished && !elsewhere && (left <= 3 || due);
+  const renew = !unfinished && !elsewhere && (left <= 3 || cp);
+  const due = !unfinished && !elsewhere && !renew && Boolean(status.account?.recoveryCheckDue);
   const meta = unfinished ? "Replacement not finished" : elsewhere ? "Used elsewhere to take your devices away: replace it now"
     : left <= 3 && renew ? `Your devices can add or remove ${left} more device${left === 1 ? "" : "s"}: type your recovery key once to reset this`
     : renew && old.length ? `Waiting on ${old.join(", ")}: update or remove ${old.length === 1 ? "it" : "them"} to keep your account's history short`
     : renew ? "Type your recovery key once to keep your account's history short"
+    : due ? "Check you still have it"
     : undefined;
-  const row = el("c-row", { icon: "recovery", title: "Recovery key", meta, action: unfinished ? "Finish" : renew ? "Type it" : "Replace" });
-  row.onaction = () => go(unfinished ? "finishRecovery" : renew ? "renewRecovery" : "replaceRecovery");
+  const row = el("c-row", { icon: "recovery", title: "Recovery key", meta, action: unfinished ? "Finish" : renew ? "Type it" : due ? "Check" : "Replace" });
+  row.onaction = () => go(unfinished ? "finishRecovery" : renew ? "renewRecovery" : due ? "checkRecovery" : "replaceRecovery");
   return row;
 }
+
 
 // what a replacement still waits for, or the toast that it is done
 async function replaced(s, where) {
@@ -666,12 +669,19 @@ export const replaceRecovery = {
       const s = await invoke("manage", { action: { do: "newRecovery", key: take("current-recovery"), pin: status.needsPin ? take("again") : null } });
       const code = el("c-codebox", { value: s.recovery ?? "" });
       code.classList.add("print-this");
-      const save = form(async () => {
-        const r = await invoke("manage", { action: { do: "replaceRecovery" } });
-        code.value = "";
+      const check = s.check ?? [];
+      const confirm = form(async () => {
+        const r = await invoke("manage", { action: { do: "replaceRecovery", check: check.map((g) => take(`group-${g}`)).join(" ") } });
         await replaced(r, body);
       },
+      el("h2", { text: "Check your new key" }),
+      el("div", { className: "two" }, ...check.map((g, i) => el("c-field", { id: `group-${g}`, label: `Group ${g}`, mono: true, autofocus: i === 0 }))),
       el("c-notice", { tone: "warn", text: "Your old key stops working once you save this one." }),
+      el("c-button", { label: "Replace", type: "submit", full: true }));
+      const save = form(async () => {
+        code.value = "";
+        body.replaceChildren(confirm);
+      },
       el("div", { className: "two" },
         el("c-button", { label: "Print", variant: "secondary", full: true, onclick: () => print() }),
         el("c-button", { label: "I've saved it", type: "submit", full: true, autofocus: true })));
@@ -682,6 +692,27 @@ export const replaceRecovery = {
     el("c-button", { label: "Continue", type: "submit", full: true }));
     body.append(ask);
     return flow("New recovery key", false, body);
+  },
+  back,
+};
+
+// the periodic check: the key typed, nothing changes
+export const checkRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      await invoke("manage", { action: { do: "checkRecovery", key: take("check-recovery") } });
+      await refresh();
+      toast("Recovery key checked");
+      go("settings", { tab: "account" });
+    },
+    el("c-field", { id: "check-recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    el("c-button", { label: "Check", type: "submit", full: true }),
+    el("button", { type: "button", className: "link", text: "Lost it? Replace it", onclick: () => go("replaceRecovery") })));
+    return flow("Check your recovery key", false, body);
   },
   back,
 };

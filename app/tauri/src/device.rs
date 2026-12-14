@@ -53,6 +53,10 @@ pub(crate) struct Inner {
     lent: bool,
 }
 
+/// a recovery key being replaced: the current one, the new one, when it was
+/// shown, and the groups of it to type back
+pub(crate) type Replacing = (Keys, Keys, u64, Vec<u8>);
+
 pub struct Device {
     pub(crate) dir: PathBuf,
     pub(crate) store: Box<dyn KeyStore>,
@@ -65,7 +69,7 @@ pub struct Device {
     // memory only, between showing the new key and the person saying it is saved
     // the old and new recovery keys of a replacement under way, and when it
     // began: forgotten after REPLACING_SECS
-    pub(crate) replacing: Mutex<Option<(Keys, Keys, u64)>>,
+    pub(crate) replacing: Mutex<Option<Replacing>>,
     // the users log as last checked
     pub(crate) seen: Mutex<Option<State>>,
     pub(crate) security: Option<Box<dyn Authenticator>>,
@@ -95,6 +99,12 @@ pub struct Device {
     pub(crate) feed: crate::feed::Feed,
     /// the private networks: their records, router and interfaces (privnet.rs)
     pub(crate) privnet: crate::privnet::Privnet,
+    /// signing in another way to set this device up again (a forgotten PIN,
+    /// a cleared TPM): the new key and storage are made beside the old ones
+    /// (account.rs, sign_in_again)
+    pub(crate) again: std::sync::atomic::AtomicBool,
+    /// the last unlock found the device's key gone
+    pub(crate) key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
 }
@@ -183,6 +193,8 @@ impl Device {
             back: std::sync::Condvar::new(),
             feed: Default::default(),
             privnet: Default::default(),
+            again: Default::default(),
+            key_gone: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
         }
@@ -195,6 +207,15 @@ impl Device {
 
     pub(crate) fn storage_dir(&self) -> PathBuf {
         self.dir.join(STORAGE)
+    }
+
+    /// where a sign-in makes its storage: beside the old one while the
+    /// device is set up again (account.rs, sign_in_again)
+    pub(crate) fn signin_dir(&self) -> PathBuf {
+        if self.again.load(std::sync::atomic::Ordering::SeqCst) {
+            return self.dir.join(AGAIN).join(STORAGE);
+        }
+        self.storage_dir()
     }
 
     /// This device belongs to an account: signed up, approved, or set up
@@ -231,6 +252,7 @@ impl Device {
             set_up: self.set_up(),
             unlocked,
             needs_pin: self.store.needs_pin(),
+            key_gone: self.key_gone.load(std::sync::atomic::Ordering::SeqCst),
             key_store: self.store.kind().to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             sign_in: self.ways(),
@@ -316,15 +338,21 @@ impl Device {
             return Err("this device is not set up".into());
         }
         let pin = pin.filter(|p| !p.is_empty());
+        // unlocking as before gives up setting the device up again
+        self.again.store(false, std::sync::atomic::Ordering::SeqCst);
         let began = std::time::Instant::now();
         // a lock that comes during the slow work below wins over this unlock
         let ticket = self.inner().lock.begin_unlock();
-        let key = HeldKey::load(self.store.as_ref(), pin)?;
+        let key = HeldKey::load(self.store.as_ref(), pin).inspect_err(|e| {
+            self.key_gone.store(e == crate::devkey::KEY_GONE, std::sync::atomic::Ordering::SeqCst);
+        })?;
+        self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
         let client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
+        self.keep_device_public(&client.device_key().public());
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
         if !inner.lock.finish_unlock(ticket, now()) {
@@ -1092,6 +1120,10 @@ impl Device {
 /// The app's storage folder, inside its data folder. Not `storage`: on
 /// Linux that is where WebKitGTK keeps the window's own storage
 pub const STORAGE: &str = "commonty";
+/// where a device set up again makes its storage, until it is signed in
+pub const AGAIN: &str = "again";
+/// this device's public key, hex, as it last opened (account.rs, sign_in_again)
+pub const DEVICE_PUBLIC: &str = "device-public";
 
 /// What storage keeps in its folder, by name (storage's client.rs, inbox.rs)
 const STORAGE_FILES: &[&str] = &[

@@ -495,7 +495,11 @@ fn sign_in(way: Value) -> Result<Value, String> {
             w.holding = Some(way["name"].as_str().unwrap_or_default().to_string());
             Ok(json!({ "done": false }))
         }
+        "prepare" => Ok(json!({ "recovery": "CRK1-ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC-DEFGH-JKMNP-QRSTV-W", "check": [2, 5], "done": false })),
         "create" => {
+            if way["check"].as_str() != Some("FGHJK YZ012") {
+                return Err("those groups are not the recovery key's: check the key you saved".into());
+            }
             let pin = way["pin"].as_str().unwrap_or_default();
             if w.needs_pin {
                 crate::devkey::check_new_pin(pin)?;
@@ -503,7 +507,7 @@ fn sign_in(way: Value) -> Result<Value, String> {
             w.set_up = true;
             w.unlocked = true;
             w.holding = None;
-            Ok(json!({ "recovery": "CRK1-ABCDE-FGHJK-MNPQR-STVWX-YZ012-34567-89ABC", "done": true }))
+            Ok(json!({ "done": true }))
         }
         _ => {
             w.set_up = true;
@@ -517,7 +521,8 @@ fn manage(action: Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or_default() {
         "approve" => Ok(json!({ "fingerprint": "maple river ninety", "done": true })),
         // a made-up key in the shape sign-up shows
-        "newRecovery" => Ok(json!({ "recovery": "CRK1-QW3RT-Y7UPA-SDF2G-HJK9L-ZXC4V-BNM8Q-W2E5R-T6YU7-IOP0A-SDF3G-HJ", "done": false })),
+        "newRecovery" => Ok(json!({ "recovery": "CRK1-QW3RT-Y7UPA-SDF2G-HJK9L-ZXC4V-BNM8Q-W2E5R-T6YU7-IOP0A-SDF3G-HJ", "check": [1, 4], "done": false })),
+        "replaceRecovery" if action["check"].as_str() != Some("QW3RT HJK9L") => Err("those groups are not the new recovery key's: check the key you saved".into()),
         _ => Ok(json!({ "done": true })),
     }
 }
@@ -936,11 +941,12 @@ fn desktop() -> Vec<Step> {
         s("Approve", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.type('#name input', 'david'); __w.type('#signin-pin input', '123456'); __w.click('.gate .out .link', 'Approve from another device'); }, 300)", ".approve-card canvas"),
         s("Join", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => __w.click('.gate .out .link', 'Join with an invite'), 300)", "c-field#invite"),
         s("PickName", "__w.type('#invite input', 'K7D2P-4X9M2-C8QRT'); __w.click('.gate c-button button')", "c-field#new-name"),
-        s("DevicePin", "__w.type('#new-name input', 'david'); __w.click('.gate c-button button')", "c-pin#create-pin"),
+        s("RecoveryShow", "__w.type('#new-name input', 'david'); __w.click('.gate c-button button')", "c-codebox code"),
+        s("RecoveryCheck", "__w.click('.gate c-button button', \"I've saved it\")", "c-field#group-5"),
+        s("RecoveryCheckWrong", "__w.type('#group-2 input', 'FGHJK'); __w.type('#group-5 input', 'AAAAA'); __w.type('#create-pin input', '123456'); __w.click('.gate c-button button', 'Create account')", "=[...document.querySelectorAll('.gate form c-notice')].some((n) => !n.hidden) && document.querySelector('c-field#group-2')"),
         s("PinSix", "__w.type('#create-pin input', '12a34567')", "=document.querySelector('#create-pin input').value === '123456' && document.querySelectorAll('#create-pin .cell').length === 6 && document.querySelectorAll('#create-pin .cell.on').length === 6"),
-        s("PinShort", "__w.type('#create-pin input', '12345'); __w.click('.gate c-button button')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('c-codebox') && document.querySelectorAll('#create-pin .cell').length === 6"),
-        s("RecoveryShow", "__w.type('#create-pin input', '123456'); __w.click('.gate c-button button')", "c-codebox code"),
-        s("Home", "__w.click('.gate c-button button', \"I've saved it\")", ".home-page .apps"),
+        s("PinShort", "__w.type('#group-2 input', 'fghjk'); __w.type('#group-5 input', 'yz012'); __w.type('#create-pin input', '12345'); __w.click('.gate c-button button', 'Create account')", "=document.querySelector('c-pin#create-pin') && !document.querySelector('.home-page') && document.querySelectorAll('#create-pin .cell').length === 6"),
+        s("Home", "__w.type('#group-2 input', 'FGHJK'); __w.type('#group-5 input', 'YZ012'); __w.type('#create-pin input', '123456'); __w.click('.gate c-button button', 'Create account')", ".home-page .apps"),
         // every app's tile a colour of its own: no two within a clear distance
         s("HomeTileColours", "", "=(() => { const c = [...document.querySelectorAll('.home-page .tile')].map((t) => getComputedStyle(t).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number)); window.__note = `${c.length} tiles`; return c.length >= 4 && c.every((a, i) => c.every((b, j) => i === j || Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 40)); })()"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
@@ -1205,7 +1211,8 @@ fn desktop() -> Vec<Step> {
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
         s("ReplaceRecovery", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Replace'), 300)", "c-field#current-recovery"),
         s("ReplaceRecoveryShown", "__w.type('#current-recovery input', 'CRK1-AAAAA'); __w.type('#again input', '123456'); __w.click('.flow c-button button', 'Continue')", ".flow c-codebox.print-this"),
-        s("RecoveryReplaced", "__w.click('.flow c-button button', \"I've saved it\")", "=!document.querySelector('#toast').hidden && document.querySelector('c-sidenav')"),
+        s("ReplaceRecoveryCheck", "__w.click('.flow c-button button', \"I've saved it\")", "c-field#group-4"),
+        s("RecoveryReplaced", "__w.type('#group-1 input', 'QW3RT'); __w.type('#group-4 input', 'HJK9L'); __w.click('.flow c-button button', 'Replace')", "=!document.querySelector('#toast').hidden && document.querySelector('c-sidenav')"),
         // Settings, Apps (docs/design/app.md, Apps): Git turned off on a slow
         // network is gone from Home within 100 ms, from search and from its
         // own screen; a game server still running is asked about; all on

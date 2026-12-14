@@ -768,12 +768,14 @@ impl Users {
         if st.signin.accounts[i].root != old.public() {
             return Err("that is not this account's recovery key".into());
         }
-        // a rotation's number is the log time it is good until: a day
-        let seq = std::time::SystemTime::now()
+        // a rotation's number is the log time it is good until: a day from
+        // now, or from the log's last time where this device's clock is behind
+        let device_now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
-            .unwrap_or(0)
-            + ROTATION_GOOD_FOR;
+            .unwrap_or(0);
+        let log_now = self.records().last().map_or(0, |r| r.at);
+        let seq = device_now.max(log_now) + ROTATION_GOOD_FOR;
         let act = Act::SignIn(Step {
             account: *account,
             by: old.public(),
@@ -1317,12 +1319,14 @@ impl Users {
     }
 
     // One guess: the account and the password's way secret, or why not
-    // (wrong, or locked for a while after a few tries).
+    // (wrong, or locked for a while after a few tries). `Legacy` when the
+    // password was registered under the older key stretching: register it
+    // again (password.rs)
     pub fn password_login(
         &self,
         name: &str,
         pw: &str,
-    ) -> Result<(Key, zeroize::Zeroizing<[u8; 32]>), String> {
+    ) -> Result<(Key, zeroize::Zeroizing<[u8; 32]>, password::Stretch), String> {
         let mut rng = rand_core::OsRng;
         let start = password::client_login_start(&mut rng, pw.as_bytes())?;
         let v = self.call(
@@ -1336,7 +1340,7 @@ impl Users {
             .decode(v["response"].as_str().unwrap_or_default())
             .map_err(|_| "an odd answer")?;
         let account = hex32(v["account"].as_str().unwrap_or_default())?;
-        let (fin, export) = password::client_login_finish(&mut rng, &start.state, pw.as_bytes(), &resp)
+        let (fin, export, stretch) = password::client_login_finish(&mut rng, &start.state, pw.as_bytes(), &resp)
             .map_err(|_| {
                 let left = v["left"].as_u64().unwrap_or(0);
                 format!("wrong password ({left} tries before it locks for a while)")
@@ -1353,7 +1357,7 @@ impl Users {
         if st.account_named(name) != Some(account) {
             return Err("the users service named another account".into());
         }
-        Ok((account, crate::ways::way_secret(PASSWORD, &export)))
+        Ok((account, crate::ways::way_secret(PASSWORD, &export), stretch))
     }
 }
 

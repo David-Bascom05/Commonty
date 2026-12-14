@@ -38,7 +38,7 @@ function back(label, to) {
 
 const needsPin = () => Boolean(status?.needsPin);
 const offers = (way) => Boolean(status?.signIn.includes(way));
-const steps = () => (needsPin() ? 4 : 3);
+const steps = () => 4;
 
 // the device's own PIN, where its key store wants one (TPM)
 function pinField(id = "signin-pin") {
@@ -51,10 +51,25 @@ async function signedIn(s) {
   await refresh();
 }
 
+// signing in another way on a device already set up (a forgotten PIN, a
+// cleared TPM): the same account, a new PIN for this device
+const againName = (p) => (p?.again ? status?.username ?? "" : "");
+function named(id, p) {
+  const f = el("c-field", { id, label: "Username", autocomplete: "username", autofocus: !p?.again, readonly: Boolean(p?.again) });
+  if (p?.again) f.value = againName(p);
+  return f;
+}
+function againPin(p, id = "signin-pin") {
+  return p?.again && needsPin() ? el("c-pin", { id, label: "New device PIN" }) : pinField(id);
+}
+function backTo(p) {
+  return p?.again ? back("Back", "locked") : back("Back to sign in", "login");
+}
+
 export const login = {
   frame: "gate",
-  render() {
-    const name = el("c-field", { id: "name", label: "Username", autocomplete: "username", autofocus: true });
+  render(p = {}) {
+    const name = named("name", p);
     let f = null;
     const typed = () => {
       const n = $("name").value.trim();
@@ -69,7 +84,7 @@ export const login = {
         if (way === "join") {
           await invoke("sign_in", { way: { way: "join", name: n, pin: status.needsPin ? take("signin-pin") : null } });
           await refresh();
-          go("approve");
+          go("approve", { again: p.again });
         } else {
           await signedIn(await invoke("sign_in", { way: { way: "nativePasskey", name: n, pin: status.needsPin ? take("signin-pin") : null } }));
         }
@@ -81,18 +96,20 @@ export const login = {
       const call = invoke("sign_in", { way: { way: "password", name: n, password: take("password"), pin: status.needsPin ? take("signin-pin") : null } });
       await signedIn(await call);
     },
-    el("h1", { text: "Sign in" }),
+    el("h1", { text: p.again ? "Sign in another way" : "Sign in" }),
+    p.again && status?.keyGone ? el("c-notice", { tone: "warn", text: "This device's key is gone. Sign in to set it up again." }) : null,
     name,
-    el("c-field", { id: "password", label: "Password", type: "password", autocomplete: "current-password" }),
-    pinField(),
+    el("c-field", { id: "password", label: "Password", type: "password", autocomplete: "current-password", autofocus: Boolean(p.again) }),
+    againPin(p),
     el("c-button", { label: "Sign in", type: "submit", full: true }),
     offers("nativePasskey") ? el("div", { className: "or", text: "or" }) : null,
     offers("nativePasskey") ? el("c-button", { label: "Sign in with a passkey", variant: "secondary", icon: "passkey", full: true, onclick: other("nativePasskey") }) : null);
+    const to = (label, screen) => el("button", { type: "button", className: "link", text: label, onclick: () => go(screen, { again: p.again }) });
     const out = el("div", { className: "out" },
       el("button", { type: "button", className: "link", text: "Approve from another device", onclick: other("join") }),
-      offers("securityKey") ? back("Use a security key", "securityKey") : null,
-      back("Use your recovery key", "recovery"),
-      el("span", { className: "new" }, "New here? ", back("Join with an invite", "join")));
+      offers("securityKey") ? to("Use a security key", "securityKey") : null,
+      to("Use your recovery key", "recovery"),
+      p.again ? back("Back", "locked") : el("span", { className: "new" }, "New here? ", back("Join with an invite", "join")));
     return gate(card(f), [out]);
   },
 };
@@ -159,34 +176,34 @@ function titled(name, tone, text) {
 
 export const securityKey = {
   frame: "gate",
-  render() {
+  render(p = {}) {
     const f = form(async () => {
       const call = invoke("sign_in", { way: { way: "securityKey", name: $("key-name").value.trim(), keyPin: take("key-pin") || null, pin: status.needsPin ? take("signin-pin") : null } });
       await signedIn(await call);
     },
     titled("key", "amber", "Security key"),
-    el("c-field", { id: "key-name", label: "Username", autocomplete: "username", autofocus: true }),
+    named("key-name", p),
     el("c-field", { id: "key-pin", label: "Key PIN", type: "password" }),
-    pinField(),
+    againPin(p),
     el("c-button", { label: "Continue", type: "submit", full: true }),
     el("p", { className: "hint", text: "Plug in your key. Touch it when it blinks." }));
-    return gate(card(f), [el("div", { className: "out" }, back("Back to sign in", "login"))]);
+    return gate(card(f), [el("div", { className: "out" }, backTo(p))]);
   },
 };
 
 export const recovery = {
   frame: "gate",
-  render() {
+  render(p = {}) {
     const f = form(async () => {
       const call = invoke("sign_in", { way: { way: "recovery", name: $("recovery-name").value.trim(), key: take("recovery"), pin: status.needsPin ? take("signin-pin") : null } });
       await signedIn(await call);
     },
     titled("recovery", "", "Recovery key"),
-    el("c-field", { id: "recovery-name", label: "Username", autocomplete: "username", autofocus: true }),
-    el("c-field", { id: "recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true }),
-    pinField(),
+    named("recovery-name", p),
+    el("c-field", { id: "recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: Boolean(p.again) }),
+    againPin(p),
     el("c-button", { label: "Continue", type: "submit", full: true }));
-    return gate(card(f), [el("div", { className: "out" }, back("Back to sign in", "login"))]);
+    return gate(card(f), [el("div", { className: "out" }, backTo(p))]);
   },
 };
 
@@ -232,8 +249,7 @@ export const pickName = {
         await refresh();
         shown();
       }
-      if (needsPin()) go("devicePin", { invite: p.invite });
-      else await create(null);
+      await prepare();
     },
     el("c-steps", { step: 2, of: steps() }),
     el("h1", { text: "Choose a username" }),
@@ -245,43 +261,48 @@ export const pickName = {
   },
 };
 
-// sign-up's last call: the account, this device and a recovery key
-async function create(call) {
-  const s = await (call ?? invoke("sign_in", { way: { way: "create", pin: null } }));
-  go("recoveryShow", { key: s.recovery });
-  await refresh();
+// sign-up, then: the recovery key, made and kept by the app until the account
+// is made with it, shown with the groups to type back
+async function prepare() {
+  const s = await invoke("sign_in", { way: { way: "prepare" } });
+  go("recoveryShow", { key: s.recovery, check: s.check });
 }
 
-export const devicePin = {
-  frame: "gate",
-  render(p) {
-    const f = form(async () => {
-      await create(invoke("sign_in", { way: { way: "create", pin: status.needsPin ? take("create-pin") : null } }));
-    },
-    el("c-steps", { step: 3, of: 4 }),
-    el("h1", { text: "Set a PIN for this device" }),
-    el("c-pin", { id: "create-pin", label: "Device PIN", autofocus: true }),
-    el("p", { className: "hint", text: "Unlocks Commonty on this device only." }),
-    el("c-button", { label: "Continue", type: "submit", full: true }));
-    return gate(card(f), [el("div", { className: "out" }, el("button", { type: "button", className: "link", text: "Back", onclick: () => go("pickName", { invite: p.invite }) }))]);
-  },
-};
-
-// shown once: the only secret the window is ever given
+// shown until saved: the only secret the window is ever given
 export const recoveryShow = {
   frame: "gate",
   render(p) {
     const code = el("c-codebox", { value: p.key ?? "" });
     code.classList.add("print-this");
     return gate(card(
-      el("c-steps", { step: steps(), of: steps() }),
+      el("c-steps", { step: 3, of: steps() }),
       el("h1", { text: "Save your recovery key" }),
       code,
       el("div", { className: "two" },
         el("c-button", { label: "Print", variant: "secondary", full: true, onclick: () => print() }),
-        el("c-button", { label: "I've saved it", full: true, autofocus: true, onclick: () => { p.key = null; go("home"); } }))), [], true);
+        el("c-button", { label: "I've saved it", full: true, autofocus: true, onclick: () => { p.key = null; go("recoveryCheck", { check: p.check }); } }))), [], true);
   },
-  leave() { /* the key goes with the screen */ },
+};
+
+// two groups of the saved key typed back, then the account is made
+export const recoveryCheck = {
+  frame: "gate",
+  render(p) {
+    const check = p.check ?? [];
+    const fields = check.map((g, i) => el("c-field", { id: `group-${g}`, label: `Group ${g}`, mono: true, autofocus: i === 0 }));
+    const f = form(async () => {
+      const typed = check.map((g) => take(`group-${g}`)).join(" ");
+      await invoke("sign_in", { way: { way: "create", check: typed, pin: needsPin() ? take("create-pin") : null } });
+      await refresh();
+      go("home");
+    },
+    el("c-steps", { step: 4, of: steps() }),
+    el("h1", { text: "Check your recovery key" }),
+    el("div", { className: "two" }, ...fields),
+    needsPin() ? el("c-pin", { id: "create-pin", label: "Set a device PIN" }) : null,
+    el("c-button", { label: "Create account", type: "submit", full: true }));
+    return gate(card(f), [el("div", { className: "out" }, back("Show the key again", "pickName"))]);
+  },
 };
 
 export const locked = {
@@ -292,7 +313,10 @@ export const locked = {
     const f = el("form", { noValidate: true },
       needsPin() ? el("c-pin", { id: "pin", label: "Device PIN", autofocus: true }) : null,
       el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
-      problem);
+      problem,
+      needsPin() || status?.keyGone
+        ? el("button", { type: "button", className: "link", text: "Forgot PIN? Sign in another way", onclick: () => go("login", { again: true }) })
+        : null);
     f.addEventListener("submit", async (e) => {
       e.preventDefault();
       problem.hidden = true;
@@ -305,6 +329,9 @@ export const locked = {
       } catch (err) {
         problem.text = String(err);
         problem.hidden = false;
+        // the key cannot be opened here any more: straight to signing in again
+        await refresh();
+        if (status?.keyGone) go("login", { again: true });
       }
     });
     return el("div", { className: "locked" }, el("div", { className: "card-in" },
