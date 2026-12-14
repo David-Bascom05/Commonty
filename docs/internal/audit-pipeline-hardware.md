@@ -78,18 +78,14 @@ No physical disks were stressed; no SMART/endurance, cold-cache, phone RSS, real
 
 ## Reproducing the two safe probes
 
-Sources are preserved under `docs/internal/hardware-audit-probes/`. They use synthetic temporary state and MemStores. They are kept outside the normal test tree because the shared probe includes the existing keys integration fixture and would otherwise duplicate its suite. Run serially from the repository root, using unused destination names:
+Both probes are now regular tests with assertions, so they run in CI. They use synthetic temporary state and MemStores:
 
 ```sh
-cp docs/internal/hardware-audit-probes/repair-throttle.rs core/storage/store/tests/hardware_audit_pipeline.rs
-cargo test -p commonty-storage --test hardware_audit_pipeline -- --nocapture
-rm core/storage/store/tests/hardware_audit_pipeline.rs
-cp docs/internal/hardware-audit-probes/shared-maintenance.rs core/accounts/keys/tests/hardware_audit_pipeline.rs
-cargo test -p commonty-accounts-keys --test hardware_audit_pipeline audit_shared_unchanged_reads -- --nocapture
-rm core/accounts/keys/tests/hardware_audit_pipeline.rs
+cargo test -p commonty-storage --test repair_memory a_round_over_a_thousand_stripes_holds_a_stripe_at_a_time -- --nocapture
+cargo test -p commonty-accounts-keys --test keys shared_maintenance_and_range_reads_have_bounded_io -- --nocapture
 ```
 
-Both completed successfully in this audit. These are diagnostic measurements, not yet the CI resource contracts needed to prevent regressions.
+The throttle limit is also covered by `throttled_repair_does_not_fetch_or_decode_piece_payloads` in `core/storage/store/tests/repair_budget.rs`. The numbers above were measured before the remediation.
 
 ## Implementation follow-up (2026-12-12)
 

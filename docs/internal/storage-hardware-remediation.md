@@ -30,7 +30,7 @@ These limits do not establish acceptable latency or endurance on every physical 
 - `hardware_resources::oversized_catalog_is_refused_before_sealing_expansion`: passes.
 - Personal recovery integration: 13 tests pass, including stale acknowledgements, hidden history and interrupted finalization.
 - Recovery upgrade integration: 2 tests pass, including offline discovery of embedded original catalogs.
-- The final six-scenario unchanged-save probe reports zero GET, LIST, PUT, commit, certificate, receipt, latch and expiry-proof calls; each scenario uses 1,741 additional tracked heap bytes and 15 authority/capacity probes. This includes 64 × 4 KiB files and up to six journal records. The former 64-file case returned 53.94 MiB of piece data. [Results and provenance](audit-fixtures/personal-hardware/remediated/README.md) are synthetic in-process measurements, not physical disk I/O or a general peak-RSS bound.
+- The final six-scenario unchanged-save probe reports zero GET, LIST, PUT, commit, certificate, receipt, latch and expiry-proof calls; each scenario uses 1,741 additional tracked heap bytes and 15 authority/capacity probes. This includes 64 × 4 KiB files and up to six journal records. The former 64-file case returned 53.94 MiB of piece data. These results come from the probe behind `core/storage/store/tests/hardware_resources.rs`; they are synthetic in-process measurements, not physical disk I/O or a general peak-RSS bound.
 
 Additional retention, network, repair, shared-content and VM evidence is being collected. Do not infer completion from this partial evidence list.
 

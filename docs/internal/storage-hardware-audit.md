@@ -15,7 +15,7 @@ Detailed evidence:
 - [Retention, filesystem, RPC and root custodian](audit-retention-hardware.md)
 - [Network, service containment and hardware configuration](audit-network-hardware.md)
 - [Pipeline, repair, shared content and app locking](audit-pipeline-hardware.md)
-- [Personal recovery measurement results](audit-fixtures/personal-hardware/results.jsonl), [method and source hashes](audit-fixtures/personal-hardware/method.json), and [probe](../../core/storage/store/examples/hardware-audit.rs)
+- Personal recovery measurements: the [probe](../../core/storage/store/tests/support/hardware_probe.rs), now run with assertions by [hardware_resources.rs](../../core/storage/store/tests/hardware_resources.rs). The raw result files were removed on 2026-12-14; the numbers below are the record.
 
 ## Priority findings
 
@@ -83,16 +83,17 @@ A single envelope's 256 MiB limit does not bound the combined history. Creation 
 ### Reproduce the personal probe
 
 ```sh
-cargo run --locked -p commonty-storage --example hardware-audit
+cargo test --locked -p commonty-storage --test hardware_resources -- --nocapture
 ```
 
-The example creates and removes only temporary synthetic state. The recorded timings are from a development build with allocation instrumentation and are **not production latency benchmarks**. Peak heap is incremental over initialized client/holder state and includes allocations in the in-process holders; it is not process RSS or a bound for physical deployments.
+The probe creates and removes only temporary synthetic state. The recorded timings are from a development build with allocation instrumentation and are **not production latency benchmarks**. Peak heap is incremental over initialized client/holder state and includes allocations in the in-process holders; it is not process RSS or a bound for physical deployments.
 
-Optional Linux syscall trace, after building the example (adjust the binary path for the configured Cargo target directory):
+Optional Linux syscall trace of the same test binary (adjust the path for the configured Cargo target directory):
 
 ```sh
 COMMONTY_AUDIT_TRACE=1 strace -f -e trace=fsync,fdatasync,write \
-  -o /tmp/commonty-hardware-audit.trace /path/to/hardware-audit --single
+  -o /tmp/commonty-hardware-audit.trace /path/to/hardware_resources-<hash> \
+  unchanged_admission_performs_no_payload_or_recovery_metadata_io --nocapture
 ```
 
 Count only calls between `AUDIT_BEGIN` and `AUDIT_END`. Raw trace includes synthetic encoded data; use the summarized counters when sharing results.
