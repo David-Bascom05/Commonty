@@ -173,8 +173,14 @@ fn the_root_hands_over_and_the_old_one_signs_nothing_more() {
 fn a_hand_over_needs_the_root_in_force_a_new_generation_and_a_fresh_key() {
     let first = k(0);
     let ok = |c: Vec<Link>| chain_ok(&first, &c);
-    // a device cannot hand over
-    assert!(!ok(vec![link(0, 0, &[1]), hand(1, 1, &[1], 50, 201)]));
+    // a device hands over only witnessing it itself, vouched for at the link
+    // before (a lost recovery key replaced; boxes take it only where the users
+    // log holds the new root): never another's witness, nor one the root alone added
+    assert!(ok(vec![link(0, 0, &[1]), hand(1, 1, &[1], 50, 201)]));
+    let mut other = hand(1, 1, &[1, 2], 50, 201);
+    other.witness = k(2);
+    assert!(!ok(vec![link(0, 0, &[1, 2]), other]));
+    assert!(!ok(vec![link(0, 0, &[1]), link(0, 0, &[1, 3]), hand(3, 1, &[1, 3], 50, 201)]));
     // the generation must move, and the one before be sealed under it
     assert!(!ok(vec![link(0, 0, &[1]), hand(0, 0, &[1], 50, 201)]));
     let mut unsealed = hand(0, 1, &[1], 50, 201);
