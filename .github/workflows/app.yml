@@ -179,11 +179,13 @@ jobs:
       - name: Tests
         if: env.MODE == 'test' && runner.os != 'Linux'
         run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
-      - name: Tests, the key store's against a software TPM and a private keyring
+      - name: Tests, the key store's and getting back in against a software TPM and a private keyring
         if: env.MODE == 'test' && runner.os == 'Linux'
         run: |
-          cargo test -p commonty-app-core -p commonty-app-authn -p commonty-app
+          cargo test -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
           sh keystore/test-session.sh cargo test -p commonty-app-keystore
+          # getting back in with the device keys in software TPMs of its own
+          sh keystore/test-session.sh cargo test -p commonty-app e2e_recovery
       - name: The configuration audit
         if: env.MODE == 'test'
         shell: bash

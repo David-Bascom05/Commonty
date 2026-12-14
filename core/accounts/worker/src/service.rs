@@ -507,6 +507,8 @@ pub struct Service {
     pub(crate) visibility: crate::visibility::Visibility,
     // the guests ledger (guestbook.rs)
     pub(crate) guestbook: crate::guestbook::Book,
+    // sign-in attempts per account and source, in memory only (limits.rs)
+    limits: crate::limits::Limits,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -562,6 +564,7 @@ impl Service {
             numbers: crate::numbers::Numbers::default(),
             visibility: crate::visibility::Visibility::default(),
             guestbook: crate::guestbook::Book::default(),
+            limits: Default::default(),
         }
     }
 
@@ -1820,6 +1823,31 @@ impl Service {
 
 
     #[allow(clippy::too_many_arguments)]
+    /// `handle`, for a request from `source` (the Worker's CF-Connecting-IP):
+    /// password logins are counted per account and per source first
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_from<R: RngCore + CryptoRng>(
+        &mut self,
+        source: Option<&str>,
+        method: &str,
+        path: &str,
+        query: Option<&str>,
+        body: &[u8],
+        now: u64,
+        rng: &mut R,
+    ) -> Reply {
+        if method == "POST" && path == "/v1/password/login" {
+            let name = serde_json::from_slice::<Value>(body)
+                .ok()
+                .and_then(|v| v["name"].as_str().map(str::to_string))
+                .unwrap_or_default();
+            if !self.limits.sign_in(&name, source, now) {
+                return Reply::error(429, "too many sign-in tries: wait a while and try again");
+            }
+        }
+        self.handle(method, path, query, body, now, rng)
+    }
+
     pub fn handle<R: RngCore + CryptoRng>(
         &mut self,
         method: &str,

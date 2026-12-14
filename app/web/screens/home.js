@@ -61,8 +61,13 @@ export const home = {
         ? `Your recovery key asked to remove ${asked.filter((r) => r.asker === "root").map((r) => r.name).join(", ")}. If this wasn't you, replace the recovery key in Settings.`
         : `Removal of ${asked.map((r) => r.name).join(", ")} asked. If this wasn't you, see Settings, Removals waiting.` })
       : null;
+    // the recovery key asked for now and then: still at hand?
+    const check = !warn && status.account?.recoveryCheckDue
+      ? el("div", { className: "home-check" }, el("c-notice", { text: "Check you still have your recovery key." }),
+        el("c-button", { label: "Check", variant: "secondary", size: "small", onclick: () => go("checkRecovery") }))
+      : null;
     return el("div", { className: "home-page" },
-      warn,
+      warn, check,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       el("label", { className: "big-search" }, icon("search", 20), query),
       apps);

@@ -39,12 +39,15 @@ const ROOT_STEP: &str = "root-step.json";
 const ROOT_STEP_DAYS: u64 = 1;
 
 /// Tests stop a replacement after one of its steps, as a crash would
+// per test thread: tests running side by side never stop each other
 #[cfg(test)]
-pub(crate) static CRASH_AT: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+thread_local! {
+    pub(crate) static CRASH_AT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
 
 fn checkpoint(at: &'static str) -> Result<(), String> {
     #[cfg(test)]
-    if *CRASH_AT.lock().unwrap_or_else(|e| e.into_inner()) == Some(at) {
+    if CRASH_AT.with(|c| c.get()) == Some(at) {
         return Err(format!("stopped after {at} (test)"));
     }
     let _ = at;
@@ -59,6 +62,9 @@ pub enum Pending {
         secret: Zeroizing<[u8; 16]>,
         name: String,
         until: u64,
+        // the recovery key shown, and the groups of it to type back: kept until
+        // the account is made with it, so an error never loses it
+        root: Option<(Keys, Vec<u8>)>,
     },
     Joining {
         name: String,
@@ -184,6 +190,10 @@ impl Device {
     }
 
     fn keep_bound(&self, b: &Bound) -> Result<(), String> {
+        // a device set up again stays bound as it was until it is signed in
+        if b.joining && self.again.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(());
+        }
         write_bound(&self.dir, b)?;
         *self.bound_kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(Some(b.clone()));
         Ok(())
@@ -307,6 +317,7 @@ impl Device {
             checkpoint_due: self.with_client(|c| Ok(c.account().checkpoint_due())).unwrap_or(false),
             old_boxes: self.with_client(|c| Ok(c.old_boxes())).unwrap_or_default(),
             admin: st.current_admin(&account),
+            recovery_check_due: self.recovery_check_due(now()),
         })
     }
 
@@ -671,7 +682,158 @@ impl Device {
         self.store
             .presence("Commonty: confirm it is you")
             .map_err(|e| format!("not confirmed: {e}"))?;
+        if self.again.load(std::sync::atomic::Ordering::SeqCst) {
+            return HeldKey::load_named(self.store.as_ref(), crate::devkey::DEVICE_KEY_AGAIN, pin(p));
+        }
         HeldKey::load(self.store.as_ref(), pin(p))
+    }
+
+    /// this device's public key, kept beside account.json: what a device set
+    /// up again asks to remove
+    pub(crate) fn keep_device_public(&self, key: &Key) {
+        let path = self.dir.join(crate::device::DEVICE_PUBLIC);
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(hex::encode(key).as_str()) {
+            let _ = commonty_storage::boxes::atomic_write(&self.dir, crate::device::DEVICE_PUBLIC, hex::encode(key).as_bytes(), None);
+        }
+    }
+
+    /// Forgot the PIN, or the TPM was cleared (accounts.md, Losing things):
+    /// the same account signed in another way (a password, passkey, security
+    /// key, another device's approval or the recovery key), with nothing of
+    /// the old install touched until that succeeds. A new device key under
+    /// the new PIN and new storage are made beside the old ones; signed in,
+    /// they take the old ones' place, what was saved while locked comes
+    /// along, and the old device key is cut off at the boxes and its removal
+    /// asked at the users service. Nothing here resets or wipes the device
+    /// without a sign-in
+    fn sign_in_again(&self, way: &SignIn) -> Result<Step, String> {
+        use std::sync::atomic::Ordering;
+        let b = self.bound().ok_or("this device is already signed in")?;
+        let name = match way {
+            SignIn::Join { name, .. }
+            | SignIn::Recovery { name, .. }
+            | SignIn::SecurityKey { name, .. }
+            | SignIn::NativePasskey { name, .. }
+            | SignIn::Password { name, .. } => Some(name),
+            SignIn::Poll { .. } => None,
+            _ => return Err("this device is already signed in".into()),
+        };
+        if self.is_unlocked() {
+            return Err("this device is unlocked: change its PIN in Settings".into());
+        }
+        if let Some(n) = name {
+            if !n.trim().eq_ignore_ascii_case(&b.username) {
+                return Err(format!("this device is {}'s: sign in as {} to set it up again", b.username, b.username));
+            }
+        }
+        let (pin_typed, poll) = match way {
+            SignIn::Join { pin, .. }
+            | SignIn::Recovery { pin, .. }
+            | SignIn::SecurityKey { pin, .. }
+            | SignIn::NativePasskey { pin, .. }
+            | SignIn::Password { pin, .. } => (pin.clone(), false),
+            SignIn::Poll { pin } => (pin.clone(), true),
+            _ => (None, false),
+        };
+        if poll {
+            if !self.again.load(Ordering::SeqCst) {
+                return Err("this device is not joining".into());
+            }
+        } else {
+            // a new try starts clean: what an earlier one left beside is not used
+            self.again.store(true, Ordering::SeqCst);
+            let staged = self.dir.join(crate::device::AGAIN);
+            if staged.exists() {
+                std::fs::remove_dir_all(&staged).map_err(|e| e.to_string())?;
+            }
+            HeldKey::make(self.store.as_ref(), crate::devkey::DEVICE_KEY_AGAIN, pin(&pin_typed))?;
+        }
+        let step = match way {
+            SignIn::Join { name, pin } => self.join(name, pin),
+            SignIn::Poll { pin } => self.poll(pin),
+            SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
+            SignIn::SecurityKey { name, pin, key_pin } => {
+                let a = self.security.as_ref().ok_or("no security key here")?;
+                self.through_key(a.as_ref(), SECURITY_KEY, name, pin, key_pin.as_ref().map(|p| p.as_str()))
+            }
+            SignIn::NativePasskey { name, pin } => {
+                let a = self.passkey.as_ref().ok_or("this system runs no passkeys for the app")?;
+                self.through_key(a.as_ref(), PASSKEY, name, pin, None)
+            }
+            SignIn::Password { name, password, pin } => {
+                let (_, secret, stretch) = self.users()?.password_login(name, password)?;
+                let step = self.through_way(name, secret, pin)?;
+                if stretch == commonty_accounts_worker::password::Stretch::Legacy {
+                    if let Err(e) = self.renew_password(password) {
+                        eprintln!("the password stays under the older settings: {e}");
+                    }
+                }
+                Ok(step)
+            }
+            _ => Err("this device is already signed in".into()),
+        };
+        let step = match step {
+            Ok(s) if s.done => s,
+            // approval still waited for: the new key and storage wait beside
+            Ok(s) => return Ok(s),
+            Err(e) => {
+                // nothing of the old install changed; it unlocks as before (an
+                // approval waited for is asked again at the next poll)
+                if !poll {
+                    self.again.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+                self.lock(commonty_app_core::lock::Why::Asked);
+                return Err(e);
+            }
+        };
+        self.again_taken(&pin_typed, step)
+    }
+
+    // signed in on the new key and storage: they take the old ones' place
+    fn again_taken(&self, p: &Option<Zeroizing<String>>, mut step: Step) -> Result<Step, String> {
+        use std::sync::atomic::Ordering;
+        let old_key = std::fs::read_to_string(self.dir.join(crate::device::DEVICE_PUBLIC))
+            .ok()
+            .and_then(|h| hex_key(h.trim()).ok());
+        // the new storage's client goes; the device is opened again from
+        // where it will live, under the new key
+        self.lock(commonty_app_core::lock::Why::Asked);
+        crate::devkey::promote(self.store.as_ref(), pin(p))?;
+        self.again.store(false, Ordering::SeqCst);
+        let live = self.dir.join(crate::device::STORAGE);
+        let staged = self.dir.join(crate::device::AGAIN);
+        let old = staged.join("old");
+        std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
+        std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
+        // saved while locked: sealed to the account, not the old key, so the
+        // new storage takes it in at the unlock
+        if let Ok(items) = std::fs::read_dir(old.join(commonty_storage::inbox::INBOX)) {
+            let to = live.join(commonty_storage::inbox::INBOX);
+            let _ = std::fs::create_dir_all(&to);
+            for item in items.flatten() {
+                let _ = std::fs::rename(item.path(), to.join(item.file_name()));
+            }
+        }
+        self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
+        // the old key opens nothing now: cut off at the boxes, its removal
+        // asked at the users service (it waits as any device's does)
+        let me = self.with_client(|c| Ok(c.device_key()))?;
+        if let Some(old_key) = old_key.filter(|k| *k != me.public()) {
+            let cut = self.with_client_mut(|c| {
+                let id = c.account().devices().iter().find(|d| d.sign == old_key).map(|d| format!("{:x}", d.id));
+                match id {
+                    Some(id) => c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()),
+                    None => Ok(()),
+                }
+            });
+            let account = self.account_key()?;
+            let asked = self.users().and_then(|u| raced(|| u.remove_way(&account, &Speak(me.as_ref()), &old_key)));
+            if let Err(e) = cut.and(asked) {
+                step.pending = Some(format!("Remove this device's old key in Settings, Devices ({e})."));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&staged);
+        Ok(step)
     }
 
     /// set up and unlocked with this client
@@ -680,6 +842,9 @@ impl Device {
     /// and the private networks run from the first sitting
     fn signed_in(&self, client: Client, b: Bound, transport: Zeroizing<[u8; 32]>) -> Result<(), String> {
         self.keep_bound(&b)?;
+        if !self.again.load(std::sync::atomic::Ordering::SeqCst) {
+            self.keep_device_public(&client.device_key().public());
+        }
         let mut client = client;
         self.learn_boxes(&mut client);
         self.net.connect(&mut client);
@@ -814,6 +979,12 @@ impl Device {
                 c.root_anchor = Some(st.signin.accounts[i].root);
             }
         }
+        // the boxes it was built with (tests), as the fleet's would be
+        for b in &self.cfg.boxes {
+            if parse_spec(&b.path).is_some() {
+                let _ = c.know_box(b.place, &b.path, &b.name);
+            }
+        }
         let n = self.net.learn(c, self.cfg.storage_url.as_deref(), self.cfg.storage_key.as_ref());
         if n > 0 {
             eprintln!("{n} of the fleet's boxes new to this device");
@@ -821,12 +992,14 @@ impl Device {
     }
 
     pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {
-        if self.set_up() {
-            return Err("this device is already signed in".into());
+        // a sign-up that stopped after its keys were made goes on with Create
+        if self.set_up() && !matches!(way, SignIn::Create { .. }) {
+            return self.sign_in_again(way);
         }
         match way {
             SignIn::Hold { invite, name } => self.hold(invite, name),
-            SignIn::Create { pin } => self.create(pin),
+            SignIn::Prepare => self.prepare(),
+            SignIn::Create { pin, check } => self.create(pin, check),
             SignIn::Join { name, pin } => self.join(name, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
@@ -843,8 +1016,16 @@ impl Device {
                 password,
                 pin,
             } => {
-                let (_, secret) = self.users()?.password_login(name, password)?;
-                self.through_way(name, secret, pin)
+                let (_, secret, stretch) = self.users()?.password_login(name, password)?;
+                let step = self.through_way(name, secret, pin)?;
+                // registered under the older key stretching: again under the strong
+                // settings, which makes it a new password way (password.rs)
+                if stretch == commonty_accounts_worker::password::Stretch::Legacy {
+                    if let Err(e) = self.renew_password(password) {
+                        eprintln!("the password stays under the older settings: {e}");
+                    }
+                }
+                Ok(step)
             }
         }
     }
@@ -866,6 +1047,7 @@ impl Device {
             secret,
             name: name.to_string(),
             until,
+            root: None,
         };
         Ok(Step {
             holding: Some(Holding {
@@ -876,30 +1058,70 @@ impl Device {
         })
     }
 
-    // sign-up, then: the account with this device and a recovery key
-    fn create(&self, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
-        let (secret, name) = match &*self.pending.lock().unwrap_or_else(|e| e.into_inner()) {
+    // sign-up, then: the recovery key, made once for this hold and shown as
+    // often as asked, with the groups to type back
+    fn prepare(&self) -> Result<Step, String> {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let Pending::Hold { until, root, .. } = &mut *pending else {
+            return Err("pick a username first: the hold ran out or was never made".into());
+        };
+        if *until <= now() {
+            return Err("pick a username first: the hold ran out or was never made".into());
+        }
+        if root.is_none() {
+            let keys = Keys::generate().map_err(|e| e.to_string())?;
+            let groups = groups_of(&keys.recovery_key());
+            *root = Some((keys, pick_groups(groups)?));
+        }
+        let (keys, check) = root.as_ref().expect("made above");
+        Ok(Step {
+            recovery: Some(Zeroizing::new(keys.recovery_key()).to_string()),
+            check: Some(check.clone()),
+            ..Step::default()
+        })
+    }
+
+    // sign-up, last: the groups typed back, then the account with this device
+    // and that recovery key. Nothing here drops the key: it stays in the hold
+    // until the account is made and this device signed in, and a sign-up the
+    // users service took already is not asked again
+    fn create(&self, p: &Option<Zeroizing<String>>, typed: &str) -> Result<Step, String> {
+        let (secret, name, root, check) = match &*self.pending.lock().unwrap_or_else(|e| e.into_inner()) {
             Pending::Hold {
                 secret,
                 name,
                 until,
-            } if *until > now() => (secret.clone(), name.clone()),
+                root: Some((root, check)),
+            } if *until > now() => (secret.clone(), name.clone(), root.clone(), check.clone()),
+            Pending::Hold { root: None, .. } => return Err("show the recovery key first".into()),
             _ => return Err("pick a username first: the hold ran out or was never made".into()),
         };
+        if !typed_back(&root.recovery_key(), &check, typed) {
+            return Err("those groups are not the recovery key's: check the key you saved".into());
+        }
         let ik = invite_key(&secret);
         let device = self.device_key(p)?;
         let transport = device.transport_secret();
-        let root = Keys::generate().map_err(|e| e.to_string())?;
-        let recovery = Zeroizing::new(root.recovery_key());
         let users = self.users()?;
-        let account = users.sign_up(&ik, &name, root.signer(), &Speak(&device), None)?;
-        let client = Client::init_keys_with(
-            &self.storage_dir(),
-            &signin::device_name(),
-            &root,
-            Arc::new(device),
-        )
-        .map_err(|e| e.to_string())?;
+        let st = self.fresh_state()?;
+        let account = match st.member_named(&name) {
+            // made by an earlier try that stopped after the users service took it
+            Some(a) if rules::find(&st.signin, &a).is_some_and(|i| st.signin.accounts[i].root == root.owner()) => a,
+            _ => users.sign_up(&ik, &name, root.signer(), &Speak(&device), None)?,
+        };
+        checkpoint("signed-up")?;
+        let dir = self.signin_dir();
+        let device = Arc::new(device);
+        // the keys made by an earlier try, with this root
+        let earlier = if dir.join("account").exists() {
+            Client::open_with(&dir, device.clone()).ok().filter(|c| c.account().root() == root.owner())
+        } else {
+            None
+        };
+        let client = match earlier {
+            Some(c) => c,
+            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device).map_err(|e| e.to_string())?,
+        };
         self.signed_in(
             client,
             Bound {
@@ -910,8 +1132,8 @@ impl Device {
             transport,
         )?;
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
+        self.recovery_checked();
         Ok(Step {
-            recovery: Some(recovery.to_string()),
             done: true,
             ..Step::default()
         })
@@ -926,7 +1148,7 @@ impl Device {
             .member_named(name)
             .ok_or("there is no account by that name")?;
         let mailbox = self.mailbox(users.clone(), device.clone());
-        let dir = self.storage_dir();
+        let dir = self.signin_dir();
         let code = request_join_in(&dir, &signin::device_name(), device.as_ref(), &mailbox)
             .map_err(|e| e.to_string())?;
         // this device's co-signature, for the approving device to send
@@ -962,13 +1184,14 @@ impl Device {
 
     // whether a device already in approved it: if so, signed in
     fn poll(&self, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
-        let b = self.bound().filter(|b| b.joining).ok_or("this device is not joining")?;
+        let again = self.again.load(std::sync::atomic::Ordering::SeqCst);
+        let b = self.bound().filter(|b| b.joining || again).ok_or("this device is not joining")?;
         let users = self.users()?;
         let device = Arc::new(self.device_key(p)?);
         let transport = device.transport_secret();
         let mailbox = self.mailbox(users, device.clone());
         let connect = |r: &BoxRec, a: Access| reach(r, &a);
-        match finish_join_in(&self.storage_dir(), device, &mailbox, &connect) {
+        match finish_join_in(&self.signin_dir(), device, &mailbox, &connect) {
             Ok((client, fingerprint)) => {
                 self.signed_in(
                     client,
@@ -1013,7 +1236,7 @@ impl Device {
         }
         let storage = st.signin.accounts[i].storage;
         let transport = device.transport_secret();
-        let dir = self.storage_dir();
+        let dir = self.signin_dir();
         let mut client =
             Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage)
                 .map_err(|e| e.to_string())?;
@@ -1036,6 +1259,7 @@ impl Device {
             Err(e) if Users::unreachable(&e) => self.queue_users_step(step)?,
             Err(e) => return Err(e),
         }
+        self.recovery_checked();
         self.signed_in(
             client,
             Bound {
@@ -1130,7 +1354,7 @@ impl Device {
         let boxes = self.known_boxes(&access);
         let anchor = st.signin.accounts[i].root;
         let client = join_with_way_at(
-            &self.storage_dir(),
+            &self.signin_dir(),
             &signin::device_name(),
             way.clone(),
             device.clone(),
@@ -1300,24 +1524,44 @@ impl Device {
                 }
                 let new = Keys::generate().map_err(|e| e.to_string())?;
                 let shown = Zeroizing::new(new.recovery_key());
-                *self.replacing.lock().unwrap_or_else(|e| e.into_inner()) = Some((old, new, now()));
+                let check = pick_groups(groups_of(&shown))?;
+                *self.replacing.lock().unwrap_or_else(|e| e.into_inner()) = Some((old, new, now(), check.clone()));
                 Step {
                     recovery: Some(shown.to_string()),
+                    check: Some(check),
                     ..Step::default()
                 }
             }
-            Manage::ReplaceRecovery => {
-                let (old, new, at) = self
-                    .replacing
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take()
-                    .ok_or("start again: no new recovery key is waiting")?;
+            Manage::ReplaceRecovery { check } => {
+                let mut slot = self.replacing.lock().unwrap_or_else(|e| e.into_inner());
+                let (old, new, at, groups) = slot.clone().ok_or("start again: no new recovery key is waiting")?;
                 // a replacement left waiting is forgotten
                 if now().saturating_sub(at) > REPLACING_SECS {
+                    *slot = None;
                     return Err("start again: the new recovery key waited too long".into());
                 }
-                self.hand_over_both(&users, &account, &old, &new)?
+                // a wrong group leaves the new key waiting, to be checked again
+                if !typed_back(&new.recovery_key(), &groups, check) {
+                    return Err("those groups are not the new recovery key's: check the key you saved".into());
+                }
+                *slot = None;
+                drop(slot);
+                let step = self.hand_over_both(&users, &account, &old, &new)?;
+                self.recovery_checked();
+                step
+            }
+            Manage::CheckRecovery { key } => {
+                let typed = Keys::from_recovery(key).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                let st = self.fresh_state()?;
+                let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+                if st.signin.accounts[i].root != typed.owner() {
+                    return Err("that is not your current recovery key: if yours is lost, replace it".into());
+                }
+                self.recovery_checked();
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
             }
             Manage::DecideRemoval { key, recovery, remove, pin } => {
                 self.ask_again(pin)?;
@@ -1370,26 +1614,42 @@ impl Device {
                 self.ask_again(pin)?;
                 self.boxes_first()?;
                 strength::check(password, &[&b.username]).map_err(|w| w.say().to_string())?;
-                // one password at a time: the old one goes
-                let st = self.fresh_state()?;
-                if let Some(i) = rules::find(&st.signin, &account) {
-                    for w in st.signin.accounts[i].ways.iter().filter(|w| w.kind == PASSWORD) {
-                        users.remove_way(&account, &Speak(me.as_ref()), &w.key)?;
-                        let _ = self.with_client_mut(|c| {
-                            let id = c.account().devices().iter().find(|d| d.sign == w.key).map(|d| format!("{:x}", d.id));
-                            match id {
-                                Some(id) => c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()),
-                                None => Ok(()),
-                            }
-                        });
-                    }
-                }
-                let (upload, cid, secret) = users.password_register(&account, &Speak(me.as_ref()), password)?;
-                self.add_way(&users, &account, me.as_ref(), PASSWORD, secret, Some((&upload, cid.as_str())))?
+                self.replace_password(&users, &account, me.as_ref(), password)?
             }
         };
         let _ = self.fresh_state();
         Ok(step)
+    }
+
+    // One password at a time: the new one added, then the old ones go (the
+    // users service keeps the newest password file while a password way is left)
+    fn replace_password(&self, users: &Users, account: &Key, me: &dyn DeviceKey, password: &str) -> Result<Step, String> {
+        let (upload, cid, secret) = users.password_register(account, &Speak(me), password)?;
+        let new = FileDeviceKey::from_secret(*secret).public();
+        let step = self.add_way(users, account, me, PASSWORD, secret, Some((&upload, cid.as_str())))?;
+        let st = self.fresh_state()?;
+        if let Some(i) = rules::find(&st.signin, account) {
+            for w in st.signin.accounts[i].ways.iter().filter(|w| w.kind == PASSWORD && w.key != new) {
+                raced(|| users.remove_way(account, &Speak(me), &w.key))?;
+                self.with_client_mut(|c| {
+                    let id = c.account().devices().iter().find(|d| d.sign == w.key).map(|d| format!("{:x}", d.id));
+                    match id {
+                        Some(id) => c.revoke(&id).map(|_| ()).map_err(|e| e.to_string()),
+                        None => Ok(()),
+                    }
+                })?;
+            }
+        }
+        Ok(step)
+    }
+
+    // the password just signed in with, registered again under the strong key
+    // stretching, from this device now signed in
+    fn renew_password(&self, password: &str) -> Result<(), String> {
+        let account = self.account_key()?;
+        let users = self.users()?;
+        let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
+        self.replace_password(&users, &account, me.as_ref(), password).map(|_| ())
     }
 
     // a way in is a member at the boxes: none known, refused before a passkey,
@@ -1423,6 +1683,45 @@ impl Device {
             done: true,
             ..Step::default()
         })
+    }
+}
+
+#[cfg(all(test, unix))]
+impl Device {
+    /// sign-up's last two steps as the window takes them: the key shown, its
+    /// groups typed back
+    pub(crate) fn test_sign_up(&self, pin: Option<Zeroizing<String>>) -> Result<Step, String> {
+        let shown = self.sign_in(&SignIn::Prepare)?;
+        let key = shown.recovery.clone().ok_or("no recovery key shown")?;
+        let groups = groups_of(&key);
+        let typed = shown.check.clone().unwrap_or_default().iter().map(|g| groups[*g as usize - 1].clone()).collect::<Vec<_>>().join(" ");
+        let mut done = self.sign_in(&SignIn::Create { pin, check: Zeroizing::new(typed) })?;
+        done.recovery = Some(key);
+        Ok(done)
+    }
+}
+
+#[cfg(test)]
+mod recovery_check {
+    use super::*;
+
+    #[test]
+    fn two_whole_groups_are_asked_and_read_as_the_key_is() {
+        let keys = Keys::generate().unwrap();
+        let key = keys.recovery_key();
+        let groups = groups_of(&key);
+        assert_eq!(groups.len(), 11);
+        for _ in 0..50 {
+            let c = pick_groups(groups.clone()).unwrap();
+            assert_eq!(c.len(), 2);
+            assert!(c[0] < c[1] && c[1] <= 10, "{c:?}");
+        }
+        let typed = format!("{} {}", groups[2].to_lowercase(), groups[6]);
+        assert!(typed_back(&key, &[3, 7], &typed));
+        assert!(typed_back(&key, &[3, 7], &format!("{}-{}", groups[2], groups[6]).replace('0', "o")));
+        assert!(!typed_back(&key, &[3, 7], &format!("{} {}", groups[6], groups[2])));
+        assert!(!typed_back(&key, &[3, 7], &groups[2]));
+        assert!(!typed_back(&key, &[], ""));
     }
 }
 
@@ -1527,6 +1826,73 @@ impl Device {
             .unwrap()
             .stored
     }
+}
+
+// The recovery key's groups of five, as it is shown (CRK1 and the dashes aside)
+fn groups_of(key: &str) -> Vec<String> {
+    key.split('-').skip(1).map(str::to_string).collect()
+}
+
+// the recovery key is asked for again this long after it was last typed or
+// shown on a device (accounts.md, Losing things)
+pub(crate) const RECOVERY_CHECK_DAYS: u64 = 90;
+const RECOVERY_CHECKED: &str = "recovery-checked";
+
+impl Device {
+    /// the recovery key typed or shown here now: the next check in RECOVERY_CHECK_DAYS
+    pub(crate) fn recovery_checked(&self) {
+        let _ = commonty_storage::boxes::atomic_write(&self.dir, RECOVERY_CHECKED, now().to_string().as_bytes(), None);
+    }
+
+    /// whether to ask for the recovery key now; a device that never had it
+    /// counts from when it was first asked
+    pub(crate) fn recovery_check_due(&self, at: u64) -> bool {
+        let last = std::fs::read_to_string(self.dir.join(RECOVERY_CHECKED)).ok().and_then(|t| t.trim().parse::<u64>().ok());
+        match last {
+            Some(t) => at >= t.saturating_add(RECOVERY_CHECK_DAYS * 86_400),
+            None => {
+                self.recovery_checked();
+                false
+            }
+        }
+    }
+}
+
+// how many groups sign-up asks to be typed back
+const CHECK_GROUPS: usize = 2;
+
+// two groups at random, in order, counted from 1; never the short last one
+fn pick_groups(groups: Vec<String>) -> Result<Vec<u8>, String> {
+    let whole = groups.iter().filter(|g| g.len() == 5).count();
+    let mut picked: Vec<u8> = Vec::new();
+    while picked.len() < CHECK_GROUPS.min(whole) {
+        let mut b = [0u8; 1];
+        getrandom::getrandom(&mut b).map_err(|e| format!("no randomness: {e}"))?;
+        let g = (b[0] as usize % whole) as u8 + 1;
+        if !picked.contains(&g) {
+            picked.push(g);
+        }
+    }
+    picked.sort();
+    Ok(picked)
+}
+
+// the groups typed back, in order and in any spacing, read as the key is
+// (case, and O, I and L for 0 and 1)
+fn typed_back(key: &str, check: &[u8], typed: &str) -> bool {
+    let norm = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .map(|c| match c.to_ascii_uppercase() {
+                'O' => '0',
+                'I' | 'L' => '1',
+                c => c,
+            })
+            .collect()
+    };
+    let groups = groups_of(key);
+    let want: String = check.iter().filter_map(|g| groups.get(*g as usize - 1)).map(|g| norm(g)).collect();
+    !check.is_empty() && want.len() == 5 * check.len() && norm(typed) == want
 }
 
 // how long a new recovery key, shown and not yet confirmed saved, is kept

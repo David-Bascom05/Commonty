@@ -1,6 +1,9 @@
 //! The last resort: each secret in a file sealed with a key made from the
 //! device PIN (Argon2id). Nothing rate-limits guesses here, unlike a TPM, so
-//! it is only used where no hardware or system store can be had
+//! it is only used where no hardware or system store can be had, and each
+//! guess costs the same Argon2id settings as a password (STRONG). A file sealed
+//! under the older settings (CKF1) still opens, and is sealed again under the
+//! strong ones when it does
 use crate::{check_name, random, read_if_there, write_private, Error, KeyStore, Result, Secret};
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -8,38 +11,81 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use std::path::PathBuf;
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 4] = b"CKF1";
+// the first files: 64 MiB, three passes, the settings not written down
+const MAGIC_V1: &[u8; 4] = b"CKF1";
+// the settings written after the magic (KiB, passes; u32 LE each), and
+// sealed with the secret as its associated data
+const MAGIC: &[u8; 4] = b"CKF2";
 const SALT: usize = 16;
 const NONCE: usize = 24;
+const COST: usize = 8;
+
+/// Argon2id for the PIN here and for a password's OPAQUE key stretching
+/// (accounts' password.rs): KiB and passes, one lane. Measured 2026-12-14
+/// (docs/design/accounts.md, Passwords and PINs)
+pub const STRONG_KIB: u32 = 128 * 1024;
+pub const STRONG_PASSES: u32 = 3;
+const V1_KIB: u32 = 64 * 1024;
+const V1_PASSES: u32 = 3;
+// what a file may ask for: a planted file never makes an unlock run for minutes
+const MOST_KIB: u32 = 1024 * 1024;
+const MOST_PASSES: u32 = 16;
 
 pub struct FileStore {
     dir: PathBuf,
-    params: Params,
+    // what new files are sealed with
+    kib: u32,
+    passes: u32,
+    // what a CKF1 file was sealed with
+    v1: (u32, u32),
 }
 
 impl FileStore {
     pub fn new(dir: PathBuf) -> FileStore {
-        // 64 MiB, three passes: about a quarter second here
-        FileStore::with_cost(dir, 64 * 1024, 3)
+        FileStore { dir, kib: STRONG_KIB, passes: STRONG_PASSES, v1: (V1_KIB, V1_PASSES) }
     }
 
-    /// Cheaper settings, for tests
+    /// Cheaper settings, for tests: new files and CKF1 files alike
     pub fn with_cost(dir: PathBuf, kib: u32, passes: u32) -> FileStore {
-        FileStore {
-            dir,
-            params: Params::new(kib, passes, 1, Some(32)).expect("argon2 settings"),
-        }
+        FileStore { dir, kib, passes, v1: (kib, passes) }
     }
 
-    fn key(&self, pin: &str, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    fn key(pin: &str, salt: &[u8], kib: u32, passes: u32) -> Result<Zeroizing<[u8; 32]>> {
         if pin.is_empty() {
             return Err(Error::NeedsPin);
         }
+        if kib > MOST_KIB || passes > MOST_PASSES {
+            return Err(Error::Failed("the key file asks for more than any PIN takes".into()));
+        }
+        let params = Params::new(kib, passes, 1, Some(32)).map_err(|e| Error::Failed(format!("argon2: {e}")))?;
         let mut key = Zeroizing::new([0u8; 32]);
-        Argon2::new(Algorithm::Argon2id, Version::V0x13, self.params.clone())
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into(pin.as_bytes(), salt, key.as_mut())
             .map_err(|e| Error::Failed(format!("argon2: {e}")))?;
         Ok(key)
+    }
+
+    fn open(&self, name: &str, bytes: &[u8], pin: &str) -> Result<(Secret, bool)> {
+        let (kib, passes, head, rest, old) = if bytes.starts_with(MAGIC) && bytes.len() >= 4 + COST {
+            let kib = u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes"));
+            let passes = u32::from_le_bytes(bytes[8..12].try_into().expect("4 bytes"));
+            (kib, passes, &bytes[..4 + COST], &bytes[4 + COST..], false)
+        } else if bytes.starts_with(MAGIC_V1) {
+            (self.v1.0, self.v1.1, &bytes[..0], &bytes[4..], true)
+        } else {
+            return Err(Error::Failed(format!("{name}: not a sealed key file")));
+        };
+        if rest.len() < SALT + NONCE + 16 {
+            return Err(Error::Failed(format!("{name}: not a sealed key file")));
+        }
+        let (salt, rest) = rest.split_at(SALT);
+        let (nonce, sealed) = rest.split_at(NONCE);
+        let key = FileStore::key(pin, salt, kib, passes)?;
+        let open = XChaCha20Poly1305::new(key.as_ref().into())
+            .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: &aad(name, head) })
+            .map_err(|_| Error::Refused)?;
+        let weaker = old || kib < self.kib || passes < self.passes;
+        Ok((Zeroizing::new(open), weaker))
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -64,18 +110,14 @@ impl KeyStore for FileStore {
         check_name(name)?;
         let salt: [u8; SALT] = random()?;
         let nonce: [u8; NONCE] = random()?;
-        let key = self.key(pin.ok_or(Error::NeedsPin)?, &salt)?;
-        let sealed = XChaCha20Poly1305::new(key.as_ref().into())
-            .encrypt(
-                XNonce::from_slice(&nonce),
-                Payload {
-                    msg: secret,
-                    aad: name.as_bytes(),
-                },
-            )
-            .map_err(|_| Error::Failed("sealing failed".into()))?;
-        let mut out = Vec::with_capacity(4 + SALT + NONCE + sealed.len());
+        let key = FileStore::key(pin.ok_or(Error::NeedsPin)?, &salt, self.kib, self.passes)?;
+        let mut out = Vec::with_capacity(4 + COST + SALT + NONCE + secret.len() + 16);
         out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&self.kib.to_le_bytes());
+        out.extend_from_slice(&self.passes.to_le_bytes());
+        let sealed = XChaCha20Poly1305::new(key.as_ref().into())
+            .encrypt(XNonce::from_slice(&nonce), Payload { msg: secret, aad: &aad(name, &out) })
+            .map_err(|_| Error::Failed("sealing failed".into()))?;
         out.extend_from_slice(&salt);
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&sealed);
@@ -87,23 +129,24 @@ impl KeyStore for FileStore {
         let Some(bytes) = read_if_there(&self.path(name))? else {
             return Ok(None);
         };
-        if bytes.len() < 4 + SALT + NONCE + 16 || &bytes[..4] != MAGIC {
-            return Err(Error::Failed(format!("{name}: not a sealed key file")));
+        let pin = pin.ok_or(Error::NeedsPin)?;
+        let (open, weaker) = self.open(name, &bytes, pin)?;
+        if weaker {
+            // the right PIN, under older settings: sealed again under the
+            // strong ones, kept as it was if that fails
+            if let Err(e) = self.put(name, &open, Some(pin)) {
+                eprintln!("{name}: kept under the older PIN settings ({e})");
+            }
         }
-        let (salt, rest) = bytes[4..].split_at(SALT);
-        let (nonce, sealed) = rest.split_at(NONCE);
-        let key = self.key(pin.ok_or(Error::NeedsPin)?, salt)?;
-        let open = XChaCha20Poly1305::new(key.as_ref().into())
-            .decrypt(
-                XNonce::from_slice(nonce),
-                Payload {
-                    msg: sealed,
-                    aad: name.as_bytes(),
-                },
-            )
-            .map_err(|_| Error::Refused)?;
-        Ok(Some(Zeroizing::new(open)))
+        Ok(Some(open))
     }
+}
+
+// a CKF1 file's associated data is the name alone, as it always was
+fn aad(name: &str, head: &[u8]) -> Vec<u8> {
+    let mut a = head.to_vec();
+    a.extend_from_slice(name.as_bytes());
+    a
 }
 
 #[cfg(test)]
@@ -143,6 +186,60 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    // a file as the first version wrote it: 64 MiB settings not written down
+    // (here the test's), the name alone as associated data
+    fn v1_file(s: &FileStore, name: &str, secret: &[u8], pin: &str) -> Vec<u8> {
+        let salt = [3u8; SALT];
+        let nonce = [4u8; NONCE];
+        let key = FileStore::key(pin, &salt, s.v1.0, s.v1.1).unwrap();
+        let sealed = XChaCha20Poly1305::new(key.as_ref().into())
+            .encrypt(XNonce::from_slice(&nonce), Payload { msg: secret, aad: name.as_bytes() })
+            .unwrap();
+        [&MAGIC_V1[..], &salt, &nonce, &sealed].concat()
+    }
+
+    #[test]
+    fn a_first_version_file_opens_and_is_sealed_again_under_the_strong_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = FileStore::with_cost(dir.path().join("keys"), 64, 1);
+        let path = dir.path().join("keys/device-key.sealed");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, v1_file(&old, "device-key", b"kept", "123456")).unwrap();
+        // the new code: the same CKF1 settings, stronger ones for new files
+        let s = FileStore { dir: dir.path().join("keys"), kib: 128, passes: 2, v1: (64, 1) };
+        assert_eq!(s.get("device-key", Some("654321")).unwrap_err(), Error::Refused);
+        assert!(std::fs::read(&path).unwrap().starts_with(MAGIC_V1), "a wrong PIN changes nothing");
+        assert_eq!(s.get("device-key", Some("123456")).unwrap().unwrap().as_slice(), b"kept");
+        let now = std::fs::read(&path).unwrap();
+        assert!(now.starts_with(MAGIC));
+        assert_eq!(&now[4..12], &[128, 0, 0, 0, 2, 0, 0, 0]);
+        assert_eq!(s.get("device-key", Some("123456")).unwrap().unwrap().as_slice(), b"kept");
+    }
+
+    #[test]
+    fn the_settings_cannot_be_weakened_or_inflated_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        s.put("device-key", b"kept", Some("123456")).unwrap();
+        let path = dir.path().join("keys/device-key.sealed");
+        let good = std::fs::read(&path).unwrap();
+        let mut weaker = good.clone();
+        weaker[4..8].copy_from_slice(&8u32.to_le_bytes());
+        std::fs::write(&path, &weaker).unwrap();
+        assert_eq!(s.get("device-key", Some("123456")).unwrap_err(), Error::Refused);
+        let mut huge = good.clone();
+        huge[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        std::fs::write(&path, &huge).unwrap();
+        assert!(matches!(s.get("device-key", Some("123456")), Err(Error::Failed(_))));
+    }
+
+    #[test]
+    fn new_files_take_the_strong_settings() {
+        let s = FileStore::new(PathBuf::from("/nonexistent"));
+        assert_eq!((s.kib, s.passes), (STRONG_KIB, STRONG_PASSES));
+        assert_eq!(s.v1, (64 * 1024, 3));
     }
 
     #[test]

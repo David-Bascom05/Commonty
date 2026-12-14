@@ -222,6 +222,9 @@ Photos library browsed from a phone on mobile data is thousands a day.
   controller save writes the records its stored manifest does not name and
   nothing when nothing changed. What changes on every request (replay
   entries, challenges, counters, last-seen times) stays in memory.
+- Sign-in attempts are counted in the users object's memory, per account
+  name and per source (`limits.rs`): a refused try writes nothing and costs
+  one object request; only a try let through spends a guess, one row.
 - No index that doubles a write: a table keyed by text is WITHOUT ROWID.
 - An object reads its state from memory, and after a wake from hibernation
   (it is evicted between events) from one snapshot row, not every record:

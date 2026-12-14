@@ -235,6 +235,7 @@ impl DurableObject for Users {
             Vec::new()
         };
         let now = Date::now().as_millis() / 1000;
+        let source = req.headers().get("CF-Connecting-IP").ok().flatten();
         let mut rng = rand_core::OsRng;
         // an answer may first ask for what a cold start does not load (an
         // access record's snapshot, a listing): read, handed over, asked again
@@ -246,7 +247,12 @@ impl DurableObject for Users {
                 let s = slot
                     .as_mut()
                     .ok_or_else(|| Error::RustError("not loaded".into()))?;
-                s.handle(&method, url.path(), url.query(), &body, now, &mut rng)
+                // a sign-in try is counted once, not again when the answer is asked again
+                if tries == 0 {
+                    s.handle_from(source.as_deref(), &method, url.path(), url.query(), &body, now, &mut rng)
+                } else {
+                    s.handle(&method, url.path(), url.query(), &body, now, &mut rng)
+                }
             };
             if reply.need.is_empty() && reply.list.is_none() {
                 break;

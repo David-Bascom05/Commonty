@@ -60,6 +60,9 @@ pub struct Status {
     pub unlocked: bool,
     /// the key store wants the device PIN to unlock
     pub needs_pin: bool,
+    /// the last unlock found this device's key gone (its TPM cleared): sign
+    /// in another way to set it up again
+    pub key_gone: bool,
     /// where the device key is kept, in words
     pub key_store: String,
     pub version: String,
@@ -135,6 +138,9 @@ pub struct AccountView {
     pub checkpoint_due: bool,
     /// boxes too old to take a checkpoint: named while one is due
     pub old_boxes: Vec<String>,
+    /// time to check the recovery key is still at hand (RECOVERY_CHECK_DAYS
+    /// since it was last typed or shown on this device), apart from `reminder`
+    pub recovery_check_due: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -198,6 +204,8 @@ pub struct Step {
     pub fingerprint: Option<String>,
     /// what is left before a change holds everywhere
     pub pending: Option<String>,
+    /// the groups of the recovery key to type back, counted from 1
+    pub check: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -268,8 +276,12 @@ pub fn view(name: &str, bytes: &[u8]) -> View {
 pub enum SignIn {
     /// sign-up, first: the invite's code and the username, held 30 minutes
     Hold { invite: String, name: String },
-    /// sign-up, then: this device and a recovery key become the ways in
-    Create { pin: Option<Zeroizing<String>> },
+    /// sign-up, then: the recovery key, made and shown, and the groups of it
+    /// to type back; nothing is created yet
+    Prepare,
+    /// sign-up, last: the groups typed back, then this device and the
+    /// recovery key become the ways in
+    Create { pin: Option<Zeroizing<String>>, check: Zeroizing<String> },
     /// a new device of an account: a code (and QR code) for a device already in
     Join { name: String, pin: Option<Zeroizing<String>> },
     /// whether the device already in approved it yet
@@ -297,9 +309,13 @@ pub enum Manage {
     /// replacing the recovery key, first: the current one typed, a new one
     /// made and shown (Step::recovery); nothing changes yet
     NewRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> },
-    /// then, once the person says the new key is saved: the hand-over at the
-    /// boxes and the users service; the old key stops working
-    ReplaceRecovery,
+    /// then, once the person says the new key is saved and types back the
+    /// groups asked (Step::check): the hand-over at the boxes and the users
+    /// service; the old key stops working
+    ReplaceRecovery { check: Zeroizing<String> },
+    /// the recovery key typed to show it is still at hand (the periodic
+    /// check): nothing changes but when it is next asked for
+    CheckRecovery { key: Zeroizing<String> },
     /// a replacement the boxes hold and the users service does not, with no
     /// saved step left to finish it: both keys typed again
     FinishRecovery { old: Zeroizing<String>, new: Zeroizing<String>, pin: Option<Zeroizing<String>> },

@@ -164,8 +164,17 @@ Decided with David 2026-12-06; not implemented yet.
   invite for 30 minutes (one name per invite; picking another drops the old
   hold), never written into the log until sign-up completes, and nobody else
   can take it meanwhile. Then the ways in.
-- At sign-up one device is enough: the recovery key, shown once, counts as
-  the second way in, and the account reminds its owner until a second device or a security key is added.
+- At sign-up one device is enough: the recovery key counts as the second way
+  in, and the account reminds its owner until a second device or a security
+  key is added. The key is made and shown before anything is created, and
+  two of its groups, picked at random, are typed back first; the app keeps
+  it in memory until the account is made with it, so an error on the way
+  never loses it (a try that stopped after the users Worker took the
+  sign-up goes on from there). A new key from a replacement is typed back
+  the same way.
+- Every 90 days (`RECOVERY_CHECK_DAYS`) a device asks for the recovery key
+  once, to check it is still at hand: typed, it is compared with the root in
+  force and nothing changes. This is apart from the reminder about ways in.
 
 - Two ways in from the start, on different devices: each unlocks the account
   on its own, and the account warns while it is down to one. A way in is an
@@ -194,6 +203,22 @@ Decided with David 2026-12-06; not implemented yet.
   (five) and then locks (an hour, doubling with each try after, up to a week). It must be at least 12 characters, pass a strength estimate
   of 10^12 guesses (zxcvbn), and not be on a common or leaked password list
   shipped with the app.
+- Passwords and PINs, against a Worker that guesses (decided 2026-12-14). The
+  users Worker holds the OPAQUE files, so Cloudflare or a bad deploy could
+  guess offline; each guess costs the key stretching the device runs:
+  Argon2id, 128 MiB and three passes (`password::STRONG_KIB`,
+  `STRONG_PASSES`), 0.19 s on the admin's laptop (Ryzen 7 8745HX), under a
+  second on a modest phone. Those settings are the device's alone and never
+  on the wire: a password registered before (argon2's default, 19 MiB and
+  two passes) still signs in, the app trying the strong settings and then
+  the old on the same answer (one guess either way), and the device that
+  signs in with it registers it again under the strong ones, a new password
+  way that replaces the old. The Worker also counts sign-in tries in its
+  memory (`limits.rs`): 10 a name in 10 minutes and 30 a source (an IPv6
+  /64) an hour, before a guess is spent or anything is written. The Linux
+  fallback with no TPM and no keyring (a file sealed with the PIN) takes the
+  same Argon2id; a file sealed under the older settings opens and is sealed
+  again. A TPM keeps its own lockout.
 - A recovery key, saved by the person. It can be replaced from a device
   already in (Settings, Account), with the current key typed: a new key is
   shown in the same form as at sign-up, the person confirms it is saved,
@@ -216,6 +241,16 @@ Decided with David 2026-12-06; not implemented yet.
 ## Losing things
 
 - A lost device or passkey: any other one adds a replacement.
+- A forgotten PIN, or a TPM cleared (its key gone; the lock screen says so):
+  "Forgot PIN? Sign in another way" on the lock screen, with the same
+  account's password, passkey, security key, another device's approval or
+  the recovery key. A new device key under a new PIN and new storage are
+  made beside the old ones and take their place only once that sign-in
+  succeeds; what was saved while locked comes along (it is sealed to the
+  account, not the device), and the old key is cut off at the boxes and its
+  removal asked as any device's. Nothing resets or wipes a device without a
+  sign-in. Tested end to end with real boxes, the Worker's code and a
+  software TPM (`app/tauri/src/e2e_recovery.rs`).
 - Passkeys all lost: a device already signed in can register new ones.
 - A recovery key that may have been seen: replaced (Signing in). At the
   users Worker the account's root moves in one signed step, `rotate-root`:
@@ -717,7 +752,7 @@ Built:
   invites and cancelling them, the members list, making admins, making an
   admin a member again and removing members).
 - Signing in, in the app: sign-up with an invite and a held name, the
-  recovery key shown once, a new device approved with a QR or
+  recovery key shown and two groups of it typed back, a new device approved with a QR or
   typed code, security keys (CTAP2 hmac-secret over USB on Linux and Mac,
   webauthn.dll on Windows) and passkeys (Windows, Android) that unlock with
   the person verified, a password, the recovery key, the reminder, revoking
@@ -730,7 +765,10 @@ Built:
   first person signs up with it and invites, a device signs up with a held
   name, a second joins by code
   and is approved, others sign in with a security key, a password and the
-  recovery key, and a revoke cuts one off (`app/tauri/src/e2e.rs`).
+  recovery key, and a revoke cuts one off (`app/tauri/src/e2e.rs`). And
+  getting back in on the real path (`app/tauri/src/e2e_recovery.rs`): a
+  forgotten PIN, a cleared TPM, and every device lost, the lost ones removed
+  after the week and the key replaced, all files read again.
 - Proofs of item 4 (key wrapping: only an account's ways in open its
   files) and the earlier version of 6, for everyone but the users Worker:
   the upload tokens it

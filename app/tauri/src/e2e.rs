@@ -83,7 +83,7 @@ impl World {
     }
 }
 
-fn cli() -> PathBuf {
+pub(crate) fn cli() -> PathBuf {
     if let Some(p) = std::env::var_os("COMMONTY_CLI") {
         return PathBuf::from(p);
     }
@@ -97,7 +97,7 @@ fn cli() -> PathBuf {
         .expect("build the command first (cargo build -p commonty) or set COMMONTY_CLI")
 }
 
-fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {
+pub(crate) fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {
     let out = Command::new(cli())
         .args(args)
         .args(["--repo", repo.to_str().unwrap(), "--url", url, "--key", key.to_str().unwrap()])
@@ -110,6 +110,13 @@ fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {
     );
     assert!(out.status.success(), "commonty {args:?}: {text}");
     text
+}
+
+// the groups of a shown recovery key a step asks back, typed
+fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String> {
+    let key = shown.recovery.clone().unwrap();
+    let groups: Vec<&str> = key.split('-').skip(1).collect();
+    Zeroizing::new(shown.check.clone().unwrap().iter().map(|g| groups[*g as usize - 1]).collect::<Vec<_>>().join(" "))
 }
 
 pub(crate) fn ssh_key(dir: &Path) -> (PathBuf, String) {
@@ -156,9 +163,26 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
     let laptop = w.device("laptop");
     laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
-    let s = laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
-    // the recovery key is shown once and nothing is typed back
-    assert!(s.done && s.recovery.is_some());
+    // the recovery key is shown and two of its groups typed back before
+    // anything is made; it is the same key however often it is shown
+    let shown = laptop.sign_in(&SignIn::Prepare).unwrap();
+    let key = shown.recovery.clone().unwrap();
+    assert_eq!(laptop.sign_in(&SignIn::Prepare).unwrap().recovery, Some(key.clone()));
+    let bad = laptop.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new("AAAAA BBBBB".into()) }).unwrap_err();
+    assert!(bad.contains("not the recovery key"), "{bad}");
+    assert!(service.lock().unwrap().state().account_named("david").is_none(), "nothing made before the key is typed back");
+    let groups: Vec<&str> = key.split('-').skip(1).collect();
+    let typed = shown.check.unwrap().iter().map(|g| groups[*g as usize - 1]).collect::<Vec<_>>().join(" ");
+    // a stop after the users service took the sign-up keeps the key: the
+    // next try goes on with it, and is not refused as signed in already
+    crate::account::CRASH_AT.with(|c| c.set(Some("signed-up")));
+    assert!(laptop.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new(typed.clone()) }).is_err());
+    crate::account::CRASH_AT.with(|c| c.set(None));
+    assert!(service.lock().unwrap().state().account_named("david").is_some());
+    assert_eq!(laptop.sign_in(&SignIn::Prepare).unwrap().recovery, Some(key.clone()));
+    let s = laptop.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new(typed) }).unwrap();
+    assert!(s.done && s.recovery.is_none(), "the key is never handed out again");
+    assert_eq!(laptop.test_storage_root(), commonty_storage::keys::Keys::from_recovery(&key).unwrap().owner());
     let a = laptop.status().account.expect("the laptop has its account");
     assert_eq!(a.username, "david");
     assert!(a.reminder);
@@ -195,7 +219,7 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
         .sign_in(&SignIn::Hold { invite: other_invite, name: "ann".into() })
         .unwrap_err();
     assert!(err.contains("HeldByOther"), "{err}");
-    let s = phone.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    let s = phone.test_sign_up(pin()).unwrap();
     let recovery = s.recovery.clone().unwrap();
     let a = phone.status().account.unwrap();
     assert_eq!(a.username, "ann");
@@ -367,8 +391,16 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     let shown = phone.manage(&Manage::NewRecovery { key: Zeroizing::new(recovery.clone()), pin: pin() }).unwrap();
     let replaced = shown.recovery.clone().unwrap();
     assert!(!shown.done && replaced != recovery);
-    phone.manage(&Manage::ReplaceRecovery).unwrap();
-    assert!(phone.manage(&Manage::ReplaceRecovery).is_err(), "nothing waiting a second time");
+    // two groups of the new key typed back first; a wrong one leaves it waiting
+    let typed = typed_groups(&shown);
+    assert!(phone.manage(&Manage::ReplaceRecovery { check: Zeroizing::new("AAAAA BBBBB".into()) }).is_err());
+    phone.manage(&Manage::ReplaceRecovery { check: typed.clone() }).unwrap();
+    assert!(phone.manage(&Manage::ReplaceRecovery { check: typed }).is_err(), "nothing waiting a second time");
+    // the periodic check: only the key in force passes
+    assert!(phone.manage(&Manage::CheckRecovery { key: Zeroizing::new(recovery.clone()) }).is_err());
+    phone.manage(&Manage::CheckRecovery { key: Zeroizing::new(replaced.clone()) }).unwrap();
+    assert!(!phone.status().account.unwrap().recovery_check_due);
+    assert!(phone.recovery_check_due(crate::device::now() + crate::account::RECOVERY_CHECK_DAYS * 86_400 + 1));
     // the users service took the new root; the boxes hold the hand-over
     let st = service.lock().unwrap().state().clone();
     let ann = st.account_named("ann").unwrap();
@@ -407,9 +439,9 @@ fn first_invite_sign_up_join_approve_ways_in_and_revoke() {
     for at in ["saved", "sent", "handed", "worker"] {
         let shown = phone.manage(&Manage::NewRecovery { key: Zeroizing::new(current.clone()), pin: pin() }).unwrap();
         let next = shown.recovery.clone().unwrap();
-        *crate::account::CRASH_AT.lock().unwrap() = Some(at);
-        let r = phone.manage(&Manage::ReplaceRecovery);
-        *crate::account::CRASH_AT.lock().unwrap() = None;
+        crate::account::CRASH_AT.with(|c| c.set(Some(at)));
+        let r = phone.manage(&Manage::ReplaceRecovery { check: typed_groups(&shown) });
+        crate::account::CRASH_AT.with(|c| c.set(None));
         assert!(r.is_err(), "{at}");
         drop(phone);
         phone = w.device("phone");
@@ -489,7 +521,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
     let laptop = w.device("laptop");
     laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
-    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
 
     // pictures the person picked (the dialog stands aside in a test)
     let jpeg = |shade: u8| {
@@ -666,7 +698,7 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
     let laptop = w.device("laptop");
     laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
-    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
     // pictures that do not shrink, over six months
     let noisy = |seed: u32| {
         let mut s = seed.wrapping_mul(2_654_435_761) | 1;
@@ -775,7 +807,7 @@ fn photos_import_ente_with_its_key_and_takeout() {
     let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
     let laptop = w.device("laptop");
     laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
-    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
     let ask = |v: serde_json::Value| laptop.photos(&v).unwrap();
     ask(serde_json::json!({ "do": "session" }));
     // the old system's files: a photo matched by its bytes, a video by its id
@@ -837,7 +869,7 @@ fn photos_backup_sends_new_files_once_and_one_way() {
     let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
     let laptop = w.device("laptop");
     laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
-    laptop.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
     let ask = |v: serde_json::Value| laptop.photos(&v).unwrap();
     ask(serde_json::json!({ "do": "session" }));
     let count = || ask(serde_json::json!({ "do": "summary" })).as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>();

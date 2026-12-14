@@ -44,6 +44,13 @@ fn is_auth_failure(e: &tss_esapi::Error) -> bool {
     )
 }
 
+fn is_other_seed(e: &tss_esapi::Error) -> bool {
+    matches!(
+        e,
+        tss_esapi::Error::Tss2Error(rc) if matches!(rc.kind(), Some(Tss2ResponseCodeKind::Integrity))
+    )
+}
+
 fn primary_template() -> tss_esapi::Result<Public> {
     let attributes = ObjectAttributesBuilder::new()
         .with_fixed_tpm(true)
@@ -203,9 +210,11 @@ impl KeyStore for TpmStore {
         let private = Private::try_from(private.to_vec()).map_err(failed)?;
         let auth = pin_auth(pin)?;
         self.with_primary(|ctx, primary| {
+            // a blob made under another seed (the TPM cleared since) does
+            // not load: the key is gone, not refused
             let sealed = ctx
                 .execute_with_nullauth_session(|c| c.load(primary, private, public))
-                .map_err(failed)?;
+                .map_err(|e| if is_other_seed(&e) { Error::Gone } else { failed(e) })?;
             let opened = ctx
                 .tr_set_auth(sealed.into(), auth)
                 .and_then(|()| {

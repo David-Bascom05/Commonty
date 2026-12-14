@@ -697,7 +697,7 @@ fn passwords_go_through_opaque_and_lock_after_a_few_guesses() {
         )?;
         let resp = B64.decode(a["response"].as_str().unwrap()).unwrap();
         match password::client_login_finish(&mut OsRng, &start.state, pw, &resp) {
-            Ok((fin, export)) => {
+            Ok((fin, export, _)) => {
                 w.post(
                     "/v1/password/finish",
                     json!({ "id": a["id"], "finalization": B64.encode(&fin) }),
@@ -1126,8 +1126,9 @@ fn registering_a_password_is_signed_counted_and_never_the_login_key() {
     // a login with the right password gives the registration's export key
     let start = password::client_login_start(&mut OsRng, pw).unwrap();
     let a = w.post("/v1/password/login", json!({ "name": "david", "request": B64.encode(&start.message) })).unwrap();
-    let (fin, login_export) = password::client_login_finish(&mut OsRng, &start.state, pw,
+    let (fin, login_export, stretch) = password::client_login_finish(&mut OsRng, &start.state, pw,
         &B64.decode(a["response"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(stretch, password::Stretch::Strong);
     w.post("/v1/password/finish", json!({ "id": a["id"], "finalization": B64.encode(&fin) })).unwrap();
     assert_eq!(login_export, export);
     // registering again (a way of the account) evaluates another key: what it

@@ -165,7 +165,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
         let code = commonty_accounts::codes::invite_code(&secret);
         let d = device(name);
         d.sign_in(&SignIn::Hold { invite: code, name: name.into() }).unwrap();
-        d.sign_in(&SignIn::Create { pin: pin() }).unwrap();
+        d.test_sign_up(pin()).unwrap();
         let box_dir = tmp.path().join(format!("{name}-box"));
         d.test_add_box(&box_dir).unwrap();
         members.push((d, box_dir));

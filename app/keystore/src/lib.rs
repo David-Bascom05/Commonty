@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 mod file;
-pub use file::FileStore;
+pub use file::{FileStore, STRONG_KIB, STRONG_PASSES};
 #[cfg(target_os = "linux")]
 mod secret;
 #[cfg(target_os = "linux")]
@@ -46,6 +46,9 @@ pub enum Error {
     /// the system's own check has to be passed first (Android's lock
     /// screen): it has been asked for, then try again
     Confirm,
+    /// the key kept here cannot be opened on this device any more (its TPM
+    /// was cleared): the device is set up again by signing in another way
+    Gone,
     Failed(String),
 }
 
@@ -55,6 +58,7 @@ impl fmt::Display for Error {
             Error::Refused => write!(f, "refused: wrong PIN, or not allowed"),
             Error::NeedsPin => write!(f, "the device PIN is needed"),
             Error::Confirm => write!(f, "confirm it is you on this device, then unlock again"),
+            Error::Gone => write!(f, "this device's key is gone: sign in another way to set it up again"),
             Error::Failed(why) => write!(f, "{why}"),
         }
     }
