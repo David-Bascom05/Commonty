@@ -67,7 +67,7 @@
         }
       ],
       "gaps": [
-        "Hardware audit HW-01/HW-06/HW-07: unbounded/amplified recovery work and aggregate memory admission can exhaust the storage system; production-path resource bounds remain unvalidated."
+        "Hardware audit HW-01/HW-06/HW-07 remediated with in-process and VM checks (unchanged saves, shared memory slice, per-server frame admission); peak memory and latency on real boxes under mixed load are unmeasured."
       ]
     },
     {
@@ -327,11 +327,13 @@
         {
           "id": "strict_listing_exists_and_remove_use_the_walked_descriptor",
           "path": "core/storage/store/src/nofollow.rs"
+        },
+        {
+          "id": "a_box_below_the_memory_floor_answers_unavailable_instead_of_exiting",
+          "path": "core/storage/store/src/retention_rpc.rs"
         }
       ],
-      "gaps": [
-        "Hardware audit HW-06: retention/custodian/snapshot units escape the existing storage memory and shedding budget; establish aggregate resource containment."
-      ]
+      "gaps": []
     },
     {
       "id": "retention-time",
@@ -571,7 +573,7 @@
         }
       ],
       "gaps": [
-        "Hardware audit HW-02/HW-08: whole-history memory loading is unbounded and accepted recovery metadata exceeds remote frame limits; large-history recovery/admission is not validated."
+        "Needs a decision: the authority's pin ledger is read whole (about 330,000 pins) and the accounting index caps a box at 100,000 entries, so one box cannot hold 200,000 bundles' pieces; a paged ledger and a scaling accounting cap are format changes. Commit and offline-recovery heap still grow with history (bounded at 9x and 6x the largest envelope)."
       ]
     },
     {
@@ -638,7 +640,7 @@
         }
       ],
       "gaps": [
-        "Hardware audit HW-10/HW-11/HW-16: unchanged shared maintenance rewrites content, repair budgets apply after reconstruction, and failed verification retries on every sync without a work budget."
+        "Hardware audit HW-10/HW-11/HW-16 remediated with in-process checks (bounded shared maintenance I/O, repair budget before decode, backoff on failed verification); not yet measured on phones or real boxes."
       ]
     }
   ]
