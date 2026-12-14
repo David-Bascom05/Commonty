@@ -828,29 +828,48 @@ fn computer(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("ssh") => ssh(args.get(1).ok_or("which computer?")?, &args[2..]),
-        // ssh's ProxyCommand: its connection to the app's forward on the loopback
-        Some("connect") => {
-            let port: u16 = args.get(1).and_then(|p| p.parse().ok()).ok_or("connect <port>")?;
-            let s = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("the app's forward: {e}"))?;
-            let mut up = s.try_clone().map_err(|e| e.to_string())?;
-            let t = std::thread::spawn(move || {
-                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut up);
-                let _ = up.shutdown(std::net::Shutdown::Write);
-            });
-            let mut down = s;
-            std::io::copy(&mut down, &mut std::io::stdout().lock()).map_err(|e| e.to_string())?;
-            drop(t);
-            Ok(())
-        }
+        // ssh's ProxyCommand: this command's own connection to the app,
+        // carried on to the computer's SSH; nothing listens anywhere
+        Some("connect") => connect(args.get(1).ok_or("connect <name>")?),
         _ => Err(USAGE.into()),
+    }
+}
+
+// standard input to the app and the app to standard output, with plain
+// reads and writes: never io::copy, whose splice between a socket and
+// ssh's pipes held what came until more came, so a login stalled
+fn connect(name: &str) -> Result<(), String> {
+    let req = Request::ComputersConnect { name: name.to_string() };
+    req.check()?;
+    let mut client = Client::connect(Service::Computers)?;
+    client.call(&req)?;
+    let (mut from, mut into) = client.into_halves()?;
+    std::thread::spawn(move || {
+        let mut b = vec![0u8; 16384];
+        let mut stdin = std::io::stdin().lock();
+        while let Ok(n) = stdin.read(&mut b) {
+            if n == 0 || into.write_all(&b[..n]).is_err() {
+                break;
+            }
+        }
+        // dropping the writer tells the app this side is done
+    });
+    let mut b = vec![0u8; 16384];
+    let mut out = std::io::stdout().lock();
+    loop {
+        let n = from.read(&mut b).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(());
+        }
+        out.write_all(&b[..n]).and_then(|_| out.flush()).map_err(|e| e.to_string())?;
     }
 }
 
 /// `commonty computer ssh <name>`: the system's ssh to the computer, with a
 /// one-off ssh-agent this command serves, each login signed in the app; to
 /// its `.internal` name when the device is on the network through the
-/// system, otherwise through the app's own network stack (a forward on the
-/// loopback, as ssh's ProxyCommand)
+/// system, otherwise through the app's own network stack (this command
+/// again as ssh's ProxyCommand, its connection to the app carried on)
 #[cfg(unix)]
 fn ssh(name: &str, rest: &[String]) -> Result<(), String> {
     use std::os::unix::fs::DirBuilderExt;
@@ -904,9 +923,9 @@ fn ssh(name: &str, rest: &[String]) -> Result<(), String> {
     let mut cmd = std::process::Command::new("ssh");
     cmd.arg("-o").arg(format!("IdentityAgent={}", sock.display()))
         .arg("-o").arg("StrictHostKeyChecking=accept-new");
-    if let Some(local) = reach["local"].as_u64() {
+    if reach["proxy"].as_bool() == Some(true) {
         let me = std::env::current_exe().map_err(|e| e.to_string())?;
-        cmd.arg("-o").arg(format!("ProxyCommand={} computer connect {local}", me.display()))
+        cmd.arg("-o").arg(format!("ProxyCommand={} computer connect {name}", me.display()))
             .arg("-o").arg(format!("HostKeyAlias={host}"));
     }
     cmd.arg(format!("{user}@{host}")).args(rest);

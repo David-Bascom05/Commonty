@@ -4,6 +4,9 @@
 //! checked by the kernel's word (uid, or the token's user) before a byte is
 //! read; the command checks the other end is this user's too
 use std::io::{self, Read, Write};
+
+/// A connection as a reader and a writer, for a thread each
+pub type Halves = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 use std::path::PathBuf;
 
 /// Where a command finds the agent: `COMMONTY_AGENT` (the tests' own
@@ -187,6 +190,28 @@ mod unix {
         }
         pub fn set_read_timeout(&self, t: Option<std::time::Duration>) -> io::Result<()> {
             self.0.set_read_timeout(t)
+        }
+        /// The connection as a reader and a writer, each for a thread of its
+        /// own; the writer dropped says the end to the other side
+        pub fn halves(&self) -> io::Result<super::Halves> {
+            Ok((Box::new(self.0.try_clone()?), Box::new(WriteHalf(self.0.try_clone()?))))
+        }
+    }
+
+    struct WriteHalf(UnixStream);
+
+    impl Write for WriteHalf {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.write(b)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    impl Drop for WriteHalf {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown(std::net::Shutdown::Write);
         }
     }
 
@@ -416,6 +441,11 @@ mod win {
         }
         pub fn set_read_timeout(&self, _t: Option<std::time::Duration>) -> io::Result<()> {
             Ok(())
+        }
+        /// Not here: a pipe opened for blocking calls cannot read on one
+        /// thread while it writes on another
+        pub fn halves(&self) -> io::Result<super::Halves> {
+            Err(io::Error::new(io::ErrorKind::Unsupported, "not on Windows yet"))
         }
     }
 

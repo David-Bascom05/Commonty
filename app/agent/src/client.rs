@@ -78,6 +78,12 @@ impl Client {
         self.answer()
     }
 
+    /// The connection itself, after an answer that hands it on
+    /// (`computers.connect`): a reader and a writer for threads of their own
+    pub fn into_halves(self) -> Result<crate::ipc::Halves, String> {
+        self.s.halves().map_err(|e| e.to_string())
+    }
+
     /// The bytes that follow an answer, into `to`, at most `most`
     pub fn take(&mut self, to: &mut dyn Write, most: u64) -> Result<u64, String> {
         frame::take_data(&mut self.s, to, most).map_err(|_| "Commonty ended the connection".to_string())

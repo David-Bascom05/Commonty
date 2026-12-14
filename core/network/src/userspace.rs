@@ -146,13 +146,19 @@ impl Stack {
         v6.first().map(|a| IpAddr::from(*a)).or(v4.first().map(|a| IpAddr::from(*a)))
     }
 
+    /// A connection to `to` on the network: bytes sent go to it, bytes
+    /// received came from it; dropping the sender closes our side, and the
+    /// receiver ends when the other side has closed. None once the stack ended
+    pub async fn open(&self, to: SocketAddr) -> Option<(mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>)> {
+        let (up_tx, up_rx) = mpsc::channel(64);
+        let (down_tx, down_rx) = mpsc::channel::<Vec<u8>>(64);
+        self.open.send(Open { to, from_local: up_rx, to_local: down_tx }).await.ok()?;
+        Some((up_tx, down_rx))
+    }
+
     /// One local TCP connection carried to `to` on the network.
     pub async fn carry(&self, mut local: TcpStream, to: SocketAddr) {
-        let (up_tx, up_rx) = mpsc::channel(64);
-        let (down_tx, mut down_rx) = mpsc::channel::<Vec<u8>>(64);
-        if self.open.send(Open { to, from_local: up_rx, to_local: down_tx }).await.is_err() {
-            return;
-        }
+        let Some((up_tx, mut down_rx)) = self.open(to).await else { return };
         let (mut lr, mut lw) = local.split();
         let up = async {
             let mut buf = vec![0u8; 16384];

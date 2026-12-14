@@ -43,10 +43,15 @@ impl Question {
     }
 }
 
-/// What a request answers: JSON, or JSON and then streams of bytes
+/// The rest of a connection both ways, as `Reply::Pipe` hands it on
+pub type Carry = Box<dyn FnOnce(Box<dyn Read + Send>, Box<dyn Write + Send>) + Send>;
+
+/// What a request answers: JSON, or JSON and then streams of bytes, or JSON
+/// and then the connection itself carried on until either end closes it
 pub enum Reply {
     Json(Value),
     Then(Value, Vec<Box<dyn Read + Send>>),
+    Pipe(Value, Carry),
 }
 
 /// The app, as the agent needs it
@@ -555,6 +560,21 @@ impl Server {
                     }
                     ok
                 }
+                // the connection is the carrier from here: nothing more is
+                // asked on it, and a lock or Stop closes it like any other
+                Ok(Reply::Pipe(v, carry)) => {
+                    let halves = s.halves();
+                    if let Err(e) = &halves {
+                        say(s, Answer::Error(e.to_string()));
+                        return;
+                    }
+                    if say(s, Answer::Ok(v)) {
+                        if let Ok((r, w)) = halves {
+                            carry(r, w);
+                        }
+                    }
+                    return;
+                }
                 Err(e) => say(s, Answer::Error(e)),
             };
             if !ok {
@@ -590,6 +610,55 @@ mod tests {
             next: AtomicU64::new(1), raised: Mutex::new(None), open: std::sync::atomic::AtomicUsize::new(0),
         });
         (server, backend, program, Permit { epoch: 1, revision: 0 })
+    }
+
+    // computers.connect: the program's own connection carries the bytes,
+    // both ways, and is gone when either side closes; nothing else listens
+    #[cfg(unix)]
+    #[test]
+    fn a_piped_connection_carries_both_ways_and_ends_with_its_program() {
+        struct Echo;
+        impl Backend for Echo {
+            fn session(&self) -> Option<u64> { Some(1) }
+            fn show_unlock(&self) {}
+            fn ask(&self, _: &Question) -> bool { true }
+            fn serve(&self, req: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                assert!(matches!(req, Request::ComputersConnect { .. }));
+                Ok(Reply::Pipe(json!({ "host": "dev-1.alice.internal" }), Box::new(|mut from, mut into| {
+                    let mut b = [0u8; 64];
+                    while let Ok(n) = from.read(&mut b) {
+                        if n == 0 || into.write_all(&b[..n]).is_err() {
+                            break;
+                        }
+                    }
+                })))
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let server = Server::start(Arc::new(Echo), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
+        let v = c.call(&Request::ComputersConnect { name: "dev-1".into() }).unwrap();
+        assert_eq!(v["host"], "dev-1.alice.internal");
+        let (mut from, mut into) = c.into_halves().unwrap();
+        for word in [&b"SSH-2.0-test\r\n"[..], &[7u8; 40000][..]] {
+            into.write_all(word).unwrap();
+            let mut got = vec![0u8; word.len()];
+            from.read_exact(&mut got).unwrap();
+            assert_eq!(got, word, "what is written comes back whole, not held");
+        }
+        assert_eq!(guard(&server.conns).len(), 1);
+        // this side done: the app's side ends, and so does the connection
+        drop(into);
+        let mut rest = Vec::new();
+        from.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !guard(&server.conns).is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(guard(&server.conns).is_empty(), "nothing kept after the session");
+        server.stop();
     }
 
     #[test]

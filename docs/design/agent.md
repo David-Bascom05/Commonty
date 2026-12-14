@@ -89,7 +89,8 @@ photos.albumAdd    { album, ids }
 photos.albumRemove { album, ids }
 photos.trash  { ids }                        asks every time
 computers.list                               the member's computers
-computers.reach { name }                     its .internal name, or a forward through the app
+computers.reach { name }                     its .internal name, and whether only through the app
+computers.connect { name }                   this connection carried on to its SSH port
 computers.key                                this device's SSH public key
 computers.sign  { data }                     one SSH public-key login by that key, signed
 ```
@@ -100,10 +101,18 @@ in a folder only the user reaches (`app/agent/src/sshagent.rs`): it offers
 the device's key and has the app sign each login, so the key never leaves
 the app, which signs only a public-key login (RFC 4252) by that key. On a
 device joined to the member's network through the system, ssh goes to
-`<name>.<member>.internal`; otherwise to a forward the app's own network
-stack keeps on the loopback, through `ProxyCommand=commonty computer
-connect <port>` (host keys kept under the `.internal` name). Not on Windows
-yet (its ssh takes a named pipe for the agent).
+`<name>.<member>.internal`; otherwise through `ProxyCommand=commonty
+computer connect <name>` (host keys kept under the `.internal` name): that
+command's own connection to the app, once `computers.connect` is answered,
+is carried by the app's own network stack to the computer's port 22, so
+nothing listens on the loopback, nothing is saved in the network settings,
+and the way ends with the ssh session. Only this user reaches the agent's
+socket (its folder is theirs alone and the app checks the caller's uid).
+Both commands pass bytes with plain reads and writes: Rust's `io::copy`
+splices between a socket and ssh's pipes, and the login then stalled with
+an answer held unread (found 2026-12-14). Not on Windows yet (its ssh takes
+a named pipe for the agent, and the app's pipe cannot read and write at
+once).
 
 Photos is scoped: allowing a program Photos, the person also chooses
 "Read" or "Read and add", and the whole library or some albums; the gate

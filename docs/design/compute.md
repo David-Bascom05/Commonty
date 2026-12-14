@@ -884,6 +884,34 @@ Restart race, 2026-12-14 (branch `compute-restore`):
   starts compute first. Ships with the next box release; until then
   `systemctl restart commonty-compute` after a box's boot brings them back.
 
+The laptop SSH check, 2026-12-14 (branch `ssh-pipe`):
+
+- Seen: a testphone device under Xvfb made verify2 on the Computers page
+  (home3) and `commonty computer ssh verify2 whoami` answered `testphone`
+  through the app's own stack, 0.4 s once allowed. verify1 could not be
+  the check: only the device that makes a computer is let in, and the
+  device that made it never joined the network (its sign-in predates #247).
+- Three fixes: (1) the ProxyCommand used `io::copy`, which splices between
+  the socket and ssh's pipes and held answers unread, so key exchange
+  stalled (as the guest line once did); both ends now pass bytes with plain
+  reads and writes. (2) OpenSSH 8.9 and later sign
+  `publickey-hostbound-v00@openssh.com` logins (the host key after the
+  key), which the app refused; it signs those now. (3) No loopback forward:
+  `computers.reach` made a forward on 127.0.0.1 that any local user could
+  reach and saved it in network.json; now `computer connect <name>` asks
+  `computers.connect` and the agent connection itself (this user's socket,
+  uid checked) is carried to port 22, nothing saved, gone with the session.
+  A first login asks twice in the window (the command, then ssh as the
+  ProxyCommand's program).
+- Hints did not reach home3 reliably. verify2's create order waited 12
+  minutes, until home3's control agent was restarted. Its purge, given
+  within a minute of three other orders for home3, waited 45 minutes, for
+  the agent's hourly ask. verify1 was purged at once. Suspected cause: the
+  controller keeps a paced hint (pace.rs) only in the Durable Object's
+  memory, and a hibernating object forgets it before the alarm sends it.
+  Not yet confirmed or fixed. Both computers are purged and home3 holds
+  nothing.
+
 Private network, built 2026-12-09 on branch `private-network`
 (`core/network`, `tests/network`, `proofs/model/Network`):
 
