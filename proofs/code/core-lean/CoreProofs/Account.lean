@@ -710,6 +710,18 @@ theorem account.device_hands_over_spec (first : Hash) (links : Slice account.Lin
     rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
     intro h; exact absurd (hb.mpr h) hbt
 
+@[step]
+theorem account.root_or_device_spec (first : Hash) (links : Slice account.Link) (i : Usize)
+    (byRoot : Bool) (hi : i.val < links.length) :
+    account.root_or_device first links i byRoot ⦃ r => r = true ↔
+      (byRoot = true ∨ DeviceHandsOver first links.val i.val (by scalar_tac)) ⦄ := by
+  unfold account.root_or_device
+  split
+  · rename_i hb; rw [WP.spec_ok]; simp [hb]
+  · rename_i hb
+    step as ⟨ d, hd ⟩
+    rw [hd]; simp [hb]
+
 /-- `k` is a device of a link before `upto` (`was_device`). -/
 def WasDevice (L : List account.Link) (upto : ℕ) (k : Hash) : Prop :=
   ∃ j, j < upto ∧ ∃ (h : j < L.length), k ∈ (L[j]).devices.val
@@ -789,9 +801,7 @@ theorem account.hand_over_ok_spec (first : Hash) (links : Slice account.Link) (i
   step as ⟨ next, hnext ⟩
   have ep : links.val[i.val - 1]'(by scalar_tac) = prev := by subst hprev; congr 1; scalar_tac
   have en : links.val[i.val]'(by scalar_tac) = next := hnext.symm
-  step as ⟨ by_, hby ⟩
-  have hby' : by_ = true ↔ (byRoot = true ∨ DeviceHandsOver first links.val i.val (by scalar_tac)) := by
-    rw [hby]; cases byRoot <;> simp
+  step as ⟨ by_, hby' ⟩
   unfold HandOverOk
   simp only [ep, en] at hby' ⊢
   split
