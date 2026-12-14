@@ -36,7 +36,7 @@ def until(what, check, timeout=240):
     raise Exception(f"timed out: {what}")
 
 
-# the places the newest stripe records list, of any box
+# (bundle, piece, place) as the newest stripe records list them, of any box
 def listed_places():
     newest: dict[str, Any] = {}
     for m in named.values():
@@ -53,14 +53,14 @@ def listed_places():
             "    for _ in range(2):\n"
             "        n, = struct.unpack_from('<Q', b, at); at += 8 + 32 * n\n"
             "    at += 32 + 64; rev, n = struct.unpack_from('<QQ', b, at); at += 16\n"
-            "    out[b[18:50].hex()] = [rev, [struct.unpack_from('<QQ', b, at + 24 * i)[1] for i in range(n)]]\n"
+            "    out[b[18:50].hex()] = [rev, [list(struct.unpack_from('<QQ', b, at + 24 * i)) for i in range(n)]]\n"
             "print(json.dumps(out))\n"
             "EOF"
         )
-        for bundle, (rev, places) in json.loads(out).items():
+        for bundle, (rev, holders) in json.loads(out).items():
             if bundle not in newest or newest[bundle][0] < rev:
-                newest[bundle] = (rev, places)
-    return {str(p) for _, places in newest.values() for p in places}
+                newest[bundle] = (rev, holders)
+    return {(bundle, piece, str(place)) for bundle, (_, holders) in newest.items() for piece, place in holders}
 
 
 def repair_said(name):
@@ -102,10 +102,11 @@ with subtest("protected over three homes, the first home's pieces all on a1"):
 
 with subtest("a1 away: its pieces are rebuilt on a2"):
     a1.succeed("systemctl stop commonty-storage")
+    on_a2 = {(p.split("/")[-1].split(".")[0], int(p.rsplit(".", 1)[1]), str(boxes["a2"]["place"])) for p in moved}
     # held, and in the records the device reads, so its commit pins them
     until(
         "a2 holds the first home's pieces, and the records say so",
-        lambda: moved <= held("a2") and str(boxes["a2"]["place"]) in listed_places(),
+        lambda: moved <= held("a2") and on_a2 <= listed_places(),
     )
     # the device learns them, and signs that both copies are kept
     laptop.succeed("commonty-storage sync")
