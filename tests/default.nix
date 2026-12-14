@@ -94,9 +94,12 @@ let
   };
   fromEnrolled =
     area: name: more:
+    fromEnrolledFor 1200 area name more;
+  fromEnrolledFor =
+    timeout: area: name: more:
     vm area name {
       # several restarts each
-      timeout = 1200;
+      inherit timeout;
       helpers = [
         ./lib/installed.py
         ./lib/restore.py
@@ -858,7 +861,9 @@ in
   watchdog-vm = fromEnrolled "memory" "watchdog-vm" [ ./alerts/reporting.py ];
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
-  releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];
+  # six restarts through the watchdog and the early boot: about 1,100 s on an
+  # idle laptop, so 1,200 s left no room for a loaded one
+  releases-restart = fromEnrolledFor 1800 "updates" "releases-restart" [ ./updates/releases.py ];
   # the admin's `commonty update`: outside the window, and still going back
   releases-now = fromEnrolled "updates" "releases-now" [ ./updates/releases.py ];
   # boxes taking a release in order, through the alerts service's own code
