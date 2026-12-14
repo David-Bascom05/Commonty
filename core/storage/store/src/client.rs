@@ -212,6 +212,26 @@ fn change_key_of(c: &Catalog) -> String {
     crate::stripe::hex(&blake3::hash(&quiet.encode(true)).as_bytes()[..12])
 }
 
+/// Whether a device holding `held` follows `offered`, as far as hand-overs a
+/// device signed go (a lost recovery key replaced): only at the root it stands
+/// on (`anchor`: the users log's, or the recovery key it was set up with).
+/// With no anchor such a hand-over is refused, fail closed; the one exception
+/// is a device with no chain and no anchor at all (being approved), which
+/// takes what its approver wrote
+pub fn follows_device_hand_over(held: &Account, offered: &Account, anchor: Option<Key>) -> bool {
+    if held.links.is_empty() && anchor.is_none() {
+        return true;
+    }
+    let from = held.common(offered);
+    let by_device = offered
+        .links
+        .iter()
+        .enumerate()
+        .skip(from.max(1))
+        .any(|(i, l)| l.hand_over.is_some() && l.signer != offered.root_at(i));
+    !by_device || anchor.is_some_and(|k| offered.root() == k)
+}
+
 pub struct Client {
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
@@ -1089,6 +1109,10 @@ impl Client {
         self.root_anchor.or_else(|| self.root.as_ref().map(|r| r.owner()))
     }
 
+    fn handed_over_ok(&self, a: &Account) -> bool {
+        follows_device_hand_over(&self.account, a, self.anchor())
+    }
+
     pub fn refresh_account(&mut self) -> Result<(), Error> {
         let before = self.account.clone();
         let mut reached = false;
@@ -1098,7 +1122,7 @@ impl Client {
                     reached = true;
                     // only this owner's, and only a valid chain
                     if let Ok(a) = Account::decode(&b) {
-                        if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) {
+                        if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) && self.handed_over_ok(&a) {
                             if a.strips_vouched(&self.account, &self.device.public()) {
                                 self.stripped = true;
                                 continue;
@@ -1117,7 +1141,7 @@ impl Client {
         if let Some(svc) = &self.account_service {
             for b in svc.newest() {
                 if let Ok(a) = Account::decode(&b) {
-                    if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) {
+                    if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) && self.handed_over_ok(&a) {
                         if a.strips_vouched(&self.account, &self.device.public()) {
                             self.stripped = true;
                             continue;
@@ -1495,19 +1519,41 @@ impl Client {
         new: &Keys,
         later: bool,
     ) -> Result<HandOverReport, Error> {
+        self.hand_over_from(Some(old), new, later)
+    }
+
+    // A lost recovery key replaced from this device, once the users log took
+    // this device's ask and its wait (accounts.md, Losing things): the same
+    // hand-over, signed by this device instead of the old root. Boxes take it
+    // only where their read of the users log holds `new`
+    pub fn hand_over_by_device(&mut self, new: &Keys, later: bool) -> Result<HandOverReport, Error> {
+        self.hand_over_from(None, new, later)
+    }
+
+    fn hand_over_from(
+        &mut self,
+        old: Option<&Keys>,
+        new: &Keys,
+        later: bool,
+    ) -> Result<HandOverReport, Error> {
         self.refresh_account()?;
         if self.account.links.is_empty() || self.account.member(&self.device.public()).is_none() {
             return Err(Error::Refused(
                 "this device is not in the account yet".into(),
             ));
         }
-        if old.owner() != self.account.root() {
+        if old.is_some_and(|o| o.owner() != self.account.root()) {
             return Err(Error::Refused(
                 "that is not this account's recovery key".into(),
             ));
         }
         let v = self.account.vouched();
         let me = self.device.public();
+        if old.is_none() && !v.contains(&me) {
+            return Err(Error::Refused(
+                "only a device another of your devices approved replaces a lost recovery key".into(),
+            ));
+        }
         if !v.is_empty() && !v.contains(&me) {
             return Err(Error::Refused(
                 "this device was added with the recovery key alone, so it cannot witness a new one while devices another device approved remain: replace the key from one of those, or revoke them first".into(),
@@ -1524,14 +1570,23 @@ impl Client {
         let secret: Key = random_bytes()?;
         let keys = GenKeys::from_secret(cur.naming, &secret);
         let before = self.account.clone();
-        self.account.hand_over(
-            old.signer(),
-            new.signer(),
-            self.device.as_ref(),
-            new.recovery_public(),
-            &keys,
-            &cur,
-        )?;
+        match old {
+            Some(old) => self.account.hand_over(
+                old.signer(),
+                new.signer(),
+                self.device.as_ref(),
+                new.recovery_public(),
+                &keys,
+                &cur,
+            )?,
+            None => self.account.hand_over_by_device(
+                new.signer(),
+                self.device.as_ref(),
+                new.recovery_public(),
+                &keys,
+                &cur,
+            )?,
+        }
         // a box that read the users log just before it took the new root
         // refuses for a moment (storage/net/src/removed.rs, RETRY): once more
         let mut taken = self.push_account();

@@ -402,6 +402,21 @@ Decided with David 2026-12-06; not implemented yet.
   approves the others again). A lost device someone else holds can stop
   that by contesting; remove it from another vouched device if there is
   one.
+- The recovery key lost, a device still in (decided 2026-12-14): a device
+  another device approved asks for a new key from Settings (`ask-root`, the
+  new key shown, two groups typed back, co-signing the ask). Every device
+  shows the ask and can call it off (`cancel-root`), and so can the recovery
+  key; the outside address, and those left this week, get an "Is this you?"
+  mail. After `WAIT` (a week of the users Worker's log time) the device that
+  asked finishes it with the new key typed once more
+  (`rotate-root-by-device`): the old root goes as at any rotation (the ways
+  no vouched way brought in with it), and the device hands over at the boxes
+  itself, a link it signs and witnesses (storage core `device_hands_over`),
+  which a box takes only where its own read of the users log holds the new
+  root, and a device follows only where its log does. A rotation by the
+  root, or the asker's removal, ends the ask. Older readers of the log do
+  not know these steps: the users Worker takes them only once `ROOT_ASK` is
+  `open`, after the app and the boxes that read them are released.
 - Everything lost, recovery key included: the account and its files are gone
   for good. There is no admin reset and no recovery contacts: nobody else can
   ever take an account over or open its files.
@@ -692,6 +707,13 @@ protocols need their own proofs and tests before these claims hold for them.
     written afterwards opens for them, until they are granted again.
 13. Nobody raises their own rung, whatever they sign.
 14. The last owner is never removed, demoted or let go.
+15. A lost recovery key is replaced from a device only by the vouched device
+    that asked, for the key it named, a week or more of log time after the
+    ask, with that ask standing (not called off, no rotation since)
+    (`signin.device_root_waits`); at the boxes such a hand-over is the
+    device's own, witnessed by itself and vouched at the link before, and
+    the old root then signs nothing they take (`account.old_root_refused`,
+    `device_hands_over_spec`).
 
 ## Later
 

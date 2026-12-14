@@ -113,6 +113,7 @@ open StorageCore
 #print axioms account.recovery_ok_spec
 #print axioms account.may_replace_keeps_hand_over
 #print axioms account.old_root_refused
+#print axioms account.device_hands_over_spec
 #print axioms account.sealed_after_hand_over
 #print axioms account.vouched_step_spec
 #print axioms account.vouched_after_spec
@@ -241,6 +242,7 @@ open StorageCore
 #print axioms AccountsCore.signin.drop_unvouched_spec
 #print axioms AccountsCore.signin.move_root_spec
 #print axioms AccountsCore.signin.root_hand_over
+#print axioms AccountsCore.signin.device_root_waits
 #print axioms AccountsCore.signin.apply_spec
 #print axioms AccountsCore.signin.speaker_ok_removed
 #print axioms AccountsCore.signin.check_removed

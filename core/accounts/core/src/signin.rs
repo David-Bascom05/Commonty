@@ -90,6 +90,18 @@ pub struct Pending {
     pub disputed: bool,
 }
 
+// A replacement of the recovery key asked by a vouched device, for a lost
+// key (accounts.md, Losing things): after WAIT that device completes it,
+// unless any device or the recovery key called it off first
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootAsk {
+    pub new: Key,
+    pub by: Key,
+    pub since: u64,
+    // the root in force when it was asked: a rotation since ends the ask
+    pub old: Key,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Way {
     pub key: Key,
@@ -131,6 +143,8 @@ pub struct Ways {
     // is never counted, so one way's asks never stop the recovery key or
     // another way
     pub asks: Vec<AskCount>,
+    // a replacement of the recovery key a device asked, waiting (one at a time)
+    pub root_ask: Option<RootAsk>,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +168,14 @@ pub enum Change {
     // a vouched way (not the one that asked) disputes a vouched way's ask to
     // remove this way: the recovery key decides it
     Dispute(Key),
+    // a vouched device asks to replace a lost recovery key with this one,
+    // which co-signs; after WAIT the same device completes it
+    AskRoot(Key),
+    // any device of the account, or the recovery key, calls that ask off
+    CancelRoot,
+    // the ask completed by the device that made it, for the key it named,
+    // which co-signs; the old root goes as at a rotation
+    RootByDevice(Key),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -723,6 +745,9 @@ pub fn change_power(c: &Change) -> Power {
         Change::Contest => Power::Contest,
         Change::Cancel(_) => Power::Use,
         Change::Dispute(_) => Power::Dispute,
+        Change::AskRoot(_) => Power::Grant,
+        Change::CancelRoot => Power::Contest,
+        Change::RootByDevice(_) => Power::Witness,
     }
 }
 
@@ -799,6 +824,96 @@ fn check_root(
     }
     // no cap on ways ever refuses a rotation; only the lifetime count does
     if s.accounts[a].rotations >= MAX_ROTATIONS {
+        return Err(SignInRefused::TooManyRotations);
+    }
+    Ok(())
+}
+
+// An ask still standing: the root it was asked of is in force, and the
+// device that asked is still one of the account's
+fn ask_live(w: &Ways) -> bool {
+    match w.root_ask {
+        Some(r) => same_key(&r.old, &w.root) && device_way(&w.ways, &r.by),
+        None => false,
+    }
+}
+
+// A vouched device asks to replace the recovery key: one ask at a time, the
+// new key co-signs and is one nobody uses or waits for, and the device may
+// grant (no removal of it asked or held)
+fn check_ask_root(s: &SignIn, names: &Names, a: usize, k: &Key, by: &Key, proven: bool) -> Result<(), SignInRefused> {
+    let w = &s.accounts[a];
+    if !device_way(&w.ways, by) || !contains_key(&w.vouched, by) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    may(w, &[], by, Power::Grant)?;
+    if !proven {
+        return Err(SignInRefused::NotProven);
+    }
+    if ask_live(w) {
+        return Err(SignInRefused::Waiting);
+    }
+    if !free_way(s, names, k) {
+        return Err(SignInRefused::Taken);
+    }
+    if w.rotations >= MAX_ROTATIONS {
+        return Err(SignInRefused::TooManyRotations);
+    }
+    Ok(())
+}
+
+// any listed device, or the recovery key, calls off an ask waiting
+fn check_cancel_root(s: &SignIn, a: usize, by: &Key) -> Result<(), SignInRefused> {
+    let w = &s.accounts[a];
+    if !same_key(&w.root, by) && !device_way(&w.ways, by) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    if w.root_ask.is_none() {
+        return Err(SignInRefused::NotListed);
+    }
+    Ok(())
+}
+
+// The ask completed: by the device that asked, still vouched and not asked
+// to be removed, for the key it named, once WAIT has passed since, with the
+// root it was asked of still in force; the new key co-signs; its number is
+// the log time it is good until, as a rotation's
+#[allow(clippy::too_many_arguments)]
+fn check_root_by_device(
+    s: &SignIn,
+    names: &Names,
+    a: usize,
+    k: &Key,
+    by: &Key,
+    proven: bool,
+    at: u64,
+    until: u64,
+) -> Result<(), SignInRefused> {
+    let w = &s.accounts[a];
+    let r = match w.root_ask {
+        Some(r) => r,
+        None => return Err(SignInRefused::NotListed),
+    };
+    if !same_key(&r.by, by) || !same_key(&r.new, k) || !same_key(&r.old, &w.root) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    if !device_way(&w.ways, by) || !contains_key(&w.vouched, by) {
+        return Err(SignInRefused::NotSpeaker);
+    }
+    if at < r.since.saturating_add(WAIT) {
+        return Err(SignInRefused::Waiting);
+    }
+    if !proven {
+        return Err(SignInRefused::NotProven);
+    }
+    if at > until || until - at > ROTATION_MOST {
+        return Err(SignInRefused::Replayed);
+    }
+    may(w, &[], by, Power::Witness)?;
+    if !free_way(s, names, k) {
+        return Err(SignInRefused::Taken);
+    }
+    if w.rotations >= MAX_ROTATIONS {
         return Err(SignInRefused::TooManyRotations);
     }
     Ok(())
@@ -1016,6 +1131,29 @@ pub fn check_rules(s: &SignIn, names: &Names, st: &Step, legacy: bool) -> Result
                 }
                 check_dispute(s, a, k, &st.by)
             }
+            None => Err(SignInRefused::NotRegistered),
+        },
+        Change::AskRoot(k) => match find(s, &st.account) {
+            Some(a) => {
+                if !seq_ok(s.accounts[a].last, st.seq, legacy) {
+                    return Err(SignInRefused::Replayed);
+                }
+                check_ask_root(s, names, a, k, &st.by, st.proven)
+            }
+            None => Err(SignInRefused::NotRegistered),
+        },
+        Change::CancelRoot => match find(s, &st.account) {
+            Some(a) => {
+                if !seq_ok(s.accounts[a].last, st.seq, legacy) {
+                    return Err(SignInRefused::Replayed);
+                }
+                check_cancel_root(s, a, &st.by)
+            }
+            None => Err(SignInRefused::NotRegistered),
+        },
+        // no sequence number, as Root: its number is the time it is good until
+        Change::RootByDevice(k) => match find(s, &st.account) {
+            Some(a) => check_root_by_device(s, names, a, k, &st.by, st.proven, st.at, st.seq),
             None => Err(SignInRefused::NotRegistered),
         },
     }
@@ -1253,6 +1391,27 @@ fn unvouch(accounts: &mut Vec<Ways>, a: usize, k: &Key) {
     }
 }
 
+fn ask_root(accounts: &mut Vec<Ways>, a: usize, k: &Key, by: &Key, at: u64, seq: u64) {
+    if a < accounts.len() {
+        let old = accounts[a].root;
+        accounts[a].root_ask = Some(RootAsk { new: *k, by: *by, since: at, old });
+        accounts[a].last = seq;
+    }
+}
+
+fn cancel_root_only(accounts: &mut Vec<Ways>, a: usize) {
+    if a < accounts.len() {
+        accounts[a].root_ask = None;
+    }
+}
+
+fn cancel_root(accounts: &mut Vec<Ways>, a: usize, seq: u64) {
+    if a < accounts.len() {
+        accounts[a].root_ask = None;
+        accounts[a].last = seq;
+    }
+}
+
 fn remove_way(accounts: &mut Vec<Ways>, a: usize, k: &Key, seq: u64) {
     if a < accounts.len() {
         let rest = without(&accounts[a].ways, k);
@@ -1289,6 +1448,7 @@ fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
                 endorsed,
                 contested: Vec::new(),
                 asks: Vec::new(),
+                root_ask: None,
             });
         }
         Change::Add(w) => match find(s, &st.account) {
@@ -1325,6 +1485,21 @@ fn effect(s: &mut SignIn, st: &Step, legacy: bool) {
         },
         Change::Dispute(k) => match find(s, &st.account) {
             Some(a) => dispute(&mut s.accounts, a, k, st.seq),
+            None => {}
+        },
+        Change::AskRoot(k) => match find(s, &st.account) {
+            Some(a) => ask_root(&mut s.accounts, a, k, &st.by, st.at, st.seq),
+            None => {}
+        },
+        Change::CancelRoot => match find(s, &st.account) {
+            Some(a) => cancel_root(&mut s.accounts, a, st.seq),
+            None => {}
+        },
+        Change::RootByDevice(k) => match find(s, &st.account) {
+            Some(a) => {
+                move_root(&mut s.accounts, a, k, &st.by);
+                cancel_root_only(&mut s.accounts, a);
+            }
             None => {}
         },
     }

@@ -580,9 +580,16 @@ test('notices: invites, new devices and address changes only, to addresses Cloud
   assert.equal((await notice(env, users, 'device', { email, username: 'ann', device: 'Pixel 9', when: now() }))[0], 200);
   assert.equal((await notice(env, users, 'address-changed', { email, username: 'ann', when: now() }))[0], 200);
   assert.equal((await notice(env, users, 'address-changed', { email, username: 'ann' }))[0], 400);
-  assert.deepEqual(await notice(env, users, 'newsletter', { email }), [400, 'only invites, new devices, address changes and removals are sent']);
+  assert.deepEqual(await notice(env, users, 'newsletter', { email }), [400, 'only invites, new devices, address changes, removals and recovery key replacements are sent']);
   assert.equal((await notice(env, users, 'device', { email: 'not an address', username: 'ann', device: 'x', when: 1 }))[0], 400);
   assert.equal(sent.length, 3);
+  // a device asked to replace the recovery key: when it takes over, and how to stop it
+  assert.equal((await notice(env, users, 'root-ask', { email, username: 'ann', when: now() }))[0], 400);
+  assert.equal((await notice(env, users, 'root-ask', { email, username: 'ann', when: now(), until: now() + 604800 }))[0], 200);
+  assert.equal(sent[3].subject, 'Is this you?');
+  assert.match(sent[3].text, /asked to replace its recovery key/);
+  assert.match(sent[3].text, /call it off before then/);
+  sent.pop();
   assert.equal(sent[2].subject, 'Is this you?');
   assert.equal(sent[0].subject, 'You are invited to Commonty');
   assert.match(sent[0].text, /ann invited you to Commonty\.\n\nTo join, open this link on the device you will use: https:\/\/commonty\.org\/join#abc/);

@@ -477,6 +477,10 @@ pub struct Service {
     // the fleet's TMDB read token (the secret TMDB_TOKEN), handed to a
     // member's ways; never stored with the object (movies.md, Metadata)
     tmdb: Option<String>,
+    // devices may ask to replace a lost recovery key (ask-root, cancel-root,
+    // and the rotation an ask completes): only once the app and the boxes
+    // that read the log know those steps (ROOT_ASK = "open" in wrangler.toml)
+    root_ask: bool,
     // removals put on hold from email (held.rs), by when they were held
     pub(crate) held: BTreeMap<u64, crate::held::Held>,
     pub(crate) next_held: u64,
@@ -550,6 +554,7 @@ impl Service {
             dir_refused: None,
             mail: None,
             tmdb: None,
+            root_ask: false,
             held: BTreeMap::new(),
             next_held: 0,
             prev_emails: BTreeMap::new(),
@@ -901,6 +906,10 @@ impl Service {
             }
             if let Act::SignIn(st) = &p.act {
                 self.held_refuses(&state, st)?;
+                // readers that do not know a device's ask yet refuse the log with it
+                if !self.root_ask && matches!(st.change, Change::AskRoot(_) | Change::CancelRoot | Change::RootByDevice(_)) {
+                    return Err(Failure::Access("NotOpen".into()));
+                }
             }
             let account = match &p.act {
                 Act::Policy(e) => e.signer,
@@ -1176,6 +1185,52 @@ impl Service {
                 events.push(e);
             }
         }
+        // a device asked to replace the recovery key: every address on file
+        // and those left this week hear of it ("Is this you?")
+        for (r, act) in made.iter().zip(&acts) {
+            let Act::SignIn(st) = act else { continue };
+            let Change::AskRoot(k) = st.change else { continue };
+            let Some(a) = signin::find(&state.signin, &st.account) else { continue };
+            if state.signin.accounts[a].root_ask.is_none_or(|x| x.new != k || x.since != st.at) {
+                continue;
+            }
+            let mut tos: Vec<String> = on_file.get(&st.account).cloned().into_iter().collect();
+            for pv in self.prev_emails.get(&st.account).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if at < pv.until && !tos.iter().any(|t| same_address(t, &pv.address)) {
+                    tos.push(pv.address.clone());
+                }
+            }
+            for to in tos {
+                let e = Event {
+                    n: self.next_event,
+                    event: "root-asked".into(),
+                    to,
+                    username: state.username(&st.account),
+                    by: None,
+                    step: 0,
+                    next_at: at,
+                    code: None,
+                    way: Some(way_name(signin::DEVICE).to_string()),
+                    index: r.index,
+                    at,
+                    account: None,
+                    removal: Some(Removal {
+                        account: hex::encode(st.account),
+                        key: hex::encode(k),
+                        by: hex::encode(st.by),
+                        since: st.at,
+                        until: st.at.saturating_add(signin::WAIT),
+                        asker: way_name(signin::DEVICE).to_string(),
+                        hold: false,
+                        contestable: false,
+                    }),
+                };
+                self.next_event += 1;
+                w.put.insert(event_key(e.n), serde_json::to_string(&e).unwrap_or_default());
+                self.outbox.insert(e.n, e.clone());
+                events.push(e);
+            }
+        }
         if !events.is_empty() {
             w.put.insert("s:events".into(), self.next_event.to_string());
         }
@@ -1238,7 +1293,7 @@ impl Service {
                     }
                 }
                 // a replaced root's mail key goes with it, as a removed way's
-                if let Change::Root(..) = st.change {
+                if let Change::Root(..) | Change::RootByDevice(_) = st.change {
                     let speaks = |by: &str| {
                         signin::find(&state.signin, &st.account).is_some_and(|i| {
                             let ways = &state.signin.accounts[i];
@@ -1771,6 +1826,10 @@ impl Service {
         let mut reply = Reply::json(json!({ "ok": true }));
         reply.writes.delete.push(format!("g:{}", hex::encode(login.account)));
         Ok(reply)
+    }
+
+    pub fn set_root_ask(&mut self, open: bool) {
+        self.root_ask = open;
     }
 
     pub fn set_tmdb(&mut self, token: Option<String>) {

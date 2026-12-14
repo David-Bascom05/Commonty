@@ -318,6 +318,11 @@ impl Device {
             old_boxes: self.with_client(|c| Ok(c.old_boxes())).unwrap_or_default(),
             admin: st.current_admin(&account),
             recovery_check_due: self.recovery_check_due(now()),
+            root_ask: st.signin.accounts[i].root_ask.map(|r| commonty_app_core::commands::RootAskView {
+                by: names.iter().find(|(k, _)| *k == r.by).map(|(_, n)| n.clone()).unwrap_or_else(|| "a device".into()),
+                by_me: Some(r.by) == me,
+                until: r.since.saturating_add(rules::WAIT),
+            }),
         })
     }
 
@@ -469,6 +474,32 @@ impl Device {
         Ok(step)
     }
 
+
+    /// A lost recovery key's replacement this device asked, after the wait:
+    /// the users service first (its step saved and sent as a rotation's), then
+    /// the hand-over at the boxes, signed by this device, which they take as
+    /// their read of the users log now holds the new key
+    fn finish_ask(&self, users: &Users, account: &Key, me: &dyn DeviceKey, new: &Keys) -> Result<Step, String> {
+        let st = self.fresh_state()?;
+        let i = rules::find(&st.signin, account).ok_or("that account has no ways in yet")?;
+        if st.signin.accounts[i].root != new.owner() {
+            let step = users.rotate_root_by_device(account, &Speak(me), &Speak(new.signer()))?;
+            let saved = serde_json::to_vec(&step).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(&self.dir, ROOT_STEP, &saved, None).map_err(|e| e.to_string())?;
+            self.send_root_step()?;
+        }
+        if self.with_client(|c| Ok(c.account().root() != new.owner())) == Ok(true) {
+            self.with_client_mut(|c| c.hand_over_by_device(new, true).map(|_| ()).map_err(|e| e.to_string()))
+                .map_err(|e| format!("The new key is in force for signing in, not yet on the boxes ({e}). Finish again when a box can be reached."))?;
+        }
+        let _ = self.with_client(|c| {
+            self.publish_mail_key(c);
+            Ok(())
+        });
+        self.recovery_checked();
+        let worker = self.tell_worker();
+        self.replacing_left(worker, Ok(()))
+    }
 
     /// The users service takes this device as a rotation's witness: listed,
     /// and vouched for (or nothing is)
@@ -844,10 +875,14 @@ impl Device {
     /// and the private networks run from the first sitting
     fn signed_in(&self, client: Client, b: Bound, transport: Zeroizing<[u8; 32]>) -> Result<(), String> {
         self.keep_bound(&b)?;
+        let mut client = client;
+        // the log fetched and checked now: the root this device stands on
+        // before its first sync (a device's hand-over is followed only at it)
+        let _ = self.fresh_state();
+        client.root_anchor = self.root_anchor_seen();
         if !self.again.load(std::sync::atomic::Ordering::SeqCst) {
             self.keep_device_public(&client.device_key().public());
         }
-        let mut client = client;
         self.learn_boxes(&mut client);
         self.net.connect(&mut client);
         self.publish_mail_key(&client);
@@ -970,16 +1005,23 @@ impl Device {
             .collect()
     }
 
+    /// The root the users log holds for this device's account, as the log
+    /// was last fetched and checked (`fresh_state`); none while joining or
+    /// unknown, and then a device's hand-over is not followed (client.rs,
+    /// handed_over_ok)
+    pub(crate) fn root_anchor_seen(&self) -> Option<Key> {
+        let account = self.bound().filter(|b| !b.joining).and_then(|b| b.key())?;
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        rules::find(&seen.signin, &account).map(|i| seen.signin.accounts[i].root)
+    }
+
     /// The fleet's boxes into this device's catalog (net.rs, Net::learn)
     pub(crate) fn learn_boxes(&self, c: &mut Client) {
         // the root the checked log holds for this account (as last read): the
-        // device takes a chain from a checkpoint only from it or its own
-        // chain's root (storage.md, Checkpoints)
-        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let (Some(st), Some(account)) = (seen, self.bound().and_then(|b| b.key())) {
-            if let Some(i) = rules::find(&st.signin, &account) {
-                c.root_anchor = Some(st.signin.accounts[i].root);
-            }
+        // device takes a chain from a checkpoint, or a device's hand-over, only
+        // at it or its own chain's root (storage.md, Checkpoints)
+        if let Some(root) = self.root_anchor_seen() {
+            c.root_anchor = Some(root);
         }
         // the boxes it was built with (tests), as the fleet's would be
         for b in &self.cfg.boxes {
@@ -1551,6 +1593,65 @@ impl Device {
                 let step = self.hand_over_both(&users, &account, &old, &new)?;
                 self.recovery_checked();
                 step
+            }
+            Manage::AskRecovery { pin } => {
+                self.ask_again(pin)?;
+                let st = self.fresh_state()?;
+                let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+                if !st.signin.accounts[i].vouched.contains(&me.public()) {
+                    return Err("only a device another of your devices approved can ask for a new recovery key".into());
+                }
+                if st.signin.accounts[i].root_ask.is_some() {
+                    return Err("a new recovery key is already waiting".into());
+                }
+                let new = Keys::generate().map_err(|e| e.to_string())?;
+                let shown = Zeroizing::new(new.recovery_key());
+                let check = pick_groups(groups_of(&shown))?;
+                *self.asking.lock().unwrap_or_else(|e| e.into_inner()) = Some((new, now(), check.clone()));
+                Step {
+                    recovery: Some(shown.to_string()),
+                    check: Some(check),
+                    ..Step::default()
+                }
+            }
+            Manage::ConfirmAskRecovery { check } => {
+                let mut slot = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+                let (new, at, groups) = slot.clone().ok_or("start again: no new recovery key is waiting")?;
+                if now().saturating_sub(at) > REPLACING_SECS {
+                    *slot = None;
+                    return Err("start again: the new recovery key waited too long".into());
+                }
+                if !typed_back(&new.recovery_key(), &groups, check) {
+                    return Err("those groups are not the new recovery key's: check the key you saved".into());
+                }
+                *slot = None;
+                drop(slot);
+                raced(|| users.ask_root(&account, &Speak(me.as_ref()), &Speak(new.signer())))?;
+                self.recovery_checked();
+                let until = self.fresh_state().ok().and_then(|st| {
+                    let i = rules::find(&st.signin, &account)?;
+                    st.signin.accounts[i].root_ask.map(|r| r.since.saturating_add(rules::WAIT))
+                });
+                Step {
+                    pending: Some(format!(
+                        "Your new recovery key takes over in {} days, unless one of your devices calls it off. Keep it: you type it once more then.",
+                        until.map_or(rules::WAIT, |u| u.saturating_sub(now())).div_ceil(86_400)
+                    )),
+                    ..Step::default()
+                }
+            }
+            Manage::FinishAskRecovery { key, pin } => {
+                self.ask_again(pin)?;
+                let new = Keys::from_recovery(key).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                self.finish_ask(&users, &account, me.as_ref(), &new)?
+            }
+            Manage::CancelAskRecovery { pin } => {
+                self.ask_again(pin)?;
+                raced(|| users.cancel_root(&account, &Speak(me.as_ref())))?;
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
             }
             Manage::CheckRecovery { key } => {
                 let typed = Keys::from_recovery(key).map_err(|_| "that is not a recovery key: check it was typed as written")?;

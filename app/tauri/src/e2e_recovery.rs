@@ -19,7 +19,7 @@ use crate::device::Device;
 use crate::signin::Config;
 use commonty_accounts::transport::Http;
 use commonty_accounts_core::log::Key;
-use commonty_accounts_core::signin::{self as rules, WAIT, ASK_EVERY};
+use commonty_accounts_core::signin::{self as rules, ASK_EVERY, WAIT};
 use commonty_accounts_worker::local::serve_ahead;
 use commonty_accounts_worker::service::Service;
 use commonty_app_core::commands::{Manage, SignIn};
@@ -131,7 +131,9 @@ impl World {
         std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
         let owner = [5; 32];
         let admins = vec![admin_public];
-        let (addr, service, ahead) = serve_ahead(Service::new(owner, admins.clone())).unwrap();
+        let mut users = Service::new(owner, admins.clone());
+        users.set_root_ask(true);
+        let (addr, service, ahead) = serve_ahead(users).unwrap();
         let url = format!("http://{addr}");
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let mut boxes = vec![];
@@ -370,6 +372,77 @@ fn a_forgotten_pin_a_cleared_tpm_and_every_device_lost_all_come_back() {
     assert_eq!(fresh.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
     assert_eq!(fresh.view("after-pin.txt").unwrap().text.as_deref(), Some("written after"));
     drop(kept);
+}
+
+// A lost recovery key replaced from a device: asked from the laptop (the new
+// key typed back), shown on the phone, which could call it off; after the
+// week the laptop finishes it with the new key typed once more, the users
+// Worker and the boxes take it, the phone follows, and the new key alone
+// opens everything on a new device while the old one opens nothing
+#[test]
+fn a_lost_recovery_key_is_replaced_from_a_device_after_the_week() {
+    let w = World::new();
+    let laptop = w.file_device("laptop");
+    let invite = crate::e2e::commonty(
+        w.tmp.path(),
+        &w.url,
+        &w.tmp.path().join("admin"),
+        &["account", "first-invite", "--owner", &hex::encode(w.owner)],
+    );
+    let invite = invite.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    laptop.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
+    let lost = laptop.test_sign_up(z(PIN)).unwrap().recovery.unwrap();
+    let account = account_of(&laptop);
+    let storage = Keys::from_recovery(&lost).unwrap().owner();
+    laptop.save_locked("notes.txt", b"ann's notes").unwrap();
+    laptop.lock(Why::Asked);
+    laptop.unlock(Some(PIN)).unwrap();
+    // a phone the laptop approves
+    let phone = w.file_device("phone");
+    let joining = phone.sign_in(&SignIn::Join { name: "ann".into(), pin: z(PIN) }).unwrap().joining.unwrap();
+    laptop.manage(&Manage::Approve { code: joining.code }).unwrap();
+    assert!(phone.sign_in(&SignIn::Poll { pin: z(PIN) }).unwrap().done);
+
+    // asked from the laptop: a new key shown, two groups typed back
+    let shown = laptop.manage(&Manage::AskRecovery { pin: z(PIN) }).unwrap();
+    let next = shown.recovery.clone().unwrap();
+    let groups: Vec<&str> = next.split('-').skip(1).collect();
+    let typed = shown.check.clone().unwrap().iter().map(|g| groups[*g as usize - 1]).collect::<Vec<_>>().join(" ");
+    assert!(laptop.manage(&Manage::ConfirmAskRecovery { check: Zeroizing::new("AAAAA BBBBB".into()) }).is_err());
+    laptop.manage(&Manage::ConfirmAskRecovery { check: Zeroizing::new(typed) }).unwrap();
+    // every device shows it; the outside address hears of it
+    phone.fresh_state().unwrap();
+    let ask = phone.status().account.unwrap().root_ask.expect("the phone shows the ask");
+    assert!(!ask.by_me);
+    // not before the week
+    assert!(laptop.manage(&Manage::FinishAskRecovery { key: Zeroizing::new(next.clone()), pin: z(PIN) }).is_err());
+    // called off from the phone, then asked again
+    phone.manage(&Manage::CancelAskRecovery { pin: z(PIN) }).unwrap();
+    assert!(w.ways(&account).root_ask.is_none());
+    let shown = laptop.manage(&Manage::AskRecovery { pin: z(PIN) }).unwrap();
+    let next = shown.recovery.clone().unwrap();
+    let groups: Vec<&str> = next.split('-').skip(1).collect();
+    let typed = shown.check.clone().unwrap().iter().map(|g| groups[*g as usize - 1]).collect::<Vec<_>>().join(" ");
+    laptop.manage(&Manage::ConfirmAskRecovery { check: Zeroizing::new(typed) }).unwrap();
+    w.later(WAIT + 1);
+    let done = laptop.manage(&Manage::FinishAskRecovery { key: Zeroizing::new(next.clone()), pin: z(PIN) }).unwrap();
+    assert!(done.done, "{done:?}");
+    let new_root = Keys::from_recovery(&next).unwrap().owner();
+    assert_eq!(w.ways(&account).root, new_root);
+    assert_eq!(laptop.test_storage_root(), new_root);
+    assert!(w.boxes_take(&storage, &new_root));
+    assert!(!w.boxes_take(&storage, &storage), "the lost key signs nothing the boxes take");
+    // the phone follows: its users log holds the new root
+    phone.lock(Why::Asked);
+    phone.unlock(Some(PIN)).unwrap();
+    assert_eq!(phone.test_storage_root(), new_root);
+    assert_eq!(phone.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    // the lost key opens nothing new; the new one opens everything
+    let other = w.file_device("other");
+    assert!(other.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(lost), pin: z(PIN) }).is_err());
+    let fresh = w.file_device("fresh");
+    fresh.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(next), pin: z(PIN) }).unwrap();
+    assert_eq!(fresh.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
 }
 
 // the key a locked device holds, from what it last opened

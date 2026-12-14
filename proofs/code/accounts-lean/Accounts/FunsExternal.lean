@@ -4,6 +4,8 @@
 module
 public import Aeneas
 public import Accounts.Types
+-- `Option: Debug` is the storage core's (one declaration for both cores)
+public import Core.FunsExternal
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -32,3 +34,15 @@ axiom core.fmt.Formatter.debug_c_like_enum_write_str
   core.fmt.Formatter → Str → Std.Usize → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter)
 
+
+/-- [core::option::{impl core::clone::Clone for core::option::Option<T>}::clone]:
+    the value's own clone, inside the option. -/
+@[rust_fun
+  "core::option::{core::clone::Clone<core::option::Option<@T>>}::clone"]
+def core.option.Option.Insts.CoreCloneClone.clone
+  {T : Type _} (cloneCloneInst : core.clone.Clone T) :
+  Option T → Result (Option T)
+  | none => ok none
+  | some x => do
+    let y ← cloneCloneInst.clone x
+    ok (some y)

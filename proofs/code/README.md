@@ -102,7 +102,9 @@ account   same_hash               spec    true <-> equal                        
           seals_ok, link_seals_ok proved  every recipient the recovery half or a device     account.seals_ok_spec
           was_root, no_root_device proved the first root or one handed to before; none     account.{was_root,no_root_device}_spec
           root_at, pinned         proved  the root in force (a fold); past every hand-over  account.{root_at,pinned}_spec
-          hand_over_ok,           proved  by the root in force, generation up and sealed,   account.{hand_over_ok,recovery_ok}_spec
+          hand_over_ok,           proved  by the root in force or a vouched device that     account.{hand_over_ok,recovery_ok}_spec
+          device_hands_over               witnesses it (device_hands_over_spec),
+                                          generation up and sealed,
           recovery_ok, was_device         to a key never a root nor ever a device           account.was_device_spec
           (chain_ok)              proved  after a hand-over at i the old root signs no      account.old_root_refused
                                           later link, is no device from i on and never the

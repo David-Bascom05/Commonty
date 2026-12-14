@@ -1759,6 +1759,260 @@ theorem signin.seq_ok_today_spec (last seq : U64) :
   simp only [Bool.false_eq_true, ↓reduceIte]
   exact signin.next_seq_spec last seq
 
+/-! A lost recovery key replaced from a device (accounts.md, Losing things): a vouched device
+asks (`check_ask_root`), any device or the root calls it off (`check_cancel_root`), and after
+`WAIT` the device that asked completes it (`check_root_by_device`). -/
+
+/-- An ask still standing: asked of the root in force, by a device still listed. -/
+def AskLive (w : signin.Ways) : Prop :=
+  match w.root_ask with
+  | none => False
+  | some r => r.old = w.root ∧ ∃ x ∈ w.ways.val, x.key = r.«by» ∧ x.kind = signin.DEVICE
+
+@[step]
+theorem signin.ask_live_spec (w : signin.Ways) :
+    signin.ask_live w ⦃ b => b = true ↔ AskLive w ⦄ := by
+  unfold signin.ask_live AskLive
+  split
+  · rename_i h; rw [WP.spec_ok]; simp [h]
+  · rename_i r h
+    simp only [h]
+    step as ⟨ b, hb ⟩
+    split
+    · rename_i hbt
+      step as ⟨ d, hd ⟩
+      rw [hd]; simp [Vec.deref_val, hb.mp hbt]
+    · rename_i hbt
+      rw [WP.spec_ok]; simp only [Bool.false_eq_true, false_iff, not_and]
+      exact fun h => absurd (hb.mpr h) hbt
+
+/-- `check_ask_root`: a listed device that is vouched and may grant, the new key co-signing,
+no ask standing, the key free, rotations left. -/
+def AskRootRules (s : signin.SignIn) (n : log.Names) (w : signin.Ways) (k by_ : Key)
+    (proven : Bool) : Prop :=
+  (∃ x ∈ w.ways.val, x.key = by_ ∧ x.kind = signin.DEVICE) ∧ by_ ∈ w.vouched.val ∧
+    MayTable w [] by_ .Grant ∧ proven = true ∧ ¬ AskLive w ∧ FreeWay s n k ∧ w.rotations.val < 32
+
+set_option maxHeartbeats 1000000 in
+@[step]
+theorem signin.check_ask_root_spec (s : signin.SignIn) (n : log.Names) (a : Usize) (k by_ : Key)
+    (p : Bool) (ha : a.val < s.accounts.length) :
+    signin.check_ask_root s n a k by_ p ⦃ r =>
+      r = .Ok () ↔ AskRootRules s n (s.accounts.val[a.val]'(by scalar_tac)) k by_ p ⦄ := by
+  unfold signin.check_ask_root AskRootRules
+  step as ⟨ w, hw ⟩
+  rw [← hw]
+  step as ⟨ d, hd ⟩
+  simp only [Vec.deref_val] at hd
+  split
+  · rename_i hdt
+    step as ⟨ c, hc ⟩
+    simp only [Vec.deref_val] at hc
+    split
+    · rename_i hct
+      step as ⟨ s3, hs3 ⟩
+      step as ⟨ q, hq ⟩
+      have hs3v : s3.val = [] := by rw [hs3]; rfl
+      rw [hs3v] at hq
+      rcases q with ⟨⟩ | er
+      swap
+      · have hm : ¬ MayTable w [] by_ .Grant := fun h => by
+          have := hq.mpr h; cases this
+        step as ⟨ cf, hcf ⟩
+        rw [hcf]; dsimp only
+        rw [from_residual_err_any, WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+        exact fun _ _ h => absurd h hm
+      have hmay : MayTable w [] by_ .Grant := hq.mp rfl
+      step as ⟨ cf, hcf ⟩
+      rw [hcf]; dsimp only
+      split
+      · rename_i hp
+        step as ⟨ l, hl ⟩
+        split
+        · rename_i hlt
+          rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+          exact fun _ _ _ _ h => absurd (hl.mp hlt) h
+        · rename_i hlt
+          step as ⟨ f, hf ⟩
+          split
+          · rename_i hft
+            simp only [signin.MAX_ROTATIONS]
+            split
+            · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+              intro _ _ _ _ _ _ h; scalar_tac
+            · rw [WP.spec_ok]; simp only [true_iff]
+              exact ⟨hd.mp hdt, hc.mp hct, hmay, hp, fun h => hlt (hl.mpr h), hf.mp hft, by scalar_tac⟩
+          · rename_i hft
+            rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+            exact fun _ _ _ _ _ h => absurd (hf.mpr h) hft
+      · rename_i hp
+        rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+        exact fun _ _ _ h => absurd h (by simpa using hp)
+    · rename_i hct
+      rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+      exact fun _ h => absurd (hc.mpr h) hct
+  · rename_i hdt
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+    exact fun h => absurd (hd.mpr h) hdt
+
+/-- `check_cancel_root`: the root or a listed device, while an ask is kept. -/
+def CancelRootRules (w : signin.Ways) (by_ : Key) : Prop :=
+  (w.root = by_ ∨ ∃ x ∈ w.ways.val, x.key = by_ ∧ x.kind = signin.DEVICE) ∧ w.root_ask.isSome
+
+@[step]
+theorem signin.check_cancel_root_spec (s : signin.SignIn) (a : Usize) (by_ : Key)
+    (ha : a.val < s.accounts.length) :
+    signin.check_cancel_root s a by_ ⦃ r =>
+      r = .Ok () ↔ CancelRootRules (s.accounts.val[a.val]'(by scalar_tac)) by_ ⦄ := by
+  unfold signin.check_cancel_root CancelRootRules
+  step as ⟨ w, hw ⟩
+  rw [← hw]
+  step as ⟨ b, hb ⟩
+  split
+  · rename_i hbt
+    cases h : w.root_ask <;> simp [h, hb.mp hbt]
+  · rename_i hbt
+    step as ⟨ d, hd ⟩
+    simp only [Vec.deref_val] at hd
+    split
+    · rename_i hdt
+      cases h : w.root_ask <;> simp [h, hd.mp hdt]
+    · rename_i hdt
+      rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_and]
+      rintro (h | h) _
+      · exact hbt (hb.mpr h)
+      · exact hdt (hd.mpr h)
+
+/-- `check_root_by_device`: the ask kept, by this device, for this key, of the root in force;
+the device listed, vouched and may witness; the wait over; the new key co-signing; good until
+no earlier than now and at most `ROTATION_MOST` ahead; the key free; rotations left. -/
+def RootByDeviceRules (s : signin.SignIn) (n : log.Names) (w : signin.Ways) (k by_ : Key)
+    (proven : Bool) («at» «until» : U64) : Prop :=
+  ∃ r, w.root_ask = some r ∧ r.«by» = by_ ∧ r.new = k ∧ r.old = w.root ∧
+    (∃ x ∈ w.ways.val, x.key = by_ ∧ x.kind = signin.DEVICE) ∧ by_ ∈ w.vouched.val ∧
+    min U64.max (r.since.val + 604800) ≤ «at».val ∧ proven = true ∧
+    «at».val ≤ «until».val ∧ «until».val - «at».val ≤ 172800 ∧
+    MayTable w [] by_ .Witness ∧ FreeWay s n k ∧ w.rotations.val < 32
+
+set_option maxHeartbeats 2000000 in
+@[step]
+theorem signin.check_root_by_device_spec (s : signin.SignIn) (n : log.Names) (a : Usize)
+    (k by_ : Key) (p : Bool) («at» «until» : U64) (ha : a.val < s.accounts.length) :
+    signin.check_root_by_device s n a k by_ p «at» «until» ⦃ r =>
+      r = .Ok () ↔ RootByDeviceRules s n (s.accounts.val[a.val]'(by scalar_tac)) k by_ p «at» «until» ⦄ := by
+  unfold signin.check_root_by_device RootByDeviceRules
+  step as ⟨ w, hw ⟩
+  rw [← hw]
+  split
+  · rename_i h
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
+    intro r hr; rw [h] at hr; cases hr
+  rename_i r h
+  -- every refusal below: the rules fail on the one condition that failed
+  have no : ∀ (c : Prop), ¬ c → (∀ r', w.root_ask = some r' → r'.«by» = by_ → r'.new = k →
+      r'.old = w.root → (∃ x ∈ w.ways.val, x.key = by_ ∧ x.kind = signin.DEVICE) → by_ ∈ w.vouched.val →
+      min U64.max (r'.since.val + 604800) ≤ «at».val → p = true → «at».val ≤ «until».val →
+      «until».val - «at».val ≤ 172800 → MayTable w [] by_ .Witness → FreeWay s n k → c) →
+      ¬ ∃ r', w.root_ask = some r' ∧ r'.«by» = by_ ∧ r'.new = k ∧ r'.old = w.root ∧
+        (∃ x ∈ w.ways.val, x.key = by_ ∧ x.kind = signin.DEVICE) ∧ by_ ∈ w.vouched.val ∧
+        min U64.max (r'.since.val + 604800) ≤ «at».val ∧ p = true ∧
+        «at».val ≤ «until».val ∧ «until».val - «at».val ≤ 172800 ∧
+        MayTable w [] by_ .Witness ∧ FreeWay s n k ∧ w.rotations.val < 32 := by
+    rintro c hc himp ⟨r', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, -⟩
+    exact hc (himp r' h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12)
+  have hr' : ∀ r', w.root_ask = some r' → r' = r := fun r' h' => by rw [h] at h'; cases h'; rfl
+  step as ⟨ b, hb ⟩
+  split
+  swap
+  · rename_i hbt
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h => hbt (hb.mpr h)) (fun r' h1 h2 _ _ _ _ _ _ _ _ _ _ => by rw [hr' r' h1] at h2; exact h2)
+  rename_i hbt
+  step as ⟨ b1, hb1 ⟩
+  split
+  swap
+  · rename_i hb1t
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h => hb1t (hb1.mpr h)) (fun r' h1 _ h3 _ _ _ _ _ _ _ _ _ => by rw [hr' r' h1] at h3; exact h3)
+  rename_i hb1t
+  step as ⟨ b2, hb2 ⟩
+  split
+  swap
+  · rename_i hb2t
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h => hb2t (hb2.mpr h)) (fun r' h1 _ _ h4 _ _ _ _ _ _ _ _ => by rw [hr' r' h1] at h4; exact h4)
+  rename_i hb2t
+  step as ⟨ b3, hb3 ⟩
+  simp only [Vec.deref_val] at hb3
+  split
+  swap
+  · rename_i hb3t
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h => hb3t (hb3.mpr h)) (fun _ _ _ _ _ h5 _ _ _ _ _ _ _ => h5)
+  rename_i hb3t
+  step as ⟨ b4, hb4 ⟩
+  simp only [Vec.deref_val] at hb4
+  split
+  swap
+  · rename_i hb4t
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h => hb4t (hb4.mpr h)) (fun _ _ _ _ _ _ h6 _ _ _ _ _ _ => h6)
+  rename_i hb4t
+  step as ⟨ i, hi ⟩
+  have hsat := saturating_add_val r.since i
+  simp only [lift, bind_ok]
+  split
+  · rename_i hlt
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    refine no _ (fun h : False => h) (fun r' h1 _ _ _ _ _ h7 _ _ _ _ _ => ?_)
+    rw [hr' r' h1] at h7; scalar_tac
+  rename_i hlt
+  split
+  swap
+  · rename_i hp
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h : p = true => hp h) (fun _ _ _ _ _ _ _ _ h8 _ _ _ _ => h8)
+  rename_i hp
+  split
+  · rename_i hgt
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h : False => h) (fun _ _ _ _ _ _ _ _ _ h9 _ _ _ => by scalar_tac)
+  rename_i hgt
+  step as ⟨ i2, hi2 ⟩
+  step as ⟨ i3, hi3 ⟩
+  split
+  · rename_i hfar
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h : False => h) (fun _ _ _ _ _ _ _ _ _ _ h10 _ _ => by scalar_tac)
+  rename_i hfar
+  step as ⟨ q, hq0 ⟩
+  have hq : q = .Ok () ↔ MayTable w [] by_ .Witness := by rw [hq0]; exact Iff.rfl
+  rcases q with ⟨⟩ | er
+  swap
+  · have hm : ¬ MayTable w [] by_ .Witness := fun h => by
+      have := hq.mpr h; cases this
+    step as ⟨ cf, hcf ⟩
+    rw [hcf]; dsimp only
+    rw [from_residual_err_any, WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ hm (fun _ _ _ _ _ _ _ _ _ _ _ h11 _ => h11)
+  have hmay : MayTable w [] by_ .Witness := hq.mp rfl
+  step as ⟨ cf, hcf ⟩
+  rw [hcf]; dsimp only
+  step as ⟨ f, hf ⟩
+  split
+  swap
+  · rename_i hft
+    rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    exact no _ (fun h => hft (hf.mpr h)) (fun _ _ _ _ _ _ _ _ _ _ _ _ h12 => h12)
+  rename_i hft
+  simp only [signin.MAX_ROTATIONS]
+  split
+  · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff]
+    rintro ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hrot⟩; scalar_tac
+  · rw [WP.spec_ok]; simp only [true_iff]
+    exact ⟨r, h, hb.mp hbt, hb1.mp hb1t, hb2.mp hb2t, hb3.mp hb3t, hb4.mp hb4t, by scalar_tac, hp,
+      by scalar_tac, by scalar_tac, hmay, hf.mp hft, by scalar_tac⟩
+
 /-- `check`: per change, exactly the model's rules. -/
 def StepOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) : Prop :=
   st.account ∉ n.removed.val ∧
@@ -1780,6 +2034,13 @@ def StepOK (s : signin.SignIn) (n : log.Names) (st : signin.Step) : Prop :=
       NextSeq (s.accounts.val[i]'h.1).last st.seq ∧ CancelRules (s.accounts.val[i]'h.1) k st.«by»
   | .Dispute k => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
       NextSeq (s.accounts.val[i]'h.1).last st.seq ∧ DisputeRules (s.accounts.val[i]'h.1) k st.«by»
+  | .AskRoot k => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
+      NextSeq (s.accounts.val[i]'h.1).last st.seq ∧
+      AskRootRules s n (s.accounts.val[i]'h.1) k st.«by» st.proven
+  | .CancelRoot => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
+      NextSeq (s.accounts.val[i]'h.1).last st.seq ∧ CancelRootRules (s.accounts.val[i]'h.1) st.«by»
+  | .RootByDevice k => ∃ (i : ℕ) (h : FirstReg s.accounts.val st.account i),
+      RootByDeviceRules s n (s.accounts.val[i]'h.1) k st.«by» st.proven st.«at» st.seq
 
 @[step]
 theorem signin.check_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step) (hcap : WaysCaps s) :
@@ -1913,6 +2174,60 @@ theorem signin.check_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step)
         intro j hj hl
         have := firstReg_unique hj ho; subst this
         rw [← hw] at hl; exact absurd (hnb.mpr hl) hnbt
+  · rename_i k hc
+    simp only [hc]
+    step as ⟨ o, ho ⟩
+    rcases o with _ | i
+    · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists]
+      intro j hj; exact absurd hj.2.1 (ho _ (List.getElem_mem hj.1))
+    · step as ⟨ w, hw ⟩
+      step as ⟨ nb, hnb ⟩
+      split
+      · rename_i hnbt
+        step with signin.check_ask_root_spec s n i k st.«by» st.proven ho.1 as ⟨ r, hr ⟩
+        rw [hr]
+        constructor
+        · intro h; exact ⟨i.val, ho, by rw [← hw]; exact hnb.mp hnbt, h⟩
+        · rintro ⟨j, hj, -, h⟩
+          have := firstReg_unique hj ho; subst this; exact h
+      · rename_i hnbt
+        rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
+        intro j hj hl
+        have := firstReg_unique hj ho; subst this
+        rw [← hw] at hl; exact absurd (hnb.mpr hl) hnbt
+  · rename_i hc
+    simp only [hc]
+    step as ⟨ o, ho ⟩
+    rcases o with _ | i
+    · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists]
+      intro j hj; exact absurd hj.2.1 (ho _ (List.getElem_mem hj.1))
+    · step as ⟨ w, hw ⟩
+      step as ⟨ nb, hnb ⟩
+      split
+      · rename_i hnbt
+        step with signin.check_cancel_root_spec s i st.«by» ho.1 as ⟨ r, hr ⟩
+        rw [hr]
+        constructor
+        · intro h; exact ⟨i.val, ho, by rw [← hw]; exact hnb.mp hnbt, h⟩
+        · rintro ⟨j, hj, -, h⟩
+          have := firstReg_unique hj ho; subst this; exact h
+      · rename_i hnbt
+        rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists, not_and]
+        intro j hj hl
+        have := firstReg_unique hj ho; subst this
+        rw [← hw] at hl; exact absurd (hnb.mpr hl) hnbt
+  · rename_i k hc
+    simp only [hc]
+    step as ⟨ o, ho ⟩
+    rcases o with _ | i
+    · rw [WP.spec_ok]; simp only [reduceCtorEq, false_iff, not_exists]
+      intro j hj; exact absurd hj.2.1 (ho _ (List.getElem_mem hj.1))
+    · step with signin.check_root_by_device_spec s n i k st.«by» st.proven st.«at» st.seq ho.1 as ⟨ r, hr ⟩
+      rw [hr]
+      constructor
+      · intro h; exact ⟨i.val, ho, h⟩
+      · rintro ⟨j, hj, h⟩
+        have := firstReg_unique hj ho; subst this; exact h
 
 theorem spec_exists {α : Type} {f : Result α} {P : α → Prop} (h : f ⦃ r => P r ⦄) :
     ∃ r, f = ok r ∧ P r := by
@@ -2496,6 +2811,24 @@ theorem signin.root_hand_over (s : signin.SignIn) (n : log.Names) (st : signin.S
     · intro x hx
       rw [hways] at hx; rw [hvou, hend]
       simpa using (List.mem_filter.mp hx).2
+
+/-- A lost recovery key replaced from a device: a step completing it passes only for the ask
+standing in the account, made by this same device, of the root still in force, for this same
+key, a week (`WAIT`) or more of log time before, by a device still listed and vouched, the new
+key co-signing. So no device replaces the root sooner than the week its ask was shown to every
+device (and mailed), nor without an ask that was not called off. -/
+theorem signin.device_root_waits (s : signin.SignIn) (n : log.Names) (st : signin.Step) (k : Key)
+    (hcap : WaysCaps s) (h : signin.check s n st = ok (.Ok ())) (hc : st.change = .RootByDevice k) :
+    ∃ (i : ℕ) (hi : FirstReg s.accounts.val st.account i) (r : signin.RootAsk),
+      (s.accounts.val[i]'hi.1).root_ask = some r ∧ r.«by» = st.«by» ∧ r.new = k ∧
+      r.old = (s.accounts.val[i]'hi.1).root ∧ st.«by» ∈ (s.accounts.val[i]'hi.1).vouched.val ∧
+      min U64.max (r.since.val + 604800) ≤ st.«at».val ∧ st.proven = true := by
+  have hs := signin.check_spec s n st hcap
+  rw [h, WP.spec_ok] at hs
+  have hok := (hs.1 rfl).2
+  rw [hc] at hok
+  obtain ⟨i, hi, r, h1, h2, h3, h4, -, h6, h7, h8, -⟩ := hok
+  exact ⟨i, hi, r, h1, h2, h3, h4, h6, h7, h8⟩
 
 /-- `apply`: `Ok` exactly when `check` allows; a refused step changes nothing. -/
 theorem signin.apply_spec (s : signin.SignIn) (n : log.Names) (st : signin.Step) (hcap : WaysCaps s)

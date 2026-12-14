@@ -791,6 +791,72 @@ impl Users {
         Ok(s)
     }
 
+    // A vouched device asks to replace a lost recovery key with `new`, which
+    // co-signs; it completes after signin::WAIT (rotate_root_by_device)
+    pub fn ask_root(&self, account: &Key, by: &dyn Speaker, new: &dyn Speaker) -> Result<(), String> {
+        let st = self.state()?;
+        let seq = Self::next_signin_seq(&st, account);
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: by.public(),
+            seq,
+            change: Change::AskRoot(new.public()),
+            proven: true,
+            at: 0,
+        });
+        let mut s = self.signed(&act, by);
+        let msg = commonty_accounts_worker::wire::ask_root_bytes(&self.owner, account, &by.public(), &new.public(), seq);
+        s.root_proof = Some(hex::encode(new.sign(&msg)));
+        self.submit(vec![s], json!({})).map(|_| ())
+    }
+
+    // any device of the account, or the recovery key, calls that ask off
+    pub fn cancel_root(&self, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        let st = self.state()?;
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: by.public(),
+            seq: Self::next_signin_seq(&st, account),
+            change: Change::CancelRoot,
+            proven: true,
+            at: 0,
+        });
+        self.submit(vec![self.signed(&act, by)], json!({})).map(|_| ())
+    }
+
+    // The ask completed by the device that made it, once the wait is over:
+    // the rotation step as the root would sign it, by the device, witnessed
+    // by itself, co-signed by the new key (its number as rotate_root_signed's)
+    pub fn rotate_root_by_device(&self, account: &Key, me: &dyn Speaker, new: &dyn Speaker) -> Result<Signed, String> {
+        let st = self.state()?;
+        let i = signin::find(&st.signin, account).ok_or("that account has no ways in")?;
+        match st.signin.accounts[i].root_ask {
+            Some(r) if r.by == me.public() && r.new == new.public() && r.old == st.signin.accounts[i].root => {}
+            _ => return Err("no replacement of the recovery key by this device is waiting".into()),
+        }
+        let device_now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        // the Worker's own time too: the ask was a week ago, and the log may
+        // hold nothing since
+        let log_now = self.records().last().map_or(0, |r| r.at);
+        let worker_now = self.info().ok().and_then(|v| v["now"].as_u64()).unwrap_or(0);
+        let seq = device_now.max(log_now).max(worker_now) + ROTATION_GOOD_FOR;
+        let act = Act::SignIn(Step {
+            account: *account,
+            by: me.public(),
+            seq,
+            change: Change::RootByDevice(new.public()),
+            proven: true,
+            at: 0,
+        });
+        let mut s = self.signed(&act, me);
+        let msg = rotate_bytes(&self.owner, account, &me.public(), &new.public(), &me.public(), seq);
+        s.root_proof = Some(hex::encode(new.sign(&msg)));
+        Ok(s)
+    }
+
     // a vouched way cancels every removal of a vouched way the root or an
     // unvouched way asked for
     pub fn contest(&self, account: &Key, by: &dyn Speaker) -> Result<(), String> {

@@ -70,6 +70,8 @@ pub struct Device {
     // the old and new recovery keys of a replacement under way, and when it
     // began: forgotten after REPLACING_SECS
     pub(crate) replacing: Mutex<Option<Replacing>>,
+    // a new recovery key for a lost one, shown and not yet typed back
+    pub(crate) asking: Mutex<Option<(Keys, u64, Vec<u8>)>>,
     // the users log as last checked
     pub(crate) seen: Mutex<Option<State>>,
     pub(crate) security: Option<Box<dyn Authenticator>>,
@@ -179,6 +181,7 @@ impl Device {
             users: Mutex::new(None),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
+            asking: Mutex::new(None),
             seen: Mutex::new(None),
             security,
             passkey,
@@ -349,9 +352,12 @@ impl Device {
         self.key_gone.store(false, std::sync::atomic::Ordering::SeqCst);
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
-        let client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
+        let mut client = Client::open_with(&self.storage_dir(), Arc::new(key)).map_err(|e| e.to_string())?;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
+        // `standing` fetched and checked the log: the root to stand on before
+        // the first sync (none if it could not: a device's hand-over waits)
+        client.root_anchor = self.root_anchor_seen();
         self.keep_device_public(&client.device_key().public());
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();

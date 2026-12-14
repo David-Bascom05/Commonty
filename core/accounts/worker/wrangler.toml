@@ -40,6 +40,11 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb
 # where invite links point (the mail Worker's LINK_ORIGIN)
 LINK_ORIGIN = "https://commonty.org"
 
+# "open": devices may ask to replace a lost recovery key (ask-root and the
+# steps after it). Only once an app and a box OS that read those steps are out:
+# older readers refuse a log holding them (docs/design/accounts.md, Losing things)
+ROOT_ASK = "closed"
+
 # The mail Worker (docs/internal/mail.md): the names table is published to it
 # and notices asked of it, after each request and at the object's alarm
 [[services]]

@@ -98,6 +98,7 @@ impl Users {
             .map_err(|f| Error::RustError(f.message()))?;
         s.set_mail(mail_side(&self.env));
         s.set_tmdb(self.env.secret("TMDB_TOKEN").ok().map(|t| t.to_string()));
+        s.set_root_ask(self.env.var("ROOT_ASK").map(|v| v.to_string() == "open").unwrap_or(false));
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
             *slot = Some(s);

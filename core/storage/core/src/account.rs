@@ -239,14 +239,33 @@ fn witness_ok(first: &Hash, links: &[Link], i: usize) -> bool {
     }
 }
 
-// A hand-over at link `i`: by the root in force, witnessed by a vouched
-// device of the link before, moving the generation and sealing the one
-// before, to a key that was never a root nor a device of the link before
+// A hand-over by a device instead of the root (a lost recovery key replaced
+// from a device, accounts.md, Losing things): the device signs it and
+// witnesses it itself, and is vouched for at the link before. Valid as a
+// chain; a box takes it only when its own read of the users log holds the
+// new root, where it was asked and waited for (storage/net server.rs)
+pub fn device_hands_over(first: &Hash, links: &[Link], i: usize) -> bool {
+    let next = &links[i];
+    let v = vouched(first, links, i);
+    same_hash(&next.signer, &next.witness) && contains_key(&v, &next.signer)
+}
+
+// signed by the root in force, or a device handing over as above
+fn root_or_device(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
+    if by_root {
+        return true;
+    }
+    device_hands_over(first, links, i)
+}
+
+// A hand-over at link `i`: by the root in force (or a vouched device, as
+// above), witnessed by a vouched device of the link before, moving the
+// generation and sealing the one before, to a key that was never a root nor
+// a device of the link before
 fn hand_over_ok(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
     let prev = &links[i - 1];
     let next = &links[i];
-    by_root
-        && next.gen > prev.gen
+    root_or_device(first, links, i, by_root) && next.gen > prev.gen
         && next.sealed_prev
         && witness_ok(first, links, i)
         && !was_root(first, links, i, &next.new_root)
