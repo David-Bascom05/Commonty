@@ -1822,7 +1822,6 @@ impl Service {
     }
 
 
-    #[allow(clippy::too_many_arguments)]
     /// `handle`, for a request from `source` (the Worker's CF-Connecting-IP):
     /// password logins are counted per account and per source first
     #[allow(clippy::too_many_arguments)]
@@ -1848,6 +1847,7 @@ impl Service {
         self.handle(method, path, query, body, now, rng)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn handle<R: RngCore + CryptoRng>(
         &mut self,
         method: &str,
