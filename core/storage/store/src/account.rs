@@ -1480,7 +1480,10 @@ mod tests {
                 a.checkpoint(root.signer(), &ring).unwrap();
                 let c = a.compacted();
                 assert!(c.valid(), "the chain from its checkpoint checks");
-                assert!(c.replaces(&old_box), "a box holding an older chain takes it");
+                // a box holding an older chain takes it at the root the users
+                // log holds (the root moved since: alone, it would not)
+                assert!(c.replaces_anchored(&old_box, Some(&root.owner())), "a box holding an older chain takes it");
+                assert!(!c.replaces(&old_box) || old_box.root() == root.owner());
                 assert!(!old_box.replaces(&c) && !whole_held.replaces(&c), "never back");
                 old_box = c.clone();
                 a = c;
