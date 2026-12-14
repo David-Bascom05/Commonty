@@ -130,6 +130,9 @@ pub struct AccountView {
     pub vouched: bool,
     /// device changes left before the recovery key must be typed once
     pub device_changes_left: u64,
+    /// the account's chain is long: typing the recovery key once writes a
+    /// checkpoint it starts from (storage.md, Checkpoints)
+    pub checkpoint_due: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

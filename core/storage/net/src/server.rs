@@ -821,8 +821,7 @@ impl PieceServer {
                     if held.as_ref().is_some_and(|old| {
                         // a true extension of what is held, at its root, keeping
                         // each device as it was (its signing and sealing keys)
-                        new.common(old) == old.links.len()
-                            && new.links.len() >= old.links.len()
+                        new.extends(old)
                             && old.root() == new.root()
                             && new.devices().iter().all(|d| old.devices().iter().any(|o| o.sign == d.sign && o.seal == d.seal))
                     }) && !self.roots.as_ref().is_some_and(|g| g.refuses(owner, &new.root(), crate::wire::now())) =>
@@ -842,6 +841,10 @@ impl PieceServer {
         if !taken {
             return Answer::status(Status::Refused, "not newer than the account here");
         }
+        // kept from its newest checkpoint on: the links before it are no
+        // longer read (docs/design/storage.md, Checkpoints)
+        let new = new.compacted();
+        let body = &new.encode();
         if let Err(e) = self
             .store
             .put(name, body)

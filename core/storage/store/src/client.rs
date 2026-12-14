@@ -1107,6 +1107,10 @@ impl Client {
                 let seal = self.device.seal_public();
                 self.account
                     .append(root.signer(), g, recovery, devices, &keys, None, &[seal])?;
+                // the recovery key typed: a checkpoint, the chain kept from it
+                if self.account.checkpoint(root.signer(), &ring).is_ok() {
+                    self.account = self.account.compacted();
+                }
             }
             self.root = None;
         }
@@ -1278,19 +1282,19 @@ impl Client {
     // boxes refuse it from the moment they take the link and what is written
     // next uses keys it never had. Records it signed are signed again here,
     // and nothing is re-encrypted (storage.md, Key hierarchy, Revoking).
-    // The recovery key typed once: a link it signs, changing nothing, so the
-    // devices may make DEVICE_RUN changes again (account.rs, room)
+    // The recovery key typed once: a checkpoint it signs, changing nothing,
+    // so the devices may make DEVICE_RUN changes again (account.rs, room)
+    // and the chain starts from it
     pub fn renew_with_root(&mut self, root: &Keys) -> Result<(), Error> {
         self.refresh_account()?;
         if self.account.links.is_empty() || root.owner() != self.account.root() {
             return Err(Error::Refused("that is not this account's recovery key".into()));
         }
-        let (g, keys) = self.ring.current();
-        let (g, keys) = (g, keys.clone());
-        let recovery = self.account.last().map_or([0; 32], |l| l.recovery);
-        let devices = self.account.devices().to_vec();
         let before = self.account.clone();
-        self.account.append(root.signer(), g, recovery, devices, &keys, None, &[])?;
+        // a checkpoint (storage.md, Checkpoints): the chain starts from it
+        // from now on, so no cap on links or hand-overs is ever reached
+        self.account.checkpoint(root.signer(), &self.ring)?;
+        self.account = self.account.compacted();
         let (taken, why) = self.push_account_why();
         if taken == 0 {
             self.account = before;
@@ -1529,6 +1533,15 @@ impl Client {
             .values()
             .filter_map(|s| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
             .filter(|a| a.owner == mine.owner && a.valid())
+            // compared from the checkpoint this device's chain starts from: a
+            // box's chain from before it, from there (one that leaves before
+            // it is never taken back, as before a hand-over); one from a later
+            // checkpoint, this device takes at its next look
+            .filter_map(|a| match a.start.cmp(&mine.start) {
+                std::cmp::Ordering::Less => a.rebased(mine.start),
+                std::cmp::Ordering::Equal => Some(a),
+                std::cmp::Ordering::Greater => None,
+            })
             .collect();
         let mut extensions: Vec<&Account> = chains
             .iter()
@@ -1655,7 +1668,9 @@ impl Client {
             next.append(root.signer(), plan.gen, recovery, devices, &new, None, &[])?;
         }
         self.ring.gens.insert(plan.gen, new);
-        self.account = next;
+        // and a checkpoint: the chain kept from it
+        next.checkpoint(root.signer(), &self.ring)?;
+        self.account = next.compacted();
         self.save_keys()?;
         for d in &plan.removed {
             self.cat.retired.insert(d.id);
@@ -5213,7 +5228,7 @@ pub fn finish_join_in(
         .iter()
         .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
         .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
-        .max_by_key(|a| a.links.len())
+        .max_by_key(|a| a.len())
         .ok_or(Error::Tampered(
             "no box reached has an account of that owner listing this device",
         ))?;
@@ -5311,7 +5326,7 @@ pub fn join_with_way(
                 None => Some(a),
             }
         })
-        .max_by_key(|a| a.links.len())
+        .max_by_key(|a| a.len())
         .ok_or_else(|| {
             Error::Refused(format!(
                 "no box reached has this account listing that way in ({})",

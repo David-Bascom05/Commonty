@@ -304,6 +304,7 @@ impl Device {
             device_changes_left: self
                 .with_client(|c| Ok(commonty_storage::account::DEVICE_RUN.saturating_sub(c.account().device_run()) as u64))
                 .unwrap_or(commonty_storage::account::DEVICE_RUN as u64),
+            checkpoint_due: self.with_client(|c| Ok(c.account().checkpoint_due())).unwrap_or(false),
             admin: st.current_admin(&account),
         })
     }
