@@ -176,10 +176,12 @@ with subtest("92 days of signed time on: the commit's pin expires, and the retai
             "ls -la /data/storage/.retained-v1/pins /data/storage/.retained-v1/retired-commits 2>&1; "
             "for f in /data/storage/.retained-v1/pins/*; do head -c 2000 $f; echo; done; "
             f"ls /data/storage/o/{owner}/recovery/commits /data/storage/o/{owner}/recovery/certificates 2>&1; "
-            "journalctl -u commonty-retention --no-pager | tail -20"
+            "journalctl -u commonty-retention --no-pager | grep -v 'pin ledger generation' | tail -20"
         )[1])
         print("left on a2:", sorted(moved & held("a2")), "listed:", sorted(listed_places()))
         print(repair_said("a2"), laptop.execute("commonty-storage status 2>&1")[1])
+        for n in named:
+            print(n, named[n].execute("journalctl -u commonty-storage -u commonty-retention --no-pager | grep -i 'written again\\|rebuilt [1-9]\\|put ' | tail -10")[1])
         raise
     # what a1 and the other homes hold is untouched, and the file reads
     assert moved <= held("a1"), (moved, held("a1"))
