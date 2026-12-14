@@ -387,6 +387,8 @@ pub struct Controller {
     slow_told: std::cell::RefCell<std::collections::BTreeSet<u64>>,
     /// who asked how often this minute, and hints sent (pace.rs)
     pace: std::cell::RefCell<crate::pace::Pace>,
+    /// whether the hints kept in storage were read into `pace` since start
+    hints_read: std::cell::Cell<bool>,
 }
 impl Controller {
     fn config(&self) -> Result<Deployment> {
@@ -633,6 +635,42 @@ impl Controller {
                 }
             }
         }
+    }
+    /// The hints kept for boxes (pace.rs), read once after a start: an
+    /// object evicted or restarted keeps them in storage, not memory
+    fn hints_restore(&self) -> Result<()> {
+        if self.hints_read.get() {
+            return Ok(());
+        }
+        #[derive(serde::Deserialize)]
+        struct Kept {
+            box_key: String,
+            what: String,
+            held: f64,
+        }
+        let sql = self.state.storage().sql();
+        sql.exec("CREATE TABLE IF NOT EXISTS hints(box_key TEXT PRIMARY KEY, what TEXT NOT NULL, held INTEGER NOT NULL) WITHOUT ROWID", None)?;
+        let rows = sql.exec("SELECT box_key, what, held FROM hints", None)?.to_array::<Kept>()?;
+        self.pace.borrow_mut().restore(rows.into_iter().map(|k| (k.box_key, k.what, k.held as u64)));
+        self.hints_read.set(true);
+        // read ones no longer known are deleted at once
+        self.hints_store()
+    }
+    /// Writes what changed of the hints kept: a row per box with hints
+    /// waiting, deleted once they are sent; nothing for a hint sent at once
+    fn hints_store(&self) -> Result<()> {
+        let changes = self.pace.borrow_mut().changes();
+        let sql = self.state.storage().sql();
+        for (box_key, row) in changes {
+            match row {
+                Some((_, what, held)) => sql.exec(
+                    "INSERT INTO hints(box_key, what, held) VALUES(?, ?, ?) ON CONFLICT(box_key) DO UPDATE SET what=excluded.what, held=excluded.held",
+                    Some(vec![box_key.into(), what.into(), (held as f64).into()]),
+                )?,
+                None => sql.exec("DELETE FROM hints WHERE box_key=?", Some(vec![box_key.into()]))?,
+            };
+        }
+        Ok(())
     }
     /// The alarm in `seconds`, unless one is set sooner already
     async fn arm_in(&self, seconds: u64) -> Result<()> {
@@ -1327,6 +1365,7 @@ impl DurableObject for Controller {
             slow_until: std::cell::Cell::new(0),
             slow_told: std::cell::RefCell::new(Default::default()),
             pace: std::cell::RefCell::new(Default::default()),
+            hints_read: std::cell::Cell::new(false),
         }
     }
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -1505,10 +1544,15 @@ impl DurableObject for Controller {
             // (pace.rs), never dropped
             let hints: Vec<(String, &'static str)> = net_changed.into_iter().map(|k| (k, "net-v2"))
                 .chain(compute_changed.into_iter().map(|k| (k, "compute-v1"))).collect();
+            if !hints.is_empty() {
+                self.hints_restore()?;
+            }
             for (box_key, what) in hints {
                 let send = self.pace.borrow_mut().hint(&box_key, what, now);
                 self.send_hints(&engine, &box_key, &send);
             }
+            // a hint kept is in storage before the alarm that sends it is set
+            self.hints_store()?;
             if self.pace.borrow().waiting() {
                 self.arm_in(30).await?;
             }
@@ -1529,7 +1573,9 @@ impl DurableObject for Controller {
     async fn alarm(&self) -> Result<Response> {
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
-        // hints paced this minute go now their boxes may be hinted again
+        // hints paced this minute go now their boxes may be hinted again,
+        // with any an object before this one kept in storage
+        self.hints_restore()?;
         let due = self.pace.borrow_mut().due(now);
         if !due.is_empty() {
             if let Some(engine) = self.current()? {
@@ -1538,6 +1584,7 @@ impl DurableObject for Controller {
                 }
             }
         }
+        self.hints_store()?;
         if self.pace.borrow().waiting() {
             self.arm_in(30).await?;
         }

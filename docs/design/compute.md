@@ -828,7 +828,7 @@ Order outcomes, purge and the app's pages, 2026-12-12 (PRs #243, #244):
   deploy). The hints are now taken before the save; the controller paces
   every asker (pace.rs: 12 client requests a minute, past it a 429 with
   Retry-After, and a box hinted at most once a minute: a hint paced is kept,
-  coalesced, and sent by the alarm within a minute, never dropped); a box takes a hint
+  coalesced in the object's storage, and sent by the alarm within a minute, never dropped); a box takes a hint
   at most once a minute and backs off after a failed ask; the app asks for
   the Computers list at most once a minute and backs off on failures.
   The users Worker's burst after it (13,000 in five minutes from 18:17 UTC)
@@ -906,10 +906,16 @@ The laptop SSH check, 2026-12-14 (branch `ssh-pipe`):
 - Hints did not reach home3 reliably. verify2's create order waited 12
   minutes, until home3's control agent was restarted. Its purge, given
   within a minute of three other orders for home3, waited 45 minutes, for
-  the agent's hourly ask. verify1 was purged at once. Suspected cause: the
-  controller keeps a paced hint (pace.rs) only in the Durable Object's
-  memory, and a hibernating object forgets it before the alarm sends it.
-  Not yet confirmed or fixed. Both computers are purged and home3 holds
+  the agent's hourly ask. verify1 was purged at once. Cause, confirmed in
+  the code: the controller kept a paced hint (pace.rs) only in the Durable
+  Object's memory, and an object evicted while its sockets hibernate (or
+  restarted by a deploy) started its alarm with nothing kept. Fixed: a
+  kept hint is a row in the object's `hints` table, written before the
+  alarm that sends it is set and deleted once sent; a fresh object reads
+  them at its alarm and counts each box as hinted in the minute its hints
+  were held in, so the brake holds across a restart (at most
+  `ROWS_PER_KEPT_HINT`, 3 rows, a kept hint; nothing for one sent at
+  once; no request added). Both computers are purged and home3 holds
   nothing.
 
 Private network, built 2026-12-09 on branch `private-network`
