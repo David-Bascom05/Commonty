@@ -94,3 +94,50 @@ fn malformed_signed_ratio_cannot_overflow_a_worker(){
     stripe.sign(client.device_key().as_ref());
     assert_eq!(stripe.n(),0);assert!(!stripe.valid(&client.signers()));
 }
+
+// A holder that does not answer (a timeout on a slow link) is silent, not
+// lost: no copy is rebuilt while it might still hold the piece, which made a
+// duplicate of a piece an upload was still writing (storage-boxes VM). One
+// that answers without the piece has lost it, and the piece is rebuilt.
+#[test]
+fn a_holder_that_does_not_answer_is_silent_not_lost() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    let raw:Vec<_>=(0..4).map(|_|Arc::new(MemStore::new(1<<40))).collect();
+    for (i, s) in raw.iter().enumerate() {
+        c.attach(i as u64 + 1, &format!("r{i}"), &format!("h{i}"), &format!("b{i}"), s.clone() as Arc<dyn PieceStore>);
+    }
+    let signer = c.device_key();
+    let data = bytes(2 * 4096, 7);
+    let bundle = *blake3::hash(&data).as_bytes();
+    let (len, pieces) = erasure::split(&data, 2, 1).unwrap();
+    let mut st = Stripe { bundle, k: 2, m: 1, piece_len: len as u64, len: data.len() as u64,
+        fingerprints: vec![], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![] };
+    for (j, p) in pieces.iter().enumerate() {
+        let (file, fp) = piece::make(&bundle, j as u32, 2, 1, p);
+        st.fingerprints.push(fp);
+        st.roots.push(fp);
+        st.holders.push(Holder { piece: j as u64, place: j as u64 + 1, gen: 0 });
+        raw[j].put(&piece_name(&bundle, 2, 1, j as u32), &file).unwrap();
+    }
+    st.sign(signer.as_ref());
+    for s in &raw[..3] {
+        s.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
+    }
+    let fleet = c.fleet();
+    let owner = c.signers();
+    let arbiter = LocalArbiter::from_seed([5; 32]);
+    let throttle = Throttle::new(0);
+    let helpers = Helpers { arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 } };
+    let copies = || raw.iter().map(|s| s.list("pieces/").unwrap_or_default().len()).sum::<usize>();
+    // the first box does not answer: its piece is not rebuilt
+    raw[0].offline.store(true, Ordering::SeqCst);
+    let r = run_box(&fleet, 1, &owner, &|_| 0, &helpers);
+    assert_eq!(r.rebuilt, 0, "{r:?}");
+    assert_eq!(copies(), 2);
+    // it answers without the piece: now it is lost, and rebuilt
+    raw[0].offline.store(false, Ordering::SeqCst);
+    raw[0].delete(&piece_name(&bundle, 2, 1, 0)).unwrap();
+    let r = run_box(&fleet, 1, &owner, &|_| 0, &helpers);
+    assert_eq!(r.rebuilt, 1, "{r:?}");
+}
