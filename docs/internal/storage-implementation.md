@@ -26,7 +26,7 @@ the operating-system boundary. The executable requirement inventory is
 | Ongoing verification | Daily ciphertext checks and weekly generated home-loss reconstruction and rotating real-file plaintext samples. Empty/failed samples do not record success; overdue status persists. |
 | Mail handoff | Boxes cannot release queued mail merely because two boxes acknowledged it. The unlocked device commits the complete personal recovery state before acknowledging queue handoff. Pending raw mail remains explicitly pending. |
 | Shared data | Anonymous namespace recovery uses independent authorization, exact placement certificates, previous-reader continuity for key rotation, and personally archived MLS keys. Final admission requires the same home-loss and retention conditions. |
-| CI and release | Extracted-core proofs, required-check inventory, sandboxed dependency closure, signed evidence, sticky failure history, exact artifact producer/consumer binding, and independent signing/install gates. |
+| CI and release | Extracted-core proofs, the required-check inventory, and the release tools' GitHub gate: nothing is signed unless every required workflow passed on the exact commit (docs/design/repository-ci.md). |
 
 ## Validation evidence
 
@@ -43,20 +43,16 @@ Completed validation includes:
   (8 checks), and retained capture/verified corruption repair (14 checks).
 - Real ZFS VMs covering permissions, root-owned receipt keys, synchronous held
   snapshots, retained accounting, reservation exhaustion, restart and migration.
-- Updater VM coverage of valid releases, missing/forged/wrong-artifact evidence,
-  rollout and rollback; app/CLI gate tests, the mail end-to-end test and
+- Updater VM coverage of valid releases, the GitHub gate refusing failed,
+  pending and missing checks, rollout and rollback; CLI gate tests, the mail end-to-end test and
   shared Git recovery after the repository founder leaves. The final app
   source also passes compilation with the completed storage changes.
-- Actual isolated Nix validation, signed producer failure/interruption history,
-  dependency-based proof reuse, artifact binding, specification/oracle pinning,
-  required-test observation and the catalogue validator. The catalogue was
+- The catalogue validator. The catalogue was
   complete before the hardware audit; its newly recorded blockers now
   correctly prevent readiness.
 
 These are implementation and validation results, not a production release
-certificate. No production rollout, release signing, trust-key provisioning or
-platform-specific app authorization has been performed. Production validation
-must run against the exact final artifact under its installed trust policy.
+certificate. No production rollout or release signing has been performed.
 
 Runtime checks execute because their clocks, randomness and VM behavior are not
 all represented as fixed inputs. Only checks with enforced complete dependency

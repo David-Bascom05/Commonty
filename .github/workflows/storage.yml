@@ -1,6 +1,5 @@
-# Developer feedback. Authoritative dependency-based reuse and signed manual
-# release validation run through the installed service (release-validation.yml).
-# This candidate-controlled workflow cannot mint release authorization.
+# Storage checks on every pull request and push to main. One of the workflows
+# the release tools require to have passed (docs/design/repository-ci.md).
 name: storage
 
 on:

@@ -201,7 +201,31 @@ impl Client {
                 String::from_utf8(out.stdout)?.trim().to_string()
             }
         };
-        Ok(Client::new(API, &token, Pace::default()))
+        // tests answer for GitHub from their own address
+        let api = std::env::var("COMMONTY_GITHUB_API").unwrap_or_else(|_| API.to_string());
+        Ok(Client::new(&api, &token, Pace::default()))
+    }
+
+    /// Every workflow run on exactly this commit
+    pub fn runs(&self, repo: &str, sha: &str) -> Result<Vec<Value>> {
+        let mut all = Vec::new();
+        for page in 1.. {
+            let url = format!(
+                "{}/repos/{repo}/actions/runs?head_sha={sha}&per_page=100&page={page}",
+                self.api
+            );
+            let answer = self.expect("GET", &url, Body::None, &[200])?.json()?;
+            let list = answer["workflow_runs"]
+                .as_array()
+                .cloned()
+                .context("a list of runs")?;
+            let more = list.len() == 100;
+            all.extend(list);
+            if !more {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     fn turn(&self) {

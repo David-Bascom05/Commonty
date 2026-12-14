@@ -5,7 +5,6 @@ edition = "2021"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
-commonty-ci-evidence = { path = "../ci/evidence" }
 anyhow = "1"
 commonty-accounts = { path = "../accounts/client" }
 commonty-accounts-core = { path = "../accounts/core" }

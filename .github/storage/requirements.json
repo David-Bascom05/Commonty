@@ -211,7 +211,7 @@
         },
         {
           "id": "MailCore.hold.box_counts_never_release",
-          "path": "proofs/ci/MailObligations.lean"
+          "path": "proofs/code/mail-lean/MailProofs/Rules.lean"
         },
         {
           "id": "new_shared_key_archive_invalidates_acknowledgement_until_committed",

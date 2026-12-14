@@ -2,9 +2,9 @@
 """Validate storage coverage declarations, not proof execution or signatures.
 
 The required IDs are deliberately separate from the editable catalogue. Review
-of this program and the catalogue is still a trust boundary: a candidate cannot
-be its own authority for weakening the specification. No release evidence is
-minted here, and declaration completeness does not establish passing checks.
+of this program and the catalogue is still a trust boundary: a change cannot
+weaken the specification by itself. Declaration completeness does not
+establish passing checks.
 """
 
 import argparse
@@ -141,7 +141,7 @@ def read_json(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalogue", type=Path, default=Path(__file__).with_name("requirements.json"))
-    parser.add_argument("--root", type=Path, default=ROOT, help="candidate source root checked by an independently installed validator")
+    parser.add_argument("--root", type=Path, default=ROOT, help="source root to check")
     parser.add_argument("--require-complete", action="store_true", help="fail on unmapped obligations; this does not certify that checks passed")
     args = parser.parse_args()
     try:
@@ -153,7 +153,7 @@ def main():
         print(f"ERROR: {error}", file=sys.stderr)
     for gap in gaps:
         print(f"GAP: {gap}")
-    print("Declaration validation only; not signed validation evidence or release authorization.")
+    print("Declaration validation only; it does not run the checks it maps.")
     return int(bool(errors or (args.require_complete and gaps)))
 
 

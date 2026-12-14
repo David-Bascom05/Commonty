@@ -3,7 +3,6 @@ resolver = "2"
 members = [
     "core/ci/core",
     "core/ci/client",
-    "core/ci/evidence",
     "core/ci/workflow",
     "core/ci/executor",
   "core/ci/testing",

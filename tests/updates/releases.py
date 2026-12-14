@@ -5,8 +5,9 @@ published = {"counter": 0}
 RELEASES = json.loads(str(nix["releases"]))
 
 
-def publish(name, key="/etc/admin-key", change=None, whole=None, flags=""):
-    """two builders say what they built; the admin checks and signs it"""
+def publish(name, key="/etc/admin-key", change=None, whole=None, flags="", refused=False):
+    """two builders say what they built; GitHub passed the commit; the admin
+    checks and signs it"""
     for builder in ["a", "b"]:
         # a stand-in for the commit the release was built from
         rev = hashlib.sha1(name.encode()).hexdigest()
@@ -20,13 +21,15 @@ def publish(name, key="/etc/admin-key", change=None, whole=None, flags=""):
         laptop.succeed(
             f"echo {shlex.quote(json.dumps(build))} > /tmp/build-{builder}.json"
         )
-    laptop.succeed("commonty-test-attest /tmp/build-a.json /etc/commonty-ci/release-policy.json /tmp/validation.json")
     number = published["counter"]
     previous = "--previous /tmp/release/release.json" if number else ""
-    laptop.succeed(
-        "commonty approve --validation /tmp/validation.json --build /tmp/build-a.json --build /tmp/build-b.json "
+    approve = (
+        "commonty approve --build /tmp/build-a.json --build /tmp/build-b.json "
         f"{previous} --out /tmp/release --key {key} --yes --repo /tmp/fleet {flags}"
     )
+    if refused:
+        return laptop.fail(approve + " 2>&1")
+    laptop.succeed(approve)
     published["counter"] += 1
     put()
     return number

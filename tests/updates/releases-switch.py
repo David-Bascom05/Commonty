@@ -7,30 +7,16 @@ with subtest("a signed release is tried and kept, without a restart"):
     assert state()["counter"] == n and state()["trial"] is None, state()
     assert boot_id() == before
 
-# A release-key holder cannot bypass the independently installed CI policy.
-# Deliberately sign outside the production command to exercise the installer.
-for fault in ["missing", "forged", "wrong-artifact"]:
-    with subtest(f"release key cannot bypass {fault} CI evidence"):
-        publish("broken")
-        document = json.loads(laptop.succeed("cat /tmp/release/release.json"))
-        if fault == "missing":
-            document.pop("validation", None)
-        elif fault == "forged":
-            document["validation"]["approval"]["signature"] = "AA=="
-        else:
-            document["boxes"]["box"]["closure"] = "0" * 64
-        laptop.succeed(
-            f"echo {shlex.quote(json.dumps(document))} > /tmp/release/release.json",
-            "rm /tmp/release/release.json.sig",
-            "ssh-keygen -Y sign -n commonty-release -f /etc/admin-key /tmp/release/release.json",
-        )
-        put()
-        before_state = state()
-        assert update() != 0
-        assert running() == RELEASES["good"]
-        assert state() == before_state, state()
-        box.succeed("systemctl reset-failed commonty-update.service")
-
+with subtest("a commit GitHub has not passed is not signed"):
+    before = laptop.succeed("cat /tmp/release/release.json")
+    for outcome in ["failure", "pending", "missing"]:
+        laptop.succeed(f"echo {outcome} > /tmp/github-checks")
+        said = publish("broken", refused=True)
+        assert "GitHub has not passed" in said, said
+        assert laptop.succeed("cat /tmp/release/release.json") == before
+    laptop.succeed("echo success > /tmp/github-checks")
+    asked = laptop.succeed("cat /tmp/github-asked").split()
+    assert hashlib.sha1(b"broken").hexdigest() in asked, asked
 
 with subtest("a release no release key signed is refused"):
     laptop.succeed("ssh-keygen -q -t ed25519 -N '' -f /tmp/stranger")
@@ -127,14 +113,13 @@ with subtest("a release made by `commonty release`, as flat files, is fetched an
         "&& git -c user.name=t -c user.email=t@invalid commit -qm fleet",
     )
     worker.succeed(
-        f"commonty manifest --rev $(git -C /tmp/fleet rev-parse HEAD) box={RELEASES['flat']} > /tmp/flat-build.json",
-        "commonty-test-attest /tmp/flat-build.json /etc/commonty-ci/release-policy.json /tmp/flat-validation.json",
-    )
-    worker.succeed(
-        "commonty release --validation /tmp/flat-validation.json --repo /tmp/fleet --key /tmp/admin-key --yes --no-upload "
+        "commonty release --repo /tmp/fleet --key /tmp/admin-key --yes --no-upload "
         f"--out /tmp/flat --store-path box={RELEASES['flat']} >&2",
         timeout=300,
     )
+    # GitHub was asked about the very commit released
+    rev = worker.succeed("git -C /tmp/fleet rev-parse HEAD").strip()
+    assert rev in worker.succeed("cat /tmp/github-asked").split()
     files = worker.succeed("ls /tmp/flat").split()
     # only what is not public already, and nothing in a folder
     packed = [f for f in files if f.endswith(".narinfo")]
