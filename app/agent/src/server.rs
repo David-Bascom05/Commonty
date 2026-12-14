@@ -641,18 +641,24 @@ mod tests {
         let v = c.call(&Request::ComputersConnect { name: "dev-1".into() }).unwrap();
         assert_eq!(v["host"], "dev-1.alice.internal");
         let (mut from, mut into) = c.into_halves().unwrap();
-        for word in [&b"SSH-2.0-test\r\n"[..], &[7u8; 40000][..]] {
-            into.write_all(word).unwrap();
-            let mut got = vec![0u8; word.len()];
-            from.read_exact(&mut got).unwrap();
-            assert_eq!(got, word, "what is written comes back whole, not held");
-        }
+        // written on a thread of its own, as ssh's ProxyCommand does: more
+        // than a socket's buffer (8 KB on macOS) both ways at once
+        let sent: Vec<u8> = b"SSH-2.0-test\r\n".iter().copied().chain((0..40000u32).map(|i| i as u8)).collect();
+        let words = sent.clone();
+        let writer = std::thread::spawn(move || {
+            into.write_all(&words[..14]).unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            into.write_all(&words[14..]).unwrap();
+            // this side done: the app's side ends, and so does the connection
+        });
+        let mut got = vec![0u8; 14];
+        from.read_exact(&mut got).unwrap();
+        assert_eq!(got, &sent[..14], "the first words come back before any more are written, not held");
         assert_eq!(guard(&server.conns).len(), 1);
-        // this side done: the app's side ends, and so does the connection
-        drop(into);
         let mut rest = Vec::new();
         from.read_to_end(&mut rest).unwrap();
-        assert!(rest.is_empty());
+        writer.join().unwrap();
+        assert_eq!(rest, &sent[14..], "the rest whole, then the end");
         let until = Instant::now() + Duration::from_secs(5);
         while !guard(&server.conns).is_empty() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));
