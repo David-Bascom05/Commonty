@@ -107,26 +107,6 @@ function recoveryRow() {
   return row;
 }
 
-// the periodic check: the key typed, nothing changes
-export const checkRecovery = {
-  frame: "app",
-  service: "Settings",
-  sub: true,
-  render() {
-    const body = el("div", {});
-    body.append(form(async () => {
-      await invoke("manage", { action: { do: "checkRecovery", key: take("check-recovery") } });
-      await refresh();
-      toast("Recovery key checked");
-      go("settings", { tab: "account" });
-    },
-    el("c-field", { id: "check-recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
-    el("c-button", { label: "Check", type: "submit", full: true }),
-    el("button", { type: "button", className: "link", text: "Lost it? Replace it", onclick: () => go("replaceRecovery") })));
-    return flow("Check your recovery key", false, body);
-  },
-  back,
-};
 
 // what a replacement still waits for, or the toast that it is done
 async function replaced(s, where) {
@@ -712,6 +692,27 @@ export const replaceRecovery = {
     el("c-button", { label: "Continue", type: "submit", full: true }));
     body.append(ask);
     return flow("New recovery key", false, body);
+  },
+  back,
+};
+
+// the periodic check: the key typed, nothing changes
+export const checkRecovery = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    const body = el("div", {});
+    body.append(form(async () => {
+      await invoke("manage", { action: { do: "checkRecovery", key: take("check-recovery") } });
+      await refresh();
+      toast("Recovery key checked");
+      go("settings", { tab: "account" });
+    },
+    el("c-field", { id: "check-recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    el("c-button", { label: "Check", type: "submit", full: true }),
+    el("button", { type: "button", className: "link", text: "Lost it? Replace it", onclick: () => go("replaceRecovery") })));
+    return flow("Check your recovery key", false, body);
   },
   back,
 };
