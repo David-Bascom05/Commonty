@@ -13,8 +13,6 @@ work=$here/target/src/updates-${rev:0:12}
 mkdir -p "$work" "$here/updates-lean"
 git -C "$repo" archive "$rev" Cargo.toml Cargo.lock core/updates/core | tar -x -C "$work"
 sed -i '/^members = \[/,/^\]/c\members = ["core/updates/core"]' "$work/Cargo.toml"
-# the vendored transport patch is outside the extracted core
-sed -i '/^\[patch\.crates-io\]/,/^$/d' "$work/Cargo.toml"
 cd "$work/core/updates/core"
 CARGO_TARGET_DIR=$here/target/cargo-updates FBUILD_MEM=${FBUILD_MEM:-4G} ~/.local/bin/fbuild \
   "$bin/charon" cargo --preset=aeneas --dest-file="$here/target/updates.llbc"
