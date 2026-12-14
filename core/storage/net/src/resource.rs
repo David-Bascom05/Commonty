@@ -123,6 +123,15 @@ impl PeerCache {
     }
 }
 
+/// Legacy GET must not read an arbitrarily large local object before rejecting
+/// its outbound frame. Range-capable storage checks the bound while reading.
+pub fn get(store: &dyn commonty_storage::boxes::PieceStore, name: &str) -> std::io::Result<Vec<u8>> {
+    let limit = crate::wire::MOST_FRAME - 4096;
+    let bytes = store.get_range(name, 0, (limit + 1) as u64)?;
+    if bytes.len() > limit { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "object requires bounded range reads")); }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,13 +183,4 @@ mod tests {
         assert!(peak.load(Ordering::SeqCst) <= 4);
         assert_eq!(result, input.into_iter().map(|n| n * 2).collect::<Vec<_>>());
     }
-}
-
-/// Legacy GET must not read an arbitrarily large local object before rejecting
-/// its outbound frame. Range-capable storage checks the bound while reading.
-pub fn get(store: &dyn commonty_storage::boxes::PieceStore, name: &str) -> std::io::Result<Vec<u8>> {
-    let limit = crate::wire::MOST_FRAME - 4096;
-    let bytes = store.get_range(name, 0, (limit + 1) as u64)?;
-    if bytes.len() > limit { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "object requires bounded range reads")); }
-    Ok(bytes)
 }

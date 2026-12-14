@@ -3161,3 +3161,23 @@ fn a_device_commits_recovery_over_the_network_inline_and_chunked() {
         if limit < 1000 { assert!(listed > 0, "the chunked path stored no list chunks"); }
     }
 }
+
+// HW-15: a daemon's disks spend one repair allowance and share peer
+// observations; separate daemons (and separate test worlds) never do
+#[test]
+fn one_daemon_shares_repair_state_and_separate_daemons_do_not() {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(DirStore::create_local(&dir.path().join("data")).unwrap());
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen":"127.0.0.1:0", "data":dir.path().join("data"),
+        "state_dir":dir.path().join("state"), "key_file":dir.path().join("key"), "name":"share-test",
+        "owner":hex::encode(key(95).verifying_key().to_bytes())
+    })).unwrap();
+    let make = || Repairer::new(&cfg, &key(97), store.clone()).unwrap();
+    let (a, b) = (make(), make());
+    assert!(!Arc::ptr_eq(&a.throttle, &b.throttle) && !Arc::ptr_eq(&a.peers, &b.peers));
+    let peers = Arc::new(commonty_storage_net::resource::PeerCache::default());
+    let throttle = Arc::new(commonty_storage::repair::Throttle::new(cfg.repair_rate));
+    let (a, b) = (a.sharing_daemon(&peers, &throttle), b.sharing_daemon(&peers, &throttle));
+    assert!(Arc::ptr_eq(&a.throttle, &b.throttle) && Arc::ptr_eq(&a.peers, &b.peers));
+}

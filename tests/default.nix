@@ -73,6 +73,8 @@ let
       // fleet;
       facts = {
         system = "x86_64-linux";
+        # a box with the memory to store (os/services/storage/capability.nix)
+        memory = 8 * 1024 * 1024 * 1024;
         hostId = "8425e349";
         disks = {
           system = [ "/dev/disk/by-id/a" ];
@@ -263,6 +265,8 @@ in
     in
     assert !(storageOf { } place sealed).commonty.storage.enable;
     assert !(storageOf service { } sealed).commonty.storage.enable;
+    # a box below the storage memory floor keeps nothing (capability.nix)
+    assert !(storageOf service (place // { memory = 1024 * 1024 * 1024; }) sealed).commonty.storage.enable;
     assert !(storageOf service place null).commonty.storage.enable;
     assert !(storageOf service place other).commonty.storage.enable;
     assert on.enable && on.ownersFile == box.sops.secrets.storage-owner.path;

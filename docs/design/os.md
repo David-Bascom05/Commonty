@@ -27,6 +27,7 @@ what a signed release says.
 - UEFI, Secure Boot with our own keys, TPM 2.0.
 - Wired Ethernet, needed to unlock the disks at boot.
 - At least 4 threads, 8 GB memory and a 128 GB system disk.
+- Storing members' files needs at least 2 GiB of memory (storage.md, Bounded hardware work); a box below that is never given storage.
 - Set to power on again after a power cut. Nothing on the machine says whether
   it is, so this is checked by hand; the installer reminds the admin.
 - A box takes its whole disk: no desktop, no dual boot.

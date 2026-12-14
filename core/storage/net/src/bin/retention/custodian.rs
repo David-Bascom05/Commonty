@@ -20,7 +20,7 @@ fn checkpoint_json<T:serde::Serialize>(value:&T)->io::Result<Vec<u8>> {
 fn checkpoint_hash<T:serde::Serialize>(value:&T,secret:Option<&[u8;32]>)->io::Result<[u8;32]> {
     struct HashWriter(blake3::Hasher);
     impl io::Write for HashWriter{fn write(&mut self,bytes:&[u8])->io::Result<usize>{self.0.update(bytes);Ok(bytes.len())}fn flush(&mut self)->io::Result<()>{Ok(())}}
-    let mut writer=HashWriter(secret.map(blake3::Hasher::new_keyed).unwrap_or_else(blake3::Hasher::new));serde_json::to_writer(&mut writer,value).map_err(bad)?;Ok(*writer.0.finalize().as_bytes())
+    let mut writer=HashWriter(secret.map(blake3::Hasher::new_keyed).unwrap_or_default());serde_json::to_writer(&mut writer,value).map_err(bad)?;Ok(*writer.0.finalize().as_bytes())
 }
 fn read_bounded(path:impl AsRef<Path>)->io::Result<Vec<u8>>{commonty_storage::retention::read_metadata_paced(path.as_ref(),&mut |_|{})}
 pub fn lock()->io::Result<fs::File> {
@@ -320,7 +320,8 @@ pub fn collect_time_requests(cfg:&BoxConfig)->io::Result<()> {
     let roots:Vec<_>=std::iter::once(&cfg.data).chain(cfg.disks.iter()).collect();
     let start=NEXT_ROOT.fetch_add(1,std::sync::atomic::Ordering::Relaxed)%roots.len();
     for root in roots.iter().cycle().skip(start).take(roots.len()) {
-        if remaining==0{break;}if !root.exists(){continue;}
+        if remaining==0{break;}
+        if !root.exists(){continue;}
         let root=fs::canonicalize(root)?;let state=journal(&root);
         let selected={let _lock=lock()?;scheduled_names(&root,&state.join("time-pending"),"time-pending",remaining,vec![])?};
         for id in selected {
@@ -946,6 +947,8 @@ pub fn publish_usage(cfg:&BoxConfig)->io::Result<()> {
     for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
         if !root.exists(){continue;}
         let root=fs::canonicalize(root)?;let state=journal(&root);
+        // a root the custodian has not journaled yet holds no custody bytes
+        if !state.is_dir(){continue;}
         let mut rows=commonty_storage::retention_rpc::custody_usage(&state)?;
         if let Ok(metadata)=fs::metadata(custody_dir().join(id(&root))){*rows.entry("system".into()).or_default()+=metadata.len();}
         report.insert(root,rows);
@@ -1125,7 +1128,8 @@ pub fn queue_checkpoint_gc(root:&Path,view:&Path)->io::Result<()> {
 pub fn drain_checkpoint_gc(cfg:&BoxConfig)->io::Result<()> {
     let mut budget=2048usize;
     for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
-        if budget==0{break;}if !root.exists(){continue;}let root=fs::canonicalize(root)?;let state=journal(&root);
+        if budget==0{break;}
+        if !root.exists(){continue;}let root=fs::canonicalize(root)?;let state=journal(&root);
         let entries=match fs::read_dir(state.join("verification-gc")){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e)};
         for entry in entries.take(8){
             if budget==0{break;}let entry=entry?;let view:PathBuf=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;

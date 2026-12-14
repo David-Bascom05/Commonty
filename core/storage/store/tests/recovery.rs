@@ -275,7 +275,7 @@ fn interrupted_final_publication_resumes_after_anchor_latch_without_downgrading(
     let stores:Vec<_>=(0..3).map(|_|Arc::new(InterruptedAuthority{inner:Arc::new(MemStore::retaining(256<<20)),hidden:std::sync::Mutex::new(None),reject_final:std::sync::atomic::AtomicBool::new(true)})).collect();
     client.attach(100,"region","home0","box0",stores[0].clone());
     client.put("old",b"survives an interrupted transition").unwrap();client.flush().unwrap();
-    for i in 1..3{client.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),stores[i].clone());}
+    for (i,store) in stores.iter().enumerate().take(3).skip(1){client.attach(100+i as u64,"region",&format!("home{i}"),&format!("box{i}"),store.clone());}
     assert!(client.commit_recovery().is_err());
     assert!(stores[0].retention_protected("").unwrap());
     assert!(client.protection_status().established);assert!(!client.protection_status().current_protected);

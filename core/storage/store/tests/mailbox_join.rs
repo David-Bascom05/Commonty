@@ -26,8 +26,8 @@ fn a_device_that_knows_no_box_joins_through_the_mailbox() {
     let tmp = TempDir::new().unwrap();
     let b = Arc::new(MemStore::retaining(1 << 30));
     let mut laptop = owner_with_box(&tmp, &b);
-    let stores=vec![b.clone(),Arc::new(MemStore::retaining(1<<30)),Arc::new(MemStore::retaining(1<<30))];
-    for i in 1..3 {laptop.attach(i as u64+1,"r",&format!("home{i}"),&format!("box{i}"),stores[i].clone());}
+    let stores=[b.clone(),Arc::new(MemStore::retaining(1<<30)),Arc::new(MemStore::retaining(1<<30))];
+    for (i,store) in stores.iter().enumerate().skip(1) {laptop.attach(i as u64+1,"r",&format!("home{i}"),&format!("box{i}"),store.clone());}
     laptop.sync().unwrap();
     let mailbox = MemStore::new(1 << 20);
     let mailbox: Arc<dyn PieceStore> = Arc::new(mailbox);
