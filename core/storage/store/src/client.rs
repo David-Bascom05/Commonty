@@ -7,7 +7,7 @@ pub use direct::{Cached, Direct};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
-use crate::account::{newer, Account, Member, ACCOUNT};
+use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
@@ -227,6 +227,10 @@ pub struct Client {
     // vouched one taking part: not followed (`Account::strips_vouched`); the
     // owner answers it by replacing the recovery key from here
     pub stripped: bool,
+    // the root in force the users log holds for this account (the app sets
+    // it from the checked log): a chain from a checkpoint is taken only from
+    // this root or the root of the chain held, never for its length
+    pub root_anchor: Option<Key>,
     // what a sync last told each place of this device's catalog (its change
     // key, when), and which of the other devices' catalogs it took in (their
     // marks): a sync with nothing new writes and reads no catalog
@@ -677,6 +681,7 @@ impl Client {
             root: None,
             held: false,
             stripped: false,
+            root_anchor: None,
             told: HashMap::new(),
             taken: HashMap::new(),
             health_told: Mutex::new(None),
@@ -1030,6 +1035,12 @@ impl Client {
     // set up with one, the generations sealed to it taken in, devices that
     // left retired, and the chain given to boxes that lack it. A device the
     // account no longer lists is refused: it was revoked.
+    // the root this device stands on besides its own chain's: the users
+    // log's, or the recovery key it was set up with
+    fn anchor(&self) -> Option<Key> {
+        self.root_anchor.or_else(|| self.root.as_ref().map(|r| r.owner()))
+    }
+
     pub fn refresh_account(&mut self) -> Result<(), Error> {
         let before = self.account.clone();
         let mut reached = false;
@@ -1039,7 +1050,7 @@ impl Client {
                     reached = true;
                     // only this owner's, and only a valid chain
                     if let Ok(a) = Account::decode(&b) {
-                        if a.owner == self.account.owner && a.valid() && newer(&self.account, &a) {
+                        if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) {
                             if a.strips_vouched(&self.account, &self.device.public()) {
                                 self.stripped = true;
                                 continue;
@@ -1058,7 +1069,7 @@ impl Client {
         if let Some(svc) = &self.account_service {
             for b in svc.newest() {
                 if let Ok(a) = Account::decode(&b) {
-                    if a.owner == self.account.owner && a.valid() && newer(&self.account, &a) {
+                    if a.owner == self.account.owner && a.valid() && newer_anchored(&self.account, &a, self.anchor().as_ref()) {
                         if a.strips_vouched(&self.account, &self.device.public()) {
                             self.stripped = true;
                             continue;
@@ -5228,6 +5239,9 @@ pub fn finish_join_in(
         .iter()
         .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
         .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
+        // only a chain that opens to the keys the approving device sealed
+        // (anyone can list this device in a chain of a root of their own)
+        .filter(|a| a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) == Some(&keys))
         .max_by_key(|a| a.len())
         .ok_or(Error::Tampered(
             "no box reached has an account of that owner listing this device",
@@ -5291,6 +5305,21 @@ pub fn join_with_way(
     owner: Key,
     boxes: Vec<(BoxRec, Arc<dyn PieceStore>)>,
 ) -> Result<Client, Error> {
+    join_with_way_at(dir, device_name, way, device, owner, None, boxes)
+}
+
+// The same, with the root in force the users log holds for the account
+// (`anchor`): a chain from a checkpoint is taken only when that root signed
+// the checkpoint; with no anchor, only a chain from the first root's link
+pub fn join_with_way_at(
+    dir: &Path,
+    device_name: &str,
+    way: Arc<dyn DeviceKey>,
+    device: Arc<dyn DeviceKey>,
+    owner: Key,
+    anchor: Option<Key>,
+    boxes: Vec<(BoxRec, Arc<dyn PieceStore>)>,
+) -> Result<Client, Error> {
     let mut why = Vec::new();
     if boxes.is_empty() {
         why.push("this device knows no boxes".to_string());
@@ -5313,6 +5342,8 @@ pub fn join_with_way(
                 Some("holds another owner's account")
             } else if !a.valid() {
                 Some("holds an account that does not check")
+            } else if !a.base_anchored(&Account::new(owner), anchor.as_ref()) {
+                Some("holds an account from a checkpoint the users log's root did not sign")
             } else if a.member(&way.public()).is_none() {
                 Some("its account does not list that way in")
             } else {

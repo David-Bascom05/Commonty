@@ -618,17 +618,39 @@ impl Account {
     // `replaces`, for a chain already found valid (a box checks it once,
     // before its lock)
     pub fn replaces_valid(&self, held: &Account) -> bool {
+        self.replaces_anchored(held, None)
+    }
+
+    // `replaces_valid`, where `anchor` is the root in force the checked
+    // users log holds for this account (its signed head's word), if known.
+    // A chain from a checkpoint the holder cannot line up with its own (the
+    // links between are not here) is taken only when that checkpoint is
+    // signed by the root in force in the chain held or by the anchor, and
+    // goes further: anyone can make a key and sign a checkpoint with it, so
+    // length alone never decides.
+    pub fn replaces_anchored(&self, held: &Account, anchor: Option<&Key>) -> bool {
         if self.owner != held.owner {
             return false;
         }
-        let Some((this, held)) = aligned(self, held) else {
-            // A checkpoint past everything the holder has, whose links before
-            // it it cannot see: taken as the root's take-back when the chain
-            // goes further than the one held. The root it starts from is the
-            // root in force, which boxes take only as the users log holds it.
-            return self.start as usize >= held.len() && self.len() > held.len();
+        let Some((this, held_from)) = aligned(self, held) else {
+            return self.base_anchored(held, anchor) && self.start as usize >= held.len() && self.len() > held.len();
         };
-        this.replaces_aligned(&held)
+        this.replaces_aligned(&held_from)
+    }
+
+    // Whether this chain's start is one the holder of `held` (or of nothing)
+    // can stand on: the first root's own first link, or a checkpoint by the
+    // root in force in `held`, or by `anchor` (the users log's root)
+    pub fn base_anchored(&self, held: &Account, anchor: Option<&Key>) -> bool {
+        match self.base() {
+            None => true,
+            Some(c) => (!held.links.is_empty() && c.root == held.root()) || anchor == Some(&c.root),
+        }
+    }
+
+    // whether two chains line up from one start (the checkpoint the later starts from)
+    pub fn aligns_with(&self, other: &Account) -> bool {
+        aligned(self, other).is_some()
     }
 
     fn replaces_aligned(&self, held: &Account) -> bool {
@@ -1159,9 +1181,17 @@ fn aligned(a: &Account, b: &Account) -> Option<(Account, Account)> {
 // answer), never one a box names: a chain of another owner, however valid,
 // is never taken (valid() checks the first link is that owner's root)
 pub fn newer(mine: &Account, theirs: &Account) -> bool {
+    newer_anchored(mine, theirs, None)
+}
+
+// `newer`, with the root the users log holds for the account (`anchor`):
+// a chain from a checkpoint is taken only from a root this device already
+// stands on (its own chain's, or the anchor), never for its length
+pub fn newer_anchored(mine: &Account, theirs: &Account, anchor: Option<&Key>) -> bool {
     theirs.owner == mine.owner
         && theirs != mine
-        && (mine.links.is_empty() && theirs.valid() || theirs.replaces(mine))
+        && theirs.valid()
+        && (mine.links.is_empty() && theirs.base_anchored(mine, anchor) || theirs.replaces_anchored(mine, anchor))
 }
 
 #[cfg(test)]
@@ -1453,8 +1483,12 @@ mod tests {
         let back = Account::decode(&a.encode()).unwrap();
         assert_eq!(back, a);
         assert!(back.valid());
-        // a fresh box takes it whole, from nothing
-        assert!(newer(&Account::new(first), &back));
+        // from nothing, it is taken only from the root the users log holds
+        // (the checkpoint's): anyone can make a key and sign a checkpoint
+        let cp_root = back.base().unwrap().root;
+        assert!(!newer(&Account::new(first), &back));
+        assert!(newer_anchored(&Account::new(first), &back, Some(&cp_root)));
+        assert!(!newer_anchored(&Account::new(first), &back, Some(&[9; 32])));
         // every generation readable from the checkpoint: the laptop's and the
         // recovery key's rings open generation 0 (data from the first day)
         let lring = back.ring(&lm.seal, &|b| crate::keys::DeviceKey::unseal(&laptop, b));
@@ -1515,6 +1549,62 @@ mod tests {
         assert!(c2.reaches(&a.head()) && b.is_head(&c2.head()));
         assert_eq!(c2.devices(), a.devices());
         assert_eq!(c2.vouched(), a.vouched());
+    }
+
+    // An attacker's own root, signing a checkpoint far past the owner's chain
+    // that lists the owner's devices: refused by a device holding the chain,
+    // by one holding nothing, and by a box, whatever its length, unless the
+    // users log holds that root (which only the owner's hand-over moves)
+    #[test]
+    fn a_checkpoint_of_another_root_is_never_taken_for_its_length() {
+        let root = Keys::from_master([3; 32]);
+        let (laptop, lm) = dev(1);
+        let mut a = Account::new(root.owner());
+        a.append(root.signer(), 0, root.recovery_public(), vec![lm.clone()], &root.gen0(), None, &[]).unwrap();
+        let mallory = Keys::from_master([66; 32]);
+        let mut ring = Ring::default();
+        ring.gens.insert(0, mallory.gen0());
+        // mallory's chain for this owner: a checkpoint at a huge start
+        let cp = Checkpoint {
+            root: mallory.owner(),
+            vouched: vec![lm.sign],
+            roots: sorted(vec![mallory.owner(), root.owner()]),
+            devices: vec![lm.sign],
+            archive: vec![],
+        };
+        let seals = sorted(vec![lm.seal, mallory.recovery_public()])
+            .iter()
+            .map(|t| Sealed { to: *t, sealed: seal_to(t, &mallory.gen0().to_bytes()).unwrap() })
+            .collect();
+        let mut forged = Account { owner: root.owner(), start: 1 << 40, before: [1; 32], links: vec![] };
+        let mut l = Link {
+            gen: 0,
+            recovery: mallory.recovery_public(),
+            devices: vec![lm.clone()],
+            seals,
+            prev: vec![],
+            signer: mallory.owner(),
+            hand_over: None,
+            checkpoint: Some(cp),
+            signature: [0; 64],
+        };
+        l.signature = KeySigner::sign(mallory.signer(), &forged.signed(0, &l));
+        forged.links.push(l);
+        assert!(forged.valid(), "it checks by itself: what it is anchored to decides");
+        assert!(!forged.replaces(&a) && !forged.replaces_anchored(&a, Some(&root.owner())));
+        assert!(!newer(&a, &forged) && !newer(&Account::new(root.owner()), &forged));
+        assert!(!newer_anchored(&Account::new(root.owner()), &forged, Some(&root.owner())));
+        // the owner's own checkpoint far on is taken: its root is the root held
+        let mut own = a.clone();
+        own.checkpoint(root.signer(), &{
+            let mut r = Ring::default();
+            r.gens.insert(0, root.gen0());
+            r
+        })
+        .unwrap();
+        let own = own.compacted();
+        assert!(own.replaces(&a) && newer(&a, &own));
+        let _ = laptop;
     }
 
     // The security review's crafted chain: a link that keeps the generation
