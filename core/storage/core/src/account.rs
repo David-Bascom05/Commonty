@@ -257,8 +257,8 @@ pub fn device_hands_over(first: &Hash, links: &[Link], i: usize) -> bool {
 fn hand_over_ok(first: &Hash, links: &[Link], i: usize, by_root: bool) -> bool {
     let prev = &links[i - 1];
     let next = &links[i];
-    (by_root || device_hands_over(first, links, i))
-        && next.gen > prev.gen
+    let by = if by_root { true } else { device_hands_over(first, links, i) };
+    by && next.gen > prev.gen
         && next.sealed_prev
         && witness_ok(first, links, i)
         && !was_root(first, links, i, &next.new_root)
