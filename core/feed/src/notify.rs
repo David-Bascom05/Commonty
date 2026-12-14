@@ -16,9 +16,8 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use p256::elliptic_curve::ops::Reduce;
 use p256::elliptic_curve::{Field, PrimeField};
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
-use p256::elliptic_curve::bigint::U256;
-use p256::{AffinePoint, EncodedPoint, FieldBytes, ProjectivePoint, Scalar};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
+use p256::{AffinePoint, FieldBytes, ProjectivePoint, Scalar, Sec1Point};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -64,26 +63,26 @@ fn kdf(shared: &[u8], eph: &[u8], to: &[u8], label: Label) -> Zeroizing<[u8; 32]
 }
 
 fn point(public: &[u8]) -> Option<ProjectivePoint> {
-    let p = EncodedPoint::from_bytes(public).ok()?;
+    let p = Sec1Point::from_bytes(public).ok()?;
     if p.is_compressed() || p.is_identity() {
         return None;
     }
-    Option::<AffinePoint>::from(AffinePoint::from_encoded_point(&p)).map(ProjectivePoint::from)
+    Option::<AffinePoint>::from(AffinePoint::from_sec1_point(&p)).map(ProjectivePoint::from)
 }
 
 fn scalar(secret: &[u8; 32]) -> Option<Scalar> {
-    let s = Option::<Scalar>::from(Scalar::from_repr(FieldBytes::clone_from_slice(secret)))?;
+    let s = Option::<Scalar>::from(Scalar::from_repr(FieldBytes::from(*secret)))?;
     (!bool::from(s.is_zero())).then_some(s)
 }
 
 fn encode(p: &ProjectivePoint) -> Public {
     let mut out = [0u8; 65];
-    out.copy_from_slice(p.to_affine().to_encoded_point(false).as_bytes());
+    out.copy_from_slice(p.to_affine().to_sec1_point(false).as_bytes());
     out
 }
 
 fn shared_x(s: &Scalar, p: &ProjectivePoint) -> Zeroizing<[u8; 32]> {
-    let e = (*p * s).to_affine().to_encoded_point(false);
+    let e = (*p * s).to_affine().to_sec1_point(false);
     let mut x = Zeroizing::new([0u8; 32]);
     x.copy_from_slice(e.x().expect("not the identity"));
     x
@@ -154,7 +153,7 @@ pub fn preview_secret(reader_seed: &[u8; 32], prefix: &str) -> Zeroizing<[u8; 32
         let mut x = h.clone();
         x.update(&[counter]);
         let bytes = Zeroizing::new(*x.finalize().as_bytes());
-        let s = <Scalar as Reduce<U256>>::reduce_bytes(FieldBytes::from_slice(&*bytes));
+        let s = <Scalar as Reduce<FieldBytes>>::reduce(&FieldBytes::from(*bytes));
         if !bool::from(s.is_zero()) {
             let mut out = Zeroizing::new([0u8; 32]);
             out.copy_from_slice(&s.to_bytes());
@@ -235,7 +234,7 @@ pub fn seal_note(preview_public: &Public, author: &[u8; 32], note: &Note) -> Opt
     use p256::ecdsa::{signature::Signer, Signature, SigningKey};
     let json = serde_json::to_vec(note).ok()?;
     let id = key_id(preview_public);
-    let key = SigningKey::from_bytes(FieldBytes::from_slice(author)).ok()?;
+    let key = SigningKey::from_bytes(&FieldBytes::from(*author)).ok()?;
     let sig: Signature = key.sign(&note_message(&id, &json));
     let der = sig.to_der();
     let mut plain = public(author)?.to_vec();
@@ -320,6 +319,26 @@ mod tests {
         assert_eq!(hex::encode(public(&secret).unwrap()), f["public"].as_str().unwrap());
         let sealed = hex::decode(f["wake"].as_str().unwrap()).unwrap();
         assert_eq!(open(&secret, Label::Wake, &sealed).unwrap().as_slice(), f["plain"].as_str().unwrap().as_bytes());
+    }
+
+    // the derivations as p256 0.13 made them, kept across upgrades: phones
+    // hold these keys, and other devices check what they sign
+    #[test]
+    fn keys_and_signatures_as_before() {
+        let preview = preview_secret(&[1; 32], "s/r/photos/a/");
+        assert_eq!(hex::encode(*preview), "6142cb0b752ee804bcdcc657e97464c7b8c66e28b4ed8aaec2388c506e620bcd");
+        assert_eq!(
+            hex::encode(public(&preview).unwrap()),
+            "044e99891affb9bc438979e2edd555bd3e7a8c346dab14fd4a68fd115ca894c66300744d4e41a11f8abf27ce8e2e4683cf8a05b23515fcf8baccc7ef9b15176e02"
+        );
+        let author = author_secret(&[5; 64]);
+        assert_eq!(hex::encode(*author), "8309076fa8eb10545acb8b54701c0f438f1ed7e7a85849fa333ee7025ce890e0");
+        use p256::ecdsa::{signature::Signer, Signature, SigningKey};
+        let sig: Signature = SigningKey::from_bytes(&FieldBytes::from(*author)).unwrap().sign(b"commonty note v1\nvector");
+        assert_eq!(
+            hex::encode(sig.to_der().as_bytes()),
+            "3045022021ba01b15ddc5b004787bcda8f975e78ad6803be4394a77091bee96718d0cc970221009ba25dcfbf0c181bc062a29cd342e9857c6804e25fdc831a71f083b1184af1ed"
+        );
     }
 
     #[test]

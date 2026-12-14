@@ -1,0 +1,79 @@
+# cargo-deny, run on every pull request and merge (.github/workflows/deps.yml).
+# What each dependency is for, and why an exception below stands:
+# docs/internal/dependencies.md
+[graph]
+all-features = false
+# every platform the app and the boxes are built for
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "aarch64-linux-android",
+    "wasm32-unknown-unknown",
+]
+
+[advisories]
+# vulnerabilities, unsound, yanked and unmaintained crates fail the check
+# unless listed here, each with who brings it and why it stays
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+    # curve25519-dalek 4.1.3, AVX-512 backend: 4.x selects it only in nightly
+    # builds, and every build here is stable. crypto_box 0.9, opaque-ke 4 and
+    # snow 0.9 have no release on 5.x
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only in 4.x; every build is stable" },
+    # crypto-bigint 0.5.5: only under openmls_rust_crypto 0.6's
+    # hpke-rs-rust-crypto (p256, p384, k256 0.13), whose P-curves the key
+    # sets' ciphersuite (X25519, AES-128-GCM, Ed25519) never reaches. Our own
+    # P-256 and SSHSIG are on 0.7. Drop at openmls 0.10
+    { id = "RUSTSEC-2026-0387", reason = "only under openmls' P-curve providers, unused by our ciphersuite" },
+    # rustybuzz: Public Sans kerns only in GPOS, which ab_glyph does not
+    # read; without it an export no longer matches the editor (photos-render
+    # tests/text.rs). ttf-parser comes with ab_glyph either way
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz: GPOS kerning for photo text, no maintained drop-in without a new dependency" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: under ab_glyph and rustybuzz" },
+    # chrono: iroh's netwatch and the worker crate
+    { id = "RUSTSEC-2026-0543", reason = "chrono: under iroh (netwatch) and worker" },
+    # zbus's zvariant and zbus_names: secret-service, tauri-plugin-opener,
+    # the app's logind watch
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: under zbus" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: under zbus" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: under zbus" },
+]
+
+[licenses]
+# the permissive set the tree has, plus MPL-2.0; AGPL-3.0-or-later is the
+# workspace's own licence
+allow = [
+    "0BSD",
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "IJG",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# a second version of a crate warns; the ones that cannot be avoided yet are
+# listed in dependencies.md, Duplicate versions
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

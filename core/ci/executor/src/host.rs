@@ -44,7 +44,7 @@ impl Drop for Machine {
 /// Over its cap: the overlay is larger than its share, or the dataset it is
 /// on (its quota the job's scratch) is all but full
 fn over_cap(disk: &Path, cap: u64) -> std::io::Result<bool> {
-    let room = disk.parent().map_or(Ok(u64::MAX), fs2::available_space)?;
+    let room = disk.parent().map_or(Ok(u64::MAX), |p| rustix::fs::statvfs(p).map(|s| s.f_bavail * s.f_frsize))?;
     Ok(crate::disks::written(disk)? > cap || room < 64 << 20)
 }
 
