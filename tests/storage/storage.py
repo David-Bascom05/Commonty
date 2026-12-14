@@ -607,7 +607,8 @@ with subtest("an admin removes a member: refused at once, nothing erased without
     time.sleep(65)  # the boxes' old grace (removedGrace, storage.nix) and a little
     for n, m in named.items():
         assert space(n, other) == held_theirs[n], n
-        m.succeed(f"grep -q {other} /data/storage/removed.json")
+        # the members an admin removed, in the server's own state (stateDir)
+        m.succeed(f"grep -q {other} /data/storage-state/removed.json")
     laptop.fail(f"{after} commonty-storage sync && {after} commonty-storage get theirs /tmp/refused")
     # the first member's files all read, from a device with nothing cached
     fresh_read()
