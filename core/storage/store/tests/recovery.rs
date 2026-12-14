@@ -183,6 +183,21 @@ fn recovered_device_reaching_only_an_unlatched_box_learns_protection_from_the_si
 }
 
 #[test]
+fn a_box_that_cannot_be_asked_leaves_protection_unknown_and_writes_wait() {
+    let original=tempfile::tempdir().unwrap();let (mut c,key)=Client::init(original.path(),"owner").unwrap();
+    let store=attach(&mut c,1).pop().unwrap();c.put("old",b"one house").unwrap();c.flush().unwrap();drop(c);
+    let restored=tempfile::tempdir().unwrap();let mut recovered=Client::recover(restored.path(),"replacement",&key).unwrap();
+    recovered.attach(100,"region","home0","box0",store.clone());recovered.sync().unwrap();
+    assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::BestEffort);
+    store.offline.store(true,Ordering::SeqCst);
+    assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::Unknown);
+    assert!(recovered.protection_status().established && recovered.protection_status().pending,"unknown is never best effort");
+    assert!(recovered.status().warnings.iter().any(|w|w.starts_with("PROTECTION UNKNOWN")));
+    store.offline.store(false,Ordering::SeqCst);
+    assert_eq!(recovered.protection_state().unwrap(),commonty_storage::client::Protection::BestEffort,"nothing was latched meanwhile");
+}
+
+#[test]
 fn supplied_owner_keys_take_protection_from_the_boxes() {
     let original=tempfile::tempdir().unwrap();let (mut owner,key)=Client::init(original.path(),"owner").unwrap();
     let stores=attach(&mut owner,3);owner.put("file",b"protected").unwrap();owner.flush().unwrap();

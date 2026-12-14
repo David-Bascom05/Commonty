@@ -109,6 +109,14 @@
           "path": "core/storage/store/tests/recovery.rs"
         },
         {
+          "id": "a_box_that_cannot_be_asked_leaves_protection_unknown_and_writes_wait",
+          "path": "core/storage/store/tests/recovery.rs"
+        },
+        {
+          "id": "a_device_marks_protection_and_nobody_takes_it_back",
+          "path": "core/storage/store/src/account.rs"
+        },
+        {
           "id": "recovered_one_home_account_stays_best_effort_and_saves",
           "path": "core/storage/store/tests/recovery.rs"
         },

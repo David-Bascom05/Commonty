@@ -9,7 +9,7 @@ mod plan;
 pub use plan::{FilePlan, Plans};
 #[path = "recovery_client.rs"]
 mod recovery_client;
-pub use recovery_client::{ProtectionStatus, VerificationStatus};
+pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
 use crate::account::{newer, newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -1301,15 +1301,13 @@ impl Client {
 
     // The account says from now on that it reached home-loss protection
     // (Account::mark_protected), signed by this device while the account
-    // lists it; a chain that refuses one more device link keeps the latch
-    // alone until the root signs.
+    // lists it; the local latch already keeps this device protected, and
+    // every sync gives the marked chain to the boxes again
     pub(crate) fn mark_account_protected(&mut self) -> Result<(), Error> {
         if self.account.protected() || self.account.member(&self.device.public()).is_none() {
             return Ok(());
         }
-        if self.account.mark_protected(self.device.as_ref()).is_err() {
-            return Ok(());
-        }
+        self.account.mark_protected(self.device.as_ref())?;
         self.save_keys()?;
         self.push_account();
         if let Some(svc) = &self.account_service {
@@ -4904,7 +4902,9 @@ impl Client {
             ));
         }
         let protection=self.protection_status();
-        if !protection.established {
+        if matches!(self.protection_state(), Ok(Protection::Unknown) | Err(_)) {
+            warnings.push("PROTECTION UNKNOWN: a box could not be asked whether the account is protected; new changes wait until it answers".into());
+        } else if !protection.established {
             warnings.push("BEST EFFORT: personal-file home-loss protection for data, recovery metadata and keys is not yet verified".into());
         } else if !protection.current_protected {
             warnings.push("PROTECTED POLICY: new changes remain pending a verified immutable recovery commitment; existing protection is not downgraded".into());
