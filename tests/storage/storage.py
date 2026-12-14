@@ -11,6 +11,7 @@
 # second member: refused at once, retained despite the grace. Last, the recovery
 # key replaced.
 import json
+import re
 import time
 from typing import Any, cast
 
@@ -74,6 +75,34 @@ def fresh_read():
     for f in files:
         laptop.succeed(f"{env} commonty-storage get {f} /tmp/out-{f}")
         laptop.succeed(f"cmp /tmp/{f} /tmp/out-{f}")
+
+
+# the newest stripe record of each bundle any box holds: (pieces, [(piece, place)])
+def records():
+    newest: dict[str, Any] = {}
+    for m in named.values():
+        if m.execute("systemctl is-active commonty-storage")[0] != 0:
+            continue
+        out = m.succeed(
+            "python3 - <<'EOF'\n"
+            "import glob, json, struct\n"
+            "out = {}\n"
+            f"for p in glob.glob('/data/storage/o/{owner}/stripes/*'):\n"
+            "    b = open(p, 'rb').read()\n"
+            "    if b[:18] != b'commonty stripe v2': continue\n"
+            "    at = 18 + 32; k, m = struct.unpack_from('<II', b, at); at += 8 + 16\n"
+            "    for _ in range(2):\n"
+            "        n, = struct.unpack_from('<Q', b, at); at += 8 + 32 * n\n"
+            "    at += 32 + 64; rev, n = struct.unpack_from('<QQ', b, at); at += 16\n"
+            "    hs = [struct.unpack_from('<QQ', b, at + 24 * i) for i in range(n)]\n"
+            "    out[b[18:50].hex()] = [k + m, rev, hs]\n"
+            "print(json.dumps(out))\n"
+            "EOF"
+        )
+        for bundle, (n, rev, hs) in json.loads(out).items():
+            if bundle not in newest or newest[bundle][1] < rev:
+                newest[bundle] = (n, rev, [tuple(h) for h in hs])
+    return {b: (n, hs) for b, (n, _, hs) in newest.items()}
 
 
 def pieces(name):
@@ -240,28 +269,40 @@ with subtest("a box goes away: files still read, and its pieces are rebuilt once
         assert len(lease["grants"]) == 1, (name, lease)
         assert lease["gen"] == 1, (name, lease)
 
-with subtest("it comes back: one copy of each goes once the laptop has checked both"):
+with subtest("it comes back: one copy of each stays in the records once the laptop has checked both"):
     # the laptop checks the rebuilt copies while the box is away, and signs
-    # where each piece is kept; only that lets a box drop a copy
+    # where each piece is kept; only that lets a box drop a copy. Its commit
+    # here pins the rebuilt copies as well, every run: the dropped copy's
+    # bytes stay retained until that pin expires, outside every record
     laptop.succeed("commonty-storage sync")
     named[victim].succeed("systemctl start commonty-storage")
     named[victim].wait_for_open_port(7480)
 
-    def one_copy_each():
+    def one_holder_each():
         laptop.succeed("commonty-storage sync")
-        return sum(len(pieces(n)) for n in named) == total
+        newest = records()
+        return bool(newest) and all(
+            sorted(h[0] for h in holders) == list(range(n)) for n, holders in newest.values()
+        )
 
     try:
-        until("one copy of each rebuilt piece removed", one_copy_each)
+        until("one holder of each piece in the stripe records", one_holder_each)
     except Exception:
         # which copies stayed, and what each box's rounds said
         for n in named:
             print(n, sorted(pieces(n)))
-            print(named[n].execute("journalctl -u commonty-storage --no-pager | grep -v 'removed 0, bad 0' | tail -15")[1])
+            print(named[n].execute("journalctl -u commonty-storage --no-pager | grep -v 'removed 0, retained 0, bad 0' | tail -15")[1])
+        print(records())
         print(laptop.execute("commonty-storage status 2>&1")[1])
         raise
+    # every lost piece is held, and the pinned extra copies were let go
+    # visibly: retained, never deleted under a commitment
     for p in lost:
-        assert sum(1 for n in named if p in pieces(n)) == 1, p
+        assert any(p in pieces(n) for n in named), p
+    said = "".join(named[n].succeed("journalctl -u commonty-storage --no-pager") for n in named)
+    assert re.search(r"retained [1-9]", said), "no box reported a pinned copy it let go"
+    # from here on, what the boxes hold includes those retained copies
+    total = sum(len(pieces(n)) for n in named)
     fresh_read()
 
 with subtest("a box with changed and missing data fails its checks and loses nothing"):
