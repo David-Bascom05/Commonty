@@ -2,6 +2,11 @@
 //! bundles, split into pieces and spread over boxes that cannot read them
 //! (docs/design/storage.md). The rules come from `commonty-storage-core`.
 
+// The retention authority, its RPC and the pin audits run on boxes, which
+// are Linux; a device elsewhere (the app on Windows and macOS) builds the
+// same crate without them reachable, and they are dead code there.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut, unreachable_code))]
+
 pub mod account;
 pub mod boxes;
 pub mod catalog;
