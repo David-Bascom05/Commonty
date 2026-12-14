@@ -87,7 +87,11 @@ fn swtpm() -> Option<Swtpm> {
     // only where the test session runs one (keystore/test-session.sh): swtpm is there
     std::env::var_os("COMMONTY_TEST_TCTI")?;
     let state = tempfile::tempdir().ok()?;
-    let (port, ctrl) = (free_port(), free_port());
+    // the swtpm TCTI talks to the control port just above the command port
+    let port = (0..50)
+        .map(|_| free_port())
+        .find(|p| *p < u16::MAX && std::net::TcpListener::bind(("127.0.0.1", p + 1)).is_ok())?;
+    let ctrl = port + 1;
     let child = Command::new("swtpm")
         .args(["socket", "--tpm2", "--tpmstate"])
         .arg(format!("dir={}", state.path().display()))
