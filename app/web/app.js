@@ -282,8 +282,13 @@ window.addEventListener("commonty-agent", () => { refresh().then(agentChanged).c
 function renderBanner() {
   const b = $("banner");
   const ready = status?.updateReady;
-  b.hidden = !ready || current?.screen.frame !== "app";
-  if (ready) {
+  // the users service showed two histories (accounts.md, Names: copies)
+  const forked = status?.usersForked;
+  b.hidden = !(ready || forked) || current?.screen.frame !== "app";
+  b.classList.toggle("offline", Boolean(forked));
+  if (forked) {
+    b.replaceChildren(el("span", { text: "The users service showed two different histories. Account changes are stopped; tell your fleet's admins." }));
+  } else if (ready) {
     b.replaceChildren(el("span", { text: `Commonty ${ready} is ready` }),
       el("c-button", { label: "Lock to update", size: "tiny", onclick: lock }));
   }

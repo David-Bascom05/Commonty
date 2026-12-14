@@ -249,7 +249,15 @@ impl Device {
             apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
+            users_forked: self.users_forked(),
         }
+    }
+
+    /// Why the users log is no longer trusted, from this device's own check
+    /// or its boxes' copy (the feed brings their heads)
+    fn users_forked(&self) -> Option<String> {
+        let mine = self.users.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|u| u.forked());
+        mine.or_else(|| self.privnet.held().and_then(|k| k.forked()))
     }
 
     /// The services this device talks to, by where they are
@@ -389,6 +397,7 @@ impl Device {
         eprintln!("unlock, behind Home: boxes tried {probed} ms, synced {} ms", began.elapsed().as_millis());
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        self.send_users_pending();
         // who owns a check's runner: the controller says, signed, when asked
         // (branch protection's "a machine the author doesn't own")
         self.ask_runner_owners();
@@ -567,8 +576,11 @@ impl Device {
         let fleet = crate::privnet::control_key();
         let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
         let Some(keeper) = self.privnet.keeper(&self.dir, signers) else { return };
-        self.feed.set_keeper(Some(keeper));
+        self.feed.set_keeper(Some(keeper.clone()));
         if let Ok(users) = self.users() {
+            // the boxes' copy of the users log, read beside the Worker and
+            // alone while it cannot be reached
+            users.set_copy(keeper.clone());
             if self.privnet.ledger_due() {
                 let device = client.device_key();
                 match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device.as_ref()))) {
@@ -576,7 +588,7 @@ impl Device {
                     Err(_) => self.privnet.ledger_tried(),
                 }
             }
-            self.feed.offer(self.privnet.offered(&users.records(), &users.access_held()));
+            self.feed.offer(self.privnet.offered(&users.records(), users.signed_head(), &users.access_held()));
         }
         self.privnet.run(self.net.router());
     }
@@ -620,6 +632,7 @@ impl Device {
         }
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
+        self.send_users_pending();
         // a removal of a vouched device asked without one: cancelled
         self.contest_after_sync();
         if crate::org::ORGANISATIONS {

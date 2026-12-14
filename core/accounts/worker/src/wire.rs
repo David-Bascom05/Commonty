@@ -943,3 +943,82 @@ pub fn invite_code_key(code: &str) -> Option<Key> {
             .to_bytes(),
     )
 }
+
+// The Worker's word on the whole names log at one point (docs/design/
+// accounts.md, Names: copies): its names key (fleet.json usersNamesKey)
+// signs how many records, the chain's hash after the last and that record's
+// time. A copy of the log, wherever it comes from (the Worker, a box, another
+// device), counts only up to a head the Worker signed, so nobody but the
+// Worker orders records or stamps their time; two signed heads that do not
+// chain are the Worker's own two histories (`HeadsPart`).
+pub const HEAD_DOMAIN: &[u8] = b"commonty users log head v1\n";
+
+pub fn head_bytes(owner: &Key, count: u64, hash: &Key, at: u64) -> Vec<u8> {
+    let mut b = HEAD_DOMAIN.to_vec();
+    b.extend_from_slice(owner);
+    b.extend_from_slice(&count.to_be_bytes());
+    b.extend_from_slice(hash);
+    b.extend_from_slice(&at.to_be_bytes());
+    b
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SignedHead {
+    pub count: u64,
+    // hex: the chain's hash after record count - 1 (`Record::hash`)
+    pub hash: String,
+    // the last record's time (0 for an empty log)
+    pub at: u64,
+    // hex: the names key's signature over `head_bytes`
+    pub sig: String,
+}
+
+impl SignedHead {
+    pub fn sign(owner: &Key, names: &ed25519_dalek::SigningKey, count: u64, hash: &Key, at: u64) -> SignedHead {
+        use ed25519_dalek::Signer;
+        SignedHead {
+            count,
+            hash: hex::encode(hash),
+            at,
+            sig: hex::encode(names.sign(&head_bytes(owner, count, hash, at)).to_bytes()),
+        }
+    }
+
+    pub fn hash(&self) -> Option<Key> {
+        hex32(&self.hash).ok()
+    }
+
+    // signed by `names` for this fleet
+    pub fn valid(&self, owner: &Key, names: &Key) -> bool {
+        let (Some(hash), Ok(sig)) = (self.hash(), hex::decode(&self.sig)) else {
+            return false;
+        };
+        let Ok(sig) = <[u8; 64]>::try_from(sig.as_slice()) else {
+            return false;
+        };
+        ed_ok(names, &head_bytes(owner, self.count, &hash, self.at), &sig)
+    }
+
+    // whether `records` (the log from 0, checked) reach this head and pass
+    // through it: the record at count - 1 has its hash and time
+    pub fn on(&self, records: &[Record]) -> bool {
+        match self.count.checked_sub(1) {
+            None => self.hash == hex::encode([0u8; 32]) && self.at == 0,
+            Some(i) => records.get(i as usize).is_some_and(|r| r.hash == self.hash && r.at == self.at),
+        }
+    }
+
+    // whether `records` (the log from 0, checked) part from this head: they
+    // go past its point with another record there
+    pub fn parts(&self, records: &[Record]) -> bool {
+        (records.len() as u64) >= self.count && !self.on(records)
+    }
+}
+
+// Two signed heads that cannot both be of one log: one count, two hashes.
+// Heads at two counts are checked against the records between them
+// (`SignedHead::parts`), by whoever holds those.
+pub fn heads_part(a: &SignedHead, b: &SignedHead) -> bool {
+    a.count == b.count && (a.hash != b.hash || a.at != b.at)
+}

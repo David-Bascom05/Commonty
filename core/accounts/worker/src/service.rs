@@ -197,6 +197,18 @@ pub fn check_more(
     Ok(())
 }
 
+// Another copy of the users log (a box's, or the one the feed brings a
+// device): its records from a point on and the newest head the Worker signed
+// that they reach. Whoever reads one checks it (the chain, every signature,
+// every rule, the head's signature): nothing it says is taken unchecked.
+pub trait LogCopy: Send + Sync {
+    fn log_after(&self, from: u64) -> Option<(Vec<Record>, crate::wire::SignedHead)>;
+    // the copy holds proof the Worker signed two histories: never read
+    fn forked(&self) -> bool {
+        false
+    }
+}
+
 pub const PAGE: u64 = 500;
 // at most this many addresses changed away from within a week
 pub const PREV_EMAILS: usize = 8;
@@ -808,11 +820,23 @@ impl Service {
     pub fn page(&self, from: u64, limit: u64) -> Value {
         let start = from.min(self.len()) as usize;
         let end = (start as u64).saturating_add(limit).min(self.len()) as usize;
-        json!({
+        let mut v = json!({
             "count": self.len(),
             "head": hex::encode(self.head),
             "entries": &self.records[start..end],
-        })
+        });
+        if let Some(h) = self.signed_head() {
+            v["signed"] = json!(h);
+        }
+        v
+    }
+
+    // The whole log's head, signed with the names key (wire::SignedHead):
+    // none while the Worker has no names key
+    pub fn signed_head(&self) -> Option<crate::wire::SignedHead> {
+        let names = self.mail.as_ref().map(|m| m.names.clone()).or_else(|| self.access.attester.clone())?;
+        let at = self.records.last().map_or(0, |r| r.at);
+        Some(crate::wire::SignedHead::sign(&self.owner, &names, self.len(), &self.head, at))
     }
 
     fn holds_write(&self, w: &mut Writes) {

@@ -103,6 +103,46 @@ Decided with David 2026-12-06; not implemented yet.
   (old names are never freed, so nobody can take one to pass as its owner). A
   member has at most 5 invite requests open; admins can decline them. Time is
   the Worker's stamp on each entry, which must never go back.
+- Copies (decided 2026-12-14, David). The users Worker orders the log and
+  nothing else does, but it is no single place the log lives:
+  - The Worker signs the log's head with its names key (fleet.json
+    `usersNamesKey`): how many records, the chain's hash after the last and
+    that record's time, with every page of `GET /v1/log`
+    (`wire::SignedHead`). A copy counts only up to a head the Worker signed,
+    so nobody else orders records or stamps their times.
+  - Boxes keep a checked copy on disk (the network keeper, `kept.rs`), fed
+    by the Worker and over the live change feed, and serve it to their
+    members' devices with its head; they only store and pass it on.
+  - Devices keep the log they checked on disk (`users-log.jsonl`, with its
+    head beside it) and refuse a log shorter than it or another history. A
+    fetch checks only the records it brings, and nothing is locked while the
+    Worker is asked.
+  - A device reads the Worker and the boxes' copy, and takes the longest
+    log under a signed head. With the Worker out of reach it reads the copy
+    alone, and boxes read their own copy for chains, roots and removals.
+  - Two signed heads that do not chain are the Worker's own two histories.
+    Devices and boxes compare heads over the feed; one that finds two keeps
+    the proof, takes no more of the log, and every device of the fleet says
+    so until the admins act.
+  - Boxes serve their copy to anyone, as the Worker serves the log: a
+    device not in any account yet (about to recover) reads it there. The box
+    answers `users-log` (a get, from a record) with exactly the Worker's
+    page, up to the newest head the Worker signed that it holds; at most 500
+    records a page, 60 pages a minute to one asking key, 600 in all.
+  - A device decides on a log only while its newest signed head (or its last
+    read of the Worker) is at most a day old; older, it only shows it.
+  - With the Worker out of reach, ordered steps wait: password sign-in,
+    replacing the recovery key, admin steps and the names log. No other
+    server orders anything. Recovery goes through the boxes at once: the
+    device reads the boxes' log, the recovery key adds it to the chain at
+    the root the boxes' copy holds, and the users Worker's step adding the
+    device is signed then, kept on the device (`users-pending.json`) and
+    sent at every unlock and sync until the Worker takes it.
+  - Not yet: adding a device from another with the Worker out of reach. The
+    join request and answer wait in the Worker's mailbox; boxes keep join
+    requests and answers but not the way's co-signature and box list a join
+    through the mailbox carries, so that waits for the boxes to keep those
+    too (a box release).
 - Accounts are their own Rust crates: `accounts-core`, the pure rules (names,
   the log, who may sign what, invites and approvals), and `accounts`, sign-in
   and talking to the Worker. The Worker is Rust too (workers-rs), using

@@ -83,6 +83,11 @@ pub struct PieceServer {
     pub(crate) all_disks: Option<crate::disks::Report>,
     // the live change feed, told of each change stored (docs/design/feed.md)
     feed: std::sync::OnceLock<Arc<commonty_feed::Hub>>,
+    // the box's checked copy of the users log (the network keeper's), served
+    // to anyone as the users Worker serves it (`USERS_LOG`)
+    users_log: std::sync::OnceLock<Arc<dyn commonty_accounts_worker::service::LogCopy>>,
+    // pages of it served this minute: in all, and by each asking key
+    log_reads: Mutex<(u64, u64, HashMap<Key, u64>)>,
 }
 
 // a piece name back to its parts: "pieces/ab/<hex>.<k>-<m>.<i>"
@@ -146,6 +151,16 @@ fn top(name: &str) -> &str {
     name.split('/').next().unwrap_or("")
 }
 
+/// The name a box serves its copy of the users log at (Op::Get, `a` the
+/// first record), to anyone
+pub const USERS_LOG: &str = "users-log";
+// records a page of it, as the users Worker's pages
+const LOG_PAGE: u64 = 500;
+// pages served a minute: in all, to one asking key, and keys asking at once
+const LOG_READS_ALL: u64 = 600;
+const LOG_READS_EACH: u64 = 60;
+const LOG_READERS: usize = 256;
+
 fn reserved(name: &str) -> bool {
     matches!(top(name), "tmp" | "incoming" | "joinkeys")
         || name == "commonty-box"
@@ -197,6 +212,8 @@ impl PieceServer {
             disk: 0,
             all_disks: None,
             feed: std::sync::OnceLock::new(),
+            users_log: std::sync::OnceLock::new(),
+            log_reads: Mutex::new((0, 0, HashMap::new())),
         }
     }
 
@@ -208,6 +225,51 @@ impl PieceServer {
     // the feed this server tells of what it stores; set once
     pub fn set_feed(&self, hub: Arc<commonty_feed::Hub>) {
         let _ = self.feed.set(hub);
+    }
+
+    /// The box's copy of the users log, served to anyone (`USERS_LOG`)
+    pub fn set_users_log(&self, log: Arc<dyn commonty_accounts_worker::service::LogCopy>) {
+        let _ = self.users_log.set(log);
+    }
+
+    // A page of the users log from record `from` (docs/design/accounts.md,
+    // Names: copies): exactly what the users Worker publishes at
+    // GET /v1/log, up to the newest head it signed that this box holds, so a
+    // device the Worker cannot reach (or one not in any account yet, about
+    // to recover) reads it here. Public, as at the Worker; rationed per
+    // asking key and in all, and at most LOG_PAGE records a page.
+    fn users_log_page(&self, from: u64, by: &Key) -> Answer {
+        let Some(log) = self.users_log.get() else {
+            return Answer::status(Status::NotFound, "this box keeps no users log");
+        };
+        if log.forked() {
+            return Answer::status(Status::Refused, "the users log this box holds shows two histories");
+        }
+        {
+            let minute = now() / 60;
+            let mut r = self.log_reads.lock().unwrap_or_else(|e| e.into_inner());
+            if r.0 != minute {
+                *r = (minute, 0, HashMap::new());
+            }
+            let mine = r.2.get(by).copied().unwrap_or(0);
+            if r.1 >= LOG_READS_ALL || mine >= LOG_READS_EACH || (r.2.len() >= LOG_READERS && mine == 0) {
+                return Answer::status(Status::Stale, "the users log is read too often here: try again in a minute");
+            }
+            r.1 += 1;
+            *r.2.entry(*by).or_insert(0) += 1;
+        }
+        let Some((records, head)) = log.log_after(from) else {
+            return Answer::status(Status::NotFound, "no signed users log here yet");
+        };
+        let upto = head.count.saturating_sub(from).min(LOG_PAGE) as usize;
+        let page = &records[..upto.min(records.len())];
+        let body = serde_json::json!({
+            "count": head.count,
+            "head": head.hash,
+            "entries": page,
+            "signed": head,
+        });
+        Answer::ok(serde_json::to_vec(&body).unwrap_or_default())
     }
 
     // The feed's read rule (docs/design/feed.md, Following): a device may
@@ -506,6 +568,10 @@ impl PieceServer {
         // looked up for it
         if owner.is_some_and(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
+        }
+        // the users log, public as at the users Worker
+        if req.op == Op::Get && req.name == USERS_LOG {
+            return self.users_log_page(req.a, &req.from);
         }
         let join = join_parts(&req.name).is_some();
         let role = if join {

@@ -126,7 +126,7 @@ impl Users {
         // Keep the anchor stable for the whole check, including cached prefixes.
         let pinned = self.names_key.lock().unwrap_or_else(|e| e.into_inner());
         let names_key = pinned.ok_or("the fleet has no pinned users names key")?;
-        self.state()?;
+        self.state_with(Some(names_key))?;
         // taken out while it is extended: a record that fails is checked
         // from its start next time
         let kept = self.access_checked.lock().unwrap_or_else(|e| e.into_inner()).remove(record);
