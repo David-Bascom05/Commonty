@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# After each job: gh-runner's home emptied, as gh-runner (prepare with no
-# token registers nothing). Root writes nothing there.
+# After each job: gh-runner's home emptied, as gh-runner. Root writes
+# nothing there.
 set -euo pipefail
-runuser -u gh-runner -- /usr/local/lib/commonty-gh-runner/prepare
+runuser -u gh-runner -- "${RUNNER_LIB:-/usr/local/lib/commonty-gh-runner}/prepare"

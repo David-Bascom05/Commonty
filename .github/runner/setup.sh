@@ -30,6 +30,14 @@ grep -Eq '^[[:space:]]*(extra-)?system-features[[:space:]]*=.*kvm' /etc/nix/nix.
 id gh-runner >/dev/null 2>&1 ||
   useradd --system --home-dir /var/lib/gh-runner --create-home --shell /usr/sbin/nologin gh-runner
 usermod -a -G kvm gh-runner
+# nothing of a job outlives it: no cron, no at, no user manager
+for deny in /etc/cron.deny /etc/at.deny; do
+  grep -qx gh-runner "$deny" 2>/dev/null || echo gh-runner >>"$deny"
+done
+for allow in /etc/cron.allow /etc/at.allow; do
+  if [ -f "$allow" ] && grep -qx gh-runner "$allow"; then echo "$allow allows gh-runner; remove it" >&2; exit 1; fi
+done
+loginctl disable-linger gh-runner 2>/dev/null || true
 install -d -o gh-runner -g gh-runner -m 0750 /var/lib/gh-runner
 install -d -m 0700 /etc/credstore
 

@@ -1,22 +1,48 @@
 #!/usr/bin/env bash
-# Root, before each runner start: a registration token for one job, from the
-# fine-grained key in /etc/credstore (Administration: write on this
-# repository only). Root only reads the key and asks GitHub; everything in
-# gh-runner's home is done as gh-runner (prepare). The key never reaches
-# gh-runner, and no secret is put on a command line (/proc/*/cmdline).
+# Root, before each runner start: a fresh runner registered for one job.
+#
+# - No gh-runner process is left: each is stopped by its exact PID until
+#   `ps -u gh-runner` lists none.
+# - As gh-runner, prepare empties its home and unpacks a fresh runner.
+# - Root registers a separate copy in its own private directory, with the
+#   registration token only in that root process's environment, and hands
+#   gh-runner just the runner's resulting identity files, written as
+#   gh-runner. Root writes nothing in gh-runner's home, and the token, like
+#   the key that mints it, is nowhere gh-runner can read.
 set -euo pipefail
 repo=David-Bascom05/Commonty
-key=/etc/credstore/commonty-gh-runner.token
+home=${RUNNER_HOME:-/var/lib/gh-runner}
+tarball=${RUNNER_TARBALL:-/opt/commonty-gh-runner/actions-runner.tar.gz}
+lib=${RUNNER_LIB:-/usr/local/lib/commonty-gh-runner}
+key=${RUNNER_KEY:-/etc/credstore/commonty-gh-runner.token}
 [ -r "$key" ] || { echo "no $key: see docs/design/repository-ci.md, VM tests" >&2; exit 1; }
-# nothing of the last job runs on: systemd stopped the unit's own processes,
-# and any other process of the user is stopped here by its exact PID
-mapfile -t left < <(ps -u gh-runner -o pid= | tr -d ' ')
-if [ "${#left[@]}" -gt 0 ]; then
-  echo "stopping leftover gh-runner processes: ${left[*]}"
+
+for _ in $(seq 100); do
+  mapfile -t left < <(ps -u gh-runner -o pid= | tr -d ' ')
+  [ "${#left[@]}" -eq 0 ] && break
+  echo "stopping gh-runner processes: ${left[*]}"
   kill -KILL "${left[@]}" 2>/dev/null || true
-fi
+  read -rt 0.2 <> <(:) || true
+done
+[ "${#left[@]}" -eq 0 ] || { echo "gh-runner processes would not stop" >&2; exit 1; }
+
+runuser -u gh-runner -- "$lib/prepare"
+
+private=$(mktemp -d)
+trap 'rm -rf "$private"' EXIT
+chmod 0700 "$private"
+tar -xzf "$tarball" -C "$private" --no-same-owner
 # the header on stdin: printf is a shell builtin, so the key is in no argv
 token=$(printf 'Authorization: Bearer %s\n' "$(<"$key")" |
   curl -fsS -X POST -H @- -H "Accept: application/vnd.github+json" \
     "https://api.github.com/repos/$repo/actions/runners/registration-token" | jq -er .token)
-ACTIONS_RUNNER_INPUT_TOKEN=$token runuser -u gh-runner -- /usr/local/lib/commonty-gh-runner/prepare
+# config.sh takes its registration token from ACTIONS_RUNNER_INPUT_TOKEN
+(cd "$private" && ACTIONS_RUNNER_INPUT_TOKEN=$token RUNNER_ALLOW_RUNASROOT=1 ./config.sh \
+  --unattended --ephemeral --replace --disableupdate \
+  --url "https://github.com/$repo" \
+  --name "$(hostname)-kvm" --labels kvm --work "$home/work" >/dev/null)
+unset token
+for f in .runner .credentials .credentials_rsaparams .env .path; do
+  [ -f "$private/$f" ] || continue
+  runuser -u gh-runner -- sh -c 'umask 077; cat >"$0"' "$home/runner/$f" <"$private/$f"
+done

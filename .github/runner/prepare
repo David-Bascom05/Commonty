@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# As gh-runner, before each registration: an empty home, a fresh runner from
-# root's pristine copy, and its one-job registration. Nothing a job left
-# (files, links, a changed runner) reaches the next. Root runs nothing here.
-#   ACTIONS_RUNNER_INPUT_TOKEN=<registration token> prepare
+# As gh-runner, before and after each job: an empty home with a fresh runner
+# from root's pristine copy. Nothing a job left (files, links, a changed
+# runner) reaches the next. register then gives it its one-job identity.
 set -euo pipefail
-repo=David-Bascom05/Commonty
 home=${RUNNER_HOME:-/var/lib/gh-runner}
 tarball=${RUNNER_TARBALL:-/opt/commonty-gh-runner/actions-runner.tar.gz}
 [ "$(id -u)" != 0 ] || { echo "prepare runs as gh-runner, never root" >&2; exit 1; }
@@ -15,9 +13,3 @@ find "$home" -mindepth 1 -type d ! -perm -700 -exec chmod u+rwx {} \;
 find "$home" -mindepth 1 -delete
 mkdir -m 0700 runner work
 tar -xzf "$tarball" -C runner
-[ -z "${ACTIONS_RUNNER_INPUT_TOKEN:-}" ] && exit 0
-cd runner
-# config.sh takes its registration token from ACTIONS_RUNNER_INPUT_TOKEN
-./config.sh --unattended --ephemeral --replace --disableupdate \
-  --url "https://github.com/$repo" \
-  --name "$(hostname)-kvm" --labels kvm --work "$home/work" >/dev/null

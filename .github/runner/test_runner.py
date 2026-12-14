@@ -85,31 +85,77 @@ class Setup(unittest.TestCase):
         self.assertIn("sha256sum -c", setup)
         self.assertIn("nix-daemon has no MemoryMax", setup)
         self.assertIn("is not a plain directory", setup)
+        for deny in ["/etc/cron.deny", "/etc/at.deny"]:
+            self.assertIn(deny, setup)
+        self.assertIn("loginctl disable-linger gh-runner", setup)
 
     def test_no_secret_on_a_command_line(self):
         register = (RUNNER / "register").read_text()
         # the key goes to curl on stdin, the registration token to config.sh
-        # in its environment
+        # in the environment of root's own process
         self.assertIn("curl -fsS -X POST -H @-", register)
         self.assertIn("printf 'Authorization: Bearer %s\\n' \"$(<\"$key\")\"", register)
-        self.assertNotRegex(register, r"\bcat\b")
-        for name in ["register", "prepare"]:
+        self.assertNotRegex(register, r"\bcat\b[^>]*\$key")
+        for name in ["register", "prepare", "clean"]:
             self.assertNotIn("--token", (RUNNER / name).read_text(), name)
         self.assertIn("ps -u gh-runner -o pid=", register)
         self.assertNotRegex(register, r"\bpkill\b|\bkillall\b")
+        for line in register.splitlines():
+            if "runuser" in line:
+                self.assertNotRegex(line, r"(?i)token", line)
 
-    # root writes nothing a job can reach: in the root steps, every command
-    # touching gh-runner's home runs as gh-runner, and config.sh never as root
-    def test_root_steps_write_nothing_in_the_runner_home(self):
-        for name in ["register", "clean"]:
-            text = (RUNNER / name).read_text()
-            self.assertNotIn("RUNNER_ALLOW_RUNASROOT", text)
-            for line in text.splitlines():
-                if line.lstrip().startswith("#"):
-                    continue
-                if "/var/lib/gh-runner" in line or "prepare" in line or "config.sh" in line:
-                    self.assertIn("runuser -u gh-runner --", line, f"{name}: {line}")
-        self.assertIn("--ephemeral", (RUNNER / "prepare").read_text())
+    # register end to end with stand-ins for GitHub, the runner and runuser:
+    # gh-runner's side never sees the token or the key, a link planted in its
+    # home is never followed, and the runner gets its identity files
+    def test_register_keeps_the_token_from_gh_runner_and_follows_no_link(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            home, outside, bin_, lib = root / "home", root / "outside", root / "bin", root / "lib"
+            for d in [home, outside, bin_, lib]:
+                d.mkdir()
+            (outside / "precious").write_text("keep")
+            (home / "runner").mkdir()
+            (home / "runner" / ".runner").symlink_to(outside / "precious")
+            (home / "planted").symlink_to(outside)
+            key = root / "key"
+            key.write_text("SECRET-KEY")
+            log = root / "log"
+            stubs = {
+                "ps": "#!/bin/bash\n",
+                "hostname": "#!/bin/bash\necho box\n",
+                # what gh-runner's side is given: its environment and arguments
+                "runuser": '#!/bin/bash\n{ env; echo "ARGS $*"; } >>"$LOG.gh"\nshift 3\nexec "$@"\n',
+                "curl": '#!/bin/bash\necho "ARGS $*" >>"$LOG.argv"\ngrep -q "Bearer SECRET-KEY" || exit 9\necho \'{"token":"SECRET-REG"}\'\n',
+            }
+            for name, text in stubs.items():
+                (bin_ / name).write_text(text)
+                (bin_ / name).chmod(0o755)
+            pristine = root / "pristine"
+            pristine.mkdir()
+            (pristine / "config.sh").write_text('#!/bin/bash\necho "$ACTIONS_RUNNER_INPUT_TOKEN" >"$LOG.root"\n'
+                                                'echo "ARGS $*" >>"$LOG.argv"\nfor f in .runner .credentials .credentials_rsaparams; do echo "id $f" >$f; done\n')
+            (pristine / "config.sh").chmod(0o755)
+            (pristine / "run.sh").write_text("pristine")
+            tarball = root / "runner.tar.gz"
+            subprocess.run(["tar", "-czf", str(tarball), "-C", str(pristine), "."], check=True)
+            for name in ["prepare"]:
+                (lib / name).write_text((RUNNER / name).read_text())
+                (lib / name).chmod(0o755)
+            env = {"PATH": f"{bin_}:/usr/bin:/bin", "RUNNER_HOME": str(home), "RUNNER_TARBALL": str(tarball),
+                   "RUNNER_LIB": str(lib), "RUNNER_KEY": str(key), "LOG": str(log), "TMPDIR": str(root)}
+            run = subprocess.run(["bash", str(RUNNER / "register")], env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual((outside / "precious").read_text(), "keep")
+            self.assertEqual(sorted(p.name for p in outside.iterdir()), ["precious"])
+            self.assertEqual((home / "runner" / ".credentials").read_text(), "id .credentials\n")
+            self.assertFalse((home / "runner" / ".runner").is_symlink())
+            gh_side = (root / "log.gh").read_text() + "".join(
+                p.read_text(errors="replace") for p in home.rglob("*") if p.is_file())
+            for secret in ["SECRET-REG", "SECRET-KEY"]:
+                self.assertNotIn(secret, gh_side)
+                self.assertNotIn(secret, (root / "log.argv").read_text())
+            self.assertEqual((root / "log.root").read_text(), "SECRET-REG\n", "root's config.sh had the token")
+            self.assertEqual([p.name for p in root.iterdir() if p.name.startswith("tmp")], [], "root's private copy is removed")
 
     # a job's planted links are removed, never followed, and the next job
     # starts from the pristine runner
