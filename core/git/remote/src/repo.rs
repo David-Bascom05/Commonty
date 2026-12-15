@@ -406,6 +406,31 @@ impl Fresh {
         Ok(())
     }
 
+    // Purging the public copy, `m` the private record it is purged for: only
+    // while that record is the current one, so a device with an old view
+    // never purges a copy the repository made public again since
+    pub fn may_purge(&self, c: &dyn Storage, m: &Meta) -> Result<(), String> {
+        if m.public {
+            return Err("the repository is public: nothing is purged".into());
+        }
+        let Some(o) = self.order.clone() else {
+            if !self.whole(c) {
+                return Err(EVERY_BOX.into());
+            }
+            if m.seq < self.seen_meta {
+                return Err(refused(Refused::Older));
+            }
+            return Ok(());
+        };
+        let repo = crate::order::repo_hash(&m.owner, &m.repo);
+        match self.view(o.as_ref(), &repo)? {
+            (Some(h), _) if !h.public && h.seq == m.seq => Ok(()),
+            (Some(_), _) => Err("the repository's current record is not the private one this device holds: nothing is purged".into()),
+            (None, _) if self.whole(c) && m.seq >= self.seen_meta => Ok(()),
+            (None, _) => Err(EVERY_BOX.into()),
+        }
+    }
+
     // A new record of a repository, `m` unsigned and numbered one past the
     // record it follows: numbered past the ordered one too, signed, and
     // ordered before it is written anywhere. Going private is ordered before
@@ -1037,7 +1062,7 @@ pub fn move_to_with(
     let (_, m) = meta.ok_or("no such repository: push to it first")?;
     if was_public == public && m.public == public {
         if !public {
-            clean_public(c, repo, &m)?;
+            clean_public(c, repo, &m, fresh)?;
         }
         return Ok(m);
     }
@@ -1100,7 +1125,7 @@ pub fn move_to_with(
     for (oid, size) in run_objects {
         named.entry(oid).or_insert(size);
     }
-    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, next, lose_missing);
+    let r = finish_move(c, repo, was_public, public, &named, &packs, &tips, next, lose_missing, fresh);
     // going public failed part way: nothing of it stays in the clear
     if r.is_err() && public && !was_public {
         let mut p = Public::of(c, repo);
@@ -1122,6 +1147,7 @@ fn finish_move(
     tips: &[(String, Vec<u8>)],
     m: Meta,
     lose_missing: bool,
+    fresh: &Fresh,
 ) -> Result<Meta, String> {
     transfer_lfs(c, named, (repo, was_public), (repo, public), lose_missing)?;
     let mb = m.encode();
@@ -1163,7 +1189,7 @@ fn finish_move(
     old.done()?;
     drop(old);
     if was_public && !public {
-        purge_public(c, repo, m.seq);
+        purge_public(c, repo, &m, fresh);
     }
     Ok(m)
 }
@@ -1172,7 +1198,7 @@ fn finish_move(
 // now, and every box purges it, retained versions too: a purge a box missed,
 // or one cut short, is done now. Going private again runs it; so does the
 // app's look at the repository.
-pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta) -> Result<(), String> {
+pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String> {
     let b = m.encode();
     let mut p = Public::of(c, repo);
     let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
@@ -1186,7 +1212,7 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta) -> Result<(), Str
         }
     }
     drop(p);
-    purge_public(c, repo, m.seq);
+    purge_public(c, repo, m, fresh);
     Ok(())
 }
 
@@ -1196,7 +1222,7 @@ pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta) -> Result<(), Str
 // versions. Until then, and on a box away now, the public copy stays, and a
 // later run of going private purges it; a purge a box ran already is done.
 // `seq` is the private record's: a box runs no purge older than one it ran.
-fn purge_public(c: &mut dyn Storage, repo: &str, seq: u64) {
+fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) {
     let private = format!("git/{}/", commonty_git_core::name::repo_key(repo));
     if let Err(e) = c.sync() {
         eprintln!("git {repo}: not synced: {e}");
@@ -1205,6 +1231,11 @@ fn purge_public(c: &mut dyn Storage, repo: &str, seq: u64) {
         eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is (go private again)");
         return;
     }
+    if let Err(e) = fresh.may_purge(c, m) {
+        eprintln!("git {repo}: the public copy is not purged now: {e}");
+        return;
+    }
+    let seq = m.seq;
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(repo));
     let purge = commonty_storage::purge::Purge::sign(c.owner(), &prefix, seq, c.device_key().as_ref()).encode();
     for b in c.boxes() {

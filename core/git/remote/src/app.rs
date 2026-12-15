@@ -973,7 +973,8 @@ impl Local {
                     }
                 } else if let Some((_, m)) = repo::locate(c, &repo).0.filter(|(_, m)| !m.public) {
                     // a box that was away when it went private purges its public copy now
-                    if let Err(e) = repo::clean_public(c, &repo, &m) {
+                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo), crate::order::get(&c.owner()));
+                    if let Err(e) = repo::clean_public(c, &repo, &m, &fresh) {
                         eprintln!("git: {repo}: the public copy left on a box not purged: {e}");
                     }
                 }
