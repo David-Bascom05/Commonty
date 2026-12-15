@@ -12,7 +12,7 @@ use commonty_transport::{Conn, Kind as PeerKind, NodeKey};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 pub const ALPN: &[u8] = b"commonty/compute-now/1";
 /// an ask at most
@@ -82,7 +82,14 @@ impl ComputeNow {
         Ok(serde_json::json!({ "node": a.node }).to_string())
     }
 
+    #[cfg(not(unix))]
+    async fn ask_service(&self, _line: &str) -> Result<String, String> {
+        Err("no computers here".into())
+    }
+
+    #[cfg(unix)]
     async fn ask_service(&self, line: &str) -> Result<String, String> {
+        use tokio::io::AsyncBufReadExt;
         let mut c = tokio::net::UnixStream::connect(&self.socket).await.map_err(|_| "the computers service is not answering".to_string())?;
         c.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
         c.write_all(b"\n").await.map_err(|e| e.to_string())?;

@@ -231,7 +231,7 @@ export const computers = {
         el("button", { type: "button", className: "cp-card cp-add", onclick: newComputer }, icon("plus", 20), "New computer"));
       const out = list.filter(gone);
       trash.hidden = out.length === 0;
-      trash.replaceChildren(el("summary", {}, el("span", { text: "Trash" }), el("span", { className: "mono", text: String(out.length) })),
+      trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "mono", text: String(out.length) })),
         ...out.map((c) => trashRow(c, again)));
     };
     const looks = () => Promise.all((known ?? []).filter((c) => c.state === "running").map(look)).then(() => known && draw(known));
@@ -340,7 +340,7 @@ export const computer = {
       root.replaceChildren(el("div", { className: "cp-one" },
         el("button", { type: "button", className: "cp-back", onclick: () => go("computers") }, icon("back", 16), "Computers"),
         el("div", { className: "cp-hero" },
-          el("span", { className: "cp-tile big" }, icon("terminal", 36)),
+          el("span", { className: "cp-tile big" }, icon("terminal", 40)),
           el("div", { className: "cp-hero-body" },
             el("div", { className: "cp-hero-title" }, el("h1", { text: c.name }), parts.pill),
             el("p", { className: "cp-spec mono", text: `${osName(c)} · ${plural(c.cores, "core")} · ${fmt(c.memory)} GB${c.box ? ` · on ${c.box}` : ""}` }),
