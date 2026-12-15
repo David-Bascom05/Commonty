@@ -10,7 +10,8 @@
 //! answer "Do this in the Commonty app"; a locked app makes a command at a
 //! terminal wait until the PIN is typed in the window, then go on; Stop
 //! cuts a program off and forgets it; locking ends every connection, and a
-//! program allowed before it is not asked again after the unlock; turning
+//! program allowed before it is not asked again after the unlock; each
+//! service's switch starts off and a level holds (cli.md); turning
 //! it off takes the commands away. Run by the app check (app/package.nix).
 use crate::device::Device;
 use commonty_agent::frame;
@@ -329,6 +330,19 @@ fn steps(t: &T) {
         .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("git")));
     assert!(commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(tools.into_iter().chain(exec))), "peer identities must be initialized before the first agent connection");
 
+    // every service's switch starts off (cli.md): refused, naming the
+    // setting, nothing asked; then Git, Files and Photos switched on
+    let before = t.asked();
+    let off = t.sh("commonty files list");
+    let out = t.finish("a service switched off", off, false);
+    if !out.contains("Settings, Developer settings, Files") || t.asked() != before {
+        fail(format!("Files while off: {out}"));
+    }
+    for name in ["git", "files", "photos"] {
+        t.click(&format!(".tab.developer c-row[data-service='{name}'] c-toggle button"), "");
+        t.wait(&format!("{name} switched on"), 60, || t.device().settings().service_on(name));
+    }
+
     // a program pushes and clones: asked once, for all the git it runs
     let before = t.asked();
     let a = t.sh(
@@ -543,6 +557,26 @@ fn steps(t: &T) {
     t.answer(&format!("{me_name} wants to use Git"), true);
     again.join().unwrap_or_else(|_| fail("the raw client".into())).unwrap_or_else(|e| fail(e));
     mark("Stop forgot it: asked again");
+
+    // a level set in Developer settings (cli.md, Levels): Read refuses a
+    // change unasked, reads go on; the switch off refuses everything
+    let me_key2 = commonty_agent::peer::program(std::process::id()).map(|p| p.key()).unwrap_or_default();
+    t.agent().set_level(&t.app, &me_key2, "git", "read").unwrap_or_else(|e| fail(e));
+    let before = t.asked();
+    raw(r#"{"do":"git.repos"}"#).unwrap_or_else(|e| fail(e));
+    match raw(r#"{"do":"git.describe","repo":"garden","description":"no"}"#) {
+        Err(e) if e.contains("may only read") => {}
+        other => fail(format!("a change at Read: {other:?}")),
+    }
+    if t.asked() != before {
+        fail("Read asked about a read or a change".into());
+    }
+    t.agent().set_service(&t.app, "git", false).unwrap_or_else(|e| fail(e));
+    match raw(r#"{"do":"git.repos"}"#) {
+        Err(e) if e.contains("Settings, Developer settings, Git") => {}
+        other => fail(format!("Git switched off: {other:?}")),
+    }
+    mark("levels and switches held");
 
     // turned off: the commands are gone, and nothing answers
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");

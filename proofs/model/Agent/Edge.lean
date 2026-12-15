@@ -19,6 +19,11 @@ the connections, each opened in a sitting. `edge` is what one request on one con
 * `admit_locked_nothing`, `admit_only_kept`: an Allow kept past the lock (Remembered) comes
   back only into an unlocked sitting, and only for the program and service it was kept for.
 * `account_names_refused`: the account actions' own names parse to nothing.
+* Levels and switches (docs/design/cli.md), `leveledEdge`: a service switched off serves nothing;
+  a program said no to runs nothing; below Ask a request, a read too, runs only for a program
+  allowed in the service (never silent access), at Ask only on the run's own Allow; at Read
+  nothing that changes runs; below All a risky request runs only once confirmed; nothing ever
+  reaches an account action.
 -/
 
 namespace Agent.Edge
@@ -322,5 +327,109 @@ theorem granted_never_account (s : State) (c : Conn) (w : String) (g : Option Bo
     grantedEdge s c w g k ≠ .run (.account a) := by
   intro h
   exact edge_never_account s c w k a (granted_run_is_edge s c w g k _ h)
+
+/-! Levels (docs/design/cli.md): `Server::requests` with `Run`. -/
+
+inductive Level where
+  | ask | read | dflt | all
+  deriving DecidableEq, Repr
+
+/-- `Request::writes`: what changes anything; an SSH login opens a shell, so it is one. -/
+def Req.changes : Req → Bool
+  | .gitPush | .gitLfsUpload | .gitPublic | .gitPrivate | .gitDescribe | .gitDelete
+  | .filesPut | .filesDelete | .mailSend | .photosImport | .photosAlbumAdd | .photosAlbumRemove
+  | .photosTrash | .computersConnect | .computersSign => true
+  | _ => false
+
+/-- One request at a level, with the service's switch (`on`, `Backend::service_on`) and the
+programs said no to this sitting (`denied`). `thisRun`: at Ask, this run's own Allow. A program
+said no to is refused at every level; one never allowed is asked, reads too. -/
+def leveledEdge (s : State) (denied : List (Program × Service)) (on : Bool) (lv : Level)
+    (thisRun : Bool) (c : Conn) (w : String) (confirmed : Bool) : Outcome :=
+  match parse w with
+  | none => .refused
+  | some r =>
+    if on = true ∧ s.session = some c.epoch ∧ c.service = r.service then
+      if (c.program, r.service) ∈ denied then .refused
+      else if lv = .ask ∧ thisRun = false then .ask
+      else if lv ≠ .ask ∧ (c.program, r.service) ∉ s.allowed then .ask
+      else if r.changes = true ∧ lv = .read then .refused
+      else if r.risky = true ∧ confirmed = false ∧ lv ≠ .all then .ask
+      else .run (.serve r)
+    else .refused
+
+theorem leveled_run_is_listed (s : State) (d : List (Program × Service)) (on : Bool) (lv : Level)
+    (t : Bool) (c : Conn) (w : String) (k : Bool) (a : Action) (h : leveledEdge s d on lv t c w k = .run a) :
+    ∃ r, parse w = some r ∧ a = .serve r ∧ on = true ∧ s.session = some c.epoch := by
+  unfold leveledEdge at h
+  split at h
+  · exact Outcome.noConfusion h
+  · rename_i r hp
+    split at h
+    · rename_i g
+      repeat' split at h
+      all_goals first | exact Outcome.noConfusion h | (cases h; exact ⟨r, hp, rfl, g.1, g.2.1⟩)
+    · exact Outcome.noConfusion h
+
+theorem leveled_off_serves_nothing (s : State) (d : List (Program × Service)) (lv : Level) (t : Bool)
+    (c : Conn) (w : String) (k : Bool) (a : Action) : leveledEdge s d false lv t c w k ≠ .run a := by
+  intro h
+  obtain ⟨_, -, -, ho, -⟩ := leveled_run_is_listed s d false lv t c w k a h
+  exact Bool.noConfusion ho
+
+theorem leveled_locked_serves_nothing (s : State) (d : List (Program × Service)) (on : Bool) (lv : Level)
+    (t : Bool) (c : Conn) (w : String) (k : Bool) (a : Action) (hl : s.session = none) :
+    leveledEdge s d on lv t c w k ≠ .run a := by
+  intro h
+  obtain ⟨_, -, -, -, he⟩ := leveled_run_is_listed s d on lv t c w k a h
+  rw [hl] at he
+  cases he
+
+theorem leveled_never_account (s : State) (d : List (Program × Service)) (on : Bool) (lv : Level)
+    (t : Bool) (c : Conn) (w : String) (k : Bool) (acc : Account) :
+    leveledEdge s d on lv t c w k ≠ .run (.account acc) := by
+  intro h
+  obtain ⟨_, -, ha, -⟩ := leveled_run_is_listed s d on lv t c w k _ h
+  exact Action.noConfusion ha
+
+/-- Said no to: nothing runs, reads included, at every level. -/
+theorem leveled_denied_serves_nothing (s : State) (d : List (Program × Service)) (on : Bool) (lv : Level)
+    (t : Bool) (c : Conn) (w : String) (k : Bool) (r : Req) (hp : parse w = some r)
+    (hd : (c.program, r.service) ∈ d) (a : Action) : leveledEdge s d on lv t c w k ≠ .run a := by
+  intro h
+  unfold leveledEdge at h
+  rw [hp] at h
+  repeat' split at h
+  all_goals first | exact Outcome.noConfusion h | simp_all
+
+/-- Never silent: below Ask, a request runs, a read too, only for a program allowed in the
+service; at Ask, only on this run's own Allow. -/
+theorem leveled_needs_allow (s : State) (d : List (Program × Service)) (on : Bool) (lv : Level)
+    (t : Bool) (c : Conn) (w : String) (k : Bool) (r : Req) (hp : parse w = some r) (a : Action)
+    (h : leveledEdge s d on lv t c w k = .run a) :
+    (lv ≠ .ask ∧ (c.program, r.service) ∈ s.allowed) ∨ (lv = .ask ∧ t = true) := by
+  refine Classical.byContradiction (fun hn => ?_)
+  unfold leveledEdge at h
+  rw [hp] at h
+  repeat' split at h
+  all_goals first | exact Outcome.noConfusion h | (cases lv <;> cases t <;> simp_all)
+
+theorem leveled_read_changes_nothing (s : State) (d : List (Program × Service)) (on t : Bool) (c : Conn)
+    (w : String) (k : Bool) (r : Req) (hp : parse w = some r) (hc : r.changes = true) (a : Action) :
+    leveledEdge s d on .read t c w k ≠ .run a := by
+  intro h
+  unfold leveledEdge at h
+  rw [hp] at h
+  repeat' split at h
+  all_goals first | exact Outcome.noConfusion h | simp_all
+
+theorem leveled_risky_asks_below_all (s : State) (d : List (Program × Service)) (on : Bool) (lv : Level)
+    (t : Bool) (c : Conn) (w : String) (r : Req) (hp : parse w = some r) (hr : r.risky = true)
+    (hlv : lv ≠ .all) (a : Action) : leveledEdge s d on lv t c w false ≠ .run a := by
+  intro h
+  unfold leveledEdge at h
+  rw [hp] at h
+  repeat' split at h
+  all_goals first | exact Outcome.noConfusion h | simp_all
 
 end Agent.Edge

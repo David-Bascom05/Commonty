@@ -352,11 +352,21 @@ pub fn agent(
             device.activity();
             crate::agent::turn_off(&app)
         }
-        Do::Answer { id, allow, write, albums } => {
+        Do::Answer { id, allow, write, albums, level } => {
             device.activity();
             // for Photos, how much the person chose: read unless they said add
             let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
-            agent.answer(id, allow, grant);
+            agent.answer(id, allow, grant, level.as_deref().and_then(commonty_agent::proto::Level::parse));
+            Ok(agent.state(&app))
+        }
+        Do::Service { name, on } => {
+            device.activity();
+            agent.set_service(&app, &name, on)?;
+            Ok(agent.state(&app))
+        }
+        Do::Level { key, service, level } => {
+            device.activity();
+            agent.set_level(&app, &key, &service, &level)?;
             Ok(agent.state(&app))
         }
         Do::Stop { key } => {

@@ -30,7 +30,18 @@ pub struct Settings {
     /// a phone's lock screen: each service's previews on or off (docs/
     /// design/feed.md, Notify-only key); a service not named is on
     pub previews: std::collections::BTreeMap<String, bool>,
+    /// Developer settings: the services programs may use, each switched on
+    /// by the person (docs/design/cli.md). None on a device that had
+    /// Developer settings on before the switches: the services it served
+    /// then stay on. Changed by the `agent` command, never by `set`
+    pub services: Option<Vec<String>>,
 }
+
+/// The services a program may use, each with its switch, in the order
+/// Developer settings shows them
+pub const AGENT_SERVICES: &[&str] = &["git", "files", "mail", "photos", "computers"];
+/// What a device with Developer settings on before the switches served
+const AGENT_SERVICES_BEFORE: &[&str] = &["git", "files", "mail", "photos", "computers"];
 
 /// the services that send a locked phone previews
 pub const PREVIEW_SERVICES: &[&str] = &["mail", "photos"];
@@ -47,6 +58,7 @@ impl Default for Settings {
             home_order: Default::default(),
             cache_mb: DEFAULT_CACHE_MB,
             previews: Default::default(),
+            services: None,
         }
     }
 }
@@ -56,6 +68,16 @@ pub const DEFAULT_CACHE_MB: u64 = 200;
 pub const MOST_CACHE_MB: u64 = 100_000;
 
 impl Settings {
+    /// Whether programs may use `service` (cli.md): Developer settings on,
+    /// and the service's switch
+    pub fn service_on(&self, service: &str) -> bool {
+        self.developer
+            && match &self.services {
+                Some(on) => on.iter().any(|s| s == service),
+                None => AGENT_SERVICES_BEFORE.contains(&service),
+            }
+    }
+
     /// Whether a locked phone says what `service`'s previews say
     pub fn preview_on(&self, service: &str) -> bool {
         PREVIEW_SERVICES.contains(&service) && self.previews.get(service).copied().unwrap_or(true)
@@ -116,6 +138,21 @@ impl Settings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // cli.md: switches start off; a device on before them keeps what it served
+    #[test]
+    fn service_switches() {
+        let mut s = Settings::default();
+        assert!(!s.service_on("git"), "Developer settings off: nothing");
+        s.developer = true;
+        assert!(s.service_on("git") && s.service_on("computers"), "on before the switches: kept on");
+        s.services = Some(vec![]);
+        assert!(!s.service_on("git"), "turned on since: every switch starts off");
+        s.services = Some(vec!["git".into()]);
+        assert!(s.service_on("git") && !s.service_on("mail"));
+        assert!(!Settings::parse(br#"{"developer":true,"services":[]}"#).service_on("git"));
+        assert!(Settings::parse(br#"{"developer":true}"#).service_on("files"));
+    }
 
     #[test]
     fn defaults_and_damage() {

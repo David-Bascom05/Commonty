@@ -958,7 +958,13 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("commonty: {e}");
-            ExitCode::FAILURE
+            // a service switched off has its own code (cli.md), so a script
+            // tells it from a no or a lock
+            if e.contains("off for programs on this computer") || e.contains("off in the Commonty app: Settings, Apps") {
+                ExitCode::from(3)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }

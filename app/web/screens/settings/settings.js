@@ -458,6 +458,9 @@ function lockScreen(s) {
   return section("Lock screen", rows(row("mail", "mail", "Mail previews"), row("photos", "photos", "Photos previews")));
 }
 
+// a program's level in a service (docs/design/cli.md, Levels)
+const LEVELS = [["ask", "Ask every time"], ["read", "Allow reads only"], ["default", "Allow, ask before risky steps"], ["all", "Allow everything"]];
+
 // Developer settings (docs/design/agent.md): programs on this computer may
 // use Commonty; which did, what and when, each with Stop
 let devState = null;
@@ -473,10 +476,25 @@ function developer() {
     await refresh();
     go("settings", { tab: "developer" });
   });
+  // each service's switch (docs/design/cli.md): off to start with
+  const switches = rows();
+  const services = section("Services", switches);
   const draw = async () => {
     try { devState = await invoke("agent", { action: { do: "state" } }); }
     catch (e) { list.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
     programs.hidden = !devState.on;
+    services.hidden = !devState.on;
+    switches.replaceChildren(...(devState.services ?? []).map((sv) => {
+      const t = el("c-toggle", { label: sv.label, checked: sv.on && sv.app, disabled: !sv.app });
+      t.addEventListener("change", async (e) => {
+        try { devState = await invoke("agent", { action: { do: "service", name: sv.name, on: e.detail } }); }
+        catch (err) { fail(err); }
+        await draw();
+      });
+      const row = el("c-row", { icon: "code", title: sv.label, meta: sv.app ? undefined : "Off in Apps", end: t });
+      row.dataset.service = sv.name;
+      return row;
+    }));
     left.hidden = !devState.left.length;
     left.text = `Already taken by another program: ${devState.left.join(", ")}`;
     if (!devState.programs.length) { list.replaceChildren(el("div", { className: "empty", text: "No program has used Commonty yet" })); return; }
@@ -493,7 +511,18 @@ function developer() {
         catch (e) { fail(e); }
         await draw();
       };
-      return row;
+      // its level in each service it used (cli.md, Levels)
+      const levels = el("div", { className: "levels" }, ...p.services.map((name) => {
+        const pick = el("select", { ariaLabel: `${p.name} in ${name}` },
+          ...LEVELS.map(([value, words]) => el("option", { value, text: words, selected: (p.levels?.[name] ?? "default") === value })));
+        pick.addEventListener("change", async () => {
+          try { devState = await invoke("agent", { action: { do: "level", key: p.key, service: name.toLowerCase(), level: pick.value } }); }
+          catch (e) { fail(e); }
+          await draw();
+        });
+        return el("label", { className: "level" }, el("span", { text: name }), pick);
+      }));
+      return el("div", { className: "program-item" }, row, levels);
     }));
   };
   devRedraw = draw;
@@ -509,6 +538,7 @@ function developer() {
   };
   return el("div", { className: "tab developer" },
     section("Developer settings", rows(el("c-row", { icon: "code", title: "Let programs on this computer use Commonty", end: toggle }))),
+    services,
     section("Install sticks", rows(ticket)),
     left, programs);
 }

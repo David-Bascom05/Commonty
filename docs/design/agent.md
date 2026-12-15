@@ -36,8 +36,10 @@ terminal borrows the app's unlocked session instead:
    command goes on after the PIN. If the app is not running, or Developer
    settings is off, the command says so and stops; it never falls back to
    keys on disk.
-3. The first time a program asks, the app shows "<Program> wants to use
-   <Services>", the program's path under it, with Allow and Deny. Allow,
+3. Each service has its own switch, off to start with (cli.md). The first
+   time a program asks for a service, reads too, the app shows "<Program>
+   wants to use <Service>", the program's path under it, its level from now
+   on (cli.md, Levels), and Allow and Deny. Allow,
    for a program known by its file (Who is asking), is remembered on this
    device until Stop or Developer settings is turned off, across locks and
    restarts (Remembered); for one known by its process it lasts until the
