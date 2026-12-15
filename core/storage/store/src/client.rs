@@ -594,15 +594,21 @@ impl Client {
         keys: Keys,
         owner: Key,
     ) -> Result<Client, Error> {
-        let mut c = Client::make(dir, device_name, owner)?;
+        // which step failed, said with its error (a system that refuses a
+        // file operation names no file)
+        let at = |what: &'static str| move |e: Error| match e {
+            Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), format!("{what}: {e}"))),
+            e => e,
+        };
+        let mut c = Client::make(dir, device_name, owner).map_err(at("make the device folder"))?;
         if owner == keys.owner() {
             c.ring.gens.insert(0, keys.gen0());
         }
-        atomic_write(dir, "recovery-pending", keys.master(), None)?;
+        atomic_write(dir, "recovery-pending", keys.master(), None).map_err(Error::from).map_err(at("write the pending key"))?;
         c.root = Some(keys);
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
-        c.save_keys()?;
-        c.save()?;
+        c.save_keys().map_err(at("save the keys"))?;
+        c.save().map_err(at("save the catalog"))?;
         Ok(c)
     }
 
