@@ -231,6 +231,18 @@ at the size it is shown. It is met by making loading and drawing fast:
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
   fingerprint.
+- When a photo was taken comes from the file itself: a photo's EXIF (a
+  JPEG's, a raw's, a HEIC's Exif item), a video's movie header (mvhd); the
+  file's own time only when it says nothing. Versions before 0.14 read
+  neither for videos and HEIC, so those fell in the month their files were
+  copied (David's library, 2026-12-14). After an unlock, a computer reads
+  each such entry once (`dated` in the entry, synced) and moves it to its
+  own date when the one it had is more than a day later, never otherwise
+  (`app/tauri/src/photos_mend.rs`).
+- Videos and HEIC get grid pictures from a frame of their own, made by
+  ffmpeg in its sandbox on a computer that has it (HEIC needs ffmpeg 7.1),
+  stored as an upload's are. Until then the grid draws them as what they
+  are, a play or photo mark on a tile of their own, never empty space.
 
 ## Map
 

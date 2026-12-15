@@ -130,12 +130,13 @@ export const games = {
     const none = el("p", { className: "empty", text: "No game by that name here.", hidden: true });
     const mine = el("section", { className: "mine", hidden: true });
     let open = null;
-    const close = () => { open?.forEach((n) => n.remove()); open = null; document.removeEventListener("keydown", onKey); q.focus(); };
+    const close = () => { open?.forEach((n) => n.remove()); open = null; page.classList.remove("veiled"); document.removeEventListener("keydown", onKey); q.focus(); };
     const onKey = (e) => { if (e.key === "Escape") close(); };
     const show = (g) => {
       close();
       open = ribbon(g, close);
       page.append(...open);
+      page.classList.add("veiled");
       document.addEventListener("keydown", onKey);
       (open[1].querySelector("input, select") ?? open[1].querySelector(".close")).focus();
     };

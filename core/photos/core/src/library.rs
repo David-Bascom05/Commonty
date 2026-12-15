@@ -71,6 +71,11 @@ pub struct Item {
     // two copies made at once on two devices, the later wins
     #[serde(default)]
     pub changed: i64,
+    // its date read from the file itself (a video's movie header, a HEIC's
+    // EXIF) by this version or later: an earlier one dated those by when
+    // the file was copied, and a pass reads them again once (photos.md)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dated: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -187,6 +192,22 @@ impl Library {
     }
     pub fn trash(&mut self, id: &[u8; 32], now: i64) -> Result<(), String> { self.with(id, |i| { i.trashed.get_or_insert(now); }) }
     pub fn restore(&mut self, id: &[u8; 32]) -> Result<(), String> { self.with(id, |i| i.trashed = None) }
+    /// Its date as the file itself says, read once: moved there when the one
+    /// it has is more than a day later (a copy's), never otherwise.
+    pub fn redate(&mut self, id: &[u8; 32], own: Option<(i64, Option<i16>)>) -> Result<bool, String> {
+        let mut moved = false;
+        self.with(id, |i| {
+            i.dated = true;
+            if let Some((taken, offset)) = own {
+                if i.taken > taken.saturating_add(86_400) {
+                    i.taken = taken;
+                    if let Some(o) = offset { i.offset_minutes = o; }
+                    moved = true;
+                }
+            }
+        })?;
+        Ok(moved)
+    }
 
     pub fn set_trash_days(&mut self, days: u32) -> Result<(), String> {
         if days == 0 || days > MOST_TRASH_DAYS { return Err(format!("keep Trash between 1 and {MOST_TRASH_DAYS} days")); }
@@ -285,7 +306,7 @@ mod hex32s {
 pub(crate) fn item(i: u8, taken: i64) -> Item {
     Item { id: [i; 32], fp: [i; 32], content: hex::encode([i; 32]), taken, offset_minutes: 0, bytes: 10, width: 4, height: 3, media: 0, duration_ms: 0,
         name: format!("IMG_{i}.JPG"), kind: "jpeg".into(), camera: None, place: None, caption: None, screenshot: false,
-        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0 }
+        favourite: false, hidden: false, trashed: None, edits: None, from: None, changed: 0, dated: false }
 }
 
 #[cfg(test)]

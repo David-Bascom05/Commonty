@@ -382,6 +382,21 @@ pub(crate) fn still_of(f: &crate::movies::LocalFile, container: &str, duration_m
     still_with("ffmpeg", true, demux, total, read, duration_ms, STILL_WAIT)
 }
 
+/// A Photos video's or HEIC's first picture, from its opening bytes (or
+/// the whole file) held here, made by ffmpeg in its sandbox as a still is;
+/// None where ffmpeg cannot (HEIC before ffmpeg 7.1).
+pub(crate) fn frame_of(bytes: Vec<u8>, total: u64) -> Option<Vec<u8>> {
+    if !available() { return None; }
+    let held = Arc::new(bytes);
+    let read: serve::Ranges = Arc::new(move |at, len| {
+        let start = usize::try_from(at).map_err(|_| "past what is held".to_string())?;
+        let end = start.saturating_add(len as usize).min(held.len());
+        if start >= end { return Err("past what is held".into()); }
+        Ok(held[start..end].to_vec())
+    });
+    still_with("ffmpeg", true, "mov", total, read, 0, STILL_WAIT)
+}
+
 /// A still's time at most, and its bytes at most.
 pub(crate) const STILL_WAIT: Duration = Duration::from_secs(20);
 pub(crate) const STILL_MOST: usize = 2 << 20;

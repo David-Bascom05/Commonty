@@ -789,6 +789,53 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     assert!(crate::plans::read(&laptop, &pack, 0, 16).is_err(), "read while locked");
 }
 
+// Photos' videos from end to end on a device (David 2026-12-14): a silent
+// video made by ffmpeg, its file copied long after it was made, added; it
+// shows under the month its own header says, and the mending pass gives
+// it a grid picture of its own, made by ffmpeg in its sandbox. On Linux,
+// where the checks have ffmpeg
+#[cfg(target_os = "linux")]
+#[test]
+fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [5; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [6; 32]).with_pin("1357")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+
+    let clip = w.tmp.path().join("clip.mp4");
+    let made = Command::new(std::env::var("FFMPEG").unwrap_or_else(|_| "ffmpeg".into()))
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25",
+            "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-metadata", "creation_time=2019-06-08T13:20:00Z"]).arg(&clip).status()
+        .expect("ffmpeg, for the test's video (FFMPEG or on PATH)");
+    assert!(made.success());
+    // copied to a backup in September 2024
+    let added = laptop.photos_add(vec![("clip.mp4".into(), std::fs::read(&clip).unwrap(), 1_727_200_800)]).unwrap();
+    let id = added[0]["id"].as_str().unwrap().to_string();
+    let ask = |v: serde_json::Value| laptop.photos(&v);
+    let open = ask(serde_json::json!({ "do": "open" })).unwrap();
+    assert_eq!(open["summary"][0]["month"], 201906, "{open}");
+    assert_eq!(open["first"]["entries"][0]["tile"], false);
+    laptop.photos_mend();
+    let open = ask(serde_json::json!({ "do": "open" })).unwrap();
+    assert_eq!(open["first"]["entries"][0]["tile"], true, "a picture of its own");
+    let token = open["token"].as_str().unwrap().to_string();
+    let (bytes, kind, _) = laptop.photo_bytes(&format!("/{token}/g/{id}")).unwrap();
+    assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg");
+    // still a video, still playing from its own bytes
+    assert_eq!(open["first"]["entries"][0]["media"], 1);
+    assert!(laptop.video_bytes(&format!("/{token}/m/{id}"), 0, 64).is_ok());
+}
+
 // Movies from end to end on a device (David 2026-12-14): a small silent
 // video made by ffmpeg, picked as Import picks it, added, listed on Movies'
 // home, and played as the window plays it, by ranges from the `photo:`

@@ -186,6 +186,10 @@ pub(crate) fn half_name(id: &[u8; 32]) -> String { format!("photos/h/{}", hex::e
 /// Files this large and up are read in parts, never held whole (`add_big`):
 /// an import holds one file at a time, and never one this large.
 pub const BIG: u64 = 48 << 20;
+// what a video's date is read from (its index comes first), and its first
+// frame made from
+const OWN_DATE_HEAD: u64 = 512 << 10;
+const FRAME_HEAD: u64 = 8 << 20;
 /// What the recent cache keeps by default (Settings, Keep recently viewed).
 pub const RECENT: u64 = 200 << 20;
 // what memory keeps near the screen
@@ -211,6 +215,8 @@ pub fn head_len(total: u64, duration_ms: u64) -> u64 {
     let seconds = if duration_ms == 0 { MOST_HEAD } else { u64::try_from(u128::from(total) * u128::from(OPENING_MS) / u128::from(duration_ms)).unwrap_or(u64::MAX) };
     seconds.saturating_add(512 << 10).clamp(1 << 20, MOST_HEAD).min(total)
 }
+// "photos/p/<size>/<month>-<n>": the month a pack holds
+fn pack_month(name: &str) -> Option<u32> { name.rsplit('/').next()?.split_once('-')?.0.parse().ok() }
 fn at_key(size: Size, id: &[u8; 32]) -> String { format!("{}/{}", size.name(), hex::encode(id)) }
 fn month_of(i: &Item) -> u32 { core::entry(i).month() }
 /// The threads an upload's work (renditions, the lossless JPEG form) runs
@@ -419,6 +425,8 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
         },
         caption: up.given.caption.clone(), screenshot: up.name.to_lowercase().contains("screenshot"), favourite: up.given.favourite, hidden: false, trashed: None, edits: None,
         from: up.from.clone(), changed: 0,
+        // read from the file itself by this version (videos, HEIC)
+        dated: true,
     };
     Ok(Ready { name, shared: p.shared, item, grid: m.renditions.map(|r| (r.grid, r.grid2x)) })
 }
@@ -731,6 +739,72 @@ impl Photos {
         Ok(bytes)
     }
 
+    /// Videos and HEIC an earlier version dated by when their file was
+    /// copied, not yet read again (the dating pass, photos.md).
+    pub fn undated(&self) -> Vec<[u8; 32]> {
+        self.lib.items.values().filter(|i| !i.dated && i.trashed.is_none() && (i.media == 1 || i.kind == "heic")).map(|i| i.id).collect()
+    }
+
+    /// When the file itself says it was made, and the offset where: a
+    /// video's movie header (from its opening bytes), a HEIC's EXIF.
+    pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String> {
+        let item = self.get(id, true).ok_or("no such photo")?;
+        if item.media == 1 {
+            let (head, _) = self.video_range(b, id, true, 0, OWN_DATE_HEAD)?;
+            return Ok(mp4::created_head(&head).map(|t| (t, None)));
+        }
+        let d = exif::read(&self.original(b, id, true)?);
+        Ok(d.taken.map(|t| (t, d.offset_minutes)))
+    }
+
+    /// The entry dated from its own file (`own_date`), once: moved to that
+    /// date when the one it has is a later copy's. Whether it moved.
+    pub fn redate(&mut self, b: &dyn Blobs, id: &[u8; 32], own: Option<(i64, Option<i16>)>, now: i64) -> Result<bool, String> {
+        let mut moved = false;
+        self.change(b, id, now, |l| { moved = l.redate(id, own)?; Ok(()) })?;
+        Ok(moved)
+    }
+
+    /// Videos and HEIC the grid has no picture for: a frame of their own
+    /// gives them one (`add_frame`).
+    pub fn pictureless(&self) -> Vec<[u8; 32]> {
+        self.lib.items.values().filter(|i| i.trashed.is_none() && (i.media == 1 || i.kind == "heic") && !self.has_tile(&i.id)).map(|i| i.id).collect()
+    }
+
+    /// The opening bytes of a video's own file, or a HEIC whole: what a
+    /// frame is made from on this device.
+    pub fn frame_source(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<(Vec<u8>, u64), String> {
+        let item = self.get(id, true).ok_or("no such photo")?;
+        if item.media == 1 {
+            let (mut got, total) = self.video_range(b, id, true, 0, FRAME_HEAD)?;
+            while (got.len() as u64) < FRAME_HEAD.min(total) {
+                let (more, _) = self.video_range(b, id, true, got.len() as u64, FRAME_HEAD - got.len() as u64)?;
+                if more.is_empty() { break; }
+                got.extend_from_slice(&more);
+            }
+            return Ok((got, total));
+        }
+        let all = self.original(b, id, true)?;
+        let n = all.len() as u64;
+        Ok((all, n))
+    }
+
+    /// A frame of the entry's own (a JPEG: a video's first picture, a HEIC
+    /// decoded) made into its grid tiles and screen pictures, through the
+    /// same packs and storage as an upload's.
+    pub fn add_frame(&mut self, b: &dyn Blobs, id: &[u8; 32], jpeg: &[u8]) -> Result<(), String> {
+        Self::writable(b)?;
+        let item = self.get(id, true).ok_or("no such photo")?.clone();
+        let r = commonty_photos_render::make(jpeg)?;
+        b.put_source(&screen_name(id), &mut std::io::Cursor::new(&r.screen), r.screen.len() as u64)?;
+        b.put_source(&half_name(id), &mut std::io::Cursor::new(&r.half), r.half.len() as u64)?;
+        b.sources_done()?;
+        let month = month_of(&item);
+        self.add_tiles(b, Size::Grid, month, vec![(*id, r.grid)])?;
+        self.add_tiles(b, Size::Grid2x, month, vec![(*id, r.grid2x)])?;
+        self.save()
+    }
+
     /// Whether the grid has a picture for this entry: none for what this
     /// device cannot draw (a video, HEIC, a file too large to read whole).
     pub fn has_tile(&self, id: &[u8; 32]) -> bool { self.packs.at.contains_key(&at_key(Size::Grid, id)) }
@@ -969,10 +1043,14 @@ impl Photos {
             b.put(&mark(&c), now.to_string().as_bytes())?;
             self.seen_marks.insert(c, now);
         }
-        // the purged photos' tiles leave their packs
-        let months: BTreeSet<u32> = gone.iter().map(month_of).collect();
+        // the purged photos' tiles leave their packs: their month's, and the
+        // pack a tile went into before its photo was dated again
         let ids: BTreeSet<[u8; 32]> = gone.iter().map(|i| i.id).collect();
         for size in [Size::Grid, Size::Grid2x] {
+            let mut months: BTreeSet<u32> = gone.iter().map(month_of).collect();
+            for id in &ids {
+                if let Some(m) = self.packs.at.get(&at_key(size, id)).and_then(|n| pack_month(n)) { months.insert(m); }
+            }
             for month in &months {
                 let names = self.packs.names.get(&format!("{}/{month}", size.name())).cloned().unwrap_or_default();
                 let mut all = Vec::new();
