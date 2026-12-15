@@ -395,7 +395,8 @@ Computers, Images (a view beside the computers list):
   The bare `windows` image stays an internal base. Until the system account
   can be made (ci.md, Not yet), they are signed by the fleet's admin key,
   as public fleet files are (storage.md).
-- Their definitions are YAML files in `.commonty/images/` that name their
+- Their definitions are YAML files beside their recipes (`core/ci/images/<name>.yml`;
+  the repository keeps no top-level `.commonty`) that name their
   existing Nix recipes (`recipe: core/ci/images/ubuntu-full`), allowed
   only for the fleet's own images, built on the host as now. Member images
   never name a recipe.
