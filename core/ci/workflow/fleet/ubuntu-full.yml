@@ -1,0 +1,8 @@
+name: ubuntu-full
+description: GitHub's own ubuntu-24.04 build, replayed from its lock
+base: ubuntu-24.04
+use: ci
+labels: [ubuntu-latest, ubuntu-24.04, ubuntu-full]
+disk: 90G
+recipe:
+  ci: ci-image-ubuntu-full

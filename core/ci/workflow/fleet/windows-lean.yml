@@ -1,0 +1,9 @@
+name: windows-lean
+description: Windows 11 with Visual Studio Build Tools, Rust, Node, Python and 7-Zip
+base: windows-11
+use: ci
+labels: [windows-latest, windows-2025, windows-lean]
+disk: 256G
+scratch: 32G
+recipe:
+  ci: ci-windows-lean-builder
