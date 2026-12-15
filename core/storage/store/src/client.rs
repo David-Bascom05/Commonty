@@ -193,6 +193,27 @@ fn device_name_ok(d: &str) -> bool {
     d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
+// a known box's spec once the fleet's list names it as `fresh`: its house
+// address when it had none, and its transport addresses as named now (a box
+// kept before it named them was never followed on the transport)
+fn learned_path(old: &str, fresh: &str) -> String {
+    let param = |p: &str, k: &str| p.split_once('?').and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix(k)).map(str::to_string));
+    let (head, query) = old.split_once('?').unwrap_or((old, ""));
+    let mut pairs: Vec<String> = query.split('&').filter(|p| !p.is_empty()).map(str::to_string).collect();
+    if let (None, Some(d)) = (param(old, "direct="), param(fresh, "direct=")) {
+        pairs.insert(0, format!("direct={d}"));
+    }
+    if let Some(u) = param(fresh, "udp=").filter(|u| !u.is_empty()) {
+        pairs.retain(|p| !p.starts_with("udp="));
+        pairs.insert(0, format!("udp={u}"));
+    }
+    if pairs.is_empty() {
+        head.to_string()
+    } else {
+        format!("{head}?{}", pairs.join("&"))
+    }
+}
+
 // what a health record says, its time aside
 type HealthSaid = (u64, u64, u64, u64);
 
@@ -2242,13 +2263,8 @@ impl Client {
         // addresses of its own: those go first, everything else it had kept
         // (the box itself the same: its place is its key's)
         if let Some(i) = self.cat.boxes.iter().position(|b| b.place == place) {
-            let old = &self.cat.boxes[i].path;
-            let direct = |p: &str| p.split_once('?').and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("direct=")).map(str::to_string));
-            if let (None, Some(d)) = (direct(old), direct(spec)) {
-                let path = match old.split_once('?') {
-                    Some((head, q)) => format!("{head}?direct={d}&{q}"),
-                    None => format!("{old}?direct={d}"),
-                };
+            let path = learned_path(&self.cat.boxes[i].path, spec);
+            if path != self.cat.boxes[i].path {
                 self.cat.boxes[i].path = path;
                 self.save()?;
             }

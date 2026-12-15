@@ -482,6 +482,10 @@ impl Net {
             c.attach(b.place, &b.region, &b.home, &b.name, reach);
         }
         c.ranker = self.nearest.clone();
+        // the private networks reach a box carrying a node where the feed does
+        if let Some(t) = self.transport.lock().unwrap_or_else(|e| e.into_inner()).now.as_ref() {
+            t.router.set_hints(feed.values().map(|a| (a.key, a.clone())).collect());
+        }
         *self.feed_boxes.lock().unwrap_or_else(|e| e.into_inner()) = feed;
         n
     }
@@ -998,8 +1002,24 @@ mod tests {
         assert_eq!(Net::default().learn(&mut c, Some(&again), Some(&wk)), 0);
         assert_eq!(
             parse_spec(&c.cat.boxes[0].path).unwrap().1,
-            vec![Route::Direct("http://192.168.1.21:7480".into()), Route::Relay(url)]
+            vec![Route::Direct("http://192.168.1.21:7480".into()), Route::Relay(url.clone())]
         );
+        // kept before boxes named their transport addresses (a device signed
+        // up before 2026-12-09): it never followed a box on the transport, so
+        // the feed brought no network records and `computer ssh` found no
+        // network. The list's transport addresses are taken, and followed
+        let with_udp = |udp: &str| worker_answering(list(&["http://192.168.1.21:7480", udp]), 1);
+        assert!(feed_addr(&parse_spec(&c.cat.boxes[0].path).unwrap().1, &key, &[]).is_none());
+        assert_eq!(Net::default().learn(&mut c, Some(&with_udp("udp://192.168.1.21:7481")), Some(&wk)), 0);
+        let (_, routes) = parse_spec(&c.cat.boxes[0].path).unwrap();
+        let followed = feed_addr(&routes, &key, &[]).expect("followed on the transport");
+        assert_eq!(followed.direct, vec!["192.168.1.21:7481".parse().unwrap()]);
+        assert_eq!(routes[1..], [Route::Direct("http://192.168.1.21:7480".into()), Route::Relay(url.clone())]);
+        // and as the box names them now, not as first kept
+        assert_eq!(Net::default().learn(&mut c, Some(&with_udp("udp://192.168.1.99:7481")), Some(&wk)), 0);
+        let (_, routes) = parse_spec(&c.cat.boxes[0].path).unwrap();
+        assert_eq!(feed_addr(&routes, &key, &[]).unwrap().direct, vec!["192.168.1.99:7481".parse().unwrap()]);
+        assert_eq!(c.cat.boxes.len(), 1);
     }
 
     #[test]
