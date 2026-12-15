@@ -66,6 +66,9 @@ struct Film {
     subs: Vec<(String, String)>,
 }
 const FILM: u32 = 9;
+/// The film read once, behind the walk's start (a real film's subtitles
+/// take a while to read), so the library's first paint never waits on it.
+pub fn ready() { let _ = film(); }
 fn film() -> Option<&'static Film> {
     static F: OnceLock<Option<Film>> = OnceLock::new();
     F.get_or_init(|| {

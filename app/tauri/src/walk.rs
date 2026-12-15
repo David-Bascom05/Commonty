@@ -1518,6 +1518,7 @@ pub fn run(app: tauri::AppHandle) {
             crate::testexit::end(1);
         }
         walk_pictures();
+        std::thread::spawn(crate::walk_movies::ready);
         // the page may have asked the real device before the walk began
         #[cfg(target_os = "android")]
         if let Some(w) = app.get_webview_window("main") {
