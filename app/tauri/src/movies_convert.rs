@@ -24,6 +24,11 @@ use tauri::Manager;
 
 /// Pieces kept behind the newest one asked for (about two minutes).
 const BEHIND: usize = 60;
+/// How far ffmpeg runs ahead of the window: past this many pieces and
+/// bytes it waits (its output pipe fills and it stops reading the file),
+/// so a film is never read whole into memory ahead of the player.
+const AHEAD_PIECES: usize = 3;
+const AHEAD_BYTES: usize = 64 << 20;
 /// Sessions at once on this device: a new one ends the oldest.
 const MOST: usize = 2;
 /// A box has this long to send its first piece before this device converts
@@ -33,9 +38,9 @@ const BOX_FIRST: Duration = Duration::from_secs(4);
 const MINE_FOR: Duration = Duration::from_secs(600);
 
 #[derive(Default)]
-struct Pieces { got: BTreeMap<usize, Arc<Vec<u8>>>, next: usize, done: bool, failed: Option<String> }
+pub(crate) struct Pieces { got: BTreeMap<usize, Arc<Vec<u8>>>, next: usize, done: bool, failed: Option<String>, stopped: bool }
 
-type Shared = Arc<(Mutex<Pieces>, Condvar)>;
+pub(crate) type Shared = Arc<(Mutex<Pieces>, Condvar)>;
 
 fn push(p: &Shared, next: std::io::Result<Option<Vec<u8>>>) -> bool {
     let (lock, cv) = &**p;
@@ -49,10 +54,19 @@ fn push(p: &Shared, next: std::io::Result<Option<Vec<u8>>>) -> bool {
     let keep_from = g.next.saturating_sub(BEHIND);
     g.got.retain(|k, _| *k == 0 || *k >= keep_from);
     cv.notify_all();
-    more
+    // far enough ahead of what the window asked for: wait for it
+    while more && !g.stopped && too_far(&g) {
+        g = cv.wait_timeout(g, Duration::from_secs(1)).unwrap_or_else(|e| e.into_inner()).0;
+    }
+    more && !g.stopped
 }
 
-enum Stop {
+fn too_far(g: &Pieces) -> bool {
+    let ahead = g.got.range(g.next + 1..);
+    ahead.clone().count() > AHEAD_PIECES && ahead.map(|(_, b)| b.len()).sum::<usize>() > AHEAD_BYTES
+}
+
+pub(crate) enum Stop {
     Here { child: Arc<Mutex<Option<std::process::Child>>>, _serve: serve::Session },
     Box(tokio::task::AbortHandle),
 }
@@ -64,6 +78,10 @@ struct Running {
 }
 impl Drop for Running {
     fn drop(&mut self) {
+        // a producer waiting for the window goes
+        let (lock, cv) = &*self.pieces;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).stopped = true;
+        cv.notify_all();
         match &self.stop {
             Stop::Here { child, .. } => if let Ok(mut c) = child.lock() { if let Some(c) = c.as_mut() { let _ = c.kill(); let _ = c.wait(); } },
             // the stream goes with the task: the box stops its converter
@@ -157,7 +175,7 @@ impl Device {
     /// Start converting `video` from `from` seconds: the session's id and
     /// what the window's MediaSource takes.
     pub(crate) fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
-        self.movies_unlocked()?;
+        self.unlocked_here()?;
         let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
         let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
         let target = Target::for_link(action["kbps"].as_u64().map_or(12_000, |k| k as u32));
@@ -195,14 +213,7 @@ impl Device {
                 Placement::Cannot => return Err("this device cannot convert videos, and none of your boxes can now".into()),
             }
         };
-        let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
-        let mut all = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        let order = all.values().map(|r| r.order).max().unwrap_or(0) + 1;
-        while all.len() >= MOST {
-            let oldest = all.iter().min_by_key(|(_, r)| r.order).map(|(k, _)| k.clone());
-            if let Some(k) = oldest { all.remove(&k); }
-        }
-        all.insert(id.clone(), Running { pieces, stop, order });
+        let id = keep_session(pieces, stop)?;
         // a copy keeps the file's own times: the window's offset is 0
         let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (plan::MIME.to_string(), from) };
         Ok(json!({ "session": id, "mime": mime, "from": from, "offset": offset, "on": on, "copied": copied.is_some() }))
@@ -273,46 +284,80 @@ impl Device {
         let handle = app.clone();
         let v2 = video.to_string();
         let read: serve::Ranges = Arc::new(move |at, len| handle.state::<Device>().movie_range(&v2, at, len));
-        let pid = Arc::new(OnceLock::new());
-        let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
-        let args = plan::args_copying(&session.url, &container, Encoder::Software, target, from, None, burn, copy)?;
-        let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
-        let _ = pid.set(child.id());
-        let out = child.stdout.take().ok_or("no output")?;
-        let pieces: Shared = Arc::default();
-        let p2 = pieces.clone();
-        std::thread::spawn(move || {
-            let mut s = Segments::new(out);
-            while push(&p2, s.next_piece().map(|p| p.map(|(Piece::Init(b) | Piece::Media(b))| b))) {}
-        });
-        Ok((pieces, Stop::Here { child: Arc::new(Mutex::new(Some(child))), _serve: session }))
+        convert_here(total, &container, read, target, from, copy, burn)
     }
 
     pub(crate) fn movie_convert_stop(&self, action: &Value) {
-        if let Some(s) = action["session"].as_str() { sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(s); }
+        if let Some(s) = action["session"].as_str() { end_session(s); }
     }
 
     /// Piece `n` of a session ("/<token>/mc/<session>/<n>"), waited for up
     /// to 20 seconds while ffmpeg makes it; none past the end.
     pub(crate) fn movie_piece(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.movies_unlocked()?;
+        self.unlocked_here()?;
         let mut parts = path.trim_start_matches('/').split('/');
         let (token, kind, session, n) = (parts.next(), parts.next(), parts.next().unwrap_or_default(), parts.next().and_then(|n| n.parse::<usize>().ok()).ok_or("no such piece")?);
         if kind != Some("mc") || token != Some(self.movies_token()?.as_str()) { return Err("no such piece".into()); }
-        let pieces = sessions().lock().unwrap_or_else(|e| e.into_inner()).get(session).map(|r| r.pieces.clone()).ok_or("no such session")?;
-        let (lock, cv) = &*pieces;
-        let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
-        g.next = g.next.max(n);
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        loop {
-            if let Some(b) = g.got.get(&n) { return Ok(b.to_vec()); }
-            if g.done { return Err(g.failed.clone().unwrap_or_else(|| "the end".into())); }
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() { return Err("still converting".into()); }
-            g = cv.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
-        }
+        piece(session, n)
     }
+}
+
+/// A conversion's pieces kept under a fresh session id (a new one past
+/// MOST ends the oldest).
+pub(crate) fn keep_session(pieces: Shared, stop: Stop) -> Result<String, String> {
+    let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
+    let mut all = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    let order = all.values().map(|r| r.order).max().unwrap_or(0) + 1;
+    while all.len() >= MOST {
+        let oldest = all.iter().min_by_key(|(_, r)| r.order).map(|(k, _)| k.clone());
+        if let Some(k) = oldest { all.remove(&k); }
+    }
+    all.insert(id.clone(), Running { pieces, stop, order });
+    Ok(id)
+}
+
+/// What `piece` says of a piece not made yet.
+pub(crate) const NOT_YET: &str = "still converting";
+
+/// A session ended (the player closed or sought elsewhere).
+pub(crate) fn end_session(id: &str) { sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(id); }
+
+/// Piece `n` of session `session`, waited for up to 20 seconds.
+pub(crate) fn piece(session: &str, n: usize) -> Result<Vec<u8>, String> {
+    let pieces = sessions().lock().unwrap_or_else(|e| e.into_inner()).get(session).map(|r| r.pieces.clone()).ok_or("no such session")?;
+    let (lock, cv) = &*pieces;
+    let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    g.next = g.next.max(n);
+    // the producer may go on
+    cv.notify_all();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(b) = g.got.get(&n) { return Ok(b.to_vec()); }
+        if g.done { return Err(g.failed.clone().unwrap_or_else(|| "the end".into())); }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() { return Err(NOT_YET.into()); }
+        g = cv.wait_timeout(g, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+/// ffmpeg on this computer, contained, reading the file `read` gives by
+/// ranges from a session that answers only its sockets: its pieces as
+/// they come, and what stops it.
+pub(crate) fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
+    let pid = Arc::new(OnceLock::new());
+    let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
+    let args = plan::args_copying(&session.url, container, Encoder::Software, target, from, None, burn, copy)?;
+    let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let _ = pid.set(child.id());
+    let out = child.stdout.take().ok_or("no output")?;
+    let pieces: Shared = Arc::default();
+    let p2 = pieces.clone();
+    std::thread::spawn(move || {
+        let mut s = Segments::new(out);
+        while push(&p2, s.next_piece().map(|p| p.map(|(Piece::Init(b) | Piece::Media(b))| b))) {}
+    });
+    Ok((pieces, Stop::Here { child: Arc::new(Mutex::new(Some(child))), _serve: session }))
 }
 
 /// One frame of a file being imported, as a JPEG at the size posters are
@@ -391,6 +436,35 @@ mod tests {
             assert!(super::still_with(p.to_str().unwrap(), false, "matroska", 16, read.clone(), 60_000, std::time::Duration::from_secs(2)).is_none(), "{name}");
             assert!(t.elapsed() < std::time::Duration::from_secs(10), "{name} took {:?}", t.elapsed());
         }
+    }
+
+    // ffmpeg's output waits once it is far ahead of what the window asked
+    // for, goes on when the window asks further, and ends when stopped
+    #[test]
+    fn a_conversion_runs_only_so_far_ahead() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let pieces: super::Shared = std::sync::Arc::default();
+        let made = std::sync::Arc::new(AtomicUsize::new(0));
+        let (p2, m2) = (pieces.clone(), made.clone());
+        let producer = std::thread::spawn(move || {
+            while super::push(&p2, Ok(Some(vec![0; 20 << 20]))) { m2.fetch_add(1, Ordering::SeqCst); }
+        });
+        let settle = || { std::thread::sleep(std::time::Duration::from_millis(300)); made.load(Ordering::SeqCst) };
+        let first = settle();
+        assert_eq!(first, settle(), "it stopped");
+        assert!(first <= super::AHEAD_PIECES + 2, "{first} pieces made with none asked for");
+        {
+            let (lock, cv) = &*pieces;
+            lock.lock().unwrap().next = 5;
+            cv.notify_all();
+        }
+        assert!(settle() > first, "went on when asked further");
+        {
+            let (lock, cv) = &*pieces;
+            lock.lock().unwrap().stopped = true;
+            cv.notify_all();
+        }
+        producer.join().unwrap();
     }
 
     #[test]

@@ -79,6 +79,9 @@ bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
 ffmpeg -hide_banner -loglevel error -i "$samples/pixel-h264.mp4" -c copy -movflags +faststart "$samples/walk-pixel.mp4"
 ffmpeg -hide_banner -loglevel error -i "$samples/iphone-hevc.mov" -c copy -movflags +faststart "$samples/walk-iphone.mov"
 export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov
+# a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
+bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
+export WALK_MOVIE=$samples/walk-film.mkv
 run_case walk 1300 1400x900
 grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
 grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"

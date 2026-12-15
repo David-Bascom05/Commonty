@@ -502,3 +502,90 @@ fn a_picture_subtitle_is_burned_in() {
     assert_eq!(bright(1.0, Some(0), 0.9), 0);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// A box's children (or a file's top boxes): type and body.
+fn boxes(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 8 <= b.len() {
+        let size = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        if size < 8 || at + size > b.len() { break; }
+        out.push((b[at + 4..at + 8].try_into().unwrap(), &b[at + 8..at + size]));
+        at += size;
+    }
+    out
+}
+fn find<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Vec<&'a [u8]> {
+    let Some((first, rest)) = path.split_first() else { return vec![b] };
+    boxes(b).into_iter().filter(|(k, _)| k == *first).flat_map(|(_, body)| find(body, rest)).collect()
+}
+
+// A film as films come (H.264 with B-frames, AC-3, chapters, subtitles)
+// rewrapped for the window: only its picture and sound, each fragment at
+// the film's own time and the picture not shifted by an edit list (a
+// MediaSource ignores them: from a seek the film played from its start,
+// and the picture ran two frames behind the sound), from the start and
+// from a seek
+#[test]
+fn a_rewrapped_film_keeps_its_own_times_and_no_chapter_track() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-sync-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ch.txt"), ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=4000\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=4000\nEND=8000\ntitle=Two\n").unwrap();
+    std::fs::write(dir.join("a.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+    let src = dir.join("film.mkv");
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24:duration=8",
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=5.1"]).arg("-i").arg(dir.join("ch.txt")).arg("-i").arg(dir.join("a.srt"))
+        .args(["-map", "0:v", "-map", "1:a", "-map", "3:s", "-map_chapters", "2", "-t", "8", "-c:v", "libx264", "-bf", "2", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-c:s", "srt"])
+        .arg(&src).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    for from in [0.0, 3.0] {
+        let total = bytes.len() as u64;
+        let b2 = bytes.clone();
+        let pid = Arc::new(OnceLock::new());
+        let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+            Arc::new(move |at, len| Ok(b2[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+        let a = args_copying(&s.url, "mkv", Encoder::Software, Target::COPY, from, None, None, Copy { video: true, audio: true, hevc: false }).unwrap();
+        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        pid.set(child.id()).unwrap();
+        let mut seg = Segments::new(child.stdout.take().unwrap());
+        let Some(Piece::Init(init)) = seg.next_piece().unwrap() else { panic!("init first") };
+        let handlers: Vec<&[u8]> = find(&init, &[b"moov", b"trak", b"mdia", b"hdlr"]).into_iter().map(|h| &h[8..12]).collect();
+        assert_eq!(handlers, [&b"vide"[..], b"soun"], "picture and sound only, from {from}");
+        // an edit list, where there is one, shifts no track by more than a
+        // sound encoder's priming (the B-frames' two frames are 83 ms)
+        for trak in find(&init, &[b"moov", b"trak"]) {
+            let mdhd = find(trak, &[b"mdia", b"mdhd"])[0];
+            let scale = i64::from(u32::from_be_bytes(if mdhd[0] == 1 { mdhd[20..24].try_into().unwrap() } else { mdhd[12..16].try_into().unwrap() }));
+            for elst in find(trak, &[b"edts", b"elst"]) {
+                let media_time = if elst[0] == 1 { i64::from_be_bytes(elst[16..24].try_into().unwrap()) } else { i64::from(i32::from_be_bytes(elst[12..16].try_into().unwrap())) };
+                assert!(media_time * 50 <= scale, "a track shifted by {media_time}/{scale} s from {from}");
+            }
+        }
+        let Some(Piece::Media(first)) = seg.next_piece().unwrap() else { panic!("media next") };
+        // the picture's first fragment at the film's own time: the keyframe
+        // at or before `from` (one every two seconds), never moved to 0
+        let video_scale = {
+            let trak = find(&init, &[b"moov", b"trak"])[0];
+            let mdhd = find(trak, &[b"mdia", b"mdhd"])[0];
+            f64::from(u32::from_be_bytes(if mdhd[0] == 1 { mdhd[20..24].try_into().unwrap() } else { mdhd[12..16].try_into().unwrap() }))
+        };
+        let tfdt = find(&first, &[b"moof", b"traf", b"tfdt"])[0];
+        let at = if tfdt[0] == 1 { u64::from_be_bytes(tfdt[4..12].try_into().unwrap()) } else { u64::from(u32::from_be_bytes(tfdt[4..8].try_into().unwrap())) } as f64 / video_scale;
+        assert!(at <= from + 0.01 && at > from - 2.1, "the first fragment at {at} s from {from}");
+        // and the sound's beside it, never before 0 (a time near 2^64)
+        for t in find(&first, &[b"moof", b"traf", b"tfdt"]) {
+            let x = if t[0] == 1 { u64::from_be_bytes(t[4..12].try_into().unwrap()) } else { u64::from(u32::from_be_bytes(t[4..8].try_into().unwrap())) };
+            assert!(x < 1 << 40, "a fragment at {x} from {from}");
+        }
+        // the picture's runs may say a frame shows before it decodes
+        let runs = find(&first, &[b"moof", b"traf", b"trun"]);
+        assert!(!runs.is_empty() && runs.iter().all(|t| t[0] == 1), "runs of version 1 from {from}");
+        while seg.next_piece().unwrap().is_some() {}
+        assert!(child.wait().unwrap().success());
+    }
+}

@@ -165,6 +165,13 @@ doing the work ahead, as Photos does:
   resume point for a title part-way watched) of the titles in Continue
   watching, each show's next episode and the newest additions are kept on
   the device, so a start never waits on the network.
+- Nothing the window draws or plays waits on the storage client (a sync
+  holds it for minutes) or reads the network with the library held:
+  pictures, video ranges, a conversion's reads and pieces, warming, a
+  refresh (read, then taken in) and saving a place each read or write
+  storage with the library free. Every poster, backdrop and still is kept
+  on the device once read (not in the recent cache, whose cap Photos may
+  fill), so a title reopened draws at once.
 - Seeks read from the keyframe before them by ranges, in parallel. Target:
   a seek inside a directly played file shows its picture under 100 ms.
 - A converted stream (Playing) is started when the ribbon opens, not when
@@ -431,8 +438,26 @@ drawn first on a canvas for David:
   season buttons and an episode list (a still, the number, the name, a
   line, the time left or its length), opened on the episode it goes on
   with.
-- The player covers the window: the title, the bar in the film's time,
-  ten seconds back and on, sound, subtitles, cast, the whole screen.
+- The player covers the window: the title, the bar in the film's time
+  (what has played, and lighter, what is here ahead of it), ten seconds
+  back and on, the sound (mute and a level, kept in the person's
+  choices), subtitles, cast, the whole screen. The controls and the
+  cursor go after three seconds with the pointer still while it plays and
+  come back with any movement or key; paused, a play button stands in the
+  middle and the controls stay. A click on the picture plays or pauses, a
+  double click is the whole screen, and Space or K pauses whichever
+  control was used last. The element is held to what the person asked:
+  a play from anything else (a player readied ahead, a stream begun
+  again) while they paused is undone. The TV button shows only while a TV
+  answers on the network. CC shows only for a video with subtitles: a
+  menu of its languages and Off, and the size; the page draws the chosen
+  cues over the picture itself, never touching the sound.
+- Closing the player, and every two-minute save while it plays, draws the
+  library and the title behind it again from this device's copy, so
+  Continue watching, the progress bars and "Resume at" are current at
+  once. A place saved on another device reaches this one by the change
+  feed: the person's own storage signals Files, which names Movies too,
+  and the Movies screen reads again in place.
 - Import (above) and Settings, Movies (posters and details, subtitle search
   and account, downloads, auto-remove, phone-friendly copies). Built:
   posters and details on or off, subtitle language and size, auto-remove
@@ -554,7 +579,13 @@ Built:
   the picture and sound as they are into fragmented MP4 at the file's own
   times, or the picture as it is with the sound made AAC when only the
   sound is not played. On this computer or one of the person's boxes,
-  whichever converts; a few percent of one core.
+  whichever converts; a few percent of one core. A film's chapters are
+  left out (they came out as a third, text track), and B-frames are
+  written as negative composition offsets, not an edit list, which a
+  MediaSource ignores (the picture ran 83 ms behind the sound). ffmpeg
+  runs at most three pieces and 64 MiB ahead of what the window asked
+  for (it read a whole film into memory before); a piece not made in 20
+  seconds is asked for again, never taken for the end of the film.
 - Subtitles (`core/movies/core/src/subtitles.rs`): sidecar SRT and
   WebVTT files beside a video and a Matroska file's text tracks (SRT,
   ASS/SSA with their styling dropped, WebVTT; read from its clusters,

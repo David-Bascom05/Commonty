@@ -144,7 +144,7 @@ pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from:
     // a keyframe at every segment's start, so each segment plays alone
     a.extend(["-force_key_frames".into(), format!("expr:gte(t,n_forced*{SEGMENT_SECONDS})")]);
     a.extend(["-c:a".into(), "aac".into(), "-ac".into(), "2".into(), "-b:a".into(), "160k".into()]);
-    a.extend(["-f".into(), "mp4".into(), "-movflags".into(), "frag_keyframe+empty_moov+default_base_moof".into(),
+    a.extend(["-map_chapters".into(), "-1".into(), "-f".into(), "mp4".into(), "-movflags".into(), MOVFLAGS.into(),
         "-frag_duration".into(), format!("{}", u64::from(SEGMENT_SECONDS) * 1_000_000), "pipe:1".into()]);
     Ok(a)
 }
@@ -165,9 +165,25 @@ fn copy_args(input: &str, container: &str, from: f64, audio: Option<u32>, copy: 
         a.extend(["-c:a", "aac", "-ac", "2", "-b:a", "160k"].map(String::from));
     }
     // AC-3 and E-AC-3 name their stream only in their first packet: the moov waits for it
-    a.extend(["-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "pipe:1"].map(String::from));
+    a.extend(["-map_chapters", "-1", "-f", "mp4", "-movflags"].map(String::from));
+    // From a seek, the film's own times in each fragment (`frag_discont`):
+    // ffmpeg would otherwise start the fragments at 0 behind an edit list,
+    // which a MediaSource ignores, and the film from there played at its
+    // start (a seek or a resume showed the wrong place, then ran out). Not
+    // from the start, where a B-frame's or a sound's priming time before 0
+    // would be written as a time near 2^64
+    let discont = if from > 0.0 { "+frag_discont" } else { "" };
+    a.extend([format!("{MOVFLAGS}+delay_moov{discont}"), "pipe:1".into()]);
     Ok(a)
 }
+
+/// Fragmented MP4 as a MediaSource plays it. A film's chapters would come
+/// out as a third, text track the window has no use for (`-map_chapters
+/// -1` above). B-frames make the first picture's time later than its
+/// decoding: written as negative composition offsets
+/// (`negative_cts_offsets`), not as an edit list, which a MediaSource
+/// ignores, so the picture would run two frames behind the sound.
+pub const MOVFLAGS: &str = "frag_keyframe+empty_moov+default_base_moof+negative_cts_offsets";
 
 /// Seconds read before a seek when a picture subtitle is burned in: longer
 /// than one stays on screen.
