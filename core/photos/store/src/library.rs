@@ -240,6 +240,8 @@ pub struct Made<'a> {
     renditions: Option<commonty_photos_render::Renditions>,
     details: exif::Details,
     duration_ms: u32,
+    // a video's own record of when it was made (its mvhd)
+    created: Option<i64>,
 }
 
 enum Body<'a> {
@@ -295,9 +297,10 @@ pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static> {
         _ => kept::keep(&bytes, &[]),
     };
     let duration_ms = if kind == Kind::Video { mp4::duration_ms(&bytes).and_then(|d| u32::try_from(d).ok()).unwrap_or(0) } else { 0 };
+    let created = if kind == Kind::Video { mp4::created(&bytes) } else { None };
     Made {
         fp: fingerprint::of(fp_key, &bytes), renditions: commonty_photos_render::make(&bytes).ok(), details: exif::read(&bytes),
-        len: bytes.len() as u64, kind, body: Body::Kept(kept), duration_ms, original: Some(bytes), up,
+        len: bytes.len() as u64, kind, body: Body::Kept(kept), duration_ms, created, original: Some(bytes), up,
     }
 }
 
@@ -364,8 +367,10 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
         None => kept::stored_head(len, &hash),
     };
     let duration_ms = plan.as_ref().and_then(|p| p.duration_ms).and_then(|d| u32::try_from(d).ok()).unwrap_or(0);
+    // its index moved (the plan's), or at its start already (the first bytes)
+    let created = if kind == Kind::Video { plan.as_ref().and_then(|p| mp4::moov_created(&p.moov)).or_else(|| mp4::created_head(&first)) } else { None };
     Ok(Made {
-        fp: fp.finish(), renditions: None, details: exif::read(&first), len, kind, duration_ms, original: None,
+        fp: fp.finish(), renditions: None, details: exif::read(&first), len, kind, duration_ms, created, original: None,
         body: Body::Streamed { open, head, plan, rest: *rest.finalize().as_bytes() }, up,
     })
 }
@@ -405,7 +410,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     let (up, d) = (&m.up, &m.details);
     let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height)).unwrap_or((d.width.unwrap_or(0), d.height.unwrap_or(0)));
     let item = Item {
-        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
+        id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
         bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
         name: up.name.clone(), kind: format!("{:?}", m.kind).to_lowercase(), camera: d.camera.clone(),
         place: match (up.given.place, d.lat, d.lon) {
@@ -725,6 +730,10 @@ impl Photos {
         self.tiles.put(name, bytes.clone());
         Ok(bytes)
     }
+
+    /// Whether the grid has a picture for this entry: none for what this
+    /// device cannot draw (a video, HEIC, a file too large to read whole).
+    pub fn has_tile(&self, id: &[u8; 32]) -> bool { self.packs.at.contains_key(&at_key(Size::Grid, id)) }
 
     /// Whether a pack is held here (memory or the recent cache), without
     /// reading it: what is drawn first (photos.md, Browsing).

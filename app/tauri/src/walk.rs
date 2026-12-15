@@ -89,6 +89,8 @@ struct World {
     // the same for every call that would reach a service (all but the
     // device's own: status, unlock, lock, activity, settings)
     net_slow_ms: u64,
+    // bundles waiting to go up to the boxes, and the last upload's error
+    uploads: (u64, Option<String>),
     // a status read whose answer comes this much later, read as the call
     // began: a settings write can land between the two
     status_slow_ms: u64,
@@ -108,6 +110,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     net_slow_ms: 0,
     status_slow_ms: 0,
     space: None,
+    uploads: (0, None),
 });
 
 // the window, for what the app tells the page on its own (online.rs)
@@ -158,6 +161,7 @@ fn status_now() -> Value {
         "developer": cfg!(desktop),
         // the walk's account has Games too, with a server running
         "apps": ["mail", "files", "photos", "movies", "git", "games"],
+        "uploads": { "waiting": w.uploads.0, "error": w.uploads.1 },
     })
 }
 
@@ -860,6 +864,15 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(ms) = value["statusSlow"].as_u64() {
             w.status_slow_ms = ms;
         }
+        if let Some(n) = value["uploadsWaiting"].as_u64() {
+            w.uploads = (n, value["uploadsError"].as_str().map(String::from));
+        }
+        if let Some(on) = value["photosNoPlaces"].as_bool() {
+            PHOTOS_NO_PLACES.store(on, Ordering::SeqCst);
+        }
+        if let Some(on) = value["photosNoTiles"].as_bool() {
+            PHOTOS_NO_TILES.store(on, Ordering::SeqCst);
+        }
         // stock git pushes through the walk's own agent, as through the app's
         if let Some(repo) = value["gitPush"].as_str() {
             walk_git()?.push_example(repo)?;
@@ -975,14 +988,14 @@ fn desktop() -> Vec<Step> {
         // a show opened in the ribbon, Play on its next episode, a seek
         s("Movies", "window.__movies = { first: -1, play: -1, seek: -1 }; import('./app.js').then((m) => m.go('movies'))", "=document.querySelector('.mv-hero') && document.querySelectorAll('.mv-card').length > 8 && window.__movies.first >= 0"),
         s("MoviesFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__movies.first)} ms`) && window.__movies.first < 100"),
-        s("MoviesRibbon", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t').textContent === 'Severance').click()", "=document.querySelectorAll('.mv-ribbon .mv-ep').length === 6 && document.querySelector('.mv-ep[aria-current=true] .n')?.textContent === '4'"),
-        s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-r-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
+        s("MoviesRibbon", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t').textContent === 'Severance').click()", "=document.querySelectorAll('.mv-title .mv-ep').length === 6 && document.querySelector('.mv-ep[aria-current=true] .n')?.textContent === '4'"),
+        s("MoviesPlay", "setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Start over').click(), 500)", "=(window.__note = `play starts ${Math.round(window.__movies.play)} ms`) && window.__movies.play >= 0 && window.__movies.play < 300 && document.querySelector('.mv-player video').videoWidth > 0"),
         s("MoviesSeek", "(() => { window.__movies.seek = -1; document.querySelector('.mv-player video').currentTime = 2; })()", "=(window.__note = `seek ${Math.round(window.__movies.seek)} ms`) && window.__movies.seek >= 0 && window.__movies.seek < 100"),
-        s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-ribbon')"),
+        s("MoviesClose", "document.querySelector('.mv-player .mv-p-top button').click()", "=!document.querySelector('.mv-player') && document.querySelector('.mv-title')"),
         // closed while a seek's bytes are still on their way: the window's
         // player is let go at once (2026-12-12: closed players kept their
         // decoders and sound output running, about 40 MB each)
-        s("MoviesCloseMidRead", "(async () => { window.__mvClosed = null; [...document.querySelectorAll('.mv-r-actions button')].find((b) => b.textContent === 'Start over').click(); for (let i = 0; i < 500 && !(document.querySelector('.mv-player video')?.currentTime > 0.1); i++) await new Promise((r) => setTimeout(r, 10)); const v = document.querySelector('.mv-player video'); v.currentTime = 7; window.__mvClosed = v; document.querySelector('.mv-player .mv-p-top button').click(); })()", "=window.__mvClosed && !document.querySelector('.mv-player') && document.querySelector('.mv-ribbon') && !window.__mvClosed.getAttribute('src') && window.__mvClosed.networkState === HTMLMediaElement.NETWORK_EMPTY"),
+        s("MoviesCloseMidRead", "(async () => { window.__mvClosed = null; [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Start over').click(); for (let i = 0; i < 500 && !(document.querySelector('.mv-player video')?.currentTime > 0.1); i++) await new Promise((r) => setTimeout(r, 10)); const v = document.querySelector('.mv-player video'); v.currentTime = 7; window.__mvClosed = v; document.querySelector('.mv-player .mv-p-top button').click(); })()", "=window.__mvClosed && !document.querySelector('.mv-player') && document.querySelector('.mv-title') && !window.__mvClosed.getAttribute('src') && window.__mvClosed.networkState === HTMLMediaElement.NETWORK_EMPTY"),
         // Movies never blank (2026-12-11: an empty library stayed blank while
         // the client was out on a sync): TMDB slow then failing changes
         // nothing drawn and says nothing; a library slow to open shows its
@@ -993,8 +1006,22 @@ fn desktop() -> Vec<Step> {
         s("MoviesSlowOpened", "", "=document.querySelectorAll('.mv-card').length > 8 && !document.querySelector('.mv-status') && window.__movies.first >= 0"),
         s("MoviesOpenFails", "__w.world({ moviesOpenMs: 0, moviesOpenFails: true, moviesEmpty: true }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=[...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && document.querySelector('.mv-status span')?.textContent === 'The library did not open: locked' && [...document.querySelectorAll('.mv-status button')].some((b) => b.textContent === 'Try again') && !document.querySelector('.mv-empty')"),
         s("MoviesEmpty", "__w.world({ moviesOpenFails: false }).then(() => __w.click('.mv-status button', 'Try again'))", "=document.querySelector('.mv-empty')?.textContent === 'Nothing here yet. Import films and shows.' && [...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && !document.querySelector('.mv-status') && !document.querySelector('.mv-card')"),
-        s("MoviesEmptyImport", "__w.click('.mv-head .mv-btn', 'Import')", "=document.querySelector('.mv-main.narrow .mv-head h1')?.textContent === 'Import'"),
         s("MoviesFull", "__w.world({ moviesEmpty: false }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); return import('./app.js'); }).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
+        // Add to Movies (David 2026-12-14): a popup over the library, the
+        // library drawn behind it, the header above the veil and working;
+        // Esc closes it
+        s("MoviesImportOpen", "__w.click('.mv-head .mv-btn', 'Import')", "=(() => { const p = document.querySelector('.mv-pop'); if (!p || p.querySelector('h2')?.textContent !== 'Add to Movies') return false; const v = document.querySelector('.mv-layer > .mv-veil').getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(), r = p.getBoundingClientRect(); const lib = document.querySelector('.mv-main'); return Math.abs(v.top - h.bottom) < 2 && getComputedStyle(lib).visibility === 'visible' && lib.inert && document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2)?.closest('c-header') && Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 4 && document.querySelector('.mv-drop')?.textContent.includes('Drop films or a show folder') && document.querySelector('.mv-pop-foot')?.textContent.includes('Uploads keep going if you close this'); })()"),
+        s("MoviesImportEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-pop') && !document.querySelector('.mv-main').inert"),
+        s("MoviesImportPicked", "__w.click('.mv-head .mv-btn', 'Import'); setTimeout(() => __w.click('.mv-drop .mv-btn', 'Choose files'), 300)", "=document.querySelectorAll('.mv-import li').length === 2 && [...document.querySelectorAll('.mv-pop-foot button')].some((b) => b.textContent === 'Add 2 films') && document.querySelector('.mv-import .file')?.textContent === 'Sintel.2010.1080p.mkv · 1.1 GB · Film'"),
+        // added, then closed: the upload goes on, its progress on the covers
+        s("MoviesImportAdding", "__w.click('.mv-pop-foot button', 'Add 2 films')", "=!document.querySelector('.mv-pop') && document.querySelectorAll('.mv-shelf.adding .mv-card.adding .mv-progress i').length === 2"),
+        s("MoviesImportProgress", "", "=(() => { const w = [...document.querySelectorAll('.mv-card.adding .mv-progress i')].map((i) => parseFloat(i.style.width)); return w.length === 2 && w.every((x) => x > 10); })()"),
+        s("MoviesImportDone", "", "=!document.querySelector('.mv-shelf.adding') && document.querySelectorAll('.mv-card').length > 8"),
+        // a title's ribbon over the library: the same veil, below the header
+        s("MoviesRibbonVeil", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=(() => { const v = document.querySelector('.mv-ribbon-wrap > .mv-veil')?.getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(); return v && Math.abs(v.top - h.bottom) < 2 && getComputedStyle(document.querySelector('.mv-main')).visibility === 'visible' && document.querySelector('.mv-title'); })()"),
+        s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
+        s("MoviesRibbonFilm", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=document.querySelector('.mv-title .mv-t-copy h2')?.textContent === 'Charade' && document.activeElement?.classList.contains('white') && Math.abs(document.querySelector('.mv-title').getBoundingClientRect().width - 880) < 2"),
+        s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
         // an iPhone's HEVC video plays in this window too
         s("VideoHevc", "(() => { window.__videoStarted = -1; import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'eeee', month: 202512, media: 1, tapped: performance.now() })); })()", "=(window.__note = `HEVC starts ${Math.round(window.__videoStarted)} ms, ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
         // a file this window cannot play says so and offers the original
@@ -1048,6 +1075,12 @@ fn desktop() -> Vec<Step> {
         // the device cannot answer: the grid as last read stays, with a quiet word
         s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile img').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile img').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
         s("PhotosImportDone", "__w.world({ photosOpenFails: false })", "=document.querySelectorAll('.ph-tile img').length > 10 && document.querySelector('.ph-note')?.textContent === ''"),
+        // a month whose newest photos and videos have no picture the grid
+        // can draw (videos, HEIC: David's library, 2026-12-14, a screen of
+        // empty space under its first month): each drawn as what it is,
+        // nothing on screen left empty
+        s("PhotosNoTiles", "__w.world({ photosNoTiles: true }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc || sc.scrollTop > 0) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); const none = on.filter((t) => t.classList.contains('none')); window.__note = `${on.length} tiles on screen, ${none.length} without a picture`; return on.length > 10 && none.length > 10 && on.every((t) => t.querySelector('img') || (t.classList.contains('none') && getComputedStyle(t).backgroundColor !== 'rgba(0, 0, 0, 0)' && t.querySelector('.icon'))) && none.some((t) => t.querySelector('.ph-dur')); })()"),
+        s("PhotosNoTilesDone", "__w.world({ photosNoTiles: false }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=document.querySelectorAll('.ph-tile img').length > 10 && !document.querySelector('.ph-tile.none')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // shared albums (photos.md, Sharing): the list, an album, a photo,
         // adding and taking out photos, and who sees it, each timed
@@ -1064,15 +1097,20 @@ fn desktop() -> Vec<Step> {
         s("SharedUninvite", "__w.click('.ph-person[data-key^=\"0404\"] .ph-btn', 'Remove'); setTimeout(() => { if (document.querySelector('c-pin#album-pin-remove')) { __w.type('#album-pin-remove input', '123456'); __w.click('.ph-person .ph-btn', 'Confirm'); } }, 300)", "=document.querySelectorAll('.ph-person').length === 2"),
         // Hidden asks for the device's PIN on its own page, opens with it,
         // and locks again once left
-        s("HiddenAsk", "window.__hiddenClosed = false; __w.world({ needsPin: true }).then(() => __w.click('.ph-nav button', 'Hidden'))", "=document.querySelector('c-pin#hidden-pin') && !document.querySelector('.ph-tile')"),
-        s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Show hidden photos')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile img') && !document.querySelector('c-pin#hidden-pin')"),
+        s("HiddenAsk", "window.__hiddenClosed = false; __w.world({ needsPin: true }).then(() => __w.click('.ph-nav button', 'Hidden'))", "=document.querySelector('.ph-ask c-pin#hidden-pin') && !document.querySelector('.ph-tile') && document.querySelectorAll('.ph-veil span').length >= 40 && !document.querySelector('.ph-veil img') && (() => { const a = document.querySelector('.ph-ask').getBoundingClientRect(), m = document.querySelector('.ph-locked').getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (m.left + m.right) / 2) < 4 && Math.abs((a.top + a.bottom) / 2 - (m.top + m.bottom) / 2) < 4; })()"),
+        s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Unlock')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile img') && !document.querySelector('c-pin#hidden-pin')"),
         s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
         s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
         // the map (photos.md, Map): MapLibre from the app's own files, its
         // worker from the app's origin under the content policy, the
         // clusters drawn, and the page's own OpenStreetMap credit
         s("PhotoMap", "window.__mapErrors = window.__errors.length; __w.click('.ph-nav button', 'Map')", "=(window.__note = `map drew ${document.querySelector('.ph-map')?.dataset.drawn}, errors ${window.__errors.slice(window.__mapErrors).join(' | ')}`) && +document.querySelector('.ph-map')?.dataset.drawn >= 2 && window.__errors.length === window.__mapErrors && document.querySelector('.ph-map-credit')?.textContent === '© OpenStreetMap' && !document.querySelector('.maplibregl-ctrl-attrib')"),
-        s("PhotoTrashSettings", "__w.click('.ph-nav button', 'Backup and Trash')", "#trash-days"),
+        // no planet on the fleet and no photo with a place (David
+        // 2026-12-14: a blank map in 0.13): the world built into the app,
+        // land drawn, and it zooms
+        s("PhotoMapWorld", "__w.world({ photosNoPlaces: true }).then(() => { __w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })", "=(window.__note = `land ${document.querySelector('.ph-map')?.dataset.land} from ${document.querySelector('.ph-map')?.dataset.from}`) && document.querySelector('.ph-map')?.dataset.from === 'world' && +document.querySelector('.ph-map').dataset.land > 0 && document.querySelector('.ph-map').dataset.drawn === '0' && document.querySelector('.ph-map canvas')"),
+        s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
+        s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
@@ -1181,7 +1219,12 @@ fn desktop() -> Vec<Step> {
         s("AdminBoxesSlow", "__w.world({ netSlow: 800 }).then(() => __w.click('c-sidenav button', 'Account'))", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account'"),
         s("AdminBoxesCold", "(() => { window.__boxes = -1; const t = performance.now(); __w.click('c-sidenav button', 'Admin'); const tick = () => { if ([...document.querySelectorAll('.fleet-boxes c-row')].some((r) => r.textContent.includes('Added by ann') && r.querySelector('c-badge')?.textContent === 'Removed') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('Your key for box records') && r.querySelector('c-badge')?.textContent === 'Published')) window.__boxes = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()", "=window.__boxes >= 0 && window.__boxes < 300"),
         s("AdminBoxesFast", "__w.world({ netSlow: 0 })", ".fleet-boxes c-row"),
-        s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", ".storage:not([hidden]) .meter"),
+        // Settings, Storage (David 2026-12-14: missing in 0.13): what the
+        // account stores, what this device keeps, and its uploads as they go
+        s("SettingsStorage", "__w.click('c-sidenav button', 'Storage')", "=document.querySelector('.storage-tab .storage:not([hidden]) .meter') && document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && [...document.querySelectorAll('.storage-tab select')].some((x) => x.ariaLabel === 'Keep recently viewed')"),
+        s("SettingsUploadsWaiting", "__w.world({ uploadsWaiting: 3, uploadsError: 'box-9b1c did not answer' })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === '3 waiting' && document.querySelector('.storage-tab c-row.uploads .meta')?.textContent === 'box-9b1c did not answer'"),
+        s("SettingsUploadsDone", "__w.world({ uploadsWaiting: 0 })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && !document.querySelector('.storage-tab c-row.uploads .meta')"),
+        s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter')"),
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
         s("FleetBoxResumed", "__w.click('.joined-boxes c-row .act', 'Resume')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Active'"),
@@ -1199,9 +1242,9 @@ fn desktop() -> Vec<Step> {
         // Photos is allowed with a scope chosen in the question: read only, one album
         s("DeveloperPhotosAsk", "__w.world({ agentAskPhotos: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'darktable wants to use Photos' && document.querySelectorAll('#agent-ask .ask-choice input').length === 4"),
         s("DeveloperPhotosScope", "__w.click('#agent-ask .ask-choice label', 'These albums'); setTimeout(() => __w.click('#agent-ask .ask-albums label', 'Grandma 90'), 200); setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1300); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1600)", "=!document.querySelector('#agent-ask') && document.querySelector('.tab.developer')?.textContent.includes('Photos: read only, 1 album')"),
-        s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
         // nothing viewed need be kept on this device (photos.md, Browsing)
-        s("SettingsKeepNothing", "", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
+        s("SettingsKeepNothing", "__w.click('c-sidenav button', 'Storage')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
+        s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
         s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),
@@ -1549,7 +1592,8 @@ fn walk_summary(month_of: impl Fn(u32) -> u32) -> Value {
 fn walk_month(m: u32) -> Value {
     let n = if m == 202512 { month_count(0) } else { PER_MONTH };
     json!((0..n).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
-        "offset": 0, "w": 4000, "h": 3000, "media": u8::from(i % 37 == 5), "flags": u8::from(i % 11 == 0), "duration": 42_000 })).collect::<Vec<_>>())
+        "offset": 0, "w": 4000, "h": 3000, "media": u8::from(i % 37 == 5 || (no_tile(m, i) && i % 2 == 0)), "flags": u8::from(i % 11 == 0), "duration": 42_000,
+        "tile": !no_tile(m, i) })).collect::<Vec<_>>())
 }
 fn photos(action: &Value) -> Result<Value, String> {
     let month_of = |k: u32| 202512 - (k / 12) * 100 - (k % 12);
@@ -1583,12 +1627,14 @@ fn photos(action: &Value) -> Result<Value, String> {
             { "id": "b".repeat(32), "name": "Acadia 2025", "count": 212, "cover": photo_id(202511, 9), "items": [] }])),
         d if d.starts_with("shared") => shared_album(action),
         // the map: five photos in Boston, close enough to cluster, and one in London
+        "places" if PHOTOS_NO_PLACES.load(Ordering::SeqCst) => Ok(json!([])),
         "places" => Ok(json!((0..6).map(|i| if i < 5 {
             json!([photo_id(202512, i), 42.36 + f64::from(i) * 0.001, -71.06, 1_764_000_000_i64 - i64::from(i)])
         } else {
             json!([photo_id(202512, i), 51.5, -0.12, 1_764_000_000_i64])
         }).collect::<Vec<_>>())),
-        "mapStatus" => Ok(json!({ "check": null, "verifying": null, "sign": null })),
+        // no planet on the walk's fleet: the page draws the built-in world
+        "mapStatus" => Ok(json!({ "check": null, "verifying": null, "sign": null, "planet": false })),
         _ => Ok(json!({ "ok": true })),
     }
 }
@@ -1604,6 +1650,13 @@ const IMPORT_TOTAL: u32 = 4550;
 static IMPORTING: AtomicBool = AtomicBool::new(false);
 static IMPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static PHOTOS_OPEN_FAILS: AtomicBool = AtomicBool::new(false);
+// a library with no photo that has a place: the map still draws the world
+static PHOTOS_NO_PLACES: AtomicBool = AtomicBool::new(false);
+// the newest month's first photos and videos with no grid picture (videos,
+// HEIC): what David's library opened on
+static PHOTOS_NO_TILES: AtomicBool = AtomicBool::new(false);
+const NO_TILES: u32 = 120;
+fn no_tile(month: u32, i: u32) -> bool { PHOTOS_NO_TILES.load(Ordering::SeqCst) && month == 202512 && i < NO_TILES }
 // A device that keeps nothing (photos.md, Browsing): each month's pack of
 // tiles read from the boxes the first time it is drawn, PACK_FETCH each, as
 // a device on the home network reads one; one read per pack, packs at once,
@@ -1798,6 +1851,10 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     match size {
         "g" | "g2" => {
+            let num = |h: Option<&str>| h.and_then(|h| u32::from_str_radix(h, 16).ok());
+            if let (Some(m), Some(i)) = (num(id.get(..32)), num(id.get(32..))) {
+                if no_tile(m, i) { return Err("no tile for that photo".into()); }
+            }
             let ready = {
                 // the pack's month: the id's first half (photo_id)
                 let mut c = PHOTOS_COLD.lock().unwrap_or_else(|e| e.into_inner());
@@ -1809,6 +1866,8 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
         "s" => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
+        // the map's built-in world, as the app serves it
+        "w" => Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)),
         // a shared album's tile or screen picture
         "a" if rest.contains("/t/") => Ok((walk_tiles(512)[n % 16].clone(), "image/jpeg", true)),
         "a" if rest.contains("/s/") => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),

@@ -113,6 +113,55 @@ pub fn moov_duration_ms(b: &[u8]) -> Option<u64> {
     None
 }
 
+/// When a video was made, from its movie header (`mvhd`, seconds since
+/// 1904 UTC), wherever its index sits: what dates a video with no other
+/// record of it, rather than when its file was copied. None for a file
+/// without one, or a clock never set (0, before 1995, after 2100).
+pub fn created(b: &[u8]) -> Option<i64> {
+    let (_, at, len) = boxes(b)?.into_iter().find(|x| &x.0 == b"moov")?;
+    moov_created(b.get(at..at + len)?)
+}
+
+/// The same from a file's first bytes only (a file too large to read
+/// whole): its index must start in them, its movie header with it.
+pub fn created_head(b: &[u8]) -> Option<i64> {
+    let mut at = 0usize;
+    for _ in 0..MOST_BOXES {
+        let size32 = u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?);
+        if b.get(at + 4..at + 8)? == b"moov" { return moov_created(&b[at..]); }
+        let len = match size32 {
+            1 => usize::try_from(u64::from_be_bytes(b.get(at + 8..at + 16)?.try_into().ok()?)).ok()?,
+            n if n >= 8 => n as usize,
+            _ => return None,
+        };
+        at = at.checked_add(len)?;
+    }
+    None
+}
+
+/// The same from the moov box alone.
+pub fn moov_created(b: &[u8]) -> Option<i64> {
+    let head = if u32::from_be_bytes(b.get(..4)?.try_into().ok()?) == 1 { 16 } else { 8 };
+    let moov = b.get(head..)?;
+    let mut i = 0usize;
+    while i + 8 <= moov.len() {
+        let size = u32::from_be_bytes(moov[i..i + 4].try_into().ok()?) as usize;
+        if size < 8 || i + size > moov.len() { return None; }
+        if &moov[i + 4..i + 8] == b"mvhd" {
+            let m = &moov[i + 8..i + size];
+            let t = match m.first()? {
+                0 => i64::from(u32::from_be_bytes(m.get(4..8)?.try_into().ok()?)),
+                1 => i64::try_from(u64::from_be_bytes(m.get(4..12)?.try_into().ok()?)).ok()?,
+                _ => return None,
+            };
+            let unix = t - 2_082_844_800;
+            return (788_918_400..4_102_444_800).contains(&unix).then_some(unix);
+        }
+        i += size;
+    }
+    None
+}
+
 /// Where a kept video's playable file starts inside its kept form's body:
 /// a streamable kept form carries the original moov's place first.
 pub fn playable_at(codec: u8) -> u64 { if codec == ID { 8 } else { 0 } }
@@ -314,6 +363,33 @@ pub(crate) mod tests {
         v0[12..16].copy_from_slice(&0u32.to_be_bytes());
         assert_eq!(duration_ms(&[bx(b"ftyp", b"isom"), bx(b"moov", &bx(b"mvhd", &v0))].concat()), None);
         assert_eq!(duration_ms(b"not a video"), None);
+    }
+
+    #[test]
+    fn a_video_says_when_it_was_made() {
+        // 2024-09-24 18:00 UTC, in seconds since 1904, version 0 and 1
+        let at: i64 = 1_727_200_800;
+        let mut v0 = vec![0u8; 100];
+        v0[4..8].copy_from_slice(&((at + 2_082_844_800) as u32).to_be_bytes());
+        let file = [bx(b"ftyp", b"isom"), bx(b"moov", &bx(b"mvhd", &v0)), bx(b"mdat", &[1; 8])].concat();
+        assert_eq!(created(&file), Some(at));
+        let mut v1 = vec![0u8; 112];
+        v1[0] = 1;
+        v1[4..12].copy_from_slice(&((at + 2_082_844_800) as u64).to_be_bytes());
+        let file = [bx(b"ftyp", b"isom"), bx(b"mdat", &[1; 8]), bx(b"moov", &[bx(b"trak", &[]), bx(b"mvhd", &v1)].concat())].concat();
+        assert_eq!(created(&file), Some(at));
+        // a clock never set: 1904, 1970
+        v0[4..8].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(created(&[bx(b"ftyp", b"isom"), bx(b"moov", &bx(b"mvhd", &v0))].concat()), None);
+        v0[4..8].copy_from_slice(&2_082_844_800u32.to_be_bytes());
+        assert_eq!(created(&[bx(b"ftyp", b"isom"), bx(b"moov", &bx(b"mvhd", &v0))].concat()), None);
+        assert_eq!(created(b"not a video"), None);
+        // the first bytes of a file too large to read whole, its index first
+        v0[4..8].copy_from_slice(&((at + 2_082_844_800) as u32).to_be_bytes());
+        let file = [bx(b"ftyp", b"isom"), bx(b"moov", &[bx(b"mvhd", &v0), bx(b"trak", &[0; 4000])].concat()), bx(b"mdat", &[1; 8])].concat();
+        assert_eq!(created(&file[..300]), None);
+        assert_eq!(created_head(&file[..300]), Some(at));
+        assert_eq!(created_head(b"not a video at all"), None);
     }
 
     #[test]

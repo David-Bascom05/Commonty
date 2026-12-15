@@ -301,23 +301,7 @@ function size(n) {
 
 // the member's own boxes and what the account stores (app/NOTES.md, Hardware)
 function hardware() {
-  const used = el("span", { className: "used" });
-  const fill = el("div", { className: "fill" });
-  const meter = el("div", { className: "meter", role: "meter", ariaLabel: "Storage used" }, fill);
-  const storage = el("section", { className: "card storage", hidden: true },
-    el("div", { className: "storage-head" }, el("h2", { text: "Storage" }), used), meter);
   const boxes = rows(el("div", { className: "empty", text: "Loading…" }));
-  const drawUsage = async () => {
-    let u;
-    try { u = await invoke("storage_usage"); } catch { storage.hidden = true; return; }
-    used.replaceChildren(size(u.used), el("span", { text: ` of ${size(u.limit)}` }));
-    const pct = u.limit ? Math.min(100, (u.used / u.limit) * 100) : 0;
-    fill.style.width = `${pct}%`;
-    meter.ariaValueMin = "0";
-    meter.ariaValueMax = String(u.limit);
-    meter.ariaValueNow = String(u.used);
-    storage.hidden = false;
-  };
   const draw = async () => {
     let list;
     try { list = await invoke("my_boxes"); }
@@ -372,10 +356,9 @@ function hardware() {
       return row;
     }));
   };
-  drawUsage();
   draw();
   drawJoined();
-  return el("div", { className: "tab" }, storage, section("Your boxes", boxes,
+  return el("div", { className: "tab" }, section("Your boxes", boxes,
     el("c-button", { label: "Add a box", variant: "secondary", size: "small", onclick: () => go("addBox") })),
     section("In the fleet", joined));
 }
@@ -393,6 +376,50 @@ function pinRow() {
   return row;
 }
 
+// What the account stores, what this device keeps of it, and what waits
+// to go up to the boxes
+let uploadsTimer = 0;
+function storageTab() {
+  const s = status.settings;
+  const used = el("span", { className: "used" });
+  const fill = el("div", { className: "fill" });
+  const meter = el("div", { className: "meter", role: "meter", ariaLabel: "Storage used" }, fill);
+  const usage = el("section", { className: "card storage", hidden: true },
+    el("div", { className: "storage-head" }, el("h2", { text: "Used" }), used), meter);
+  invoke("storage_usage").then((u) => {
+    used.replaceChildren(size(u.used), el("span", { text: ` of ${size(u.limit)}` }));
+    fill.style.width = `${u.limit ? Math.min(100, (u.used / u.limit) * 100) : 0}%`;
+    meter.ariaValueMin = "0";
+    meter.ariaValueMax = String(u.limit);
+    meter.ariaValueNow = String(u.used);
+    usage.hidden = false;
+  }, () => {});
+  // what is kept of recently viewed things held on the boxes (photos,
+  // films' pictures, the map), least recently used going first; none at 0
+  const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
+  if (!sizes.includes(s.cacheMb)) sizes.push(s.cacheMb);
+  const mb = (n) => (n === 0 ? "Nothing" : n >= 1000 ? `${n / 1000} GB` : `${n} MB`);
+  const keep = el("select", { className: "lock-after", ariaLabel: "Keep recently viewed", onchange: () => setting("cacheMb", Number(keep.value)) },
+    ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mb(n) })));
+  keep.value = String(s.cacheMb);
+  // uploads as they go: read again while the tab is open
+  const uploads = el("c-row", { icon: "upload", title: "Uploads", className: "uploads" });
+  const drawUploads = (u) => uploads.update({ meta: u?.error ?? "",
+    badge: u?.waiting ? `${u.waiting.toLocaleString()} waiting` : "Up to date",
+    badgeTone: u?.error ? "amber" : u?.waiting ? "grey" : "green" });
+  drawUploads(status.uploads);
+  clearTimeout(uploadsTimer);
+  const again = () => {
+    uploadsTimer = setTimeout(() => {
+      if (!uploads.isConnected) return;
+      invoke("status").then((st) => { if (uploads.isConnected) drawUploads(st.uploads); }, () => {}).finally(again);
+    }, 3000);
+  };
+  again();
+  return el("div", { className: "tab storage-tab" }, usage,
+    section("On this device", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }), uploads)));
+}
+
 function device() {
   const s = status.settings;
   const toggle = (label, on, name) => {
@@ -406,23 +433,11 @@ function device() {
   const idle = el("select", { className: "lock-after", ariaLabel: "Lock after", onchange: () => setting("idleMinutes", Number(idle.value)) },
     ...minutes.sort((a, b) => a - b).map((m) => el("option", { value: String(m), text: words(m) })));
   idle.value = String(s.idleMinutes);
-  // what is kept of recently viewed things held on the boxes (photos,
-  // films' pictures, the map), least recently used going first; none at 0
-  const sizes = [0, 100, 200, 500, 1000, 2000, 5000];
-  if (!sizes.includes(s.cacheMb)) sizes.push(s.cacheMb);
-  const mb = (n) => (n === 0 ? "Nothing" : n >= 1000 ? `${n / 1000} GB` : `${n} MB`);
-  const keep = el("select", { className: "lock-after", ariaLabel: "Keep recently viewed", onchange: () => setting("cacheMb", Number(keep.value)) },
-    ...sizes.sort((a, b) => a - b).map((n) => el("option", { value: String(n), text: mb(n) })));
-  keep.value = String(s.cacheMb);
   return el("div", { className: "tab" },
     section("Running", rows(
       el("c-row", { icon: "power", title: "Start with the computer", end: toggle("Start with the computer", s.autostart, "autostart") }),
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
     section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
-    section("Storage", rows(el("c-row", { icon: "file", title: "Keep recently viewed", end: keep }),
-      el("c-row", { icon: "upload", title: "Uploads", meta: status.uploads?.error ?? undefined,
-        badge: status.uploads?.waiting ? `${status.uploads.waiting.toLocaleString()} waiting` : "Up to date",
-        badgeTone: status.uploads?.error ? "amber" : status.uploads?.waiting ? "grey" : "green" }))),
     lockScreen(s),
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
@@ -510,13 +525,14 @@ export const settings = {
     if (status.account) tabs.push({ key: "apps", label: "Apps", icon: "all" });
     if (status.account && status.apps?.includes("movies") && mineOn("movies")) tabs.push({ key: "movies", label: "Movies", icon: "film" });
     if (status.account?.admin) tabs.push({ key: "admin", label: "Admin", icon: "invite" });
+    if (status.account) tabs.push({ key: "storage", label: "Storage", icon: "upload" });
     if (status.account) tabs.push({ key: "hardware", label: "Hardware", icon: "box" });
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "network", "admin", "hardware"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "network", "admin", "hardware", "storage"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     const shown = status.account ? tabs : tabs.filter((t) => t.key === "device" || t.key === "developer");
@@ -525,7 +541,7 @@ export const settings = {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, network: networkTab, admin, hardware, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, network: networkTab, admin, hardware, storage: storageTab, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));

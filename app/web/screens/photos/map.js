@@ -27,6 +27,8 @@ function maplibre() {
         catch (e) { if (abort.signal.aborted) throw e; return null; }
       };
       if (path.startsWith("tiles/")) return { data: (await get(`${tileBase()}t/${path.slice(6)}`)) ?? empty() };
+      // the world built into the app, while the fleet has no planet
+      if (path.startsWith("world/")) return { data: (await get(`${tileBase()}w/${path.slice(6)}`)) ?? empty() };
       // glyphs: Latin, Greek and Cyrillic ship with the app; every other script from the fleet's glyph pack
       const font = path.slice(7);
       return { data: (await get(`${VENDOR}protomaps/fonts/${font}`)) ?? (await get(`${tileBase()}f/${font}`)) ?? empty() };
@@ -37,6 +39,15 @@ function maplibre() {
 }
 
 const style = (lang) => fetch(`${VENDOR}protomaps/style-${lang}.json`).then((r) => r.json());
+// The fleet's planet when it has one; else the world built into the app,
+// zooms 0 to 4, which MapLibre draws on past 4 (map.rs, WORLD_ZOOM)
+const WORLD_ZOOM = 4;
+let planet = false;
+function drawnFrom(s, fromPlanet) {
+  const out = structuredClone(s);
+  if (!fromPlanet) out.sources.protomaps = { ...out.sources.protomaps, tiles: ["cmap://world/{z}/{x}/{y}"], maxzoom: WORLD_ZOOM };
+  return out;
+}
 const lang = () => (navigator.language.toLowerCase().startsWith("zh") ? "zh-Hans" : "en");
 
 const GREEN = "#1D5C42";
@@ -99,10 +110,10 @@ export const photoMap = {
     const count = el("span", { className: "ph-count" });
     Promise.all([maplibre(), style(lang()), ready().then(() => invoke("photos", { action: { do: "places" } }))]).then(([m, s, places]) => {
       if (!box.isConnected) return;
-      count.textContent = places.length === 1 ? "1 photo with a place" : `${places.length.toLocaleString()} photos with places`;
+      count.textContent = places.length === 1 ? "1 photo with a place" : places.length ? `${places.length.toLocaleString()} photos with places` : "";
       map = new m.Map({
         container: box,
-        style: s,
+        style: drawnFrom(s, planet),
         maxZoom: 18,
         // CJK from the glyph pack too, the same on every system
         localIdeographFontFamily: false,
@@ -111,19 +122,33 @@ export const photoMap = {
         ...(places.length ? { bounds: bounds(places), fitBoundsOptions: { padding: 60, maxZoom: 12 } } : { center: [0, 20], zoom: 1.5 }),
       });
       const shown = map;
-      shown.on("load", () => {
+      shown.on("zoomend", () => { box.dataset.zoom = shown.getZoom().toFixed(2); });
+      zoomIn.onclick = () => shown.zoomIn();
+      zoomOut.onclick = () => shown.zoomOut();
+      // the clusters on every style the map draws (the planet's, or the world's)
+      shown.on("style.load", () => {
         clusters(shown, places);
-        // what is drawn once the map settles: the clusters and single photos on screen
-        shown.once("idle", () => { box.dataset.drawn = shown.queryRenderedFeatures({ layers: ["photo-clusters", "photo-one"] }).length; });
+        // what is drawn once the map settles: the clusters and single photos on screen, and the land
+        shown.once("idle", () => {
+          box.dataset.drawn = shown.queryRenderedFeatures({ layers: ["photo-clusters", "photo-one"] }).length;
+          box.dataset.land = shown.queryRenderedFeatures({ layers: ["earth"] }).length;
+          box.dataset.from = planet ? "planet" : "world";
+        });
       });
-    }, fail);
+      // the planet, once the device says the fleet has one (or no longer)
+      seen = (has) => { if (has !== planet && map === shown) { planet = has; shown.setStyle(drawnFrom(s, has), { diff: false }); } };
+      if (known !== undefined) seen(known);
+    }).catch(fail);
     const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count, el("span", { className: "grow" }));
     // only what needs someone: a map the weekly check could not repair, and on the admin's computer a new version to sign
     const status = el("span", { className: "ph-map-sign" });
     head.append(status);
     const when = (v) => { v = String(v); return new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8)).toLocaleDateString(undefined, { dateStyle: "medium" }); };
+    let seen = null, known;
     const look = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } })).then((st) => {
       if (!page.isConnected) return;
+      known = Boolean(st.planet);
+      if (seen) seen(known); else planet = known;
       const parts = [];
       if (st.check?.bad) parts.push(el("span", { className: "ph-map-warn", text: `${st.check.bad.toLocaleString()} parts of the map are missing on every box` }));
       const v = st.verifying;
@@ -149,7 +174,10 @@ export const photoMap = {
     // the data's licence (ODbL), on the map, opened by the app at its one fixed address
     const osm = el("button", { type: "button", className: "ph-map-credit", text: "© OpenStreetMap",
       onclick: () => invoke("photos", { action: { do: "mapCopyright" } }).catch(fail) });
-    const page = el("div", { className: "ph-page" }, side("map"), el("main", { className: "ph-main ph-main-map" }, head, el("div", { className: "ph-map-wrap" }, box, osm)));
+    const zoomIn = el("button", { type: "button", ariaLabel: "Zoom in", text: "+" });
+    const zoomOut = el("button", { type: "button", ariaLabel: "Zoom out", text: "−" });
+    const page = el("div", { className: "ph-page" }, side("map"), el("main", { className: "ph-main ph-main-map" }, head,
+      el("div", { className: "ph-map-wrap" }, box, el("div", { className: "ph-map-zoom" }, zoomIn, zoomOut), osm)));
     return page;
   },
   leave() { map?.remove(); map = null; sheet?.remove(); sheet = null; },

@@ -71,6 +71,22 @@ pub(crate) fn family(record: &str) -> Result<Namespace, String> {
     Ok(Namespace { record: record.to_string(), service: "movies".into(), thing: hex::encode(blake3::derive_key("commonty movies family library v1", &r)) })
 }
 
+// a file being added, its reads counted as they go (movies_import_state)
+struct Counted<R> { r: R, dir: PathBuf }
+impl<R: std::io::Read> std::io::Read for Counted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.r.read(buf)?;
+        if let Some(st) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&self.dir) { st.reading.2 += n as u64; }
+        Ok(n)
+    }
+}
+
+// files dropped on the window, and when (lib.rs, window_event)
+static DROPPED: Mutex<Option<(Vec<PathBuf>, std::time::Instant)>> = Mutex::new(None);
+pub(crate) fn dropped(paths: Vec<PathBuf>) {
+    *DROPPED.lock().unwrap_or_else(|e| e.into_inner()) = Some((paths, std::time::Instant::now()));
+}
+
 /// What the Import screen picked and how far adding has got, per device.
 #[derive(Default)]
 struct Importing {
@@ -83,6 +99,11 @@ struct Importing {
     current: String,
     errors: Vec<String>,
     running: bool,
+    // each title being added: its name, its files' bytes, how many are up;
+    // what the library shows on its cover until it is in
+    adding: Vec<(String, u64, u64)>,
+    // the file going up now: its title, its length, what of it was read
+    reading: (String, u64, u64),
 }
 fn importing() -> &'static Mutex<HashMap<PathBuf, Importing>> {
     static I: OnceLock<Mutex<HashMap<PathBuf, Importing>>> = OnceLock::new();
@@ -441,6 +462,9 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
         "still": ep.and_then(|e| e.still), "place": place_json(rec.and_then(|r| r.places.get(&v.id))),
         // its length and what MediaSource would be asked for it, as read at import
         "ms": (v.duration_ms > 0).then_some(v.duration_ms), "container": v.container,
+        // its picture's height in words, as read at import
+        "quality": v.tracks.iter().find(|t| t.kind == "video").map(|t| t.width.max(t.height * 16 / 9)).and_then(|w| match w {
+            w if w >= 3800 => Some("4K"), w if w >= 1900 => Some("1080p"), w if w >= 1260 => Some("720p"), w if w > 0 => Some("SD"), _ => None }),
         "mime": commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"),
         "subs": v.subtitles.iter().map(|(lang, _)| lang).collect::<Vec<_>>(),
         // picture subtitles inside the file, burned in by a converter
@@ -727,12 +751,27 @@ impl Device {
         Ok(self.movies_import_state())
     }
 
+    /// What was last dropped on the window, for Add to Movies: only paths
+    /// the system's own drop gave, never ones the page names, and only once.
+    pub(crate) fn movies_import_dropped(&self) -> Result<Value, String> {
+        self.movies_unlocked()?;
+        let paths = DROPPED.lock().unwrap_or_else(|e| e.into_inner()).take()
+            .filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(60)).map(|(p, _)| p).ok_or("nothing was dropped")?;
+        // a folder dropped is a show's, as Add a show picks one
+        let show = paths.len() == 1 && paths[0].is_dir();
+        self.movies_import_picked(paths, show)
+    }
+
     pub(crate) fn movies_import_state(&self) -> Value {
         let all = importing().lock().unwrap_or_else(|e| e.into_inner());
-        let Some(st) = all.get(&self.dir) else { return json!({ "plan": [], "running": false }) };
+        let Some(st) = all.get(&self.dir) else { return json!({ "plan": [], "running": false, "adding": [] }) };
+        let adding: Vec<Value> = st.adding.iter().map(|(name, of, done)| {
+            let now = if st.reading.0 == *name { st.reading.2.min(st.reading.1) } else { 0 };
+            json!({ "name": name, "of": of, "done": done + now })
+        }).collect();
         let plan: Vec<Value> = st.plan.iter().enumerate().map(|(i, t)| json!({ "at": i, "kind": t.kind, "name": t.name, "year": t.year,
-            "files": t.files.iter().zip(&t.parsed).map(|(f, p)| json!({ "name": st.files[*f].1.name, "season": p.season, "episode": p.episode })).collect::<Vec<_>>() })).collect();
-        json!({ "plan": plan, "running": st.running, "done": st.done, "total": st.total, "bytes": st.bytes, "of": st.of, "current": st.current, "errors": st.errors })
+            "files": t.files.iter().zip(&t.parsed).map(|(f, p)| json!({ "name": st.files[*f].1.name, "season": p.season, "episode": p.episode, "size": std::fs::metadata(&st.files[*f].0).map_or(0, |m| m.len()) })).collect::<Vec<_>>() })).collect();
+        json!({ "plan": plan, "running": st.running, "done": st.done, "total": st.total, "bytes": st.bytes, "of": st.of, "current": st.current, "errors": st.errors, "adding": adding })
     }
 
     /// Add what the screen settled on: `titles` [{ at, name, year, kind, skip }].
@@ -757,6 +796,11 @@ impl Device {
             st.of = jobs.iter().map(|j| std::fs::metadata(&j.3).map_or(0, |m| m.len())).sum();
             st.bytes = 0;
             st.errors.clear();
+            st.adding.clear();
+            for j in &jobs {
+                let len = std::fs::metadata(&j.3).map_or(0, |m| m.len());
+                match st.adding.iter_mut().find(|a| a.0 == j.1) { Some(a) => a.1 += len, None => st.adding.push((j.1.clone(), len, 0)) }
+            }
             jobs
         };
         // into the library the window showed when Import ran
@@ -772,7 +816,13 @@ impl Device {
                 let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
                 let title = m.title_for(b, kind, &name, year, now)?;
                 let p = path.clone();
-                let opener = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::BufReader::new(std::fs::File::open(&p)?))) };
+                // each read counted on its title's cover as it goes up
+                let (dir, at) = (self.dir.clone(), name.clone());
+                let opener = move || -> std::io::Result<Box<dyn std::io::Read>> {
+                    let f = std::fs::File::open(&p)?;
+                    if let Some(st) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&dir) { st.reading = (at.clone(), size, 0); }
+                    Ok(Box::new(Counted { r: std::io::BufReader::new(f), dir: dir.clone() }))
+                };
                 let container = file.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
                 // its length and tracks, from its index alone (probe.rs)
                 let local = LocalFile::open(&path);
@@ -809,6 +859,8 @@ impl Device {
             self.movies_import_note(|st| {
                 st.done += 1;
                 st.bytes += size;
+                st.reading = Default::default();
+                if let Some(a) = st.adding.iter_mut().find(|a| a.0 == name) { a.2 += size; }
                 if let Err(e) = &res { st.errors.push(format!("{file}: {e}")); }
             });
         }

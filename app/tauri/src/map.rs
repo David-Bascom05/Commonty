@@ -127,6 +127,7 @@ fn glyphs(device: &Device) -> Result<Arc<(Arc<Reader>, Pack)>, String> {
 /// Forgets the open map, as at a lock.
 pub(crate) fn forget(device: &Device) {
     maps().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
+    planet_seen().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
 }
 
 /// The person changed how much is kept: the cache trimmed to it now, and
@@ -136,13 +137,62 @@ pub(crate) fn recap(device: &Device) {
     public::trim(&device.dir.join("map").join(CACHE_DIR), cap(device));
 }
 
-/// "<z>/<x>/<y>": that vector tile, empty where the map has none.
-pub(crate) fn tile(device: &Device, path: &str) -> Result<Vec<u8>, String> {
+fn zxy(path: &str) -> Result<(u8, u32, u32), String> {
     let mut it = path.split('/');
     let mut num = || it.next().and_then(|s| s.parse::<u32>().ok()).ok_or("no such tile");
     let (z, x, y) = (num()?, num()?, num()?);
-    let z = u8::try_from(z).map_err(|_| "no such tile")?;
+    Ok((u8::try_from(z).map_err(|_| "no such tile")?, x, y))
+}
+
+/// "<z>/<x>/<y>": that vector tile, empty where the map has none.
+pub(crate) fn tile(device: &Device, path: &str) -> Result<Vec<u8>, String> {
+    let (z, x, y) = zxy(path)?;
     Ok(tiles(device)?.tile(z, x, y)?.unwrap_or_default())
+}
+
+// The world at zooms 0 to 4, built in (map/VENDOR): the map the page draws
+// while the fleet has no signed planet, so there is always one to pan and
+// zoom
+static WORLD_FILE: &[u8] = include_bytes!("../map/world.pmtiles");
+/// The built-in world's deepest zoom; MapLibre draws past it from these.
+pub const WORLD_ZOOM: u8 = 4;
+struct World(&'static [u8]);
+impl Source for World {
+    fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, String> {
+        let at = usize::try_from(offset).map_err(|_| "past the world")?;
+        let end = at.checked_add(usize::try_from(len).map_err(|_| "past the world")?).ok_or("past the world")?;
+        self.0.get(at..end).map(<[u8]>::to_vec).ok_or_else(|| "past the world".into())
+    }
+}
+fn world() -> Result<&'static PmTiles<World>, String> {
+    static W: OnceLock<Result<PmTiles<World>, String>> = OnceLock::new();
+    W.get_or_init(|| PmTiles::open(World(WORLD_FILE))).as_ref().map_err(Clone::clone)
+}
+
+/// "<z>/<x>/<y>" of the built-in world, empty where it has none.
+pub(crate) fn world_tile(path: &str) -> Result<Vec<u8>, String> {
+    let (z, x, y) = zxy(path)?;
+    if z > WORLD_ZOOM { return Ok(Vec::new()); }
+    Ok(world()?.tile(z, x, y)?.unwrap_or_default())
+}
+
+// whether the fleet's planet opened, and when that was last asked: a
+// fleet without one is asked again after a while, not at every look
+fn planet_seen() -> &'static Mutex<HashMap<PathBuf, (bool, std::time::Instant)>> {
+    static M: OnceLock<Mutex<HashMap<PathBuf, (bool, std::time::Instant)>>> = OnceLock::new();
+    M.get_or_init(Default::default)
+}
+const PLANET_ASKED_AGAIN: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Whether the fleet's signed planet is there to draw from; if not, the
+/// page draws the built-in world.
+pub(crate) fn planet(device: &Device) -> bool {
+    if let Some((had, at)) = planet_seen().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) {
+        if *had || at.elapsed() < PLANET_ASKED_AGAIN { return *had; }
+    }
+    let has = tiles(device).is_ok();
+    planet_seen().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), (has, std::time::Instant::now()));
+    has
 }
 
 // %XX back to bytes, for a font's name in an address
@@ -261,7 +311,7 @@ pub(crate) fn status(device: &Device) -> Result<serde_json::Value, String> {
         }
         _ => None,
     };
-    Ok(serde_json::json!({ "check": check, "sign": sign, "verifying": verifying }))
+    Ok(serde_json::json!({ "check": check, "sign": sign, "verifying": verifying, "planet": planet(device) }))
 }
 
 /// The admin's device checks the staged record the admin was shown
@@ -315,5 +365,30 @@ mod tests {
         assert_eq!(super::unescape("Noto%20Sans%20Regular/19968-20223.pbf").as_deref(), Some("Noto Sans Regular/19968-20223.pbf"));
         assert_eq!(super::unescape("bad%2"), None);
         assert_eq!(super::unescape("bad%zz"), None);
+    }
+}
+
+#[cfg(test)]
+mod world_tests {
+    // the Map page with no planet on the fleet (David 2026-12-14: a blank
+    // map in 0.13): the built-in world has every tile from zoom 0 to 4,
+    // land drawn in each, and nothing past it
+    #[test]
+    fn the_built_in_world_draws_with_no_planet() {
+        let w = super::world().unwrap();
+        assert_eq!((w.header.min_zoom, w.header.max_zoom, w.header.tile_type), (0, super::WORLD_ZOOM, 1));
+        for z in 0..=super::WORLD_ZOOM {
+            for x in 0..1u32 << z {
+                for y in 0..1u32 << z {
+                    let t = super::world_tile(&format!("{z}/{x}/{y}")).unwrap();
+                    // every tile's layers are named in it; the world's has earth and water
+                    assert!(t.windows(5).any(|w| w == b"earth") || t.windows(5).any(|w| w == b"water"), "{z}/{x}/{y}");
+                }
+            }
+        }
+        let top = super::world_tile("0/0/0").unwrap();
+        assert!(top.windows(5).any(|w| w == b"earth") && top.windows(5).any(|w| w == b"water"));
+        assert!(super::world_tile("5/0/0").unwrap().is_empty());
+        for bad in ["", "0/0", "x/0/0", "0/1/0", "300/0/0"] { assert!(super::world_tile(bad).map_or(true, |t| t.is_empty()), "{bad}"); }
     }
 }

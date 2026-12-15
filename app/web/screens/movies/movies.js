@@ -133,7 +133,7 @@ function draw(page, l) {
       el("button", { type: "button", text: label, ariaPressed: String(tab === k), onclick: () => { tab = k; draw(page, l); } })));
   const head = el("div", { className: "mv-head" }, el("h1", { text: "Movies & TV" }), el("span", { className: "grow" }), tabs,
     el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", onclick: () => downloadsDialog(l) }),
-    l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: () => go("movieImport") }));
+    l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: openImport }));
   const parts = [head];
   // what the page is waiting on, or what went wrong, in a word: never a blank page
   if (page.__note) parts.push(el("p", { className: "mv-status", role: "status" }, el("span", { text: page.__note }),
@@ -175,6 +175,7 @@ function draw(page, l) {
   if (!films.length && !shows.length && l.space?.ready !== false && !l.pending) parts.push(el("p", { className: "mv-empty", text: l.space?.write === false ? "Nothing here yet." : "Nothing here yet. Import films and shows." }));
   if (l.credit) parts.push(el("p", { className: "mv-tmdb" }, el("span", { className: "mv-tmdb-mark", text: "TMDB" }), "This product uses the TMDB API but is not endorsed or certified by TMDB."));
   page.querySelector(".mv-main").replaceChildren(...parts.filter(Boolean));
+  drawAdding(page);
   const timing = l.pending ? "shell" : "first";
   if (t0 !== undefined && window.__movies[timing] < 0) requestAnimationFrame(() => { window.__movies[timing] = performance.now() - t0; });
   if (h?.v) warm([h.v, ...l.continuing.slice(0, 3).map((c) => c.video)]);
@@ -192,7 +193,7 @@ export const movies = {
     load(page, here);
     return page;
   },
-  leave() { closeRibbon(); },
+  leave() { closeRibbon(); closeImport(); },
 };
 
 // A drawing that fails leaves the head and Import, and says so
@@ -224,6 +225,8 @@ function load(page, here) {
     page.__note = "";
     page.__retry = null;
     show(page, l);
+    // an upload under way since the page was last open
+    ask({ do: "importState" }).then((s) => { if (s.running) followAdding(); }, () => {});
     ask({ do: "refresh" }).then((n) => {
       if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
       ask({ do: "lookup" }).catch(() => {});
@@ -238,21 +241,48 @@ function load(page, here) {
 // ---- a title, in the ribbon over the library
 
 let ribbon = null;
+// A title in a card centred over the library (David 2026-12-14, "Title
+// A"): its backdrop across the top, fading into the card, the title,
+// what to do and the overview at the bottom; a show's seasons and episodes
+// below, scrolling in the card
 async function openTitle(id, at) {
   let r;
   try { r = await ask({ do: "title", id }); } catch (e) { fail(e); return; }
   closeRibbon();
+  closeImport();
   const t = r.title;
   const show = t.kind === "show";
   const next = r.videos.find((v) => v.id === (at?.id ?? r.next)) ?? r.videos[0];
   const p = next?.place;
   const going = p?.started;
-  const body = el("div", { className: "mv-r-body" },
-    el("p", { className: "eyebrow", text: show ? "Show" : "Film" }),
-    el("h2", { id: "mv-r-title", text: t.name }),
-    el("div", { className: "meta" }, ...[t.year, show ? `${t.count} episode${t.count === 1 ? "" : "s"} here` : (p?.of ? minutes(p.of) : null), t.rating ? `${"★".repeat(t.rating)} yours` : null].filter(Boolean).map((m) => el("span", { text: String(m) }))),
-    t.overview ? el("p", { className: "mv-r-text", text: t.overview }) : null);
-  if (!show && going && p.of) body.append(bar(p.at / p.of), el("p", { className: "mv-left", text: `${minutes(p.of - p.at)} left${p.device ? ` · stopped on ${p.device}` : ""}` }));
+  // the backdrop, else a still, else the poster blurred and enlarged
+  const wide = art(t.backdrop ?? t.still ?? next?.still);
+  const top = el("div", { className: "mv-t-art" });
+  top.style.setProperty("--h", hue(t.name));
+  if (wide) top.append(el("img", { src: wide, alt: "", decoding: "sync" }));
+  else if (art(t.poster)) top.append(el("img", { src: art(t.poster), alt: "", decoding: "sync", className: "blur" }));
+  const length = !show && (next?.ms || p?.of) ? minutes(next?.ms ? next.ms / 1000 : p.of) : null;
+  const meta = [t.year, show ? `${t.count} episode${t.count === 1 ? "" : "s"}` : length, next?.quality, t.rating ? `${"★".repeat(t.rating)} yours` : null].filter(Boolean);
+  const outline = (text, onclick) => el("button", { type: "button", className: "mv-btn outline", text, onclick });
+  const primary = next ? el("button", { type: "button", className: "mv-btn white", onclick: () => play(t, next, true) },
+    icon("play", 16), show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play") : null;
+  const download = downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === (next?.season ?? r.seasons?.[0] ?? 1)) : next ? [next] : [], next?.season ?? r.seasons?.[0] ?? 1);
+  download?.classList.replace("quiet", "outline");
+  const actions = el("div", { className: "mv-t-actions" }, primary,
+    going ? outline("Start over", () => play(t, next, false)) : null,
+    download,
+    outline(t.listed ? "On my list" : "Add to my list", () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail)),
+    may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
+  const copy = el("div", { className: "mv-t-copy" },
+    el("h2", { id: "mv-t-title", text: t.name }),
+    meta.length ? el("p", { className: "mv-t-meta", text: meta.join(" · ") }) : null,
+    actions,
+    going && p.of ? el("div", { className: "mv-t-left" }, bar(p.at / p.of),
+      el("span", { text: `${minutes(p.of - p.at)} left${p.device ? ` · stopped on ${p.device}` : ""}${show ? ` · ${epLabel(next)}` : ""}` })) : null,
+    t.overview ? el("p", { className: "mv-t-text", text: t.overview }) : null);
+  const card = el("section", { className: `mv-title${show ? " show" : ""}`, role: "dialog", ariaModal: "true", ariaLabelledby: "mv-t-title" });
+  const close = el("button", { type: "button", className: "mv-t-close", ariaLabel: "Close", onclick: closeRibbon }, icon("x"));
+  card.append(top, close, copy);
   if (show) {
     const list = el("ul", { className: "mv-eps" });
     const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });
@@ -276,27 +306,21 @@ async function openTitle(id, at) {
     };
     for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
     seasons.hidden = r.seasons.length < 2;
-    body.append(seasons, list);
+    card.append(el("div", { className: "mv-t-eps" }, seasons, list));
     requestAnimationFrame(() => season(next?.season ?? r.seasons[0] ?? 1));
   }
-  const actions = el("div", { className: "mv-r-actions" },
-    next ? el("button", { type: "button", className: "mv-btn primary big", text: show ? `${going ? "Resume" : "Play"} ${epLabel(next)}` : going ? `Resume at ${clock(p.at)}` : "Play", onclick: () => play(t, next, true) }) : null,
-    show && next ? el("span", { className: "mv-spec", text: [next.name, going && p.of ? `${minutes(p.of - p.at)} left` : ""].filter(Boolean).join(" · ") }) : null,
-    going ? el("button", { type: "button", className: "mv-btn quiet", text: "Start over", onclick: () => play(t, next, false) }) : null,
-    downloadButton(show, show ? (r.videos || []).filter((e) => (e.season ?? 1) === (next?.season ?? r.seasons?.[0] ?? 1)) : next ? [next] : [], next?.season ?? r.seasons?.[0] ?? 1),
-    el("button", { type: "button", className: "mv-btn quiet", text: t.listed ? "On my list" : "Add to my list", onclick: () => ask({ do: "list", id: t.id, on: !t.listed }).then(() => openTitle(id, at), fail) }),
-    may() ? el("button", { type: "button", className: "mv-btn link", text: show ? "Remove show" : "Remove from library", onclick: () => remove(t) }) : null);
-  const close = el("button", { type: "button", className: "mv-r-close", ariaLabel: "Close", onclick: closeRibbon }, icon("x"));
-  ribbon = el("div", { className: "mv-ribbon-wrap" },
-    el("div", { className: "mv-veil", onclick: closeRibbon }),
-    el("section", { className: `mv-ribbon${show ? " show" : ""}`, role: "dialog", ariaModal: "true", ariaLabel: t.name },
-      close, el("div", { className: "mv-r-open" }, picture(t, "poster", "mv-r-poster"), body, actions)));
+  ribbon = el("div", { className: "mv-layer mv-ribbon-wrap" }, el("div", { className: "mv-veil", onclick: closeRibbon }), card);
   document.querySelector(".mv-page")?.append(ribbon);
-  // the library behind is out of reach of Tab, screen readers and the
-  // pointer while the ribbon is open, and not drawn under it
+  document.addEventListener("keydown", onTitleKey, true);
+  // the library behind stays drawn, blurred under the veil, and out of
+  // reach of Tab, screen readers and the pointer
   under(true);
-  ribbon.querySelector(".mv-r-actions .primary")?.focus({ preventScroll: true });
+  (primary ?? close).focus({ preventScroll: true });
   if (next) warm([next]);
+}
+function onTitleKey(e) {
+  // the player over the card has Esc for itself
+  if (e.key === "Escape" && ribbon && !document.querySelector(".mv-player")) { e.stopPropagation(); closeRibbon(); }
 }
 // Download a film or a season to this device (movies.md, Downloads); a
 // second press takes it off again
@@ -365,7 +389,7 @@ async function downloadsDialog(l) {
   dlg.showModal();
 }
 
-function closeRibbon() { ribbon?.remove(); ribbon = null; under(false); }
+function closeRibbon() { if (!ribbon) return; ribbon.remove(); ribbon = null; document.removeEventListener("keydown", onTitleKey, true); under(false); }
 function under(on) {
   const m = document.querySelector(".mv-page .mv-main");
   if (!m) return;
@@ -670,60 +694,146 @@ function stillOf(t, video) {
   c.toBlob((b) => b?.arrayBuffer().then((ab) => ask({ do: "still", id: t.id, jpeg: Array.from(new Uint8Array(ab)) })).catch(() => {}), "image/jpeg", 0.82);
 }
 
-// ---- Import (movies.md, Import)
+// ---- Add to Movies (movies.md, Import): a popup over the library. What
+// to add is dropped on the window or picked in the system's dialog, named
+// here, then goes up behind it: closing it never stops an upload, whose
+// progress stays on the title's cover in the library
 
-export const movieImport = {
-  frame: "app",
-  service: "Movies",
-  render() {
-    const list = el("ul", { className: "mv-import" });
-    const progress = el("section", { className: "mv-adding", hidden: true });
-    const addBtn = el("button", { type: "button", className: "mv-btn primary", text: "Add", disabled: true });
-    let state = null;
-    const rows = new Map();
-    const show = (s) => {
-      state = s;
-      rows.clear();
-      list.replaceChildren(...s.plan.map((t) => {
-        const name = el("input", { type: "text", value: t.name, ariaLabel: "Name" });
-        const year = el("input", { type: "number", value: t.year ?? "", ariaLabel: "Year", className: "year", min: "1880", max: "2100" });
-        const keep = el("input", { type: "checkbox", checked: true, ariaLabel: `Add ${t.name}` });
-        rows.set(t.at, { name, year, keep });
-        const what = t.kind === "show"
-          ? `Show · ${[...new Set(t.files.map((f) => f.season))].map((n) => `Season ${n}`).join(", ")} · ${t.files.length} episode${t.files.length === 1 ? "" : "s"}`
-          : `Film${t.files.length > 1 ? ` · ${t.files.length} files` : ""}`;
-        const pic = el("span", { className: "mv-pic mini" });
-        pic.style.setProperty("--h", hue(t.name));
-        return el("li", {}, keep, pic,
-          el("span", { className: "w" }, el("span", { className: "fields" }, name, year), el("span", { className: "file", text: t.files.map((f) => f.name).join(", ") })),
-          el("span", { className: "what", text: what }));
-      }));
-      addBtn.disabled = !s.plan.length || s.running;
-      addBtn.textContent = s.plan.length ? `Add ${s.plan.length} title${s.plan.length === 1 ? "" : "s"}` : "Add";
-      progress.hidden = !s.running && !s.done;
-      const pct = s.of ? Math.round((s.bytes / s.of) * 100) : 0;
-      const i = el("i");
-      i.style.width = `${pct}%`;
-      progress.replaceChildren(el("b", { text: s.running ? "Adding" : "Added" }),
-        el("span", { text: s.running ? `${s.current} · ${s.done} of ${s.total} · ${size(s.bytes)} of ${size(s.of)}` : `${s.done} file${s.done === 1 ? "" : "s"}` }),
-        el("span", { className: "mv-progress tall" }, i), ...s.errors.map((e) => el("p", { className: "err", text: e })));
-    };
-    const pick = (showKind) => ask({ do: "importPick", show: showKind }).then(show, fail);
-    let timer = null;
-    const poll = () => ask({ do: "importState" }).then((s) => { show(s); if (s.running) timer = setTimeout(poll, 500); else if (s.done) toast("Added to Movies"); }, fail);
-    addBtn.onclick = () => {
-      const titles = state.plan.map((t) => { const r = rows.get(t.at); return { at: t.at, name: r.name.value, year: Number(r.year.value) || null, skip: !r.keep.checked }; });
-      ask({ do: "importRun", titles }).then(() => { setTimeout(poll, 200); }, fail);
-    };
-    movieImport.leave = () => clearTimeout(timer);
-    ask({ do: "importState" }).then((s) => { show(s); if (s.running) poll(); }, fail);
-    return el("div", { className: "mv-page" }, el("main", { className: "mv-main narrow" },
-      el("div", { className: "mv-head" }, el("h1", { text: "Import" }), el("span", { className: "grow" }),
-        el("button", { type: "button", className: "mv-btn", text: "Add films", onclick: () => pick(false) }),
-        el("button", { type: "button", className: "mv-btn", text: "Add a show", onclick: () => pick(true) }), addBtn),
-      list, progress));
-  },
-  back: () => go("movies"),
+let pop = null;
+const kindWord = (plan) => {
+  const n = plan.length, shows = plan.filter((t) => t.kind === "show").length;
+  if (!n) return "Add";
+  if (!shows) return `Add ${n} film${n === 1 ? "" : "s"}`;
+  if (shows === n) return `Add ${n} show${n === 1 ? "" : "s"}`;
+  return `Add ${n} titles`;
 };
+function closeImport() {
+  if (!pop) return;
+  pop.remove();
+  pop = null;
+  window.removeEventListener("commonty-drop", onDrop);
+  document.removeEventListener("keydown", onImportKey, true);
+  under(false);
+}
+function onImportKey(e) { if (e.key === "Escape") { e.stopPropagation(); closeImport(); } }
+let onDrop = () => {};
+function openImport() {
+  closeRibbon();
+  closeImport();
+  const rows = new Map();
+  let state = null;
+  const list = el("ul", { className: "mv-import" });
+  const addBtn = el("button", { type: "button", className: "mv-btn primary", text: "Add", disabled: true });
+  const count = () => kindWord((state?.plan ?? []).filter((t) => rows.get(t.at)?.keep.checked));
+  const show = (s) => {
+    state = s;
+    rows.clear();
+    list.replaceChildren(...s.plan.map((t) => {
+      const name = el("input", { type: "text", value: t.name, ariaLabel: "Name" });
+      const year = el("input", { type: "number", value: t.year ?? "", ariaLabel: "Year", className: "year", min: "1880", max: "2100" });
+      const keep = el("input", { type: "checkbox", checked: true, ariaLabel: `Add ${t.name}`, onchange: () => { addBtn.textContent = count(); addBtn.disabled = s.running || addBtn.textContent === "Add"; } });
+      rows.set(t.at, { name, year, keep });
+      const bytes = t.files.reduce((n, f) => n + (f.size ?? 0), 0);
+      const what = t.kind === "show"
+        ? `Show · ${[...new Set(t.files.map((f) => f.season))].map((n) => `Season ${n}`).join(", ")} · ${t.files.length} episode${t.files.length === 1 ? "" : "s"}`
+        : "Film";
+      const file = t.files.length === 1 ? t.files[0].name : `${t.files.length} files`;
+      const pic = el("span", { className: "mv-pic mini" });
+      pic.style.setProperty("--h", hue(t.name));
+      return el("li", {}, keep, pic,
+        el("span", { className: "w" }, el("span", { className: "fields" }, name, year),
+          el("span", { className: "file", text: [file, bytes ? size(bytes) : null, what].filter(Boolean).join(" · ") })));
+    }));
+    list.hidden = !s.plan.length;
+    addBtn.textContent = count();
+    addBtn.disabled = !s.plan.length || s.running;
+  };
+  const pick = (folder) => ask({ do: "importPick", show: folder }).then(show, fail);
+  const drop = el("div", { className: "mv-drop" },
+    icon("upload", 22),
+    el("span", { className: "grow", text: "Drop films or a show folder" }),
+    el("button", { type: "button", className: "mv-btn", text: "Choose files", onclick: () => pick(false) }),
+    el("button", { type: "button", className: "mv-btn quiet", text: "Choose a show folder", onclick: () => pick(true) }));
+  // the system's drop: the device keeps the paths, the page is told it came (lib.rs)
+  onDrop = (e) => {
+    if (e.detail === "dropped") { drop.classList.remove("over"); ask({ do: "importDropped" }).then(show, fail); }
+    else drop.classList.toggle("over", e.detail === true);
+  };
+  window.addEventListener("commonty-drop", onDrop);
+  addBtn.onclick = () => {
+    const titles = state.plan.map((t) => { const r = rows.get(t.at); return { at: t.at, name: r.name.value, year: Number(r.year.value) || null, skip: !r.keep.checked }; });
+    addBtn.disabled = true;
+    ask({ do: "importRun", titles }).then(() => { closeImport(); followAdding(); }, (e) => { addBtn.disabled = false; fail(e); });
+  };
+  const close = el("button", { type: "button", className: "mv-pop-close", ariaLabel: "Close", onclick: closeImport }, icon("x"));
+  const dialog = el("section", { className: "mv-pop", role: "dialog", ariaModal: "true", ariaLabelledby: "mv-pop-title" },
+    el("div", { className: "mv-pop-head" }, el("h2", { id: "mv-pop-title", text: "Add to Movies" }), close),
+    drop, list,
+    el("div", { className: "mv-pop-foot" },
+      el("span", { className: "grow", text: "Uploads keep going if you close this" }),
+      el("button", { type: "button", className: "mv-btn quiet", text: "Cancel", onclick: closeImport }), addBtn));
+  pop = el("div", { className: "mv-layer" }, el("div", { className: "mv-veil", onclick: closeImport }), dialog);
+  document.querySelector(".mv-page")?.append(pop);
+  document.addEventListener("keydown", onImportKey, true);
+  under(true);
+  list.hidden = true;
+  ask({ do: "importState" }).then((s) => { if (pop && !s.running && s.plan?.length) show(s); }, () => {});
+  close.focus({ preventScroll: true });
+}
 
-export const screens = { movies, movieImport };
+// What is going up, on its title's cover in the library until it is in
+let adding = [];
+let following = false;
+async function followAdding() {
+  if (following) return;
+  following = true;
+  try {
+    for (;;) {
+      const s = await ask({ do: "importState" }).catch(() => null);
+      if (!s) break;
+      adding = s.running ? (s.adding ?? []).filter((a) => a.done < a.of || !a.of) : [];
+      const page = document.querySelector(".mv-page");
+      if (page) drawAdding(page);
+      if (!s.running) {
+        if (s.errors?.length) fail(s.errors.join("\n"));
+        else if (s.done) toast("Added to Movies");
+        if (page?.isConnected) load(page, spaceId());
+        break;
+      }
+      await new Promise((ok) => setTimeout(ok, 500));
+    }
+  } finally { following = false; }
+}
+function addingCard(a) {
+  const pic = picture({ name: a.name }, "poster");
+  pic.append(bar(a.of ? a.done / a.of : 0));
+  const b = el("div", { className: "mv-card adding", dataset: { name: a.name } }, pic,
+    el("span", { className: "t", text: a.name }), el("span", { className: "s", text: `Adding · ${Math.floor((a.of ? a.done / a.of : 0) * 100)}%` }));
+  return b;
+}
+// the covers being added, at the front of the library: bars moved in
+// place, the shelf drawn again only when the titles change
+function drawAdding(page) {
+  const main = page.querySelector(".mv-main");
+  if (!main) return;
+  let shelfAt = main.querySelector(".mv-shelf.adding");
+  const names = adding.map((a) => a.name).join("\n");
+  if (!adding.length) { shelfAt?.remove(); return; }
+  if (shelfAt?.dataset.names === names) {
+    for (const a of adding) {
+      const c = shelfAt.querySelector(`.mv-card.adding[data-name="${CSS.escape(a.name)}"]`);
+      if (!c) continue;
+      const f = a.of ? a.done / a.of : 0;
+      c.querySelector(".mv-progress i").style.width = `${Math.round(f * 100)}%`;
+      c.querySelector(".s").textContent = `Adding · ${Math.floor(f * 100)}%`;
+    }
+    return;
+  }
+  const fresh = shelf("Adding", adding.map(addingCard), "posters");
+  fresh.classList.add("adding");
+  fresh.dataset.names = names;
+  if (shelfAt) shelfAt.replaceWith(fresh);
+  else main.querySelector(".mv-head")?.after(fresh);
+}
+
+export const screens = { movies };

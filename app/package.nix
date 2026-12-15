@@ -71,6 +71,8 @@ let
     ./tauri/tauri.conf.json
     ./tauri/capabilities
     ./tauri/icons
+    # the world the Map draws with no planet on the fleet (tauri/map/VENDOR)
+    ./tauri/map
     ./web
     ./isolation
     ../fleet/fleet.json
@@ -117,10 +119,12 @@ let
     + lib.optionalString (commontyGit != null) ''
       export PATH=${commontyGit}/bin:$PATH
     '';
-    # ssh-keygen makes the test's admin key; git, the end-to-end git test's
+    # ssh-keygen makes the test's admin key; git, the end-to-end git test's;
+    # ffmpeg, the Movies test's silent video
     nativeCheckInputs = [
       openssh
       git
+      ffmpeg-headless
     ];
     nativeBuildInputs = [
       pkg-config
