@@ -1,6 +1,8 @@
 // The walk's computers, made up: david's dev running, an old one in Trash,
-// and a new one that comes up a moment after it is made. Answered in the
-// controller's words and shown as the app shows them (computers::shown)
+// a game server (a VM the Computers page never shows), and a new one that
+// comes up a moment after it is made. Answered in the controller's words and
+// shown as the app shows them (computers::shown); what each is doing now in
+// the box's words (computers::now_shown)
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -16,37 +18,78 @@ fn seeded() -> std::sync::MutexGuard<'static, Vec<Made>> {
     let mut w = WORLD.lock().unwrap_or_else(|e| e.into_inner());
     if w.is_empty() {
         let at = Instant::now();
-        w.push(Made { c: json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos", "cpuMillis": 2000, "memory": 4u64 << 30, "running": true, "trashed": 0, "box": "home3" }), since: at });
-        w.push(Made { c: json!({ "id": "1123456789abcdef", "name": "old", "os": "nixos", "cpuMillis": 1000, "memory": 2u64 << 30, "running": false, "trashed": 1_797_000_000, "box": "home3" }), since: at });
+        let disks = |root: u64, home: u64| json!({ "rootBytes": root << 30, "homeBytes": home << 30 });
+        let mut add = |mut c: Value, d: Value| {
+            c.as_object_mut().unwrap().extend(d.as_object().unwrap().clone());
+            w.push(Made { c, since: at });
+        };
+        add(json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos", "cpuMillis": 4000, "memory": 8u64 << 30, "running": true, "trashed": 0, "box": "home2", "kind": "computer", "ours": false }), disks(16, 48));
+        add(json!({ "id": "2123456789abcdef", "name": "ci", "os": "nixos", "cpuMillis": 2000, "memory": 4u64 << 30, "running": false, "trashed": 0, "box": "home3", "kind": "computer", "ours": true }), disks(8, 24));
+        add(json!({ "id": "3123456789abcdef", "name": "mc", "os": "nixos", "cpuMillis": 2000, "memory": 4u64 << 30, "running": true, "trashed": 0, "box": "home3", "kind": "game-server" }), disks(8, 8));
+        add(json!({ "id": "1123456789abcdef", "name": "old", "os": "nixos", "cpuMillis": 1000, "memory": 2u64 << 30, "running": false, "trashed": 1_797_000_000, "box": "home3", "kind": "computer" }), disks(8, 8));
     }
     w
 }
 
-fn view(m: &Made) -> Value {
+fn raw(m: &Made) -> Value {
     let mut c = m.c.clone();
     // an order is with its box for a moment
     if c["pending"].is_string() && m.since.elapsed().as_millis() > 1500 {
         c["pending"] = Value::Null;
     }
-    crate::computers::shown(&c, "david")
+    c
+}
+
+fn view(m: &Made) -> Value {
+    crate::computers::shown(&raw(m), "david")
 }
 
 pub(crate) fn computers(action: &Value) -> Result<Value, String> {
     let mut w = seeded();
     let id = action["id"].as_str().unwrap_or("").to_string();
     match action["do"].as_str().unwrap_or("") {
-        "list" => Ok(json!({ "computers": w.iter().map(view).collect::<Vec<_>>() })),
+        "list" => {
+            let all = json!({
+                "computers": w.iter().map(raw).collect::<Vec<_>>(),
+                "room": { "any": { "cpuMillis": 28000, "memory": 120u64 << 30, "box": "home2" }, "mine": { "cpuMillis": 6000, "memory": 24u64 << 30, "box": "home3" } },
+            });
+            Ok(json!({ "computers": crate::computers::computers_only(&all, "david"), "room": crate::computers::room(&all), "images": crate::computers::images() }))
+        }
+        "now" => {
+            let m = w.iter().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
+            let running = view(m)["state"] == "running";
+            let gib = 1u64 << 30;
+            let t = 1_797_100_000u64;
+            // a little movement each look, as a live page would see
+            let wobble = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 7) as f64 / 100.0;
+            let v = json!({
+                "running": running, "since": if running { json!(t - 3 * 86_400 - 3600) } else { Value::Null },
+                "cpuMillis": m.c["cpuMillis"], "cpu": if running { json!(0.23 + wobble) } else { Value::Null },
+                "memory": { "used": if running { json!(m.c["memory"].as_u64().unwrap_or(0) / 100 * 41) } else { Value::Null }, "total": m.c["memory"] },
+                "root": if running { json!({ "used": 6 * gib, "total": 16 * gib }) } else { Value::Null },
+                "home": if running { json!({ "used": 19 * gib, "total": 48 * gib }) } else { Value::Null },
+                "events": [
+                    { "at": t - 3 * 86_400 - 3600, "what": "box-updated" },
+                    { "at": t - 5 * 86_400, "what": "started" },
+                    { "at": t - 5 * 86_400 - 600, "what": "failed", "why": "this box has no room for it now" },
+                    { "at": t - 9 * 86_400, "what": "created" },
+                ],
+            });
+            Ok(crate::computers::now_shown(&v, &[t - 7200]))
+        }
+        "terminal" => Ok(json!({ "opened": true })),
         "create" => {
             let a = crate::computers::ask(&format!("{:016x}", w.len() + 0xa0), "david", "ssh-ed25519 AAAA", action)?;
             if w.iter().any(|m| m.c["name"] == a["name"]) {
                 return Err("you have a computer by that name already".into());
             }
             let c = json!({ "id": a["id"], "name": a["name"], "os": a["os"], "cpuMillis": a["cpuMillis"], "memory": a["memory"],
-                "running": true, "trashed": 0, "box": "home3", "pending": "create" });
+                "rootBytes": a["rootBytes"], "homeBytes": a["homeBytes"], "kind": "computer", "ours": a["where"] == "myHardwareOnly",
+                "running": true, "trashed": 0, "box": if a["where"] == "myHardwareOnly" { "home3" } else { "home2" }, "pending": "create" });
             w.push(Made { c, since: Instant::now() });
             Ok(view(w.last().unwrap()))
         }
-        what @ ("start" | "stop" | "delete" | "restore" | "purge") => {
+        what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
             let at = w.iter().position(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
             if what == "purge" {
                 w.remove(at);
@@ -55,7 +98,7 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             let m = &mut w[at];
             m.since = Instant::now();
             m.c["pending"] = json!(what);
-            m.c["running"] = json!(what == "start");
+            m.c["running"] = json!(matches!(what, "start" | "restart") || (what == "rebuild" && m.c["running"] == true));
             m.c["trashed"] = json!(if what == "delete" { 1_797_000_000u64 } else { 0 });
             Ok(view(m))
         }

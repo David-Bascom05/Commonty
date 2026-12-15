@@ -6,6 +6,7 @@
 
 pub mod arbiter;
 pub mod backoff;
+pub mod compute_now;
 pub mod config;
 #[cfg(unix)]
 pub mod convert;

@@ -364,7 +364,7 @@ impl Engine {
                         // deleting and listing stay open to a member winding
                         // down (export only), so nothing keeps running for them
                         let purpose = match (req.operation.as_str(), change.as_ref().map(|c| c.what.as_str())) {
-                            ("computer-create", _) | (_, Some("start")) => Purpose::JobSubmit,
+                            ("computer-create", _) | (_, Some("start" | "restart" | "rebuild")) => Purpose::JobSubmit,
                             _ => Purpose::ReadExisting,
                         };
                         let account = accounts.signin.accounts.iter()
@@ -376,9 +376,23 @@ impl Engine {
                             "id": id, "name": k.name, "os": k.os, "cpuMillis": k.res.cpu_millis, "memory": k.res.memory,
                             "running": k.running, "trashed": k.trashed,
                             "box": e.state.nodes.get(&k.box_id).map(|n| n.name.clone()).unwrap_or_default(),
+                            "boxKey": k.box_key, "rootBytes": k.root_bytes, "homeBytes": k.home_bytes, "kind": k.kind, "ours": k.ours,
                             "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
                             "pending": e.compute.pending(id, k),
                         });
+                        // the boxes as placement sees them, for this member
+                        let tag = tagger(signer);
+                        let boxes: Vec<crate::compute::Candidate> = engine.state.nodes.values().map(|n| crate::compute::Candidate {
+                            id: n.id,
+                            key: n.key.clone(),
+                            name: n.name.clone(),
+                            active: n.lifecycle == crate::scheduler::Lifecycle::Active,
+                            ours: engine.fleet.boxes.get(&n.key).is_some_and(|j| tag.tag(&n.key, &account) == j.owner_tag),
+                            genuine: engine.pinned.contains(&n.key),
+                            capabilities: n.capabilities.clone(),
+                            kvm: n.observed.kvm,
+                            images: n.observed.compute_images.clone(),
+                        }).collect();
                         match req.operation.as_str() {
                             "computer-create" => {
                                 let ask: crate::compute::Ask = serde_json::from_str(&req.payload).map_err(|e| refuse(400, "bad-request", &format!("the computer does not read: {e}")))?;
@@ -386,18 +400,6 @@ impl Engine {
                                 let member = accounts.names.accounts.iter().find(|a| a.key == account)
                                     .map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
                                     .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
-                                let tag = tagger(signer);
-                                let boxes: Vec<crate::compute::Candidate> = engine.state.nodes.values().map(|n| crate::compute::Candidate {
-                                    id: n.id,
-                                    key: n.key.clone(),
-                                    name: n.name.clone(),
-                                    active: n.lifecycle == crate::scheduler::Lifecycle::Active,
-                                    ours: engine.fleet.boxes.get(&n.key).is_some_and(|j| tag.tag(&n.key, &account) == j.owner_tag),
-                                    genuine: engine.pinned.contains(&n.key),
-                                    capabilities: n.capabilities.clone(),
-                                    kvm: n.observed.kvm,
-                                    images: n.observed.compute_images.clone(),
-                                }).collect();
                                 let on = engine.compute.choose(&owner, &ask, &boxes, &engine.compute_policy).map_err(|e| refuse(409, "no-box", &e))?.clone();
                                 engine.compute.create(&account, &member, &ask, &on, now).map_err(|e| refuse(409, "not-made", &e))?;
                                 engine.net.place(&owner, &ask.name, "computer", &on.key, now).map_err(|e| refuse(400, "bad-computer", &e))?;
@@ -419,7 +421,10 @@ impl Engine {
                             }
                             _ => {
                                 let list: Vec<serde_json::Value> = engine.compute.of(&owner).map(|(id, k)| shown(engine, id, k)).collect();
-                                serde_json::to_string(&serde_json::json!({ "computers": list })).map_err(|e| e.to_string())?
+                                // the largest new computer each choice allows now, on one box
+                                let room = |mine_only| engine.compute.room(&owner, mine_only, "nixos", &boxes, &engine.compute_policy)
+                                    .map(|(r, b)| serde_json::json!({ "cpuMillis": r.cpu_millis, "memory": r.memory, "box": b.name }));
+                                serde_json::to_string(&serde_json::json!({ "computers": list, "room": { "any": room(false), "mine": room(true) } })).map_err(|e| e.to_string())?
                             }
                         }
                     }

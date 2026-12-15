@@ -385,3 +385,27 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
   c-header .left .home { flex: 0 1 auto; }
   c-header .space { max-width: 140px; }
 }
+
+/* popup (popup.js): the page below the header dimmed and blurred */
+.i-terminal { --i: url(icons/terminal.svg); } .i-more { --i: url(icons/more.svg); }
+.c-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 50; display: grid; place-items: center; padding: var(--s6);
+  background: rgba(15, 31, 51, .42); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
+.c-popup { width: min(600px, 100%); max-height: calc(100vh - var(--header) - 48px); display: flex; flex-direction: column;
+  background: var(--paper); color: var(--ink); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); }
+.c-popup.small { width: min(440px, 100%); }
+.c-popup-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: 20px 24px 0; }
+.c-popup-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.c-popup-x { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--r-sm); background: var(--panel); color: var(--ink-3); cursor: pointer; }
+.c-popup-x:hover { background: var(--line-soft); color: var(--ink); }
+.c-popup-body { padding: 18px 24px; overflow: auto; }
+.c-popup-text { margin: 0; color: var(--ink-3); }
+.c-popup-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line-soft); }
+.c-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 16px; border: 0; border-radius: var(--r-sm);
+  font: 600 14px var(--sans); cursor: pointer; background: var(--navy); color: #fff; }
+.c-btn.primary { background: var(--green); }
+.c-btn.primary:hover { background: var(--green-dark); }
+.c-btn.quiet { background: var(--panel); color: var(--ink); font-weight: 500; }
+.c-btn.quiet:hover { background: var(--line-soft); }
+.c-btn.danger { background: var(--danger); }
+.c-btn:disabled { opacity: .55; cursor: default; }
+@media (max-width: 720px) { .c-veil { padding: var(--s3); align-items: end; } }

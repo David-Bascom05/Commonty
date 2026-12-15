@@ -1,4 +1,4 @@
-import json, shlex
+import json, shlex, time
 
 A, B = "0123456789abcdef", "fedcba9876543210"
 CONF = "/etc/commonty-compute/config.json"
@@ -66,6 +66,32 @@ with subtest("one reaches the other's SSH by its .internal name"):
         box.execute("journalctl --no-pager -u commonty-storage -u commonty-compute | tail -60 >&2")
         raise
 
+def now(node, user="root"):
+    ask = shlex.quote(json.dumps(dict(node=node)))
+    run = f"echo {ask} | commonty-compute-box now {CONF}"
+    if user != "root":
+        run = f"echo {ask} | systemd-run --pipe --quiet -p User={user} -p SupplementaryGroups=commonty-compute-now commonty-compute-box now {CONF}"
+    return json.loads(box.succeed(run))
+
+with subtest("what a computer is doing now, for the network service only"):
+    box.wait_until_succeeds("journalctl -u commonty-storage -o cat | grep -q 'computers: what they do now through /run/commonty-compute/now.sock'", timeout=60)
+    box.succeed("test \"$(stat -c %G:%a /run/commonty-compute/now.sock)\" = commonty-compute-now:660")
+    box.fail(f"echo '{{\"node\":\"craft.alice\"}}' | runuser -u nobody -- commonty-compute-box now {CONF}")
+    # the guest agent's filesystems may take a moment after it first answers
+    for _ in range(60):
+        v = now("craft.alice", user="commonty-storage")["ok"]
+        if v.get("home"):
+            break
+        time.sleep(2)
+    assert v["running"] and v["since"] > 0, v
+    assert 0 <= v["cpu"] <= 1, v
+    assert 0 < v["memory"]["used"] <= v["memory"]["total"] == GIB, v
+    assert 0 < v["root"]["used"] < v["root"]["total"] <= 8 * GIB, v
+    assert 0 <= v["home"]["used"] < v["home"]["total"] <= GIB, v
+    events = [e["what"] for e in v["events"]]
+    assert events[0] == "created" and events[-1] == "started", v
+    assert "error" in now("nothing.alice"), "a node not on this box"
+
 with subtest("purged from Trash, its disks and user are freed"):
     order(dict(do="delete", id=B))
     box.succeed(f"test -e /var/lib/commonty-compute/trash/{B}/home.qcow2")
@@ -88,3 +114,7 @@ with subtest("a computer left running starts again once the network's socket com
     box.succeed("systemctl start commonty-storage.service")
     box.wait_until_succeeds(f"systemctl is-active commonty-computer-{A}.service", timeout=300)
     box.wait_until_succeeds(inside(62500, A, "true"), timeout=600)
+    # its activity: the starts that waited for the network's socket, then
+    # the one that worked
+    events = [e["what"] for e in now("craft.alice")["ok"]["events"]]
+    assert events[-1] == "started" and "failed" in events, events

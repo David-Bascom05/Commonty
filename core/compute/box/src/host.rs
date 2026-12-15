@@ -60,6 +60,11 @@ pub struct Config {
     /// orders socket is root's alone without one
     #[serde(default)]
     pub orders_gid: Option<u32>,
+    /// the group whose members may ask what a computer is doing now (the
+    /// network service's, which lets only the owner's devices ask): no
+    /// `now.sock` without one
+    #[serde(default)]
+    pub now_gid: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -77,6 +82,9 @@ pub struct Record {
     pub saves: u64,
     /// in Trash since
     pub trashed: Option<u64>,
+    /// what happened to it lately, newest last (now.rs)
+    #[serde(default)]
+    pub events: Vec<crate::now::Event>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -84,6 +92,12 @@ pub struct State {
     pub epoch: u64,
     pub sequence: u64,
     pub computers: BTreeMap<String, Record>,
+    /// the boot and the system the computers were last started under, so a
+    /// start after the box came back says whether it was updated
+    #[serde(default)]
+    pub boot: String,
+    #[serde(default)]
+    pub system: String,
 }
 
 /// The lowest user of the range that no computer holds, trashed ones
@@ -224,7 +238,7 @@ impl Host {
 
     fn save(&self) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        replace_file(&self.config.state.join("state.json"), &bytes, 0, 0o600)
+        replace_file(&self.config.state.join("state.json"), &bytes, own_uid(), 0o600)
     }
 
     /// An envelope from the controller, taken once: its sequence is kept
@@ -300,12 +314,26 @@ impl Host {
         Ok(Job { config: self.config.clone(), order, record, uid })
     }
 
-    /// What the job did, written down; the computer free for its next order
-    pub fn finish(&mut self, id: &str, done: Result<(Change, Value), String>) -> Result<Value, String> {
+    /// What the job did, written down with what happened (`what`, the
+    /// order's event, or a failure); the computer free for its next order
+    pub fn finish(&mut self, id: &str, what: Option<&str>, done: Result<(Change, Value), String>) -> Result<Value, String> {
         self.busy.remove(id);
-        let (change, answer) = done?;
+        let (change, answer) = match done {
+            Ok(d) => d,
+            Err(e) => {
+                if let Some(r) = self.state.computers.get_mut(id) {
+                    crate::now::push(r, "failed", Some(e.clone()));
+                    let _ = self.save();
+                }
+                return Err(e);
+            }
+        };
         match change {
-            Change::Set(r) => {
+            Change::Set(mut r) => {
+                // a start of one already running changed nothing
+                if let Some(w) = what.filter(|_| answer["already"] != true) {
+                    crate::now::push(&mut r, w, None);
+                }
                 self.state.computers.insert(id.to_string(), r);
             }
             Change::Remove => {
@@ -319,6 +347,28 @@ impl Host {
     /// The computers the owners left running, to start after the box does
     pub fn wanted(&self) -> Vec<String> {
         self.state.computers.values().filter(|r| r.running && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
+    }
+
+    /// Whether an order is working on the computer now
+    pub fn is_busy(&self, id: &str) -> bool {
+        self.busy.contains_key(id)
+    }
+
+    /// What a start of the computers left running is, after the box or
+    /// this service came back: `box-updated` when the box booted into
+    /// another system, `box-restarted` when it booted again, otherwise
+    /// a plain start. The boot and system are kept for the next time
+    pub fn came_back(&mut self, boot: &str, system: &str) -> &'static str {
+        let what = match (self.state.boot.as_str(), self.state.system.as_str()) {
+            ("", _) => "started",
+            (b, _) if b == boot => "started",
+            (_, s) if s != system => "box-updated",
+            _ => "box-restarted",
+        };
+        self.state.boot = boot.to_string();
+        self.state.system = system.to_string();
+        let _ = self.save();
+        what
     }
 
     /// The user a computer runs as, for the box's way into it
@@ -533,6 +583,7 @@ impl Job {
             running: false,
             saves: 0,
             trashed: None,
+            events: vec![],
         };
         Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
     }
@@ -564,7 +615,7 @@ impl Job {
     fn start(&self, mut r: Record) -> Result<(Change, Value), String> {
         if self.running() {
             r.running = true;
-            return Ok((Change::Set(r), json!({"running": self.id()})));
+            return Ok((Change::Set(r), json!({"running": self.id(), "already": true})));
         }
         let started = (|| {
             let d = self.stage(r.uid)?;
@@ -726,6 +777,26 @@ mod tests {
         std::os::unix::fs::symlink(&target, d.join("root.qcow2")).unwrap();
         assert!(regular(&d.join("root.qcow2")).is_err());
         assert!(regular(&target).is_ok());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    // a start after the box came back says why it started: booted into
+    // another system, or the same one again; the service's own restart is
+    // a plain start
+    #[test]
+    fn a_start_after_the_box_came_back() {
+        let d = scratch("back");
+        let cfg: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "/c", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 1000, "memory": 1u64 << 30,
+        })).unwrap();
+        let mut h = Host::open(cfg.clone()).unwrap();
+        assert_eq!(h.came_back("boot1", "/nix/store/a-system"), "started", "nothing known yet");
+        assert_eq!(h.came_back("boot1", "/nix/store/a-system"), "started", "the service restarted, not the box");
+        assert_eq!(h.came_back("boot2", "/nix/store/a-system"), "box-restarted");
+        let mut h = Host::open(cfg).unwrap();
+        assert_eq!(h.came_back("boot3", "/nix/store/b-system"), "box-updated", "kept on disk");
         fs::remove_dir_all(&d).unwrap();
     }
 

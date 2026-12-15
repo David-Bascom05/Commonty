@@ -4,7 +4,8 @@
 # it could not), and the compute service (os/services/compute) starts two
 # computers on their owner's network through it. One reaches the other's
 # SSH by its .internal name; then one is purged and its disks and user are
-# freed. The records come from the private network's test tool (`privnet
+# freed; what a computer is doing now is asked as the network service asks.
+# The records come from the private network's test tool (`privnet
 # issue`, the users log, chains and the controller's placements under its
 # test keys), told to the storage service's feed socket as the control
 # agent tells it placements.

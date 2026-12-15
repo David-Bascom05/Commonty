@@ -99,7 +99,7 @@ pub async fn serve_with(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
 ) {
-    serve_all(transport, server, role, feed, None, None).await
+    serve_all(transport, server, role, feed, None, None, None).await
 }
 
 // What answers another protocol on a connection (convert.rs: a device's
@@ -114,6 +114,7 @@ pub async fn serve_all(
     feed: Option<Arc<commonty_feed::Hub>>,
     convert: Option<Other>,
     network: Option<Arc<commonty_network::Router>>,
+    compute_now: Option<Other>,
 ) {
     while let Some(conn) = transport.accept().await {
         // a key let in only because a private network carries it takes that
@@ -137,6 +138,16 @@ pub async fn serve_all(
                     tokio::spawn(c(conn));
                 }
                 None => conn.close("no converting here"),
+            }
+            continue;
+        }
+        // what an owner's computer on this box is doing now
+        if conn.alpn() == crate::compute_now::ALPN {
+            match &compute_now {
+                Some(c) => {
+                    tokio::spawn(c(conn));
+                }
+                None => conn.close("no computers here"),
             }
             continue;
         }

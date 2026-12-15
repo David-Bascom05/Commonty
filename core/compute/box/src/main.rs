@@ -3,11 +3,13 @@
 //!   lan                 the home's networks into it, from `ip -j route`
 //!   serve CONFIG        the computers: orders on CONFIG's run/orders.sock
 //!   order CONFIG        one request from stdin to that socket, its answer out
+//!   now CONFIG          one ask from stdin to run/now.sock, its answer out
 //!   pipe SOCKET         stdin and stdout to a VM's socket, as its user (the
 //!                       service runs it for QMP and the guest agent)
 //!   start SOCKET MAC... the waiting VM's NICs, their links at 3, 4..., then
 //!                       the guest let run, as its user
 use commonty_compute_box::host::{Config, Host, Job};
+use commonty_compute_box::now;
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp::{pipe_main, start_main};
 use std::path::Path;
@@ -47,10 +49,16 @@ fn lock(host: &Mutex<Host>) -> std::sync::MutexGuard<'_, Host> {
 /// One order, start to end: checked and reserved under the lock, worked
 /// outside it, written down under it again
 fn work(host: &Mutex<Host>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<serde_json::Value, String> {
+    work_as(host, None, begin)
+}
+
+/// The same, with what to call it when it worked, if not the order's own
+fn work_as(host: &Mutex<Host>, what: Option<&'static str>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<serde_json::Value, String> {
     let job = begin(&mut lock(host))?;
     let id = job.order.id().to_string();
+    let what = what.or_else(|| now::event_of(job.order.verb()));
     let done = job.run();
-    lock(host).finish(&id, done)
+    lock(host).finish(&id, what, done)
 }
 
 /// One request: a signed order (an envelope), or `{"ask":"status"}`
@@ -92,11 +100,14 @@ const RESTORE_TRIES: u32 = 30;
 /// stopped or trashed meanwhile is no longer wanted and is left alone
 fn restore(host: &Mutex<Host>, tries: u32, first: Duration) -> u32 {
     let mut wait = first;
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+    let system = std::fs::read_link("/run/current-system").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let what = lock(host).came_back(boot.trim(), &system);
     for n in 1..=tries {
         let wanted = lock(host).wanted();
         let failed = wanted
             .into_iter()
-            .filter(|id| match work(host, |h| h.begin(Order::Start { id: id.clone() })) {
+            .filter(|id| match work_as(host, Some(what), |h| h.begin(Order::Start { id: id.clone() })) {
                 Ok(_) => false,
                 Err(e) => {
                     eprintln!("computer {id}: {e} (try {n} of {tries})");
@@ -130,6 +141,17 @@ fn serve(path: &str) -> Result<String, String> {
     }
     let mode = if gid.is_some() { 0o660 } else { 0o600 };
     std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+    // what a computer is doing now, for the network service to pass on
+    let now_gid = lock(&host).config.now_gid;
+    if let Some(gid) = now_gid {
+        let sock = lock(&host).config.run.join("now.sock");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
+        std::os::unix::fs::chown(&sock, None, Some(gid)).map_err(|e| format!("{}: {e}", sock.display()))?;
+        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o660)).map_err(|e| e.to_string())?;
+        let host = host.clone();
+        std::thread::spawn(move || serve_now(listener, host));
+    }
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
         let host = host.clone();
@@ -146,6 +168,46 @@ fn serve(path: &str) -> Result<String, String> {
         });
     }
     Ok(String::new())
+}
+
+/// asks on now.sock answered at once, at most
+const NOW_AT_ONCE: usize = 8;
+
+fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>) {
+    let now = Arc::new(now::Now::default());
+    let at_once = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for conn in listener.incoming() {
+        let Ok(conn) = conn else { continue };
+        let (host, now, at_once) = (host.clone(), now.clone(), at_once.clone());
+        if at_once.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= NOW_AT_ONCE {
+            at_once.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            let mut out = conn;
+            let _ = writeln!(out, "{}", serde_json::json!({"error": "busy"}));
+            continue;
+        }
+        std::thread::spawn(move || {
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
+            if let Ok(mut out) = conn.try_clone() {
+                let mut line = String::new();
+                if BufReader::new(conn.take(1024)).read_line(&mut line).is_ok_and(|n| n > 0) {
+                    let _ = writeln!(out, "{}", now::ask(&now, &host, &line));
+                }
+            }
+            at_once.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+}
+
+/// One ask of now.sock, from stdin, its answer out (for the box's own checks)
+fn now_ask(path: &str) -> Result<String, String> {
+    let c = config(path)?;
+    let mut s = UnixStream::connect(c.run.join("now.sock")).map_err(|e| e.to_string())?;
+    let mut req = String::new();
+    std::io::stdin().read_to_string(&mut req).map_err(|e| e.to_string())?;
+    writeln!(s, "{}", req.trim()).map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line).map_err(|e| e.to_string())?;
+    Ok(line)
 }
 
 fn order(path: &str) -> Result<String, String> {
@@ -182,9 +244,10 @@ fn run() -> Result<String, String> {
         }
         ["serve", path] => serve(path),
         ["order", path] => order(path),
+        ["now", path] => now_ask(path),
         ["pipe", socket] => pipe_main(Path::new(socket)).map(|_| String::new()),
         ["start", socket, macs @ ..] => start_main(Path::new(socket), macs).map(|_| String::new()),
-        _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan | serve CONFIG | order CONFIG".into()),
+        _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan | serve CONFIG | order CONFIG | now CONFIG".into()),
     }
 }
 

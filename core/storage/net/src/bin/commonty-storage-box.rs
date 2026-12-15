@@ -458,6 +458,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 if cfg.convert_socket.is_some() {
                     c.alpns.push(commonty_storage_net::convert::ALPN.to_vec());
                 }
+                if keeper.is_some() && cfg.compute_now.is_some() {
+                    c.alpns.push(commonty_storage_net::compute_now::ALPN.to_vec());
+                }
                 c.relays = cfg.via.clone();
                 let port = commonty_storage_net::link::PORT;
                 c.bind = vec![([0, 0, 0, 0], port).into(), (std::net::Ipv6Addr::UNSPECIFIED, port).into()];
@@ -584,7 +587,15 @@ fn run(cli: Cli) -> Result<(), Error> {
                     eprintln!("network: the router on the transport");
                     r
                 });
-                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router));
+                let compute_now: Option<commonty_storage_net::link::Other> = match (&cfg.compute_now, &router) {
+                    (Some(sock), Some(r)) => {
+                        let c = Arc::new(commonty_storage_net::compute_now::ComputeNow { socket: sock.clone(), router: r.clone() });
+                        eprintln!("computers: what they do now through {}", sock.display());
+                        Some(Arc::new(move |conn| Box::pin(c.clone().answer(conn))))
+                    }
+                    _ => None,
+                };
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

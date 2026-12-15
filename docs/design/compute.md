@@ -678,13 +678,55 @@ Built:
   the other's SSH by its `.internal` name through the guest agent, and a
   purge that frees the disks and the user.
 - The app's Computers pages (`app/web/screens/computers`,
-  `app/tauri/src/computers.rs`, the window's `computers` command): the
-  list, a new computer (name, cores, memory, disks, where), a computer's
-  page with its state, its SSH login `<user>@<name>.<member>.internal` and
-  Start or Stop, Trash with Restore and Purge. Each call is signed by the
+  `app/tauri/src/computers.rs`, the window's `computers` command; the
+  design David approved on 2026-12-15): a full-width grid of cards, each
+  with its state, its OS and box, CPU, memory and disk bars from its box,
+  and its `commonty computer ssh <name>` to copy; Trash folded at the
+  bottom. Game servers are VMs too but never shown here: the controller
+  keeps each one's `kind` (`computer` unless Games made it). New computer
+  is a popup (kit `popup.js`, the page under the header dimmed and
+  blurred): a name, the image (a list of `{id, name, base}`, NixOS for
+  now, where the shared image library's picker goes), cores and memory as
+  any amount up to what one box has room for now, one Disk (the system
+  disk is a quarter of it, 8 to 32 GB, the rest /home, so a reset keeps
+  the files), and Any box or My hardware only; Any box says, in one line
+  kept in kit `words.js`, that computers on other members' boxes are less
+  secure, and so does a computer's page when it runs on someone else's
+  box. A computer's page: its state with uptime, Restart, Stop or Start,
+  and a menu with Reset system, keep my files (a rebuild keeping /home)
+  and Delete to Trash; a Connect panel with the command, Open terminal
+  (the person's own terminal running the command: `$TERMINAL`, the
+  system's default, then the usual ones; Terminal on a Mac) and its
+  `.internal` name; Now, its CPU, memory, system and home disk every four
+  seconds; and Activity. Each call to the controller is signed by the
   device. The SSH key a computer lets in is the creating device's own,
-  made in the app and kept sealed to the device key. SSH through the app
-  itself waits on David's choice (Internal notes).
+  made in the app and kept sealed to the device key.
+- The room for a new computer (`compute::Computers::room`, in the
+  `computers` list's `room`): for Any box and for My hardware only, the
+  most cores and memory free on one box by the same rules as placement
+  (its room, the pin share on the member's own boxes, the always-on
+  allowance on others'), and that box. A computer of exactly that size is
+  placed there, and one a quarter core or a MiB larger is not (tested).
+  `computer-change` also takes `restart` (a stop and a start) and
+  `rebuild` (a new system disk, /home kept).
+- What a computer is doing now (built 2026-12-15): the device dials the
+  box its computer runs on with ALPN `commonty/compute-now/1`
+  (`commonty-storage-net` `compute_now.rs`) and names its node. The box
+  answers only a device key that carries a device of the member whose
+  network the computer is on, by the private networks' signed records it
+  already holds, for a computer this box carries; it asks the compute
+  service's `now.sock` (group `commonty-compute-now`, the storage
+  service's only), which answers by that node: running, since when (its
+  unit's start), CPU as a share of its cores (its cgroup's `cpu.stat`),
+  memory (its cgroup's `memory.current`, never past its size), / and
+  /home from the guest agent's `guest-get-fsinfo` (never beside an
+  order's own talk with the guest), and its last 20 events. Events are
+  kept on the box's record: created, started, stopped, rebuilt, resized,
+  trashed, restored, failed with the box's words, and a start after the
+  box came back as `box-restarted` or, when it booted into another
+  system, `box-updated`. An answer is given again for 2 seconds, at most
+  8 asks at once. The page adds this device's own connections
+  (`computers.connect`, the last 10 per computer, in the device's folder).
 
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
@@ -735,6 +777,13 @@ stable, and changes are noted here.
   server, by `game_thing(owner, name)`.
 - `commonty_network::kept::sign_invites(device, &Invites)`: a game server's
   invite list, offered on the feed by the owner's device.
+- `commonty_compute_box::now` and `now.sock` (`{"node":"name.owner"}`,
+  one line each way), and `commonty_storage_net::compute_now::ALPN`: what
+  a computer is doing now, for its owner's devices.
+- The app's image picker (`imagePicker(list, value, onchange)` in
+  `app/web/screens/computers/computers.js`): a list of `{id, name, base}`,
+  the chosen `id` as the element's `value`; the window's `computers` list
+  answers `images` in that form, and `create` takes `image`.
 - `commonty_compute_box::computer::Computer`: the saved settings
   (`check`, `resize`, `needs`); `qemu::Installed` (`make_root(computer,
   image, dirs)`,
@@ -1025,3 +1074,14 @@ Private network, built 2026-12-09 on branch `private-network`
   Windows and macOS join in the app only.
 - On a VM: IPv4 only where the network's /16 does not clash on the node
   (100.64/10 has 64 of them); IPv6 always.
+
+Open in VS Code, 2026-12-15 (waits on David): VS Code's Remote-SSH runs
+the system's ssh from a config Host entry, so the ProxyCommand can be
+`commonty computer connect <name>` as it is for `computer ssh`; but the
+login's key is in the app, and ssh finds it only through an ssh-agent
+socket, which `computer ssh` serves only for its own run (choice (a)
+above). VS Code needs one that outlives a command: either the
+ProxyCommand also serves an agent socket for its connection's life (a
+fixed path per computer in the user's runtime folder, each signature still
+asked in the window), or choice (b), a long-lived agent from the app. Until
+David chooses, the page has no VS Code button.
