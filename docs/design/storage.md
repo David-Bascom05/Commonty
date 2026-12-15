@@ -576,6 +576,15 @@ validation evidence are tracked in [storage implementation](../internal/storage-
   available failure tolerance.
 - The deletion interface remains to be designed. Retaining data through
   the same unrestricted deletion authority is not sufficient.
+- One exception, decided 2026-12-14 (David): public plaintext. A public Git
+  repository's copy (`git/pub/<repo>/`) is purged with its retained versions
+  when the repository goes private, on a purge a device of the owner signs
+  (git.md, Purging the public copy). Nothing else can be purged that way;
+  encrypted data keeps the 90-day minimum. The cost is known: a box cannot
+  read the encrypted copy, so it cannot check that one was written, and a
+  compromised device of the owner can purge a public repository's history
+  from the boxes. Filesystem snapshots taken before a purge still hold the
+  public copy until they expire.
 
 ### Immutable commits and retained references
 

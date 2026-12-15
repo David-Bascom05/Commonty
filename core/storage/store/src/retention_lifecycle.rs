@@ -104,6 +104,15 @@ pub fn observe_publish(root:&Path,name:&str,digest:&str)->io::Result<()> {
     remove(root,&slot(&Record::Version{name:name.into(),digest:digest.into()}))
 }
 
+// a purged version's journal: no delete intent, retirement or task is left
+// for bytes that are gone (purge.rs)
+pub(crate) fn forget_version(root:&Path,name:&str,digest:&str)->io::Result<()> {
+    validate_digest(digest)?;
+    remove(root,&intent(name,digest))?;
+    remove(root,&version_retired_path(name,digest))?;
+    remove(root,&slot(&Record::Version{name:name.into(),digest:digest.into()}))
+}
+
 /// Publish the replacement first. A crash before this hook leaks storage;
 /// it cannot lose the old retained version or start its interval too early.
 pub fn observe_replacement(root:&Path,name:&str,old_digest:&str,policy:&time::Policy)->io::Result<()> {
@@ -263,6 +272,8 @@ fn poll_internal(store:&DirStore,mut collect:impl FnMut(&time::Policy,&[u8;32])-
         let audit=retention::PinAudit::begin(store.root(),names)?;(pending,total,audit)
     }};
     let mut status=Status{pending:total,pending_is_lower_bound:scheduled,..Status::default()};
+    // a purge a crash left part way finishes first
+    if let Err(e)=store.with_authority_lock(|s|crate::purge::resume(s.root())) {status.warnings.push(format!("a public copy's purge did not finish: {e}"));}
     let mut pace=ReadPacer::new(if scheduled{10*1024*1024}else{0});
     loop {if audit.advance(store.root(),&mut |n|pace.charge(n))?{break;}
     if scheduled{

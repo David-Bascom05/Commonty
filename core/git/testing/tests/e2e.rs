@@ -394,6 +394,27 @@ fn stock_git_end_to_end() {
     w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "c"]);
     assert_eq!(w.git("desktop", "c", &["rev-parse", "HEAD"]).trim(), pubpush);
 
+    // public once more, then private, cut short between the encrypted write
+    // and the purge: no box takes the purge, as if the device stopped there.
+    // The repository reads, private; the public copy is kept, not purged,
+    // until the next run purges it
+    w.ask("laptop", Request::GitPublic { repo: "demo".into() }).unwrap();
+    assert!(boxes_hold(&w, &secret[1000..1064]));
+    for b in ["box1", "box2"] {
+        let journal = w.p(&format!("{b}/.retained-v1/purging"));
+        let _ = std::fs::remove_dir(&journal);
+        std::fs::write(journal, b"in the way").unwrap();
+    }
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    assert!(boxes_hold(&w, &secret[1000..1064]));
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "d"]);
+    assert_eq!(w.git("desktop", "d", &["rev-parse", "HEAD"]).trim(), pubpush);
+    for b in ["box1", "box2"] {
+        std::fs::remove_file(w.p(&format!("{b}/.retained-v1/purging"))).unwrap();
+    }
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    assert!(!boxes_hold(&w, &secret[1000..1064]));
+
     // a file over the limit is refused, by name
     w.git("laptop", "a", &["pull", "-q", "--no-rebase", "origin", "main"]);
     w.commit("laptop", "a", "big.bin", &noise(101 * 1000 * 1000, 3));
