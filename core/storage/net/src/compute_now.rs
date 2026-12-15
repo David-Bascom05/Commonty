@@ -18,6 +18,7 @@ pub const ALPN: &[u8] = b"commonty/compute-now/1";
 /// an ask at most
 const ASK_MAX: u64 = 1024;
 /// the compute service's answer at most
+#[cfg(unix)]
 const ANSWER_MAX: u64 = 64 << 10;
 /// asks at once on one connection
 const PER_CONN: usize = 2;
