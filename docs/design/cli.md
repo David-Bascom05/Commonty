@@ -50,27 +50,32 @@ the account and never synced: each computer decides for itself.
 
 David, 2026-12-15: "allow all reads", "allow reads, ask for writes", "allow
 everything", and "ask every time", per program and per service; safe
-things just work (`commonty computer list` asks nothing).
+things just work (`commonty computer list` asks nothing once the terminal
+is allowed). Security review, the same day: never silent access.
+
+- A program never allowed in a service is asked once, reads too: "<Program>
+  wants to use <Service>", with Allow and Deny and its level from now on
+  chosen in the question. The Allow is remembered (agent.md, Remembered).
+- A program said no to is refused, reads and changes, at every level, until
+  the app locks.
+- Once allowed, its level decides:
 
 ```
-Ask every time                 each run asks, reads too; risky steps ask too
-Allow reads only               reads, never asked; every change refused
-Allow reads, ask for changes   reads, never asked; the first change asks, and its
-  (every program to start)     Allow is remembered (agent.md); risky steps ask every time
-Allow everything               nothing asks, risky steps neither
+Ask every time                  each run asks, reads too; risky steps ask too
+Allow reads only                reads; every change refused
+Allow, ask before risky steps   reads and changes; risky steps ask every time (the start)
+Allow everything                nothing asks, risky steps neither
 ```
 
 - Every request is a read or a change (`Request::writes`); a change is
   anything that adds, alters, removes or sends, and an SSH login (it opens
   a shell on the computer). Risky steps (deleting, a force-push, sending
-  mail, making public, Trash) are changes that also ask every time below
-  Allow everything.
-- Photos is the exception: a program is asked once what it may reach
-  (photos.md), reads included, since a grant names albums.
+  mail, making public, Trash) ask every time below Allow everything.
+- Photos still asks what a program may reach (photos.md) with its Allow.
 - Developer settings lists each program with its level in each service it
   used, and Stop. A level is kept with the program (agent.md, Remembered);
-  a lowered level ends the program's connections at once. Stop forgets the
-  program, level and all: it is back at "Allow reads, ask for changes".
+  a changed level ends the program's connections at once, so it holds from
+  the next request. Stop forgets the program, its Allow and its levels.
 - A list that cannot be trusted makes every program Ask: a level set to
   ask is never lost to a deleted key.
 
@@ -90,8 +95,9 @@ All of these, every request:
 2. The service's switch on.
 3. The app on in Settings, Apps (the account's choice).
 4. The app unlocked.
-5. The program's level: a read at any level but Ask (where the run was
-   allowed); a change as the level says.
+5. The program allowed in the service (asked once, remembered; a no
+   refuses everything), and its level: at Ask the run's own Allow; at Read
+   no change.
 6. A risky request's own Allow, below Allow everything.
 
 1-3 are read at `hello` (the settings file's copy), before the unlock
@@ -111,9 +117,10 @@ The command exits with its own code (3) for a service that is off, so an
 agent can tell it from a refusal by the person or a lock.
 
 Modelled in Lean (`proofs/model/Agent/Edge.lean`, `leveledEdge`): a service
-switched off serves nothing; at Read nothing that changes runs; at Default a
-change runs only for a program allowed in the service; below All a risky
-request runs only once confirmed; nothing reaches an account action.
+switched off serves nothing; a program said no to runs nothing; below Ask a
+request, a read too, runs only for a program allowed in the service, at Ask
+only on the run's own Allow; at Read nothing that changes runs; below All a
+risky request runs only once confirmed; nothing reaches an account action.
 
 ## The services and their commands
 

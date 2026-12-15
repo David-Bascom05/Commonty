@@ -459,7 +459,7 @@ function lockScreen(s) {
 }
 
 // a program's level in a service (docs/design/cli.md, Levels)
-const LEVELS = [["ask", "Ask every time"], ["read", "Allow reads only"], ["default", "Allow reads, ask for changes"], ["all", "Allow everything"]];
+const LEVELS = [["ask", "Ask every time"], ["read", "Allow reads only"], ["default", "Allow, ask before risky steps"], ["all", "Allow everything"]];
 
 // Developer settings (docs/design/agent.md): programs on this computer may
 // use Commonty; which did, what and when, each with Stop

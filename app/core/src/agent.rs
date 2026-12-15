@@ -20,6 +20,10 @@ pub enum Agent {
         write: Option<bool>,
         #[serde(default)]
         albums: Option<Vec<String>>,
+        /// the program's level in the service, chosen with the Allow
+        /// (docs/design/cli.md, Levels): ask, read, default or all
+        #[serde(default)]
+        level: Option<String>,
     },
     /// a program's approval and connections ended
     Stop { key: String },
@@ -35,7 +39,7 @@ impl Agent {
         let a: Agent = serde_json::from_value(v.clone()).map_err(|_| "not a Developer settings action".to_string())?;
         let fields: &[&str] = match a {
             Agent::State | Agent::TurnOn | Agent::TurnOff => &["do"],
-            Agent::Answer { .. } => &["do", "id", "allow", "write", "albums"],
+            Agent::Answer { .. } => &["do", "id", "allow", "write", "albums", "level"],
             Agent::Stop { .. } => &["do", "key"],
             Agent::Service { .. } => &["do", "name", "on"],
             Agent::Level { .. } => &["do", "key", "service", "level"],
@@ -61,7 +65,7 @@ impl Agent {
                 return Err("not a service".into());
             }
         }
-        if let Agent::Level { level, .. } = self {
+        if let Agent::Level { level, .. } | Agent::Answer { level: Some(level), .. } = self {
             if !matches!(level.as_str(), "ask" | "read" | "default" | "all") {
                 return Err("not a level".into());
             }
@@ -89,7 +93,9 @@ mod tests {
     #[test]
     fn only_these_and_checked() {
         assert_eq!(parse(json!({ "do": "state" })).unwrap(), Agent::State);
-        assert_eq!(parse(json!({ "do": "answer", "id": 3, "allow": true })).unwrap(), Agent::Answer { id: 3, allow: true, write: None, albums: None });
+        assert_eq!(parse(json!({ "do": "answer", "id": 3, "allow": true })).unwrap(), Agent::Answer { id: 3, allow: true, write: None, albums: None, level: None });
+        assert!(parse(json!({ "do": "answer", "id": 3, "allow": true, "level": "read" })).is_ok());
+        assert!(parse(json!({ "do": "answer", "id": 3, "allow": true, "level": "sudo" })).is_err());
         let key = "ab".repeat(16);
         assert!(parse(json!({ "do": "stop", "key": key })).is_ok());
         assert!(parse(json!({ "do": "stop", "key": "123-456" })).is_err());

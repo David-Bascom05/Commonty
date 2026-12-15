@@ -37,18 +37,18 @@ impl Service {
     }
 }
 
-/// How much a program may do in a service without asking (docs/design/
-/// cli.md, Levels), as the person set it in Developer settings; a program
-/// not set is at `Default`
+/// How much a program allowed in a service may do there without asking
+/// (docs/design/cli.md, Levels), chosen with its Allow or later in Developer
+/// settings. A program never allowed is asked first at every level, and one
+/// said no to is refused at every level
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Level {
     /// asked on each run, reads and changes alike
     Ask,
-    /// reads, never asked; changes refused
+    /// reads; changes refused
     Read,
-    /// reads, never asked; changes asked once, then remembered; risky steps
-    /// asked every time
+    /// reads and changes; risky steps asked every time
     #[default]
     Default,
     /// everything, risky steps too, never asked
@@ -60,7 +60,7 @@ impl Level {
         match self {
             Level::Ask => "Ask every time",
             Level::Read => "Allow reads only",
-            Level::Default => "Allow reads, ask for changes",
+            Level::Default => "Allow, ask before risky steps",
             Level::All => "Allow everything",
         }
     }
@@ -649,7 +649,7 @@ impl Request {
     }
 
     /// Whether it changes anything (cli.md, Levels): what a program at
-    /// `Level::Read` is refused, and at `Level::Default` is asked about once.
+    /// `Level::Read` is refused.
     /// An SSH login is a change: it opens a shell on the computer
     pub fn writes(&self) -> bool {
         use Request::*;

@@ -24,15 +24,13 @@ const UNLOCK_WAIT: Duration = Duration::from_secs(600);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Question {
     Use { program: Program, service: Service },
-    /// a change, asked once at `Level::Default` (cli.md, Levels)
-    Write { program: Program, service: Service },
     Risk { program: Program, risk: Risk },
 }
 
 impl Question {
     pub fn program(&self) -> &Program {
         match self {
-            Question::Use { program, .. } | Question::Write { program, .. } | Question::Risk { program, .. } => program,
+            Question::Use { program, .. } | Question::Risk { program, .. } => program,
         }
     }
 
@@ -40,7 +38,6 @@ impl Question {
     pub fn words(&self) -> String {
         match self {
             Question::Use { program, service } => format!("{} wants to use {}", program.label(), service.name()),
-            Question::Write { program, service } => format!("{} wants to make changes in {}", program.label(), service.name()),
             Question::Risk { program, risk } => format!("{} wants to {}", program.label(), risk.words()),
         }
     }
@@ -425,7 +422,7 @@ impl Server {
             || !g.current(&p, permit.epoch, permit.revision) {
             return Err("the program's authorization ended".into());
         }
-        if let Question::Use { service, .. } | Question::Write { service, .. } = &q {
+        if let Question::Use { service, .. } = &q {
             g.answer(&p, *service, yes);
         }
         if let Some(c) = chosen.clone() {
@@ -433,8 +430,7 @@ impl Server {
         }
         // kept past the lock: the program asks once, not once a sitting
         let keep = match &q {
-            Question::Use { service, .. } | Question::Write { service, .. }
-                if yes && p.process.is_none() && g.allowed(&p, *service) => Some(*service),
+            Question::Use { service, .. } if yes && p.process.is_none() && g.allowed(&p, *service) => Some(*service),
             _ => None,
         };
         drop(g);
@@ -518,21 +514,21 @@ impl Server {
         if decided == Decision::Allowed && kept.is_some() {
             self.backend.changed();
         }
-        // asked at the start: each run at Ask; Photos once, for what it may
-        // reach (photos.md), unless allowed already. Otherwise reads go on
-        // unasked, and changes are asked about when one comes (`requests`)
-        let ask_now = level == proto::Level::Ask
-            || (service == Service::Photos && decided != Decision::Allowed);
+        // a program said no to is refused, reads too, at every level; one
+        // never allowed is asked once, with its level chosen there; at Ask,
+        // each run is asked (Photos keeps its grant, asked as before). Only
+        // a program allowed reads, or changes, unasked (cli.md, Levels)
+        if decided == Decision::Denied {
+            say(&mut s, Answer::Error(format!("{} may not use {}: you said no in the Commonty app", program.name(), service.name())));
+            return;
+        }
+        let per_run = level == proto::Level::Ask && service != Service::Photos;
         let mut this_run = false;
-        if ask_now {
-            if level != proto::Level::Ask && decided == Decision::Denied {
-                say(&mut s, Answer::Error(format!("{} may not use {}: you said no in the Commonty app", program.name(), service.name())));
-                return;
-            }
+        if per_run || decided != Decision::Allowed {
             let q = Question::Use { program: program.clone(), service };
-            let yes = if level == proto::Level::Ask && service != Service::Photos { self.ask_once(&mut s, q, permit) } else { self.ask(&mut s, q, permit) };
+            let yes = if per_run { self.ask_once(&mut s, q, permit) } else { self.ask(&mut s, q, permit) };
             match yes {
-                Ok(true) => this_run = level == proto::Level::Ask,
+                Ok(true) => this_run = per_run,
                 Ok(false) => {
                     say(&mut s, Answer::Error(format!("{} may not use {}: you said no in the Commonty app", program.name(), service.name())));
                     return;
@@ -543,6 +539,8 @@ impl Server {
                 }
             }
         }
+        // the level as the answer may have set it
+        let level = if decided != Decision::Allowed && !per_run { self.backend.level(&program, service) } else { level };
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         {
             let mut conns = guard(&self.conns);
@@ -570,15 +568,14 @@ impl Server {
         ok && self.backend.service_on(service).is_ok()
     }
 
-    /// `still`, and a change allowed: at All, by this run's own Allow at
-    /// Ask, or by an Allow of this sitting (or kept) at Default
-    fn may_change(&self, program: &Program, service: Service, permit: Permit, run: Run) -> bool {
+    /// `still`, and the program allowed: by this run's own Allow at Ask,
+    /// otherwise by an Allow of this sitting (or kept); a change never at Read
+    fn may(&self, program: &Program, service: Service, permit: Permit, run: Run, writes: bool) -> bool {
         self.still(program, service, permit)
             && match run.level {
-                proto::Level::All => true,
                 proto::Level::Ask => run.this_run,
-                proto::Level::Read => false,
-                proto::Level::Default => guard(&self.gate).allowed(program, service),
+                proto::Level::Read if writes => false,
+                _ => guard(&self.gate).allowed(program, service),
             }
     }
 
@@ -613,7 +610,8 @@ impl Server {
                 say(s, Answer::Error(format!("this connection is for {}", service.name())));
                 return;
             }
-            if !self.still(program, service, permit) {
+            // allowed still (a Stop or a no since ends it), reads alike
+            if !self.may(program, service, permit, run, false) {
                 return;
             }
             n += 1;
@@ -636,32 +634,13 @@ impl Server {
                 }
                 None => None,
             };
-            // a change (cli.md, Levels): refused at Read; at Default asked
-            // once, the Allow remembered, a no holding for the sitting
+            // a change (cli.md, Levels): refused at Read
             let writes = req.writes();
             if writes && run.level == proto::Level::Read {
                 if !say(s, Answer::Error(format!("{} may only read {}: change its level in the Commonty app, Settings, Developer settings", program.name(), service.name()))) {
                     return;
                 }
                 continue;
-            }
-            if writes && run.level == proto::Level::Default && !guard(&self.gate).allowed(program, service) {
-                let refused = format!("{} may not make changes in {}: you said no in the Commonty app", program.name(), service.name());
-                let yes = if guard(&self.gate).denied(program, service) {
-                    Ok(false)
-                } else {
-                    self.ask(s, Question::Write { program: program.clone(), service }, permit)
-                };
-                match yes {
-                    Ok(true) => {}
-                    Ok(false) | Err(_) => {
-                        let e = yes.err().unwrap_or(refused);
-                        if !say(s, Answer::Error(e)) {
-                            return;
-                        }
-                        continue;
-                    }
-                }
             }
             if let Some(risk) = req.risk().filter(|_| run.level != proto::Level::All) {
                 match self.ask(s, Question::Risk { program: program.clone(), risk }, permit) {
@@ -680,7 +659,7 @@ impl Server {
                     }
                 }
             }
-            if !self.still(program, service, permit) {
+            if !self.may(program, service, permit, run, writes) {
                 return;
             }
             // a program gone (killed, its terminal closed) ends its work
@@ -698,7 +677,7 @@ impl Server {
                 let server = self.clone();
                 let program = program.clone();
                 let check: Authorization = Arc::new(move || {
-                    (if writes { server.may_change(&program, service, permit, run) } else { server.still(&program, service, permit) }) && !watch.gone()
+                    server.may(&program, service, permit, run, writes) && !watch.gone()
                 });
                 let input = input.as_ref().map(|i| i.0.as_path());
                 if service == Service::Photos {
@@ -712,7 +691,7 @@ impl Server {
             };
             drop(input);
             // locked or stopped meanwhile: nothing more is sent
-            if !self.still(program, service, permit) {
+            if !self.may(program, service, permit, run, writes) {
                 return;
             }
             guard(&self.gate).used(program, service, now());
@@ -780,11 +759,12 @@ mod tests {
     }
 
     // David, 2026-12-15: `commonty computer list` asked in the app every
-    // time. Reads now never ask (cli.md, Levels); a change asks once, and
-    // the Allow is kept for the program's file, across locks, until Stop
+    // time. A program never allowed is asked once (security review: never
+    // silent access), and its Allow is kept for its file, across locks,
+    // until Stop; reads and changes then go on unasked at the default level
     #[cfg(unix)]
     #[test]
-    fn reads_never_ask_and_one_allow_for_changes_lasts_until_stop() {
+    fn asked_once_then_kept_across_calls_and_locks_until_stop() {
         #[derive(Default)]
         struct Keeping {
             epoch: AtomicU64,
@@ -795,7 +775,7 @@ mod tests {
             fn session(&self) -> Option<u64> { Some(self.epoch.load(Ordering::SeqCst)) }
             fn show_unlock(&self) {}
             fn ask(&self, q: &Question) -> bool {
-                assert!(matches!(q, Question::Write { .. }), "only a change is asked about: {}", q.words());
+                assert!(matches!(q, Question::Use { .. }), "only the program is asked about: {}", q.words());
                 self.asked.fetch_add(1, Ordering::SeqCst);
                 true
             }
@@ -823,25 +803,57 @@ mod tests {
         };
         let sign = || Request::ComputersSign { data: "00".into() };
         call(Request::ComputersList);
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "a program never allowed: asked, even to read");
         call(Request::ComputersList);
-        assert_eq!(backend.asked.load(Ordering::SeqCst), 0, "two reads from one program: no question");
         call(sign());
-        call(sign());
-        assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "two changes: one question");
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "allowed: reads and changes go on unasked");
         // locked and unlocked again (the window closed): a new sitting
         backend.epoch.store(2, Ordering::SeqCst);
-        call(sign());
+        call(Request::ComputersList);
         assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "kept across the lock");
         let key = server.rows().first().map(|r| r.key.clone()).unwrap();
         assert!(server.stop_program(&key).unwrap());
         call(Request::ComputersList);
-        call(sign());
-        assert_eq!(backend.asked.load(Ordering::SeqCst), 2, "Stop forgets it: a change is asked again");
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 2, "Stop forgets it: asked again");
         server.stop();
     }
 
-    // Levels (cli.md): Read refuses changes unasked; Ask asks each run, reads
-    // too; All asks nothing, a risky step neither
+    // security review: a program said no to is refused, reads too, and is
+    // not asked again until the lock
+    #[cfg(unix)]
+    #[test]
+    fn a_program_said_no_to_reads_nothing() {
+        #[derive(Default)]
+        struct No {
+            asked: AtomicU64,
+        }
+        impl Backend for No {
+            fn session(&self) -> Option<u64> { Some(1) }
+            fn show_unlock(&self) {}
+            fn ask(&self, _: &Question) -> bool {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                false
+            }
+            fn serve(&self, _: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                unreachable!("nothing is served to a program said no to")
+            }
+            fn level(&self, _: &Program, _: Service) -> proto::Level { proto::Level::All }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let b = Arc::new(No::default());
+        let server = Server::start(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let read = || crate::client::Client::connect_at(&path, Service::Mail, false)
+            .and_then(|(mut c, _)| c.call(&Request::MailList { unread: false, sent: false, spam: false, label: None, text: None, limit: None }));
+        assert!(read().unwrap_err().contains("you said no"), "an unknown program reading mail is asked, and refused");
+        assert_eq!(b.asked.load(Ordering::SeqCst), 1);
+        assert!(read().unwrap_err().contains("you said no"), "refused again, even at Allow everything");
+        assert_eq!(b.asked.load(Ordering::SeqCst), 1, "not asked again");
+        server.stop();
+    }
+
+    // Levels (cli.md), once allowed: Read refuses changes unasked; Ask asks
+    // each run, reads too; All asks nothing, a risky step neither
     #[cfg(unix)]
     #[test]
     fn levels_decide_what_is_asked() {
@@ -878,8 +890,10 @@ mod tests {
         };
         let sign = || Request::ComputersSign { data: "00".into() };
         assert!(call(Request::ComputersList).is_ok());
+        assert_eq!(guard(&b.asked).len(), 1, "never allowed: asked once");
         assert!(call(sign()).unwrap_err().contains("may only read"));
-        assert!(guard(&b.asked).is_empty(), "Read asks nothing");
+        assert_eq!(guard(&b.asked).len(), 1, "Read refuses a change unasked");
+        guard(&b.asked).clear();
         *guard(&b.level) = proto::Level::Ask;
         call(Request::ComputersList).unwrap();
         call(Request::ComputersList).unwrap();
@@ -1044,10 +1058,10 @@ mod tests {
         assert!(server.still(&program, Service::Git, old));
         backend.0.store(2, Ordering::SeqCst); // lock/unlock, with no cleanup thread
         let run = Run { level: proto::Level::Default, this_run: false };
-        assert!(!server.may_change(&program, Service::Git, Permit { epoch: 2, revision: 0 }, run));
+        assert!(!server.may(&program, Service::Git, Permit { epoch: 2, revision: 0 }, run, true));
         assert_eq!(guard(&server.gate).decide(&program, Service::Git), Decision::Ask);
         guard(&server.gate).answer(&program, Service::Git, true);
-        assert!(server.may_change(&program, Service::Git, Permit { epoch: 2, revision: 0 }, run));
+        assert!(server.may(&program, Service::Git, Permit { epoch: 2, revision: 0 }, run, true));
         assert!(!server.still(&program, Service::Git, old));
     }
 

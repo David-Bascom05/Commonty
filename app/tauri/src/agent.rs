@@ -29,6 +29,8 @@ struct Asking {
     // what an Allow for Photos chose, by question, then by program
     chosen: BTreeMap<u64, Grant>,
     granted: BTreeMap<String, Grant>,
+    // the level chosen with an Allow (cli.md, Levels), by question
+    levels: BTreeMap<u64, commonty_agent::proto::Level>,
 }
 
 /// The app's agent: the door while it is on, and the questions waiting
@@ -119,7 +121,16 @@ impl Backend for AppBackend {
         if let Some(g) = a.chosen.remove(&id) {
             a.granted.insert(q.program().key(), g);
         }
+        let level = a.levels.remove(&id);
         drop(a);
+        // the level chosen with the Allow, kept with the program
+        if let (true, Some(level), Question::Use { program, service }) = (answer, level, q) {
+            if level != commonty_agent::proto::Level::Default {
+                if let Err(e) = agent.kept.set_level(&AppKeep(&self.app), program, *service, level) {
+                    eprintln!("developer settings: the level not kept: {e}");
+                }
+            }
+        }
         tell(&self.app);
         answer
     }
@@ -427,7 +438,9 @@ impl Agent {
             // for Photos the person chooses how much: these albums to choose from
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
             json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
-                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums })
+                    "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums,
+                    // a level is chosen with the Allow, for a program kept by its file
+                    "level": matches!(q, Question::Use { program, .. } if program.process.is_none()) })
         });
         let on = if device.settings().developer && device.session().is_some() { self.switches(app) } else { Vec::new() };
         let services: Vec<Value> = commonty_app_core::settings::AGENT_SERVICES.iter()
@@ -446,12 +459,15 @@ impl Agent {
         guard(&self.history).clone()
     }
 
-    pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>) {
+    pub fn answer(&self, id: u64, allow: bool, grant: Option<Grant>, level: Option<commonty_agent::proto::Level>) {
         let mut a = guard(&self.asking);
         if a.queue.iter().any(|(i, _)| *i == id) {
             a.answers.insert(id, allow);
             if let (true, Some(g)) = (allow, grant) {
                 a.chosen.insert(id, g);
+            }
+            if let (true, Some(l)) = (allow, level) {
+                a.levels.insert(id, l);
             }
         }
         drop(a);

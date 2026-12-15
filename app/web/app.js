@@ -261,10 +261,15 @@ function renderAsk(q) {
   if (!q) return;
   // Photos: how much the program may do, chosen here (photos.md, Programs and services)
   const scope = q.photos ? photoScope(q.albums ?? []) : null;
+  // its level from here on (docs/design/cli.md, Levels)
+  const level = q.level ? el("select", { className: "ask-level", ariaLabel: "From now on" },
+    ...[["default", "Allow, ask before risky steps"], ["read", "Allow reads only"], ["all", "Allow everything"], ["ask", "Ask every time"]]
+      .map(([value, text]) => el("option", { value, text }))) : null;
   const answer = async (allow) => {
     const chosen = allow && scope ? scope.value() : null;
     if (allow && scope && !chosen) return;
-    try { await invoke("agent", { action: { do: "answer", id: q.id, allow, ...(chosen ?? {}) } }); }
+    const lv = allow && level ? { level: level.value } : {};
+    try { await invoke("agent", { action: { do: "answer", id: q.id, allow, ...(chosen ?? {}), ...lv } }); }
     catch (e) { fail(e); }
   };
   const box = el("div", { id: "agent-ask", className: "agent-ask", role: "alertdialog", ariaLabel: q.words },
@@ -272,6 +277,7 @@ function renderAsk(q) {
       el("p", { className: "words", text: q.words }),
       el("p", { className: "path", text: q.path }),
       scope?.node,
+      level ? el("label", { className: "ask-level-row" }, el("span", { text: "From now on" }), level) : null,
       el("div", { className: "buttons" },
         el("c-button", { label: "Deny", variant: "secondary", onclick: () => answer(false) }),
         el("c-button", { label: "Allow", className: "allow", disabled: true, onclick: () => answer(true) }))));
