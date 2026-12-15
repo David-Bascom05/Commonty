@@ -738,7 +738,8 @@ function play(t, v, resume, convert = false, burn = null) {
   // what the window cannot play is converted on this computer, when it can
   const cannot = (why) => {
     if (!convert && lib?.converts) { const at = video.currentTime || from; stopPlaying(false); play(t, { ...v, place: { started: at > 0, at } }, at > 0, true); return; }
-    say(`This device cannot play this file yet (${why}).`);
+    // nothing on this device can contain the converter: said as it is
+    say(String(why).startsWith("Can't convert safely") ? String(why) : `This device cannot play this file yet (${why}).`);
   };
   const stop = convert ? convertedStream(video, source, v, from, cannot, burn) : held ? held.start(cannot) : playVideo(video, source, url, cannot);
   if (from && !convert) { const jump = () => { video.currentTime = from; }; if (video.readyState >= 1) jump(); else video.addEventListener("loadedmetadata", jump, { once: true }); }
@@ -777,10 +778,18 @@ const lang3 = (c) => { const l = (c || "").toLowerCase(); return THREE[l] ?? l; 
 // system's names know by their terminology codes ("deu")
 const TERM = { ger: "deu", fre: "fra", dut: "nld", chi: "zho", gre: "ell", cze: "ces", rum: "ron", per: "fas", arm: "hye", baq: "eus",
   bur: "mya", geo: "kat", ice: "isl", mac: "mkd", mao: "mri", may: "msa", slo: "slk", tib: "bod", wel: "cym", alb: "sqi" };
+// and in English where the system has no names (a window without its
+// locale data said "eng" and "ger")
+const NAMES = { eng: "English", deu: "German", fra: "French", spa: "Spanish", ita: "Italian", nld: "Dutch", pol: "Polish", por: "Portuguese",
+  rus: "Russian", vie: "Vietnamese", zho: "Chinese", jpn: "Japanese", kor: "Korean", ara: "Arabic", hin: "Hindi", tur: "Turkish", ell: "Greek",
+  heb: "Hebrew", swe: "Swedish", nor: "Norwegian", dan: "Danish", fin: "Finnish", ces: "Czech", hun: "Hungarian", ron: "Romanian", ukr: "Ukrainian" };
 function langName(code) {
   if (!code || code === "und") return "";
-  const c = code.toLowerCase();
-  try { return new Intl.DisplayNames([navigator.language], { type: "language" }).of(TERM[c] ?? c) || code; } catch { return code; }
+  const c = TERM[code.toLowerCase()] ?? code.toLowerCase();
+  const own = NAMES[c] ?? NAMES[lang3(c)];
+  let named = "";
+  try { named = new Intl.DisplayNames([navigator.language || "en", "en"], { type: "language" }).of(c) || ""; } catch { /* no names here */ }
+  return named && named.toLowerCase() !== c ? named : own ?? code;
 }
 
 function keepSubs(language) {

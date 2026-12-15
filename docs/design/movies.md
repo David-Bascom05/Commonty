@@ -229,9 +229,16 @@ Play direct when the device can; else a box converts on the fly (M3).
   only sockets held by that ffmpeg (checked by the kernel's socket
   owners, as its token is visible on its command line), bounds each
   request's size and time and the connections at once. On a computer
-  ffmpeg runs in bubblewrap where there is one (the system read-only,
-  home, /tmp and run directories hidden), with limits on memory, open
-  files and core dumps; on a box as its own system user under systemd's
+  ffmpeg runs in bubblewrap where it can make its namespaces (the system
+  read-only, home, /tmp and run directories hidden); where it cannot
+  (stock Ubuntu 24.04 keeps unprivileged user namespaces from bwrap
+  unless an AppArmor profile allows it), under Landlock (read only the
+  system's folders, write nothing, execute only ffmpeg and its loader,
+  connect only to its session's port; Linux 6.7 and later) and a seccomp
+  filter (TCP/IP sockets only; no ptrace, mounts, namespaces, BPF, keys
+  or modules); with neither, nothing runs and the player says "Can't
+  convert safely on this device" (a box converts when one can). Always
+  with limits on memory, open files and core dumps; on a box as its own system user under systemd's
   sandboxing (ProtectSystem, ProtectHome, no new privileges, a memory and
   CPU cap within the allowance).
 - Allowance (compute.md, Allowance): converting on the viewer's own boxes is

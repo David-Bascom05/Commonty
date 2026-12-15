@@ -125,8 +125,13 @@ pub(crate) fn forget() {
 }
 
 /// Whether this computer can convert: Linux (where the session checks the
-/// sockets are ffmpeg's own), with ffmpeg on its path.
+/// sockets are ffmpeg's own), with ffmpeg on its path and something to
+/// contain it (sandbox.rs); asked again each time while nothing can.
 pub(crate) fn available() -> bool {
+    have_ffmpeg() && sandbox::containment().is_some()
+}
+
+fn have_ffmpeg() -> bool {
     static A: OnceLock<bool> = OnceLock::new();
     *A.get_or_init(|| cfg!(target_os = "linux") && std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success()))
 }
@@ -210,6 +215,8 @@ impl Device {
                     let (p, s) = self.movie_convert_here(app, &video, from, target, copy, burn)?;
                     break (p, s, "here");
                 }
+                // ffmpeg here, but nothing to contain it: never run bare
+                Placement::Cannot if have_ffmpeg() => return Err(sandbox::UNSAFE.into()),
                 Placement::Cannot => return Err("this device cannot convert videos, and none of your boxes can now".into()),
             }
         };
@@ -347,7 +354,7 @@ pub(crate) fn convert_here(total: u64, container: &str, read: serve::Ranges, tar
     let pid = Arc::new(OnceLock::new());
     let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
     let args = plan::args_copying(&session.url, container, Encoder::Software, target, from, None, burn, copy)?;
-    let mut child = sandbox::command("ffmpeg", &args).stdin(std::process::Stdio::null())
+    let mut child = sandbox::command("ffmpeg", &args)?.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
     let _ = pid.set(child.id());
     let out = child.stdout.take().ok_or("no output")?;
@@ -396,7 +403,7 @@ pub(crate) fn still_with(ffmpeg: &str, contained: bool, demux: &str, total: u64,
     let args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-f", demux, "-ss", &format!("{at:.3}"), "-i", &session.url,
         "-frames:v", "1", "-vf", "scale='min(780,iw)':'min(780,ih)':force_original_aspect_ratio=decrease", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"]
         .map(String::from).to_vec();
-    let mut cmd = if contained { sandbox::command(ffmpeg, &args) } else { sandbox::limited(ffmpeg, &args) };
+    let mut cmd = if contained { sandbox::command(ffmpeg, &args).ok()? } else { sandbox::limited(ffmpeg, &args) };
     let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
     let _ = pid.set(child.id());
     let out = child.stdout.take()?;
