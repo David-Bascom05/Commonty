@@ -280,7 +280,7 @@ async function openTitle(id, at) {
     going && p.of ? el("div", { className: "mv-t-left" }, bar(p.at / p.of),
       el("span", { text: `${minutes(p.of - p.at)} left${p.device ? ` · stopped on ${p.device}` : ""}${show ? ` · ${epLabel(next)}` : ""}` })) : null,
     t.overview ? el("p", { className: "mv-t-text", text: t.overview }) : null);
-  const card = el("section", { className: `mv-title${show ? " show" : ""}`, role: "dialog", ariaModal: "true", ariaLabelledby: "mv-t-title" });
+  const card = el("section", { className: `mv-title${show ? " is-show" : ""}`, role: "dialog", ariaModal: "true", ariaLabelledby: "mv-t-title" });
   const close = el("button", { type: "button", className: "mv-t-close", ariaLabel: "Close", onclick: closeRibbon }, icon("x"));
   card.append(top, close, copy);
   if (show) {
