@@ -35,12 +35,18 @@ impl Budget {
         }
     }
 }
+// A system whose memory is not read here (no /proc/meminfo: macOS and
+// Windows, where only the app's own servers and its tests run, never a box)
+// is taken at 4 GiB. Taken at 1 GiB it reserved no frame at all, and every
+// request to such a server was refused.
+const UNREAD_RAM: usize = 4 << 30;
+
 fn frame_slots() -> usize {
     // Half of the aggregate storage slice's 25% RAM allowance. Read the real
     // memory limit as well when running in a constrained container/cgroup.
     let ram = std::fs::read_to_string("/proc/meminfo").ok().and_then(|s| {
         s.lines().find(|l| l.starts_with("MemTotal:")).and_then(|l| l.split_whitespace().nth(1)).and_then(|n| n.parse::<usize>().ok()).map(|n| n.saturating_mul(1024))
-    }).unwrap_or(1 << 30);
+    }).unwrap_or(UNREAD_RAM);
     let mut cgroup_limit = None;
     if let Ok(group) = std::fs::read_to_string("/proc/self/cgroup") {
         if let Some(path) = group.lines().find_map(|l| l.strip_prefix("0::")) {
@@ -144,6 +150,10 @@ mod tests {
         assert_eq!(slots_for(32*gib, Some(32*gib/4)), 4);
         assert_eq!(slots_for(1920 << 20, Some(480 << 20)), 1);
         assert_eq!(slots_for((1920 << 20)-1, Some(480 << 20)), 0);
+    }
+    #[test]
+    fn a_system_whose_memory_is_not_read_still_takes_a_frame() {
+        assert!(slots_for(UNREAD_RAM, None) >= 1);
     }
     #[test]
     fn admission_releases_only_when_owned_permit_drops() {
