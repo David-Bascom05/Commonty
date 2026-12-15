@@ -66,13 +66,21 @@ The `git` check also builds and runs `commonty-git-box`'s tests, which did
 not build (on main either): `Ways` lacked `root_ask` in
 core/git/box/src/access.rs. Fixed; that exposed
 `ci_logs_and_artifacts_in_storage` failing the same way the e2e did: a
-deleted public CI run's outputs stayed retained 90 days. A history purge
-(`Purge::sign_history`, `repo::purge_history`, called when a public
-repository's CI run, release, cache or package is deleted)
-drops a public repository's retained versions whose file is no longer live
-(`a_history_purge_leaves_a_public_repository_as_it_is_and_drops_the_rest`).
-This extends David's decision to deleted public files of a repository that
-stays public; say if that is not wanted.
+deleted public CI run's outputs stayed retained 90 days (git-box's
+releases test the same for release assets). A history purge
+(`Purge::sign_history`, `repo::purge_history`), sent when a public
+repository's CI run, release, cache or package is deleted, names exactly
+the Git LFS part versions dropped (name, digest); the box drops only those,
+never a live file's bytes or a record
+(`a_history_purge_drops_exactly_the_versions_it_names_and_never_more`,
+which replays an old purge after new versions: nothing new goes). This
+extends David's decision to deleted public files of a repository that
+stays public: those tests (and the product before retention) say a deleted
+public output leaves the boxes. Say if that is not wanted.
+
+The `git` check passes on the laptop at b9fa9a55; `storage-boxes` at
+106941b0 and `storage-expiry` at f8ca4e98 (later commits change Git and
+the purge only).
 
 VM tests at 9e8408d3 and after (the laptop is their gate; GitHub's AMD runners are
 advisory):

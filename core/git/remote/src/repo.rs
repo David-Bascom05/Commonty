@@ -406,6 +406,11 @@ impl Fresh {
         Ok(())
     }
 
+    // the newest record number of the repository this device has seen
+    pub fn seen(&self) -> u64 {
+        self.seen_meta
+    }
+
     // Whether the users service ordered `m` as the repository's current
     // record in this run: its answer to the order, not this device's belief
     pub fn ordered_newest(&self, m: &Meta) -> bool {
@@ -1266,6 +1271,9 @@ struct Pending {
     // (`purge_history`)
     #[serde(default)]
     history: bool,
+    // a history purge's versions: (name under git/pub/<repo>/, digest)
+    #[serde(default)]
+    drops: Vec<(String, String)>,
 }
 
 fn purges_dir(c: &dyn Storage) -> std::path::PathBuf {
@@ -1273,13 +1281,23 @@ fn purges_dir(c: &dyn Storage) -> std::path::PathBuf {
 }
 
 // where a purge is written down: history purges in a folder of their own
-fn pending_at(c: &dyn Storage, repo: &str, history: bool) -> std::path::PathBuf {
-    let dir = if history { purges_dir(c).join("history") } else { purges_dir(c) };
-    dir.join(commonty_git_core::name::repo_key(repo))
+fn pending_at(c: &dyn Storage, p: &Pending) -> std::path::PathBuf {
+    let key = commonty_git_core::name::repo_key(&p.repo);
+    if !p.history {
+        return purges_dir(c).join(key);
+    }
+    // one file a history purge, named by what it drops
+    let mut h = blake3::Hasher::new();
+    for (n, d) in &p.drops {
+        h.update(&(n.len() as u64).to_le_bytes());
+        h.update(n.as_bytes());
+        h.update(d.as_bytes());
+    }
+    purges_dir(c).join("history").join(format!("{key}-{}", &h.finalize().to_hex()[..32]))
 }
 
 fn write_pending(c: &dyn Storage, p: &Pending) -> Result<(), String> {
-    let at = pending_at(c, &p.repo, p.history);
+    let at = pending_at(c, p);
     std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = at.with_extension("new");
     std::fs::write(&tmp, serde_json::to_vec(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -1302,7 +1320,7 @@ fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, verified: bool, seen:
     }
     let p = match held {
         Some(h) if h.seq == m.seq => h,
-        _ => Pending { repo: repo.to_string(), seq: m.seq, done: BTreeSet::new(), history: false },
+        _ => Pending { repo: repo.to_string(), seq: m.seq, done: BTreeSet::new(), history: false, drops: Vec::new() },
     };
     if let Err(e) = write_pending(c, &p) {
         eprintln!("git {repo}: the public copy's purge not written down ({e}): going private again purges it");
@@ -1313,10 +1331,10 @@ fn purge_public(c: &mut dyn Storage, repo: &str, m: &Meta, verified: bool, seen:
 // one written-down purge, tried now; `verified`, `seen` as for `purge_public`
 fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
     if p.history {
-        return try_history(c, p);
+        return try_history(c, p, seen);
     }
     let repo = p.repo.clone();
-    let at = pending_at(c, &repo, false);
+    let at = pending_at(c, &p);
     let Some((_, m)) = locate(c, &repo).0 else { return };
     let fresh = Fresh::with(reached_all(c), seen.max(p.seq), crate::order::get(&c.owner()));
     if m.seq != p.seq || m.public {
@@ -1351,25 +1369,51 @@ fn try_purge(c: &mut dyn Storage, p: Pending, verified: bool, seen: u64) {
 }
 
 // A public repository's files deleted while it stays public (a CI run's
-// outputs): public plaintext is outside the 90-day keep, so their retained
-// versions go too, on every box; the live files stay. Written down until
-// every box took it, like a whole purge.
-pub fn purge_history(c: &mut dyn Storage, repo: &str) {
-    let p = Pending { repo: repo.to_string(), seq: 0, done: BTreeSet::new(), history: true };
-    if let Err(e) = write_pending(c, &p) {
-        eprintln!("git {repo}: the purge of deleted public files not written down ({e})");
+// outputs, a release's assets, a cache, a package): public plaintext is
+// outside the 90-day keep, so the retained versions of exactly those files
+// go too, on every box; nothing else is named, and a live file keeps its
+// bytes. `drops`: (name under git/pub/<repo>/, digest), from
+// `lfs_versions` before the files were deleted. Written down until every
+// box took it, like a whole purge.
+pub fn purge_history(c: &mut dyn Storage, repo: &str, drops: Vec<(String, String)>, seen: u64) {
+    for part in drops.chunks(commonty_storage::purge::MOST_DROPS) {
+        let p = Pending { repo: repo.to_string(), seq: 0, done: BTreeSet::new(), history: true, drops: part.to_vec() };
+        if let Err(e) = write_pending(c, &p) {
+            eprintln!("git {repo}: the purge of deleted public files not written down ({e})");
+        }
+        try_history(c, p, seen);
     }
-    try_history(c, p);
 }
 
-fn try_history(c: &mut dyn Storage, p: Pending) {
-    // private since: its whole public copy is purged instead
-    if !locate(c, &p.repo).1 {
-        let _ = std::fs::remove_file(pending_at(c, &p.repo, true));
-        return;
+/// The versions of a Git LFS object's parts in a public repository, as
+/// `purge_history` names them: each part is named by its own hash
+pub fn lfs_versions(a: &mut dyn Area, oid: &str) -> Vec<(String, String)> {
+    a.names("lfs")
+        .into_iter()
+        .filter(|n| n.starts_with(&format!("{oid}.")))
+        .filter_map(|n| {
+            let h = n.rsplit('.').next()?.to_string();
+            (h.len() == 64).then(|| (format!("lfs/{n}"), h))
+        })
+        .collect()
+}
+
+fn try_history(c: &mut dyn Storage, p: Pending, seen: u64) {
+    match locate(c, &p.repo).0 {
+        Some((_, m)) if m.public => {},
+        // private since, confirmed current: its whole public copy is purged
+        // instead. Anything less (no record, or not confirmed) keeps it
+        Some((_, m)) => {
+            let fresh = Fresh::sync(c, seen.max(m.seq));
+            if fresh.may_purge(c, &m).is_ok() {
+                let _ = std::fs::remove_file(pending_at(c, &p));
+            }
+            return;
+        }
+        None => return,
     }
     let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(&p.repo));
-    let purge = commonty_storage::purge::Purge::sign_history(c.owner(), &prefix, c.device_key().as_ref()).encode();
+    let purge = commonty_storage::purge::Purge::sign_history(c.owner(), &prefix, p.drops.clone(), c.device_key().as_ref()).encode();
     send(c, p, &purge);
 }
 
@@ -1377,7 +1421,7 @@ fn try_history(c: &mut dyn Storage, p: Pending) {
 // until every box has
 fn send(c: &mut dyn Storage, mut p: Pending, purge: &[u8]) {
     let repo = p.repo.clone();
-    let at = pending_at(c, &repo, p.history);
+    let at = pending_at(c, &p);
     let boxes: Vec<(u64, String)> = c.boxes().iter().map(|b| (b.place, b.name.clone())).collect();
     for (place, name) in &boxes {
         if p.done.contains(place) {
@@ -1410,8 +1454,12 @@ pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> u64) {
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|d| d.flatten())
         .filter(|e| e.path().is_file() && e.path().extension().is_none())
-        .filter_map(|e| std::fs::read(e.path()).ok())
-        .filter_map(|b| serde_json::from_slice(&b).ok())
+        .filter_map(|e| Some((e.path(), serde_json::from_slice::<Pending>(&std::fs::read(e.path()).ok()?).ok()?)))
+        .filter_map(|(at, p)| {
+            // kept where this device would write it, so it is found again
+            let want = pending_at(c, &p);
+            (at == want || std::fs::rename(&at, &want).is_ok()).then_some(p)
+        })
         .collect();
     for p in held {
         let s = seen(&p.repo);

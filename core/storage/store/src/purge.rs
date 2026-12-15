@@ -33,9 +33,11 @@ pub struct Purge {
     // the repository record's sequence number that made it private: an
     // older purge, or the same one again, never runs after this one
     pub seq: u64,
-    // only the retained versions of a repository still public: the live
-    // files stay (a deleted public CI run's outputs, say); no number
+    // a history purge: of a repository still public, only these retained
+    // versions (name under the prefix, digest), each of a file no longer
+    // live (a deleted public CI run's outputs, say); no number
     pub history: bool,
+    pub drops: Vec<(String, String)>,
     pub signer: [u8; 32],
     pub sig: [u8; 64],
 }
@@ -48,6 +50,8 @@ struct Wire {
     seq: u64,
     #[serde(default)]
     history: bool,
+    #[serde(default)]
+    drops: Vec<(String, String)>,
     signer: String,
     sig: String,
 }
@@ -56,14 +60,27 @@ fn unhex<const N: usize>(s: &str) -> io::Result<[u8; N]> {
     hex::decode(s).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| refused("not a purge: a key or signature is malformed"))
 }
 
-fn message(owner: &[u8; 32], prefix: &str, seq: u64, history: bool) -> Vec<u8> {
+fn message(owner: &[u8; 32], prefix: &str, seq: u64, history: bool, drops: &[(String, String)]) -> Vec<u8> {
     let mut m = if history { HISTORY_DOMAIN.to_vec() } else { DOMAIN.to_vec() };
     m.extend_from_slice(owner);
     m.extend_from_slice(&(prefix.len() as u64).to_le_bytes());
     m.extend_from_slice(prefix.as_bytes());
     m.extend_from_slice(&seq.to_le_bytes());
+    if history {
+        m.extend_from_slice(&(drops.len() as u64).to_le_bytes());
+        for (name, digest) in drops {
+            m.extend_from_slice(&(name.len() as u64).to_le_bytes());
+            m.extend_from_slice(name.as_bytes());
+            m.extend_from_slice(&(digest.len() as u64).to_le_bytes());
+            m.extend_from_slice(digest.as_bytes());
+        }
+    }
     m
 }
+
+// at most this many versions in one history purge: a device sends more as
+// several
+pub const MOST_DROPS: usize = 4096;
 
 fn refused(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, format!("purge refused: {why}"))
@@ -77,22 +94,23 @@ pub fn valid_prefix(prefix: &str) -> bool {
 
 impl Purge {
     pub fn sign(owner: [u8; 32], prefix: &str, seq: u64, signer: &dyn crate::keys::KeySigner) -> Purge {
-        Purge { owner, prefix: prefix.to_string(), seq, history: false, signer: signer.public(), sig: signer.sign(&message(&owner, prefix, seq, false)) }
+        Purge { owner, prefix: prefix.to_string(), seq, history: false, drops: Vec::new(), signer: signer.public(), sig: signer.sign(&message(&owner, prefix, seq, false, &[])) }
     }
 
-    // the retained versions of a public repository's files no longer live
-    pub fn sign_history(owner: [u8; 32], prefix: &str, signer: &dyn crate::keys::KeySigner) -> Purge {
-        Purge { owner, prefix: prefix.to_string(), seq: 0, history: true, signer: signer.public(), sig: signer.sign(&message(&owner, prefix, 0, true)) }
+    // these retained versions of a public repository's files, no longer live
+    pub fn sign_history(owner: [u8; 32], prefix: &str, drops: Vec<(String, String)>, signer: &dyn crate::keys::KeySigner) -> Purge {
+        let sig = signer.sign(&message(&owner, prefix, 0, true, &drops));
+        Purge { owner, prefix: prefix.to_string(), seq: 0, history: true, drops, signer: signer.public(), sig }
     }
 
     pub fn encode(&self) -> Vec<u8> {
-        let w = Wire { owner: hex::encode(self.owner), prefix: self.prefix.clone(), seq: self.seq, history: self.history, signer: hex::encode(self.signer), sig: hex::encode(self.sig) };
+        let w = Wire { owner: hex::encode(self.owner), prefix: self.prefix.clone(), seq: self.seq, history: self.history, drops: self.drops.clone(), signer: hex::encode(self.signer), sig: hex::encode(self.sig) };
         serde_json::to_vec(&w).expect("a purge encodes")
     }
 
     pub fn parse(bytes: &[u8]) -> io::Result<Purge> {
         let w: Wire = serde_json::from_slice(bytes).map_err(|e| refused(&format!("not a purge: {e}")))?;
-        Ok(Purge { owner: unhex(&w.owner)?, prefix: w.prefix, seq: w.seq, history: w.history, signer: unhex(&w.signer)?, sig: unhex(&w.sig)? })
+        Ok(Purge { owner: unhex(&w.owner)?, prefix: w.prefix, seq: w.seq, history: w.history, drops: w.drops, signer: unhex(&w.signer)?, sig: unhex(&w.sig)? })
     }
 
     // signed by a device of the owner's account as this box holds it; a box
@@ -104,6 +122,21 @@ impl Purge {
         if !valid_prefix(&self.prefix) {
             return Err(refused("only a public Git copy can be purged"));
         }
+        if !self.history && !self.drops.is_empty() {
+            return Err(refused("not a purge: versions named in a whole purge"));
+        }
+        if self.history {
+            if self.drops.is_empty() || self.drops.len() > MOST_DROPS {
+                return Err(refused("a history purge names 1 to 4096 versions"));
+            }
+            let named_ok = |n: &str| {
+                !n.is_empty() && !n.starts_with(KEEP) && !n.starts_with('/') && n.split('/').all(|c| !c.is_empty() && c != "." && c != ".." && !c.contains(['\\', '\0']))
+            };
+            let digest_ok = |d: &str| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+            if !self.drops.iter().all(|(n, d)| named_ok(n) && digest_ok(d)) {
+                return Err(refused("a history purge names a version outside the repository's files"));
+            }
+        }
         let held = match crate::boxes::read_blob(&checked(root, &format!(".retained-v1/accounts/{}", hex::encode(self.owner)))?, 1 << 24) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(refused("this box holds no account for the owner")),
@@ -113,7 +146,7 @@ impl Purge {
         if account.owner != self.owner || account.member(&self.signer).is_none() {
             return Err(refused("not signed by a device of the account"));
         }
-        if !crate::keys::verify(&self.signer, &message(&self.owner, &self.prefix, self.seq, self.history), &self.sig) {
+        if !crate::keys::verify(&self.signer, &message(&self.owner, &self.prefix, self.seq, self.history, &self.drops), &self.sig) {
             return Err(refused("the signature does not check out"));
         }
         Ok(account)
@@ -126,7 +159,7 @@ impl Purge {
     }
 
     fn slot(&self, scoped: bool) -> String {
-        let at = if self.history { format!("{}#history", self.base(scoped)) } else { self.base(scoped) };
+        let at = if self.history { format!("{}#history#{}", self.base(scoped), hex::encode(self.sig)) } else { self.base(scoped) };
         blake3::hash(at.as_bytes()).to_hex().to_string()
     }
 }
@@ -294,11 +327,14 @@ pub(crate) fn resume(root: &Path) -> io::Result<usize> {
 }
 
 fn finish(root: &Path, p: &Purge, scoped: bool, slot: &str) -> io::Result<()> {
+    if p.history {
+        return finish_history(root, p, scoped, slot);
+    }
     let base = p.base(scoped);
     let mut live = Vec::new();
     walk(root, &base, &mut live)?;
     // a history purge leaves every live file; a whole one all but the records
-    live.retain(|name| !p.history && !name[base.len()..].starts_with(KEEP));
+    live.retain(|name| !name[base.len()..].starts_with(KEEP));
     // every retained version under it, but those of a record still live
     let names = checked(root, ".retained-v1/names")?;
     let mut drop: Vec<(String, String, Vec<String>, bool)> = Vec::new();
@@ -319,7 +355,7 @@ fn finish(root: &Path, p: &Purge, scoped: bool, slot: &str) -> io::Result<()> {
             if !retention::pins_for_name(root, &name)?.is_empty() {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a recovery commitment pins {name}: not purged")));
             }
-            let kept = if p.history || name[base.len()..].starts_with(KEEP) { retention::digest_file(&root.join(&name)).ok() } else { None };
+            let kept = if name[base.len()..].starts_with(KEEP) { retention::digest_file(&root.join(&name)).ok() } else { None };
             let digests = crate::nofollow::read_dir(dir.path())?
                 .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
                 .collect::<io::Result<Vec<_>>>()?
@@ -366,9 +402,16 @@ fn finish(root: &Path, p: &Purge, scoped: bool, slot: &str) -> io::Result<()> {
             }
         }
     }
-    // the content itself, unless another name still holds the same bytes
+    collect(root, &names, &objects)?;
+    atomic_write(root, &format!("{PURGED}/{slot}"), &p.seq.to_le_bytes(), None)?;
+    retention::sync_parents(root, &root.join(PURGED))?;
+    clear(root, slot)
+}
+
+// the content itself, unless another name still holds the same bytes
+fn collect(root: &Path, names: &Path, objects: &BTreeSet<String>) -> io::Result<()> {
     let mut gone = objects.clone();
-    if let Some(dirs) = dir_entries(&names)? {
+    if let Some(dirs) = dir_entries(names)? {
         for dir in dirs {
             let dir = dir?;
             if dir.file_type()?.is_dir() {
@@ -394,10 +437,30 @@ fn finish(root: &Path, p: &Purge, scoped: bool, slot: &str) -> io::Result<()> {
         let _ = object;
         remove(root, &format!(".retained-v1/objects/{d}"))?;
     }
-    if !p.history {
-        atomic_write(root, &format!("{PURGED}/{slot}"), &p.seq.to_le_bytes(), None)?;
-        retention::sync_parents(root, &root.join(PURGED))?;
+    Ok(())
+}
+
+// A history purge: exactly the versions it names, each only while its file
+// is not live with those bytes. Every step can be repeated: a purge cut
+// short, or the same purge again, drops nothing it did not name.
+fn finish_history(root: &Path, p: &Purge, scoped: bool, slot: &str) -> io::Result<()> {
+    let base = p.base(scoped);
+    let names = checked(root, ".retained-v1/names")?;
+    let mut objects = BTreeSet::new();
+    for (rel, d) in &p.drops {
+        let name = format!("{base}{rel}");
+        if retention::digest_file(&checked(root, &name)?).ok().as_deref() == Some(d.as_str()) {
+            continue;
+        }
+        if !retention::pins_for_name(root, &name)?.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a recovery commitment pins {name}: not purged")));
+        }
+        let h = blake3::hash(name.as_bytes()).to_hex().to_string();
+        crate::retention_lifecycle::forget_version(root, &name, d)?;
+        remove(root, &format!(".retained-v1/names/{h}/{d}"))?;
+        objects.insert(d.clone());
     }
+    collect(root, &names, &objects)?;
     clear(root, slot)
 }
 
@@ -642,23 +705,41 @@ mod tests {
     }
 
     #[test]
-    fn a_history_purge_leaves_a_public_repository_as_it_is_and_drops_the_rest() {
+    fn a_history_purge_drops_exactly_the_versions_it_names_and_never_more() {
         let w = world();
-        let history = |by: &dyn crate::keys::KeySigner| Purge::sign_history(w.c.owner(), "git/pub/demo/", by).encode();
-        // signed by no device: refused
+        let older = blake3::hash(OLDER).to_hex().to_string();
+        let secret = blake3::hash(SECRET).to_hex().to_string();
+        let device = w.c.device_key();
+        let history = |drops: Vec<(String, String)>, by: &dyn crate::keys::KeySigner| Purge::sign_history(w.c.owner(), "git/pub/demo/", drops, by).encode();
+        let tips = vec![("tips/t".to_string(), older.clone())];
+        // signed by no device, or a whole purge's signature passed off: refused
         let stranger = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
-        assert!(put(&w, &history(&stranger)).is_err());
-        // a whole purge's signature does not pass for a history one
-        let mut forged = Purge::parse(&purge(&w, "git/pub/demo/", 0)).unwrap();
-        forged.history = true;
+        assert!(put(&w, &history(tips.clone(), &stranger)).is_err());
+        let mut forged = Purge::parse(&history(tips.clone(), device.as_ref())).unwrap();
+        forged.drops.push(("packs/a".into(), older.clone()));
         assert!(put(&w, &forged.encode()).unwrap_err().to_string().contains("signature"));
-        put(&w, &history(w.c.device_key().as_ref())).unwrap();
-        assert!(!holds(&w.root, OLDER), "versions no longer live are gone");
+        // nothing outside the repository's files, nor its records
+        for bad in ["../x", "meta/m", "/abs", "a//b"] {
+            assert!(put(&w, &history(vec![(bad.into(), older.clone())], device.as_ref())).is_err(), "{bad}");
+        }
+        // the deleted tips/t's older version goes; packs/a's older version,
+        // not named, stays; live files stay
+        put(&w, &history(tips.clone(), device.as_ref())).unwrap();
+        assert!(w.store.read_retained(&format!("{}git/pub/demo/tips/t", w.ns), &older).is_err());
+        assert_eq!(w.store.read_retained(&format!("{}git/pub/demo/packs/a", w.ns), &older).unwrap(), OLDER);
         assert_eq!(w.store.get(&format!("{}git/pub/demo/packs/a", w.ns)).unwrap(), SECRET);
+        // a live file with the named bytes keeps them
+        put(&w, &history(vec![("talk/x".into(), secret.clone())], device.as_ref())).unwrap();
         assert_eq!(w.store.get(&format!("{}git/pub/demo/talk/x", w.ns)).unwrap(), SECRET);
-        // again, at once: nothing more to drop
-        put(&w, &history(w.c.device_key().as_ref())).unwrap();
-        assert_eq!(w.store.get(&format!("{}git/pub/demo/packs/a", w.ns)).unwrap(), SECRET);
+        // replayed after new versions are written: nothing new goes
+        w.store.put(&format!("{}git/pub/demo/tips/u", w.ns), b"NEW-1").unwrap();
+        w.store.put(&format!("{}git/pub/demo/tips/u", w.ns), b"NEW-2").unwrap();
+        w.store.delete(&format!("{}git/pub/demo/tips/u", w.ns)).unwrap();
+        put(&w, &history(tips, device.as_ref())).unwrap();
+        for v in [&b"NEW-1"[..], b"NEW-2"] {
+            let d = blake3::hash(v).to_hex().to_string();
+            assert_eq!(w.store.read_retained(&format!("{}git/pub/demo/tips/u", w.ns), &d).unwrap(), v);
+        }
     }
 
     #[test]
