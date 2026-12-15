@@ -221,8 +221,7 @@ How it meets CI's rules:
   carries (the private repository's code, secrets, logs, artifacts), not
   because of its image's recipe. Once a private image has been used for an
   Any box computer, its recipe has been seen by that box's owner, but no
-  job, repository or secret has. The warning (Computers on Any box) says
-  the recipe is what is exposed, so a recipe with something secret in it
+  job, repository or secret has. A recipe with something secret in it
   belongs on My hardware only.
 - A private repository's jobs may use any public image; the owner's box
   builds it.
@@ -294,17 +293,18 @@ Decided by David 2026-12-15: a private or organisation image may be used by
 a computer placed on Any box. The box it lands on builds the image, so the
 box's owner can see the image's recipe: its packages and setup scripts.
 
-- Warned when the computer is made with a non-public image and Any box,
-  and on the computer's page while it is so: "The owner of the box this
-  computer runs on can see this image's recipe (its packages and setup
-  scripts). Your home disk is not part of it." My hardware only is offered
-  beside the warning.
+- The UI says it in one generic line (David, 2026-12-15), the same shared
+  string the Computers pages show under Any box: "Computers on other
+  members' boxes are less secure." It is shown when a computer is made on
+  Any box and on its page while it is so, with My hardware only beside it.
+  What it covers, here and not in the UI: that box's owner can see the
+  image's recipe (packages and setup scripts), and, as compute.md says
+  (Secrets), is not kept out of a running computer by someone with
+  physical access.
 - The recipe goes to that box sealed to it, for that build only (Building),
   never the library entry or any other image.
 - The home disk stays encrypted at rest on the box and in storage and is
-  never given to the build. As compute.md already says (Secrets), a box's
-  owner with physical access to a running computer is not kept out of it;
-  the warning is about the recipe, and does not promise more than that.
+  never given to the build.
 
 - A computer is made from one version of one image, kept in its settings
   (`image: owner/name@n`; the `os` field goes).
@@ -395,9 +395,10 @@ Computers, Images (a view beside the computers list):
   The bare `windows` image stays an internal base. Until the system account
   can be made (ci.md, Not yet), they are signed by the fleet's admin key,
   as public fleet files are (storage.md).
-- Their definitions are YAML files beside their recipes (`core/ci/images/<name>.yml`;
-  the repository keeps no top-level `.commonty`) that name their
-  existing Nix recipes (`recipe: core/ci/images/ubuntu-full`), allowed
+- Their definitions are YAML files in `core/ci/workflow/fleet/` (the
+  repository keeps no top-level `.commonty`; inside the crate, so its tests
+  read them and `library::fleet()` carries them) that name their existing
+  Nix recipes, the flake checks that build them per use (`recipe: core/ci/images/ubuntu-full`), allowed
   only for the fleet's own images, built on the host as now. Member images
   never name a recipe.
 - `core/ci/images/pin.json` and `core/compute/images/pin.json` become the
