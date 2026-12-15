@@ -37,6 +37,38 @@ impl Service {
     }
 }
 
+/// How much a program may do in a service without asking (docs/design/
+/// cli.md, Levels), as the person set it in Developer settings; a program
+/// not set is at `Default`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// asked on each run, reads and changes alike
+    Ask,
+    /// reads, never asked; changes refused
+    Read,
+    /// reads, never asked; changes asked once, then remembered; risky steps
+    /// asked every time
+    #[default]
+    Default,
+    /// everything, risky steps too, never asked
+    All,
+}
+
+impl Level {
+    pub fn words(self) -> &'static str {
+        match self {
+            Level::Ask => "Ask every time",
+            Level::Read => "Allow reads only",
+            Level::Default => "Allow reads, ask for changes",
+            Level::All => "Allow everything",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Level> {
+        serde_json::from_value(serde_json::Value::String(s.into())).ok()
+    }
+}
+
 /// What a program may do in Photos, as the person chose it when allowing
 /// it (photos.md, Programs and services): add as well as read, and the
 /// whole library or only some albums. Other services are not scoped.
@@ -613,6 +645,28 @@ impl Request {
             PhotosList { .. } | PhotosGet { .. } | PhotosImport { .. } | PhotosExport { .. } | PhotosAlbums
             | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. } => Service::Photos,
             ComputersList | ComputersReach { .. } | ComputersConnect { .. } | ComputersKey | ComputersSign { .. } => Service::Computers,
+        }
+    }
+
+    /// Whether it changes anything (cli.md, Levels): what a program at
+    /// `Level::Read` is refused, and at `Level::Default` is asked about once.
+    /// An SSH login is a change: it opens a shell on the computer
+    pub fn writes(&self) -> bool {
+        use Request::*;
+        match self {
+            GitAt { request, .. } => request.writes(),
+            GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. }
+            | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
+            | GitPackageDownload { .. } | GitCaches { .. } | GitActions { .. } | GitActionUpdates { .. }
+            | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
+            | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
+            | ComputersKey => false,
+            GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
+            | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
+            | GitCacheDelete { .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
+            | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
+            | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
+            | ComputersConnect { .. } | ComputersSign { .. } => true,
         }
     }
 

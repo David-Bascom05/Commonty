@@ -11,7 +11,7 @@
 //! forgotten, and the error is said (security review, 2026-12-15)
 use commonty_agent::gate::Row;
 use commonty_agent::peer::Program;
-use commonty_agent::proto::{Grant, Service};
+use commonty_agent::proto::{Grant, Level, Service};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -49,6 +49,9 @@ pub struct KeptProgram {
     pub digest: String,
     /// each service allowed, with what Photos was allowed
     pub services: BTreeMap<Service, Option<Grant>>,
+    /// each service's level, where the person set one (cli.md, Levels)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub levels: BTreeMap<Service, Level>,
 }
 
 impl KeptProgram {
@@ -78,41 +81,87 @@ fn mac(key: &[u8; 32], generation: u64, programs: &str) -> String {
     h.finalize().to_hex().to_string()
 }
 
-// the key that checks now, with its generation: None when there is none, or
-// it is not of the stored generation. A storage error is an error
-fn current(k: &dyn Keep) -> Result<(Option<MacKey>, u64), String> {
-    let stored = k.stored().map_err(|e| format!("the remembered programs' generation is not read: {e}"))?.unwrap_or(0);
+/// The kept list: programs, and Developer settings' service switches
+/// (cli.md), under one MAC. `switches` None: never set on this device (one
+/// with Developer settings on before the switches)
+#[derive(Default, Clone)]
+pub struct List {
+    pub programs: Vec<KeptProgram>,
+    pub switches: Option<Vec<String>>,
+}
+
+// the key that checks now, with the stored generation, and whether storage
+// has one at all: None when there is no key, or it is not of the stored
+// generation. A storage error is an error
+fn current(k: &dyn Keep) -> Result<(Option<MacKey>, u64, bool), String> {
+    let stored = k.stored().map_err(|e| format!("the remembered programs' generation is not read: {e}"))?;
+    let g = stored.unwrap_or(0);
     Ok(match k.sealed()? {
-        Some((key, g)) if g == stored => (Some(key), stored),
-        _ => (None, stored),
+        Some((key, sg)) if sg == g => (Some(key), g, stored.is_some()),
+        _ => (None, g, stored.is_some()),
     })
 }
 
-// the list as kept; with no key that checks, or a file that does not, it is
-// nothing kept
+// what the MAC covers: the programs, and the switches once set
+fn body(programs: &Value, switches: &Option<Vec<String>>) -> String {
+    match switches {
+        None => programs.to_string(),
+        Some(s) => format!("{programs}\n{}", json!(s)),
+    }
+}
+
+// the list as kept; one that does not check is nothing kept
 fn read(k: &dyn Keep) -> Result<Vec<KeptProgram>, String> {
-    let (Some(key), generation) = current(k)? else { return Ok(Vec::new()) };
+    Ok(checked(k)?.map(|l| l.programs).unwrap_or_default())
+}
+
+// the list, or None when it cannot be trusted: a key missing or of another
+// generation, a MAC wrong, or the file gone once storage had a generation
+// (a Stop that failed, turning off). Only a device that never kept anything
+// starts empty
+fn checked(k: &dyn Keep) -> Result<Option<List>, String> {
+    let there = k.dir().join("kept").exists();
+    let (key, generation, stored) = current(k)?;
+    let Some(key) = key else { return Ok((!there && !stored).then(List::default)) };
     let b = match std::fs::read(k.dir().join("kept")) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((!stored).then(List::default)),
         Err(e) => return Err(e.to_string()),
     };
     let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
-    let body = v["programs"].to_string();
-    if v["mac"].as_str() != Some(mac(&key, generation, &body).as_str()) {
+    let switches: Option<Vec<String>> = serde_json::from_value(v["switches"].clone()).unwrap_or(None);
+    if v["mac"].as_str() != Some(mac(&key, generation, &body(&v["programs"], &switches)).as_str()) {
         eprintln!("developer settings: the kept Allows do not check; none kept");
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    Ok(serde_json::from_value(v["programs"].clone()).unwrap_or_default())
+    Ok(Some(List { programs: serde_json::from_value(v["programs"].clone()).unwrap_or_default(), switches }))
 }
 
-fn write(k: &dyn Keep, key: &[u8; 32], programs: &[KeptProgram], generation: u64) -> Result<(), String> {
-    let programs = serde_json::to_value(programs).map_err(|e| e.to_string())?;
-    let m = mac(key, generation, &programs.to_string());
+// the list to change: as kept, or, when it cannot be trusted, begun again
+// under a new key with every switch off (only a device that never kept
+// anything keeps the switches it had before them)
+fn for_change(k: &dyn Keep) -> Result<(MacKey, u64, List), String> {
+    let (key, generation, stored) = current(k)?;
+    match (key, checked(k)?) {
+        (Some(key), Some(list)) => Ok((key, generation, list)),
+        (_, fresh) => {
+            let switches = if fresh.is_some() && !stored { None } else { Some(Vec::new()) };
+            Ok((k.rotate(generation)?, generation, List { programs: Vec::new(), switches }))
+        }
+    }
+}
+
+fn write(k: &dyn Keep, key: &[u8; 32], list: &List, generation: u64) -> Result<(), String> {
+    let programs = serde_json::to_value(&list.programs).map_err(|e| e.to_string())?;
+    let m = mac(key, generation, &body(&programs, &list.switches));
     let dir = k.dir();
     commonty_agent::server::private_dir(&dir).map_err(|e| e.to_string())?;
-    let body = serde_json::to_vec(&json!({ "programs": programs, "mac": m })).map_err(|e| e.to_string())?;
-    commonty_storage::boxes::atomic_write(&dir, "kept", &body, None).map_err(|e| e.to_string())
+    let mut v = json!({ "programs": programs, "mac": m });
+    if let Some(s) = &list.switches {
+        v["switches"] = json!(s);
+    }
+    let bytes = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+    commonty_storage::boxes::atomic_write(&dir, "kept", &bytes, None).map_err(|e| e.to_string())
 }
 
 // the file gone: nothing kept, whatever generation
@@ -131,6 +180,39 @@ impl Kept {
         read(k).ok()?.into_iter().find(|x| x.is(p))?.services.remove(&s)
     }
 
+    /// The program's level in `s` (cli.md, Levels): Default where none was
+    /// set. Fails closed: when the list cannot be read, or one there does not
+    /// check, a level set to ask may be hidden, so it is Ask
+    pub fn level(&self, k: &dyn Keep, p: &Program, s: Service) -> Level {
+        let _one = guard(&self.lock);
+        match checked(k) {
+            Ok(Some(list)) => list.programs.iter().find(|x| x.is(p)).and_then(|x| x.levels.get(&s).copied()).unwrap_or_default(),
+            _ => Level::Ask,
+        }
+    }
+
+    /// The person set `p`'s level in `s`, in Developer settings
+    pub fn set_level(&self, k: &dyn Keep, p: &Program, s: Service, level: Level) -> Result<(), String> {
+        if p.process.is_some() || p.digest.is_empty() {
+            return Err("a program known only while it runs keeps no level: it is asked as each run".into());
+        }
+        let _one = guard(&self.lock);
+        let (key, generation, mut list) = for_change(k)?;
+        let programs = &mut list.programs;
+        match programs.iter_mut().find(|x| x.is(p)) {
+            Some(x) => {
+                x.levels.insert(s, level);
+            }
+            None => {
+                if programs.len() >= MOST_KEPT {
+                    programs.remove(0);
+                }
+                programs.push(KeptProgram { path: p.path.clone(), digest: p.digest.clone(), services: BTreeMap::new(), levels: BTreeMap::from([(s, level)]) });
+            }
+        }
+        write(k, &key, &list, generation)
+    }
+
     /// `p` kept for `s`, the person's fresh Allow: with no key that checks,
     /// a new list is begun under a new key, with this program alone
     pub fn remember(&self, k: &dyn Keep, p: &Program, s: Service, g: Option<&Grant>) -> Result<(), String> {
@@ -138,11 +220,8 @@ impl Kept {
             return Ok(());
         }
         let _one = guard(&self.lock);
-        let (key, generation) = current(k)?;
-        let (key, mut programs) = match key {
-            Some(key) => (key, read(k)?),
-            None => (k.rotate(generation)?, Vec::new()),
-        };
+        let (key, generation, mut list) = for_change(k)?;
+        let programs = &mut list.programs;
         match programs.iter_mut().find(|x| x.is(p)) {
             Some(x) => {
                 x.services.insert(s, g.cloned());
@@ -151,10 +230,10 @@ impl Kept {
                 if programs.len() >= MOST_KEPT {
                     programs.remove(0);
                 }
-                programs.push(KeptProgram { path: p.path.clone(), digest: p.digest.clone(), services: BTreeMap::from([(s, g.cloned())]) });
+                programs.push(KeptProgram { path: p.path.clone(), digest: p.digest.clone(), services: BTreeMap::from([(s, g.cloned())]), levels: BTreeMap::new() });
             }
         }
-        write(k, &key, &programs, generation)
+        write(k, &key, &list, generation)
     }
 
     /// Stop: the program (by its key) forgotten; the generation raised and a
@@ -163,15 +242,16 @@ impl Kept {
     /// list goes and the error is said
     pub fn forget(&self, k: &dyn Keep, key: &str) -> Result<bool, String> {
         let _one = guard(&self.lock);
-        let programs = match read(k) {
-            Ok(p) => p,
+        let list = match checked(k) {
+            Ok(Some(l)) => l,
+            Ok(None) => List { programs: Vec::new(), switches: Some(Vec::new()) },
             Err(e) => {
                 remove(k)?;
                 return Err(format!("the remembered programs could not be read, so all were forgotten: {e}"));
             }
         };
-        let was = programs.iter().any(|x| x.program().key() == key);
-        let rest: Vec<KeptProgram> = programs.into_iter().filter(|x| x.program().key() != key).collect();
+        let was = list.programs.iter().any(|x| x.program().key() == key);
+        let rest = List { programs: list.programs.into_iter().filter(|x| x.program().key() != key).collect(), switches: list.switches };
         let made = k.raise().and_then(|g| Ok((k.rotate(g)?, g))).and_then(|(new, g)| write(k, &new, &rest, g));
         if let Err(e) = made {
             remove(k)?;
@@ -188,6 +268,35 @@ impl Kept {
         k.rotate(g).map(|_| ())
     }
 
+    /// Developer settings' service switches as kept (cli.md): Some(None)
+    /// when never set on this device; None when the list cannot be trusted,
+    /// which is every switch off
+    pub fn switches(&self, k: &dyn Keep) -> Option<Option<Vec<String>>> {
+        let _one = guard(&self.lock);
+        checked(k).ok().flatten().map(|l| l.switches)
+    }
+
+    /// The switches set; storage given a generation when it had none, so a
+    /// list deleted from here on cannot pass for one never kept
+    pub fn set_switches(&self, k: &dyn Keep, on: Vec<String>) -> Result<(), String> {
+        let _one = guard(&self.lock);
+        let (key, generation, mut list) = for_change(k)?;
+        list.switches = Some(on);
+        let (_, _, stored) = current(k)?;
+        if stored {
+            return write(k, &key, &list, generation);
+        }
+        let g = k.raise()?;
+        let new = k.rotate(g)?;
+        write(k, &new, &list, g)
+    }
+
+    /// A kept program, by its key
+    pub fn program(&self, k: &dyn Keep, key: &str) -> Option<Program> {
+        let _one = guard(&self.lock);
+        read(k).ok()?.into_iter().map(|x| x.program()).find(|p| p.key() == key)
+    }
+
     /// Developer settings' rows for kept programs
     pub fn rows(&self, k: &dyn Keep) -> Vec<Row> {
         let _one = guard(&self.lock);
@@ -197,6 +306,7 @@ impl Kept {
                 key: p.key(), name: p.name(), path: p.shown_path(),
                 services: x.services.keys().map(|s| s.name().to_string()).collect(),
                 last: 0, allowed: false, remembered: true,
+                levels: x.levels.iter().map(|(s, l)| (s.name().to_string(), *l)).collect(),
                 photos: x.services.get(&Service::Photos).cloned().flatten().map(|g| g.words()),
             }
         }).collect()
@@ -278,6 +388,43 @@ mod tests {
         assert_eq!(kept.remembered(&k, &a, Service::Computers), None);
     }
 
+    // cli.md: the switches ride under the list's MAC. Deleting the list and
+    // its key does not pass for a device that never set them (all would be
+    // on as before the switches): it is every switch off
+    #[test]
+    fn switches_are_kept_and_fail_closed() {
+        let (k, kept, a) = (fake(), Kept::default(), prog(1));
+        assert_eq!(kept.switches(&k), Some(None), "never set");
+        kept.set_switches(&k, vec!["git".into()]).unwrap();
+        assert_eq!(kept.switches(&k), Some(Some(vec!["git".to_string()])));
+        kept.remember(&k, &a, Service::Git, None).unwrap();
+        assert_eq!(kept.switches(&k), Some(Some(vec!["git".to_string()])), "kept beside the programs");
+        let list = std::fs::read_to_string(k.dir().join("kept")).unwrap();
+        std::fs::write(k.dir().join("kept"), list.replace("[\"git\"]", "[\"git\",\"mail\"]")).unwrap();
+        assert_eq!(kept.switches(&k), None, "a switch added by hand: nothing checks");
+        std::fs::remove_file(k.dir().join("kept")).unwrap();
+        std::fs::remove_file(k.dir().join("key.sealed")).unwrap();
+        assert_eq!(kept.switches(&k), None, "list and key deleted: every switch off");
+        kept.remember(&k, &a, Service::Git, None).unwrap();
+        assert_eq!(kept.switches(&k), Some(Some(vec![])), "begun again: every switch off");
+    }
+
+    // cli.md, Levels: set and kept; a list that does not check makes every
+    // program Ask, so a level set to ask is never lost to a deleted key
+    #[test]
+    fn levels_are_kept_and_fail_closed() {
+        let (k, kept, a) = (fake(), Kept::default(), prog(1));
+        assert_eq!(kept.level(&k, &a, Service::Mail), Level::Default);
+        kept.set_level(&k, &a, Service::Mail, Level::Read).unwrap();
+        assert_eq!(kept.level(&k, &a, Service::Mail), Level::Read);
+        assert_eq!(kept.level(&k, &a, Service::Git), Level::Default);
+        assert_eq!(kept.rows(&k)[0].levels.get("Mail"), Some(&Level::Read));
+        std::fs::remove_file(k.dir().join("key.sealed")).unwrap();
+        assert_eq!(kept.level(&k, &a, Service::Git), Level::Ask, "a list that does not check: Ask");
+        k.fail_read.store(true, Ordering::SeqCst);
+        assert_eq!(kept.level(&k, &a, Service::Git), Level::Ask, "storage not read: Ask");
+    }
+
     #[test]
     fn a_program_known_by_its_process_is_never_kept() {
         let (k, kept) = (fake(), Kept::default());
@@ -335,7 +482,7 @@ mod tests {
         let (k, kept, a) = (fake(), Kept::default(), prog(1));
         kept.remember(&k, &prog(2), Service::Git, None).unwrap();
         let programs = serde_json::to_value(vec![KeptProgram {
-            path: a.path.clone(), digest: a.digest.clone(), services: BTreeMap::from([(Service::Git, None)]),
+            path: a.path.clone(), digest: a.digest.clone(), services: BTreeMap::from([(Service::Git, None)]), levels: BTreeMap::new(),
         }]).unwrap();
         std::fs::write(k.dir().join("kept"), json!({ "programs": programs, "mac": "00".repeat(32) }).to_string()).unwrap();
         assert_eq!(kept.remembered(&k, &a, Service::Git), None);

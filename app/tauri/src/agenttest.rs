@@ -329,6 +329,19 @@ fn steps(t: &T) {
         .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("git")));
     assert!(commonty_agent::peer::init_known(commonty_agent::peer::Known::system().with(tools.into_iter().chain(exec))), "peer identities must be initialized before the first agent connection");
 
+    // every service's switch starts off (cli.md): refused, naming the
+    // setting, nothing asked; then Git, Files and Photos switched on
+    let before = t.asked();
+    let off = t.sh("commonty files list");
+    let out = t.finish("a service switched off", off, false);
+    if !out.contains("Settings, Developer settings, Files") || t.asked() != before {
+        fail(format!("Files while off: {out}"));
+    }
+    for name in ["git", "files", "photos"] {
+        t.click(&format!(".tab.developer c-row[data-service='{name}'] c-toggle button"), "");
+        t.wait(&format!("{name} switched on"), 60, || t.device().settings().service_on(name));
+    }
+
     // a program pushes and clones: asked once, for all the git it runs
     let before = t.asked();
     let a = t.sh(
@@ -336,7 +349,8 @@ fn steps(t: &T) {
          git push -q commonty://ann/garden main; cd ..; git clone -q commonty://ann/garden c; cd c;\
          echo two >> a; git commit -qam two; git push -q origin main; git push -q origin main:topic",
     );
-    t.answer(&format!("{} wants to use Git", t.term()), true);
+    // the clone reads unasked; the first push asks once
+    t.answer(&format!("{} wants to make changes in Git", t.term()), true);
     t.finish("stock git clone and push through the app", a, true);
     if t.asked() != before + 1 {
         fail(format!("{} questions for one program's git, not one: {:?}", t.asked() - before, t.agent().asked()));
@@ -350,12 +364,14 @@ fn steps(t: &T) {
         fail(format!("asked again for a program already allowed: {:?}", t.agent().asked()));
     }
 
-    // Deny, for another program: refused, and not asked again
+    // Deny, for another program: its reads go on unasked, its changes are
+    // refused, and it is not asked again
     let before = t.asked();
-    let b = t.sh_in("other", "git ls-remote commonty://ann/garden; echo again >&2; git ls-remote commonty://ann/garden");
-    t.answer(&format!("{} wants to use Git", t.term_in("other")), false);
+    let b = t.sh_in("other", "git ls-remote commonty://ann/garden >/dev/null && echo read >&2;\
+        commonty git describe garden --description one; echo again >&2; commonty git describe garden --description two");
+    t.answer(&format!("{} wants to make changes in Git", t.term_in("other")), false);
     let out = t.finish("a program said no to", b, false);
-    if out.matches("you said no").count() != 2 || t.asked() != before + 1 {
+    if !out.contains("read") || out.matches("you said no").count() != 2 || t.asked() != before + 1 {
         fail(format!("Deny did not hold without asking again: {out}"));
     }
 
@@ -374,7 +390,7 @@ fn steps(t: &T) {
         "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files list;\
          commonty files get notes/f.txt back.txt; cat back.txt; commonty files delete notes/f.txt",
     );
-    t.answer(&format!("{} wants to use Files", t.term()), true);
+    t.answer(&format!("{} wants to make changes in Files", t.term()), true);
     t.answer(&format!("{} wants to delete notes/f.txt", t.term()), true);
     let out = t.finish("files put, list, get and delete", f, true);
     if !out.contains("notes/f.txt") || !out.contains("hello") {
@@ -409,9 +425,16 @@ fn steps(t: &T) {
 
     // account actions are not on the list; another service's request is refused
     let me_name = commonty_agent::peer::program(std::process::id()).map(|p| p.label()).unwrap_or_default();
-    let me = std::thread::spawn(|| raw(r#"{"do":"git.repos"}"#));
-    t.answer(&format!("{me_name} wants to use Git"), true);
-    let repos = me.join().unwrap_or_else(|_| fail("the raw client".into())).unwrap_or_else(|e| fail(e));
+    // a read: never asked
+    let before = t.asked();
+    let repos = raw(r#"{"do":"git.repos"}"#).unwrap_or_else(|e| fail(e));
+    if t.asked() != before {
+        fail("a read was asked about".into());
+    }
+    // a change: asked once, and remembered from here on
+    let me = std::thread::spawn(|| raw(r#"{"do":"git.describe","repo":"garden","description":"a garden"}"#));
+    t.answer(&format!("{me_name} wants to make changes in Git"), true);
+    me.join().unwrap_or_else(|_| fail("the raw client".into())).unwrap_or_else(|e| fail(e));
     if repos[0]["name"] != "garden" {
         fail(format!("git.repos: {repos}"));
     }
@@ -471,8 +494,7 @@ fn steps(t: &T) {
         fail("the command did not wait while locked".into());
     }
     t.unlock_in_the_window();
-    let script = std::env::split_paths(&t.path).map(|d| d.join("script")).find(|p| p.is_file()).unwrap_or_default();
-    t.answer(&format!("{} wants to use Git", T::label(&script)), true);
+    // a read: it goes on unasked once unlocked
     let status = d.wait().unwrap_or_else(|e| fail(e.to_string()));
     let _ = reader.join();
     let text = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -487,12 +509,12 @@ fn steps(t: &T) {
     // already, so wait for this run's own use, not just the row
     let since = commonty_agent::server::now();
     let e = t.sh(&format!(
-        "git ls-remote commonty://ann/garden >/dev/null && echo first >&2; while [ ! -e {} ]; do sleep 0.2; done; git ls-remote commonty://ann/garden",
+        "commonty git describe garden --description two >/dev/null && echo first >&2; while [ ! -e {} ]; do sleep 0.2; done; commonty git describe garden --description three",
         go.display()
     ));
     let key = commonty_agent::peer::program(e.id()).map(|p| p.key()).unwrap_or_default();
-    t.answer(&format!("{} wants to use Git", t.term()), true);
-    t.wait("the program used Git", 60, || {
+    t.answer(&format!("{} wants to make changes in Git", t.term()), true);
+    t.wait("the program made a change in Git", 60, || {
         t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
     });
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
@@ -502,7 +524,7 @@ fn steps(t: &T) {
         !t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
     });
     let _ = std::fs::write(&go, b"");
-    t.answer(&format!("{} wants to use Git", t.term()), false);
+    t.answer(&format!("{} wants to make changes in Git", t.term()), false);
     t.finish("stopped, then asked again and said no to", e, false);
 
     // locking ends every connection and approval
@@ -525,10 +547,10 @@ fn steps(t: &T) {
     }
     mark("the lock ended the connection and every approval");
     t.unlock_in_the_window();
-    // remembered across the lock: two calls, no question (David, 2026-12-15)
+    // remembered across the lock: two changes, no question (David, 2026-12-15)
     let before = t.asked();
     for _ in 0..2 {
-        raw(r#"{"do":"git.repos"}"#).unwrap_or_else(|e| fail(e));
+        raw(r#"{"do":"git.describe","repo":"garden","description":"kept"}"#).unwrap_or_else(|e| fail(e));
     }
     if t.asked() != before {
         fail(format!("a remembered program asked again after the lock: {:?}", t.agent().asked()));
@@ -539,10 +561,29 @@ fn steps(t: &T) {
     if !t.agent().stop(&t.app, &me_key).unwrap_or(false) {
         fail("Stop found nothing remembered".into());
     }
-    let again = std::thread::spawn(|| raw(r#"{"do":"git.repos"}"#));
-    t.answer(&format!("{me_name} wants to use Git"), true);
+    let again = std::thread::spawn(|| raw(r#"{"do":"git.describe","repo":"garden","description":"again"}"#));
+    t.answer(&format!("{me_name} wants to make changes in Git"), true);
     again.join().unwrap_or_else(|_| fail("the raw client".into())).unwrap_or_else(|e| fail(e));
     mark("Stop forgot it: asked again");
+
+    // a level set in Developer settings (cli.md, Levels): Read refuses a
+    // change unasked; the switch off refuses everything
+    let me_key2 = commonty_agent::peer::program(std::process::id()).map(|p| p.key()).unwrap_or_default();
+    t.agent().set_level(&t.app, &me_key2, "git", "read").unwrap_or_else(|e| fail(e));
+    let before = t.asked();
+    match raw(r#"{"do":"git.describe","repo":"garden","description":"no"}"#) {
+        Err(e) if e.contains("may only read") => {}
+        other => fail(format!("a change at Read: {other:?}")),
+    }
+    if t.asked() != before {
+        fail("Read asked about a change".into());
+    }
+    t.agent().set_service(&t.app, "git", false).unwrap_or_else(|e| fail(e));
+    match raw(r#"{"do":"git.repos"}"#) {
+        Err(e) if e.contains("Settings, Developer settings, Git") => {}
+        other => fail(format!("Git switched off: {other:?}")),
+    }
+    mark("levels and switches held");
 
     // turned off: the commands are gone, and nothing answers
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");

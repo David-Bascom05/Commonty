@@ -1060,9 +1060,18 @@ impl Device {
 
     /// Developer settings on or off, kept; only agent.rs, after the PIN
     pub(crate) fn set_developer(&self, on: bool) -> Result<(), String> {
+        self.change_settings(|s| s.developer = on)
+    }
+
+    /// Developer settings' service switches (cli.md), kept; only agent.rs
+    pub(crate) fn set_services(&self, on: Option<Vec<String>>) -> Result<(), String> {
+        self.change_settings(|s| s.services = on)
+    }
+
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
-        next.developer = on;
+        change(&mut next);
         let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;

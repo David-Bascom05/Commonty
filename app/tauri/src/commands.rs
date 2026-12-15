@@ -359,6 +359,16 @@ pub fn agent(
             agent.answer(id, allow, grant);
             Ok(agent.state(&app))
         }
+        Do::Service { name, on } => {
+            device.activity();
+            agent.set_service(&app, &name, on)?;
+            Ok(agent.state(&app))
+        }
+        Do::Level { key, service, level } => {
+            device.activity();
+            agent.set_level(&app, &key, &service, &level)?;
+            Ok(agent.state(&app))
+        }
         Do::Stop { key } => {
             device.activity();
             agent.stop(&app, &key)?;

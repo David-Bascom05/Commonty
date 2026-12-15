@@ -45,6 +45,8 @@ pub struct Row {
     pub allowed: bool,
     /// its Allow is kept past the lock (agent.md, Remembered): Stop is offered
     pub remembered: bool,
+    /// each service's level, where one was set (cli.md, Levels)
+    pub levels: BTreeMap<String, crate::proto::Level>,
     /// what it may do in Photos, in words, while allowed there
     pub photos: Option<String>,
 }
@@ -187,13 +189,27 @@ impl Gate {
         self.asked_all.clear();
     }
 
-    /// Stop: the program's approvals end; true when it had any
+    /// Stop: the program's approvals end, and every connection of it with
+    /// them (its revision moves on, so a connection reading only is cut too);
+    /// the program when it was seen this sitting
     pub fn stop(&mut self, key: &str) -> Option<Program> {
-        let p = self.allowed.keys().find(|p| p.key() == key).cloned()?;
+        let p = self.allowed.keys().chain(self.denied.keys()).chain(self.used.keys())
+            .find(|p| p.key() == key).cloned()?;
         self.allowed.remove(&p);
+        self.denied.remove(&p);
         self.grants.remove(&p);
         self.revisions.insert(p.clone(), self.revision(&p).and_then(|n| n.checked_add(1)));
         Some(p)
+    }
+
+    /// A program seen this sitting, by its key
+    pub fn program(&self, key: &str) -> Option<Program> {
+        self.allowed.keys().chain(self.denied.keys()).chain(self.used.keys()).find(|p| p.key() == key).cloned()
+    }
+
+    /// Changes said no to this sitting
+    pub fn denied(&self, p: &Program, s: Service) -> bool {
+        self.decide(p, s) == Decision::Denied
     }
 
     /// A program known by its process whose process ended keeps its row,
@@ -234,6 +250,7 @@ impl Gate {
                     last: u.last,
                     allowed: self.allowed.get(p).is_some_and(|a| !a.is_empty()),
                     remembered: false,
+                    levels: BTreeMap::new(),
                     photos: self.grant_of(p, Service::Photos).map(|g| g.words()),
                 }
             })
@@ -343,7 +360,8 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["prog2", "prog1"]);
         assert!(rows[1].allowed && !rows[0].allowed);
         assert_eq!(rows[1].services, ["Git"]);
-        assert!(g.stop(&b.key()).is_none(), "nothing to stop");
+        assert_eq!(g.stop(&b.key()), Some(b.clone()), "one that only read is stopped too: its connections end");
+        assert!(g.stop(&prog(3).key()).is_none(), "one never seen: nothing to stop");
         assert_eq!(g.stop(&a.key()), Some(a.clone()));
         assert!(!g.allowed(&a, Service::Git));
         assert!(!g.rows().iter().any(|r| r.allowed));

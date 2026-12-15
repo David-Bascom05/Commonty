@@ -175,6 +175,28 @@ impl Backend for AppBackend {
         self.app.state::<Agent>().kept.forget(&AppKeep(&self.app), key)
     }
 
+    fn service_on(&self, s: Service) -> Result<(), String> {
+        let device = self.app.state::<Device>();
+        let key = service_key(s);
+        let off = || format!("{0} is off for programs on this computer. Turn it on in the Commonty app: Settings, Developer settings, {0}", s.name());
+        // the settings file's copy first, so a service off never wakes the
+        // app; unlocked, the kept switches, under the list's MAC, decide
+        if !device.settings().service_on(key) {
+            return Err(off());
+        }
+        if device.session().is_some() && !self.app.state::<Agent>().switch_on(&self.app, key) {
+            return Err(off());
+        }
+        if !device.app_on(key) {
+            return Err(format!("{0} is off in the Commonty app: Settings, Apps, {0}", s.name()));
+        }
+        Ok(())
+    }
+
+    fn level(&self, p: &Program, s: Service) -> commonty_agent::proto::Level {
+        self.app.state::<Agent>().kept.level(&AppKeep(&self.app), p, s)
+    }
+
     fn changed(&self) {
         tell(&self.app);
     }
@@ -182,6 +204,21 @@ impl Backend for AppBackend {
     fn username(&self) -> Option<String> {
         self.app.state::<Device>().bound().filter(|b| !b.joining).map(|b| b.username)
     }
+}
+
+/// A service's name in settings and in Settings, Apps
+fn service_key(s: Service) -> &'static str {
+    match s {
+        Service::Git => "git",
+        Service::Files => "files",
+        Service::Mail => "mail",
+        Service::Photos => "photos",
+        Service::Computers => "computers",
+    }
+}
+
+fn service_of(name: &str) -> Option<Service> {
+    [Service::Git, Service::Files, Service::Mail, Service::Photos, Service::Computers].into_iter().find(|s| service_key(*s) == name)
 }
 
 /// The kept Allows' place on this device (agent_kept.rs): the MAC key
@@ -392,8 +429,12 @@ impl Agent {
             json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
                     "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums })
         });
+        let on = if device.settings().developer && device.session().is_some() { self.switches(app) } else { Vec::new() };
+        let services: Vec<Value> = commonty_app_core::settings::AGENT_SERVICES.iter()
+            .map(|n| json!({ "name": n, "label": service_of(n).map(|s| s.name()), "on": on.iter().any(|x| x == n), "app": device.app_on(n) })).collect();
         json!({
             "on": device.settings().developer,
+            "services": services,
             "programs": rows,
             "question": question,
             "left": *guard(&self.left),
@@ -415,6 +456,67 @@ impl Agent {
         }
         drop(a);
         self.answered.notify_all();
+    }
+
+    /// The switches in force (cli.md): as kept under the list's MAC; on a
+    /// device that had Developer settings on before them, those it served
+    /// then, kept now; when the list cannot be trusted, every one off
+    fn switches(&self, app: &AppHandle) -> Vec<String> {
+        let keep = AppKeep(app);
+        match self.kept.switches(&keep) {
+            Some(Some(on)) => on,
+            Some(None) => {
+                let s = app.state::<Device>().settings();
+                let before: Vec<String> = commonty_app_core::settings::AGENT_SERVICES.iter()
+                    .filter(|n| s.service_on(n)).map(|n| n.to_string()).collect();
+                if s.developer {
+                    if let Err(e) = self.kept.set_switches(&keep, before.clone()) {
+                        eprintln!("developer settings: the switches not kept: {e}");
+                    }
+                }
+                before
+            }
+            None => Vec::new(),
+        }
+    }
+
+    fn switch_on(&self, app: &AppHandle, name: &str) -> bool {
+        self.switches(app).iter().any(|n| n == name)
+    }
+
+    /// A service's switch (cli.md): off ends its connections at once
+    pub fn set_service(&self, app: &AppHandle, name: &str, on: bool) -> Result<(), String> {
+        let device = app.state::<Device>();
+        let service = service_of(name).ok_or("not a service")?;
+        let mut list = self.switches(app);
+        list.retain(|n| n != name);
+        if on {
+            list.push(name.to_string());
+        }
+        self.kept.set_switches(&AppKeep(app), list.clone())?;
+        device.set_services(Some(list))?;
+        if !on {
+            if let Some(server) = guard(&self.server).clone() {
+                server.service_off(service);
+            }
+        }
+        Ok(())
+    }
+
+    /// A program's level in a service, set in Developer settings
+    pub fn set_level(&self, app: &AppHandle, key: &str, name: &str, level: &str) -> Result<(), String> {
+        let service = service_of(name).ok_or("not a service")?;
+        let level = commonty_agent::proto::Level::parse(level).ok_or("not a level")?;
+        let keep = AppKeep(app);
+        let program = guard(&self.server).clone().and_then(|s| s.program(key))
+            .or_else(|| self.kept.program(&keep, key))
+            .ok_or("no such program")?;
+        self.kept.set_level(&keep, &program, service, level)?;
+        // a lower level holds at once: the program's connections end
+        if let Some(server) = guard(&self.server).clone() {
+            let _ = server.cut_program(key);
+        }
+        Ok(())
     }
 
     /// Stop beside a program: cut off and forgotten. Fails closed (agent_kept.rs):
@@ -461,6 +563,9 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     agent.put_commands()?;
     commonty_git::lfs::install();
     agent.open(app)?;
+    // turned on now: every service's switch starts off (cli.md)
+    agent.kept.set_switches(&AppKeep(app), Vec::new())?;
+    device.set_services(Some(Vec::new()))?;
     device.set_developer(true)?;
     Ok(agent.state(app))
 }
