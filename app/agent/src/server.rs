@@ -635,7 +635,6 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     struct TestBackend(AtomicU64);
     impl Backend for TestBackend {
@@ -673,7 +672,7 @@ mod tests {
         struct Keeping {
             epoch: AtomicU64,
             asked: AtomicU64,
-            kept: Mutex<BTreeMap<String, Vec<Service>>>,
+            kept: Mutex<std::collections::BTreeMap<String, Vec<Service>>>,
         }
         impl Backend for Keeping {
             fn session(&self) -> Option<u64> { Some(self.epoch.load(Ordering::SeqCst)) }
@@ -721,6 +720,7 @@ mod tests {
     }
 
     // A backend whose kept Allow is read slowly, and whose forgetting may fail
+    #[cfg(unix)]
     #[derive(Default)]
     struct Slow {
         asked: AtomicU64,
@@ -728,6 +728,7 @@ mod tests {
         reading: Mutex<Option<std::sync::mpsc::Sender<()>>>,
         fail_forget: AtomicBool,
     }
+    #[cfg(unix)]
     impl Backend for Slow {
         fn session(&self) -> Option<u64> { Some(1) }
         fn show_unlock(&self) {}
