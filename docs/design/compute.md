@@ -903,6 +903,15 @@ The laptop SSH check, 2026-12-14 (branch `ssh-pipe`):
   uid checked) is carried to port 22, nothing saved, gone with the session.
   A first login asks twice in the window (the command, then ssh as the
   ProxyCommand's program).
+- 2026-12-15: David's laptop (signed up 2026-12-04) answered "test1 is not
+  on a network this device is on". Its catalog kept each box as the house
+  and relay addresses from before boxes named their transport (udp)
+  addresses on 12-09, and learning the fleet's list again only added a
+  missing house address: the laptop never followed a box on the transport,
+  so the feed brought it no network records (the boxes held and would send
+  them). A known box now takes the transport addresses the list names, and
+  the router is given each box's address (`set_hints`, never called
+  before). Reaches David with the next app build; no box change.
 - Hints did not reach home3 reliably. verify2's create order waited 12
   minutes, until home3's control agent was restarted. Its purge, given
   within a minute of three other orders for home3, waited 45 minutes, for
