@@ -452,6 +452,19 @@ Built:
 - The Computers picker: `invoke("git", { action: { do: "libraryPicker" },
   space: "" })` answers `[{ id, name, base }]`, the fleet's NixOS first.
 
+- How builds stand: the box's builders (`os/services/ci/images.nix`,
+  `os/services/compute/images.nix`, through `os/services/images/say.nix`)
+  write each fleet image's state to `/var/lib/commonty-image-builds/`
+  (waiting, building, ready, failed, cannot, with the reason; an image once
+  ready stays ready while a newer build waits or fails); the control agent
+  reports them (`Observed.image_builds`, at most 32); the controller's
+  `image-builds` answers a member their own boxes' states by name and, per
+  image, how many active boxes have it ready; the app puts them beside the
+  library's images, asked at most once a minute.
+- A computer made from a library id: `computer-create` takes `image`
+  (`commonty/nixos` for now, `compute::IMAGES`), keeps it, and lists it;
+  one made before the library lists as the fleet's image of its OS.
+
 Not yet: Public and organisation entries (written in the clear by Git's
 ordered rule; an organisation's space), boxes building members' images
 (the build VM, the lock's recording and replay, delivery sealed to the
