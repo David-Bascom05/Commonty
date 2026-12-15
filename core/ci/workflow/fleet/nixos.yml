@@ -1,0 +1,11 @@
+# The fleet's NixOS (docs/design/images.md, Migration): CI's guest (`runs-on: nixos`)
+# and remote computers' NixOS, one definition, each use its own recipe
+name: nixos
+description: NixOS, the fleet's own
+base: nixos-25.11
+use: [ci, computers]
+labels: [nixos, nixos-latest]
+disk: 8G
+recipe:
+  ci: ci-image-nixos
+  computers: compute-image-nixos

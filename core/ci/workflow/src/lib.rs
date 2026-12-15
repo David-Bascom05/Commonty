@@ -11,6 +11,7 @@ pub mod cron;
 pub mod event;
 pub mod glob;
 pub mod images;
+pub mod library;
 pub mod release;
 pub mod secrets;
 pub mod workflow;

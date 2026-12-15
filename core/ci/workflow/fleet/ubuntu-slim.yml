@@ -1,0 +1,8 @@
+name: ubuntu-slim
+description: GitHub's ubuntu-slim recipe as an Ubuntu 24.04 root
+base: ubuntu-24.04
+use: ci
+labels: [ubuntu-slim]
+disk: 16G
+recipe:
+  ci: ci-image-ubuntu-slim

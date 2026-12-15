@@ -1,0 +1,8 @@
+name: commonty
+description: NixOS with what Commonty's own workflows build with
+base: nixos-25.11
+use: ci
+labels: [commonty, commonty-latest]
+disk: 12G
+recipe:
+  ci: ci-image-commonty
