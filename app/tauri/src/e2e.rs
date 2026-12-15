@@ -827,10 +827,21 @@ fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
     assert_eq!(open["first"]["entries"][0]["tile"], false);
     laptop.photos_mend();
     let open = ask(serde_json::json!({ "do": "open" })).unwrap();
-    assert_eq!(open["first"]["entries"][0]["tile"], true, "a picture of its own");
     let token = open["token"].as_str().unwrap().to_string();
-    let (bytes, kind, _) = laptop.photo_bytes(&format!("/{token}/g/{id}")).unwrap();
-    assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg");
+    // ffmpeg only ever runs contained: where this computer cannot contain it
+    // (Ubuntu 24.04's runners refuse bubblewrap its namespaces), no frame is
+    // made, the marked tile stays, and the entry is not tried again here
+    let contained = commonty_movies_convert::sandbox::command("ffmpeg", &["-version".to_string()])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    if contained {
+        assert_eq!(open["first"]["entries"][0]["tile"], true, "a picture of its own");
+        let (bytes, kind, _) = laptop.photo_bytes(&format!("/{token}/g/{id}")).unwrap();
+        assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg");
+    } else {
+        assert_eq!(open["first"]["entries"][0]["tile"], false, "no frame made outside the sandbox");
+        let tried = std::fs::read_to_string(laptop.dir.join("photos").join("frames-tried")).unwrap();
+        assert!(tried.lines().any(|l| l == id), "noted as tried here: {tried}");
+    }
     // still a video, still playing from its own bytes
     assert_eq!(open["first"]["entries"][0]["media"], 1);
     assert!(laptop.video_bytes(&format!("/{token}/m/{id}"), 0, 64).is_ok());
