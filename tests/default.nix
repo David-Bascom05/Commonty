@@ -416,6 +416,9 @@ in
     # compute service's group: it must be in it to (release 0.36 was not)
     assert big.commonty.storage.networkAttachGroup == "commonty-compute";
     assert builtins.elem "commonty-compute" big.systemd.services.commonty-storage.serviceConfig.SupplementaryGroups;
+    # and asks the compute service what a computer is doing, for its owner
+    assert big.commonty.storage.computeNow == "/run/commonty-compute/now.sock";
+    assert builtins.elem "commonty-compute-now" big.systemd.services.commonty-storage.serviceConfig.SupplementaryGroups;
     assert !small.commonty.compute.enable && !arm.commonty.compute.enable;
     assert !(builtins.elem "compute" small.commonty.control.capabilities);
     assert (big.systemd.services ? commonty-compute-images) == ((pkgs.lib.importJSON ../core/compute/images/pin.json).revision != null);

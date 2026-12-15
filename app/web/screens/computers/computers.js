@@ -1,78 +1,116 @@
 // Computers (docs/design/compute.md, Remote computers): the member's own
 // Linux machines on the fleet. The list is drawn from the last answer and
-// refreshed behind it; a computer's page looks again while an order is
-// with its box, and the app asks the controller at most once a minute
+// refreshed behind it (the app asks the controller at most once a minute);
+// what each is doing now comes from its box every few seconds while a page
+// shows it. Game servers are VMs too, but Games shows them, never this page
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, toast } from "../../app.js";
+import { popup, confirmPopup } from "../../kit/popup.js";
+import { LESS_SECURE } from "../../kit/words.js";
+import { invoke, go, fail, toast, when } from "../../app.js";
 
 const ask = (action) => invoke("computers", { action });
 // the last answer, so the page draws at once
 let known = null;
-// the next look while an order is with its box; none once the page is left
-let timer = 0;
+let room = null;
+let images = [{ id: "nixos", name: "NixOS", base: "nixos" }];
+// what each computer was doing at the last look, by id
+const nows = new Map();
+// the looks while a page is open; none once it is left
+let ticker = 0;
 
 const WORDS = {
-  running: ["Running", "ok"], starting: ["Starting", "working"], stopping: ["Stopping", "working"],
-  stopped: ["Stopped", "off"], failed: ["Failed", "broken"], trash: ["In Trash", "off"], purging: ["Purging", "working"],
+  running: ["Running", "ok"], starting: ["Starting", "wait"], stopping: ["Stopping", "wait"],
+  stopped: ["Stopped", "off"], failed: ["Failed", "bad"], trash: ["In Trash", "off"], purging: ["Purging", "wait"],
 };
 const busy = (c) => ["starting", "stopping", "purging"].includes(c.state);
-function stateWord(c) {
-  const [label, tone] = WORDS[c.state] ?? [c.state, "off"];
-  return el("span", { className: `state-word ${tone}`, role: "status", text: label });
+const gone = (c) => ["trash", "purging"].includes(c.state);
+const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
+const fmt = (n) => String(Math.round(n * 100) / 100);
+const osName = (c) => images.find((i) => i.base === c.os)?.name ?? (c.os === "nixos" ? "NixOS" : c.os);
+const disk = (c) => (c.system ?? 0) + (c.home ?? 0);
+const sshLine = (c) => `commonty computer ssh ${c.name}`;
+
+function uptime(since) {
+  const s = Math.max(0, Date.now() / 1000 - since);
+  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} d`;
 }
-const spec = (c) => `${c.cores} ${c.cores === 1 ? "core" : "cores"} · ${c.memory} GB${c.box ? ` · ${c.box}` : ""}`;
+
+function pill(c, now) {
+  const [label, tone] = WORDS[c.state] ?? [c.state, "off"];
+  const up = c.state === "running" && now?.since ? ` · ${uptime(now.since)}` : "";
+  return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up);
+}
+
+// a bar filled to `share` (0 to 1), empty while it is not known
+function track(label, share) {
+  const pct = typeof share === "number" && Number.isFinite(share) ? Math.round(Math.min(1, Math.max(0, share)) * 100) : 0;
+  const fill = el("span");
+  fill.style.width = `${pct}%`;
+  return el("div", { className: "cp-track", role: "meter", ariaLabel: label, ariaValueMin: "0", ariaValueMax: "100", ariaValueNow: String(pct) }, fill);
+}
+
+function bar(label, share, cls = "cp-bar", right = null) {
+  const known = typeof share === "number" && Number.isFinite(share);
+  const said = right ?? (known ? `${Math.round(Math.min(1, Math.max(0, share)) * 100)}%` : "");
+  return el("div", { className: cls },
+    el("div", { className: "cp-bar-head" }, el("span", { text: label }), el("span", { className: "mono", text: known ? said : "" })),
+    track(label, share));
+}
+
+function copyButton(text, label = "Copy") {
+  const b = el("button", { type: "button", className: "cp-copy", ariaLabel: `Copy ${text}` }, icon("copy", 14), label ? el("span", { text: label }) : null);
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    try { await navigator.clipboard.writeText(text); } catch { fail("Could not copy"); return; }
+    b.classList.add("done");
+    const word = b.querySelector("span:not(.icon)");
+    if (word) word.textContent = "Copied";
+    setTimeout(() => { b.classList.remove("done"); if (word) word.textContent = label; }, 1200);
+  };
+  return b;
+}
 
 async function load() {
   const r = await ask({ do: "list" });
-  known = r.computers;
+  known = r.computers.filter((c) => (c.kind ?? "computer") === "computer");
+  room = r.room ?? null;
+  if (Array.isArray(r.images) && r.images.length) images = r.images;
   return known;
 }
 
+async function look(c) {
+  try { nows.set(c.id, await ask({ do: "now", id: c.id })); } catch { /* the box may be away: the card keeps its last look */ }
+}
+
 function card(c) {
-  return el("button", { type: "button", className: "computer", onclick: () => go("computer", { id: c.id }) },
-    el("span", { className: "tile" }, icon("laptop", 22)),
-    el("span", { className: "who" },
-      el("span", { className: "name", text: c.name }),
-      stateWord(c),
-      el("span", { className: "spec", text: spec(c) })));
-}
-
-function select(name, label, options, value) {
-  return el("label", { className: "cfield" }, el("span", { className: "lab", text: label }),
-    el("select", { name }, ...options.map(([v, t]) => el("option", { value: String(v), text: t, selected: v === value }))));
-}
-
-// a new computer: its name and size, and where it may run
-function newForm(done) {
-  const name = el("input", { type: "text", name: "name", required: true, maxLength: 40, autocomplete: "off", spellcheck: false,
-    pattern: "[a-z0-9]([a-z0-9-]*[a-z0-9])?", autofocus: true });
-  const make = el("button", { type: "submit", text: "Create" });
-  const form = el("form", { className: "cnew", onsubmit: async (e) => {
-    e.preventDefault();
-    const v = Object.fromEntries(new FormData(form));
-    make.disabled = true;
-    try {
-      const c = await ask({ do: "create", name: v.name, os: "nixos", cores: Number(v.cores), memory: Number(v.memory),
-        disk: Number(v.disk), home: Number(v.home), where: v.where });
-      known = [...(known ?? []), c];
-      done();
-      go("computer", { id: c.id });
-    } catch (err) { fail(err); make.disabled = false; }
-  } },
-    el("label", { className: "cfield wide" }, el("span", { className: "lab", text: "Name" }), name),
-    select("cores", "Cores", [[0.5, "½"], [1, "1"], [2, "2"], [4, "4"]], 1),
-    select("memory", "Memory", [[1, "1 GB"], [2, "2 GB"], [4, "4 GB"], [8, "8 GB"]], 2),
-    select("disk", "System disk", [[8, "8 GB"], [16, "16 GB"], [32, "32 GB"], [64, "64 GB"]], 16),
-    select("home", "Home disk", [[4, "4 GB"], [8, "8 GB"], [32, "32 GB"], [128, "128 GB"]], 8),
-    select("where", "Runs on", [["any", "Any box"], ["mine", "My hardware only"]], "any"),
-    el("div", { className: "cacts" }, el("button", { type: "button", className: "quiet", text: "Cancel", onclick: done }), make));
-  return form;
+  const now = nows.get(c.id);
+  const on = c.state === "running" && now?.running;
+  const mem = on && now.memory?.used != null ? now.memory.used / (now.memory.total || 1) : null;
+  const used = (now?.system?.used ?? 0) + (now?.home?.used ?? 0);
+  const total = (now?.system?.total ?? 0) + (now?.home?.total ?? 0);
+  const open = () => go("computer", { id: c.id });
+  return el("article", { className: "cp-card", dataset: { id: c.id }, tabIndex: 0, role: "link", ariaLabel: c.name,
+    onclick: (e) => { if (!e.target.closest(".cp-ssh")) open(); },
+    onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(); } },
+    el("div", { className: "cp-card-head" },
+      el("span", { className: "cp-tile" }, icon("terminal", 22)),
+      el("div", { className: "cp-who" },
+        el("span", { className: "cp-name", text: c.name }),
+        el("span", { className: "cp-spec mono", text: `${osName(c)}${c.box ? ` · on ${c.box}` : ""}` })),
+      pill(c, now)),
+    el("div", { className: "cp-bars" },
+      bar(`CPU · ${plural(c.cores, "core")}`, on ? now.cpu : null),
+      bar(`Memory · ${fmt(c.memory)} GB`, mem),
+      bar(`Disk · ${fmt(disk(c))} GB`, on && total ? used / total : null)),
+    el("div", { className: "cp-ssh" }, el("code", { className: "mono", text: sshLine(c) }), copyButton(sshLine(c), "")));
 }
 
 function trashRow(c, again) {
-  const row = el("c-row", { icon: "laptop", title: c.name, meta: c.state === "purging" ? "Purging" : spec(c),
+  const row = el("c-row", { icon: "terminal", title: c.name, meta: c.state === "purging" ? "Purging" : `${plural(c.cores, "core")} · ${fmt(c.memory)} GB`,
     action: c.state === "purging" ? "" : "Purge", danger: true, confirm: "Purge? Its disks are erased.",
     action2: c.state === "purging" ? "" : "Restore" });
   row.onaction = () => ask({ do: "purge", id: c.id }).then(() => toast(`${c.name} purged`)).then(again, fail);
@@ -80,93 +118,273 @@ function trashRow(c, again) {
   return row;
 }
 
+// Where the image picker goes: a list of {id, name, base}. The shared
+// image library's picker takes this place with the same `value`
+export function imagePicker(list, value, onchange) {
+  const wrap = el("div", { className: "cp-images", role: "radiogroup", ariaLabel: "Image" });
+  wrap.value = value ?? list[0]?.id;
+  const draw = () => wrap.replaceChildren(...list.map((i) => el("button", { type: "button", role: "radio", className: "cp-image",
+    ariaChecked: String(i.id === wrap.value), onclick: () => { wrap.value = i.id; draw(); onchange?.(i.id); } },
+  el("span", { className: "cp-image-tile" }, icon("terminal", 16)), el("span", { text: i.name }))));
+  draw();
+  return wrap;
+}
+
+function segmented(name, options, value, onchange) {
+  const wrap = el("div", { className: "cp-seg", role: "radiogroup", ariaLabel: name });
+  wrap.value = value;
+  const draw = () => wrap.replaceChildren(...options.map(([v, t]) => el("button", { type: "button", role: "radio", ariaChecked: String(v === wrap.value),
+    text: t, onclick: () => { wrap.value = v; draw(); onchange(v); } })));
+  draw();
+  return wrap;
+}
+
+// a slider and a number kept together, any value from min to max in steps
+function amount(label, unit, { min, max, step, value }, onchange) {
+  const range = el("input", { type: "range", min: String(min), max: String(max), step: String(step), value: String(value), ariaLabel: label });
+  const num = el("input", { type: "number", className: "mono", min: String(min), max: String(max), step: String(step), value: String(value), ariaLabel: `${label} in ${unit}` });
+  const field = el("div", { className: "cp-amount" },
+    el("div", { className: "cp-amount-head" }, el("span", { className: "lab", text: label }),
+      el("span", { className: "cp-num" }, num, el("span", { className: "unit", text: unit }))),
+    range);
+  const fix = (v) => Math.min(Number(range.max), Math.max(Number(range.min), Math.round(v / step) * step));
+  field.set = (v, quiet) => { const f = fix(v); range.value = String(f); num.value = String(f); field.value = f; if (!quiet) onchange(); };
+  field.limit = (mx) => { const m = Math.max(min, Math.floor(mx / step) * step); range.max = String(m); num.max = String(m); field.set(Math.min(field.value, m), true); };
+  range.oninput = () => field.set(Number(range.value));
+  num.onchange = () => field.set(Number(num.value) || min);
+  field.value = value;
+  return field;
+}
+
+// a new computer, in a popup over the list
+function newComputer() {
+  const name = el("input", { type: "text", name: "name", required: true, maxLength: 40, autocomplete: "off", spellcheck: false,
+    pattern: "[a-z0-9]([a-z0-9-]*[a-z0-9])?", placeholder: "dev", autofocus: true, className: "mono" });
+  const image = imagePicker(images, images[0]?.id, () => sum());
+  const cores = amount("Cores", "cores", { min: 0.25, max: 64, step: 0.25, value: 2 }, () => sum());
+  const memory = amount("Memory", "GB", { min: 0.5, max: 512, step: 0.5, value: 4 }, () => sum());
+  const size = amount("Disk", "GB", { min: 16, max: 1024, step: 1, value: 32 }, () => sum());
+  const limit = el("p", { className: "cp-limit mono" });
+  const warn = el("p", { className: "cp-warn", text: LESS_SECURE });
+  const where = segmented("Runs on", [["any", "Any box"], ["mine", "My hardware only"]], "any", () => fit());
+  const line = el("p", { className: "cp-foot-sum mono" });
+  const make = el("button", { type: "button", className: "c-btn primary", text: "Create" });
+  function fit() {
+    const r = room?.[where.value];
+    warn.hidden = where.value !== "any";
+    if (r) {
+      cores.limit(r.cores);
+      memory.limit(r.memory);
+      limit.textContent = `up to ${plural(r.cores, "core")} · ${fmt(r.memory)} GB on ${r.box}`;
+    } else {
+      limit.textContent = where.value === "mine" ? "None of your boxes has room now" : "No box has room now";
+    }
+    make.disabled = !r;
+    sum();
+  }
+  function sum() {
+    const img = images.find((i) => i.id === image.value);
+    line.textContent = `${img?.name ?? ""} · ${plural(cores.value, "core")} · ${fmt(memory.value)} GB · ${size.value} GB disk`;
+  }
+  const field = (label, ...kids) => el("div", { className: "cp-field" }, el("span", { className: "lab", text: label }), ...kids);
+  const body = el("form", { className: "cp-new", onsubmit: (e) => { e.preventDefault(); create(); } },
+    field("Name", name),
+    field("Image", image),
+    el("div", { className: "cp-pair" }, cores, memory),
+    limit,
+    size,
+    field("Runs on", where, warn),
+    el("button", { type: "submit", hidden: true }));
+  const p = popup({ title: "New computer", className: "cp-pop", body,
+    foot: [line, el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), make] });
+  async function create() {
+    if (!name.checkValidity()) { name.reportValidity(); return; }
+    make.disabled = true;
+    try {
+      const c = await ask({ do: "create", name: name.value, image: image.value, cores: cores.value, memory: memory.value, disk: size.value, where: where.value });
+      known = [...(known ?? []), c];
+      p.close();
+      go("computer", { id: c.id });
+    } catch (err) { fail(err); make.disabled = false; }
+  }
+  make.onclick = create;
+  fit();
+  name.focus();
+}
+
 export const computers = {
   frame: "app",
   service: "Computers",
   search: false,
   render() {
-    const page = el("div", { className: "computers-page" });
-    const top = el("div", { className: "ctop" });
-    const forms = el("div");
-    const grid = el("div", { className: "computers" });
-    const trash = el("section", { className: "ctrash", hidden: true });
-    const none = el("p", { className: "empty", text: "No computers yet.", hidden: true });
+    const page = el("div", { className: "cp-page" });
+    const summary = el("p", { className: "cp-sum mono" });
+    const grid = el("div", { className: "cp-grid" });
+    const trash = el("details", { className: "cp-trash", hidden: true });
     const draw = (list) => {
       // a late answer for a page already left
-      if (!page.isConnected && page.querySelector(".computer, c-row")) return;
-      const live = list.filter((c) => !["trash", "purging"].includes(c.state));
-      const gone = list.filter((c) => ["trash", "purging"].includes(c.state));
-      grid.replaceChildren(...live.map(card));
-      none.hidden = live.length > 0;
-      trash.hidden = gone.length === 0;
-      trash.replaceChildren(el("h2", { text: "Trash" }), ...gone.map((c) => trashRow(c, again)));
-      clearTimeout(timer);
-      if (list.some(busy)) timer = setTimeout(again, 20000);
+      if (!page.isConnected && page.querySelector(".cp-card")) return;
+      const live = list.filter((c) => !gone(c));
+      const run = live.filter((c) => c.state === "running");
+      summary.textContent = `${run.length} running · ${plural(run.reduce((a, c) => a + c.cores, 0), "core")} · ${fmt(run.reduce((a, c) => a + c.memory, 0))} GB in use`;
+      grid.replaceChildren(...live.map(card),
+        el("button", { type: "button", className: "cp-card cp-add", onclick: newComputer }, icon("plus", 20), "New computer"));
+      const out = list.filter(gone);
+      trash.hidden = out.length === 0;
+      trash.replaceChildren(el("summary", {}, icon("down", 14), el("span", { text: "Trash" }), el("span", { className: "mono", text: String(out.length) })),
+        ...out.map((c) => trashRow(c, again)));
     };
-    const again = () => load().then(draw).catch(fail);
-    const open = () => {
-      if (forms.firstChild) return;
-      forms.replaceChildren(newForm(() => forms.replaceChildren()));
-      forms.querySelector("[autofocus]")?.focus();
-    };
-    top.append(el("h1", { text: "Computers" }),
-      el("button", { type: "button", className: "newc", onclick: open }, icon("plus"), "New computer"));
-    page.append(top, forms, none, grid, trash);
+    const looks = () => Promise.all((known ?? []).filter((c) => c.state === "running").map(look)).then(() => known && draw(known));
+    const again = () => load().then((l) => { draw(l); return looks(); }).catch(fail);
+    page.append(
+      el("div", { className: "cp-top" },
+        el("div", {}, el("h1", { text: "Computers" }), summary),
+        el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: newComputer }, icon("plus", 16), "New computer")),
+      grid, trash);
     if (known) draw(known);
     again();
+    clearInterval(ticker);
+    // what runs is looked at again every few seconds; the list each minute
+    let n = 0;
+    ticker = setInterval(() => {
+      if (!page.isConnected) { clearInterval(ticker); return; }
+      n += 1;
+      if (n % 6 === 0 || (known ?? []).some(busy)) again(); else looks();
+    }, 10000);
     return page;
   },
-  leave() { clearTimeout(timer); },
+  leave() { clearInterval(ticker); },
 };
+
+const EVENTS = {
+  created: "Created", started: "Started", stopped: "Stopped", rebuilt: "System reset, files kept", resized: "Resized",
+  trashed: "Moved to Trash", restored: "Restored from Trash", "box-restarted": "Started again after its box restarted",
+  "box-updated": "Restarted after a box update", connected: "Connected from this device", failed: "Failed",
+};
+
+function nowPanel(c, now) {
+  const live = c.state === "running" && now?.running;
+  const gb = (n) => fmt(n / 2 ** 30);
+  const meter = (label, part) => {
+    const has = live && part?.used != null && part?.total;
+    return bar(label, has ? part.used / part.total : null, "cp-meter", has ? `${gb(part.used)} of ${gb(part.total)} GB` : "");
+  };
+  return el("section", { className: "cp-now", ariaLabel: "Now" },
+    el("h2", { text: "Now" }),
+    bar(`CPU · ${plural(c.cores, "core")}`, live ? now.cpu : null, "cp-meter"),
+    meter("Memory", now?.memory),
+    meter("System disk", now?.system),
+    meter("Home disk", now?.home),
+    live ? null : el("p", { className: "cp-quiet", text: c.state === "running" ? "Waiting for its box" : "Not running" }));
+}
+
+function activityPanel(now) {
+  const events = now?.events ?? [];
+  return el("section", { className: "cp-activity", ariaLabel: "Activity" },
+    el("h2", { text: "Activity" }),
+    events.length ? el("ol", {}, ...events.map((e) => el("li", { className: e.what === "failed" ? "bad" : "" },
+      el("span", { className: "dot", ariaHidden: "true" }),
+      el("span", { className: "what", text: e.what === "failed" && e.why ? `Failed: ${e.why}` : (EVENTS[e.what] ?? e.what) }),
+      el("time", { className: "mono", text: when(e.at) }))))
+      : el("p", { className: "cp-quiet", text: "Nothing yet" }));
+}
+
+function menu(items) {
+  const list = el("div", { className: "cp-menu", role: "menu", hidden: true });
+  const button = el("button", { type: "button", className: "c-btn quiet cp-more", ariaLabel: "More", ariaHasPopup: "menu", ariaExpanded: "false" }, icon("more", 18));
+  const shut = () => { list.hidden = true; button.ariaExpanded = "false"; document.removeEventListener("mousedown", away, true); };
+  const away = (e) => { if (!wrap.contains(e.target)) shut(); };
+  button.onclick = () => {
+    if (!list.hidden) { shut(); return; }
+    list.hidden = false;
+    button.ariaExpanded = "true";
+    document.addEventListener("mousedown", away, true);
+    list.querySelector("button")?.focus();
+  };
+  list.append(...items.map(([label, fn, danger]) => el("button", { type: "button", role: "menuitem", className: danger ? "danger" : "", text: label,
+    onclick: () => { shut(); fn(); } })));
+  const wrap = el("div", { className: "cp-menu-wrap", onkeydown: (e) => { if (e.key === "Escape") { shut(); button.focus(); } } }, button, list);
+  return wrap;
+}
 
 export const computer = {
   frame: "app",
   service: "Computers",
   search: false,
   render(p) {
-    const root = el("div", { className: "computers-page" });
+    const root = el("div", { className: "cp-page" });
+    let last = null;
+    const parts = {};
     const draw = (c) => {
       if (!root.isConnected && root.childElementCount) return;
-      clearTimeout(timer);
       if (!c) { go("computers"); return; }
-      const act = (label, what, quiet) => el("button", { type: "button", className: quiet ? "quiet" : "", text: label,
-        onclick: (e) => { e.target.disabled = true; ask({ do: what, id: c.id }).then(refresh, (err) => { fail(err); e.target.disabled = false; }); } });
-      const remove = el("c-row", { icon: "laptop", title: "Delete", meta: "To Trash, where it can be restored or purged",
-        action: "Delete", danger: true, confirm: "Delete? It stops and goes to Trash." });
-      remove.onaction = () => ask({ do: "delete", id: c.id }).then(() => go("computers"), fail);
-      const login = `${c.user}@${c.address}`;
-      root.replaceChildren(el("div", { className: "computer-page" },
-        el("button", { type: "button", className: "back quiet", onclick: () => go("computers") }, icon("back"), "Computers"),
-        el("div", { className: "cpanel" },
-          el("span", { className: "tile big" }, icon("laptop", 36)),
-          el("div", { className: "body" },
-            el("h2", { text: c.name }),
-            el("p", { className: "desc" }, stateWord(c), ` · NixOS · ${spec(c)}`),
-            c.failed ? el("p", { className: "why", text: c.failed }) : null,
-            el("div", { className: "join" }, el("span", { className: "lab", text: "SSH" }), copyable(login)),
-            el("div", { className: "row" },
-              c.state === "running" || c.state === "starting" ? act("Stop", "stop", true)
-                : c.state === "stopped" || c.state === "failed" ? act("Start", "start") : null))),
-        c.state === "trash" || c.state === "purging" ? null : remove));
-      if (busy(c)) timer = setTimeout(refresh, 20000);
+      last = c;
+      const now = nows.get(c.id);
+      const act = (label, what, cls = "quiet") => el("button", { type: "button", className: `c-btn ${cls}`, text: label,
+        onclick: (e) => { e.currentTarget.disabled = true; ask({ do: what, id: c.id }).then(refresh, (err) => { fail(err); draw(c); }); } });
+      const on = c.state === "running" || c.state === "starting";
+      const actions = gone(c) ? [] : [
+        on ? act("Restart", "restart") : null,
+        on ? act("Stop", "stop") : act("Start", "start", "primary"),
+        menu([
+          ["Reset system, keep my files", () => confirmPopup({ title: "Reset system?", yes: "Reset system", danger: false,
+            text: `${c.name} gets a new system disk from its image. Everything in /home stays.`,
+            onyes: () => ask({ do: "rebuild", id: c.id }).then(refresh, (e) => { fail(e); throw e; }) })],
+          ["Delete", () => confirmPopup({ title: `Delete ${c.name}?`, yes: "Delete", text: "It stops and goes to Trash, where it can be restored or purged.",
+            onyes: () => ask({ do: "delete", id: c.id }).then(() => go("computers"), (e) => { fail(e); throw e; }) }), true],
+        ]),
+      ];
+      parts.pill = pill(c, now);
+      parts.now = nowPanel(c, now);
+      parts.activity = activityPanel(now);
+      root.replaceChildren(el("div", { className: "cp-one" },
+        el("button", { type: "button", className: "cp-back", onclick: () => go("computers") }, icon("back", 16), "Computers"),
+        el("div", { className: "cp-hero" },
+          el("span", { className: "cp-tile big" }, icon("terminal", 40)),
+          el("div", { className: "cp-hero-body" },
+            el("div", { className: "cp-hero-title" }, el("h1", { text: c.name }), parts.pill),
+            el("p", { className: "cp-spec mono", text: `${osName(c)} · ${plural(c.cores, "core")} · ${fmt(c.memory)} GB${c.box ? ` · on ${c.box}` : ""}` }),
+            c.ours === false ? el("p", { className: "cp-warn", text: LESS_SECURE }) : null,
+            c.failed ? el("p", { className: "cp-why", text: c.failed }) : null),
+          el("div", { className: "cp-acts" }, ...actions)),
+        el("div", { className: "cp-panels" },
+          el("section", { className: "cp-connect", ariaLabel: "Connect" },
+            el("h2", { text: "Connect" }),
+            el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
+            el("div", { className: "cp-connect-acts" },
+              el("button", { type: "button", className: "c-btn primary", onclick: () => ask({ do: "terminal", id: c.id }).catch(fail) }, icon("terminal", 16), "Open terminal")),
+            el("p", { className: "cp-addr mono", text: c.address })),
+          parts.now,
+          parts.activity)));
+    };
+    // only what changes is drawn again: an open menu stays open
+    const redrawNow = () => {
+      const c = last;
+      if (!c || !root.isConnected || !parts.now) return;
+      const now = nows.get(c.id);
+      for (const [k, make] of [["pill", () => pill(c, now)], ["now", () => nowPanel(c, now)], ["activity", () => activityPanel(now)]]) {
+        const next = make();
+        parts[k].replaceWith(next);
+        parts[k] = next;
+      }
     };
     const find = (l) => l.find((x) => x.id === p.id);
     const refresh = () => load().then((l) => draw(find(l))).catch(fail);
+    const lookNow = () => { const c = last; if (c && !gone(c)) look(c).then(redrawNow); };
     const c = known && find(known);
     if (c) draw(c);
-    refresh();
+    refresh().then(lookNow);
+    clearInterval(ticker);
+    let n = 0;
+    ticker = setInterval(() => {
+      if (!root.isConnected) { clearInterval(ticker); return; }
+      n += 1;
+      if (last && busy(last) && n % 5 === 0) refresh();
+      lookNow();
+    }, 4000);
     return root;
   },
-  leave() { clearTimeout(timer); },
+  leave() { clearInterval(ticker); },
 };
-
-function copyable(value) {
-  const input = el("input", { type: "text", readOnly: true, value, ariaLabel: "SSH", size: Math.min(48, Math.max(16, value.length)) });
-  return el("span", { className: "copy" }, input, el("button", { type: "button", className: "quiet", text: "Copy", onclick: async (e) => {
-    try { await navigator.clipboard.writeText(value); } catch { input.select(); }
-    e.target.textContent = "Copied";
-    setTimeout(() => { e.target.textContent = "Copy"; }, 1200);
-  } }));
-}
 
 export const screens = { computers, computer };

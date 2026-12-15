@@ -53,6 +53,21 @@ pub enum Order {
 }
 
 impl Order {
+    /// its `do`
+    pub fn verb(&self) -> &'static str {
+        match self {
+            Order::Create { .. } => "create",
+            Order::Start { .. } => "start",
+            Order::Stop { .. } => "stop",
+            Order::SaveNow { .. } => "save-now",
+            Order::Resize { .. } => "resize",
+            Order::Rebuild { .. } => "rebuild",
+            Order::Delete { .. } => "delete",
+            Order::Restore { .. } => "restore",
+            Order::Purge { .. } => "purge",
+        }
+    }
+
     pub fn id(&self) -> &str {
         match self {
             Order::Create { settings, .. } | Order::Resize { settings } => &settings.id,

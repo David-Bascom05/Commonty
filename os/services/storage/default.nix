@@ -73,6 +73,7 @@ let
     control_key = cfg.controlKey;
     network_attach = cfg.networkAttach;
     network_attach_group = cfg.networkAttachGroup;
+    compute_now = cfg.computeNow;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
   bind = pkgs.writeShellApplication {
@@ -277,6 +278,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = "/run/commonty-network/attach.sock";
       description = "The socket the compute service asks for a VM's link on (commonty_network::vm::request).";
+    };
+    computeNow = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The compute service's now.sock (os/services/compute): with it, the owners' devices hear what their computers on this box are doing. null: they do not.";
     };
     networkAttachGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

@@ -120,6 +120,20 @@ pub struct Kept {
     /// what its box said when the last order failed, until one succeeds
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub failed: String,
+    /// its disks as made (0 for one kept before they were)
+    #[serde(default)]
+    pub root_bytes: u64,
+    #[serde(default)]
+    pub home_bytes: u64,
+    /// what it is: a member's computer, or a game server (games.md), which
+    /// the Games service shows and the Computers page never does
+    #[serde(default = "computer_kind")]
+    pub kind: String,
+}
+
+pub const KIND_COMPUTER: &str = "computer";
+fn computer_kind() -> String {
+    KIND_COMPUTER.into()
 }
 
 fn is_false(b: &bool) -> bool {
@@ -363,6 +377,50 @@ impl Computers {
         best.map(|(b, _, _)| b).ok_or_else(|| why.to_string())
     }
 
+    /// The largest computer the member could make now by their choice, on
+    /// one box: the cores and memory free there under the same rules as
+    /// `choose` (room on the box, the pin share on their own boxes for My
+    /// hardware only, the always-on allowance on others'), and that box.
+    /// None when no box may take even the smallest.
+    pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)> {
+        let elsewhere = self
+            .of(owner)
+            .filter(|(_, k)| !k.ours && k.trashed == 0)
+            .fold(Res::default(), |r, (_, k)| r.add(k.res));
+        let less = |a: Res, b: Res| Res { cpu_millis: a.cpu_millis.saturating_sub(b.cpu_millis), memory: a.memory.saturating_sub(b.memory) };
+        let min = |a: Res, b: Res| Res { cpu_millis: a.cpu_millis.min(b.cpu_millis), memory: a.memory.min(b.memory) };
+        let mut best: Option<(Res, &Candidate)> = None;
+        for b in boxes {
+            let Some(cap) = b.capacity() else { continue };
+            if !b.active || !(b.ours || (!mine_only && b.genuine)) || !b.kvm || !b.images.iter().any(|i| i == os) {
+                continue;
+            }
+            let mut free = less(cap, self.running_on(b.id));
+            free.memory = free.memory.saturating_sub(OVERHEAD);
+            if mine_only && b.ours {
+                let pinned = self
+                    .kept
+                    .values()
+                    .filter(|k| k.box_id == b.id && k.mine_only && k.trashed == 0)
+                    .fold(Res::default(), |r, k| r.add(k.res));
+                let limit = Res { cpu_millis: cap.cpu_millis * policy.pin_percent.min(100) / 100, memory: cap.memory / 100 * policy.pin_percent.min(100) };
+                free = min(free, less(limit, pinned));
+            }
+            if !b.ours {
+                free = min(free, less(policy.always_on, elsewhere));
+            }
+            // what a computer may be: quarters of a core, whole MiB
+            free = Res { cpu_millis: free.cpu_millis / 250 * 250, memory: free.memory >> 20 << 20 };
+            if free.cpu_millis < 250 || free.memory < GIB / 2 {
+                continue;
+            }
+            if best.is_none_or(|(r, _)| (free.memory, free.cpu_millis) > (r.memory, r.cpu_millis)) {
+                best = Some((free, b));
+            }
+        }
+        best
+    }
+
     fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
         let orders = self.boxes.entry(box_id.to_string()).or_default();
         orders.waiting.retain(|w| w.at.saturating_add(WAIT) > now);
@@ -425,6 +483,9 @@ impl Computers {
                 unmade: false,
                 purging: false,
                 failed: String::new(),
+                root_bytes: ask.root_bytes,
+                home_bytes: ask.home_bytes,
+                kind: KIND_COMPUTER.into(),
             },
         );
         Ok(())
@@ -500,7 +561,8 @@ impl Computers {
         Ok(changed)
     }
 
-    /// The member starts, stops or deletes (to the box's Trash) one of
+    /// The member starts, stops, restarts, rebuilds (a new system disk,
+    /// /home kept) or deletes (to the box's Trash) one of
     /// their computers, restores one from Trash (stopped) or purges it
     /// (its disks, key and user freed on its box, then forgotten once the
     /// box says so). Returns it as kept now.
@@ -512,7 +574,26 @@ impl Computers {
         }
         let in_trash = k.trashed != 0;
         let (running, trashed, purging) = match what {
-            "start" | "stop" | "delete" if in_trash => return Err("that computer is in Trash".into()),
+            "start" | "stop" | "delete" | "restart" | "rebuild" if in_trash => return Err("that computer is in Trash".into()),
+            "restart" | "rebuild" if k.unmade => return Err("its box could not make it: delete it and make another".into()),
+            // stopped and started again, as one ask
+            "restart" => {
+                let waiting = self.boxes.get(&k.box_id.to_string()).map_or(0, |o| o.waiting.iter().filter(|w| w.at.saturating_add(WAIT) > now).count());
+                if waiting + 2 > MOST_WAITING {
+                    return Err("that box has as many orders waiting as it takes; try again later".into());
+                }
+                self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "stop", "id": id }), now)?;
+                self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "start", "id": id }), now)?;
+                let k = Kept { running: true, ..k };
+                self.kept.insert(id.to_string(), k.clone());
+                return Ok(k);
+            }
+            // a new system disk from its image, /home kept; started again
+            // by its box if it ran
+            "rebuild" => {
+                self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "rebuild", "id": id, "wipe": false }), now)?;
+                return Ok(k);
+            }
             "restore" | "purge" if !in_trash => return Err("that computer is not in Trash".into()),
             "start" if k.unmade => return Err("its box could not make it: delete it and make another".into()),
             "restore" if k.unmade => return Err("its box could not make it: purge it".into()),
@@ -521,7 +602,7 @@ impl Computers {
             "delete" => (false, now.max(1), false),
             "restore" => (false, 0, false),
             "purge" => (false, k.trashed, true),
-            _ => return Err("start, stop, delete, restore or purge".into()),
+            _ => return Err("start, stop, restart, rebuild, delete, restore or purge".into()),
         };
         // a purge always goes to the box, whatever was said of the
         // computer: one it never made answers that it has none, which is
@@ -797,6 +878,72 @@ mod tests {
         assert_eq!(p.len(), 1);
         c.outcomes(4, &[Done { seq: p[0].sequence, error: None, unknown: false }]).unwrap();
         assert!(c.kept.is_empty(), "gone once its box freed it");
+    }
+
+    // the limit the page shows is what placement would take: a computer of
+    // exactly that size is placed, one a quarter core or a MiB more is not
+    #[test]
+    fn the_room_shown_is_what_placement_takes() {
+        let p = Policy { pin_percent: 60, always_on: Res { cpu_millis: 8000, memory: 16 * GIB } };
+        let owner = hex::encode([1u8; 32]);
+        let mut big = cand(4, false, true);
+        big.capabilities = vec!["compute".into(), "compute-cpu:6000".into(), "compute-memory:16384".into()];
+        let mut mine = cand(5, true, false);
+        mine.capabilities = vec!["compute".into(), "compute-cpu:4000".into(), "compute-memory:8192".into()];
+        let boxes = [big.clone(), mine.clone()];
+        let mut c = Computers::default();
+        c.create(&[1; 32], "Alice", &Ask { cpu_millis: 2000, memory: 4 * GIB, ..ask("0123456789abcdef", "dev") }, &big, 100).unwrap();
+        let fits = |c: &Computers, mine_only: bool| {
+            let (r, b) = c.room(&owner, mine_only, "nixos", &boxes, &p).unwrap();
+            let place = if mine_only { "myHardwareOnly" } else { "any" };
+            let a = Ask { cpu_millis: r.cpu_millis, memory: r.memory, place: place.into(), ..ask("1123456789abcdef", "two") };
+            assert_eq!(c.choose(&owner, &a, &boxes, &p).unwrap().id, b.id);
+            for more in [Ask { cpu_millis: r.cpu_millis + 250, ..a.clone() }, Ask { memory: r.memory + (1 << 20), ..a.clone() }] {
+                assert!(c.choose(&owner, &more, std::slice::from_ref(b), &p).is_err(), "{more:?} on {}", b.name);
+            }
+            (r, b.id)
+        };
+        // any box: the fleet box has 4 cores and 12 GiB free less two QEMUs'
+        // own, more than the member's own 8 GiB less one
+        let (r, id) = fits(&c, false);
+        assert_eq!((id, r.cpu_millis, r.memory), (4, 4000, 12 * GIB - 2 * OVERHEAD));
+        // my hardware only: the pin share of their own box
+        let (r, id) = fits(&c, true);
+        assert_eq!((id, r.cpu_millis, r.memory), (5, 2250, (8 * GIB / 100 * 60) >> 20 << 20));
+        // past the allowance elsewhere, only their own box is left
+        let tight = Policy { always_on: Res { cpu_millis: 2000, memory: 4 * GIB }, ..p.clone() };
+        assert_eq!(c.room(&owner, false, "nixos", &boxes, &tight).unwrap().1.id, 5);
+        assert!(c.room(&owner, false, "ubuntu", &boxes, &p).is_none(), "no box has that image");
+    }
+
+    #[test]
+    fn restart_and_a_new_system_disk() {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let fleet = hex::encode([6u8; 32]);
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let me = [1u8; 32];
+        let id = "0123456789abcdef";
+        c.create(&me, "Alice", &ask(id, "dev"), &on, 100).unwrap();
+        let made = c.answer(4, 0, &fleet, 1, 100, &signer).unwrap();
+        let after = made.last().unwrap().sequence;
+        assert!(c.change(&me, id, "restart", 200).unwrap().running);
+        assert!(c.change(&me, id, "rebuild", 201).is_ok());
+        let got: Vec<serde_json::Value> = c.answer(4, after, &fleet, 1, 202, &signer).unwrap().iter().map(|e| serde_json::from_str(&e.payload).unwrap()).collect();
+        assert_eq!(got, vec![
+            serde_json::json!({ "do": "stop", "id": id }),
+            serde_json::json!({ "do": "start", "id": id }),
+            serde_json::json!({ "do": "rebuild", "id": id, "wipe": false }),
+        ]);
+        assert!(c.change(&[2; 32], id, "rebuild", 203).is_err(), "not theirs");
+        c.change(&me, id, "delete", 204).unwrap();
+        assert!(c.change(&me, id, "restart", 205).is_err(), "in Trash");
+        assert!(c.change(&me, id, "rebuild", 205).is_err(), "in Trash");
+        assert_eq!((c.kept[id].kind.as_str(), c.kept[id].root_bytes, c.kept[id].home_bytes), (KIND_COMPUTER, 8 * GIB, GIB));
+        // one kept before the disks and kind were is a computer
+        let old: Kept = serde_json::from_value(serde_json::json!({ "owner": "o", "name": "n", "os": "nixos", "res": { "cpuMillis": 1000, "memory": 1 },
+            "mine_only": false, "ours": false, "box_id": 1, "box_key": "k", "running": true })).unwrap();
+        assert_eq!((old.kind.as_str(), old.root_bytes), (KIND_COMPUTER, 0));
     }
 
     #[test]

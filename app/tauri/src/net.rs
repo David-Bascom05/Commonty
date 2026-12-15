@@ -400,6 +400,21 @@ impl Net {
         Some((addr, key, t, rt))
     }
 
+    /// A box by its key as the transport dials it: as the catalog names it,
+    /// otherwise through our relays (a fleet box this account stores
+    /// nothing on, where one of its computers runs)
+    pub fn box_dial_key(&self, c: &Client, key: &Key) -> Option<(commonty_transport::NodeAddr, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)> {
+        let via = self.via().unwrap_or_default();
+        let named = c.cat.boxes.iter().find_map(|b| parse_spec(&b.path).filter(|(k, _)| k == key).and_then(|(k, routes)| feed_addr(&routes, &k, &via)));
+        let addr = named.unwrap_or_else(|| {
+            let mut a = commonty_transport::NodeAddr::new(NodeKey(*key));
+            a.relays = via;
+            a
+        });
+        let (t, rt) = self.feed_transport()?;
+        Some((addr, t, rt))
+    }
+
     fn link(&self) -> Option<(Arc<Link>, Arc<Roster>)> {
         self.transport
             .lock()

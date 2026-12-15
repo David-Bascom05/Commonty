@@ -45,10 +45,14 @@ let
     cpu_millis = cfg.capacity.cpuMillis;
     memory = cfg.capacity.memory;
     orders_gid = ordersGid;
+    now_gid = if storage then nowGid else null;
   }));
   # the control agent's way to the orders socket: its own group, never the
   # one the private network's attach socket admits
   ordersGid = builtins.elemAt range 0 - 1;
+  # the network service's way to now.sock: what a computer is doing, for its
+  # owner's devices only (commonty-storage-net compute_now.rs)
+  nowGid = builtins.elemAt range 0 - 2;
 in
 {
   imports = [ ./images.nix ];
@@ -108,6 +112,7 @@ in
       (lib.range (builtins.elemAt range 0) (builtins.elemAt range 1))) // {
         commonty-compute = { };
         commonty-compute-orders.gid = ordersGid;
+        commonty-compute-now.gid = nowGid;
       };
     environment.etc."commonty-compute/config.json" = lib.mkIf ordered { source = settings; };
     systemd.services.commonty-compute = lib.mkIf ordered {
@@ -179,5 +184,7 @@ in
     ];
   }) (lib.optionalAttrs storage {
     commonty.storage.networkAttachGroup = lib.mkDefault "commonty-compute";
+    commonty.storage.computeNow = lib.mkIf ordered "/run/commonty-compute/now.sock";
+    systemd.services.commonty-storage.serviceConfig.SupplementaryGroups = lib.mkIf ordered [ "commonty-compute-now" ];
   }) ]);
 }

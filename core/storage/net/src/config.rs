@@ -111,6 +111,11 @@ pub struct BoxConfig {
     pub network_attach: Option<PathBuf>,
     #[serde(default)]
     pub network_attach_group: Option<String>,
+    // the compute service's now.sock (commonty-compute-box): with it and
+    // the router, the owner's devices hear what their computers on this
+    // box are doing (compute_now.rs)
+    #[serde(default)]
+    pub compute_now: Option<PathBuf>,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]

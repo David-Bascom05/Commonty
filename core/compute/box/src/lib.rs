@@ -22,6 +22,7 @@
 pub mod attach;
 pub mod computer;
 pub mod host;
+pub mod now;
 pub mod order;
 pub mod qemu;
 pub mod qmp;

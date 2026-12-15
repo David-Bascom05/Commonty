@@ -7,6 +7,7 @@ use crate::control::Control;
 use crate::device::Device;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 /// where the device's SSH key is kept, sealed to the device key
@@ -40,19 +41,42 @@ pub fn login(username: &str) -> String {
     if ok { u } else { "member".into() }
 }
 
-/// What the page sends to make one: sizes in whole cores and GiB
+/// The system disk of a computer whose one disk the member sized: a
+/// quarter of it, from 8 to 32 GiB; the rest is /home, which a new system
+/// disk keeps (docs/design/compute.md, Remote computers)
+pub fn system_disk(disk: u64) -> u64 {
+    (disk / 4).clamp(8, 32)
+}
+
+/// the one disk at least: the smallest system disk and 8 GiB of /home
+pub const MIN_DISK: u64 = 16;
+
+/// The OS images a computer may start from, as the page lists them: until
+/// the shared image library offers more (docs/design/compute.md), NixOS
+pub fn images() -> Value {
+    json!([{ "id": "nixos", "name": "NixOS", "base": "nixos" }])
+}
+
+/// What the page sends to make one: cores in quarters, memory in MiB as GB
+/// with decimals, and one disk in whole GiB split into system and /home
 pub fn ask(id: &str, username: &str, key: &str, a: &Value) -> Result<Value, String> {
     let name = a["name"].as_str().unwrap_or("").trim().to_ascii_lowercase();
-    let n = |k: &str, d: f64| a[k].as_f64().unwrap_or(d);
+    let n = |k: &str, d: f64| a[k].as_f64().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(d);
     let cores = n("cores", 1.0);
+    let disk = n("disk", 32.0).round() as u64;
+    if disk < MIN_DISK {
+        return Err(format!("a disk of {MIN_DISK} GB at least"));
+    }
+    let image = a["image"].as_str().unwrap_or("nixos");
+    let os = images().as_array().and_then(|l| l.iter().find(|i| i["id"] == image).map(|i| i["base"].clone())).ok_or("no such image")?;
     let ask = json!({
         "id": id,
         "name": name,
-        "os": a["os"].as_str().unwrap_or("nixos"),
-        "cpuMillis": (cores * 1000.0).round() as u64,
-        "memory": (n("memory", 2.0) * GIB as f64).round() as u64,
-        "rootBytes": n("disk", 16.0).round() as u64 * GIB,
-        "homeBytes": n("home", 8.0).round() as u64 * GIB,
+        "os": os,
+        "cpuMillis": ((cores * 4.0).round() as u64) * 250,
+        "memory": ((n("memory", 2.0) * 1024.0).round() as u64) << 20,
+        "rootBytes": system_disk(disk) * GIB,
+        "homeBytes": (disk - system_disk(disk)) * GIB,
         "where": if a["where"] == "mine" { "myHardwareOnly" } else { "any" },
         "user": login(username),
         "sshKeys": [key],
@@ -81,15 +105,145 @@ pub fn shown(c: &Value, username: &str) -> Value {
     };
     let me = commonty_control_worker::compute::label(username);
     let name = c["name"].as_str().unwrap_or("");
+    let gb = |k: &str| (c[k].as_u64().unwrap_or(0) as f64 / GIB as f64 * 100.0).round() / 100.0;
     json!({
         "id": c["id"], "name": name, "os": c["os"], "box": c["box"],
+        "kind": c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER),
         "cores": c["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
-        "memory": c["memory"].as_u64().unwrap_or(0) / GIB,
+        "memory": gb("memory"),
+        "system": gb("rootBytes"),
+        "home": gb("homeBytes"),
         "state": state,
         "failed": c["failed"],
+        // on one of the member's own boxes, or someone else's
+        "ours": c["ours"] == true,
         "address": format!("{name}.{me}.internal"),
         "user": login(username),
     })
+}
+
+/// Only computers: a game server is a VM too, but the Games service shows it
+pub fn computers_only(list: &Value, username: &str) -> Vec<Value> {
+    list["computers"].as_array().into_iter().flatten()
+        .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
+        .map(|c| shown(c, username)).collect()
+}
+
+/// The largest computer each choice allows now, as the page shows it: cores,
+/// GB and the box
+pub fn room(list: &Value) -> Value {
+    let one = |r: &Value| {
+        if r.is_null() {
+            return Value::Null;
+        }
+        json!({ "cores": r["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
+            "memory": ((r["memory"].as_u64().unwrap_or(0) >> 20) as f64 / 1024.0 * 10.0).floor() / 10.0, "box": r["box"] })
+    };
+    json!({ "any": one(&list["room"]["any"]), "mine": one(&list["room"]["mine"]) })
+}
+
+/// The box's word on what a computer is doing now, as the page shows it
+pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
+    let mut events: Vec<Value> = v["events"].as_array().cloned().unwrap_or_default();
+    events.extend(connects.iter().map(|at| json!({ "at": at, "what": "connected" })));
+    events.sort_by_key(|e| std::cmp::Reverse(e["at"].as_u64().unwrap_or(0)));
+    events.truncate(12);
+    json!({
+        "running": v["running"], "since": v["since"], "cpu": v["cpu"], "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
+        "memory": v["memory"], "system": v["root"], "home": v["home"], "events": events,
+    })
+}
+
+/// The terminals tried, in order, each with how it takes a command: the
+/// person's own choice ($TERMINAL), then the system's default, then the
+/// usual ones
+#[cfg(target_os = "linux")]
+pub fn terminals(chosen: Option<String>) -> Vec<(String, Vec<&'static str>)> {
+    let mut t: Vec<(String, Vec<&'static str>)> = Vec::new();
+    if let Some(c) = chosen.filter(|c| !c.is_empty() && !c.contains(char::is_whitespace)) {
+        t.push((c, vec!["-e"]));
+    }
+    for (name, how) in [
+        ("x-terminal-emulator", vec!["-e"]),
+        ("xdg-terminal-exec", vec![]),
+        ("gnome-terminal", vec!["--"]),
+        ("ptyxis", vec!["--"]),
+        ("kgx", vec!["--"]),
+        ("konsole", vec!["-e"]),
+        ("xfce4-terminal", vec!["-x"]),
+        ("kitty", vec![]),
+        ("alacritty", vec!["-e"]),
+        ("wezterm", vec!["start", "--"]),
+        ("foot", vec![]),
+        ("xterm", vec!["-e"]),
+    ] {
+        t.push((name.to_string(), how));
+    }
+    t
+}
+
+/// Where a program is on PATH
+#[cfg(target_os = "linux")]
+pub fn on_path(name: &str) -> Option<std::path::PathBuf> {
+    let p = std::path::Path::new(name);
+    if p.is_absolute() {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|f| f.is_file())
+}
+
+/// The person's terminal, running `commonty computer ssh <name>`
+pub fn open_terminal(name: &str) -> Result<(), String> {
+    if !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || name.is_empty() {
+        return Err("not a computer's name".into());
+    }
+    let cmd = commonty_agent::install::bin_dir().map_err(|e| e.to_string())?.join("commonty");
+    if !cmd.is_file() {
+        return Err("Turn on Developer settings first: they put the commonty command on this computer".into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for (t, how) in terminals(std::env::var("TERMINAL").ok()) {
+            let Some(path) = on_path(&t) else { continue };
+            let mut c = std::process::Command::new(path);
+            c.args(&how).arg(&cmd).args(["computer", "ssh", name]);
+            c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            return c.spawn().map(|_| ()).map_err(|e| format!("{t}: {e}"));
+        }
+        Err("no terminal found on this computer".into())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let line = format!("'{}' computer ssh {name}", cmd.display().to_string().replace('\'', "'\\''"));
+        let script = format!("tell application \"Terminal\" to do script \"{}\"", line.replace('\\', "\\\\").replace('"', "\\\""));
+        std::process::Command::new("osascript").args(["-e", &script, "-e", "tell application \"Terminal\" to activate"])
+            .spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = cmd;
+        Err("Open terminal is on Linux and Mac for now".into())
+    }
+}
+
+/// connections kept per computer, for its activity
+const CONNECTS: usize = 10;
+const CONNECTS_FILE: &str = "computer-connects.json";
+
+/// When this device last connected to each computer, by account and name
+fn connects(dir: &std::path::Path) -> BTreeMap<String, Vec<u64>> {
+    std::fs::read(dir.join(CONNECTS_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn connected(dir: &std::path::Path, who: &str, name: &str, at: u64) {
+    let mut all = connects(dir);
+    let l = all.entry(format!("{who}/{name}")).or_default();
+    l.push(at);
+    let extra = l.len().saturating_sub(CONNECTS);
+    l.drain(..extra);
+    if let Ok(b) = serde_json::to_vec(&all) {
+        let _ = std::fs::write(dir.join(CONNECTS_FILE), b);
+    }
 }
 
 impl Device {
@@ -126,8 +280,7 @@ impl Device {
                 let now = crate::device::now();
                 let all = LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default)
                     .get(&username, now, || self.computer_call("computers", "null".into()))?;
-                let list: Vec<Value> = all["computers"].as_array().map(|a| a.iter().map(|c| shown(c, &username)).collect()).unwrap_or_default();
-                Ok(json!({ "computers": list }))
+                Ok(json!({ "computers": computers_only(&all, &username), "room": room(&all), "images": images() }))
             }
             "create" => {
                 let mut id = [0u8; 8];
@@ -138,7 +291,17 @@ impl Device {
                 LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).changed(&username, crate::device::now(), &c);
                 Ok(shown(&c, &username))
             }
-            what @ ("start" | "stop" | "delete" | "restore" | "purge") => {
+            "now" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                self.computer_now(&username, id)
+            }
+            "terminal" => {
+                let id = action["id"].as_str().ok_or("which computer")?;
+                let c = self.computer_by_id(&username, id)?;
+                open_terminal(c["name"].as_str().unwrap_or_default())?;
+                Ok(json!({ "opened": true }))
+            }
+            what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
                 LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).changed(&username, crate::device::now(), &c);
@@ -245,7 +408,51 @@ pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String> {
     Ok(())
 }
 
+/// what a box has to answer in
+const NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
 impl Device {
+    // one of the member's computers by id, as the controller last said
+    fn computer_by_id(&self, username: &str, id: &str) -> Result<Value, String> {
+        let now = crate::device::now();
+        let all = LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default)
+            .get(username, now, || self.computer_call("computers", "null".into()))?;
+        all["computers"].as_array().and_then(|l| l.iter().find(|c| c["id"] == id).cloned())
+            .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
+            .ok_or_else(|| "no computer of yours by that id".into())
+    }
+
+    /// What one of the member's computers is doing now, asked of the box it
+    /// runs on over the transport (commonty_storage_net::compute_now), with
+    /// this device's own connections to it
+    fn computer_now(&self, username: &str, id: &str) -> Result<Value, String> {
+        let c = self.computer_by_id(username, id)?;
+        let name = c["name"].as_str().unwrap_or_default().to_string();
+        let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
+        let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
+            .ok_or("its box is not known yet")?;
+        let node = format!("{name}.{}", commonty_control_worker::compute::label(username));
+        let (addr, t, rt) = self.with_client(|cl| self.net.box_dial_key(cl, &key).ok_or_else(|| "not connected to the fleet".to_string()))?;
+        let ask = json!({ "node": node }).to_string();
+        let got = rt.block_on(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            tokio::time::timeout(NOW_WAIT, async {
+                let conn = t.dial(&addr, commonty_storage_net::compute_now::ALPN).await.map_err(|e| e.to_string())?;
+                let mut s = conn.open().await.map_err(|e| e.to_string())?;
+                s.send.write_all(ask.as_bytes()).await.map_err(|e| e.to_string())?;
+                s.send.shutdown().await.map_err(|e| e.to_string())?;
+                let mut out = Vec::new();
+                (&mut s.recv).take(64 << 10).read_to_end(&mut out).await.map_err(|e| e.to_string())?;
+                Ok::<_, String>(out)
+            }).await.map_err(|_| "its box did not answer".to_string())?
+        })?;
+        let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
+        if let Some(e) = v.get("error") {
+            return Err(e.as_str().unwrap_or("its box refused").to_string());
+        }
+        Ok(now_shown(&v, &mine))
+    }
+
     // one of the member's computers by name: its `.internal` address and login
     fn computer_address(&self, name: &str) -> Result<(String, Value), String> {
         let list = self.computers(&json!({ "do": "list" }))?;
@@ -283,6 +490,7 @@ impl Device {
             }
             Request::ComputersConnect { name } => {
                 let (address, _) = self.computer_address(&name)?;
+                connected(&self.dir, &self.username()?, &name, crate::device::now());
                 let (_, rt, _) = self.net.router().ok_or("not connected to the fleet")?;
                 let (stack, ip) = self.privnet.reach(&address).ok_or_else(|| format!("{name} is not on a network this device is on"))?;
                 Ok(Reply::Pipe(json!({ "host": address }), Box::new(move |from, into| {
@@ -426,13 +634,43 @@ mod tests {
 
     #[test]
     fn the_page_asks_in_cores_and_gib() {
-        let a = ask("0123456789abcdef", "Dana", "ssh-ed25519 AAAA", &json!({ "name": "Dev", "cores": 2, "memory": 4, "disk": 20, "home": 10, "where": "mine" })).unwrap();
+        let a = ask("0123456789abcdef", "Dana", "ssh-ed25519 AAAA", &json!({ "name": "Dev", "cores": 2, "memory": 4, "disk": 20, "where": "mine" })).unwrap();
         assert_eq!(a["name"], "dev");
         assert_eq!(a["cpuMillis"], 2000);
         assert_eq!(a["memory"], 4u64 << 30);
+        assert_eq!(a["os"], "nixos");
+        // one disk: the system disk sized from it, the rest /home
+        assert_eq!((a["rootBytes"].as_u64().unwrap() >> 30, a["homeBytes"].as_u64().unwrap() >> 30), (8, 12));
+        let b = ask("0123456789abcdef", "Dana", "k", &json!({ "name": "big", "cores": 2.6, "memory": 1.5, "disk": 400 })).unwrap();
+        assert_eq!((b["rootBytes"].as_u64().unwrap() >> 30, b["homeBytes"].as_u64().unwrap() >> 30), (32, 368));
+        assert_eq!(b["cpuMillis"], 2500, "quarters of a core");
+        assert_eq!(b["memory"], 1536u64 << 20);
+        assert!(ask("0123456789abcdef", "Dana", "k", &json!({ "name": "dev", "disk": 12 })).is_err(), "too small a disk");
+        assert!(ask("0123456789abcdef", "Dana", "k", &json!({ "name": "dev", "image": "windows" })).is_err());
         assert_eq!(a["where"], "myHardwareOnly");
         assert_eq!(a["user"], "dana");
         assert!(ask("0123456789abcdef", "Dana", "k", &json!({ "name": "no spaces here" })).is_err());
+    }
+
+    #[test]
+    fn game_servers_are_not_computers_here() {
+        let list = json!({ "computers": [
+            { "id": "a", "name": "dev", "kind": "computer", "running": true, "trashed": 0 },
+            { "id": "b", "name": "mc", "kind": "game-server", "running": true, "trashed": 0 },
+            { "id": "c", "name": "old", "running": false, "trashed": 0 },
+        ], "room": { "any": { "cpuMillis": 28000, "memory": (120u64 << 30) + (300 << 20), "box": "home2" }, "mine": null } });
+        let l = computers_only(&list, "dana");
+        assert_eq!(l.iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["dev", "old"]);
+        assert_eq!(room(&list), json!({ "any": { "cores": 28.0, "memory": 120.2, "box": "home2" }, "mine": null }));
+    }
+
+    #[test]
+    fn activity_newest_first_with_this_devices_connections() {
+        let v = json!({ "running": true, "cpuMillis": 2000, "events": [{ "at": 10, "what": "started" }, { "at": 30, "what": "box-updated" }] });
+        let n = now_shown(&v, &[20]);
+        let what: Vec<&str> = n["events"].as_array().unwrap().iter().map(|e| e["what"].as_str().unwrap()).collect();
+        assert_eq!(what, ["box-updated", "connected", "started"]);
+        assert_eq!(n["cores"], 2.0);
     }
 
     #[test]
