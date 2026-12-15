@@ -261,7 +261,7 @@ pub mod tests {
             capabilities: vec![], kvm: true, images: vec!["nixos".into()],
         };
         let ask = Ask {
-            id: "0123456789abcdef".into(), name: "dev".into(), os: "nixos".into(), cpu_millis: 1000, memory: GIB,
+            id: "0123456789abcdef".into(), name: "dev".into(), os: String::new(), image: Some("commonty/nixos".into()), cpu_millis: 1000, memory: GIB,
             root_bytes: 8 * GIB, home_bytes: GIB, place: "any".into(), user: "dana".into(), ssh_keys: vec![SSH.into()],
         };
         c.create(&[1; 32], "Dana", &ask, &on, 1000).unwrap();
