@@ -180,15 +180,14 @@ Fixed in the round before (ret-e, morning):
 Open:
 
 - `git` (the blocker above).
-- `storage-expiry` passes on the laptop, three runs of three at 3c59c8a8
-  (two forced with --rebuild); storage-boxes passes there too. The protected
-  commit still finds the stripe short of home-loss spread on most syncs
-  after a1 returns and places it again (logged "short of home-loss
-  spread": the pins name pieces 1 and 2 on one box, b1). Nothing is
-  written where the owner's record lets a piece go any more, so no
-  deletion is withdrawn, but the repeated placement costs a rewrite of
-  three pieces per sync. Why the record keeps piece 1 on b1 beside piece
-  2 is the next thing to find.
+- `storage-expiry` and `storage-boxes` pass on the laptop at b615362c and
+  5b1378fa with a new check: once settled, a sync places and writes no
+  piece. The churn is gone (one re-placement in the whole expiry run,
+  while a1 is away). Its cause: the re-placement placed every piece
+  afresh and swapped pieces 1 and 2 between b1 and b2, and each box kept
+  its old copy too (a box gives way only to a higher place), so b1 held
+  both. It now keeps each piece where a verified copy is and places only
+  the missing ones.
 - The app's macOS tests now build (the Linux-only flags are gated) and run:
   six fail at f6b36a46 (e2e_mail, two e2e_recovery, three net tests), the
   boxes answering "Invalid argument (os error 22)" or "away": the storage
