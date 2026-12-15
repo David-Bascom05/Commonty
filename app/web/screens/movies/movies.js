@@ -282,7 +282,8 @@ async function openTitle(id, at) {
     t.overview ? el("p", { className: "mv-t-text", text: t.overview }) : null);
   const card = el("section", { className: `mv-title${show ? " is-show" : ""}`, role: "dialog", ariaModal: "true", ariaLabelledby: "mv-t-title" });
   const close = el("button", { type: "button", className: "mv-t-close", ariaLabel: "Close", onclick: closeRibbon }, icon("x"));
-  card.append(top, close, copy);
+  // the picture sits behind; the words start over its lower part
+  card.append(top, el("div", { className: "mv-t-room", ariaHidden: "true" }), close, copy);
   if (show) {
     const list = el("ul", { className: "mv-eps" });
     const seasons = el("div", { className: "mv-seasons", role: "group", ariaLabel: "Season" });

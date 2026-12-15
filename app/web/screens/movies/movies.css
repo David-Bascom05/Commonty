@@ -120,14 +120,15 @@
 
 /* Import */
 .mv-title { position: relative; z-index: 1; width: 880px; max-width: 100%; max-height: 100%; overflow: auto; overscroll-behavior: contain; border-radius: var(--r-xl); background: var(--navy-deep); color: #fff; box-shadow: 0 24px 64px rgba(0, 0, 0, .45); scrollbar-width: thin; }
-.mv-t-art { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); aspect-ratio: 16 / 9; overflow: hidden;
+.mv-t-room { aspect-ratio: 16 / 9; margin-bottom: -190px; }
+.mv-t-art { position: absolute; top: 0; left: 0; right: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); aspect-ratio: 16 / 9; overflow: hidden;
   background: radial-gradient(ellipse at 30% 25%, hsl(var(--h) 45% 38%) 0%, transparent 65%), linear-gradient(160deg, hsl(var(--h) 40% 26%), hsl(var(--h) 45% 9%)); }
 .mv-t-art > * { grid-area: 1 / 1; }
 .mv-t-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mv-t-art img.blur { filter: blur(28px) saturate(1.1); transform: scale(1.25); }
 .mv-t-art::after { content: ""; grid-area: 1 / 1; background: linear-gradient(180deg, rgba(15, 31, 51, 0) 35%, rgba(15, 31, 51, .85) 75%, var(--navy-deep) 100%); }
 .mv-t-close { position: absolute; top: 16px; right: 16px; z-index: 2; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(15, 31, 51, .6); color: #fff; cursor: pointer; }
-.mv-t-copy { position: relative; display: flex; flex-direction: column; gap: 12px; margin-top: -190px; padding: 0 40px 32px; }
+.mv-t-copy { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 0 40px 32px; }
 .mv-t-copy h2 { margin: 0; font-size: 44px; font-weight: 700; line-height: 1.05; letter-spacing: -.01em; text-wrap: balance; }
 .mv-t-meta { margin: 0; font-size: 14px; color: var(--head-ink, #C9D7E6); }
 .mv-t-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 6px; }
@@ -150,7 +151,8 @@
 @media (max-width: 900px) {
   .mv-ribbon-wrap.mv-layer { padding: 0; }
   .mv-title { width: 100%; height: 100%; max-height: none; border-radius: 0; }
-  .mv-t-copy { margin-top: -120px; padding: 0 20px 24px; }
+  .mv-t-room { margin-bottom: -120px; }
+  .mv-t-copy { padding: 0 20px 24px; }
   .mv-t-copy h2 { font-size: 32px; }
   .mv-t-eps { padding: 0 20px 24px; }
 }

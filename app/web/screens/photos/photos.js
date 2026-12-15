@@ -1105,6 +1105,8 @@ export const photoImport = {
       records.textContent = st.records ?? "None";
       dump.textContent = st.dump ?? "None";
       takeout.textContent = st.takeout ?? "None";
+      // a long path cut short says itself whole on hover
+      for (const p of [folders, records, dump, takeout]) p.title = p.textContent;
       runBox.hidden = !st.running && !st.total && !st.stage;
       bar.max = Math.max(1, st.total);
       bar.value = st.done;
