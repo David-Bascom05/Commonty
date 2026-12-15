@@ -91,7 +91,9 @@ pub trait Backend: Send + Sync + 'static {
         Ok(false)
     }
     /// The service's switch in Developer settings, and its app in Settings,
-    /// Apps (cli.md): an error naming the setting when either is off
+    /// Apps (cli.md): an error naming the setting when either is off. Asked
+    /// inside a request's phases too, while the app's client is out serving
+    /// it: it must not wait on that client
     fn service_on(&self, _s: Service) -> Result<(), String> {
         Ok(())
     }
@@ -541,6 +543,11 @@ impl Server {
         }
         // the level as the answer may have set it
         let level = if decided != Decision::Allowed && !per_run { self.backend.level(&program, service) } else { level };
+        // the switch once more, unlocked now, before any connection is held
+        if let Err(e) = self.backend.service_on(service) {
+            say(&mut s, Answer::Error(e));
+            return;
+        }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         {
             let mut conns = guard(&self.conns);

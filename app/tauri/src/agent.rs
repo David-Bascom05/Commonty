@@ -48,6 +48,10 @@ pub struct Agent {
     kept_key: Mutex<Option<(u64, agent_kept::Sealed)>>,
     // the kept Allows (agent_kept.rs), one change at a time
     kept: agent_kept::Kept,
+    // the switches in force, read once a sitting: checked inside a request's
+    // phases, while the device's client is out serving it, so never read
+    // through the client there
+    switched: Mutex<Option<(u64, Vec<String>)>>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -478,6 +482,20 @@ impl Agent {
     /// device that had Developer settings on before them, those it served
     /// then, kept now; when the list cannot be trusted, every one off
     fn switches(&self, app: &AppHandle) -> Vec<String> {
+        let epoch = app.state::<Device>().session();
+        if let (Some(e), Some((at, on))) = (epoch, guard(&self.switched).as_ref()) {
+            if e == *at {
+                return on.clone();
+            }
+        }
+        let on = self.read_switches(app);
+        if let Some(e) = epoch {
+            *guard(&self.switched) = Some((e, on.clone()));
+        }
+        on
+    }
+
+    fn read_switches(&self, app: &AppHandle) -> Vec<String> {
         let keep = AppKeep(app);
         match self.kept.switches(&keep) {
             Some(Some(on)) => on,
@@ -509,6 +527,7 @@ impl Agent {
         if on {
             list.push(name.to_string());
         }
+        *guard(&self.switched) = None;
         self.kept.set_switches(&AppKeep(app), list.clone())?;
         device.set_services(Some(list))?;
         if !on {
@@ -580,6 +599,7 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     commonty_git::lfs::install();
     agent.open(app)?;
     // turned on now: every service's switch starts off (cli.md)
+    *guard(&agent.switched) = None;
     agent.kept.set_switches(&AppKeep(app), Vec::new())?;
     device.set_services(Some(Vec::new()))?;
     device.set_developer(true)?;
@@ -594,6 +614,7 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     // nothing kept for when it is turned on again: every program is asked
     // anew. Not turned off while that cannot be made sure
     agent.kept.clear(&AppKeep(app)).map_err(|e| format!("Developer settings stayed on: the remembered programs could not be cleared ({e}); try again"))?;
+    *guard(&agent.switched) = None;
     agent.close();
     device.set_developer(false)?;
     let to = install::bin_dir().map_err(|e| e.to_string())?;
