@@ -157,6 +157,9 @@
   .mv-t-eps { padding: 0 20px 24px; }
 }
 
+/* the player covers everything: nothing blurred is drawn under it */
+body:has(.mv-player) .mv-layer { visibility: hidden; }
+
 /* Add to Movies: a popup centred over the library (movies.js, openImport) */
 .mv-layer { position: fixed; inset: var(--header) 0 0 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .mv-layer > .mv-veil { position: absolute; inset: 0; z-index: 0; }
