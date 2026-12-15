@@ -111,6 +111,35 @@ impl Line {
     }
 }
 
+// standard base64 with padding, as the guest agent takes a file's bytes
+fn b64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(A[(n >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// A file written in the guest through its agent: opened, written whole,
+/// closed (closed even when the write fails)
+pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(), String> {
+    let h = line.ask(&json!({"execute": "guest-file-open", "arguments": {"path": path, "mode": "w"}}).to_string())?;
+    let h = h.as_i64().ok_or("the guest agent gave no handle")?;
+    let wrote = line.ask(&json!({"execute": "guest-file-write", "arguments": {"handle": h,
+        "buf-b64": b64(bytes)}}).to_string());
+    let closed = line.ask(&json!({"execute": "guest-file-close", "arguments": {"handle": h}}).to_string());
+    wrote?;
+    closed.map(|_| ())
+}
+
 /// QEMU's monitor, past its greeting and capabilities handshake
 pub fn qmp(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
     let mut l = pipe(socket, uid, limit)?;
@@ -320,4 +349,14 @@ fn send_fd(sock: std::os::fd::RawFd, data: &[u8], fd: std::os::fd::RawFd) -> Res
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod b64_tests {
+    #[test]
+    fn base64_as_the_agent_reads_it() {
+        for (raw, enc) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("{\"a\":1}", "eyJhIjoxfQ==")] {
+            assert_eq!(super::b64(raw.as_bytes()), enc);
+        }
+    }
 }

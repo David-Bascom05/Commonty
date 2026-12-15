@@ -345,6 +345,18 @@ impl Host {
     }
 
     /// The computers the owners left running, to start after the box does
+    /// Running computers, not busy with an order, whose image is behind:
+    /// each id, user and what it is told
+    pub fn to_tell(&self) -> Vec<(String, u32, Value)> {
+        self.state
+            .computers
+            .values()
+            .filter(|r| r.running && r.trashed.is_none() && !self.busy.contains_key(&r.settings.id))
+            .filter(|r| running(&self.config, &r.settings.id) && behind(&self.config.images, r))
+            .map(|r| (r.settings.id.clone(), r.uid, notice(r)))
+            .collect()
+    }
+
     pub fn wanted(&self) -> Vec<String> {
         self.state.computers.values().filter(|r| r.running && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
     }
@@ -393,11 +405,36 @@ impl Host {
                     "saves": r.saves,
                     "uid": r.uid,
                     "busy": self.busy.contains_key(&r.settings.id),
+                    "newerImage": behind(&self.config.images, r),
                 })
             })
             .collect();
         json!({"computers": list, "sequence": self.state.sequence})
     }
+}
+
+/// The tag of the OS image the box offers now (its file's real path,
+/// digested), as a system disk's copy of it is named: `<os>-<tag>.qcow2`
+pub fn image_tag(images: &Path, os: Os) -> Option<String> {
+    let real = fs::canonicalize(images.join(format!("{}.qcow2", os.label()))).ok()?;
+    Some(commonty_control_worker::wire::digest(real.to_string_lossy().as_bytes())[..16].to_string())
+}
+
+/// Whether the box has a newer image of a computer's OS than its system
+/// disk was made from (docs/design/images.md, Computers): never put on by
+/// itself, only told
+pub fn behind(images: &Path, r: &Record) -> bool {
+    let Some(now) = image_tag(images, r.settings.os) else { return false };
+    r.backing.file_name().and_then(|n| n.to_str()) != Some(&format!("{}-{now}.qcow2", r.settings.os.label()))
+}
+
+/// What a computer is told of its image: `/run/commonty-image.json` in the
+/// guest, which its login message reads
+pub const NOTICE: &str = "/run/commonty-image.json";
+
+pub fn notice(r: &Record) -> Value {
+    json!({ "image": format!("commonty/{}", r.settings.os.label()), "newer": true,
+        "how": "Reset system, keep my files, in the app's Computers page" })
 }
 
 pub fn dirs(c: &Config, id: &str) -> Dirs {
@@ -489,8 +526,8 @@ impl Job {
     fn backing(&self, os: Os) -> Result<PathBuf, String> {
         let from = self.config.images.join(format!("{}.qcow2", os.label()));
         let real = fs::canonicalize(&from).map_err(|_| format!("this box has no {} image", os.label()))?;
-        let tag = commonty_control_worker::wire::digest(real.to_string_lossy().as_bytes());
-        let to = self.config.state.join("images").join(format!("{}-{}.qcow2", os.label(), &tag[..16]));
+        let tag = image_tag(&self.config.images, os).ok_or_else(|| format!("this box has no {} image", os.label()))?;
+        let to = self.config.state.join("images").join(format!("{}-{tag}.qcow2", os.label()));
         if fs::symlink_metadata(&to).is_err() {
             let tmp = to.with_extension(format!("part{}", self.id()));
             let _ = fs::remove_file(&tmp);
@@ -744,6 +781,28 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_computer_is_behind_only_when_the_box_has_a_newer_image() {
+        let dir = scratch("behind");
+        let images = dir.join("offered");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(dir.join("v1.qcow2"), b"1").unwrap();
+        std::os::unix::fs::symlink(dir.join("v1.qcow2"), images.join("nixos.qcow2")).unwrap();
+        let tag = image_tag(&images, Os::Nixos).unwrap();
+        let mut r: Record = serde_json::from_value(json!({
+            "settings": serde_json::to_value(crate::computer::tests::sample()).unwrap(), "user": "u", "ssh_keys": [], "uid": 5000,
+            "generation": 1, "backing": format!("/x/nixos-{tag}.qcow2"), "running": true, "saves": 0, "trashed": null
+        })).unwrap();
+        r.settings.os = Os::Nixos;
+        assert!(!behind(&images, &r));
+        fs::write(dir.join("v2.qcow2"), b"2").unwrap();
+        fs::remove_file(images.join("nixos.qcow2")).unwrap();
+        std::os::unix::fs::symlink(dir.join("v2.qcow2"), images.join("nixos.qcow2")).unwrap();
+        assert!(behind(&images, &r));
+        assert!(!behind(&dir.join("none"), &r), "no image now is nothing newer");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn users_are_never_shared() {

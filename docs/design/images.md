@@ -465,7 +465,15 @@ Built:
   (`commonty/nixos` for now, `compute::IMAGES`), keeps it, and lists it;
   one made before the library lists as the fleet's image of its OS.
 
+- A running computer told of a newer image: the compute service, every
+  ten minutes, writes `/run/commonty-image.json` through the guest agent
+  in each running computer whose system disk was made from an older image
+  than the box has now (`host::behind`), and the box's status says
+  `newerImage`; the NixOS image's login message reads it (in the image
+  once its pin moves).
+
 Not yet: Public and organisation entries (written in the clear by Git's
 ordered rule; an organisation's space), boxes building members' images
 (the build VM, the lock's recording and replay, delivery sealed to the
-box), the newer-version notice in a running computer, Windows computers.
+box), the app's Update available on a computer (the box's `newerImage`
+carried to the controller), Windows computers.
