@@ -36,6 +36,7 @@ let
     windows-lean = { buildMemoryGiB = (import ./capability.nix { inherit lib; }).windowsLeanBuildGiB; };
   };
   system = pkgs.stdenv.hostPlatform.system;
+  say = import ../images/say.nix;
   wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}")
     (builtins.filter (n: n != "windows" && n != "windows-lean") img.build);
   # Windows: the builder is a store path, the image is not (the box's own
@@ -94,10 +95,13 @@ let
     # the rest of what makes a box able to run Windows VMs (capability.nix)
     if [ ! -c /dev/kvm ] || ! grep -qwE 'vmx|svm' /proc/cpuinfo; then
       echo "windows-lean: not built, this box runs no VMs (KVM with VMX or SVM)"
+      say windows-lean cannot "this box runs no VMs (KVM with VMX or SVM)"
     elif [ ! -e /sys/firmware/acpi/tables/MSDM ]; then
       echo "windows-lean: not built, the box has no Windows licence of its own (MSDM)"
+      say windows-lean cannot "the box has no Windows licence of its own"
     elif (( (avail - ${toString known.windows-lean.disk}) * 4 < size )); then
       echo "windows-lean: not built, it would leave less than a quarter of the disk free"
+      kept windows-lean waiting "it would leave less than a quarter of the disk free"
     elif ! base=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \
         --no-write-lock-file --print-out-paths --out-link "$roots/windows-lean/base.next" \
         "https://github.com/David-Bascom05/Commonty/archive/$rev.tar.gz#checks.${system}.ci-windows-builder") \
@@ -105,9 +109,14 @@ let
         --no-write-lock-file --print-out-paths --out-link "$roots/windows-lean/builder.next" \
         "https://github.com/David-Bascom05/Commonty/archive/$rev.tar.gz#checks.${system}.ci-windows-lean-builder"); then
       echo "windows-lean: the builders did not build"
+      kept windows-lean failed "the builders did not build"
       lean=""
     fi
+    if [ -n "$lean" ] && [ "$lean" = "$(readlink "$roots/windows-lean/builder" 2>/dev/null)" ]; then
+      say windows-lean ready
+    fi
     if [ -n "$lean" ] && [ "$lean" != "$(readlink "$roots/windows-lean/builder" 2>/dev/null)" ]; then
+      say windows-lean building
       work=$roots/windows-lean/work
       rm -rf "$work"
       mkdir -p "$work/base"
@@ -131,12 +140,14 @@ let
           "$catalog" > "$catalog.new"
         put
         echo "windows-lean: ready, $hash"
+        say windows-lean ready
         for f in /var/lib/commonty-ci-windows/lean-*.qcow2; do
           [ "$f" = "$file" ] || [ "$f" = "$old" ] || rm -f "$f"
         done
         ln -sfn "$lean" "$roots/windows-lean/builder"
       else
         echo "windows-lean: $(head -1 "$work/base/status.txt" 2>/dev/null || echo 'the build did not finish'); the image ready before stays"
+        kept windows-lean failed "$(head -1 "$work/base/status.txt" 2>/dev/null || echo 'the build did not finish')"
       fi
       rm -rf "$work"
     fi
@@ -158,6 +169,7 @@ let
       catalog=$out/images.json
       keep="${lib.concatStringsSep " " img.build}"
       [ -s "$catalog" ] || echo '{}' > "$catalog"
+      ${say "ci"}
       put() {
         chmod 0644 "$catalog.new"
         mv "$catalog.new" "$catalog"
@@ -181,8 +193,10 @@ let
         read -r size avail < <(df --output=size,avail -B1G /nix | tail -1)
         if (( (avail - disk) * 4 < size )); then
           echo "$name: not built, it would leave less than a quarter of the disk free"
+          kept "$name" waiting "it would leave less than a quarter of the disk free"
           continue
         fi
+        say "$name" building
         # the version ready now, if any (readlink -f would name a link that
         # is not there yet, and then the new image itself)
         old=""
@@ -192,14 +206,16 @@ let
             --no-write-lock-file --print-out-paths --out-link "$roots/$name.next" \
             "https://github.com/David-Bascom05/Commonty/archive/$rev.tar.gz#checks.${system}.$attribute"); then
           echo "$name: the build failed; the image ready before stays"
+          kept "$name" failed "the build failed"
           continue
         fi
         if [ "$new" = "$old" ]; then
+          say "$name" ready
           unlink "$roots/$name.next"
           continue
         fi
         file=$(find -L "$new" -name '*.qcow2' | head -1)
-        [ -n "$file" ] || { echo "$name: no disk in $new"; continue; }
+        [ -n "$file" ] || { echo "$name: no disk in $new"; kept "$name" failed "the build made no disk"; continue; }
         # the SHA-256 of a store path's file never changes: hashed once
         cache=$roots/hashes/$(basename "$new")
         [ -s "$cache" ] || sha256sum "$file" | cut -d' ' -f1 > "$cache"
@@ -219,6 +235,7 @@ let
           "$catalog" > "$catalog.new"
         put
         echo "$name: ready, $hash"
+        say "$name" ready
         # the version before the previous one is named by nothing now
         if [ -L "$roots/$name.previous" ]; then
           before=$(readlink "$roots/$name.previous")

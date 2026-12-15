@@ -65,6 +65,7 @@ mod walk_org;
 mod walk_games;
 mod walk_computers;
 mod computers;
+mod images;
 mod walk_movies;
 
 use commonty_app_core::lock::Why;
