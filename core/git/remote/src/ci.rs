@@ -253,7 +253,14 @@ pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Resu
             a.lfs_delete(&o.oid)?;
         }
     }
-    a.done()
+    a.done()?;
+    drop(a);
+    // in the clear, its outputs' retained versions go too (git.md, Purging
+    // the public copy)
+    if public {
+        crate::repo::purge_history(c, repo);
+    }
+    Ok(())
 }
 
 // The newest run records of a repository's place, for moving it (going
