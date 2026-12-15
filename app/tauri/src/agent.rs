@@ -43,7 +43,7 @@ pub struct Agent {
     // every question put, in its own words (the agent test counts them)
     history: Mutex<Vec<String>>,
     // the key the kept Allows are sealed under, for the sitting it was opened in
-    kept_key: Mutex<Option<(u64, zeroize::Zeroizing<[u8; 32]>)>>,
+    kept_key: Mutex<Option<(u64, agent_kept::Sealed)>>,
     // the kept Allows (agent_kept.rs), one change at a time
     kept: agent_kept::Kept,
 }
@@ -196,80 +196,77 @@ impl AppKeep<'_> {
     }
 }
 
-impl AppKeep<'_> {
-    // this device's high-water mark: None before one was written; one that
-    // does not check is an error
-    fn high(&self) -> Result<Option<u64>, String> {
-        use agent_kept::Keep;
-        match std::fs::read_to_string(self.dir().join("generation")) {
-            Ok(b) => agent_kept::high_read(&*self.key()?, &b).map(Some),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-}
-
 impl agent_kept::Keep for AppKeep<'_> {
     fn dir(&self) -> std::path::PathBuf {
         self.0.state::<Device>().dir.join("agent")
     }
 
-    fn key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+    // the key and its generation, sealed together to the device key, opened
+    // once a sitting
+    fn sealed(&self) -> Result<Option<agent_kept::Sealed>, String> {
         let device = self.0.state::<Device>();
         let agent = self.0.state::<Agent>();
         let epoch = device.session().ok_or("locked")?;
         let mut held = guard(&agent.kept_key);
-        if let Some((e, k)) = held.as_ref() {
+        if let Some((e, (k, g))) = held.as_ref() {
             if *e == epoch {
-                return Ok(k.clone());
+                return Ok(Some((k.clone(), *g)));
             }
         }
-        let dir = self.dir();
-        let device_key = device.with_client(|c| Ok(c.device_key()))?;
-        let key: zeroize::Zeroizing<[u8; 32]> = match std::fs::read(dir.join("key.sealed")) {
-            Ok(b) => {
-                let open = zeroize::Zeroizing::new(device_key.unseal(&b).map_err(|e| e.to_string())?);
-                zeroize::Zeroizing::new(open.as_slice().try_into().map_err(|_| "a damaged key")?)
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
-                let sealed = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
-                commonty_agent::server::private_dir(&dir).map_err(|e| e.to_string())?;
-                commonty_storage::boxes::atomic_write(&dir, "key.sealed", &sealed, None).map_err(|e| e.to_string())?;
-                zeroize::Zeroizing::new(k)
-            }
+        let b = match std::fs::read(self.dir().join("key.sealed")) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
         };
-        *held = Some((epoch, key.clone()));
+        let device_key = device.with_client(|c| Ok(c.device_key()))?;
+        let Ok(open) = device_key.unseal(&b).map(zeroize::Zeroizing::new) else { return Ok(None) };
+        if open.len() != 40 {
+            return Ok(None);
+        }
+        let mut key = zeroize::Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(&open[..32]);
+        let mut g = [0u8; 8];
+        g.copy_from_slice(&open[32..]);
+        let g = u64::from_le_bytes(g);
+        *held = Some((epoch, (key.clone(), g)));
+        Ok(Some((key, g)))
+    }
+
+    fn rotate(&self, generation: u64) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+        let device = self.0.state::<Device>();
+        let epoch = device.session().ok_or("locked")?;
+        let device_key = device.with_client(|c| Ok(c.device_key()))?;
+        let key = zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?);
+        let plain = zeroize::Zeroizing::new([&key[..], &generation.to_le_bytes()].concat());
+        let sealed = commonty_storage::keys::seal_to(&device_key.seal_public(), &plain).map_err(|e| e.to_string())?;
+        let dir = self.dir();
+        commonty_agent::server::private_dir(&dir).map_err(|e| e.to_string())?;
+        commonty_storage::boxes::atomic_write(&dir, "key.sealed", &sealed, None).map_err(|e| e.to_string())?;
+        *guard(&self.0.state::<Agent>().kept_key) = Some((epoch, (key.clone(), generation)));
         Ok(key)
     }
 
     // in the account's storage, so a copy of this device's files put back
-    // does not lower it; checked against this device's own high-water mark,
-    // so a storage answer that went back or went missing is refused
-    fn generation(&self) -> Result<u64, String> {
+    // does not lower it; only a definite not-found is none
+    fn stored(&self) -> Result<Option<u64>, String> {
         let name = self.name()?;
-        let stored = self.0.state::<Device>().with_client(|c| match c.resolve(&name) {
+        self.0.state::<Device>().with_client(|c| match c.resolve(&name) {
             Ok(_) => {
                 let b = c.get(&name).map_err(|e| e.to_string())?;
                 String::from_utf8_lossy(&b).trim().parse().map(Some).map_err(|_| "a damaged generation".to_string())
             }
             Err(commonty_storage::Error::NotFound(_)) => Ok(None),
             Err(e) => Err(e.to_string()),
-        });
-        agent_kept::checked_generation(stored, self.high()?)
+        })
     }
 
     fn raise(&self) -> Result<u64, String> {
         let name = self.name()?;
-        let next = self.generation()?.checked_add(1).ok_or("no generation left")?;
+        let next = self.stored()?.unwrap_or(0).checked_add(1).ok_or("no generation left")?;
         self.0.state::<Device>().with_client_mut(|c| {
             c.put(&name, next.to_string().as_bytes()).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())
         })?;
-        let key = self.key()?;
-        commonty_storage::boxes::atomic_write(&self.dir(), "generation", agent_kept::high_body(&key, next).as_bytes(), None)
-            .map_err(|e| e.to_string())?;
         Ok(next)
     }
 }

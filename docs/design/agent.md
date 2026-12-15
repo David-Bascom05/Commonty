@@ -274,13 +274,14 @@ locks, so each run after it was a new sitting and a new question.
   (`agent/key.sealed`), opened once a sitting: a program of this user that
   writes the file cannot add itself, and a file that does not check is
   nothing kept. The list never leaves the device.
-- The MAC also covers a generation, raised on every Stop and on turning
-  Developer settings off, kept in the account's sealed storage
-  (`.commonty/agent/<device>`, which Files and the Files service never
-  reach), so an older copy of the file put back after a Stop never checks.
-  The device keeps its own sealed high-water mark (`agent/generation`):
-  a generation lower than it, or missing once one was written, is refused.
-  Any error reading the generation is nothing kept: the program is asked.
+- Sealed with the key is a generation, which must equal the one kept in
+  the account's sealed storage (`.commonty/agent/<device>`, which Files and
+  the Files service never reach). Every Stop and turning Developer settings
+  off raises that one and seals a new key with it, so no older list checks,
+  and no older key either: an older list put back, with or without its old
+  key, is nothing kept. A key missing, or of another generation, is nothing
+  kept, and only a fresh Allow begins a list again, under a new key. Any
+  error reading the stored generation is nothing kept: the program is asked.
 - Developer settings lists kept programs with the others, Allowed, with
   Stop: Stop forgets it, and its next run is asked again. Turning
   Developer settings off forgets every one.

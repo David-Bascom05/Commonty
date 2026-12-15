@@ -1,11 +1,14 @@
 //! Remembered (docs/design/agent.md): an Allow kept past the lock, for a
 //! program known by its file and bytes. The list is a file on this device
-//! (`agent/kept`) with a MAC under a key sealed to the device key; the MAC
-//! also covers a generation kept in the account's sealed storage, raised on
-//! every Stop and turn-off, so an older copy of the file put back never
-//! checks; a sealed high-water mark on the device refuses a generation that
-//! went back or went missing, and any error reading it is nothing kept. Every read-modify-write holds one lock; Stop and turn-off fail
-//! closed: what cannot be made final is all forgotten, and the error is said
+//! (`agent/kept`) with a MAC under a key sealed to the device key
+//! (`agent/key.sealed`). Sealed with the key is a generation, which must equal
+//! the one in the account's sealed storage; every Stop and turn-off raises
+//! that one and seals a new key with it, so no older file checks, and no
+//! older key either. A key missing, of another generation, or any error
+//! reading the generation, is nothing kept: the program is asked, and only a
+//! fresh Allow starts a list again. Every read-modify-write holds one lock;
+//! Stop and turn-off fail closed: what cannot be made final is all
+//! forgotten, and the error is said (security review, 2026-12-15)
 use commonty_agent::gate::Row;
 use commonty_agent::peer::Program;
 use commonty_agent::proto::{Grant, Service};
@@ -19,46 +22,25 @@ use zeroize::Zeroizing;
 pub const MOST_KEPT: usize = 100;
 const KEPT_MAC: &str = "commonty agent kept allows v1";
 
+/// The list's MAC key
+pub type MacKey = Zeroizing<[u8; 32]>;
+/// A MAC key and the generation sealed with it
+pub type Sealed = (MacKey, u64);
+
 /// Where the kept list lives and what it is checked against
 pub trait Keep {
     /// the folder of `kept` and `key.sealed`
     fn dir(&self) -> PathBuf;
-    /// the MAC key, opened with the device key; Err while locked
-    fn key(&self) -> Result<Zeroizing<[u8; 32]>, String>;
-    /// the generation in sealed storage, 0 when none was kept
-    fn generation(&self) -> Result<u64, String>;
-    /// the generation raised by one and kept; the new one
+    /// the MAC key and the generation sealed with it; None when there is no
+    /// key, or one that does not open as one; Err while locked
+    fn sealed(&self) -> Result<Option<Sealed>, String>;
+    /// a new key sealed with `generation`, in the old one's place
+    fn rotate(&self, generation: u64) -> Result<Zeroizing<[u8; 32]>, String>;
+    /// the generation in the account's sealed storage; Ok(None) only when
+    /// storage says there is none
+    fn stored(&self) -> Result<Option<u64>, String>;
+    /// the stored generation raised by one; the new one
     fn raise(&self) -> Result<u64, String>;
-}
-
-/// The generation to check against, from what storage says (`Ok(None)`: a
-/// definite not-found) and this device's own high-water mark (`None`: none
-/// written yet). Fails closed: a storage error, a generation lower than one
-/// this device wrote, or one missing after one was written, is an error, and
-/// nothing kept is taken (security review, 2026-12-15)
-pub fn checked_generation(stored: Result<Option<u64>, String>, high: Option<u64>) -> Result<u64, String> {
-    let stored = stored.map_err(|e| format!("the remembered programs' generation is not read: {e}"))?;
-    match (stored, high) {
-        (None, None) => Ok(0),
-        (None, Some(_)) => Err("the remembered programs' generation is gone".into()),
-        (Some(g), Some(h)) if g < h => Err("the remembered programs' generation went back".into()),
-        (Some(g), _) => Ok(g),
-    }
-}
-
-/// The high-water mark's file body: the generation and a MAC under the key
-pub fn high_body(key: &[u8; 32], generation: u64) -> String {
-    format!("{generation} {}", mac(key, generation, "high-water"))
-}
-
-/// The high-water mark read back; Err when it does not check
-pub fn high_read(key: &[u8; 32], body: &str) -> Result<u64, String> {
-    let (g, m) = body.trim().split_once(' ').ok_or("a damaged high-water mark")?;
-    let g: u64 = g.parse().map_err(|_| "a damaged high-water mark")?;
-    if m != mac(key, g, "high-water") {
-        return Err("the high-water mark does not check".into());
-    }
-    Ok(g)
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -96,11 +78,20 @@ fn mac(key: &[u8; 32], generation: u64, programs: &str) -> String {
     h.finalize().to_hex().to_string()
 }
 
-// the list as kept; a file that does not check, or of another generation,
-// is nothing kept
+// the key that checks now, with its generation: None when there is none, or
+// it is not of the stored generation. A storage error is an error
+fn current(k: &dyn Keep) -> Result<(Option<MacKey>, u64), String> {
+    let stored = k.stored().map_err(|e| format!("the remembered programs' generation is not read: {e}"))?.unwrap_or(0);
+    Ok(match k.sealed()? {
+        Some((key, g)) if g == stored => (Some(key), stored),
+        _ => (None, stored),
+    })
+}
+
+// the list as kept; with no key that checks, or a file that does not, it is
+// nothing kept
 fn read(k: &dyn Keep) -> Result<Vec<KeptProgram>, String> {
-    let key = k.key()?;
-    let generation = k.generation()?;
+    let (Some(key), generation) = current(k)? else { return Ok(Vec::new()) };
     let b = match std::fs::read(k.dir().join("kept")) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -115,10 +106,9 @@ fn read(k: &dyn Keep) -> Result<Vec<KeptProgram>, String> {
     Ok(serde_json::from_value(v["programs"].clone()).unwrap_or_default())
 }
 
-fn write(k: &dyn Keep, programs: &[KeptProgram], generation: u64) -> Result<(), String> {
-    let key = k.key()?;
+fn write(k: &dyn Keep, key: &[u8; 32], programs: &[KeptProgram], generation: u64) -> Result<(), String> {
     let programs = serde_json::to_value(programs).map_err(|e| e.to_string())?;
-    let m = mac(&key, generation, &programs.to_string());
+    let m = mac(key, generation, &programs.to_string());
     let dir = k.dir();
     commonty_agent::server::private_dir(&dir).map_err(|e| e.to_string())?;
     let body = serde_json::to_vec(&json!({ "programs": programs, "mac": m })).map_err(|e| e.to_string())?;
@@ -141,13 +131,18 @@ impl Kept {
         read(k).ok()?.into_iter().find(|x| x.is(p))?.services.remove(&s)
     }
 
-    /// `p` kept for `s`
+    /// `p` kept for `s`, the person's fresh Allow: with no key that checks,
+    /// a new list is begun under a new key, with this program alone
     pub fn remember(&self, k: &dyn Keep, p: &Program, s: Service, g: Option<&Grant>) -> Result<(), String> {
         if p.process.is_some() || p.digest.is_empty() {
             return Ok(());
         }
         let _one = guard(&self.lock);
-        let mut programs = read(k)?;
+        let (key, generation) = current(k)?;
+        let (key, mut programs) = match key {
+            Some(key) => (key, read(k)?),
+            None => (k.rotate(generation)?, Vec::new()),
+        };
         match programs.iter_mut().find(|x| x.is(p)) {
             Some(x) => {
                 x.services.insert(s, g.cloned());
@@ -159,13 +154,13 @@ impl Kept {
                 programs.push(KeptProgram { path: p.path.clone(), digest: p.digest.clone(), services: BTreeMap::from([(s, g.cloned())]) });
             }
         }
-        write(k, &programs, k.generation()?)
+        write(k, &key, &programs, generation)
     }
 
-    /// Stop: the program (by its key) forgotten, and the generation raised so
-    /// no older copy checks. True when it was kept. Fails closed: when the
-    /// list cannot be read or the generation not raised, the whole list goes
-    /// and the error is said
+    /// Stop: the program (by its key) forgotten; the generation raised and a
+    /// new key sealed with it, so no older file or key checks. True when it
+    /// was kept. Fails closed: when that cannot be made final, the whole
+    /// list goes and the error is said
     pub fn forget(&self, k: &dyn Keep, key: &str) -> Result<bool, String> {
         let _one = guard(&self.lock);
         let programs = match read(k) {
@@ -177,25 +172,20 @@ impl Kept {
         };
         let was = programs.iter().any(|x| x.program().key() == key);
         let rest: Vec<KeptProgram> = programs.into_iter().filter(|x| x.program().key() != key).collect();
-        let generation = match k.raise() {
-            Ok(g) => g,
-            Err(e) => {
-                remove(k)?;
-                return Err(format!("Stop could not be made final, so every remembered program was forgotten: {e}"));
-            }
-        };
-        if let Err(e) = write(k, &rest, generation) {
+        let made = k.raise().and_then(|g| Ok((k.rotate(g)?, g))).and_then(|(new, g)| write(k, &new, &rest, g));
+        if let Err(e) = made {
             remove(k)?;
-            return Err(format!("every remembered program was forgotten: {e}"));
+            return Err(format!("Stop could not be made final, so every remembered program was forgotten: {e}"));
         }
         Ok(was)
     }
 
-    /// Developer settings turned off: nothing kept, and no older copy checks
+    /// Developer settings turned off: nothing kept, and no older file or key checks
     pub fn clear(&self, k: &dyn Keep) -> Result<(), String> {
         let _one = guard(&self.lock);
         remove(k)?;
-        k.raise().map(|_| ())
+        let g = k.raise()?;
+        k.rotate(g).map(|_| ())
     }
 
     /// Developer settings' rows for kept programs
@@ -218,11 +208,13 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-    // the device's side, in memory: the generation stands for the account's
-    // sealed storage, which a program of this user cannot put back
+    // the device's side: the key "sealed" in a plain file (the device key's
+    // own seal is not what is tested), the stored generation in memory, as
+    // the account's storage that copying this device's files does not touch
     struct Fake {
         dir: tempfile::TempDir,
-        generation: AtomicU64,
+        stored: Mutex<Option<u64>>,
+        next: AtomicU64,
         fail_raise: AtomicBool,
         fail_read: AtomicBool,
     }
@@ -230,57 +222,48 @@ mod tests {
         fn dir(&self) -> PathBuf {
             self.dir.path().join("agent")
         }
-        fn key(&self) -> Result<Zeroizing<[u8; 32]>, String> {
-            Ok(Zeroizing::new([7; 32]))
+        fn sealed(&self) -> Result<Option<Sealed>, String> {
+            let Ok(b) = std::fs::read(self.dir().join("key.sealed")) else { return Ok(None) };
+            if b.len() != 40 {
+                return Ok(None);
+            }
+            let key: [u8; 32] = b[..32].try_into().unwrap();
+            Ok(Some((Zeroizing::new(key), u64::from_le_bytes(b[32..].try_into().unwrap()))))
         }
-        fn generation(&self) -> Result<u64, String> {
+        fn rotate(&self, generation: u64) -> Result<Zeroizing<[u8; 32]>, String> {
+            let key = [self.next.fetch_add(1, Ordering::SeqCst) as u8 + 1; 32];
+            std::fs::create_dir_all(self.dir()).unwrap();
+            std::fs::write(self.dir().join("key.sealed"), [&key[..], &generation.to_le_bytes()].concat()).unwrap();
+            Ok(Zeroizing::new(key))
+        }
+        fn stored(&self) -> Result<Option<u64>, String> {
             if self.fail_read.load(Ordering::SeqCst) {
                 return Err("storage is not reached".into());
             }
-            Ok(self.generation.load(Ordering::SeqCst))
+            Ok(*guard(&self.stored))
         }
         fn raise(&self) -> Result<u64, String> {
             if self.fail_raise.load(Ordering::SeqCst) {
                 return Err("storage is not reached".into());
             }
-            Ok(self.generation.fetch_add(1, Ordering::SeqCst) + 1)
+            let mut s = guard(&self.stored);
+            let g = s.unwrap_or(0) + 1;
+            *s = Some(g);
+            Ok(g)
         }
     }
 
     fn fake() -> Fake {
-        Fake { dir: tempfile::tempdir().unwrap(), generation: AtomicU64::new(0), fail_raise: AtomicBool::new(false), fail_read: AtomicBool::new(false) }
+        Fake { dir: tempfile::tempdir().unwrap(), stored: Mutex::new(None), next: AtomicU64::new(0),
+            fail_raise: AtomicBool::new(false), fail_read: AtomicBool::new(false) }
     }
 
     fn prog(n: u8) -> Program {
         Program { path: PathBuf::from(format!("/usr/bin/term{n}")), digest: format!("{n:02x}").repeat(32), process: None }
     }
 
-    #[test]
-    fn generation_reads_fail_closed() {
-        assert_eq!(checked_generation(Ok(None), None), Ok(0), "never written: 0");
-        assert_eq!(checked_generation(Ok(Some(3)), Some(3)), Ok(3));
-        assert_eq!(checked_generation(Ok(Some(4)), Some(3)), Ok(4), "raised on another write");
-        assert!(checked_generation(Err("box unreachable".into()), None).is_err(), "a storage error is not 0");
-        assert!(checked_generation(Err("box unreachable".into()), Some(2)).is_err());
-        assert!(checked_generation(Ok(None), Some(2)).is_err(), "gone after it was written");
-        assert!(checked_generation(Ok(Some(1)), Some(2)).is_err(), "went back");
-        let key = [9; 32];
-        assert_eq!(high_read(&key, &high_body(&key, 5)), Ok(5));
-        assert!(high_read(&key, &high_body(&key, 5).replacen('5', "6", 1)).is_err(), "edited");
-        assert!(high_read(&[1; 32], &high_body(&key, 5)).is_err(), "another key");
-    }
-
-    // a storage error while the generation is looked up: no kept Allow, and
-    // Stop takes its fail-closed path
-    #[test]
-    fn a_storage_error_means_nothing_kept() {
-        let (k, kept, a) = (fake(), Kept::default(), prog(1));
-        kept.remember(&k, &a, Service::Git, None).unwrap();
-        k.fail_read.store(true, Ordering::SeqCst);
-        assert_eq!(kept.remembered(&k, &a, Service::Git), None);
-        assert!(kept.rows(&k).is_empty());
-        assert!(kept.forget(&k, &a.key()).is_err());
-        assert!(!k.dir().join("kept").exists(), "all forgotten");
+    fn copy(k: &Fake) -> (Vec<u8>, Vec<u8>) {
+        (std::fs::read(k.dir().join("kept")).unwrap(), std::fs::read(k.dir().join("key.sealed")).unwrap())
     }
 
     #[test]
@@ -304,40 +287,75 @@ mod tests {
         assert!(kept.rows(&k).is_empty());
     }
 
-    // security review 1: an older copy of the file put back after Stop or
-    // turning off does not bring the Allow back
+    // security review: older copies put back after Stop or turning off, the
+    // list alone or with its key, bring nothing back
     #[test]
-    fn an_older_copy_put_back_does_not_check() {
+    fn older_copies_put_back_do_not_check() {
         let (k, kept, a, b) = (fake(), Kept::default(), prog(1), prog(2));
         kept.remember(&k, &a, Service::Git, None).unwrap();
         kept.remember(&k, &b, Service::Git, None).unwrap();
-        let old = std::fs::read(k.dir().join("kept")).unwrap();
+        let (old_list, old_key) = copy(&k);
         assert!(kept.forget(&k, &a.key()).unwrap());
-        std::fs::write(k.dir().join("kept"), &old).unwrap();
-        assert_eq!(kept.remembered(&k, &a, Service::Git), None, "Stop holds against the old file");
-        assert_eq!(kept.remembered(&k, &b, Service::Git), None, "the old file checks for nothing");
+        std::fs::write(k.dir().join("kept"), &old_list).unwrap();
+        assert_eq!(kept.remembered(&k, &a, Service::Git), None, "the old list under the new key");
+        std::fs::write(k.dir().join("key.sealed"), &old_key).unwrap();
+        assert_eq!(kept.remembered(&k, &a, Service::Git), None, "the old list with its old key: of an older generation");
+        assert_eq!(kept.remembered(&k, &b, Service::Git), None);
         kept.remember(&k, &b, Service::Git, None).unwrap();
-        let old = std::fs::read(k.dir().join("kept")).unwrap();
+        let (old_list, old_key) = copy(&k);
         kept.clear(&k).unwrap();
-        assert!(!k.dir().join("kept").exists(), "turned off: the file is gone");
-        std::fs::write(k.dir().join("kept"), &old).unwrap();
-        assert_eq!(kept.remembered(&k, &b, Service::Git), None, "turning off holds against the old file");
+        assert!(!k.dir().join("kept").exists(), "turned off: the list is gone");
+        std::fs::write(k.dir().join("kept"), &old_list).unwrap();
+        assert_eq!(kept.remembered(&k, &b, Service::Git), None, "turning off holds against the old list");
+        std::fs::write(k.dir().join("key.sealed"), &old_key).unwrap();
+        assert_eq!(kept.remembered(&k, &b, Service::Git), None, "and against the old list with its old key");
+    }
+
+    // security review: the key deleted and an old list put back: every
+    // program is asked again, and only a fresh Allow begins a list
+    #[test]
+    fn a_missing_key_is_nothing_kept() {
+        let (k, kept, a, b) = (fake(), Kept::default(), prog(1), prog(2));
+        kept.remember(&k, &a, Service::Git, None).unwrap();
+        kept.remember(&k, &b, Service::Git, None).unwrap();
+        let (old_list, _) = copy(&k);
+        std::fs::remove_file(k.dir().join("key.sealed")).unwrap();
+        std::fs::write(k.dir().join("kept"), &old_list).unwrap();
+        assert_eq!(kept.remembered(&k, &a, Service::Git), None);
+        assert_eq!(kept.remembered(&k, &b, Service::Git), None);
+        assert!(kept.rows(&k).is_empty());
+        kept.remember(&k, &a, Service::Git, None).unwrap();
+        assert_eq!(kept.remembered(&k, &a, Service::Git), Some(None), "a fresh Allow");
+        assert_eq!(kept.remembered(&k, &b, Service::Git), None, "and that one alone");
     }
 
     // a file written by anyone without the key is nothing kept
     #[test]
     fn a_forged_file_is_nothing_kept() {
         let (k, kept, a) = (fake(), Kept::default(), prog(1));
+        kept.remember(&k, &prog(2), Service::Git, None).unwrap();
         let programs = serde_json::to_value(vec![KeptProgram {
             path: a.path.clone(), digest: a.digest.clone(), services: BTreeMap::from([(Service::Git, None)]),
         }]).unwrap();
-        std::fs::create_dir_all(k.dir()).unwrap();
         std::fs::write(k.dir().join("kept"), json!({ "programs": programs, "mac": "00".repeat(32) }).to_string()).unwrap();
         assert_eq!(kept.remembered(&k, &a, Service::Git), None);
     }
 
-    // security review 2 and 3: Stop and turning off fail closed: what cannot
-    // be made final is all forgotten, and the error is said
+    // a storage error while the generation is looked up: no kept Allow, and
+    // Stop takes its fail-closed path
+    #[test]
+    fn a_storage_error_means_nothing_kept() {
+        let (k, kept, a) = (fake(), Kept::default(), prog(1));
+        kept.remember(&k, &a, Service::Git, None).unwrap();
+        k.fail_read.store(true, Ordering::SeqCst);
+        assert_eq!(kept.remembered(&k, &a, Service::Git), None);
+        assert!(kept.rows(&k).is_empty());
+        assert!(kept.forget(&k, &a.key()).is_err());
+        assert!(!k.dir().join("kept").exists(), "all forgotten");
+    }
+
+    // Stop and turning off fail closed: what cannot be made final is all
+    // forgotten, and the error is said
     #[test]
     fn stop_and_turning_off_fail_closed() {
         let (k, kept, a, b) = (fake(), Kept::default(), prog(1), prog(2));
