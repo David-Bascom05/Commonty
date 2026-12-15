@@ -437,7 +437,7 @@ Built:
 - The format, a repository's own images, versions, entries and the rule a
   newer record keeps, `runs-on` picking, the picker feed and the fleet's
   images as definitions (`commonty_ci_workflow::library`,
-  `core/ci/workflow/fleet/`).
+  `core/ci/workflow/src/fleet/`).
 - The library on the device (`core/git/remote/src/images.rs`): a
   repository's images read from its copy at a commit with their files and
   lock; entries as signed records in the member's own storage
