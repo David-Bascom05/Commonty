@@ -1,8 +1,9 @@
 # Images
 
-Status: proposed 2026-12-15 from David's decision (one image library for
-CI runners and remote computers); the rest is a proposal for David to
-review. Nothing built. Decisions for David are at the end.
+Status: proposed 2026-12-15 from David's decisions (one image library for
+CI runners and remote computers; private images on Any box computers; a
+repository's own images found by itself); the rest is a proposal for
+David to review. Nothing built. Decisions for David are at the end.
 
 One library of machine images. A CI job's `runs-on` and a new remote
 computer both pick from it. It replaces the fleet's hard-coded runner
@@ -17,7 +18,9 @@ where entries live, Git (git.md) for images defined in a repository, CI
 - One library, one format, for runners and computers alike.
 - An image is a definition, never an uploaded disk: every box builds what
   it runs from the definition (boxes never share builds).
-- A private image is never readable by a box its owner does not control.
+- A private image is never readable by a box its owner does not control,
+  except the box an Any box computer is placed on, which sees the recipe
+  only, with a warning (Computers on Any box).
 - Changing an image never changes a running computer behind its owner's
   back.
 
@@ -105,6 +108,12 @@ by its SHA-256, the rest from a bundle pinned by its hash.
 
 ## The two sources
 
+A repository's own images need no library entry (David, 2026-12-15): every
+definition in its images folder is found by itself, and the repository's
+own workflows use them by name or label at the event's commit (A
+repository's own images). The library is for using an image anywhere else:
+other repositories, computers, other people.
+
 An entry in the library is one of:
 
 - **A Git file**: a repository, a path to a definition in it, and a commit.
@@ -144,6 +153,30 @@ When a new version is made:
 - A box keeps the version before until the next is ready and no job is
   still on it; the one before that is freed (ci.md's `previous`).
 
+### A repository's own images
+
+- Found, not added: every `.commonty/images/*.yml` (or the configured
+  folder) at the commit a workflow runs from is an image of that
+  repository. Its jobs name one in `runs-on` by its labels or as
+  `image: ./<name>`; a repository's own image wins over a library label of
+  the same name.
+- It is read at the event's commit, as the workflow is, so a branch tests
+  its own image change. A build is named by the SHA-256 of what it is made
+  from (definition, files, base version, lock), so a commit that changes
+  none of them reuses the box's build.
+- It has the repository's visibility: a public repository's images are
+  public and may build on any box for its public jobs; a private
+  repository's build and run only on its owner's hardware.
+- Its lock sits beside it in the repository (`<name>.lock.json`), recorded
+  on the owner's hardware (`commonty image lock`) and committed; without
+  one it builds unlocked (The lock).
+- A pull request from someone without Write, or from a fork, that adds or
+  changes a definition builds it only once someone with Write approved that
+  revision, as its jobs run (ci.md, Who may trigger); every build runs in
+  the build VM (Building) either way.
+- Add to library is optional: it makes a Git entry pinned to the commit
+  shown, for use outside the repository.
+
 ## Where entries live
 
 - In the owner's storage space, in `images/`: the entry record (name, who
@@ -167,11 +200,12 @@ When a new version is made:
 
 Each entry is one of three, changed on its page:
 
-- **Only me**: the owner's devices pick it; it is built and run only on the
-  owner's own hardware.
+- **Only me**: only the owner's devices pick it. For CI it is built and run
+  only on the owner's own hardware. For a computer it goes wherever the
+  computer is placed (Computers on Any box).
 - **Organisation**: members with Read on it use it, those with Write edit
-  it; built and run on the organisation's own boxes (which ones count is
-  ci.md's open question).
+  it; for CI built and run on the organisation's own boxes (which ones
+  count is ci.md's open question); for computers as Only me.
 - **Public**: anyone uses it. It may be built on any box that can run it.
 
 How it meets CI's rules:
@@ -180,8 +214,16 @@ How it meets CI's rules:
   whatever the repository is, as a job with a secret does in Broker mode
   (ci.md, Where jobs run). A public repository's job on a private image is
   a private job for placement.
-- Private and organisation images are built only where their jobs may run,
-  so a private definition never reaches a stranger's box.
+- Private and organisation images are built for CI only where their jobs
+  may run.
+- Computers on Any box do not change the private-CI rule, and nothing
+  contradicts keeping it: a job stays owner-only because of what it
+  carries (the private repository's code, secrets, logs, artifacts), not
+  because of its image's recipe. Once a private image has been used for an
+  Any box computer, its recipe has been seen by that box's owner, but no
+  job, repository or secret has. The warning (Computers on Any box) says
+  the recipe is what is exposed, so a recipe with something secret in it
+  belongs on My hardware only.
 - A private repository's jobs may use any public image; the owner's box
   builds it.
 - A Git entry from a private repository can only be Only me or
@@ -246,6 +288,24 @@ How the build state is shown:
 
 ## Computers
 
+### Computers on Any box
+
+Decided by David 2026-12-15: a private or organisation image may be used by
+a computer placed on Any box. The box it lands on builds the image, so the
+box's owner can see the image's recipe: its packages and setup scripts.
+
+- Warned when the computer is made with a non-public image and Any box,
+  and on the computer's page while it is so: "The owner of the box this
+  computer runs on can see this image's recipe (its packages and setup
+  scripts). Your home disk is not part of it." My hardware only is offered
+  beside the warning.
+- The recipe goes to that box sealed to it, for that build only (Building),
+  never the library entry or any other image.
+- The home disk stays encrypted at rest on the box and in storage and is
+  never given to the build. As compute.md already says (Secrets), a box's
+  owner with physical access to a running computer is not kept out of it;
+  the warning is about the recipe, and does not promise more than that.
+
 - A computer is made from one version of one image, kept in its settings
   (`image: owner/name@n`; the `os` field goes).
 - System disk: the image's version, copied into the box's own images and
@@ -274,14 +334,16 @@ How the build state is shown:
 Git, a repository's Images tab (beside Packages and Actions):
 
 - Every definition in the repository's images folder at the branch shown,
-  each with its base, labels and use.
-- For each: Add to library (pinned to this commit, following the branch or
+  found by itself (A repository's own images), each with its base, labels,
+  use and build state per box (the states in Building), the repository's
+  jobs using it as it is, with no step to add it.
+- For each, optionally: Add to library (pinned to this commit, following the branch or
   not, Only me or Organisation; Public only for a public repository), and
   the library entries already pointing at it, with their version and
   whether a newer commit is there.
 - A definition that does not parse is listed with why, as an invalid
   workflow is.
-- Builds of those entries: per box, the state above, each linking its log.
+- Each build links its log.
 
 Computers, Images (a view beside the computers list):
 
@@ -337,8 +399,5 @@ Computers, Images (a view beside the computers list):
 
 ## Decisions for David
 
-- A computer set to Any box with a private image: build it on that other
-  member's box (it sees the definition, as it already sees the computer's
-  disk), or force My hardware only? Until decided: My hardware only.
 - Windows computers: allow them only on the owner's own licensed box,
   holding that box's one Windows slot (and so its Windows CI) while running?
