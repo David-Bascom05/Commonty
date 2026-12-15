@@ -302,7 +302,6 @@ async function openTitle(id, at) {
         if (v.id === next?.id) b.ariaCurrent = "true";
         return el("li", {}, b);
       }));
-      list.querySelector("[aria-current=true]")?.scrollIntoView({ block: "nearest" });
     };
     for (const n of r.seasons) seasons.append(el("button", { type: "button", text: `Season ${n}`, dataset: { n: String(n) }, onclick: () => season(n) }));
     seasons.hidden = r.seasons.length < 2;
