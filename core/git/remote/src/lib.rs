@@ -17,6 +17,7 @@ pub mod dispatch;
 pub mod pulls;
 pub mod gitcli;
 pub mod gixops;
+pub mod images;
 pub mod helper;
 pub mod lfs;
 pub mod mirrors;

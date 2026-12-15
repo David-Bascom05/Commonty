@@ -632,6 +632,8 @@ pub enum Source {
     },
     /// kept in the entry, each save a version
     Saved,
+    /// the fleet's own (FLEET), made in code, never a stored record
+    Fleet,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -709,6 +711,7 @@ impl Entry {
                             .is_none_or(|b| !b.is_empty() && b.len() <= 255 && !b.contains(".."))
                 }
                 Source::Saved => true,
+                Source::Fleet => false,
             }
     }
 }
@@ -988,6 +991,39 @@ pub const FLEET: &[(&str, &str)] = &[
     ("android", include_str!("fleet/android.yml")),
     ("windows-lean", include_str!("fleet/windows-lean.yml")),
 ];
+
+/// The fleet's images as library entries, each at version 1 of the
+/// definition this build carries
+pub fn fleet_entries() -> Vec<Entry> {
+    FLEET
+        .iter()
+        .map(|(_, y)| {
+            let d = parse(y.as_bytes(), Author::Fleet).expect("the fleet's own definitions read");
+            let id = version_id(y.as_bytes(), &[], &format!("{:?}", d.base), None);
+            Entry {
+                owner: FLEET_OWNER.into(),
+                name: d.name.clone(),
+                description: d.description.clone(),
+                visibility: Visibility::Public,
+                source: Source::Fleet,
+                uses: d.uses.clone(),
+                labels: d.labels.clone(),
+                follow_base: true,
+                versions: vec![Version {
+                    n: 1,
+                    definition: id.clone(),
+                    id,
+                    commit: None,
+                    os: d.os().unwrap_or(Os::Nixos),
+                    made: 0,
+                    note: String::new(),
+                }],
+                deleted: false,
+                seq: 0,
+            }
+        })
+        .collect()
+}
 
 /// The fleet's definitions, read
 pub fn fleet() -> Vec<Definition> {
@@ -1286,6 +1322,19 @@ setup:
                 .filter(|d| d.uses.contains(&Use::Computers))
                 .count(),
             1
+        );
+        let entries = fleet_entries();
+        assert!(
+            entries.iter().all(|e| !e.shape_ok()),
+            "the fleet's are never stored"
+        );
+        assert_eq!(
+            picker(&entries, FLEET_NIXOS),
+            vec![PickerItem {
+                id: FLEET_NIXOS.into(),
+                name: "nixos".into(),
+                base: Os::Nixos
+            }]
         );
     }
 

@@ -429,3 +429,30 @@ Computers, Images (a view beside the computers list):
   NixOS, Ubuntu and Windows; Debian and Fedora can be added as bases later,
   shaped as Ubuntu is. Templates from a devcontainer.json become an import
   into a Saved image; templates from a saved computer are Clone.
+
+## Built and not yet
+
+Built:
+
+- The format, a repository's own images, versions, entries and the rule a
+  newer record keeps, `runs-on` picking, the picker feed and the fleet's
+  images as definitions (`commonty_ci_workflow::library`,
+  `core/ci/workflow/fleet/`).
+- The library on the device (`core/git/remote/src/images.rs`): a
+  repository's images read from its copy at a commit with their files and
+  lock; entries as signed records in the member's own storage
+  (`images/entries/<name>/`), each version's definition and files as one
+  bundle (`images/defs/<sha256>`); add from Git, update to a commit, save,
+  who may use it, follow, delete. Git actions `images`, `library`,
+  `libraryPicker`, `libraryAdd`, `libraryUpdate`, `librarySave`,
+  `libraryChange`, `libraryDefinition`.
+- The pages: Git's Images tab (`app/web/screens/git/git.js`, `images`) and
+  Computers → Images (`app/web/screens/images/`, screens `computerImages`
+  and `computerImage`).
+- The Computers picker: `invoke("git", { action: { do: "libraryPicker" },
+  space: "" })` answers `[{ id, name, base }]`, the fleet's NixOS first.
+
+Not yet: Public and organisation entries (written in the clear by Git's
+ordered rule; an organisation's space), boxes building members' images
+(the build VM, the lock's recording and replay, delivery sealed to the
+box), the newer-version notice in a running computer, Windows computers.

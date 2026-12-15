@@ -1,0 +1,25 @@
+/* Computers → Images: the library as rows across the page, an image's page as a computer's */
+
+.images-page .ctop .back { margin-right: var(--s2); }
+.images-page .grow { flex: 1; }
+.img-list { display: flex; flex-direction: column; gap: 6px; }
+.img-row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 12px 14px; border: 0; text-align: left; cursor: pointer;
+  font: inherit; color: var(--ink); background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
+.img-row:hover, .img-row:focus-visible { box-shadow: var(--shadow-pop); }
+.img-row .who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.img-row .name { font-weight: 700; overflow-wrap: anywhere; }
+.img-builds { display: flex; flex-wrap: wrap; gap: 8px; font-size: 13px; }
+
+.img-new { flex-direction: column; align-items: stretch; }
+.img-form { display: flex; flex-direction: column; gap: var(--s3); width: 100%; }
+.img-fields { display: flex; flex-wrap: wrap; gap: var(--s4); align-items: flex-end; }
+.img-yaml { width: 100%; font-family: var(--mono); font-size: 13.5px; padding: 12px; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--r-sm); resize: vertical; }
+.images-page .check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+
+.img-versions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--s3); }
+.images-page button.img-version { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: var(--paper);
+  color: var(--ink); font-weight: 500; box-shadow: var(--shadow-card); }
+.images-page button.img-version.on { outline: 2px solid var(--navy); }
+.img-def { margin: 0; padding: 16px; background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; }

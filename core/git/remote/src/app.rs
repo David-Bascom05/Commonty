@@ -124,6 +124,37 @@ pub enum Action {
     ReleaseDelete { repo: String, tag: String },
     ReleaseSave { repo: String, tag: String, name: String },
     Packages { repo: String },
+    // the image library (docs/design/images.md, images.rs)
+    Images {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
+    Library,
+    LibraryPicker,
+    LibraryAdd {
+        repo: String,
+        path: String,
+        #[serde(rename = "ref")]
+        reference: String,
+        #[serde(default)]
+        follow: Option<String>,
+        visibility: commonty_ci_workflow::library::Visibility,
+    },
+    LibraryUpdate {
+        name: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
+    LibrarySave {
+        definition: String,
+        #[serde(default)]
+        visibility: Option<commonty_ci_workflow::library::Visibility>,
+        #[serde(default)]
+        note: String,
+    },
+    LibraryChange { name: String, change: Value },
+    LibraryDefinition { id: String, version: u64 },
     PackageDelete { repo: String, kind: String, name: String, version: String },
     PackageSave { repo: String, kind: String, name: String, version: String, file: String },
     Caches { repo: String },
@@ -1167,6 +1198,67 @@ impl Local {
                 Ok(serde_json::json!({ "path": dest }))
             }
             Action::Packages { repo } => to_json(crate::packages::list(c, &repo)?),
+            Action::Images { repo, reference } => self.read_copy(c, &repo, &|card, _| {
+                let bare = self.bare(&repo);
+                let commit = crate::images::commit_of(&bare, reference.as_deref().unwrap_or(&card.default_branch))?;
+                let mut found = crate::images::repo_images(&bare, &commit, commonty_ci_workflow::DEFAULT_FOLDER)?;
+                found["entries"] = Value::Null;
+                Ok(found)
+            })
+            .and_then(|mut found| {
+                // the library entries made from this repository's files, and
+                // whether the branch shown has moved past their pin
+                let id = format!("{}/{repo}", self.username);
+                let mine: Vec<Value> = crate::images::entries(c, &self.username)
+                    .iter()
+                    .filter(|e| !e.deleted && matches!(&e.source, commonty_ci_workflow::library::Source::Git { repo: r, .. } if *r == id))
+                    .map(crate::images::shown)
+                    .collect();
+                found["entries"] = Value::Array(mine);
+                Ok(found)
+            }),
+            Action::Library => {
+                let all = crate::images::usable(c, &self.username);
+                Ok(serde_json::json!({ "images": all.iter().map(crate::images::shown).collect::<Vec<_>>() }))
+            }
+            Action::LibraryPicker => to_json(commonty_ci_workflow::library::picker(
+                &crate::images::usable(c, &self.username),
+                commonty_ci_workflow::library::FLEET_NIXOS,
+            )),
+            Action::LibraryAdd { repo, path, reference, follow, visibility } => {
+                let (card, _) = self.known(c, &repo)?;
+                let bare = self.bare(&repo);
+                let commit = crate::images::commit_of(&bare, &reference)?;
+                let e = crate::images::add_git(c, &self.username, &bare, &repo, card.public, &path, &commit, follow, visibility, repo::now())?;
+                Ok(crate::images::shown(&e))
+            }
+            Action::LibraryUpdate { name, reference } => {
+                let e = crate::images::entries(c, &self.username).into_iter().find(|e| e.name == name && !e.deleted).ok_or("no such image")?;
+                let commonty_ci_workflow::library::Source::Git { repo: full, follow, .. } = &e.source else {
+                    return Err("only an image from Git is updated from a commit".into());
+                };
+                let repo = full.split_once('/').map(|(_, r)| r.to_string()).ok_or("not a repository")?;
+                let (card, _) = self.mirror(c, &repo)?;
+                let bare = self.bare(&repo);
+                let at = reference.or(follow.clone()).unwrap_or(card.default_branch.clone());
+                let commit = crate::images::commit_of(&bare, &at)?;
+                Ok(crate::images::shown(&crate::images::update_git(c, &self.username, &name, &bare, card.public, &commit, repo::now())?))
+            }
+            Action::LibrarySave { definition, visibility, note } => {
+                Ok(crate::images::shown(&crate::images::save(c, &self.username, &definition, visibility, &note, repo::now())?))
+            }
+            Action::LibraryChange { name, change } => {
+                Ok(crate::images::shown(&crate::images::change(c, &self.username, &name, &change, false)?))
+            }
+            Action::LibraryDefinition { id, version } => {
+                if let Some(f) = commonty_ci_workflow::library::FLEET.iter().find(|(n, _)| format!("{}/{n}", commonty_ci_workflow::library::FLEET_OWNER) == id) {
+                    return Ok(serde_json::json!({ "definition": f.1 }));
+                }
+                let e = crate::images::entries(c, &self.username).into_iter().find(|e| e.id() == id).ok_or("no such image")?;
+                let v = e.versions.iter().find(|v| v.n == version).ok_or("no such version")?;
+                let b = crate::images::bundle(c, &v.definition)?;
+                Ok(serde_json::json!({ "definition": b.definition, "files": b.files.keys().collect::<Vec<_>>() }))
+            }
             Action::PackageDelete { repo, kind, name, version } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
                 crate::packages::delete(c, &repo, &kind, &name, &version, &fresh)?;

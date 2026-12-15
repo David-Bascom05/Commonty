@@ -433,3 +433,7 @@ c-repohead .forked a { color: var(--link); }
 }
 
 .git .saving c-badge { height: 24px; padding: 0 10px; }
+
+/* Images: a definition found, its builds, and Add to library */
+.img-add { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.img-add .check { display: inline-flex; align-items: center; gap: 6px; }
