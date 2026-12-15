@@ -92,6 +92,11 @@ leave the boxes once the encrypted copy is safe.
 - A device with an old view (the app's look at a repository it holds as
   private) purges only while the users service says its private record is
   current.
+- A public repository's files deleted while it stays public (a deleted CI
+  run's outputs) are public plaintext too: the device puts a history purge,
+  signed the same way, and each box drops the retained versions under
+  `git/pub/<repo>/` whose file is no longer live, and their content; live
+  files stay. Written down and tried again until every box took it.
 
 ### Writing in the clear
 

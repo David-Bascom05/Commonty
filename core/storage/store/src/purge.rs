@@ -19,6 +19,7 @@ use std::path::Path;
 /// Where a device puts a purge in its owner's space (`o/<owner>/`).
 pub const NAME: &str = "retention/purge";
 const DOMAIN: &[u8] = b"commonty public plaintext purge v1\0";
+const HISTORY_DOMAIN: &[u8] = b"commonty public plaintext history purge v1\0";
 const PURGING: &str = ".retained-v1/purging";
 const PURGED: &str = ".retained-v1/purged";
 // a repository's own record of being private stays: devices read it
@@ -32,6 +33,9 @@ pub struct Purge {
     // the repository record's sequence number that made it private: an
     // older purge, or the same one again, never runs after this one
     pub seq: u64,
+    // only the retained versions of a repository still public: the live
+    // files stay (a deleted public CI run's outputs, say); no number
+    pub history: bool,
     pub signer: [u8; 32],
     pub sig: [u8; 64],
 }
@@ -42,6 +46,8 @@ struct Wire {
     owner: String,
     prefix: String,
     seq: u64,
+    #[serde(default)]
+    history: bool,
     signer: String,
     sig: String,
 }
@@ -50,8 +56,8 @@ fn unhex<const N: usize>(s: &str) -> io::Result<[u8; N]> {
     hex::decode(s).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| refused("not a purge: a key or signature is malformed"))
 }
 
-fn message(owner: &[u8; 32], prefix: &str, seq: u64) -> Vec<u8> {
-    let mut m = DOMAIN.to_vec();
+fn message(owner: &[u8; 32], prefix: &str, seq: u64, history: bool) -> Vec<u8> {
+    let mut m = if history { HISTORY_DOMAIN.to_vec() } else { DOMAIN.to_vec() };
     m.extend_from_slice(owner);
     m.extend_from_slice(&(prefix.len() as u64).to_le_bytes());
     m.extend_from_slice(prefix.as_bytes());
@@ -71,17 +77,22 @@ pub fn valid_prefix(prefix: &str) -> bool {
 
 impl Purge {
     pub fn sign(owner: [u8; 32], prefix: &str, seq: u64, signer: &dyn crate::keys::KeySigner) -> Purge {
-        Purge { owner, prefix: prefix.to_string(), seq, signer: signer.public(), sig: signer.sign(&message(&owner, prefix, seq)) }
+        Purge { owner, prefix: prefix.to_string(), seq, history: false, signer: signer.public(), sig: signer.sign(&message(&owner, prefix, seq, false)) }
+    }
+
+    // the retained versions of a public repository's files no longer live
+    pub fn sign_history(owner: [u8; 32], prefix: &str, signer: &dyn crate::keys::KeySigner) -> Purge {
+        Purge { owner, prefix: prefix.to_string(), seq: 0, history: true, signer: signer.public(), sig: signer.sign(&message(&owner, prefix, 0, true)) }
     }
 
     pub fn encode(&self) -> Vec<u8> {
-        let w = Wire { owner: hex::encode(self.owner), prefix: self.prefix.clone(), seq: self.seq, signer: hex::encode(self.signer), sig: hex::encode(self.sig) };
+        let w = Wire { owner: hex::encode(self.owner), prefix: self.prefix.clone(), seq: self.seq, history: self.history, signer: hex::encode(self.signer), sig: hex::encode(self.sig) };
         serde_json::to_vec(&w).expect("a purge encodes")
     }
 
     pub fn parse(bytes: &[u8]) -> io::Result<Purge> {
         let w: Wire = serde_json::from_slice(bytes).map_err(|e| refused(&format!("not a purge: {e}")))?;
-        Ok(Purge { owner: unhex(&w.owner)?, prefix: w.prefix, seq: w.seq, signer: unhex(&w.signer)?, sig: unhex(&w.sig)? })
+        Ok(Purge { owner: unhex(&w.owner)?, prefix: w.prefix, seq: w.seq, history: w.history, signer: unhex(&w.signer)?, sig: unhex(&w.sig)? })
     }
 
     // signed by a device of the owner's account as this box holds it; a box
@@ -102,7 +113,7 @@ impl Purge {
         if account.owner != self.owner || account.member(&self.signer).is_none() {
             return Err(refused("not signed by a device of the account"));
         }
-        if !crate::keys::verify(&self.signer, &message(&self.owner, &self.prefix, self.seq), &self.sig) {
+        if !crate::keys::verify(&self.signer, &message(&self.owner, &self.prefix, self.seq, self.history), &self.sig) {
             return Err(refused("the signature does not check out"));
         }
         Ok(account)
@@ -115,7 +126,8 @@ impl Purge {
     }
 
     fn slot(&self, scoped: bool) -> String {
-        blake3::hash(self.base(scoped).as_bytes()).to_hex().to_string()
+        let at = if self.history { format!("{}#history", self.base(scoped)) } else { self.base(scoped) };
+        blake3::hash(at.as_bytes()).to_hex().to_string()
     }
 }
 
@@ -221,6 +233,9 @@ pub(crate) fn apply(root: &Path, space: Option<&str>, bytes: &[u8]) -> io::Resul
     let account = p.check(root, space)?;
     let scoped = space.is_some();
     let slot = p.slot(scoped);
+    if p.history {
+        return journal_and_finish(root, &p, scoped, &slot, bytes);
+    }
     // the box is the last check: a repository made public again after the
     // record this purge is for keeps its public copy
     if newest_public(root, &p, &p.base(scoped), &account)?.is_some_and(|public| public > p.seq) {
@@ -232,11 +247,15 @@ pub(crate) fn apply(root: &Path, space: Option<&str>, bytes: &[u8]) -> io::Resul
         Some(done) if p.seq == done => return clear(root, &slot),
         _ => {},
     }
+    journal_and_finish(root, &p, scoped, &slot, bytes)
+}
+
+fn journal_and_finish(root: &Path, p: &Purge, scoped: bool, slot: &str, bytes: &[u8]) -> io::Result<()> {
     let mut journal = vec![u8::from(scoped)];
     journal.extend_from_slice(bytes);
     atomic_write(root, &format!("{PURGING}/{slot}"), &journal, None)?;
     retention::sync_parents(root, &root.join(PURGING))?;
-    finish(root, &p, scoped, &slot)
+    finish(root, p, scoped, slot)
 }
 
 /// Purges a crash left part way, checked again first.
@@ -262,7 +281,9 @@ pub(crate) fn resume(root: &Path) -> io::Result<usize> {
         if p.slot(scoped) != slot {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "purge journal entry is misplaced"));
         }
-        if done_seq(root, &slot)?.is_some_and(|done| done >= p.seq) || newest_public(root, &p, &p.base(scoped), &account)?.is_some_and(|public| public > p.seq) {
+        if p.history {
+            finish(root, &p, scoped, &slot)?;
+        } else if done_seq(root, &slot)?.is_some_and(|done| done >= p.seq) || newest_public(root, &p, &p.base(scoped), &account)?.is_some_and(|public| public > p.seq) {
             clear(root, &slot)?;
         } else {
             finish(root, &p, scoped, &slot)?;
@@ -276,7 +297,8 @@ fn finish(root: &Path, p: &Purge, scoped: bool, slot: &str) -> io::Result<()> {
     let base = p.base(scoped);
     let mut live = Vec::new();
     walk(root, &base, &mut live)?;
-    live.retain(|name| !name[base.len()..].starts_with(KEEP));
+    // a history purge leaves every live file; a whole one all but the records
+    live.retain(|name| !p.history && !name[base.len()..].starts_with(KEEP));
     // every retained version under it, but those of a record still live
     let names = checked(root, ".retained-v1/names")?;
     let mut drop: Vec<(String, String, Vec<String>, bool)> = Vec::new();
@@ -297,7 +319,7 @@ fn finish(root: &Path, p: &Purge, scoped: bool, slot: &str) -> io::Result<()> {
             if !retention::pins_for_name(root, &name)?.is_empty() {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a recovery commitment pins {name}: not purged")));
             }
-            let kept = if name[base.len()..].starts_with(KEEP) { retention::digest_file(&root.join(&name)).ok() } else { None };
+            let kept = if p.history || name[base.len()..].starts_with(KEEP) { retention::digest_file(&root.join(&name)).ok() } else { None };
             let digests = crate::nofollow::read_dir(dir.path())?
                 .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
                 .collect::<io::Result<Vec<_>>>()?
@@ -372,8 +394,10 @@ fn finish(root: &Path, p: &Purge, scoped: bool, slot: &str) -> io::Result<()> {
         let _ = object;
         remove(root, &format!(".retained-v1/objects/{d}"))?;
     }
-    atomic_write(root, &format!("{PURGED}/{slot}"), &p.seq.to_le_bytes(), None)?;
-    retention::sync_parents(root, &root.join(PURGED))?;
+    if !p.history {
+        atomic_write(root, &format!("{PURGED}/{slot}"), &p.seq.to_le_bytes(), None)?;
+        retention::sync_parents(root, &root.join(PURGED))?;
+    }
     clear(root, slot)
 }
 
@@ -615,6 +639,26 @@ mod tests {
         put_record(&w, "junk", b"CGM1 not a record");
         put(&w, &purge(&w, "git/pub/demo/", 3)).unwrap();
         assert!(!holds(&w.root, SECRET) && !holds(&w.root, OLDER));
+    }
+
+    #[test]
+    fn a_history_purge_leaves_a_public_repository_as_it_is_and_drops_the_rest() {
+        let w = world();
+        let history = |by: &dyn crate::keys::KeySigner| Purge::sign_history(w.c.owner(), "git/pub/demo/", by).encode();
+        // signed by no device: refused
+        let stranger = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        assert!(put(&w, &history(&stranger)).is_err());
+        // a whole purge's signature does not pass for a history one
+        let mut forged = Purge::parse(&purge(&w, "git/pub/demo/", 0)).unwrap();
+        forged.history = true;
+        assert!(put(&w, &forged.encode()).unwrap_err().to_string().contains("signature"));
+        put(&w, &history(w.c.device_key().as_ref())).unwrap();
+        assert!(!holds(&w.root, OLDER), "versions no longer live are gone");
+        assert_eq!(w.store.get(&format!("{}git/pub/demo/packs/a", w.ns)).unwrap(), SECRET);
+        assert_eq!(w.store.get(&format!("{}git/pub/demo/talk/x", w.ns)).unwrap(), SECRET);
+        // again, at once: nothing more to drop
+        put(&w, &history(w.c.device_key().as_ref())).unwrap();
+        assert_eq!(w.store.get(&format!("{}git/pub/demo/packs/a", w.ns)).unwrap(), SECRET);
     }
 
     #[test]

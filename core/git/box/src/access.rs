@@ -239,6 +239,7 @@ mod tests {
             endorsed: vec![device],
             contested: Vec::new(),
             asks: Vec::new(),
+            root_ask: None,
         }
     }
 
