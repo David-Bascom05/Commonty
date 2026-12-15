@@ -1037,19 +1037,7 @@ pub fn move_to_with(
     let (_, m) = meta.ok_or("no such repository: push to it first")?;
     if was_public == public && m.public == public {
         if !public {
-            // a public copy a box kept while it was away goes now
-            let b = m.encode();
-            let mut p = Public::of(c, repo);
-            let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
-                .iter()
-                .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
-                .collect();
-            if !leftover.is_empty() {
-                p.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
-                for n in leftover {
-                    p.delete(&n)?;
-                }
-            }
+            clean_public(c, repo, &m)?;
         }
         return Ok(m);
     }
@@ -1173,7 +1161,61 @@ fn finish_move(
         old.delete(name)?;
     }
     old.done()?;
+    drop(old);
+    if was_public && !public {
+        purge_public(c, repo, m.seq);
+    }
     Ok(m)
+}
+
+// A private repository's public copy a box kept while it was away goes
+// now, and every box purges it, retained versions too: a purge a box missed,
+// or one cut short, is done now. Going private again runs it; so does the
+// app's look at the repository.
+pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta) -> Result<(), String> {
+    let b = m.encode();
+    let mut p = Public::of(c, repo);
+    let leftover: Vec<String> = ["packs", "lfs", "tips", "ci", "releases", "caches", "checks", "actions", "packages"]
+        .iter()
+        .flat_map(|d| p.names(d).into_iter().map(move |n| format!("{d}/{n}")))
+        .collect();
+    if !leftover.is_empty() {
+        p.put_all(None, &[(format!("meta/{}", hex(&id_of(&b))), b)])?;
+        for n in leftover {
+            p.delete(&n)?;
+        }
+    }
+    drop(p);
+    purge_public(c, repo, m.seq);
+    Ok(())
+}
+
+// Public plaintext is outside the boxes' 90-day keep (git.md, Public and
+// private): once the encrypted copy is on the boxes, each box is told, in a
+// purge this device signs, to remove the public copy and its retained
+// versions. Until then, and on a box away now, the public copy stays, and a
+// later run of going private purges it; a purge a box ran already is done.
+// `seq` is the private record's: a box runs no purge older than one it ran.
+fn purge_public(c: &mut dyn Storage, repo: &str, seq: u64) {
+    let private = format!("git/{}/", commonty_git_core::name::repo_key(repo));
+    if let Err(e) = c.sync() {
+        eprintln!("git {repo}: not synced: {e}");
+    }
+    if !c.on_boxes(&private) {
+        eprintln!("git {repo}: the private copy is not on the boxes yet: the public copy is purged when it is (go private again)");
+        return;
+    }
+    let prefix = format!("git/pub/{}/", commonty_git_core::name::repo_key(repo));
+    let purge = commonty_storage::purge::Purge::sign(c.owner(), &prefix, seq, c.device_key().as_ref()).encode();
+    for b in c.boxes() {
+        let r = match c.store(b.place) {
+            Some(s) => s.put(commonty_storage::purge::NAME, &purge).map_err(|e| e.to_string()),
+            None => Err("not reached".into()),
+        };
+        if let Err(e) = r {
+            eprintln!("git {repo}: {} has not purged the public copy yet ({e}): go private again when it is back", b.name);
+        }
+    }
 }
 
 // The Git LFS objects a repository's signed records reach name, oid ->

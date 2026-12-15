@@ -87,6 +87,7 @@ impl From<std::io::Error> for Error {
 }
 
 pub mod retention_lifecycle;
+pub mod purge;
 
 pub mod shared_recovery;
 

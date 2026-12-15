@@ -971,6 +971,11 @@ impl Local {
                         Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
                         Err(e) => eprintln!("git: {repo}: boxes that were away not caught up: {e}"),
                     }
+                } else if let Some((_, m)) = repo::locate(c, &repo).0.filter(|(_, m)| !m.public) {
+                    // a box that was away when it went private purges its public copy now
+                    if let Err(e) = repo::clean_public(c, &repo, &m) {
+                        eprintln!("git: {repo}: the public copy left on a box not purged: {e}");
+                    }
                 }
                 to_json(card)
             }

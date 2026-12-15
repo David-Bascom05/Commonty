@@ -2,29 +2,60 @@
 
 ## Readiness (ret-e, 2026-12-14, afternoon)
 
-storage-retention is rebased on main (a913b883), and PR #271 is open. It is
-held, not merged: one blocker below waits on David. The first box release
-(format migrations) waits for him too.
+storage-retention is rebased on main, and PR #271 is open, not merged.
+The first box release (format migrations) waits for David.
 
-Blocker, for David: privacy of a repository made private again. The Nix `git`
-check fails (core/git/testing/tests/e2e.rs, `stock_git_end_to_end`).
-Retention keeps every write for 90 days, so the public plaintext a box
-deletes when a repository goes private stays in `.retained-v1`. Leaving the
-public namespace out of retention would not do: going public deletes the
-encrypted copy and later public pushes are written only in the clear
-(git.md, Large files; core/git/remote/src/repo.rs, `finish_move`), so that
-plaintext is the only copy. The two options:
+Git public plaintext (decided 2026-12-14, David: option 1, purge on going
+private). The Nix `git` check (core/git/testing/tests/e2e.rs,
+`stock_git_end_to_end`) passes. When a repository goes private and its
+encrypted copy is on the boxes (`Client::on_boxes`), the device signs a
+purge of `git/pub/<repo>/` and puts it on each box
+(core/git/remote/src/repo.rs, `purge_public`, `clean_public`). The box
+checks it against the account it holds and removes the live files but the
+repository's records, every retained version and their content
+(core/storage/store/src/purge.rs; design in git.md, Purging the public
+copy, and storage.md, History). Tests:
 
-```
-1 Purge on going private        2 Encrypted copy kept for public repos
-  effort: authority, custodian,    effort: git move and every public push
-  git (days)                       also write storage (a day or two)
-  risk:   new destructive path     risk:   double writes; space x2 for public
-          in the retention core            repos; no change to retention
-  keeps:  90-day recovery until    keeps:  90-day recovery from the encrypted
-          the purge, then none of          copy; public plaintext leaves
-          the public copy                  retention (exactly git/pub/)
-```
+- `a_signed_purge_removes_the_public_copy_and_its_retained_versions`: the
+  copy and older versions go, the record and another repository with the
+  same bytes stay; the same purge again is done; an older one is refused; a
+  newer one after going public again runs.
+- `a_forged_or_unsigned_purge_is_refused_and_removes_nothing`: malformed,
+  signed by a stranger, signature not matching, zeroed signature, outside
+  `git/pub/<one repository>/`, another owner's space, and a box with no
+  account for the owner.
+- `a_purge_cut_short_at_any_step_finishes_on_the_next_try_or_poll`: a crash
+  after each removal in turn; the next put or the lifecycle poll finishes it.
+- e2e: a box away during the purge purges when going private runs again
+  (box2); and going private cut short between the encrypted write and the
+  purge (no box can take it): the repository clones, private, the public
+  copy is kept, and the next run purges it.
+
+Known cost, for David: a box cannot read the encrypted copy, so it cannot
+check one was written before a purge; a compromised device of the owner can
+purge a public repository's history from the boxes. Snapshots taken before
+a purge keep the public copy until they expire.
+
+The app's macOS and Windows tests (failing on this branch, passing on
+main) had two causes, both on this branch:
+
+- core/storage/net/src/resource.rs reads RAM from /proc/meminfo and took
+  1 GiB where there is none, which reserves no 240 MB frame: every request
+  to a box server on macOS or Windows was refused (boxes away, EINVAL from
+  the closed sockets, net tests past 60 s). Taken at 4 GiB now
+  (`a_system_whose_memory_is_not_read_still_takes_a_frame`).
+- `capture_existing` flushed a live file through a read-only handle, which
+  Windows refuses ("capture existing: Access is denied", found by naming
+  each store-write step in its error). `boxes::sync_file` opens it for
+  writing there. Directory syncs go through `boxes::sync_dir` (a directory
+  on macOS refuses F_FULLFSYNC; Windows cannot open one).
+
+Open, outside the required checks: `commonty-git-box`'s
+`ci_logs_and_artifacts_in_storage` fails the same way the git check did:
+a deleted public CI run's outputs stay retained 90 days. The purge covers a
+repository going private only; whether a deleted public run is purged too
+is David's call. (`commonty-git-box`'s lib tests do not build on main
+either: `Ways` lacks `root_ask` in core/git/box/src/access.rs.)
 
 VM tests at 9e8408d3 and after (the laptop is their gate; GitHub's AMD runners are
 advisory):

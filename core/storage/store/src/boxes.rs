@@ -603,6 +603,12 @@ impl PieceStore for DirStore {
         self.checked_name(name)?;
         self.up()?;
         if name == MARKER || name == ".retention-isolated-v1" || name.starts_with("tmp/") { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "storage marker is reserved")); }
+        if name == crate::purge::NAME {
+            return crate::purge::apply(&self.root, None, bytes);
+        }
+        if let Some(space) = name.strip_prefix("o/").and_then(|r| r.strip_suffix(crate::purge::NAME)).and_then(|s| s.strip_suffix('/')) {
+            return crate::purge::apply(&self.root, Some(space), bytes);
+        }
         at("commit check", crate::retention::check_commit_put(&self.root, name, bytes))?;
         at("account check", crate::retention::check_account_put(&self.root, name, bytes))?;
         let pins = at("pins", crate::retention::pins_for_name(&self.root, name))?;

@@ -3108,6 +3108,18 @@ impl Client {
             .collect()
     }
 
+    // whether every file under `prefix` is on the boxes: each of its chunks in
+    // a bundle whose pieces were placed, none only on this device
+    pub fn on_boxes(&self, prefix: &str) -> bool {
+        let versions: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
+        self.list().iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
+            let Some(refs) = versions.get(&l.version).and_then(|v| self.manifest(v).ok()) else { return false };
+            refs.iter().all(|r| {
+                self.cat.chunks.get(&r.id).and_then(|c| self.cat.bundles.get(&c.bundle)).is_some_and(|b| b.state == BundleState::Stored && b.stripe.is_some())
+            })
+        })
+    }
+
     // a listed name to its version: a path's current version, or a conflict copy
     pub fn resolve(&self, name: &str) -> Result<&Version, Error> {
         let path = clean_path(name)?;
