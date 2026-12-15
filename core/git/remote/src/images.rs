@@ -318,7 +318,10 @@ pub fn entries(c: &dyn Storage, owner: &str) -> Vec<Entry> {
         for e in all {
             // only a record that keeps the rule replaces the one held; a
             // public flag is checked when written, where the source is known
-            if library::step(held.as_ref(), &e, true).is_ok() {
+            // a name deleted may begin again as a new entry
+            let after_delete = held.as_ref().is_some_and(|h| h.deleted && e.seq > h.seq)
+                && library::step(None, &e, true).is_ok();
+            if after_delete || library::step(held.as_ref(), &e, true).is_ok() {
                 held = Some(e);
             }
         }
@@ -710,7 +713,7 @@ mod tests {
                 "name: dev\nbase: ubuntu-24.04\n",
             ),
         ]);
-        let w = t.path().join("w");
+        let w = t.path().join("w/.git");
         let found = repo_images(&w, &commit, ".commonty").unwrap();
         let images = found["images"].as_array().unwrap();
         assert_eq!(images.len(), 3);
@@ -732,16 +735,6 @@ mod tests {
     #[test]
     fn a_record_counts_only_from_a_device_of_the_account() {
         let device = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        struct K(ed25519_dalek::SigningKey);
-        impl KeySigner for K {
-            fn sign(&self, m: &[u8]) -> [u8; 64] {
-                use ed25519_dalek::Signer;
-                self.0.sign(m).to_bytes()
-            }
-            fn public(&self) -> [u8; 32] {
-                self.0.verifying_key().to_bytes()
-            }
-        }
         let e = Entry {
             owner: "alice".into(),
             name: "dev".into(),
@@ -763,7 +756,7 @@ mod tests {
             deleted: false,
             seq: 1,
         };
-        let b = encode(&e, &K(device.clone())).unwrap();
+        let b = encode(&e, &device).unwrap();
         let ok = Signers {
             owner: [1; 32],
             root: None,
@@ -782,6 +775,189 @@ mod tests {
         assert_eq!(
             decode(&serde_json::to_vec(&forged).unwrap(), "alice", &ok),
             None
+        );
+    }
+
+    // the member's storage, in memory
+    struct Mem {
+        key: Arc<commonty_storage::keys::FileDeviceKey>,
+        files: BTreeMap<String, Vec<u8>>,
+        dir: std::path::PathBuf,
+    }
+
+    use std::sync::Arc;
+
+    impl Storage for Mem {
+        fn owner(&self) -> Key {
+            [1; 32]
+        }
+        fn signers(&self) -> Signers {
+            Signers {
+                owner: [1; 32],
+                root: None,
+                devices: vec![self.key.public()],
+            }
+        }
+        fn device_key(&self) -> Arc<dyn commonty_storage::keys::DeviceKey> {
+            self.key.clone()
+        }
+        fn dir(&self) -> &Path {
+            &self.dir
+        }
+        fn boxes(&self) -> &[commonty_storage::catalog::BoxRec] {
+            &[]
+        }
+        fn store(&self, _: u64) -> Option<&Arc<dyn commonty_storage::boxes::PieceStore>> {
+            None
+        }
+        fn list(&self) -> Vec<commonty_storage::client::Listed> {
+            self.files
+                .iter()
+                .map(|(n, b)| commonty_storage::client::Listed {
+                    name: n.clone(),
+                    path: n.clone(),
+                    version: commonty_storage_core::index::VersionId { device: 1, seq: 1 },
+                    size: b.len() as u64,
+                    time: 0,
+                    conflict: false,
+                })
+                .collect()
+        }
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+            self.files
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("{name}: none"))
+        }
+        fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
+            self.files.insert(name.into(), data.to_vec());
+            Ok(())
+        }
+        fn delete(&mut self, name: &str) -> Result<(), String> {
+            self.files.remove(name);
+            Ok(())
+        }
+        fn sync(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn put_reader(&mut self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+            let mut b = Vec::new();
+            r.read_to_end(&mut b).map_err(|e| e.to_string())?;
+            self.put(name, &b)
+        }
+        fn reader(&self, name: &str) -> Result<Box<dyn std::io::Read + '_>, String> {
+            Ok(Box::new(std::io::Cursor::new(self.get(name)?)))
+        }
+    }
+
+    #[test]
+    fn the_library_kept_in_storage() {
+        let mut c = Mem {
+            key: Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([3; 32])),
+            files: BTreeMap::new(),
+            dir: std::env::temp_dir(),
+        };
+        let y = "name: dev\nbase: ubuntu-24.04\nuse: [computers]\npackages: [git]\n";
+        let e = save(&mut c, "alice", y, None, "first", 10).unwrap();
+        assert_eq!((e.versions.len(), e.visibility), (1, Visibility::Me));
+        // the same again is no new version; a change is
+        assert_eq!(
+            save(&mut c, "alice", y, None, "", 11)
+                .unwrap()
+                .versions
+                .len(),
+            1
+        );
+        let e = save(
+            &mut c,
+            "alice",
+            &y.replace("[git]", "[git, vim]"),
+            None,
+            "vim",
+            12,
+        )
+        .unwrap();
+        assert_eq!(e.versions.len(), 2);
+        assert_eq!(
+            bundle(&c, &e.versions[1].definition).unwrap().definition,
+            y.replace("[git]", "[git, vim]")
+        );
+        assert!(save(&mut c, "alice", y, Some(Visibility::Public), "", 13).is_err());
+        assert!(change(
+            &mut c,
+            "alice",
+            "dev",
+            &json!({ "visibility": "public" }),
+            false
+        )
+        .is_err());
+        // what the picker offers: the fleet's NixOS first, then this
+        let p = library::picker(&usable(&c, "alice"), library::FLEET_NIXOS);
+        assert_eq!(
+            p.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            vec!["commonty/nixos", "alice/dev"]
+        );
+        // a base of another image takes that image's OS
+        let d2 = save(
+            &mut c,
+            "alice",
+            "name: dev2\nbase: alice/dev\n",
+            None,
+            "",
+            14,
+        )
+        .unwrap();
+        assert_eq!(d2.versions[0].os, library::Os::Ubuntu);
+        assert!(save(&mut c, "alice", "name: dev3\nbase: bob/dev\n", None, "", 15).is_err());
+        // a record another key signed, or one that drops a version, is not taken
+        let mut forged = entries(&c, "alice")
+            .into_iter()
+            .find(|e| e.name == "dev")
+            .unwrap();
+        forged.versions.pop();
+        forged.seq += 10;
+        let stranger = commonty_storage::keys::FileDeviceKey::from_secret([4; 32]);
+        let b = encode(&forged, &stranger).unwrap();
+        c.put(&format!("{ENTRIES}/dev/{}", hex(&id_of(&b))), &b)
+            .unwrap();
+        let mut c2 = Mem {
+            key: c.key.clone(),
+            files: c.files.clone(),
+            dir: c.dir.clone(),
+        };
+        put_entry(&mut c2, &forged).unwrap();
+        assert_eq!(
+            entries(&c2, "alice")
+                .into_iter()
+                .find(|e| e.name == "dev")
+                .unwrap()
+                .versions
+                .len(),
+            2
+        );
+        // deleted, it is gone from the picker, and its name can be used again
+        change(&mut c, "alice", "dev2", &json!({ "deleted": true }), false).unwrap();
+        assert!(!usable(&c, "alice").iter().any(|e| e.name == "dev2"));
+        assert_eq!(
+            save(
+                &mut c,
+                "alice",
+                "name: dev2\nbase: nixos-25.11\n",
+                None,
+                "",
+                16
+            )
+            .unwrap()
+            .versions
+            .len(),
+            1
+        );
+        assert_eq!(
+            usable(&c, "alice")
+                .iter()
+                .find(|e| e.name == "dev2")
+                .map(|e| e.versions[0].os),
+            Some(library::Os::Nixos)
         );
     }
 }
