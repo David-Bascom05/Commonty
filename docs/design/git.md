@@ -58,27 +58,37 @@ repository goes private, its public copy and every retained version of it
 leave the boxes once the encrypted copy is safe.
 
 - Safe means the encrypted copy is on the boxes: every file under the
-  repository's private name in a bundle whose pieces were placed. Until then
-  the public copy stays, kept, and the next run purges it.
-- The device then puts a purge on each box: the owner, `git/pub/<repo>/`,
-  the sequence number of the record that made it private, signed by a device
-  of the owner's account. A box checks the signature against the account it
-  holds for the owner and refuses anything else: a purge outside
-  `git/pub/<one repository>/`, for another owner's space, unsigned, signed by
-  a key that is no device of the account, or older than a purge of the same
-  repository it ran. Encrypted data is never purged; it keeps its normal
-  retention.
+  repository's private name in a bundle whose pieces were placed.
+- The device that goes private writes the purge down in its own folder
+  (`git-purges/<repo>`) first, then, once the copy is safe, signs it and puts
+  it on every box it reaches, at once: it just ordered the private record,
+  so that record is the newest. A box that took it is noted; the purge stays
+  written down until every box has, and the device tries it again on each
+  git request and each look at the repository in the app, so a box away
+  purges when it is back. Tried again later, it goes only while the users
+  service says the private record is still the current one; unconfirmed, it
+  waits. A newer record on the device (the repository made public again)
+  drops it.
+- The purge names the owner, `git/pub/<repo>/` and the sequence number of
+  the private record, signed by a device of the owner's account. A box
+  checks the signature against the account it holds for the owner and
+  refuses anything else: a purge outside `git/pub/<one repository>/`, for
+  another owner's space, unsigned, signed by a key that is no device of the
+  account, older than a purge of the same repository it ran, or older than
+  the newest public record of the repository it holds (made public again
+  since: the box is the last check). Encrypted data is never purged; it
+  keeps its normal retention.
 - The box removes the live files under `git/pub/<repo>/` but its records
   (`meta/`, which say it is private), every retained version under it, and
   their content unless another name holds the same bytes.
-- Crash-safe: the box writes the purge down first
+- Crash-safe on the box: it writes the purge down first
   (`.retained-v1/purging/`), then the content it will remove, then removes,
   then marks it done with its sequence number. A purge cut short finishes on
   the next try or the box's next retention poll; the repository reads,
   private, throughout.
-- A box away during the purge purges when it is back: going private again
-  sends it, and so does the app's look at the repository. A box that ran it
-  answers the same purge as done.
+- A device with an old view (the app's look at a repository it holds as
+  private) purges only while the users service says its private record is
+  current.
 
 ### Writing in the clear
 
