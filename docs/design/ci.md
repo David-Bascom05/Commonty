@@ -370,6 +370,9 @@ Decided 2026-12-07 (David):
 
 ## Runner images
 
+- One image library for runners and remote computers (images.md, proposed
+  2026-12-15): the format, sources, visibility, building and migration of
+  the images below are there.
 - First class: members edit them and make their own, both per-job containers
   and whole machine images, published as packages (Packages). A private
   image runs only on its owner's hardware.

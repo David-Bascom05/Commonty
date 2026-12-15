@@ -29,6 +29,9 @@ accounts (accounts.md) for grants, organisations and moderation.
   "instance".
 - The member picks an OS image (Ubuntu, Debian, Fedora, NixOS) and installs
   software with its normal package manager. A devcontainer.json is optional.
+- Images come from the one library shared with CI (images.md, proposed
+  2026-12-15): bases NixOS, Ubuntu, Windows; Reset system, keep my files;
+  how a running computer hears of a newer version.
 - Reaching it (decided 2026-12-08):
   - SSH through the app, in Developer settings. The key stays in the app.
     The computer is on its owner's private network (Networking), and SSH
