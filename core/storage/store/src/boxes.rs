@@ -177,6 +177,15 @@ fn at<T>(what: &str, r: io::Result<T>) -> io::Result<T> {
     r.map_err(|e| io::Error::new(e.kind(), format!("{what}: {e}")))
 }
 
+/// A file's bytes flushed to the disk. Windows flushes only through a
+/// handle open for writing (a read-only one is refused: Access is denied).
+pub fn sync_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    return OpenOptions::new().write(true).open(path)?.sync_all();
+    #[cfg(not(windows))]
+    return File::open(path)?.sync_all();
+}
+
 /// A directory's entries flushed to the disk. Windows opens no directory as a
 /// file (Access is denied) and NTFS journals renames itself: nothing to do
 /// there. macOS's sync_all is F_FULLFSYNC, which a directory refuses with

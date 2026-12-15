@@ -8,7 +8,7 @@
 
 use crate::boxes::{atomic_write, Faults};
 use crate::boxes::{DirStore, PieceStore};
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -763,7 +763,7 @@ pub(crate) fn capture_existing(root: &Path, name: &str, faults: Option<&Faults>)
     let digest = digest_file(&source)?;
     let object = checked(root, &format!("{DIRECTORY}/objects/{digest}"))?;
     fs::create_dir_all(object.parent().unwrap())?;
-    File::open(&source)?.sync_all()?;
+    crate::boxes::sync_file(&source)?;
     step(faults)?;
     match fs::hard_link(&source, &object) {
         Ok(()) => crate::note_change(&object),
