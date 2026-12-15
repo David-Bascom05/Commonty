@@ -27,10 +27,17 @@ copy, and storage.md, History). Tests:
 - `a_purge_cut_short_at_any_step_finishes_on_the_next_try_or_poll`: a crash
   after each removal in turn; the next put or the lifecycle poll finishes it.
 - `a_purge_older_than_the_repository_going_public_again_is_refused`: the
-  box refuses a purge older than the newest public record it holds.
-- e2e (`stock_git_end_to_end`): going private with box2 away, box1 purges
-  at once and box2 on the laptop's next git request (the purge stays
-  written down on the device until every box took it); going private cut
+  box refuses a purge older than the newest public record it holds;
+  `a_made_up_public_record_does_not_hold_a_purge_back`: records signed by a
+  stranger, with a broken signature, numbered past 2^40 or not records at
+  all are ignored.
+- ordered.rs (`one_box_away_...`): with the users service ordering the
+  private record, box1 purges at once while box2 is away, and box2 on the
+  laptop's next request.
+- e2e (`stock_git_end_to_end`, no users service): going private with box2
+  away, the purge waits, written down; a device that has seen a newer
+  record leaves it waiting; the laptop's next request with every box back
+  purges both; going private cut
   short between the encrypted write and the purge (no box can take it): the
   repository clones, private, the public copy is kept, and the next run
   purges it; private with box2 away, then public again from the desktop:

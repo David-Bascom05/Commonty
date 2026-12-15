@@ -55,13 +55,7 @@ fn reading(path: PathBuf) -> Result<Box<dyn Read + Send>, String> {
 // the closure's answer out of `with`
 fn run<T>(with: With, mut f: impl FnMut(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
     let mut out = None;
-    with(&mut |c| {
-        out = Some(commonty_agent::server::require_authorized().and_then(|()| {
-            // a purge a box away missed goes now that it may be back
-            crate::repo::retry_purges(c);
-            f(c)
-        }))
-    })?;
+    with(&mut |c| out = Some(commonty_agent::server::require_authorized().and_then(|()| f(c))))?;
     out.unwrap_or_else(|| Err("locked".into()))
 }
 
@@ -80,6 +74,12 @@ fn card(local: &Local, m: &crate::record::Meta) -> Value {
 pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
     // a push's pack sits in the copy until storage has it: no copy is taken away meanwhile
     let _use = crate::mirrors::using();
+    // a purge a box away missed goes now that it may be back
+    // (locked: tried on a later request)
+    let _ = run(with, |c| {
+        crate::repo::retry_purges(c, &|r| Settings::seen(&local.dir, r));
+        Ok(())
+    });
     match req {
         Request::GitRepos => run(with, |c| {
             if let Err(e) = c.sync() {
