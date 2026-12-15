@@ -1205,7 +1205,7 @@ impl Local {
                 found["entries"] = Value::Null;
                 Ok(found)
             })
-            .and_then(|mut found| {
+            .map(|mut found| {
                 // the library entries made from this repository's files, and
                 // whether the branch shown has moved past their pin
                 let id = format!("{}/{repo}", self.username);
@@ -1215,7 +1215,7 @@ impl Local {
                     .map(crate::images::shown)
                     .collect();
                 found["entries"] = Value::Array(mine);
-                Ok(found)
+                found
             }),
             Action::Library => {
                 let all = crate::images::usable(c, &self.username);
