@@ -273,10 +273,28 @@ locks, so each run after it was a new sitting and a new question.
 - The file carries a MAC under a key sealed to the device key
   (`agent/key.sealed`), opened once a sitting: a program of this user that
   writes the file cannot add itself, and a file that does not check is
-  nothing kept. It never leaves the device and is not in the account.
+  nothing kept. The list never leaves the device.
+- The MAC also covers a generation, raised on every Stop and on turning
+  Developer settings off, kept in the account's sealed storage
+  (`.commonty/agent/<device>`, which Files and the Files service never
+  reach), so an older copy of the file put back after a Stop never checks.
+  The device keeps its own sealed high-water mark (`agent/generation`):
+  a generation lower than it, or missing once one was written, is refused.
+  Any error reading the generation is nothing kept: the program is asked.
 - Developer settings lists kept programs with the others, Allowed, with
   Stop: Stop forgets it, and its next run is asked again. Turning
   Developer settings off forgets every one.
+- Stop and turning off fail closed: when the forgetting cannot be made
+  final (storage unreachable), every kept program is forgotten and the
+  error is shown; turning off stays on until the list is cleared. Stop
+  forgets from the list even when the door is not open.
+- Reading a kept Allow and taking it into the sitting, keeping an Allow,
+  and Stop hold one lock (`Server::remembering`): a Stop never falls
+  between them and is undone.
+- Residual: a program of this user that puts back every one of the
+  device's files and the storage client's own, while the device is
+  offline, can bring back an Allow Stop removed. It still never gets
+  past a risky step's own question, nor a lock.
 - At most 100 programs are kept; the oldest goes first.
 - Risky steps still ask every time (Using it, 4).
 

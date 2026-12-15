@@ -361,7 +361,7 @@ pub fn agent(
         }
         Do::Stop { key } => {
             device.activity();
-            agent.stop(&key);
+            agent.stop(&app, &key)?;
             Ok(agent.state(&app))
         }
     }

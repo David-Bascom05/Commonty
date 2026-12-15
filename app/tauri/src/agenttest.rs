@@ -395,7 +395,7 @@ fn steps(t: &T) {
     let stopped = t.agent().state(&t.app)["programs"].as_array().into_iter().flatten()
         .filter(|r| r["services"].as_array().is_some_and(|s| s.iter().any(|x| x == "Photos")) && r["allowed"] == true)
         .filter_map(|r| r["key"].as_str().map(str::to_string)).collect::<Vec<_>>();
-    if stopped.is_empty() || !stopped.iter().all(|k| t.agent().stop(k)) {
+    if stopped.is_empty() || !stopped.iter().all(|k| t.agent().stop(&t.app, k).unwrap_or(false)) {
         fail("photos: no program to Stop".into());
     }
     let p = t.sh("set -e; commonty photos import pic.jpg; id=$(commonty photos list | head -n 1 | cut -c1-64); commonty photos get $id back.jpg; cmp pic.jpg back.jpg; echo same");
@@ -536,7 +536,7 @@ fn steps(t: &T) {
     mark("remembered across the lock, not asked again");
     // Stop forgets it: asked again
     let me_key = commonty_agent::peer::program(std::process::id()).map(|p| p.key()).unwrap_or_default();
-    if !t.agent().stop(&me_key) {
+    if !t.agent().stop(&t.app, &me_key).unwrap_or(false) {
         fail("Stop found nothing remembered".into());
     }
     let again = std::thread::spawn(|| raw(r#"{"do":"git.repos"}"#));
