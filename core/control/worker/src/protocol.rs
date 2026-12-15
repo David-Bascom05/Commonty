@@ -72,6 +72,9 @@ pub struct Observed {
     /// Building), sorted by image and use
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub image_builds: Vec<ImageBuild>,
+    /// its running computers whose image has a newer version on it, sorted
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compute_behind: Vec<String>,
 }
 
 /// One image's build on a box, as the box says: shown to its owner, and
@@ -128,6 +131,9 @@ impl Observed {
             || self.image_builds.len() > MOST_IMAGE_BUILDS
             || self.image_builds.windows(2).any(|w| (&w[0].image, &w[0].use_) >= (&w[1].image, &w[1].use_))
             || self.image_builds.iter().any(|b| !b.ok())
+            || self.compute_behind.len() > 64
+            || self.compute_behind.windows(2).any(|w| w[0] >= w[1])
+            || self.compute_behind.iter().any(|i| i.len() != 16 || !i.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         {
             return Err("invalid observations".into());
         }

@@ -432,6 +432,10 @@ pub fn behind(images: &Path, r: &Record) -> bool {
 /// guest, which its login message reads
 pub const NOTICE: &str = "/run/commonty-image.json";
 
+/// The running computers told so, in the service's run directory, for the
+/// control agent
+pub const BEHIND: &str = "behind.json";
+
 pub fn notice(r: &Record) -> Value {
     json!({ "image": format!("commonty/{}", r.settings.os.label()), "newer": true,
         "how": "Reset system, keep my files, in the app's Computers page" })

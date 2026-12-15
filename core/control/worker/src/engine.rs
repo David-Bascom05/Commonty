@@ -379,6 +379,8 @@ impl Engine {
                             "boxKey": k.box_key, "rootBytes": k.root_bytes, "homeBytes": k.home_bytes, "kind": k.kind, "ours": k.ours,
                             "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
                             "pending": e.compute.pending(id, k),
+                            // its image has a newer version on its box (images.md, Computers)
+                            "newerImage": e.state.nodes.get(&k.box_id).is_some_and(|n| n.observed.compute_behind.iter().any(|b| b == id)),
                         });
                         // the boxes as placement sees them, for this member
                         let tag = tagger(signer);

@@ -469,11 +469,12 @@ Built:
   ten minutes, writes `/run/commonty-image.json` through the guest agent
   in each running computer whose system disk was made from an older image
   than the box has now (`host::behind`), and the box's status says
-  `newerImage`; the NixOS image's login message reads it (in the image
+  `newerImage`, the control agent reports them (`Observed.compute_behind`)
+  and the controller's computer list says `newerImage` for each; the NixOS image's login message reads it (in the image
   once its pin moves).
 
 Not yet: Public and organisation entries (written in the clear by Git's
 ordered rule; an organisation's space), boxes building members' images
 (the build VM, the lock's recording and replay, delivery sealed to the
-box), the app's Update available on a computer (the box's `newerImage`
-carried to the controller), Windows computers.
+box), the Computers pages' Update available (they read `newerImage`),
+Windows computers.

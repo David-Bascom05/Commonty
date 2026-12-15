@@ -100,6 +100,17 @@ fn tell(host: &Mutex<Host>) {
         let h = lock(host);
         (h.to_tell(), h.config.clone())
     };
+    // which they are, for the control agent to say (observe.rs)
+    let mut ids: Vec<&str> = list.iter().map(|(id, _, _)| id.as_str()).collect();
+    ids.sort();
+    let path = c.run.join(commonty_compute_box::host::BEHIND);
+    let tmp = path.with_extension("new");
+    let written = std::fs::write(&tmp, serde_json::json!(ids).to_string())
+        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)))
+        .and_then(|_| std::fs::rename(&tmp, &path));
+    if let Err(e) = written {
+        eprintln!("{}: {e}", path.display());
+    }
     for (id, uid, notice) in list {
         let d = commonty_compute_box::host::dirs(&c, &id);
         let told = commonty_compute_box::qmp::agent(&d.agent(), uid, Duration::from_secs(20))

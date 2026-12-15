@@ -29,6 +29,23 @@ pub fn image_builds(dir: &Path) -> Vec<ImageBuild> {
     out
 }
 
+/// The compute service's list of running computers whose image is behind
+pub const COMPUTE_BEHIND: &str = "/run/commonty-compute/behind.json";
+
+/// That list, when it reads and is well formed
+pub fn behind(file: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = fs::read(file)
+        .ok()
+        .filter(|b| b.len() <= 4096)
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    ids.retain(|i| i.len() == 16 && i.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    ids.sort();
+    ids.dedup();
+    ids.truncate(64);
+    ids
+}
+
 /// Where the CI executor writes the edition its Windows guest activated as
 pub const WINDOWS_EDITION: &str = "/var/lib/commonty-ci/windows-edition";
 
@@ -89,6 +106,7 @@ pub fn observe(root: &Path, box_key: &str) -> Observed {
         android,
         compute_images: crate::compute::images(&at(crate::compute::IMAGES)),
         image_builds: image_builds(&at(IMAGE_BUILDS)),
+        compute_behind: behind(&at(COMPUTE_BEHIND)),
     }
 }
 
@@ -144,6 +162,11 @@ mod tests {
         o.validate().unwrap();
         assert_eq!(o.image_builds.iter().map(|b| (b.image.as_str(), b.state.as_str())).collect::<Vec<_>>(),
             vec![("commonty/nixos", "ready"), ("commonty/windows-lean", "cannot")]);
+        assert!(o.compute_behind.is_empty());
+        write(&dir, "run/commonty-compute/behind.json", r#"["fedcba9876543210","0123456789abcdef","nope"]"#);
+        let o = observe(&dir, "k");
+        o.validate().unwrap();
+        assert_eq!(o.compute_behind, vec!["0123456789abcdef", "fedcba9876543210"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 }
