@@ -227,6 +227,17 @@ How it meets CI's rules:
   builds it.
 - A Git entry from a private repository can only be Only me or
   Organisation.
+- How `runs-on` picks (`library::resolve`): `./<name>` is the
+  repository's own image; `owner/name` any entry the job's owner may use
+  (Public, their own, or an organisation's they belong to), anything else
+  refused. A label picks the repository's own image, then a built-in runner
+  image, then the job owner's entries, its organisations', and the fleet's,
+  in that order; never anyone else's, which only `owner/name` reaches. Two
+  matches in one place is an error naming them, never a silent choice.
+  Labels that name a built-in runner or any runner (`self-hosted`, `linux`,
+  `x64`, `windows`, `ubuntu-*`, `macos-*` and the built-in images' own) are
+  the fleet's alone: refused in a member's definition and never matched on
+  a member's entry.
 
 ## Building
 

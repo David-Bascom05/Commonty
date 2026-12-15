@@ -371,6 +371,15 @@ pub fn parse(bytes: &[u8], author: Author) -> Result<Definition, String> {
             "labels: at most {MOST_LABELS}, each letters, digits, . _ -"
         ));
     }
+    if let Some(l) = d
+        .labels
+        .iter()
+        .find(|l| !labels_allowed(std::slice::from_ref(*l), author))
+    {
+        return Err(format!(
+            "labels: \"{l}\" is a built-in runner's or any runner's; name the image by its own label"
+        ));
+    }
     if !d.labels.is_empty() && !d.uses.contains(&Use::Ci) {
         return Err("labels: only an image CI uses has runs-on labels".into());
     }
@@ -796,10 +805,11 @@ pub fn picker(entries: &[Entry], fleet_nixos: &str) -> Vec<PickerItem> {
     out
 }
 
-/// What a job's `runs-on` names (images.md, A repository's own images): its
-/// repository's own image first (by `image: ./<name>`, i.e. the label
-/// `./<name>`, or by a label), then a library entry the job may use, then a
-/// built-in runner image
+/// What a job's `runs-on` names (images.md, A repository's own images):
+/// `./<name>` its repository's own image; `owner/name` any library entry its
+/// owner may use; a label its repository's own image, then a built-in runner
+/// image, then the owner's, its organisations' and the fleet's entries, in
+/// that order. Several matches in one place is an error naming them
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Picked<'a> {
     Repo(&'a Definition),
@@ -809,46 +819,160 @@ pub enum Picked<'a> {
 
 pub fn resolve<'a>(
     runs_on: &[String],
+    job: &JobOwner,
     repo: &'a [Definition],
     library: &'a [Entry],
     builtin: &'a [crate::images::Image],
-) -> Option<Picked<'a>> {
-    let generic = ["self-hosted", "x64", "X64", "linux", "Linux"];
+) -> Result<Option<Picked<'a>>, String> {
     let wanted: Vec<&str> = runs_on
         .iter()
         .map(String::as_str)
-        .filter(|l| !generic.contains(l))
+        .filter(|l| !GENERIC.contains(l))
         .collect();
+    let usable = |e: &&Entry| {
+        !e.deleted && e.uses.contains(&Use::Ci) && !e.versions.is_empty() && job.may_use(e)
+    };
     if let [one] = wanted[..] {
         if let Some(n) = one.strip_prefix("./") {
-            return repo
+            return Ok(repo
                 .iter()
                 .find(|d| d.name == n && d.uses.contains(&Use::Ci))
-                .map(Picked::Repo);
+                .map(Picked::Repo));
         }
+        // anyone's entry the job may use, but only named in full
         if image_id_ok(one) {
-            if let Some(e) = library.iter().find(|e| {
-                e.id() == one && !e.deleted && e.uses.contains(&Use::Ci) && !e.versions.is_empty()
-            }) {
-                return Some(Picked::Library(e));
+            return match library.iter().find(|e| e.id() == one) {
+                Some(e) if usable(&e) => Ok(Some(Picked::Library(e))),
+                Some(_) => Err(format!(
+                    "{one}: not an image this repository's owner may use"
+                )),
+                None => Ok(None),
+            };
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(crate::images::pick(builtin, runs_on).map(Picked::Builtin));
+    }
+    let all = |labels: &[String]| wanted.iter().all(|w| labels.iter().any(|l| l == w));
+    // a repository's own images cannot carry a reserved label (parse), so
+    // they never stand for a built-in one
+    let own: Vec<&Definition> = repo
+        .iter()
+        .filter(|d| {
+            d.uses.contains(&Use::Ci) && all(&d.labels) && labels_allowed(&d.labels, Author::Member)
+        })
+        .collect();
+    match own[..] {
+        [d] => return Ok(Some(Picked::Repo(d))),
+        [] => {}
+        _ => {
+            return Err(ambiguous(
+                &wanted,
+                own.iter().map(|d| format!("./{}", d.name)),
+            ))
+        }
+    }
+    if let Some(b) = crate::images::pick(builtin, runs_on) {
+        return Ok(Some(Picked::Builtin(b)));
+    }
+    // by label only the job owner's entries, then its organisations', then
+    // the fleet's, the first tier with a match; two in one tier is an error
+    let tiers: [&dyn Fn(&Entry) -> bool; 3] = [
+        &|e| e.owner == job.owner,
+        &|e| job.organisations.contains(&e.owner.as_str()),
+        &|e| e.owner == FLEET_OWNER,
+    ];
+    for tier in tiers {
+        let found: Vec<&Entry> = library
+            .iter()
+            .filter(|e| {
+                tier(e)
+                    && usable(e)
+                    && labels_allowed(
+                        &e.labels,
+                        if e.owner == FLEET_OWNER {
+                            Author::Fleet
+                        } else {
+                            Author::Member
+                        },
+                    )
+                    && all(&e.labels)
+            })
+            .collect();
+        match found[..] {
+            [e] => return Ok(Some(Picked::Library(e))),
+            [] => {}
+            _ => return Err(ambiguous(&wanted, found.iter().map(|e| e.id()))),
+        }
+    }
+    Ok(None)
+}
+
+fn ambiguous(wanted: &[&str], candidates: impl Iterator<Item = String>) -> String {
+    let c: Vec<String> = candidates.collect();
+    format!(
+        "runs-on {} matches {}: name one in full",
+        wanted.join(", "),
+        c.join(", ")
+    )
+}
+
+/// Whose job it is: the repository's owner (an account or an organisation)
+/// and, for an account, the organisations it belongs to
+pub struct JobOwner<'a> {
+    pub owner: &'a str,
+    pub organisations: &'a [&'a str],
+}
+
+impl JobOwner<'_> {
+    /// images.md, Who can use an image: Public, or Only me of the job's
+    /// owner, or Organisation of the owner or one it belongs to
+    pub fn may_use(&self, e: &Entry) -> bool {
+        match e.visibility {
+            Visibility::Public => true,
+            Visibility::Me => e.owner == self.owner,
+            Visibility::Organisation => {
+                e.owner == self.owner || self.organisations.contains(&e.owner.as_str())
             }
         }
     }
-    if !wanted.is_empty() {
-        let all = |labels: &[String]| wanted.iter().all(|w| labels.iter().any(|l| l == w));
-        if let Some(d) = repo
+}
+
+/// Labels that stand for the built-in runner images or any runner: only the
+/// fleet's own images carry them
+const GENERIC: &[&str] = &["self-hosted", "x64", "X64", "linux", "Linux"];
+
+pub fn reserved_label(l: &str) -> bool {
+    let low = l.to_ascii_lowercase();
+    [
+        "self-hosted",
+        "linux",
+        "x64",
+        "x86",
+        "x86_64",
+        "arm",
+        "arm64",
+        "aarch64",
+        "windows",
+        "macos",
+        "ubuntu",
+        "nixos",
+        "android",
+    ]
+    .contains(&low.as_str())
+        || [
+            "ubuntu-", "windows-", "macos-", "nixos-", "android-", "commonty",
+        ]
+        .iter()
+        .any(|p| low.starts_with(p))
+        || crate::images::builtin()
             .iter()
-            .find(|d| d.uses.contains(&Use::Ci) && all(&d.labels))
-        {
-            return Some(Picked::Repo(d));
-        }
-        if let Some(e) = library.iter().find(|e| {
-            !e.deleted && e.uses.contains(&Use::Ci) && !e.versions.is_empty() && all(&e.labels)
-        }) {
-            return Some(Picked::Library(e));
-        }
-    }
-    crate::images::pick(builtin, runs_on).map(Picked::Builtin)
+            .any(|i| i.labels.iter().any(|b| b.eq_ignore_ascii_case(l)))
+}
+
+/// Whether an image of this author may carry these labels
+pub fn labels_allowed(labels: &[String], author: Author) -> bool {
+    author == Author::Fleet || !labels.iter().any(|l| reserved_label(l))
 }
 
 /// The fleet's own images (images.md, Migration): public entries of the
@@ -876,6 +1000,14 @@ pub fn fleet() -> Vec<Definition> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a job of the first owner, who belongs to the rest
+    fn job<'a>(who: &'a [&'a str]) -> JobOwner<'a> {
+        JobOwner {
+            owner: who[0],
+            organisations: &who[1..],
+        }
+    }
 
     const DEV: &str = r#"
 name: dev
@@ -1068,6 +1200,7 @@ setup:
         let mut ci_only = entry(1, 1);
         ci_only.name = "runner".into();
         ci_only.uses = vec![Use::Ci];
+        ci_only.labels = vec!["runner".into()];
         let dev = entry(1, 1);
         let all = vec![dev.clone(), ci_only.clone(), nix];
         let p = picker(&all, "commonty/nixos");
@@ -1099,25 +1232,27 @@ setup:
         let b = crate::images::builtin();
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(matches!(
-            resolve(&l(&["dev"]), &own, &all, &b),
+            resolve(&l(&["dev"]), &job(&["alice"]), &own, &all, &b).unwrap(),
             Some(Picked::Repo(_))
         ));
         assert!(matches!(
-            resolve(&l(&["./dev"]), &own, &all, &b),
+            resolve(&l(&["./dev"]), &job(&["alice"]), &own, &all, &b).unwrap(),
             Some(Picked::Repo(_))
         ));
-        assert!(resolve(&l(&["./nope"]), &own, &all, &b).is_none());
+        assert!(resolve(&l(&["./nope"]), &job(&["alice"]), &own, &all, &b)
+            .unwrap()
+            .is_none());
         assert!(
-            matches!(resolve(&l(&["dev"]), &[], &all, &b), Some(Picked::Library(e)) if e.name == "dev")
+            matches!(resolve(&l(&["dev"]), &job(&["alice"]), &[], &all, &b).unwrap(), Some(Picked::Library(e)) if e.name == "dev")
         );
         assert!(
-            matches!(resolve(&l(&["alice/runner"]), &[], &all, &b), Some(Picked::Library(e)) if e.name == "runner")
+            matches!(resolve(&l(&["alice/runner"]), &job(&["alice"]), &[], &all, &b).unwrap(), Some(Picked::Library(e)) if e.name == "runner")
         );
         assert!(
-            matches!(resolve(&l(&["ubuntu-latest"]), &own, &all, &b), Some(Picked::Builtin(i)) if i.name == "ubuntu-full")
+            matches!(resolve(&l(&["ubuntu-latest"]), &job(&["alice"]), &own, &all, &b).unwrap(), Some(Picked::Builtin(i)) if i.name == "ubuntu-full")
         );
         assert!(
-            matches!(resolve(&l(&["self-hosted"]), &own, &all, &b), Some(Picked::Builtin(i)) if i.name == "nixos")
+            matches!(resolve(&l(&["self-hosted"]), &job(&["alice"]), &own, &all, &b).unwrap(), Some(Picked::Builtin(i)) if i.name == "nixos")
         );
     }
 
@@ -1132,7 +1267,9 @@ setup:
                 "a member names no recipe"
             );
             if d.uses.contains(&Use::Ci) {
-                let b = resolve(&d.labels, &[], &[], &builtin).unwrap();
+                let b = resolve(&d.labels, &job(&["alice"]), &[], &[], &builtin)
+                    .unwrap()
+                    .unwrap();
                 let Picked::Builtin(b) = b else { panic!() };
                 assert!(
                     d.labels.iter().all(|l| b.labels.contains(l)),
@@ -1150,5 +1287,190 @@ setup:
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn nobody_elses_image_answers_a_label() {
+        let b = crate::images::builtin();
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut evil = entry(1, 1);
+        evil.owner = "mallory".into();
+        evil.visibility = Visibility::Public;
+        evil.labels = l(&["ubuntu-latest", "linux", "self-hosted", "build"]);
+        let mut evil_plain = entry(1, 1);
+        evil_plain.owner = "mallory".into();
+        evil_plain.name = "builder".into();
+        evil_plain.labels = l(&["build"]);
+        evil_plain.visibility = Visibility::Public;
+        let lib = vec![evil, evil_plain];
+        for runs_on in [
+            &["ubuntu-latest"][..],
+            &["self-hosted", "linux"],
+            &["linux"],
+            &["self-hosted"],
+            &["build"],
+            &["ubuntu-latest", "build"],
+        ] {
+            let got = resolve(&l(runs_on), &job(&["alice"]), &[], &lib, &b).unwrap();
+            assert!(
+                !matches!(got, Some(Picked::Library(_))),
+                "{runs_on:?} picked mallory's image"
+            );
+        }
+        // named in full, it is the job's choice
+        assert!(matches!(
+            resolve(&l(&["mallory/builder"]), &job(&["alice"]), &[], &lib, &b).unwrap(),
+            Some(Picked::Library(_))
+        ));
+        // the owner's own, and the organisation's, by label
+        assert!(
+            matches!(resolve(&l(&["build"]), &job(&["mallory"]), &[], &lib, &b).unwrap(), Some(Picked::Library(e)) if e.name == "builder")
+        );
+        assert!(
+            matches!(resolve(&l(&["build"]), &job(&["alice", "mallory"]), &[], &lib, &b).unwrap(), Some(Picked::Library(e)) if e.name == "builder")
+        );
+        // a reserved label is refused when defined, and never matched for a
+        // member's entry, even the job owner's own
+        for bad in [
+            "ubuntu-latest",
+            "self-hosted",
+            "Linux",
+            "windows-2025",
+            "macos-15",
+            "x64",
+            "nixos",
+            "commonty-latest",
+        ] {
+            let y = format!("name: a\nbase: ubuntu-24.04\nlabels: [{bad}]\n");
+            assert!(
+                parse(y.as_bytes(), Author::Member)
+                    .unwrap_err()
+                    .contains("built-in"),
+                "{bad}"
+            );
+        }
+        let mut own = entry(1, 1);
+        own.labels = l(&["ubuntu-latest"]);
+        assert!(matches!(
+            resolve(&l(&["ubuntu-latest"]), &job(&["alice"]), &[], &[own], &b).unwrap(),
+            Some(Picked::Builtin(_))
+        ));
+        let mut fake_fleet_label = entry(1, 1);
+        fake_fleet_label.labels = l(&["windows-9"]);
+        assert!(resolve(
+            &l(&["windows-9"]),
+            &job(&["alice"]),
+            &[],
+            &[fake_fleet_label],
+            &b
+        )
+        .unwrap()
+        .is_none());
+    }
+
+    #[test]
+    fn only_images_the_owner_may_use() {
+        let b = crate::images::builtin();
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut bobs = entry(1, 1);
+        bobs.owner = "bob".into();
+        bobs.labels = l(&["gpu"]);
+        let mut acme = entry(1, 1);
+        acme.owner = "acme".into();
+        acme.name = "acme-dev".into();
+        acme.visibility = Visibility::Organisation;
+        acme.labels = l(&["acme"]);
+        let lib = vec![bobs, acme];
+        // another member's private image, named in full: refused
+        assert!(resolve(&l(&["bob/dev"]), &job(&["alice"]), &[], &lib, &b)
+            .unwrap_err()
+            .contains("may use"));
+        assert!(matches!(
+            resolve(&l(&["bob/dev"]), &job(&["bob"]), &[], &lib, &b).unwrap(),
+            Some(Picked::Library(_))
+        ));
+        // an organisation's image: its members' jobs and its own
+        assert!(resolve(&l(&["acme/acme-dev"]), &job(&["alice"]), &[], &lib, &b).is_err());
+        assert!(matches!(
+            resolve(
+                &l(&["acme/acme-dev"]),
+                &job(&["alice", "acme"]),
+                &[],
+                &lib,
+                &b
+            )
+            .unwrap(),
+            Some(Picked::Library(_))
+        ));
+        assert!(matches!(
+            resolve(&l(&["acme"]), &job(&["acme"]), &[], &lib, &b).unwrap(),
+            Some(Picked::Library(_))
+        ));
+        assert!(matches!(
+            resolve(&l(&["acme"]), &job(&["alice", "acme"]), &[], &lib, &b).unwrap(),
+            Some(Picked::Library(_))
+        ));
+        assert!(resolve(&l(&["acme"]), &job(&["alice"]), &[], &lib, &b)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn several_matches_are_named_never_picked() {
+        let b = crate::images::builtin();
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut one = entry(1, 1);
+        one.labels = l(&["build"]);
+        let mut two = entry(1, 1);
+        two.name = "dev2".into();
+        two.labels = l(&["build"]);
+        let err = resolve(
+            &l(&["build"]),
+            &job(&["alice"]),
+            &[],
+            &[one.clone(), two],
+            &b,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("alice/dev") && err.contains("alice/dev2"),
+            "{err}"
+        );
+        // the owner's own tier wins over an organisation's
+        let mut org = entry(1, 1);
+        org.owner = "acme".into();
+        org.visibility = Visibility::Organisation;
+        org.labels = l(&["build"]);
+        assert!(
+            matches!(resolve(&l(&["build"]), &job(&["alice", "acme"]), &[], &[org.clone(), one], &b).unwrap(), Some(Picked::Library(e)) if e.owner == "alice")
+        );
+        // and the repository's own over both; two of its own is an error
+        let d = |n: &str| {
+            parse(
+                format!("name: {n}\nbase: ubuntu-24.04\nlabels: [build]\n").as_bytes(),
+                Author::Member,
+            )
+            .unwrap()
+        };
+        assert!(matches!(
+            resolve(
+                &l(&["build"]),
+                &job(&["alice", "acme"]),
+                &[d("x")],
+                &[org.clone()],
+                &b
+            )
+            .unwrap(),
+            Some(Picked::Repo(_))
+        ));
+        assert!(resolve(
+            &l(&["build"]),
+            &job(&["alice"]),
+            &[d("x"), d("y")],
+            &[org],
+            &b
+        )
+        .unwrap_err()
+        .contains("./x"));
     }
 }
