@@ -60,15 +60,16 @@ leave the boxes once the encrypted copy is safe.
 - Safe means the encrypted copy is on the boxes: every file under the
   repository's private name in a bundle whose pieces were placed.
 - The device that goes private writes the purge down in its own folder
-  (`git-purges/<repo>`) first, then, once the copy is safe, signs it and puts
-  it on every box it reaches, at once: it just ordered the private record,
-  so that record is the newest. A box that took it is noted; the purge stays
-  written down until every box has, and the device tries it again on each
-  git request and each look at the repository in the app, so a box away
-  purges when it is back. Tried again later, it goes only while the users
-  service says the private record is still the current one; unconfirmed, it
-  waits. A newer record on the device (the repository made public again)
-  drops it.
+  (`git-purges/<repo>`) first. When the users service answered its order
+  with the private record as the current one, and the copy is safe, it
+  signs the purge and puts it on every box it reaches at once. Otherwise,
+  and for every box that has not taken it, the purge stays written down,
+  and the device tries it again on each git request and each look at the
+  repository in the app, so a box away purges when it is back. Tried again,
+  it goes only while the users service says the private record is still
+  the current one (for a repository it does not order: every box answering
+  and no newer record seen, by the device's own newest number). Unconfirmed,
+  it waits; it is dropped only once a newer record is confirmed current.
 - The purge names the owner, `git/pub/<repo>/` and the sequence number of
   the private record, signed by a device of the owner's account. A box
   checks the signature against the account it holds for the owner and
@@ -76,7 +77,9 @@ leave the boxes once the encrypted copy is safe.
   another owner's space, unsigned, signed by a key that is no device of the
   account, older than a purge of the same repository it ran, or older than
   the newest public record of the repository it holds (made public again
-  since: the box is the last check). Encrypted data is never purged; it
+  since: the box is the last check). Only a record that holds back a purge
+  counts there: the owner's, of that repository, signed by a device of the
+  account, numbered below 2^40; a record anyone made up holds nothing back. Encrypted data is never purged; it
   keeps its normal retention.
 - The box removes the live files under `git/pub/<repo>/` but its records
   (`meta/`, which say it is private), every retained version under it, and

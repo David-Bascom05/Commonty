@@ -381,10 +381,11 @@ fn stock_git_end_to_end() {
     w.git("desktop", "b", &["fetch", "-q", "origin"]);
     std::fs::rename(w.p("box2"), w.p("box2.away")).unwrap();
     w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
-    // the box that answered purged the public copy at once, retained
-    // versions too; the one away still holds it
-    assert!(!box_holds(&w, "box1", &secret[1000..1064]));
+    // no users service orders records here, and not every box answered: no
+    // word that the private record is current, so the purge is written down
+    // and waits (ordered.rs has the service, and box1 purging at once)
     assert!(box_holds(&w, "box2.away", &secret[1000..1064]));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().next().is_some());
     std::fs::rename(w.p("box2.away"), w.p("box2")).unwrap();
     std::fs::rename(w.p("box1"), w.p("box1.away")).unwrap();
     let later = noise(64 * 1024, 11);
@@ -393,6 +394,13 @@ fn stock_git_end_to_end() {
     assert!(stale.contains("every box answering"), "{stale}");
     assert!(!boxes_hold(&w, &later[1000..1064]));
     std::fs::rename(w.p("box1.away"), w.p("box1")).unwrap();
+    // tried by a device that has seen a newer record than the purge's: it
+    // waits, written down, and box2 keeps the copy
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    commonty_git::repo::retry_purges(&mut c, &|_| 1 << 40);
+    drop(c);
+    assert!(box_holds(&w, "box2", &secret[1000..1064]));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().next().is_some());
     // back, the box that was away purges on the laptop's next request: the
     // purge was written down until every box took it
     w.git("laptop", "a", &["fetch", "-q", "origin"]);

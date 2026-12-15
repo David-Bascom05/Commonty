@@ -86,7 +86,7 @@ impl Purge {
 
     // signed by a device of the owner's account as this box holds it; a box
     // that holds no account for the owner purges nothing
-    fn check(&self, root: &Path, space: Option<&str>) -> io::Result<()> {
+    fn check(&self, root: &Path, space: Option<&str>) -> io::Result<crate::account::Account> {
         if space.is_some_and(|s| s != hex::encode(self.owner)) {
             return Err(refused("it names another owner"));
         }
@@ -105,7 +105,7 @@ impl Purge {
         if !crate::keys::verify(&self.signer, &message(&self.owner, &self.prefix, self.seq), &self.sig) {
             return Err(refused("the signature does not check out"));
         }
-        Ok(())
+        Ok(account)
     }
 
     // where its files are: the owner's space, or the whole store of a box
@@ -119,11 +119,25 @@ impl Purge {
     }
 }
 
-// A Git repository record's (public, seq), read with the codec Git writes
-// it with (core/git/remote/src/record.rs, `Meta`); None for anything else.
-// The box keeps only what its owner's devices put, so the signature is not
-// what is asked here: only whether the repository went public after a purge.
-fn record_says(bytes: &[u8]) -> Option<(bool, u64)> {
+// A Git repository record, read with the codec Git writes it with
+// (core/git/remote/src/record.rs, `Meta`): its owner, name, whether public,
+// its number, and who signed it, once the signature over its body checks
+// out; None for anything else.
+struct Record {
+    owner: [u8; 32],
+    repo: String,
+    public: bool,
+    seq: u64,
+    signer: [u8; 32],
+}
+
+// what Git signs a repository record under (record.rs, META_CONTEXT)
+const META_CONTEXT: &[u8] = b"commonty git repository v1\0";
+// no record of a repository counts past this number: Git numbers them one
+// at a time
+const MOST_SEQ: u64 = 1 << 40;
+
+fn record_of(bytes: &[u8]) -> Option<Record> {
     let mut r = crate::codec::Reader::new(bytes);
     let magic = r.raw(4).ok()?;
     let (fork, rid) = match magic {
@@ -132,8 +146,8 @@ fn record_says(bytes: &[u8]) -> Option<(bool, u64)> {
         b"CGM3" => (true, false),
         _ => return None,
     };
-    r.hash().ok()?;
-    r.string().ok()?;
+    let owner = r.hash().ok()?;
+    let repo = r.string().ok()?;
     r.string().ok()?;
     let public = r.bool().ok()?;
     r.string().ok()?;
@@ -153,13 +167,22 @@ fn record_says(bytes: &[u8]) -> Option<(bool, u64)> {
     }
     let seq = r.u64().ok()?;
     r.u64().ok()?;
-    r.hash().ok()?;
-    r.raw(64).ok()?;
-    r.done().then_some((public, seq))
+    let signer = r.hash().ok()?;
+    let sig: [u8; 64] = r.raw(64).ok()?.try_into().ok()?;
+    if !r.done() || bytes.len() < 64 {
+        return None;
+    }
+    let mut m = META_CONTEXT.to_vec();
+    m.extend_from_slice(&bytes[..bytes.len() - 64]);
+    crate::keys::verify(&signer, &m, &sig).then_some(Record { owner, repo, public, seq, signer })
 }
 
-// the newest public record of the repository this box holds, by its number
-fn newest_public(root: &Path, base: &str) -> io::Result<Option<u64>> {
+// The newest public record of the repository this box holds, by its
+// number. Only a record that is the owner's, of this repository, signed by
+// a device of the account the box holds and numbered sanely counts: a
+// record anyone else made up never holds a purge back.
+fn newest_public(root: &Path, p: &Purge, base: &str, account: &crate::account::Account) -> io::Result<Option<u64>> {
+    let Some(key) = p.prefix.strip_prefix("git/pub/").and_then(|r| r.strip_suffix('/')) else { return Ok(None) };
     let mut names = Vec::new();
     walk(root, &format!("{base}{KEEP}"), &mut names)?;
     let mut newest = None;
@@ -169,8 +192,14 @@ fn newest_public(root: &Path, base: &str) -> io::Result<Option<u64>> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
         };
-        if let Some((true, seq)) = record_says(&bytes) {
-            newest = newest.max(Some(seq));
+        let Some(r) = record_of(&bytes) else { continue };
+        if r.public
+            && r.owner == p.owner
+            && r.repo.to_ascii_lowercase() == key
+            && account.member(&r.signer).is_some()
+            && r.seq <= MOST_SEQ
+        {
+            newest = newest.max(Some(r.seq));
         }
     }
     Ok(newest)
@@ -189,12 +218,12 @@ fn done_seq(root: &Path, slot: &str) -> io::Result<Option<u64>> {
 /// live file.
 pub(crate) fn apply(root: &Path, space: Option<&str>, bytes: &[u8]) -> io::Result<()> {
     let p = Purge::parse(bytes)?;
-    p.check(root, space)?;
+    let account = p.check(root, space)?;
     let scoped = space.is_some();
     let slot = p.slot(scoped);
     // the box is the last check: a repository made public again after the
     // record this purge is for keeps its public copy
-    if newest_public(root, &p.base(scoped))?.is_some_and(|public| public > p.seq) {
+    if newest_public(root, &p, &p.base(scoped), &account)?.is_some_and(|public| public > p.seq) {
         return Err(refused("the repository was made public again after it went private"));
     }
     match done_seq(root, &slot)? {
@@ -229,11 +258,11 @@ pub(crate) fn resume(root: &Path) -> io::Result<usize> {
             _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "purge journal entry is corrupt")),
         };
         let p = Purge::parse(bytes)?;
-        p.check(root, None)?;
+        let account = p.check(root, None)?;
         if p.slot(scoped) != slot {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "purge journal entry is misplaced"));
         }
-        if done_seq(root, &slot)?.is_some_and(|done| done >= p.seq) || newest_public(root, &p.base(scoped))?.is_some_and(|public| public > p.seq) {
+        if done_seq(root, &slot)?.is_some_and(|done| done >= p.seq) || newest_public(root, &p, &p.base(scoped), &account)?.is_some_and(|public| public > p.seq) {
             clear(root, &slot)?;
         } else {
             finish(root, &p, scoped, &slot)?;
@@ -524,38 +553,67 @@ mod tests {
         assert!(holds(&w.root, SECRET) && holds(&w.root, OLDER));
     }
 
-    // a Git repository record as core/git/remote/src/record.rs writes one
-    fn record(public: bool, seq: u64) -> Vec<u8> {
-        let mut w = crate::codec::Writer::default();
-        w.raw(b"CGM1");
-        w.raw(&[1; 32]);
-        w.str("demo");
-        w.str("ann");
-        w.bool(public);
-        w.str("");
-        w.u64(0);
-        w.str("main");
-        w.u64(seq);
-        w.u64(1);
-        w.raw(&[2; 32]);
-        let mut b = w.buf;
-        b.extend_from_slice(&[3; 64]);
-        b
+    // a Git repository record as core/git/remote/src/record.rs writes one,
+    // signed by `by`
+    fn record(w: &World, public: bool, seq: u64, by: &dyn crate::keys::KeySigner) -> Vec<u8> {
+        let mut x = crate::codec::Writer::default();
+        x.raw(b"CGM1");
+        x.raw(&w.c.owner());
+        x.str("Demo");
+        x.str("ann");
+        x.bool(public);
+        x.str("");
+        x.u64(0);
+        x.str("main");
+        x.u64(seq);
+        x.u64(1);
+        x.raw(&by.public());
+        let mut body = x.buf;
+        let mut m = META_CONTEXT.to_vec();
+        m.extend_from_slice(&body);
+        let sig = by.sign(&m);
+        body.extend_from_slice(&sig);
+        body
+    }
+
+    fn put_record(w: &World, name: &str, bytes: &[u8]) {
+        w.store.put(&format!("{}git/pub/demo/meta/{name}", w.ns), bytes).unwrap();
     }
 
     #[test]
     fn a_purge_older_than_the_repository_going_public_again_is_refused() {
         let w = world();
-        assert_eq!(record_says(&record(true, 4)), Some((true, 4)));
+        let device = w.c.device_key();
+        assert!(record_of(&record(&w, true, 4, device.as_ref())).is_some_and(|r| r.public && r.seq == 4));
         // private at 3, public again at 4 from another device: the stale
         // purge for 3 leaves the public copy
-        w.store.put(&format!("{}git/pub/demo/meta/private3", w.ns), &record(false, 3)).unwrap();
-        w.store.put(&format!("{}git/pub/demo/meta/public4", w.ns), &record(true, 4)).unwrap();
+        put_record(&w, "private3", &record(&w, false, 3, device.as_ref()));
+        put_record(&w, "public4", &record(&w, true, 4, device.as_ref()));
         let e = put(&w, &purge(&w, "git/pub/demo/", 3)).unwrap_err();
         assert!(e.to_string().contains("made public again"), "{e}");
         assert!(holds(&w.root, SECRET) && holds(&w.root, OLDER));
         // private again at 5: that purge runs
         put(&w, &purge(&w, "git/pub/demo/", 5)).unwrap();
+        assert!(!holds(&w.root, SECRET) && !holds(&w.root, OLDER));
+    }
+
+    #[test]
+    fn a_made_up_public_record_does_not_hold_a_purge_back() {
+        let w = world();
+        let device = w.c.device_key();
+        let stranger = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        // signed by no device of the account
+        put_record(&w, "stranger", &record(&w, true, 99, &stranger));
+        // a device's signature, but numbered past any real record
+        put_record(&w, "huge", &record(&w, true, u64::MAX, device.as_ref()));
+        // the signature broken
+        let mut broken = record(&w, true, 98, device.as_ref());
+        let last = broken.len() - 1;
+        broken[last] ^= 1;
+        put_record(&w, "broken", &broken);
+        // not a record at all
+        put_record(&w, "junk", b"CGM1 not a record");
+        put(&w, &purge(&w, "git/pub/demo/", 3)).unwrap();
         assert!(!holds(&w.root, SECRET) && !holds(&w.root, OLDER));
     }
 
