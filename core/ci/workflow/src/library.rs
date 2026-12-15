@@ -979,14 +979,14 @@ pub fn labels_allowed(labels: &[String], author: Author) -> bool {
 /// `commonty` account, their definitions in this repository
 pub const FLEET_OWNER: &str = "commonty";
 pub const FLEET_NIXOS: &str = "commonty/nixos";
-pub const FLEET_DIR: &str = "core/ci/workflow/fleet";
+pub const FLEET_DIR: &str = "core/ci/workflow/src/fleet";
 pub const FLEET: &[(&str, &str)] = &[
-    ("nixos", include_str!("../fleet/nixos.yml")),
-    ("commonty", include_str!("../fleet/commonty.yml")),
-    ("ubuntu-slim", include_str!("../fleet/ubuntu-slim.yml")),
-    ("ubuntu-full", include_str!("../fleet/ubuntu-full.yml")),
-    ("android", include_str!("../fleet/android.yml")),
-    ("windows-lean", include_str!("../fleet/windows-lean.yml")),
+    ("nixos", include_str!("fleet/nixos.yml")),
+    ("commonty", include_str!("fleet/commonty.yml")),
+    ("ubuntu-slim", include_str!("fleet/ubuntu-slim.yml")),
+    ("ubuntu-full", include_str!("fleet/ubuntu-full.yml")),
+    ("android", include_str!("fleet/android.yml")),
+    ("windows-lean", include_str!("fleet/windows-lean.yml")),
 ];
 
 /// The fleet's definitions, read
