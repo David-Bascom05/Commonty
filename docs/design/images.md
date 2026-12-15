@@ -406,7 +406,7 @@ Computers, Images (a view beside the computers list):
   The bare `windows` image stays an internal base. Until the system account
   can be made (ci.md, Not yet), they are signed by the fleet's admin key,
   as public fleet files are (storage.md).
-- Their definitions are YAML files in `core/ci/workflow/fleet/` (the
+- Their definitions are YAML files in `core/ci/workflow/src/fleet/` (the
   repository keeps no top-level `.commonty`; inside the crate, so its tests
   read them and `library::fleet()` carries them) that name their existing
   Nix recipes, the flake checks that build them per use (`recipe: core/ci/images/ubuntu-full`), allowed
