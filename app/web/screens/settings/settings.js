@@ -483,8 +483,8 @@ function developer() {
     list.replaceChildren(...devState.programs.map((p) => {
       const row = el("c-row", {
         icon: "code", title: p.name, meta: `${p.services.join(", ")}${p.photos ? ` (Photos: ${p.photos})` : ""}${p.last ? ` · ${when(p.last)}` : ""} · ${p.path}`,
-        badge: p.allowed ? "Allowed" : undefined, badgeTone: "green",
-        action: p.allowed ? "Stop" : undefined,
+        badge: p.allowed || p.remembered ? "Allowed" : undefined, badgeTone: "green",
+        action: p.allowed || p.remembered ? "Stop" : undefined,
       });
       row.classList.add("program");
       row.dataset.key = p.key;

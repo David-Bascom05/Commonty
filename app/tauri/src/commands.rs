@@ -343,7 +343,7 @@ pub fn agent(
     use commonty_app_core::agent::Agent as Do;
     let action = Do::parse(action)?;
     match action {
-        Do::State => Ok(agent.state(&device)),
+        Do::State => Ok(agent.state(&app)),
         Do::TurnOn => {
             device.activity();
             crate::agent::turn_on(&app, pin.as_ref().map(|p| p.as_str())).inspect_err(|e| eprintln!("developer settings: not turned on: {e}"))
@@ -357,12 +357,12 @@ pub fn agent(
             // for Photos, how much the person chose: read unless they said add
             let grant = write.map(|write| commonty_agent::proto::Grant { write, albums: albums.clone() });
             agent.answer(id, allow, grant);
-            Ok(agent.state(&device))
+            Ok(agent.state(&app))
         }
         Do::Stop { key } => {
             device.activity();
             agent.stop(&key);
-            Ok(agent.state(&device))
+            Ok(agent.state(&app))
         }
     }
 }

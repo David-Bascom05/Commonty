@@ -5,6 +5,7 @@
 //! asks the person in its window. Locking ends everything
 use crate::device::Device;
 use commonty_agent::proto::{Grant, Request, Risk, Service};
+use commonty_agent::peer::Program;
 use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_agent::{install, ipc};
 use commonty_app_core::commands::{Mail, MailFilter};
@@ -40,6 +41,8 @@ pub struct Agent {
     left: Mutex<Vec<String>>,
     // every question put, in its own words (the agent test counts them)
     history: Mutex<Vec<String>>,
+    // the key the kept Allows are sealed under, for the sitting it was opened in
+    kept_key: Mutex<Option<(u64, zeroize::Zeroizing<[u8; 32]>)>>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -155,12 +158,155 @@ impl Backend for AppBackend {
         }
     }
 
+    fn remembered(&self, p: &Program, s: Service) -> Option<Option<Grant>> {
+        let kept = Kept::read(&self.app)?;
+        kept.programs.into_iter().find(|k| k.is(p))?.services.remove(&s)
+    }
+
+    fn remember(&self, p: &Program, s: Service, g: Option<&Grant>) {
+        let Some(mut kept) = Kept::read(&self.app) else { return };
+        match kept.programs.iter_mut().find(|k| k.is(p)) {
+            Some(k) => {
+                k.services.insert(s, g.cloned());
+            }
+            None => {
+                if kept.programs.len() >= MOST_KEPT {
+                    kept.programs.remove(0);
+                }
+                kept.programs.push(KeptProgram { path: p.path.clone(), digest: p.digest.clone(), services: BTreeMap::from([(s, g.cloned())]) });
+            }
+        }
+        if let Err(e) = kept.write(&self.app) {
+            eprintln!("developer settings: the Allow not kept: {e}");
+        }
+    }
+
+    fn forget(&self, key: &str) -> bool {
+        let Some(mut kept) = Kept::read(&self.app) else { return false };
+        let before = kept.programs.len();
+        kept.programs.retain(|k| k.program().key() != key);
+        before != kept.programs.len() && kept.write(&self.app).is_ok()
+    }
+
     fn changed(&self) {
         tell(&self.app);
     }
 
     fn username(&self) -> Option<String> {
         self.app.state::<Device>().bound().filter(|b| !b.joining).map(|b| b.username)
+    }
+}
+
+/// Programs remembered at once: the oldest goes first
+const MOST_KEPT: usize = 100;
+
+/// An Allow kept past the lock (agent.md, Remembered), for a program known
+/// by its file and bytes; a program known by its process is never kept
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+struct KeptProgram {
+    path: std::path::PathBuf,
+    digest: String,
+    /// each service allowed, with what Photos was allowed
+    services: BTreeMap<Service, Option<Grant>>,
+}
+
+impl KeptProgram {
+    fn program(&self) -> Program {
+        Program { path: self.path.clone(), digest: self.digest.clone(), process: None }
+    }
+    fn is(&self, p: &Program) -> bool {
+        p.process.is_none() && !p.digest.is_empty() && p.path == self.path && p.digest == self.digest
+    }
+}
+
+/// The kept Allows, on this device alone (`agent/kept`), with a MAC under a
+/// key sealed to the device key: a program of this user that writes the
+/// file cannot add itself, and nothing is read while the app is locked
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Kept {
+    programs: Vec<KeptProgram>,
+}
+
+const KEPT_MAC: &str = "commonty agent kept allows v1";
+
+impl Kept {
+    fn dir(app: &AppHandle) -> std::path::PathBuf {
+        app.state::<Device>().dir.join("agent")
+    }
+
+    // the MAC key, opened with the device key once a sitting
+    fn key(app: &AppHandle) -> Option<zeroize::Zeroizing<[u8; 32]>> {
+        let device = app.state::<Device>();
+        let agent = app.state::<Agent>();
+        let epoch = device.session()?;
+        let mut held = guard(&agent.kept_key);
+        if let Some((e, k)) = held.as_ref() {
+            if *e == epoch {
+                return Some(k.clone());
+            }
+        }
+        let dir = Self::dir(app);
+        let device_key = device.with_client(|c| Ok(c.device_key())).ok()?;
+        let key: zeroize::Zeroizing<[u8; 32]> = match std::fs::read(dir.join("key.sealed")) {
+            Ok(b) => {
+                let open = zeroize::Zeroizing::new(device_key.unseal(&b).ok()?);
+                zeroize::Zeroizing::new(open.as_slice().try_into().ok()?)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let k: [u8; 32] = commonty_storage::crypto::random_bytes().ok()?;
+                let sealed = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).ok()?;
+                commonty_agent::server::private_dir(&dir).ok()?;
+                commonty_storage::boxes::atomic_write(&dir, "key.sealed", &sealed, None).ok()?;
+                zeroize::Zeroizing::new(k)
+            }
+            Err(_) => return None,
+        };
+        *held = Some((epoch, key.clone()));
+        Some(key)
+    }
+
+    fn mac(key: &[u8; 32], body: &[u8]) -> String {
+        let k = blake3::derive_key(KEPT_MAC, key);
+        blake3::keyed_hash(&k, body).to_hex().to_string()
+    }
+
+    /// None while locked or when the device key will not open; a file that
+    /// does not check is nothing kept
+    fn read(app: &AppHandle) -> Option<Kept> {
+        let key = Self::key(app)?;
+        let Ok(b) = std::fs::read(Self::dir(app).join("kept")) else { return Some(Kept::default()) };
+        let v: Value = serde_json::from_slice(&b).unwrap_or(Value::Null);
+        let body = v["programs"].to_string();
+        let ok = v["mac"].as_str().is_some_and(|m| m == Self::mac(&key, body.as_bytes()));
+        if !ok {
+            eprintln!("developer settings: the kept Allows do not check; none kept");
+            return Some(Kept::default());
+        }
+        let programs: Vec<KeptProgram> = serde_json::from_value(v["programs"].clone()).unwrap_or_default();
+        Some(Kept { programs })
+    }
+
+    fn write(&self, app: &AppHandle) -> Result<(), String> {
+        let key = Self::key(app).ok_or("locked")?;
+        let programs = serde_json::to_value(&self.programs).map_err(|e| e.to_string())?;
+        let mac = Self::mac(&key, programs.to_string().as_bytes());
+        let dir = Self::dir(app);
+        commonty_agent::server::private_dir(&dir).map_err(|e| e.to_string())?;
+        let body = serde_json::to_vec(&json!({ "programs": programs, "mac": mac })).map_err(|e| e.to_string())?;
+        commonty_storage::boxes::atomic_write(&dir, "kept", &body, None).map_err(|e| e.to_string())
+    }
+
+    /// Developer settings' rows for programs kept but not yet seen this sitting
+    fn rows(app: &AppHandle) -> Vec<commonty_agent::gate::Row> {
+        Self::read(app).map(|k| k.programs).unwrap_or_default().iter().map(|k| {
+            let p = k.program();
+            commonty_agent::gate::Row {
+                key: p.key(), name: p.name(), path: p.shown_path(),
+                services: k.services.keys().map(|s| s.name().to_string()).collect(),
+                last: 0, allowed: false, remembered: true,
+                photos: k.services.get(&Service::Photos).cloned().flatten().map(|g| g.words()),
+            }
+        }).collect()
     }
 }
 
@@ -266,8 +412,18 @@ impl Agent {
     }
 
     /// What Developer settings shows
-    pub fn state(&self, device: &Device) -> Value {
-        let rows = guard(&self.server).as_ref().map(|s| s.rows()).unwrap_or_default();
+    pub fn state(&self, app: &AppHandle) -> Value {
+        let device = app.state::<Device>();
+        let mut rows = guard(&self.server).as_ref().map(|s| s.rows()).unwrap_or_default();
+        // kept Allows show while the app can read them (unlocked, the setting on)
+        if device.settings().developer {
+            for k in Kept::rows(app) {
+                match rows.iter_mut().find(|r| r.key == k.key) {
+                    Some(r) => r.remembered = true,
+                    None => rows.push(k),
+                }
+            }
+        }
         let question = guard(&self.asking).queue.front().map(|(id, q)| {
             let photos = matches!(q, Question::Use { service: Service::Photos, .. });
             // for Photos the person chooses how much: these albums to choose from
@@ -339,7 +495,7 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     commonty_git::lfs::install();
     agent.open(app)?;
     device.set_developer(true)?;
-    Ok(agent.state(&device))
+    Ok(agent.state(app))
 }
 
 /// Turned off: the door closed, every program cut off, the commands and the
@@ -348,9 +504,13 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     let device = app.state::<Device>();
     let agent = app.state::<Agent>();
     agent.close();
+    // nothing kept for when it is turned on again: every program is asked anew
+    if let Err(e) = Kept::default().write(app) {
+        eprintln!("developer settings: the kept Allows not cleared: {e}");
+    }
     device.set_developer(false)?;
     let to = install::bin_dir().map_err(|e| e.to_string())?;
     let home = install::home().map_err(|e| e.to_string())?;
     install::uninstall(&to, &home).map_err(|e| e.to_string())?;
-    Ok(agent.state(&device))
+    Ok(agent.state(app))
 }

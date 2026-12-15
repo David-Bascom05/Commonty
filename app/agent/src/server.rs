@@ -78,6 +78,17 @@ pub trait Backend: Send + Sync + 'static {
         _confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         Err("Photos is not served here".into())
     }
+    /// An Allow kept past the lock (agent.md, Remembered): for a program
+    /// known by its file, Some with what Photos was allowed (None elsewhere)
+    fn remembered(&self, _p: &Program, _s: Service) -> Option<Option<Grant>> {
+        None
+    }
+    /// An Allow to keep past the lock, for a program known by its file
+    fn remember(&self, _p: &Program, _s: Service, _g: Option<&Grant>) {}
+    /// Stop: what was kept for the program (by its key) goes; true when any was
+    fn forget(&self, _key: &str) -> bool {
+        false
+    }
     /// Developer settings' list changed
     fn changed(&self) {}
     /// The account's username, told to each program that is allowed in
@@ -293,8 +304,9 @@ impl Server {
         if let Some(p) = &p {
             self.cut(|c| &c.program == p);
         }
+        let kept = self.backend.forget(key);
         self.backend.changed();
-        p.is_some()
+        p.is_some() || kept
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -367,10 +379,18 @@ impl Server {
         if let Question::Use { service, .. } = &q {
             g.answer(&p, *service, yes);
         }
-        if let Some(c) = chosen {
+        if let Some(c) = chosen.clone() {
             g.grant(&p, c);
         }
+        // kept past the lock: the program asks once, not once a sitting
+        let keep = match &q {
+            Question::Use { service, .. } if yes && p.process.is_none() && g.allowed(&p, *service) => Some(*service),
+            _ => None,
+        };
         drop(g);
+        if let Some(service) = keep {
+            self.backend.remember(&p, service, chosen.as_ref());
+        }
         self.backend.changed();
         Ok(yes)
     }
@@ -398,14 +418,29 @@ impl Server {
         }
         let Some(epoch) = self.wait_unlocked(&mut s, hello.interactive) else { return };
         let service = hello.service;
+        // an Allow kept from an earlier sitting, read before the gate is held
+        let kept = if program.process.is_none() { self.backend.remembered(&program, service) } else { None };
         let (permit, decided) = {
             let mut gate = guard(&self.gate);
             let session = self.backend.session();
             gate.session(session);
             if session != Some(epoch) || self.stopped.load(Ordering::SeqCst) { return; }
             let Some(revision) = gate.revision(&program) else { return };
-            (Permit { epoch, revision }, gate.decide(&program, service))
+            let mut decided = gate.decide(&program, service);
+            if decided == Decision::Ask {
+                if let Some(grant) = kept.clone() {
+                    gate.answer(&program, service, true);
+                    if let Some(g) = grant {
+                        gate.grant(&program, g);
+                    }
+                    decided = gate.decide(&program, service);
+                }
+            }
+            (Permit { epoch, revision }, decided)
         };
+        if decided == Decision::Allowed && kept.is_some() {
+            self.backend.changed();
+        }
         let allowed = match decided {
             Decision::Allowed => true,
             Decision::Denied => false,
@@ -587,6 +622,7 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     struct TestBackend(AtomicU64);
     impl Backend for TestBackend {
@@ -610,6 +646,64 @@ mod tests {
             next: AtomicU64::new(1), raised: Mutex::new(None), open: std::sync::atomic::AtomicUsize::new(0),
         });
         (server, backend, program, Permit { epoch: 1, revision: 0 })
+    }
+
+    // David, 2026-12-15: `commonty computer list` asked in the app every
+    // time. An Allow lasted only the sitting, and closing the window locks,
+    // so each run after it was a new sitting and a new question. Now one
+    // Allow is kept for the program's file: asked once, across locks, until Stop
+    #[cfg(unix)]
+    #[test]
+    fn one_allow_lasts_across_calls_and_locks_until_stop() {
+        #[derive(Default)]
+        struct Keeping {
+            epoch: AtomicU64,
+            asked: AtomicU64,
+            kept: Mutex<BTreeMap<String, Vec<Service>>>,
+        }
+        impl Backend for Keeping {
+            fn session(&self) -> Option<u64> { Some(self.epoch.load(Ordering::SeqCst)) }
+            fn show_unlock(&self) {}
+            fn ask(&self, _: &Question) -> bool {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+            fn serve(&self, req: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                assert_eq!(req, Request::ComputersList);
+                Ok(Reply::Json(json!([])))
+            }
+            fn remembered(&self, p: &Program, s: Service) -> Option<Option<Grant>> {
+                guard(&self.kept).get(&p.key()).is_some_and(|k| k.contains(&s)).then_some(None)
+            }
+            fn remember(&self, p: &Program, s: Service, _: Option<&Grant>) {
+                guard(&self.kept).entry(p.key()).or_default().push(s);
+            }
+            fn forget(&self, key: &str) -> bool {
+                guard(&self.kept).remove(key).is_some()
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let backend = Arc::new(Keeping { epoch: AtomicU64::new(1), ..Default::default() });
+        let server = Server::start(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let list = || {
+            let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
+            c.call(&Request::ComputersList).unwrap();
+        };
+        list();
+        list();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "two calls from one program: one question");
+        // locked and unlocked again (the window closed): a new sitting
+        backend.epoch.store(2, Ordering::SeqCst);
+        list();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "kept across the lock");
+        let key = server.rows().first().map(|r| r.key.clone()).unwrap();
+        assert!(server.stop_program(&key));
+        list();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 2, "Stop forgets it: asked again");
+        list();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 2);
+        server.stop();
     }
 
     // computers.connect: the program's own connection carries the bytes,

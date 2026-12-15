@@ -37,9 +37,12 @@ terminal borrows the app's unlocked session instead:
    settings is off, the command says so and stops; it never falls back to
    keys on disk.
 3. The first time a program asks, the app shows "<Program> wants to use
-   <Services>", the program's path under it, with Allow and Deny. Either
-   answer lasts until the app locks or Stop, for that program and
-   everything it starts, however often it runs meanwhile.
+   <Services>", the program's path under it, with Allow and Deny. Allow,
+   for a program known by its file (Who is asking), is remembered on this
+   device until Stop or Developer settings is turned off, across locks and
+   restarts (Remembered); for one known by its process it lasts until the
+   app locks. Deny lasts until the app locks. Either covers that program
+   and everything it starts, however often it runs meanwhile.
 4. Risky steps ask every time, saying what they do: a force-push (the branch
    and how many commits it replaces; moving a tag is one), deleting a
    branch or tag with a push, making a repository public, going private
@@ -254,6 +257,29 @@ of the same user already running:
 - Developer settings' on or off is in the app's settings file; a program of
   the user's that turns it on there still gets every program asked about.
 
+## Remembered
+
+David, 2026-12-15: `commonty computer list` asked in the app on every
+run. The program was the same each time (the terminal, by its file and
+bytes); the Allow was not. It lasted the sitting, and closing the window
+locks, so each run after it was a new sitting and a new question.
+
+- An Allow for a program known by its file (path and SHA-256) is kept on
+  this device in `agent/kept`, with which services and, for Photos, what
+  it may reach. Later sittings take it at the connection's start without
+  asking (`Backend::remembered`), into that sitting's approvals: locking
+  still ends every approval and connection, and nothing is served while
+  locked. A program known by its process is never kept.
+- The file carries a MAC under a key sealed to the device key
+  (`agent/key.sealed`), opened once a sitting: a program of this user that
+  writes the file cannot add itself, and a file that does not check is
+  nothing kept. It never leaves the device and is not in the account.
+- Developer settings lists kept programs with the others, Allowed, with
+  Stop: Stop forgets it, and its next run is asked again. Turning
+  Developer settings off forgets every one.
+- At most 100 programs are kept; the oldest goes first.
+- Risky steps still ask every time (Using it, 4).
+
 ## Locked, and asking
 
 - Locked: nothing is served. A command at a terminal (`interactive`: its
@@ -346,7 +372,9 @@ Modelled in Lean (`proofs/model/Agent/Edge.lean` and `Authorization.lean`):
   the edge admits is one of the listed services' requests, and none of
   them is an account action.
 - Nothing is served while locked: a locked app admits no request; locking
-  leaves no approval, no denial and no connection.
+  leaves no approval, no denial and no connection. A remembered Allow comes
+  back only into an unlocked sitting, for its own program and service
+  (`admit_locked_nothing`, `admit_only_kept`).
 - A request is served only for a program allowed for its service, and a
   risky one only after its own Allow.
 - Missed polling cannot preserve stale consent; Stop followed by reapproval
@@ -369,10 +397,12 @@ Picked while building (2026-12-05), for David to review:
   command (`core/cli`) is also `commonty`; they never meet on a member's
   computer, but on the admin's they would. Renaming the admin's to
   `commonty-admin` is the suggestion.
-- Deny lasts until the app locks, like Allow.
+- Deny lasts until the app locks. Allow is remembered (Remembered), for a
+  program known by its file.
 - A background command never brings the unlock window up; only one at a
   terminal does.
-- The programs list lives in memory: it starts empty with the app.
+- The programs list lives in memory: it starts with the kept programs
+  (Remembered) and the rest come as they ask.
 - Files never reach `mail/` or `git/`: mail and repositories have their own
   services, with their own asks.
 - A file through `files.put` is at most 4 GB; `files.get` reads it whole in
