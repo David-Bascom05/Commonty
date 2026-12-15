@@ -1,9 +1,9 @@
 # Images
 
-Status: proposed 2026-12-15 from David's decisions (one image library for
-CI runners and remote computers; private images on Any box computers; a
-repository's own images found by itself); the rest is a proposal for
-David to review. Nothing built. Decisions for David are at the end.
+Status: designed 2026-12-15 (David's decisions: one image library for CI
+runners and remote computers; private images on Any box computers; a
+repository's own images found by itself; Windows computers on the owner's
+licensed box only). Being built.
 
 One library of machine images. A CI job's `runs-on` and a new remote
 computer both pick from it. It replaces the fleet's hard-coded runner
@@ -326,6 +326,26 @@ box's owner can see the image's recipe: its packages and setup scripts.
     and the image's login message shows one line from it on every SSH
     login.
 - Cloning keeps the clone on its source's version.
+
+### Windows computers
+
+Decided by David 2026-12-15:
+
+- A Windows computer runs only on its owner's own box, and only one whose
+  firmware holds a Windows licence (MSDM), activated with that key as CI's
+  Windows images are (ci.md, Windows). Never on Any box, never on another
+  member's box, whatever their attestation.
+- While it runs it holds the box's one Windows slot ("one instance ... on
+  one device"). A Windows CI job placed there waits, or goes to another
+  licensed box; a running Windows job keeps the slot until it ends, and
+  the computer starts after it. A stopped Windows computer holds nothing.
+- Its system disk is built on that box from the image, with the box's own
+  key; the key never leaves the box, and the image's scrub and scan run as
+  for CI. A Windows computer cannot move: if its box is lost it waits for
+  that box (or a Reset onto another licensed box of the owner's).
+- Windows has no virtio-serial driver, so there is no guest agent: the seed
+  (login, SSH key, networks) is a raw disk read at first boot, as a CI
+  job's request is, and Save now is crash-consistent only.
 - A game server is a computer whose image is the game's (games.md): game
   images are library entries too.
 
@@ -396,8 +416,3 @@ Computers, Images (a view beside the computers list):
   NixOS, Ubuntu and Windows; Debian and Fedora can be added as bases later,
   shaped as Ubuntu is. Templates from a devcontainer.json become an import
   into a Saved image; templates from a saved computer are Clone.
-
-## Decisions for David
-
-- Windows computers: allow them only on the owner's own licensed box,
-  holding that box's one Windows slot (and so its Windows CI) while running?

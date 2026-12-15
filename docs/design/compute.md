@@ -74,6 +74,10 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Boxes report the largest computer they can hold. A computer moves only
   when its box fails or leaves.
 - No GPU or vGPU access yet.
+- Windows computers (decided by David 2026-12-15): only on the owner's own
+  box with a Windows licence in its firmware, holding that box's one
+  Windows slot while running; Windows CI then waits or uses another
+  licensed box (images.md, Windows computers).
 
 ## Sites (hosting)
 
