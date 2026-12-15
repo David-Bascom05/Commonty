@@ -742,7 +742,7 @@ function openImport() {
       pic.style.setProperty("--h", hue(t.name));
       return el("li", {}, keep, pic,
         el("span", { className: "w" }, el("span", { className: "fields" }, name, year),
-          el("span", { className: "file", text: [file, bytes ? size(bytes) : null, what].filter(Boolean).join(" · ") })));
+          el("span", { className: "file", text: [file, bytes ? size(bytes) : null, what].filter(Boolean).join(" · "), title: t.files.map((f) => f.name).join(", ") })));
     }));
     list.hidden = !s.plan.length;
     addBtn.textContent = count();
