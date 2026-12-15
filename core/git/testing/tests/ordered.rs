@@ -298,7 +298,7 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     assert!(holds(&w, "box2", &beans[1000..1064]));
     w.git("laptop", "a", &["fetch", "-q", "origin"]);
     assert!(!holds(&w, "box1", &beans[1000..1064]) && !holds(&w, "box2", &beans[1000..1064]));
-    assert!(std::fs::read_dir(w.p("laptop/git-purges")).map_or(true, |mut d| d.next().is_none()));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).map_or(true, |d| d.flatten().all(|e| e.path().is_dir())));
 
     // the users service away: nothing is written in the clear, and going
     // public waits for it

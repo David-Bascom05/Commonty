@@ -93,10 +93,15 @@ leave the boxes once the encrypted copy is safe.
   private) purges only while the users service says its private record is
   current.
 - A public repository's files deleted while it stays public (a deleted CI
-  run's outputs) are public plaintext too: the device puts a history purge,
-  signed the same way, and each box drops the retained versions under
-  `git/pub/<repo>/` whose file is no longer live, and their content; live
-  files stay. Written down and tried again until every box took it.
+  run's outputs, a release's assets, a cache, a package) are public
+  plaintext too. The device puts a history purge naming exactly those
+  files' versions (each Git LFS part by its name and hash, at most 4096 a
+  purge), signed the same way; each box drops the retained versions named,
+  but never one whose file is live with those bytes, nor anything under
+  `meta/`, and their content unless another name holds it. Replayed later,
+  it drops nothing it did not name. Written down and tried again until
+  every box took it; dropped only once the repository is confirmed private
+  (its whole copy is purged then), never for want of a record.
 
 ### Writing in the clear
 
