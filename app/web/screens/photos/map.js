@@ -11,6 +11,8 @@ import { invoke, go, fail } from "../../app.js";
 import { ready, side, tileBase } from "./photos.js";
 
 const VENDOR = new URL("../../vendor/", import.meta.url).href;
+// the glyph ranges vendor/protomaps/fonts holds (Latin, Greek, Cyrillic, punctuation)
+const SHIPPED = new Set(["0-255", "256-511", "512-767", "768-1023", "1024-1279", "1280-1535", "7680-7935", "7936-8191", "8192-8447", "8448-8703", "8704-8959"].map((r) => `${r}.pbf`));
 // a fresh one each time: MapLibre hands the data to its worker, which leaves a shared one detached
 const empty = () => new ArrayBuffer(0);
 
@@ -31,7 +33,10 @@ function maplibre() {
       if (path.startsWith("world/")) return { data: (await get(`${tileBase()}w/${path.slice(6)}`)) ?? empty() };
       // glyphs: Latin, Greek and Cyrillic ship with the app; every other script from the fleet's glyph pack
       const font = path.slice(7);
-      return { data: (await get(`${VENDOR}protomaps/fonts/${font}`)) ?? (await get(`${tileBase()}f/${font}`)) ?? empty() };
+      // only a range the app ships is asked of its files (a missing one
+      // answers with the page itself, which MapLibre cannot read)
+      const shipped = SHIPPED.has(font.slice(font.lastIndexOf("/") + 1));
+      return { data: (shipped ? await get(`${VENDOR}protomaps/fonts/${font}`) : null) ?? (await get(`${tileBase()}f/${font}`)) ?? empty() };
     });
     return m;
   }, (e) => { lib = null; throw e; });

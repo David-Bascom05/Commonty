@@ -1079,8 +1079,8 @@ fn desktop() -> Vec<Step> {
         // can draw (videos, HEIC: David's library, 2026-12-14, a screen of
         // empty space under its first month): each drawn as what it is,
         // nothing on screen left empty
-        s("PhotosNoTiles", "__w.world({ photosNoTiles: true }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc || sc.scrollTop > 0) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); const none = on.filter((t) => t.classList.contains('none')); window.__note = `${on.length} tiles on screen, ${none.length} without a picture`; return on.length > 10 && none.length > 10 && on.every((t) => t.querySelector('img') || (t.classList.contains('none') && getComputedStyle(t).backgroundColor !== 'rgba(0, 0, 0, 0)' && t.querySelector('.icon'))) && none.some((t) => t.querySelector('.ph-dur')); })()"),
-        s("PhotosNoTilesDone", "__w.world({ photosNoTiles: false }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=document.querySelectorAll('.ph-tile img').length > 10 && !document.querySelector('.ph-tile.none')"),
+        s("PhotosNoTiles", "__w.world({ photosNoTiles: true }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc || sc.scrollTop > 0) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); const none = on.filter((t) => t.classList.contains('none')); window.__note = `${on.length} tiles on screen, ${none.length} without a picture`; return on.length > 10 && none.length > 10 && on.every((t) => t.querySelector('img') || (t.classList.contains('none') && getComputedStyle(t).backgroundColor !== 'rgba(0, 0, 0, 0)' && t.querySelector('.icon'))) && none.some((t) => t.querySelector('.ph-dur')); })()"),
+        s("PhotosNoTilesDone", "__w.world({ photosNoTiles: false }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=document.querySelectorAll('.ph-tile img').length > 10 && !document.querySelector('.ph-tile.none')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // shared albums (photos.md, Sharing): the list, an album, a photo,
         // adding and taking out photos, and who sees it, each timed
@@ -1598,7 +1598,7 @@ fn walk_month(m: u32) -> Value {
 fn photos(action: &Value) -> Result<Value, String> {
     let month_of = |k: u32| 202512 - (k / 12) * 100 - (k % 12);
     match action["do"].as_str().unwrap_or("") {
-        "session" => Ok(json!({ "token": "walk" })),
+        "session" => Ok(json!({ "token": walk_token() })),
         "openHidden" | "closeHidden" => Ok(json!({ "ok": true })),
         "importState" => {
             let running = IMPORTING.load(Ordering::SeqCst);
@@ -1620,7 +1620,7 @@ fn photos(action: &Value) -> Result<Value, String> {
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
         "month" => Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32)),
-        "open" => Ok(json!({ "token": "walk", "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
+        "open" => Ok(json!({ "token": walk_token(), "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "place": { "lat": 42.36, "lon": -71.06 }, "from": "Imported from Ente", "caption": null })),
         "albums" => Ok(json!([{ "id": "a".repeat(32), "name": "Grandma 90", "count": 86, "cover": photo_id(202512, 3), "items": [] },
@@ -1656,6 +1656,9 @@ static PHOTOS_NO_PLACES: AtomicBool = AtomicBool::new(false);
 // HEIC): what David's library opened on
 static PHOTOS_NO_TILES: AtomicBool = AtomicBool::new(false);
 const NO_TILES: u32 = 120;
+// an opening of its own while it lasts: no picture the window decoded
+// before stands in for one the grid cannot have
+fn walk_token() -> &'static str { if PHOTOS_NO_TILES.load(Ordering::SeqCst) { "walk-nt" } else { "walk" } }
 fn no_tile(month: u32, i: u32) -> bool { PHOTOS_NO_TILES.load(Ordering::SeqCst) && month == 202512 && i < NO_TILES }
 // A device that keeps nothing (photos.md, Browsing): each month's pack of
 // tiles read from the boxes the first time it is drawn, PACK_FETCH each, as
@@ -1844,7 +1847,7 @@ fn walk_pictures() {
 
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
-    if parts.next() != Some("walk") { return Err("no such picture".into()); }
+    if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
     let size = parts.next().unwrap_or("");
     let rest = parts.next().unwrap_or("");
     let id = rest.rsplit('/').next().unwrap_or("");

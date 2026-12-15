@@ -156,7 +156,7 @@
 }
 
 /* Add to Movies: a popup centred over the library (movies.js, openImport) */
-.mv-layer { position: fixed; inset: var(--header) 0 0 0; z-index: 40; display: grid; place-items: center; padding: 24px; }
+.mv-layer { position: fixed; inset: var(--header) 0 0 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .mv-layer > .mv-veil { position: absolute; inset: 0; z-index: 0; }
 .mv-pop { position: relative; z-index: 1; width: 700px; max-width: 100%; max-height: 100%; display: flex; flex-direction: column; background: var(--paper); border-radius: var(--r-xl); box-shadow: 0 2px 4px rgba(22, 48, 79, .08), 0 24px 64px rgba(15, 31, 51, .35); overflow: hidden; }
 .mv-pop-head { display: flex; align-items: center; gap: 12px; padding: 20px 24px 12px; }
