@@ -43,6 +43,8 @@ pub struct Row {
     pub last: u64,
     /// allowed now: Stop is offered
     pub allowed: bool,
+    /// its Allow is kept past the lock (agent.md, Remembered): Stop is offered
+    pub remembered: bool,
     /// what it may do in Photos, in words, while allowed there
     pub photos: Option<String>,
 }
@@ -231,6 +233,7 @@ impl Gate {
                     services: services.iter().map(|s| s.name().to_string()).collect(),
                     last: u.last,
                     allowed: self.allowed.get(p).is_some_and(|a| !a.is_empty()),
+                    remembered: false,
                     photos: self.grant_of(p, Service::Photos).map(|g| g.words()),
                 }
             })

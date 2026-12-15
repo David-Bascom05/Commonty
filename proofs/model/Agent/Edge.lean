@@ -16,6 +16,8 @@ the connections, each opened in a sitting. `edge` is what one request on one con
 * `runs_only_allowed`: it runs only for a program allowed for the request's service.
 * `risky_asks`: a risky request runs only once the person allowed that very request.
 * `lock_clears`: locking leaves no approval and no connection.
+* `admit_locked_nothing`, `admit_only_kept`: an Allow kept past the lock (Remembered) comes
+  back only into an unlocked sitting, and only for the program and service it was kept for.
 * `account_names_refused`: the account actions' own names parse to nothing.
 -/
 
@@ -200,6 +202,29 @@ theorem risky_asks (s : State) (c : Conn) (w : String) (r : Req) (hr : r.risky =
 
 theorem lock_clears (s : State) :
     (lock s).session = none ∧ (lock s).allowed = [] ∧ (lock s).conns = [] := ⟨rfl, rfl, rfl⟩
+
+/-- Remembered (agent.md): Allows kept past the lock, for programs known by their file.
+`Server::handle` reads `Backend::remembered` at a connection's start and, while unlocked,
+puts that one program and service into the sitting's approvals; locking still clears those
+(`lock_clears`), so the kept list serves nothing by itself. -/
+def admit (s : State) (kept : List (Program × Service)) (p : Program) (sv : Service) : State :=
+  if s.session.isSome ∧ (p, sv) ∈ kept then { s with allowed := (p, sv) :: s.allowed } else s
+
+theorem admit_locked_nothing (s : State) (kept : List (Program × Service)) (p : Program)
+    (sv : Service) (hl : s.session = none) : admit s kept p sv = s := by
+  unfold admit
+  simp [hl]
+
+theorem admit_only_kept (s : State) (kept : List (Program × Service)) (p : Program)
+    (sv : Service) (q : Program × Service) (h : q ∈ (admit s kept p sv).allowed) :
+    q ∈ s.allowed ∨ (q = (p, sv) ∧ q ∈ kept ∧ s.session.isSome) := by
+  unfold admit at h
+  split at h
+  · rename_i hc
+    rcases List.mem_cons.mp h with he | hm
+    · subst he; exact Or.inr ⟨rfl, hc.2, hc.1⟩
+    · exact Or.inl hm
+  · exact Or.inl h
 
 theorem account_names_refused : ∀ a ∈ accounts, parse a.name = none := by
   decide

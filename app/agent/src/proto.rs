@@ -577,8 +577,9 @@ fn object_id(s: &str) -> bool {
 }
 
 /// A file's name as storage takes it, already in its clean form (no empty,
-/// `.` or `..` parts, no leading `/`), and never the inbox's or the
-/// repositories' own files
+/// `.` or `..` parts, no leading `/`), and never the inbox's, the
+/// repositories' or the app's own (`.commonty/`: the apps chosen, the
+/// remembered programs' generation) files
 pub fn file_name(n: &str) -> Result<(), String> {
     let parts: Vec<&str> = n.split('/').collect();
     if !plain(n, 1024)
@@ -587,7 +588,7 @@ pub fn file_name(n: &str) -> Result<(), String> {
     {
         return Err(format!("{n:?}: not a file name (a/b/c, no empty, . or .. parts)"));
     }
-    if matches!(parts[0], "mail" | "git") && parts.len() > 1 {
+    if matches!(parts[0], "mail" | "git" | ".commonty") && parts.len() > 1 {
         return Err(format!("{n:?}: {IN_THE_APP}"));
     }
     Ok(())
@@ -1119,7 +1120,7 @@ mod tests {
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "ab", "size": 1 })).is_err());
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "a".repeat(64), "size": MOST_LFS + 1 })).is_err());
         assert!(p(json!({ "do": "git.lfsUpload", "repo": "notes", "oid": "a".repeat(64), "size": 5 })).is_ok());
-        for bad in ["", "/etc/passwd", "a/../b", "a//b", "./a", "mail/index.json", "git/notes/tips/x", "a\\b", "a\nb"] {
+        for bad in ["", "/etc/passwd", "a/../b", "a//b", "./a", "mail/index.json", "git/notes/tips/x", ".commonty/agent/x", ".commonty/apps", "a\\b", "a\nb"] {
             assert!(p(json!({ "do": "files.get", "name": bad })).is_err(), "{bad:?}");
         }
         assert!(p(json!({ "do": "files.get", "name": "photos/2026/a.jpg" })).is_ok());

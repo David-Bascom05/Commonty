@@ -9,7 +9,8 @@
 //! force-push and a deleted file are asked about by name; account actions
 //! answer "Do this in the Commonty app"; a locked app makes a command at a
 //! terminal wait until the PIN is typed in the window, then go on; Stop
-//! cuts a program off; locking ends every connection and approval; turning
+//! cuts a program off and forgets it; locking ends every connection, and a
+//! program allowed before it is not asked again after the unlock; turning
 //! it off takes the commands away. Run by the app check (app/package.nix).
 use crate::device::Device;
 use commonty_agent::frame;
@@ -132,7 +133,7 @@ impl T {
     }
 
     fn question(&self) -> Option<String> {
-        let st = self.agent().state(&self.device());
+        let st = self.agent().state(&self.app);
         st["question"]["words"].as_str().map(str::to_string)
     }
 
@@ -391,10 +392,10 @@ fn steps(t: &T) {
     if !out.contains("may only read Photos") {
         fail(format!("photos, read only: {out}"));
     }
-    let stopped = t.agent().state(&t.device())["programs"].as_array().into_iter().flatten()
+    let stopped = t.agent().state(&t.app)["programs"].as_array().into_iter().flatten()
         .filter(|r| r["services"].as_array().is_some_and(|s| s.iter().any(|x| x == "Photos")) && r["allowed"] == true)
         .filter_map(|r| r["key"].as_str().map(str::to_string)).collect::<Vec<_>>();
-    if stopped.is_empty() || !stopped.iter().all(|k| t.agent().stop(k)) {
+    if stopped.is_empty() || !stopped.iter().all(|k| t.agent().stop(&t.app, k).unwrap_or(false)) {
         fail("photos: no program to Stop".into());
     }
     let p = t.sh("set -e; commonty photos import pic.jpg; id=$(commonty photos list | head -n 1 | cut -c1-64); commonty photos get $id back.jpg; cmp pic.jpg back.jpg; echo same");
@@ -492,13 +493,13 @@ fn steps(t: &T) {
     let key = commonty_agent::peer::program(e.id()).map(|p| p.key()).unwrap_or_default();
     t.answer(&format!("{} wants to use Git", t.term()), true);
     t.wait("the program used Git", 60, || {
-        t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
+        t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
     });
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
     t.click("c-sidenav button", "Developer settings");
     t.click(&format!(".tab.developer c-row.program[data-key='{key}'] .act"), "Stop");
     t.wait("Stop in Developer settings", 60, || {
-        !t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
+        !t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
     });
     let _ = std::fs::write(&go, b"");
     t.answer(&format!("{} wants to use Git", t.term()), false);
@@ -517,17 +518,31 @@ fn steps(t: &T) {
             other => Err(format!("served after the lock: {other:?}")),
         }
     });
-    t.answer(&format!("{me_name} wants to use Git"), true);
+    // allowed before the earlier lock, and remembered (agent.md, Remembered): not asked
     held.join().unwrap_or_else(|_| fail("the held connection".into())).unwrap_or_else(|e| fail(e));
-    if t.agent().state(&t.device())["programs"].as_array().into_iter().flatten().any(|p| p["allowed"] == true) {
+    if t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["allowed"] == true) {
         fail("an approval outlived the lock".into());
     }
     mark("the lock ended the connection and every approval");
     t.unlock_in_the_window();
+    // remembered across the lock: two calls, no question (David, 2026-12-15)
+    let before = t.asked();
+    for _ in 0..2 {
+        raw(r#"{"do":"git.repos"}"#).unwrap_or_else(|e| fail(e));
+    }
+    if t.asked() != before {
+        fail(format!("a remembered program asked again after the lock: {:?}", t.agent().asked()));
+    }
+    mark("remembered across the lock, not asked again");
+    // Stop forgets it: asked again
+    let me_key = commonty_agent::peer::program(std::process::id()).map(|p| p.key()).unwrap_or_default();
+    if !t.agent().stop(&t.app, &me_key).unwrap_or(false) {
+        fail("Stop found nothing remembered".into());
+    }
     let again = std::thread::spawn(|| raw(r#"{"do":"git.repos"}"#));
     t.answer(&format!("{me_name} wants to use Git"), true);
     again.join().unwrap_or_else(|_| fail("the raw client".into())).unwrap_or_else(|e| fail(e));
-    mark("asked again after the lock");
+    mark("Stop forgot it: asked again");
 
     // turned off: the commands are gone, and nothing answers
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");

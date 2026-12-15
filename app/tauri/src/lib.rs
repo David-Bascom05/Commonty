@@ -2,6 +2,7 @@
 //! own pages and asks the app for a few narrow things
 mod account;
 mod agent;
+mod agent_kept;
 mod agenttest;
 mod apps;
 mod background;

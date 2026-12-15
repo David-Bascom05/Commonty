@@ -3,8 +3,10 @@
 //! which puts the commands on PATH and opens the door (commonty_agent's
 //! server). The app answers each request itself, with its own client, and
 //! asks the person in its window. Locking ends everything
+use crate::agent_kept;
 use crate::device::Device;
 use commonty_agent::proto::{Grant, Request, Risk, Service};
+use commonty_agent::peer::Program;
 use commonty_agent::server::{Backend, Question, Reply, Server};
 use commonty_agent::{install, ipc};
 use commonty_app_core::commands::{Mail, MailFilter};
@@ -40,6 +42,10 @@ pub struct Agent {
     left: Mutex<Vec<String>>,
     // every question put, in its own words (the agent test counts them)
     history: Mutex<Vec<String>>,
+    // the key the kept Allows are sealed under, for the sitting it was opened in
+    kept_key: Mutex<Option<(u64, agent_kept::Sealed)>>,
+    // the kept Allows (agent_kept.rs), one change at a time
+    kept: agent_kept::Kept,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -155,6 +161,20 @@ impl Backend for AppBackend {
         }
     }
 
+    fn remembered(&self, p: &Program, s: Service) -> Option<Option<Grant>> {
+        self.app.state::<Agent>().kept.remembered(&AppKeep(&self.app), p, s)
+    }
+
+    fn remember(&self, p: &Program, s: Service, g: Option<&Grant>) {
+        if let Err(e) = self.app.state::<Agent>().kept.remember(&AppKeep(&self.app), p, s, g) {
+            eprintln!("developer settings: the Allow not kept: {e}");
+        }
+    }
+
+    fn forget(&self, key: &str) -> Result<bool, String> {
+        self.app.state::<Agent>().kept.forget(&AppKeep(&self.app), key)
+    }
+
     fn changed(&self) {
         tell(&self.app);
     }
@@ -164,9 +184,96 @@ impl Backend for AppBackend {
     }
 }
 
+/// The kept Allows' place on this device (agent_kept.rs): the MAC key
+/// sealed to the device key, opened once a sitting, and the generation in
+/// the account's sealed storage, under a name of this device's own
+struct AppKeep<'a>(&'a AppHandle);
+
+impl AppKeep<'_> {
+    fn name(&self) -> Result<String, String> {
+        let me = self.0.state::<Device>().with_client(|c| Ok(c.device_key().public()))?;
+        Ok(format!(".commonty/agent/{}", &blake3::hash(&me).to_hex()[..32]))
+    }
+}
+
+impl agent_kept::Keep for AppKeep<'_> {
+    fn dir(&self) -> std::path::PathBuf {
+        self.0.state::<Device>().dir.join("agent")
+    }
+
+    // the key and its generation, sealed together to the device key, opened
+    // once a sitting
+    fn sealed(&self) -> Result<Option<agent_kept::Sealed>, String> {
+        let device = self.0.state::<Device>();
+        let agent = self.0.state::<Agent>();
+        let epoch = device.session().ok_or("locked")?;
+        let mut held = guard(&agent.kept_key);
+        if let Some((e, (k, g))) = held.as_ref() {
+            if *e == epoch {
+                return Ok(Some((k.clone(), *g)));
+            }
+        }
+        let b = match std::fs::read(self.dir().join("key.sealed")) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        let device_key = device.with_client(|c| Ok(c.device_key()))?;
+        let Ok(open) = device_key.unseal(&b).map(zeroize::Zeroizing::new) else { return Ok(None) };
+        if open.len() != 40 {
+            return Ok(None);
+        }
+        let mut key = zeroize::Zeroizing::new([0u8; 32]);
+        key.copy_from_slice(&open[..32]);
+        let mut g = [0u8; 8];
+        g.copy_from_slice(&open[32..]);
+        let g = u64::from_le_bytes(g);
+        *held = Some((epoch, (key.clone(), g)));
+        Ok(Some((key, g)))
+    }
+
+    fn rotate(&self, generation: u64) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+        let device = self.0.state::<Device>();
+        let epoch = device.session().ok_or("locked")?;
+        let device_key = device.with_client(|c| Ok(c.device_key()))?;
+        let key = zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?);
+        let plain = zeroize::Zeroizing::new([&key[..], &generation.to_le_bytes()].concat());
+        let sealed = commonty_storage::keys::seal_to(&device_key.seal_public(), &plain).map_err(|e| e.to_string())?;
+        let dir = self.dir();
+        commonty_agent::server::private_dir(&dir).map_err(|e| e.to_string())?;
+        commonty_storage::boxes::atomic_write(&dir, "key.sealed", &sealed, None).map_err(|e| e.to_string())?;
+        *guard(&self.0.state::<Agent>().kept_key) = Some((epoch, (key.clone(), generation)));
+        Ok(key)
+    }
+
+    // in the account's storage, so a copy of this device's files put back
+    // does not lower it; only a definite not-found is none
+    fn stored(&self) -> Result<Option<u64>, String> {
+        let name = self.name()?;
+        self.0.state::<Device>().with_client(|c| match c.resolve(&name) {
+            Ok(_) => {
+                let b = c.get(&name).map_err(|e| e.to_string())?;
+                String::from_utf8_lossy(&b).trim().parse().map(Some).map_err(|_| "a damaged generation".to_string())
+            }
+            Err(commonty_storage::Error::NotFound(_)) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        })
+    }
+
+    fn raise(&self) -> Result<u64, String> {
+        let name = self.name()?;
+        let next = self.stored()?.unwrap_or(0).checked_add(1).ok_or("no generation left")?;
+        self.0.state::<Device>().with_client_mut(|c| {
+            c.put(&name, next.to_string().as_bytes()).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        })?;
+        Ok(next)
+    }
+}
+
 // what Files may name: never the inbox's or the repositories' own files
 fn listable(name: &str) -> bool {
-    !(name.starts_with("mail/") || name.starts_with("git/"))
+    !(name.starts_with("mail/") || name.starts_with("git/") || name.starts_with(commonty_app_core::apps::FOLDER))
 }
 
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
@@ -266,8 +373,18 @@ impl Agent {
     }
 
     /// What Developer settings shows
-    pub fn state(&self, device: &Device) -> Value {
-        let rows = guard(&self.server).as_ref().map(|s| s.rows()).unwrap_or_default();
+    pub fn state(&self, app: &AppHandle) -> Value {
+        let device = app.state::<Device>();
+        let mut rows = guard(&self.server).as_ref().map(|s| s.rows()).unwrap_or_default();
+        // kept Allows show while the app can read them (unlocked, the setting on)
+        if device.settings().developer {
+            for k in self.kept.rows(&AppKeep(app)) {
+                match rows.iter_mut().find(|r| r.key == k.key) {
+                    Some(r) => r.remembered = true,
+                    None => rows.push(k),
+                }
+            }
+        }
         let question = guard(&self.asking).queue.front().map(|(id, q)| {
             let photos = matches!(q, Question::Use { service: Service::Photos, .. });
             // for Photos the person chooses how much: these albums to choose from
@@ -300,8 +417,14 @@ impl Agent {
         self.answered.notify_all();
     }
 
-    pub fn stop(&self, key: &str) -> bool {
-        guard(&self.server).as_ref().is_some_and(|s| s.stop_program(key))
+    /// Stop beside a program: cut off and forgotten. Fails closed (agent_kept.rs):
+    /// an error is said, and forgotten from the kept list even with no door open
+    pub fn stop(&self, app: &AppHandle, key: &str) -> Result<bool, String> {
+        let server = guard(&self.server).clone();
+        match server {
+            Some(s) => s.stop_program(key),
+            None => self.kept.forget(&AppKeep(app), key),
+        }
     }
 }
 
@@ -339,7 +462,7 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     commonty_git::lfs::install();
     agent.open(app)?;
     device.set_developer(true)?;
-    Ok(agent.state(&device))
+    Ok(agent.state(app))
 }
 
 /// Turned off: the door closed, every program cut off, the commands and the
@@ -347,10 +470,13 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
 pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     let device = app.state::<Device>();
     let agent = app.state::<Agent>();
+    // nothing kept for when it is turned on again: every program is asked
+    // anew. Not turned off while that cannot be made sure
+    agent.kept.clear(&AppKeep(app)).map_err(|e| format!("Developer settings stayed on: the remembered programs could not be cleared ({e}); try again"))?;
     agent.close();
     device.set_developer(false)?;
     let to = install::bin_dir().map_err(|e| e.to_string())?;
     let home = install::home().map_err(|e| e.to_string())?;
     install::uninstall(&to, &home).map_err(|e| e.to_string())?;
-    Ok(agent.state(&device))
+    Ok(agent.state(app))
 }

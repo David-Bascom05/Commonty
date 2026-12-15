@@ -78,6 +78,18 @@ pub trait Backend: Send + Sync + 'static {
         _confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         Err("Photos is not served here".into())
     }
+    /// An Allow kept past the lock (agent.md, Remembered): for a program
+    /// known by its file, Some with what Photos was allowed (None elsewhere)
+    fn remembered(&self, _p: &Program, _s: Service) -> Option<Option<Grant>> {
+        None
+    }
+    /// An Allow to keep past the lock, for a program known by its file
+    fn remember(&self, _p: &Program, _s: Service, _g: Option<&Grant>) {}
+    /// Stop: what was kept for the program (by its key) goes; true when any
+    /// was. An error when that could not be made sure (Stop fails closed)
+    fn forget(&self, _key: &str) -> Result<bool, String> {
+        Ok(false)
+    }
     /// Developer settings' list changed
     fn changed(&self) {}
     /// The account's username, told to each program that is allowed in
@@ -145,6 +157,9 @@ pub struct Server {
     raised: Mutex<Option<Instant>>,
     // every connection being handled, asked about or not
     open: std::sync::atomic::AtomicUsize,
+    // held across reading a kept Allow and taking it into the gate, across
+    // an Allow and keeping it, and across Stop: a Stop never falls between
+    remembering: Mutex<()>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -212,6 +227,7 @@ impl Server {
             next: AtomicU64::new(1),
             raised: Mutex::new(None),
             open: std::sync::atomic::AtomicUsize::new(0),
+            remembering: Mutex::new(()),
         });
         let s = server.clone();
         std::thread::spawn(move || s.accept_loop(listener));
@@ -288,13 +304,17 @@ impl Server {
     }
 
     /// Stop beside a program: its approvals and its connections end
-    pub fn stop_program(&self, key: &str) -> bool {
+    /// Fails closed: an error when what was kept could not be made sure gone
+    pub fn stop_program(&self, key: &str) -> Result<bool, String> {
+        let remembering = guard(&self.remembering);
         let p = guard(&self.gate).stop(key);
         if let Some(p) = &p {
             self.cut(|c| &c.program == p);
         }
+        let kept = self.backend.forget(key);
+        drop(remembering);
         self.backend.changed();
-        p.is_some()
+        Ok(p.is_some() | kept?)
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -356,6 +376,7 @@ impl Server {
             Question::Use { service: Service::Photos, .. } if yes => Some(self.backend.grant_for(&q)),
             _ => None,
         };
+        let remembering = guard(&self.remembering);
         let mut g = guard(&self.gate);
         g.end_ask(&p, yes);
         let session = self.backend.session();
@@ -367,10 +388,19 @@ impl Server {
         if let Question::Use { service, .. } = &q {
             g.answer(&p, *service, yes);
         }
-        if let Some(c) = chosen {
+        if let Some(c) = chosen.clone() {
             g.grant(&p, c);
         }
+        // kept past the lock: the program asks once, not once a sitting
+        let keep = match &q {
+            Question::Use { service, .. } if yes && p.process.is_none() && g.allowed(&p, *service) => Some(*service),
+            _ => None,
+        };
         drop(g);
+        if let Some(service) = keep {
+            self.backend.remember(&p, service, chosen.as_ref());
+        }
+        drop(remembering);
         self.backend.changed();
         Ok(yes)
     }
@@ -398,14 +428,32 @@ impl Server {
         }
         let Some(epoch) = self.wait_unlocked(&mut s, hello.interactive) else { return };
         let service = hello.service;
+        // an Allow kept from an earlier sitting, read and taken in with no
+        // Stop between
+        let remembering = guard(&self.remembering);
+        let kept = if program.process.is_none() { self.backend.remembered(&program, service) } else { None };
         let (permit, decided) = {
             let mut gate = guard(&self.gate);
             let session = self.backend.session();
             gate.session(session);
             if session != Some(epoch) || self.stopped.load(Ordering::SeqCst) { return; }
             let Some(revision) = gate.revision(&program) else { return };
-            (Permit { epoch, revision }, gate.decide(&program, service))
+            let mut decided = gate.decide(&program, service);
+            if decided == Decision::Ask {
+                if let Some(grant) = kept.clone() {
+                    gate.answer(&program, service, true);
+                    if let Some(g) = grant {
+                        gate.grant(&program, g);
+                    }
+                    decided = gate.decide(&program, service);
+                }
+            }
+            (Permit { epoch, revision }, decided)
         };
+        drop(remembering);
+        if decided == Decision::Allowed && kept.is_some() {
+            self.backend.changed();
+        }
         let allowed = match decided {
             Decision::Allowed => true,
             Decision::Denied => false,
@@ -608,8 +656,154 @@ mod tests {
             backend: backend.clone(), gate: Mutex::new(gate), conns: Mutex::new(Vec::new()),
             tmp: PathBuf::new(), address: PathBuf::new(), stopped: AtomicBool::new(false),
             next: AtomicU64::new(1), raised: Mutex::new(None), open: std::sync::atomic::AtomicUsize::new(0),
+            remembering: Mutex::new(()),
         });
         (server, backend, program, Permit { epoch: 1, revision: 0 })
+    }
+
+    // David, 2026-12-15: `commonty computer list` asked in the app every
+    // time. An Allow lasted only the sitting, and closing the window locks,
+    // so each run after it was a new sitting and a new question. Now one
+    // Allow is kept for the program's file: asked once, across locks, until Stop
+    #[cfg(unix)]
+    #[test]
+    fn one_allow_lasts_across_calls_and_locks_until_stop() {
+        #[derive(Default)]
+        struct Keeping {
+            epoch: AtomicU64,
+            asked: AtomicU64,
+            kept: Mutex<std::collections::BTreeMap<String, Vec<Service>>>,
+        }
+        impl Backend for Keeping {
+            fn session(&self) -> Option<u64> { Some(self.epoch.load(Ordering::SeqCst)) }
+            fn show_unlock(&self) {}
+            fn ask(&self, _: &Question) -> bool {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+            fn serve(&self, req: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                assert_eq!(req, Request::ComputersList);
+                Ok(Reply::Json(json!([])))
+            }
+            fn remembered(&self, p: &Program, s: Service) -> Option<Option<Grant>> {
+                guard(&self.kept).get(&p.key()).is_some_and(|k| k.contains(&s)).then_some(None)
+            }
+            fn remember(&self, p: &Program, s: Service, _: Option<&Grant>) {
+                guard(&self.kept).entry(p.key()).or_default().push(s);
+            }
+            fn forget(&self, key: &str) -> Result<bool, String> {
+                Ok(guard(&self.kept).remove(key).is_some())
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let backend = Arc::new(Keeping { epoch: AtomicU64::new(1), ..Default::default() });
+        let server = Server::start(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let list = || {
+            let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
+            c.call(&Request::ComputersList).unwrap();
+        };
+        list();
+        list();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "two calls from one program: one question");
+        // locked and unlocked again (the window closed): a new sitting
+        backend.epoch.store(2, Ordering::SeqCst);
+        list();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "kept across the lock");
+        let key = server.rows().first().map(|r| r.key.clone()).unwrap();
+        assert!(server.stop_program(&key).unwrap());
+        list();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 2, "Stop forgets it: asked again");
+        list();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 2);
+        server.stop();
+    }
+
+    // A backend whose kept Allow is read slowly, and whose forgetting may fail
+    #[cfg(unix)]
+    #[derive(Default)]
+    struct Slow {
+        asked: AtomicU64,
+        kept: Mutex<bool>,
+        reading: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+        fail_forget: AtomicBool,
+    }
+    #[cfg(unix)]
+    impl Backend for Slow {
+        fn session(&self) -> Option<u64> { Some(1) }
+        fn show_unlock(&self) {}
+        fn ask(&self, _: &Question) -> bool {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            true
+        }
+        fn serve(&self, _: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+            Ok(Reply::Json(json!([])))
+        }
+        fn remembered(&self, _: &Program, _: Service) -> Option<Option<Grant>> {
+            let kept = *guard(&self.kept);
+            if let Some(tx) = guard(&self.reading).take() {
+                let _ = tx.send(());
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            kept.then_some(None)
+        }
+        fn forget(&self, _: &str) -> Result<bool, String> {
+            if self.fail_forget.load(Ordering::SeqCst) {
+                return Err("not made sure".into());
+            }
+            Ok(std::mem::replace(&mut *guard(&self.kept), false))
+        }
+    }
+
+    // security review 4: a Stop that comes while a kept Allow is being read
+    // is not undone by it: the connection is cut and the program asked again
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_while_a_kept_allow_is_read_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let backend = Arc::new(Slow { kept: Mutex::new(true), ..Default::default() });
+        let (tx, rx) = std::sync::mpsc::channel();
+        *guard(&backend.reading) = Some(tx);
+        let server = Server::start(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let key = peer::program(std::process::id()).unwrap().key();
+        let p2 = path.clone();
+        let (stopped, after) = std::sync::mpsc::channel::<()>();
+        let first = std::thread::spawn(move || {
+            let (mut c, _) = crate::client::Client::connect_at(&p2, Service::Computers, false)?;
+            after.recv().map_err(|e| e.to_string())?;
+            c.call(&Request::ComputersList)
+        });
+        rx.recv().unwrap();
+        // Stop while the kept Allow is being read; the request comes after it
+        assert!(server.stop_program(&key).unwrap());
+        let _ = stopped.send(());
+        assert!(first.join().unwrap().is_err(), "the Stop held: nothing served on that connection");
+        assert!(!*guard(&backend.kept), "forgotten");
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 0);
+        let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
+        c.call(&Request::ComputersList).unwrap();
+        assert_eq!(backend.asked.load(Ordering::SeqCst), 1, "asked again after Stop");
+        server.stop();
+    }
+
+    // security review 2: Stop says so when what was kept could not be made
+    // sure gone, and the approval of the sitting ends all the same
+    #[cfg(unix)]
+    #[test]
+    fn stop_fails_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let backend = Arc::new(Slow::default());
+        let server = Server::start(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
+        c.call(&Request::ComputersList).unwrap();
+        backend.fail_forget.store(true, Ordering::SeqCst);
+        let key = peer::program(std::process::id()).unwrap().key();
+        assert!(server.stop_program(&key).is_err());
+        assert!(c.call(&Request::ComputersList).is_err(), "cut off all the same");
+        assert!(!server.rows().iter().any(|r| r.allowed));
+        server.stop();
     }
 
     // computers.connect: the program's own connection carries the bytes,
@@ -683,7 +877,7 @@ mod tests {
     fn stop_and_reapprove_cannot_revive_pending_confirmation() {
         let (server, _, program, old) = server();
         let answer = server.confirmed(&program, Service::Git, old, || {
-            assert!(server.stop_program(&program.key()));
+            assert!(server.stop_program(&program.key()).unwrap());
             guard(&server.gate).answer(&program, Service::Git, true);
             Ok(true)
         });
@@ -711,7 +905,7 @@ mod tests {
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             authorized_scope(check, || {
                 assert!(request_authorized());
-                server.stop_program(&program.key());
+                let _ = server.stop_program(&program.key());
                 guard(&server.gate).answer(&program, Service::Git, true);
                 assert!(!request_authorized(), "a subsequent client phase cannot use the new grant");
                 authorized_scope(Arc::new(|| true), || {
