@@ -179,6 +179,20 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
         // behind other windows, nothing reads storage on a timer
         #[cfg(desktop)]
         WindowEvent::Focused(front) => window.state::<Device>().in_front.store(*front, std::sync::atomic::Ordering::SeqCst),
+        // files dropped on the window: kept here, the page told only that
+        // something came (Movies' Add to Movies takes them, movies.rs)
+        #[cfg(desktop)]
+        WindowEvent::DragDrop(e) => {
+            let said = match e {
+                tauri::DragDropEvent::Enter { .. } | tauri::DragDropEvent::Over { .. } => "true",
+                tauri::DragDropEvent::Leave => "false",
+                tauri::DragDropEvent::Drop { paths, .. } => { movies::dropped(paths.clone()); "'dropped'" }
+                _ => return,
+            };
+            if let Some(w) = window.app_handle().get_webview_window("main") {
+                let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-drop', {{ detail: {said} }}))"));
+            }
+        }
         _ => {}
     }
 }
@@ -282,15 +296,23 @@ pub fn run() {
                 let found = if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
+                // the map's tiles and glyphs are read with fetch, by the page
+                // alone (photos::app_origin): without these headers WebKit
+                // refused every one and the Map drew nothing (0.13)
+                let map = matches!(kind.as_str(), "t" | "f" | "w");
+                let start = || match (&origin, map) {
+                    (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
+                    _ => tauri::http::Response::builder(),
+                };
                 let answer = match found {
-                    Ok((bytes, kind, _)) => tauri::http::Response::builder()
+                    Ok((bytes, kind, _)) => start()
                         .header("content-type", kind)
                         // the app's own capped caches hold every picture (the
                         // recent cache, memory, the map's): WebKit keeps none
                         // on its disk too (webdata.rs)
                         .header("cache-control", "no-store")
                         .body(bytes),
-                    Err(_) => tauri::http::Response::builder().status(404).body(Vec::new()),
+                    Err(_) => start().status(404).body(Vec::new()),
                 };
                 if let Ok(a) = answer { responder.respond(a); }
             });

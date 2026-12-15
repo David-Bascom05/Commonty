@@ -22,6 +22,8 @@
 .ph-row { position: absolute; left: 0; right: 0; display: flex; gap: 4px; contain: layout paint; }
 .ph-tile { position: relative; flex: none; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: transparent; cursor: pointer; }
 .ph-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* a photo or video the grid has no picture for: drawn as what it is */
+.ph-tile.none { display: flex; align-items: center; justify-content: center; background: var(--panel); color: var(--ink-off); box-shadow: inset 0 0 0 1px var(--line-soft); }
 .ph-dur { position: absolute; right: 6px; bottom: 6px; padding: 1px 6px; border-radius: 6px; background: rgba(15, 31, 51, .7); color: #fff; font-size: 12px; font-weight: 600; }
 .ph-fav { position: absolute; left: 6px; bottom: 6px; width: 12px; height: 12px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px #fff; }
 .ph-viewer { display: flex; height: calc(100vh - var(--header)); background: var(--navy-deep); color: #fff; }
@@ -62,11 +64,26 @@
 .ph-cover img { width: 100%; height: 100%; object-fit: cover; }
 .ph-album .name { font-weight: 600; }
 .ph-album .meta { font-size: 13px; color: var(--ink-4); }
-.ph-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px; display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+.ph-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+/* Import, Backup and Trash: the window's whole width and height, cards in
+   columns, the wide one taking what height is left */
+.ph-page.ph-full { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
+.ph-full .ph-main { height: 100%; padding-bottom: 24px; }
+.ph-cards { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.ph-cards.backup { grid-template-rows: minmax(0, 1fr) auto; }
+.ph-cards.import { grid-template-rows: auto minmax(0, 1fr); }
+.ph-cards > .wide { grid-column: 1 / -1; }
+.ph-cards > .fill { min-height: 0; overflow: auto; }
+.ph-card .ph-tools { margin-top: auto; padding-top: 6px; }
+.ph-folders { display: flex; flex-direction: column; }
+.ph-folders .ph-line { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .ph-line { display: flex; align-items: center; gap: 12px; }
 .ph-line span { flex: 1; }
 .ph-line select { height: 38px; border: 1px solid var(--edge); border-radius: var(--r-sm); font: 15px var(--sans); padding: 0 10px; }
 @media (max-width: 720px) {
+  .ph-page.ph-full { height: auto; overflow: visible; }
+  .ph-full .ph-main { height: auto; }
+  .ph-cards, .ph-cards.backup, .ph-cards.import { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .ph-nav { flex-basis: 100%; padding: 8px; border-right: 0; }
   .ph-main { padding: 12px 4px 0; }
   .ph-page.ph-timeline { height: auto; overflow: visible; }
@@ -123,8 +140,20 @@
 .ph-person .who { font-weight: 600; }
 .ph-person .what, .ph-person .how { color: var(--ink-4); font-size: 14px; }
 .ph-invite { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; }
-.ph-ask { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 8px 0; }
-.ph-ask h2 { font-size: 18px; }
+/* Hidden, locked: made-up shapes blurred behind a PIN card (photos.js, veil) */
+.ph-page.ph-hidden-ask { height: calc(100vh - var(--header)); min-height: 0; overflow: hidden; }
+.ph-locked { position: relative; overflow: hidden; padding: 0; background: #DDE3EA; align-items: center; justify-content: center; }
+.ph-veil { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); grid-auto-rows: 176px; gap: 4px; filter: blur(22px) saturate(.9); opacity: .75; }
+.ph-veil span { border-radius: 4px; background: radial-gradient(ellipse 34% 28% at var(--x) var(--y), var(--light), transparent 70%), linear-gradient(180deg, var(--mid) 0 var(--h), var(--deep) var(--h) 100%); }
+.ph-locked::after { content: ""; position: absolute; inset: 0; background: rgba(244, 246, 249, .35); }
+.ph-ask { position: relative; z-index: 1; width: 340px; max-width: calc(100% - 32px); display: flex; flex-direction: column; align-items: stretch; gap: 18px; padding: 28px 28px 24px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); text-align: center; }
+.ph-ask-lock { align-self: center; width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--panel); color: var(--navy); }
+.ph-ask h2 { font-size: 20px; font-weight: 700; color: var(--navy); }
+.ph-ask .ph-btn { width: 100%; height: 44px; }
+@media (max-width: 720px) {
+  .ph-page.ph-hidden-ask { height: auto; overflow: visible; }
+  .ph-locked { min-height: calc(100vh - var(--header) - 64px); }
+}
 
 /* the map: the whole main area, the clusters drawn by MapLibre (map.js) */
 .ph-main-map { display: flex; flex-direction: column; }
@@ -132,5 +161,9 @@
 .ph-map-wrap { flex: 1; display: flex; flex-direction: column; position: relative; min-height: 420px; }
 .ph-map-credit { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border: 0; border-radius: var(--r-sm); background: rgba(255, 255, 255, .85); color: var(--ink-2); font: 12px var(--sans); cursor: pointer; }
 .ph-map-credit:hover { text-decoration: underline; }
+.ph-map-zoom { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); box-shadow: var(--shadow-card); overflow: hidden; }
+.ph-map-zoom button { width: 38px; height: 38px; border: 0; background: transparent; font: 600 20px var(--sans); color: var(--navy); cursor: pointer; }
+.ph-map-zoom button + button { border-top: 1px solid var(--line-soft); }
+.ph-map-zoom button:hover { background: var(--panel); }
 .ph-map-warn { padding: 6px 10px; border-radius: var(--r-sm); background: var(--warn-bg); color: var(--warn-ink); font-size: 14px; }
 .ph-map-sign { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink-3); }

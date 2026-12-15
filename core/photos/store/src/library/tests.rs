@@ -564,3 +564,33 @@ fn an_older_version_reads_this_ones_record_and_its_copies_are_kept() {
     for n in &packs { assert!(d.path().join(n).exists(), "{n} was forgotten at the first refresh"); }
     assert!(!p.image(&b, Size::Grid, &a[0], false).unwrap().is_empty());
 }
+
+// David's library (2026-12-14): videos and HEIC from old backups, with no
+// date the device read, all fell in the month their files were copied and
+// drew as empty space. A video is dated by its own movie header now, and
+// the grid is told which entries it has no picture for
+#[test]
+fn a_video_is_dated_by_itself_and_the_grid_knows_what_it_cannot_draw() {
+    let bx = |kind: &[u8; 4], body: &[u8]| [&((8 + body.len()) as u32).to_be_bytes()[..], kind, body].concat();
+    let made: i64 = 1_560_000_000; // June 2019
+    let mut mvhd = vec![0u8; 100];
+    mvhd[4..8].copy_from_slice(&((made + 2_082_844_800) as u32).to_be_bytes());
+    mvhd[12..16].copy_from_slice(&600u32.to_be_bytes());
+    mvhd[16..20].copy_from_slice(&1200u32.to_be_bytes());
+    let video = [bx(b"ftyp", b"isom\0\0\0\0isom"), bx(b"moov", &bx(b"mvhd", &mvhd)), bx(b"mdat", &[7; 64])].concat();
+    let heic = [bx(b"ftyp", b"heic\0\0\0\0mif1heic"), bx(b"meta", &[0; 32])].concat();
+    let copied: i64 = 1_727_200_800; // the backup's copy, September 2024
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = device(d1.path());
+    let a = ids(&one.add(&b, vec![up("clip.mp4", video, copied), up("IMG_1.HEIC", heic, copied), up("a.jpg", jpeg(1), copied)], T).unwrap());
+    let (clip, heic, photo) = (a[0], a[1], a[2]);
+    assert_eq!(one.get(&clip, false).unwrap().taken, made);
+    assert_eq!(one.get(&heic, false).unwrap().taken, copied);
+    assert_eq!(one.summary(View::Timeline, false).iter().map(|m| (m.month, m.count)).collect::<Vec<_>>(), vec![(202409, 2), (201906, 1)]);
+    assert!(!one.has_tile(&clip) && !one.has_tile(&heic) && one.has_tile(&photo));
+    // another device reads the same from the packs' tables
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    assert!(!two.has_tile(&clip) && !two.has_tile(&heic) && two.has_tile(&photo));
+}

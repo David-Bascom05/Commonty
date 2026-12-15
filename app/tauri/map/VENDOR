@@ -1,0 +1,14 @@
+The world at zooms 0 to 4, built into the app: what the Map draws when the
+fleet has no signed planet (docs/design/photos.md, Map), so the map is
+always there to pan and zoom (MapLibre draws zooms past 4 from these).
+
+world.pmtiles: tiles 0/0/0 to 4/15/15 of Protomaps' daily planet build
+https://build.protomaps.com/20261214.pmtiles (basemap tiles v4.15.2,
+OpenStreetMap data, ODbL, credited on the map), b3sum
+9b568a18a5e8198240c721215b9bfdab0688da2c386baa31c09d58663722d4ad, read by
+range and written unchanged (gzip MVT, as the planet keeps them) into a
+PMTiles v3 of their own: one gzip root directory, no leaves, clustered.
+The same data and style as the fleet's planet, at low zoom only.
+
+The file's sha256:
+740154c823328d6ef91427e8fdd12f7a06bae8f4ee7e3c970b9060efd427307c  world.pmtiles

@@ -362,9 +362,12 @@ fn view(v: &Value) -> Result<View, String> {
 fn id(v: &Value) -> Result<[u8; 32], String> {
     commonty_photos_core::fingerprint::parse(v["id"].as_str().ok_or("say which photo")?).ok_or_else(|| "not a photo's id".into())
 }
-fn entry(e: &index::Entry) -> Value {
+// `tile`: whether the grid has a picture for it (none for a video, HEIC or
+// a file too large to read whole): the grid draws those as what they are,
+// never as an empty place
+fn entry(lib: &Photos, e: &index::Entry) -> Value {
     json!({ "id": hex::encode(e.id), "taken": e.taken, "offset": e.offset_minutes, "w": e.width, "h": e.height,
-        "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms })
+        "media": e.media as u8, "flags": e.flags, "duration": e.duration_ms, "tile": lib.has_tile(&e.id) })
 }
 
 impl Device {
@@ -541,7 +544,7 @@ impl Device {
                 "open" => {
                     let v = view(action)?;
                     let months = lib.summary(v, shown);
-                    let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(entry).collect::<Vec<_>>() }));
+                    let first = months.first().map(|m| json!({ "month": m.month, "entries": lib.month(v, m.month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>() }));
                     let answer = json!({ "token": opened(self)?.token,
                         "summary": months.iter().map(|m| json!({ "month": m.month, "count": m.count })).collect::<Vec<_>>(), "first": first });
                     settle(self, &lib);
@@ -551,7 +554,7 @@ impl Device {
                 "month" => {
                     let month = action["month"].as_u64().and_then(|m| u32::try_from(m).ok()).ok_or("say which month")?;
                     let v = view(action)?;
-                    Ok(json!(lib.month(v, month, shown).iter().map(entry).collect::<Vec<_>>()))
+                    Ok(json!(lib.month(v, month, shown).iter().map(|e| entry(&lib, e)).collect::<Vec<_>>()))
                 }
                 "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
                 // [id, lat, lon, taken] each, for the map's clusters
@@ -622,6 +625,7 @@ impl Device {
         if kind == "a" { return Ok((self.photo_shared_bytes(rest)?, "image/jpeg", true)); }
         // the map's vector tiles: public data, kept by the window
         if kind == "t" { return Ok((crate::map::tile(self, rest)?, "application/x-protobuf", true)); }
+        if kind == "w" { return Ok((crate::map::world_tile(rest)?, "application/x-protobuf", true)); }
         if kind == "f" { return Ok((crate::map::glyph(self, rest)?, "application/x-protobuf", true)); }
         let (size, fitted, id) = match kind {
             "g" => (Size::Grid, None, rest),

@@ -225,8 +225,30 @@ function leftHidden() {
     invoke("photos", { action: { do: "closeHidden" } }).then(() => { window.__hiddenClosed = true; }, () => {});
   }, 0);
 }
+// Behind the PIN: a grid of made-up, blurred shapes, the timeline's
+// rhythm and nothing of what Hidden holds
+const VEIL = [["#16304F", "#8FB3D9", "#E0A21B"], ["#1D5C42", "#B9D3C2", "#F4E3B5"], ["#0F1F33", "#4E6E91", "#D98E5F"],
+  ["#123D2B", "#7FA88F", "#E9D7A6"], ["#1D4470", "#C7D8EA", "#F2C46B"], ["#3B433E", "#A9B4AC", "#E8C9A8"]];
+function veil(count) {
+  let seed = 7;
+  const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const grid = el("div", { className: "ph-veil", ariaHidden: "true" });
+  for (let i = 0; i < count; i++) {
+    const [deep, mid, light] = VEIL[Math.floor(next() * VEIL.length)];
+    const t = el("span");
+    t.style.setProperty("--deep", deep);
+    t.style.setProperty("--mid", mid);
+    t.style.setProperty("--light", light);
+    t.style.setProperty("--x", `${Math.round(20 + next() * 60)}%`);
+    t.style.setProperty("--y", `${Math.round(25 + next() * 45)}%`);
+    t.style.setProperty("--h", `${Math.round(45 + next() * 30)}%`);
+    grid.append(t);
+  }
+  return grid;
+}
+
 function hiddenAsk(nav) {
-  const show = el("button", { type: "button", className: "ph-btn primary", text: "Show hidden photos", onclick: async () => {
+  const show = el("button", { type: "button", className: "ph-btn primary", text: "Unlock", onclick: async () => {
     show.disabled = true;
     try {
       await invoke("photos", { action: { do: "openHidden" }, pin: take("hidden-pin") });
@@ -234,12 +256,15 @@ function hiddenAsk(nav) {
       go("photos", { view: "hidden" });
     } catch (e) { fail(e); show.disabled = false; }
   } });
-  const ask = el("section", { className: "ph-ask" }, el("h2", { text: "Hidden photos are locked" }),
+  const ask = el("section", { className: "ph-ask", role: "dialog", ariaModal: "true", ariaLabelledby: "hidden-title" },
+    el("span", { className: "ph-ask-lock" }, icon("lock", 22)),
+    el("h2", { id: "hidden-title", text: "Hidden photos" }),
     el("c-pin", { id: "hidden-pin", label: "Device PIN" }), show);
   ask.addEventListener("keydown", (e) => { if (e.key === "Enter") show.click(); });
   // a device whose check needs no PIN typed here opens at once
   invoke("photos", { action: { do: "openHidden" }, pin: null }).then(() => { hiddenOpen = true; if (ask.isConnected) go("photos", { view: "hidden" }); }, () => {});
-  return el("div", { className: "ph-page" }, nav, el("main", { className: "ph-main" }, el("div", { className: "ph-head" }, el("h1", { text: "Hidden" })), ask));
+  setTimeout(() => ask.querySelector("c-pin")?.focus(), 0);
+  return el("div", { className: "ph-page ph-hidden-ask" }, nav, el("main", { className: "ph-main ph-locked" }, veil(60), ask));
 }
 
 export function side(at) {
@@ -339,9 +364,19 @@ export const photos = {
           onclick: () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() }) });
         b.style.width = b.style.height = `${tile}px`;
         rowEl.append(b);
+        // nothing the grid can draw (a video, HEIC, a file too large to
+        // read whole): a tile that says what it is, never an empty place
+        const none = () => {
+          if (b.classList.contains("none")) return;
+          b.classList.add("none");
+          b.append(icon(e.media === 1 ? "play" : "photos", 22));
+          if (e.media === 1) b.append(el("span", { className: "ph-dur", text: duration(e.duration) }));
+        };
+        if (e.tile === false) none();
         if (window.__photos.first < 0) window.__photos.asked++;
         decoded(tileUrl(e.id)).then((img) => {
-          if (!img) return;
+          if (!img) { none(); return; }
+          if (b.classList.contains("none")) { b.classList.remove("none"); b.replaceChildren(); }
           // the decoded picture itself, not a copy that would decode again
           img.alt = "";
           b.prepend(img);
@@ -361,7 +396,7 @@ export const photos = {
       const view = scroller.getBoundingClientRect();
       for (const t of sizer.querySelectorAll(".ph-tile")) {
         const r = t.getBoundingClientRect();
-        if (r.bottom > view.top && r.top < view.bottom && !t.querySelector("img")) window.__photos.blank++;
+        if (r.bottom > view.top && r.top < view.bottom && !t.querySelector("img") && !t.classList.contains("none")) window.__photos.blank++;
       }
     }
     function drawn() {
@@ -1035,15 +1070,17 @@ export const photoSettings = {
     const ask = (what, extra = {}) => invoke("photos", { action: { do: what, ...extra } }).then((b) => (b.folders ? show(b) : ask("backupView")), fail);
     ready().then(() => ask("backupView"));
     photoSettings.leave = () => clearTimeout(polling);
-    return el("div", { className: "ph-page" }, side("settings"), el("main", { className: "ph-main" },
+    const backup = card("Backup from this computer", folders, state,
+      el("div", { className: "ph-tools" },
+        el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
+        el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
+    backup.classList.add("wide", "fill");
+    return el("div", { className: "ph-page ph-full" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
-      card("Backup from this computer", folders, state,
-        el("div", { className: "ph-tools" },
-          el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
-          el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") }))),
-      card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
-        el("p", { text: "Photos in Trash count against your storage until they leave it." })),
-      card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." }))));
+      el("div", { className: "ph-cards backup" }, backup,
+        card("Trash", el("label", { className: "ph-line", htmlFor: "trash-days" }, el("span", { text: "Keep photos in Trash for" }), days),
+          el("p", { text: "Photos in Trash count against your storage until they leave it." })),
+        card("Hidden", el("p", { text: "Hidden photos stay out of the timeline and open with this device's PIN or fingerprint." })))));
   },
 };
 
@@ -1061,13 +1098,15 @@ export const photoImport = {
     const bar = el("progress", { className: "ph-progress", max: 1, value: 0 });
     const status = el("p", { className: "ph-status" });
     const failures = el("ul", { className: "ph-failures" });
-    const runBox = el("section", { className: "ph-card ph-run", hidden: true }, el("h2", { text: "Importing" }), bar, status, failures);
+    const runBox = el("section", { className: "ph-card ph-run wide fill", hidden: true }, el("h2", { text: "Importing" }), bar, status, failures);
     let polling = 0;
     const show = (st) => {
       folders.textContent = st.folders.length ? st.folders.join(", ") : "None";
       records.textContent = st.records ?? "None";
       dump.textContent = st.dump ?? "None";
       takeout.textContent = st.takeout ?? "None";
+      // a long path cut short says itself whole on hover
+      for (const p of [folders, records, dump, takeout]) p.title = p.textContent;
       runBox.hidden = !st.running && !st.total && !st.stage;
       bar.max = Math.max(1, st.total);
       bar.value = st.done;
@@ -1088,9 +1127,9 @@ export const photoImport = {
     const card = (title, ...body) => el("section", { className: "ph-card" }, el("h2", { text: title }), ...body);
     ready().then(refresh, fail);
     photoImport.leave = () => clearTimeout(polling);
-    return el("div", { className: "ph-page" }, side("import"), el("main", { className: "ph-main" },
+    return el("div", { className: "ph-page ph-full" }, side("import"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Import" })),
-      card("Ente",
+      el("div", { className: "ph-cards import" }, card("Ente",
         row("Originals", folders, btn("Choose folders", () => pick("folders"))),
         row("Records", records, btn("Choose file", () => pick("records"))),
         row("Database dump", dump, btn("Choose file", () => pick("dump"))),
@@ -1099,7 +1138,7 @@ export const photoImport = {
       card("Google Photos",
         row("Takeout export", takeout, btn("Choose folder", () => pick("takeout"))),
         el("div", { className: "ph-tools" }, btn("Import from Google Photos", () => start("takeout"), true))),
-      runBox));
+      runBox)));
   },
 };
 

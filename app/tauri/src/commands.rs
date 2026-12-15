@@ -544,6 +544,8 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
                 .into_iter().filter_map(|p| p.into_path().ok()).collect();
             device.movies_import_picked(picked, show)
         }
+        // files dropped on the window (lib.rs keeps their paths)
+        Some("importDropped") => device.movies_import_dropped(),
         // converting on this computer (movies_convert.rs)
         Some("convert") => device.movie_convert(&app, &action),
         // a TV on the home network (movies_cast.rs)
