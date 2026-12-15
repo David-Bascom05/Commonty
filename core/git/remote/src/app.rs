@@ -962,6 +962,7 @@ impl Local {
             }
             Action::Repo { repo } => to_json(self.known(c, &repo)?.0),
             Action::Refresh { repo: Some(repo) } => {
+                repo::retry_purges(c);
                 let card = self.mirror(c, &repo)?.0;
                 // a box that was away when it was pushed catches up now
                 if card.public {

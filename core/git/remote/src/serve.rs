@@ -55,7 +55,13 @@ fn reading(path: PathBuf) -> Result<Box<dyn Read + Send>, String> {
 // the closure's answer out of `with`
 fn run<T>(with: With, mut f: impl FnMut(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
     let mut out = None;
-    with(&mut |c| out = Some(commonty_agent::server::require_authorized().and_then(|()| f(c))))?;
+    with(&mut |c| {
+        out = Some(commonty_agent::server::require_authorized().and_then(|()| {
+            // a purge a box away missed goes now that it may be back
+            crate::repo::retry_purges(c);
+            f(c)
+        }))
+    })?;
     out.unwrap_or_else(|| Err("locked".into()))
 }
 

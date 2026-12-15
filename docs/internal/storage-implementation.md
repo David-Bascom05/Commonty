@@ -26,10 +26,15 @@ copy, and storage.md, History). Tests:
   account for the owner.
 - `a_purge_cut_short_at_any_step_finishes_on_the_next_try_or_poll`: a crash
   after each removal in turn; the next put or the lifecycle poll finishes it.
-- e2e: a box away during the purge purges when going private runs again
-  (box2); and going private cut short between the encrypted write and the
-  purge (no box can take it): the repository clones, private, the public
-  copy is kept, and the next run purges it.
+- `a_purge_older_than_the_repository_going_public_again_is_refused`: the
+  box refuses a purge older than the newest public record it holds.
+- e2e (`stock_git_end_to_end`): going private with box2 away, box1 purges
+  at once and box2 on the laptop's next git request (the purge stays
+  written down on the device until every box took it); going private cut
+  short between the encrypted write and the purge (no box can take it): the
+  repository clones, private, the public copy is kept, and the next run
+  purges it; private with box2 away, then public again from the desktop:
+  the laptop's older purge is dropped and both boxes keep the public copy.
 
 Known cost, for David: a box cannot read the encrypted copy, so it cannot
 check one was written before a purge; a compromised device of the owner can
