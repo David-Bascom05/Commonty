@@ -1,7 +1,7 @@
 # The proofs on every change: the Lean models (proofs/model), the proofs on
 # the Rust code (proofs/code/lean), and that the extracted Lean is of the Rust in
 # this tree. Locally: docs/internal/proofs.md. Each job runs when its files
-# changed (.github/changes.py); "required" reports for the whole run
+# changed (.github/changes.py); "proofs-required" reports for the whole run
 name: proofs
 
 on:
@@ -46,7 +46,7 @@ jobs:
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 .github/changes.py "$BASE" "$HEAD"
 
-  required:
+  proofs-required:
     if: always()
     needs: [changes, current, models, code]
     runs-on: ubuntu-24.04

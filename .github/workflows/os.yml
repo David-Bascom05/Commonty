@@ -1,7 +1,7 @@
 # Every box evaluates: each fleet/boxes/<name>.json's system, its toplevel's
 # derivation instantiated and nothing built (a fleet.json block no option
 # takes, a module that does not evaluate). Runs when a Nix file, the fleet or
-# the os changed (.github/changes.py); "required" reports for the whole run
+# the os changed (.github/changes.py); "os-required" reports for the whole run
 name: os
 
 on:
@@ -36,7 +36,7 @@ jobs:
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 .github/changes.py "$BASE" "$HEAD"
 
-  required:
+  os-required:
     if: always()
     needs: [changes, boxes]
     runs-on: ubuntu-24.04
