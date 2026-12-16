@@ -862,7 +862,10 @@ unlock epochs, Stop revisions, cancellation during confirmation, pending locks a
 Its source mapping names the gate, server, device guard and Git publication checks. These are
 model theorems, not extracted Rust or proofs of kernel IPC, threading or external writes;
 newly spawned backend work must carry authorization, and an effect already started cannot
-be undone by a later withdrawal.
+be undone by a later withdrawal. `keepLevel` (docs/design/cli.md, Levels): a level chosen with
+an Allow is kept only while the program's ticket is live under the remembering lock
+(`stopped_keeps_no_level`, `locked_keeps_no_level`, `denied_keeps_no_level`), and the newest
+choice replaces any older one, Default included (`newest_level_wins`).
 
 ## Fleet update authorization
 

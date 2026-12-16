@@ -21,7 +21,8 @@ the connections, each opened in a sitting. `edge` is what one request on one con
 * `account_names_refused`: the account actions' own names parse to nothing.
 * Levels and switches (docs/design/cli.md), `leveledEdge`: a service switched off serves nothing;
   a program said no to runs nothing; below Ask a request, a read too, runs only for a program
-  allowed in the service (never silent access), at Ask only on the run's own Allow; at Read
+  allowed in the service (never silent access), at Ask only on the run's own Allow (Photos, which
+  keeps its grant, is asked once at Ask as below it, and then needs its Allow); at Read
   nothing that changes runs; below All a risky request runs only once confirmed; nothing ever
   reaches an account action.
 -/
@@ -342,8 +343,9 @@ def Req.changes : Req → Bool
   | _ => false
 
 /-- One request at a level, with the service's switch (`on`, `Backend::service_on`) and the
-programs said no to this sitting (`denied`). `thisRun`: at Ask, this run's own Allow. A program
-said no to is refused at every level; one never allowed is asked, reads too. -/
+programs said no to this sitting (`denied`). `thisRun`: at Ask, this run's own Allow; Photos keeps
+its grant, so at Ask it is asked once, as below Ask (`Server::may`). A program said no to is
+refused at every level; one never allowed is asked, reads too. -/
 def leveledEdge (s : State) (denied : List (Program × Service)) (on : Bool) (lv : Level)
     (thisRun : Bool) (c : Conn) (w : String) (confirmed : Bool) : Outcome :=
   match parse w with
@@ -351,8 +353,8 @@ def leveledEdge (s : State) (denied : List (Program × Service)) (on : Bool) (lv
   | some r =>
     if on = true ∧ s.session = some c.epoch ∧ c.service = r.service then
       if (c.program, r.service) ∈ denied then .refused
-      else if lv = .ask ∧ thisRun = false then .ask
-      else if lv ≠ .ask ∧ (c.program, r.service) ∉ s.allowed then .ask
+      else if lv = .ask ∧ r.service ≠ .photos ∧ thisRun = false then .ask
+      else if (lv ≠ .ask ∨ r.service = .photos) ∧ (c.program, r.service) ∉ s.allowed then .ask
       else if r.changes = true ∧ lv = .read then .refused
       else if r.risky = true ∧ confirmed = false ∧ lv ≠ .all then .ask
       else .run (.serve r)
@@ -402,12 +404,12 @@ theorem leveled_denied_serves_nothing (s : State) (d : List (Program × Service)
   repeat' split at h
   all_goals first | exact Outcome.noConfusion h | simp_all
 
-/-- Never silent: below Ask, a request runs, a read too, only for a program allowed in the
-service; at Ask, only on this run's own Allow. -/
+/-- Never silent: below Ask, and for Photos at Ask, a request runs, a read too, only for a
+program allowed in the service; otherwise at Ask, only on this run's own Allow. -/
 theorem leveled_needs_allow (s : State) (d : List (Program × Service)) (on : Bool) (lv : Level)
     (t : Bool) (c : Conn) (w : String) (k : Bool) (r : Req) (hp : parse w = some r) (a : Action)
     (h : leveledEdge s d on lv t c w k = .run a) :
-    (lv ≠ .ask ∧ (c.program, r.service) ∈ s.allowed) ∨ (lv = .ask ∧ t = true) := by
+    ((lv ≠ .ask ∨ r.service = .photos) ∧ (c.program, r.service) ∈ s.allowed) ∨ (lv = .ask ∧ t = true) := by
   refine Classical.byContradiction (fun hn => ?_)
   unfold leveledEdge at h
   rw [hp] at h

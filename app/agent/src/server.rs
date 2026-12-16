@@ -83,8 +83,15 @@ pub trait Backend: Send + Sync + 'static {
     fn remembered(&self, _p: &Program, _s: Service) -> Option<Option<Grant>> {
         None
     }
-    /// An Allow to keep past the lock, for a program known by its file
-    fn remember(&self, _p: &Program, _s: Service, _g: Option<&Grant>) {}
+    /// An Allow to keep past the lock, for a program known by its file, and
+    /// the level chosen with it (cli.md, Levels) in the same write: always,
+    /// Default too, so the newest choice replaces an older one
+    fn remember(&self, _p: &Program, _s: Service, _g: Option<&Grant>, _level: proto::Level) {}
+    /// The level chosen with an Allow of `q` in the app's question, taken
+    /// once; None when none was chosen
+    fn level_for(&self, _q: &Question) -> Option<proto::Level> {
+        None
+    }
     /// Stop: what was kept for the program (by its key) goes; true when any
     /// was. An error when that could not be made sure (Stop fails closed)
     fn forget(&self, _key: &str) -> Result<bool, String> {
@@ -337,6 +344,18 @@ impl Server {
         p.is_some()
     }
 
+    /// A program's level changed in Developer settings: `write` keeps it
+    /// under the lock connections read their level under, then the
+    /// program's connections end, so none admitted on the old level goes on
+    pub fn level_changed(&self, key: &str, write: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let remembering = guard(&self.remembering);
+        write()?;
+        self.cut_program(key);
+        drop(remembering);
+        self.backend.changed();
+        Ok(())
+    }
+
     /// A program by its key, seen this sitting
     pub fn program(&self, key: &str) -> Option<Program> {
         guard(&self.gate).program(key)
@@ -422,6 +441,11 @@ impl Server {
             Question::Use { service: Service::Photos, .. } if yes => Some(self.backend.grant_for(&q)),
             _ => None,
         };
+        // the level chosen with it: kept below with the Allow, or not at all
+        let level = match &q {
+            Question::Use { .. } => self.backend.level_for(&q),
+            Question::Risk { .. } => None,
+        };
         let remembering = guard(&self.remembering);
         let mut g = guard(&self.gate);
         g.end_ask(&p, yes);
@@ -444,7 +468,7 @@ impl Server {
         };
         drop(g);
         if let Some(service) = keep {
-            self.backend.remember(&p, service, chosen.as_ref());
+            self.backend.remember(&p, service, chosen.as_ref(), level.unwrap_or_default());
         }
         drop(remembering);
         self.backend.changed();
@@ -457,6 +481,9 @@ impl Server {
         guard(&self.gate).begin_ask(&p, now()).map_err(|why| format!("not asked: {why}"))?;
         let _ = say(s, Answer::Wait(WAITING.into()));
         let yes = self.backend.ask(&q);
+        // this run's alone: a program at Ask keeps nothing of it, its level
+        // neither (the app offers none); taken so no later Allow takes it up
+        let _ = self.backend.level_for(&q);
         let mut g = guard(&self.gate);
         g.end_ask(&p, yes);
         let session = self.backend.session();
@@ -496,7 +523,6 @@ impl Server {
             return;
         }
         let Some(epoch) = self.wait_unlocked(&mut s, hello.interactive) else { return };
-        let level = self.backend.level(&program, service);
         // an Allow kept from an earlier sitting, read and taken in with no
         // Stop between
         let remembering = guard(&self.remembering);
@@ -519,6 +545,10 @@ impl Server {
             }
             (Permit { epoch, revision }, decided)
         };
+        // the level after the decision, under the lock a level change is
+        // written under (`level_changed`); not under the gate, as it reads
+        // through the app's client
+        let level = self.backend.level(&program, service);
         drop(remembering);
         if decided == Decision::Allowed && kept.is_some() {
             self.backend.changed();
@@ -548,22 +578,33 @@ impl Server {
                 }
             }
         }
-        // the level as the answer may have set it
-        let level = if decided != Decision::Allowed && !per_run { self.backend.level(&program, service) } else { level };
         // the switch once more, unlocked now, before any connection is held
         if let Err(e) = self.backend.service_on(service) {
             say(&mut s, Answer::Error(e));
             return;
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
-        {
+        // the level in force now, as the answer may have set it, read and the
+        // connection held under the lock a level change is written under: a
+        // change after this cuts the connection
+        let level = {
+            let remembering = guard(&self.remembering);
+            let level = self.backend.level(&program, service);
             let mut conns = guard(&self.conns);
             // a lock or Stop since the answer is honoured before anything is served
             if !self.still(&program, service, permit) {
                 return;
             }
+            // set to Ask every time since this run began unasked
+            if level == proto::Level::Ask && service != Service::Photos && !this_run {
+                drop(conns);
+                drop(remembering);
+                say(&mut s, Answer::Error(format!("{} is now asked about each time it uses {}: run it again", program.name(), service.name())));
+                return;
+            }
             conns.push(Conn { id, program: program.clone(), service, closer: s.closer(), epoch });
-        }
+            level
+        };
         let hello = json!({ "program": program.name(), "username": self.backend.username() });
         if say(&mut s, Answer::Ok(hello)) {
             self.requests(&mut s, &program, service, permit, Run { level, this_run });
@@ -587,7 +628,8 @@ impl Server {
     fn may(&self, program: &Program, service: Service, permit: Permit, run: Run, writes: bool) -> bool {
         self.still(program, service, permit)
             && match run.level {
-                proto::Level::Ask => run.this_run,
+                // Photos keeps its grant: asked once at Ask, as below it
+                proto::Level::Ask if service != Service::Photos => run.this_run,
                 proto::Level::Read if writes => false,
                 _ => guard(&self.gate).allowed(program, service),
             }
@@ -812,7 +854,7 @@ mod tests {
             fn remembered(&self, p: &Program, s: Service) -> Option<Option<Grant>> {
                 guard(&self.kept).get(&p.key()).is_some_and(|k| k.contains(&s)).then_some(None)
             }
-            fn remember(&self, p: &Program, s: Service, _: Option<&Grant>) {
+            fn remember(&self, p: &Program, s: Service, _: Option<&Grant>, _: proto::Level) {
                 guard(&self.kept).entry(p.key()).or_default().push(s);
             }
             fn forget(&self, key: &str) -> Result<bool, String> {
@@ -934,6 +976,120 @@ mod tests {
         assert!(call(Request::ComputersList).unwrap_err().contains("off for programs"));
         assert!(guard(&b.asked).is_empty());
         server.stop();
+    }
+
+    // security review: a level lowered between connecting and the gate's
+    // decision holds; the level read before the decision is never used
+    #[cfg(unix)]
+    #[test]
+    fn a_level_lowered_before_the_decision_holds() {
+        struct Lowered {
+            level: Mutex<proto::Level>,
+            served: AtomicU64,
+        }
+        impl Backend for Lowered {
+            fn session(&self) -> Option<u64> { Some(1) }
+            fn show_unlock(&self) {}
+            fn ask(&self, _: &Question) -> bool { unreachable!("kept: not asked") }
+            fn serve(&self, _: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                self.served.fetch_add(1, Ordering::SeqCst);
+                Ok(Reply::Json(json!([])))
+            }
+            // the person sets Read in Developer settings just as the kept Allow is read
+            fn remembered(&self, _: &Program, _: Service) -> Option<Option<Grant>> {
+                *guard(&self.level) = proto::Level::Read;
+                Some(None)
+            }
+            fn level(&self, _: &Program, _: Service) -> proto::Level { *guard(&self.level) }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let b = Arc::new(Lowered { level: Mutex::new(proto::Level::All), served: AtomicU64::new(0) });
+        let server = Server::start(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
+        assert!(c.call(&Request::ComputersSign { data: "00".into() }).unwrap_err().contains("may only read"));
+        assert_eq!(b.served.load(Ordering::SeqCst), 0);
+        server.stop();
+    }
+
+    // security review: the level chosen with an Allow is kept with it, only
+    // while the program is still allowed (a lock or Stop after the answer
+    // keeps none), and always, Default too, so the newest choice wins; a run
+    // asked at Ask keeps nothing
+    #[cfg(unix)]
+    #[test]
+    fn a_level_is_kept_with_its_allow_or_not_at_all() {
+        #[derive(Default)]
+        struct Choosing {
+            epoch: AtomicU64,
+            lock_while_asking: AtomicBool,
+            stop_while_asking: AtomicBool,
+            server: std::sync::OnceLock<std::sync::Weak<Server>>,
+            level: Mutex<proto::Level>,
+            chosen: Mutex<Option<proto::Level>>,
+            kept: Mutex<Vec<(Service, proto::Level)>>,
+        }
+        impl Backend for Choosing {
+            fn session(&self) -> Option<u64> { Some(self.epoch.load(Ordering::SeqCst)) }
+            fn show_unlock(&self) {}
+            fn ask(&self, q: &Question) -> bool {
+                if self.lock_while_asking.swap(false, Ordering::SeqCst) {
+                    self.epoch.fetch_add(1, Ordering::SeqCst);
+                }
+                if self.stop_while_asking.swap(false, Ordering::SeqCst) {
+                    let server = self.server.get().and_then(|w| w.upgrade()).unwrap();
+                    let _ = server.stop_program(&q.program().key());
+                }
+                true
+            }
+            fn level_for(&self, _: &Question) -> Option<proto::Level> { guard(&self.chosen).take() }
+            fn serve(&self, _: Request, _: Option<&Path>, _: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
+                Ok(Reply::Json(json!([])))
+            }
+            fn remember(&self, _: &Program, s: Service, _: Option<&Grant>, level: proto::Level) {
+                guard(&self.kept).push((s, level));
+            }
+            fn level(&self, _: &Program, _: Service) -> proto::Level { *guard(&self.level) }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("agent").join("agent.sock");
+        let b = Arc::new(Choosing { epoch: AtomicU64::new(1), ..Default::default() });
+        let server = Server::start(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        b.server.set(Arc::downgrade(&server)).unwrap();
+        let list = || crate::client::Client::connect_at(&path, Service::Computers, false).and_then(|(mut c, _)| c.call(&Request::ComputersList));
+        b.lock_while_asking.store(true, Ordering::SeqCst);
+        *guard(&b.chosen) = Some(proto::Level::All);
+        assert!(list().is_err(), "locked while asked: the Allow ends");
+        assert!(guard(&b.kept).is_empty(), "and no level is kept");
+        // allowed in Files, then stopped while asked about Computers
+        crate::client::Client::connect_at(&path, Service::Files, false).and_then(|(mut c, _)| c.call(&Request::FilesList { prefix: None })).unwrap();
+        guard(&b.kept).clear();
+        b.stop_while_asking.store(true, Ordering::SeqCst);
+        *guard(&b.chosen) = Some(proto::Level::All);
+        assert!(list().is_err(), "stopped while asked");
+        assert!(guard(&b.kept).is_empty(), "no level kept after a Stop");
+        // at Ask, this run's Allow alone: nothing kept, the choice dropped
+        *guard(&b.level) = proto::Level::Ask;
+        *guard(&b.chosen) = Some(proto::Level::All);
+        list().unwrap();
+        assert!(guard(&b.kept).is_empty(), "a run asked at Ask keeps nothing");
+        assert_eq!(*guard(&b.chosen), None);
+        *guard(&b.level) = proto::Level::Default;
+        *guard(&b.chosen) = Some(proto::Level::Default);
+        list().unwrap();
+        assert_eq!(*guard(&b.kept), vec![(Service::Computers, proto::Level::Default)], "Default is kept too");
+        server.stop();
+    }
+
+    // Photos keeps its grant: at Ask it is asked once and then served, not
+    // refused at every request
+    #[test]
+    fn photos_at_ask_is_served_on_its_allow() {
+        let (server, _, program, permit) = server();
+        guard(&server.gate).answer(&program, Service::Photos, true);
+        let run = Run { level: proto::Level::Ask, this_run: false };
+        assert!(server.may(&program, Service::Photos, permit, run, false));
+        assert!(!server.may(&program, Service::Git, Permit { epoch: 1, revision: 0 }, run, false), "elsewhere at Ask, only this run's Allow");
     }
 
     // A backend whose kept Allow is read slowly, and whose forgetting may fail
