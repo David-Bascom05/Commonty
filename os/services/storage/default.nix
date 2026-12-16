@@ -63,6 +63,9 @@ let
     worker_key = cfg.workerKey;
     repair_every = cfg.repairEvery;
     repair_rate = cfg.repairRate;
+    public_index = cfg.publicIndex;
+    public_every = cfg.publicEvery;
+    public_rate = cfg.publicRate;
     time_scale = cfg.timeScale;
     users = cfg.usersUrl;
     users_owner = cfg.usersOwner;
@@ -235,6 +238,28 @@ in
       type = lib.types.ints.unsigned;
       default = 0;
       description = "Bytes a second repair may use; 0 for no limit.";
+    };
+    # the fleet's public files (the map) as the release names them
+    # (docs/design/storage.md, Public fleet files: Delivery): the box with
+    # the most room fetches what is new, paced, and puts its pieces on the others
+    publicIndex = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default =
+        let
+          sources = fleet.releaseSources or [ ];
+        in
+        if sources == [ ] then null else "${lib.removeSuffix "/" (builtins.head sources)}/download/map/map.signed";
+      description = "The signed index of the fleet's public files; null to fetch none.";
+    };
+    publicEvery = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 6 * 3600;
+      description = "Seconds between looks at the index.";
+    };
+    publicRate = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 10000000;
+      description = "Bytes a second a box fetching a public file may take; 0 for no limit.";
     };
     tpmKey = lib.mkOption {
       type = lib.types.str;

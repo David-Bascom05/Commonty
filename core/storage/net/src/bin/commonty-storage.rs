@@ -98,12 +98,18 @@ fn fleet(args: &[String]) -> Result<(), String> {
 //   public refresh <url ending YYYYMMDD.pmtiles> --into <dir> [--key ..]: a
 //       newer planet fetched and staged (or, with a key, put up): run on a
 //       box with room, as only boxes are stagers by default
+//   public release --key <admin key> --glyphs <dir> --out <dir> [--build YYYYMMDD] [--every <days>]:
+//       the files `commonty map` puts in the release the boxes fetch from
+//       (public_fetch.rs): the planet's record, read straight from Protomaps
+//       and checked against its build list, the glyph pack and its record,
+//       and the index naming them, each signed with the admin key
 fn public(args: &[String]) -> Result<(), String> {
     use commonty_storage::public as p;
     let (mut name, mut version, mut key, mut fleet_file, mut into, mut full) = (None, None, None, None, None, false);
     let mut devices = false;
     let mut named_boxes: Vec<String> = Vec::new();
     let mut digest: Option<String> = None;
+    let (mut glyphs, mut every) = (None, 28u64);
     let mut dir = std::env::var_os("COMMONTY_STORAGE_DIR").map(PathBuf::from);
     let mut rest = Vec::new();
     let mut it = args.iter().skip(1);
@@ -120,8 +126,17 @@ fn public(args: &[String]) -> Result<(), String> {
             "--devices" => devices = true,
             "--box" => named_boxes.push(value()?),
             "--digest" => digest = Some(value()?),
+            "--glyphs" => glyphs = Some(PathBuf::from(value()?)),
+            "--out" => into = Some(PathBuf::from(value()?)),
+            "--build" => version = Some(value()?.parse::<u64>().map_err(|_| "--build is a date, YYYYMMDD")?),
+            "--every" => every = value()?.parse().map_err(|_| "--every is a number of days")?,
             _ => rest.push(a.clone()),
         }
+    }
+    if rest.first().map(String::as_str) == Some("release") {
+        let key = key.ok_or("public release --key <admin key> --glyphs <dir> --out <dir> [--build YYYYMMDD] [--every <days>]")?;
+        let fleet = fleet_file.unwrap_or_else(|| PathBuf::from("fleet/fleet.json"));
+        return release(&fleet, &key, &glyphs.ok_or("--glyphs <the map's glyph directory>")?, &into.ok_or("--out <dir>")?, version, every);
     }
     let dir = dir.unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share/commonty-storage"));
     let c = Client::open(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -278,6 +293,159 @@ fn public(args: &[String]) -> Result<(), String> {
         }
         _ => Err("public put|stagers|stage|sign|pack|check|refresh".into()),
     }
+}
+
+// an ssh signature by `key` over `bytes` under `namespace`
+fn ssh_sign(key: &Path, namespace: &str, bytes: &[u8]) -> Result<String, String> {
+    use std::io::Write;
+    let mut child = std::process::Command::new("ssh-keygen").args(["-q", "-Y", "sign", "-n", namespace, "-f"]).arg(key)
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().map_err(|e| format!("ssh-keygen: {e}"))?;
+    child.stdin.take().ok_or("ssh-keygen: no stdin")?.write_all(bytes).map_err(|e| e.to_string())?;
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() { return Err("ssh-keygen did not sign".into()); }
+    String::from_utf8(out.stdout).map_err(|e| e.to_string())
+}
+
+// The release's public files (storage.md, Public fleet files: Delivery).
+// The planet is Protomaps' newest build with a BLAKE3, read once from
+// Protomaps and kept nowhere, its record checked against the build list's
+// size and BLAKE3 and its PMTiles header before it is signed; a newer build
+// replaces the published one only after `every` days. The glyph pack is
+// made from `glyphs`; either keeps its signed record while its bytes and
+// the fleet's boxes stay the same.
+fn release(fleet: &Path, key: &Path, glyphs: &Path, out: &Path, build: Option<u64>, every: u64) -> Result<(), String> {
+    use commonty_storage::public as p;
+    use commonty_storage_net::public_fetch as f;
+    let fleet: serde_json::Value = serde_json::from_slice(&std::fs::read(fleet).map_err(|e| format!("{}: {e}", fleet.display()))?).map_err(|e| e.to_string())?;
+    let strs = |k: &str| -> Vec<String> { fleet[k].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect() };
+    let admins = strs("adminKeys");
+    let source = strs("releaseSources").into_iter().next().ok_or("fleet.json names no releaseSources")?;
+    let index_url = format!("{}/download/map/{}", source.trim_end_matches('/'), p::INDEX);
+    let worker = fleet["storageUrl"].as_str().ok_or("fleet.json has no storageUrl")?;
+    let worker_key: [u8; 32] = fleet["storageWorkerKey"].as_str().and_then(commonty_storage::stripe::unhex).ok_or("fleet.json has no storageWorkerKey")?;
+    // the boxes the storage Worker signs for, as the boxes themselves hear them
+    let (_, listed) = commonty_storage_net::arbiter::fleet_boxes_text(worker, &worker_key)?;
+    let mut boxes: Vec<String> = listed.iter().map(|b| commonty_storage_net::wire::hex(&b.key)).collect();
+    boxes.sort();
+    boxes.dedup();
+    if boxes.len() < p::K + p::M { return Err(format!("the fleet has {} boxes; a public file needs {}", boxes.len(), p::K + p::M)); }
+    let same_boxes = |r: &p::Record| {
+        let mut at: Vec<&String> = r.chunks.iter().flat_map(|c| c.at.iter()).collect();
+        at.sort();
+        at.dedup();
+        at.len() == boxes.len() && at.iter().zip(&boxes).all(|(a, b)| *a == b)
+    };
+    // what the release holds now, if anything
+    let agent = f::agent();
+    let now_held: Vec<(p::Listed, p::Signed, p::Record)> = f::get(&agent, &index_url, p::MOST_INDEX).ok()
+        .and_then(|b| serde_json::from_slice::<p::Signed>(&b).ok())
+        .and_then(|s| p::open_index(&s, &admins).ok())
+        .map(|i| i.files.into_iter().filter_map(|l| {
+            let s: p::Signed = serde_json::from_slice(&f::get(&agent, &p::beside(&index_url, &l.record), p::MOST_RECORD).ok()?).ok()?;
+            let r = s.open(&admins).ok()?;
+            (r.name == l.name && r.version == l.version).then_some((l, s, r))
+        }).collect()).unwrap_or_default();
+    let held = |name: &str| now_held.iter().find(|h| h.0.name == name);
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let sign_record = |r: &p::Record| -> Result<p::Signed, String> {
+        let text = serde_json::to_string(r).map_err(|e| e.to_string())?;
+        Ok(p::Signed { signature: ssh_sign(key, p::NAMESPACE, text.as_bytes())?, record: text })
+    };
+    let write = |name: &str, s: &p::Signed| std::fs::write(out.join(name), serde_json::to_vec(s).map_err(|e| e.to_string())?).map_err(|e| e.to_string());
+    let mut files = Vec::new();
+
+    // the glyph pack, from the glyph directory as `public pack` makes it
+    let mut all = Vec::new();
+    let mut dirs = vec![glyphs.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))? {
+            let path = e.map_err(|e| e.to_string())?.path();
+            if path.is_dir() { dirs.push(path); continue; }
+            let name = path.strip_prefix(glyphs).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+            all.push((name, std::fs::read(&path).map_err(|e| e.to_string())?));
+        }
+    }
+    all.sort();
+    let pack = p::pack(&all)?;
+    let name = "glyphs.pack";
+    std::fs::write(out.join(name), &pack).map_err(|e| e.to_string())?;
+    let b3 = blake3::hash(&pack).to_hex().to_string();
+    let glyph = match held(name) {
+        Some((l, s, r)) if same_boxes(r) && r.blake3 == b3 && r.size == pack.len() as u64 => {
+            println!("{name} version {}: kept", l.version);
+            (l.clone(), s.clone())
+        }
+        h => {
+            let today = commonty_storage_net::wire::now() / 86_400;
+            // the day's date, YYYYMMDD, past the version held
+            let (y, m, d) = civil(today as i64);
+            let version = (y as u64 * 10_000 + m as u64 * 100 + d as u64).max(h.map_or(0, |h| h.0.version + 1));
+            let record = p::plan_of(&pack[..], name, version, &boxes, &|_| {})?;
+            let s = sign_record(&record)?;
+            println!("{name} version {version}: {} files, {} bytes, signed", all.len(), record.size);
+            (p::Listed { name: name.into(), version, record: format!("{name}.record"), source: name.into() }, s)
+        }
+    };
+    write(&glyph.0.record, &glyph.1)?;
+    files.push(glyph.0);
+
+    // the planet
+    let builds = commonty_storage_net::public::upstream_builds()?;
+    #[derive(serde::Deserialize)]
+    struct Build { key: String, size: u64, b3sum: Option<String> }
+    let list: Vec<Build> = serde_json::from_slice(&builds).map_err(|e| format!("Protomaps' build list: {e}"))?;
+    let dated = |b: &Build| b.key.strip_suffix(".pmtiles").filter(|d| d.len() == 8).and_then(|d| d.parse::<u64>().ok());
+    let pick = list.iter().filter(|b| b.b3sum.is_some()).filter_map(|b| Some((dated(b)?, b)))
+        .filter(|(d, _)| build.is_none_or(|w| *d == w)).max_by_key(|(d, _)| *d)
+        .ok_or("Protomaps lists no such build with a BLAKE3")?;
+    let planet = match held(p::STAGEABLE) {
+        Some((l, s, r)) if same_boxes(r) && (pick.0 <= l.version || (build.is_none() && f::days(pick.0) - f::days(l.version) < every as i64)) => {
+            println!("{} version {}: kept (Protomaps' newest is {})", p::STAGEABLE, l.version, pick.0);
+            (l.clone(), s.clone())
+        }
+        _ => {
+            let (version, b) = pick;
+            let url = format!("https://build.protomaps.com/{}", b.key);
+            eprintln!("reading {url}, {:.1} GB, straight from Protomaps", b.size as f64 / 1e9);
+            let mut from = f::Resuming::new(&url, b.size);
+            let started = std::time::Instant::now();
+            let size = b.size;
+            let record = p::plan_of(&mut from, p::STAGEABLE, version, &boxes, &|done| {
+                if done % (1 << 30) < p::CHUNK {
+                    let secs = started.elapsed().as_secs_f64();
+                    eprint!("\rread {:.1} of {:.1} GB, about {} min left     ", done as f64 / 1e9, size as f64 / 1e9, ((size - done) as f64 * secs / done.max(1) as f64 / 60.0).ceil());
+                }
+            })?;
+            eprintln!();
+            if from.head.len() < 8 || &from.head[..7] != b"PMTiles" || from.head[7] != 3 { return Err("Protomaps' build is not a PMTiles v3 file".into()); }
+            p::upstream_matches(&record, &builds)?;
+            let s = sign_record(&record)?;
+            println!("{} version {version}: {} bytes, blake3 {}, Protomaps' build {}, signed", p::STAGEABLE, record.size, record.blake3, b.key);
+            (p::Listed { name: p::STAGEABLE.into(), version, record: format!("{}.record", p::STAGEABLE), source: url }, s)
+        }
+    };
+    write(&planet.0.record, &planet.1)?;
+    files.push(planet.0);
+
+    let text = serde_json::to_string(&p::Index { files }).map_err(|e| e.to_string())?;
+    let index = p::Signed { signature: ssh_sign(key, p::INDEX_NAMESPACE, text.as_bytes())?, record: text };
+    p::open_index(&index, &admins).map_err(|e| format!("the index does not open with fleet.json's admin keys: {e}"))?;
+    write(p::INDEX, &index)?;
+    println!("{}: the index, for the release tagged map ({index_url})", out.join(p::INDEX).display());
+    Ok(())
+}
+
+// year, month, day of a count of days since 1970
+fn civil(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
 fn bound(dir: &Path, spec: &str, key: &[u8; 32], remote: &RemoteStore) -> Result<(), String> {

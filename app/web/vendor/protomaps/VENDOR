@@ -11,9 +11,9 @@ road shields left out, towns by name alone).
 fonts/: Noto Sans Regular, Medium and Italic glyphs (OFL, fonts/OFL.txt) from
 github.com/protomaps/basemaps-assets at 028c18f713baecad011301ff7a69acc39bcc2ae7,
 the ranges for Latin, Greek, Cyrillic and punctuation only. Every other
-range, Chinese, Japanese and Korean included, is in the fleet's public
-glyph pack (`commonty-storage public pack` of the same fonts, put up as
-glyphs.pack), fetched on demand and cached on the device.
+range is in the fleet's public glyph pack (glyphs.pack: the same fonts
+with Noto Sans CJK added, core/photos/glyphs, put up by `commonty map`),
+fetched on demand and cached on the device.
 
 The files' sha256:
 43edfca91c285ba1226f09d5e74d68e1473a088c517f02a5212ff6ccb10037dc  fonts/Noto Sans Italic/0-255.pbf

@@ -332,6 +332,13 @@ impl PieceServer {
         self
     }
 
+    // this box's own `public/` area, written by its fetch of the release's
+    // public files under the gate's rules, as a peer's writes are
+    pub fn public_store(&self) -> Option<Arc<dyn PieceStore>> {
+        let gate = self.public.clone()?;
+        Some(Arc::new(crate::public::Gated { gate, store: self.store.clone() }))
+    }
+
     pub fn with_shared(mut self, shared: Arc<crate::shared::SharedGate>) -> PieceServer {
         self.shared = Some(shared);
         self

@@ -82,6 +82,15 @@ pub struct BoxConfig {
     pub users_names_key: Option<String>,
     #[serde(default)]
     pub admin_keys: Vec<String>,
+    // the fleet's public files as the release names them (public_fetch.rs):
+    // the signed index's address, how often it is looked at, and the bytes
+    // a second a box fetching them may take (0: no limit)
+    #[serde(default)]
+    pub public_index: Option<String>,
+    #[serde(default = "default_public_every")]
+    pub public_every: u64,
+    #[serde(default = "default_public_rate")]
+    pub public_rate: u64,
     // seconds a removed member's pieces stay before they are erased
     #[serde(default = "default_removed_grace")]
     pub removed_grace: u64,
@@ -167,6 +176,14 @@ pub struct Peer {
 
 fn unknown() -> String {
     commonty_storage::locate::UNKNOWN.to_string()
+}
+
+fn default_public_every() -> u64 {
+    6 * 3600
+}
+
+fn default_public_rate() -> u64 {
+    10_000_000
 }
 
 fn default_repair_every() -> u64 {

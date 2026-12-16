@@ -6,6 +6,8 @@ Releases are GitHub releases of `David-Bascom05/Commonty`:
   need that no public cache has.
 - `app-v0.N`: an app release. The installers, the updater's packages and
   `update.json`.
+- `map`: never a release either. The fleet's public files (the map):
+  `map.signed`, the records, the glyph pack (`commonty map`, below).
 - `index`: one release that is never a release. It holds `os.json` and
   `app.json`, each with a `.sig`, naming the newest release of its kind.
 
@@ -59,6 +61,23 @@ the file. It refuses an index older than the release it keeps. Then it reads
 source's address among `releaseCaches` stands for that release's files. During
 a trial, "a release can still be fetched" means that release's own
 `release.json`, never the index.
+
+## The map
+
+`commonty map --key <admin key>` with each release, from the checkout. It
+builds `map-glyphs` and the storage command, then `commonty-storage public
+release` reads Protomaps' newest build straight from Protomaps (about 140 GB,
+nothing kept; an hour or more), checks its size and BLAKE3 against Protomaps'
+build list and its PMTiles header, and signs its record; packs the glyphs and
+signs theirs; and signs `map.signed`, the index. The files go into the `map`
+release, the index last. A planet published under 28 days ago is kept
+(`--every`), as is anything whose bytes and boxes did not change, so most runs
+sign nothing new and read nothing from Protomaps. `--build YYYYMMDD` takes a
+given build; `--no-upload` stops once the files are made.
+
+The boxes read `map.signed` every six hours and fetch what is new
+(docs/design/storage.md, Public fleet files: Delivery); there is nothing to
+release to them for a new map, only for a change to how they fetch it.
 
 ## Updating a box now
 

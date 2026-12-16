@@ -20,6 +20,7 @@ pub mod mine;
 pub mod network;
 pub mod noise;
 pub mod public;
+pub mod public_fetch;
 pub mod removed;
 pub mod remote;
 pub mod server;

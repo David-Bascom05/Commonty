@@ -862,8 +862,7 @@ public data the service itself ships, today the map's planet file
     length. Staging again keeps the first date. Every piece a box takes is
     exactly as long as its record's chunk gives each piece, signed records'
     lengths first.
-  - The admin's device (the app's Map page on the admin's computer, or
-    `public sign`) shows the staged version and its record's digest, then
+  - The admin's device (`public sign`) shows the staged version and its record's digest, then
     fetches Protomaps' own list of its builds over HTTPS
     (build-metadata.protomaps.dev/builds.json) and refuses unless the list
     names the build of that date with the record's size and whole-file
@@ -882,6 +881,34 @@ public data the service itself ships, today the map's planet file
     never cut off mid-read, and its repair rounds then drop that record and
     every piece no published, staged, retired or waiting staging record
     names.
+- Delivery (David, 2026-12-15): the map is part of Commonty, arriving
+  with the release like everything else, never a step anyone takes in the
+  app. `commonty map`, run with each release by whoever holds an admin key,
+  puts the GitHub release tagged `map` up: the planet's record, made by
+  reading Protomaps' newest build once straight from Protomaps (kept
+  nowhere) and checked against Protomaps' build list (size and `b3sum`) and
+  its PMTiles header; the glyph pack the flake builds (`map-glyphs`) and its
+  record; and `map.signed`, the index naming each file's version, record
+  and where its bytes are, signed under its own namespace
+  (`commonty-public-index`). Every record names the boxes the storage
+  Worker lists then, spread 2+1 evenly. A newer planet replaces the
+  published one at most every 28 days; a file whose bytes and boxes did not
+  change keeps its signed record.
+  - Every box reads the index every six hours (`publicIndex`, from
+    fleet.json's first release source). For each file, of the boxes its
+    record names that answer, the one with the most free space fetches: it
+    stages the signed record on every box, then for each chunk not yet
+    whole reads that range from where the index says (Protomaps for the
+    planet), paced (10 MB/s), checks it against the record and puts its
+    pieces where the record says, through each box's gate, its own
+    included. Once every chunk is whole the record is published and the
+    old version retires for a week. A stopped fetch picks up at the next
+    look; nothing is staged unless every box named keeps a tenth of its
+    disk (at least 10 GiB) free past its share.
+  - A box that holds the published version puts back what a box lost from
+    the other two, and the record on any box missing it.
+  - The keyless staging below stays for a fleet without a release; the
+    app no longer signs anything.
 - Readers take the newest record any box holds. Chunks are read from the
   two data pieces, the parity piece only when one fails, and kept in a cache
   on the device sealed with a key of its own and named by a keyed hash. The

@@ -589,6 +589,11 @@ impl Client {
     /// newest. Each file goes up under another name and takes its own only
     /// then, so a reader misses it for one request at most
     pub fn replace(&self, repo: &str, tag: &str, files: &[PathBuf]) -> Result<()> {
+        self.replace_titled(repo, tag, "Newest releases", "Signed files naming the newest release of each kind. Not a release.", files)
+    }
+
+    /// As `replace`, the release made the first time with this title and text
+    pub fn replace_titled(&self, repo: &str, tag: &str, title: &str, text: &str, files: &[PathBuf]) -> Result<()> {
         let release = match self.find(repo, tag)? {
             Some(found) => Client::draft(&found)?,
             None => {
@@ -597,8 +602,8 @@ impl Client {
                     "POST",
                     &url,
                     Body::Json(json!({
-                        "tag_name": tag, "name": "Newest releases", "make_latest": "false",
-                        "body": "Signed files naming the newest release of each kind. Not a release.",
+                        "tag_name": tag, "name": title, "make_latest": "false",
+                        "body": text,
                     })),
                     &[201],
                 )?;

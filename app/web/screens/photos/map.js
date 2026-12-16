@@ -145,35 +145,15 @@ export const photoMap = {
       if (known !== undefined) seen(known);
     }).catch(fail);
     const head = el("div", { className: "ph-head" }, el("h1", { text: "Map" }), count, el("span", { className: "grow" }));
-    // only what needs someone: a map the weekly check could not repair, and on the admin's computer a new version to sign
+    // only what needs someone: a map the weekly check could not repair
     const status = el("span", { className: "ph-map-sign" });
     head.append(status);
-    const when = (v) => { v = String(v); return new Date(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8)).toLocaleDateString(undefined, { dateStyle: "medium" }); };
     let seen = null, known;
     const look = () => ready().then(() => invoke("photos", { action: { do: "mapStatus" } })).then((st) => {
       if (!page.isConnected) return;
       known = Boolean(st.planet);
       if (seen) seen(known); else planet = known;
-      const parts = [];
-      if (st.check?.bad) parts.push(el("span", { className: "ph-map-warn", text: `${st.check.bad.toLocaleString()} parts of the map are missing on every box` }));
-      const v = st.verifying;
-      if (v && v.ended === null) {
-        parts.push(el("span", { text: `Checking the map of ${when(v.version)}: ${Math.floor((v.done * 100) / Math.max(v.of, 1))}%` }));
-        setTimeout(look, 2000);
-      } else if (v?.ended) {
-        parts.push(el("span", { className: "ph-map-warn", text: `The map of ${when(v.version)} was not signed: ${v.ended}` }));
-      } else if (v) {
-        parts.push(el("span", { text: `The map of ${when(v.version)} is checked and signed` }));
-      }
-      // on the admin's computer: a new planet staged, checked here in full before it is signed
-      if (st.sign && !(v && v.ended === null)) {
-        const btn = el("button", { type: "button", className: "ph-btn primary", text: "Check and sign", onclick: async () => {
-          btn.disabled = true;
-          try { await invoke("photos", { action: { do: "mapSign", name: st.sign.name, digest: st.sign.digest } }); look(); } catch (e) { btn.disabled = false; fail(e); }
-        } });
-        parts.push(el("span", { text: `New map of ${when(st.sign.version)}, ${(st.sign.size / 1e9).toFixed(0)} GB` }), btn);
-      }
-      status.replaceChildren(...parts);
+      status.replaceChildren(...(st.check?.bad ? [el("span", { className: "ph-map-warn", text: `${st.check.bad.toLocaleString()} parts of the map are missing on every box` })] : []));
     }, () => {});
     look();
     // the data's licence (ODbL), on the map, opened by the app at its one fixed address

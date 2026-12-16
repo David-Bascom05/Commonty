@@ -2,7 +2,7 @@
 //! (storage.md, Public fleet files), read by ranges from the boxes, every
 //! chunk checked against its admin-signed record, kept in a sealed cache on
 //! this device, and served to the page as vector tiles through `photo:`.
-use crate::device::{self, Device};
+use crate::device::Device;
 use commonty_photos_store::pmtiles::{PmTiles, Source};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::public::{self, Disk, Pack, Reader, Signed};
@@ -267,95 +267,15 @@ pub(crate) fn weekly(device: &Device, now: u64) {
     });
 }
 
-// the fleet admin key this computer's ssh agent holds, if any
-fn admin_key() -> Option<String> {
-    if cfg!(mobile) { return None; }
-    let out = std::process::Command::new("ssh-add").arg("-L").output().ok()?;
-    let held = String::from_utf8(out.stdout).ok()?;
-    let fields = |l: &str| l.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
-    let admins: Vec<String> = admins().iter().map(|a| fields(a)).collect();
-    held.lines().map(fields).find(|k| admins.contains(k))
-}
-
-// the admin's check of a staged planet, under way or done: bytes read of
-// the whole, and how it ended
-#[derive(Clone, Default)]
-struct Signing {
-    version: u64,
-    done: u64,
-    of: u64,
-    end: Option<Result<(), String>>,
-}
-
-fn signing() -> &'static Mutex<Option<Signing>> {
-    static S: OnceLock<Mutex<Option<Signing>>> = OnceLock::new();
-    S.get_or_init(Default::default)
-}
-
-/// For the Map page: what the last weekly check found, and, on an admin's
-/// computer, a staged planet worth checking (its version and the digest of
-/// exactly that record), or the check under way.
+/// For the Map page: what the last weekly check found, and whether the
+/// fleet's planet is there. The map comes with the release (storage.md,
+/// Public fleet files: Delivery); nothing about it is signed here.
 pub(crate) fn status(device: &Device) -> Result<serde_json::Value, String> {
     let check = checked(device).map(|c| {
         let bad: usize = c.files.iter().map(|f| f.3).sum();
         serde_json::json!({ "at": c.at, "bad": bad, "fixed": c.files.iter().map(|f| f.2).sum::<usize>() })
     });
-    let now = signing().lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let verifying = now.as_ref().map(|s| serde_json::json!({ "version": s.version, "done": s.done, "of": s.of,
-        "ended": s.end.as_ref().map(|e| e.as_ref().err().cloned().unwrap_or_default()) }));
-    let sign = match (admin_key(), &now) {
-        (Some(_), None | Some(Signing { end: Some(_), .. })) => {
-            let boxes = device.with_client(|c| Ok(boxes_of(c)))?;
-            public::staging(FILE, &admins(), &boxes, device::now()).into_iter().next()
-                .map(|st| serde_json::json!({ "name": FILE, "version": st.record.version, "size": st.record.size, "digest": public::digest(&st.record) }))
-        }
-        _ => None,
-    };
-    Ok(serde_json::json!({ "check": check, "sign": sign, "verifying": verifying, "planet": planet(device) }))
-}
-
-/// The admin's device checks the staged record the admin was shown
-/// (`shown`, its digest) is Protomaps' build of its date by Protomaps' own
-/// list, reads every chunk of it back from the boxes and checks it,
-/// then signs it with the key in this computer's ssh agent and publishes
-/// it. Runs off the window; status() tells how far it is.
-pub(crate) fn sign(device: &Device, file: &str, shown: &str) -> Result<serde_json::Value, String> {
-    if file != FILE { return Err("only the map's planet is signed here".into()); }
-    let key = admin_key().ok_or("this computer holds no admin key of the fleet")?;
-    let boxes = device.with_client(|c| Ok(boxes_of(c)))?;
-    let st = public::staging(FILE, &admins(), &boxes, device::now()).into_iter()
-        .find(|st| public::digest(&st.record) == shown).ok_or("that version is no longer staged: look again")?;
-    {
-        let mut s = signing().lock().unwrap_or_else(|e| e.into_inner());
-        if s.as_ref().is_some_and(|s| s.end.is_none()) { return Err("a check is already under way".into()); }
-        *s = Some(Signing { version: st.record.version, of: st.record.size, ..Default::default() });
-    }
-    let dir = device.dir.join("map");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    commonty_storage::boxes::atomic_write(&dir, "admin.pub", key.as_bytes(), None).map_err(|e| e.to_string())?;
-    let pubkey = dir.join("admin.pub");
-    let version = st.record.version;
-    std::thread::spawn(move || {
-        let progress = |done: u64, of: u64| {
-            if let Some(s) = signing().lock().unwrap_or_else(|e| e.into_inner()).as_mut() { s.done = done; s.of = of; }
-        };
-        let signer = |bytes: &[u8]| -> Result<String, String> {
-            use std::io::Write;
-            let mut child = std::process::Command::new("ssh-keygen").args(["-q", "-Y", "sign", "-n", public::NAMESPACE, "-f"]).arg(&pubkey)
-                .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
-                .spawn().map_err(|e| format!("ssh-keygen: {e}"))?;
-            child.stdin.take().ok_or("ssh-keygen: no stdin")?.write_all(bytes).map_err(|e| e.to_string())?;
-            let out = child.wait_with_output().map_err(|e| e.to_string())?;
-            if !out.status.success() { return Err("the ssh agent did not sign".into()); }
-            String::from_utf8(out.stdout).map_err(|e| e.to_string())
-        };
-        // Protomaps' own list of its builds, fetched here: the staging must be
-        // exactly the build of its date before anything is read or signed
-        let end = commonty_storage_net::public::upstream_builds()
-            .and_then(|builds| public::check_and_sign(&st.record, &boxes, &builds, &progress, &signer).map(|_| ()));
-        if let Some(s) = signing().lock().unwrap_or_else(|e| e.into_inner()).as_mut() { s.end = Some(end); }
-    });
-    Ok(serde_json::json!({ "name": FILE, "version": version }))
+    Ok(serde_json::json!({ "check": check, "planet": planet(device) }))
 }
 
 #[cfg(test)]

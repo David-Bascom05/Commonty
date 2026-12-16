@@ -5,7 +5,7 @@ mod releases;
 use clap::{Parser, Subcommand};
 use fleet::{account, alerts, secrets, storage, tunnel, unlock, update};
 use install::{enrol, finish, machine, ssh, stick};
-use releases::{approve, publish};
+use releases::{approve, map, publish};
 
 #[derive(Parser)]
 #[command(
@@ -58,6 +58,9 @@ enum Command {
     Storage(storage::Storage),
     /// Build every box from this commit, sign the release and publish it
     Release(publish::Publish),
+    /// The fleet's public files (the map): Protomaps' planet and the glyphs,
+    /// signed and put in the release the boxes fetch them from
+    Map(map::Map),
     /// Withdraw the current release and immediately restore previously signed software
     Rollback(publish::Rollback),
     /// Say what was built, for the admin to compare and sign
@@ -76,6 +79,7 @@ fn main() -> anyhow::Result<()> {
         Command::Update(args) => update::run(&args),
         Command::Release(args) => publish::run(&args),
         Command::Rollback(args) => publish::rollback(&args),
+        Command::Map(args) => map::run(&args),
         Command::Stick(args) => stick::run(&args),
         Command::Finish(args) => finish::run(&args),
         Command::Probe(target) => {
