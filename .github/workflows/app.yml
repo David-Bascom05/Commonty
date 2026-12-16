@@ -125,6 +125,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    # a hung step must never hold one of the few Mac runners for hours
+    timeout-minutes: 180
     defaults:
       run:
         working-directory: app
@@ -149,6 +151,7 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
       - name: Build only, for the cache (a proven tree on main)
+        timeout-minutes: 60
         if: env.MODE == 'cache' && steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
@@ -156,14 +159,17 @@ jobs:
           cargo build -p commonty -p commonty-git -p commonty-agent --bins
           cargo build -p commonty-git-testing --bin commonty-test-agent
       - if: env.MODE == 'test'
+        timeout-minutes: 60
         run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
       # the sign-in test runs the admin's command (Linux and Mac)
       - name: The admin's command, for the sign-in test
+        timeout-minutes: 45
         if: env.MODE == 'test' && runner.os != 'Windows'
         run: cargo build -p commonty
       # the git test pushes with stock git, which finds git-remote-commonty on
       # PATH, answered by the test agent (keys in files, tests only)
       - name: The bundled commands and the test agent
+        timeout-minutes: 45
         if: env.MODE == 'test'
         shell: bash
         run: |
@@ -174,12 +180,15 @@ jobs:
       # and its ACL (Windows), the caller's identity from the kernel, another
       # user refused (sudo -u nobody, Linux and Mac), choosing the program
       - name: The agent
+        timeout-minutes: 30
         if: env.MODE == 'test'
         run: cargo test -p commonty-agent
       - name: Tests
+        timeout-minutes: 60
         if: env.MODE == 'test' && runner.os != 'Linux'
         run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
       - name: Tests, the key store's and getting back in against a software TPM and a private keyring
+        timeout-minutes: 60
         if: env.MODE == 'test' && runner.os == 'Linux'
         run: |
           cargo test -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
@@ -187,10 +196,12 @@ jobs:
           # getting back in with the device keys in software TPMs of its own
           sh keystore/test-session.sh cargo test -p commonty-app e2e_recovery
       - name: The configuration audit
+        timeout-minutes: 15
         if: env.MODE == 'test'
         shell: bash
         run: cargo run -q -p commonty-app -- --audit
       - name: The window, loaded and driven
+        timeout-minutes: 30
         if: env.MODE == 'test' && runner.os == 'Linux'
         run: |
           cargo build -p commonty-app
@@ -207,6 +218,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true' && needs.changes.outputs.android_proven != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     # line tables are enough for a test's backtrace; full debug info only made
     # the build, the link and the cache bigger
     env:
@@ -239,6 +251,7 @@ jobs:
       (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.changes.outputs.test_proven == 'true')) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.android_proven == 'true'))
     needs: [changes, test, android]
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:

@@ -696,8 +696,8 @@ Built:
   and a menu with Reset system, keep my files (a rebuild keeping /home)
   and Delete to Trash; a Connect panel with the command, Open terminal
   (the person's own terminal running the command: `$TERMINAL`, the
-  system's default, then the usual ones; Terminal on a Mac) and its
-  `.internal` name; Now, its CPU, memory, system and home disk every four
+  system's default, then the usual ones; Terminal on a Mac), Open in
+  VS Code (shown disabled: not built yet) and its `.internal` name; Now, its CPU, memory, system and home disk every four
   seconds; and Activity. Each call to the controller is signed by the
   device. The SSH key a computer lets in is the creating device's own,
   made in the app and kept sealed to the device key.

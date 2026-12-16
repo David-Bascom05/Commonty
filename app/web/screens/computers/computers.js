@@ -352,7 +352,8 @@ export const computer = {
             el("h2", { text: "Connect" }),
             el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
-              el("button", { type: "button", className: "c-btn primary", onclick: () => ask({ do: "terminal", id: c.id }).catch(fail) }, icon("terminal", 16), "Open terminal")),
+              el("button", { type: "button", className: "c-btn primary", onclick: () => ask({ do: "terminal", id: c.id }).catch(fail) }, icon("terminal", 16), "Open terminal"),
+              el("button", { type: "button", className: "c-btn", disabled: true }, icon("code", 16), "Open in VS Code")),
             el("p", { className: "cp-addr mono", text: c.address })),
           parts.now,
           parts.activity)));

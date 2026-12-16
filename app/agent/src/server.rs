@@ -179,6 +179,8 @@ pub struct Server {
     // held across reading a kept Allow and taking it into the gate, across
     // an Allow and keeping it, and across Stop: a Stop never falls between
     remembering: Mutex<()>,
+    // which program a caller's pid is: peer::program, but in the tests
+    identify: fn(u32) -> Option<Program>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -230,6 +232,10 @@ impl Server {
     /// Answering at `listener`'s address. `tmp`: a folder of the app's own
     /// for bytes that come in; emptied now
     pub fn start(backend: Arc<dyn Backend>, listener: Listener, tmp: &Path) -> Arc<Server> {
+        Server::start_as(backend, listener, tmp, peer::program)
+    }
+
+    fn start_as(backend: Arc<dyn Backend>, listener: Listener, tmp: &Path, identify: fn(u32) -> Option<Program>) -> Arc<Server> {
         let _ = private_dir(tmp);
         if let Ok(d) = std::fs::read_dir(tmp) {
             for e in d.flatten() {
@@ -247,6 +253,7 @@ impl Server {
             raised: Mutex::new(None),
             open: std::sync::atomic::AtomicUsize::new(0),
             remembering: Mutex::new(()),
+            identify,
         });
         let s = server.clone();
         std::thread::spawn(move || s.accept_loop(listener));
@@ -461,7 +468,7 @@ impl Server {
     }
 
     fn handle(self: Arc<Self>, mut s: Stream, peer: Peer) {
-        let Some(program) = peer::program(peer.pid) else {
+        let Some(program) = (self.identify)(peer.pid) else {
             say(&mut s, Answer::Error("the system did not say which program is asking".into()));
             return;
         };
@@ -761,8 +768,20 @@ mod tests {
             tmp: PathBuf::new(), address: PathBuf::new(), stopped: AtomicBool::new(false),
             next: AtomicU64::new(1), raised: Mutex::new(None), open: std::sync::atomic::AtomicUsize::new(0),
             remembering: Mutex::new(()),
+            identify: peer::program,
         });
         (server, backend, program, Permit { epoch: 1, revision: 0 })
+    }
+
+    // this test as a program known by its file, as an installed one is on
+    // every system: off Linux the test's own build is a file this user can
+    // replace, so peer::program knows it by its process, never kept, and a
+    // test of what is kept would wait for a read that never comes
+    #[cfg(unix)]
+    fn by_file(pid: u32) -> Option<Program> {
+        let p = peer::program(pid)?;
+        let digest = if p.digest.is_empty() { "cd".repeat(32) } else { p.digest };
+        Some(Program { digest, process: None, ..p })
     }
 
     // David, 2026-12-15: `commonty computer list` asked in the app every
@@ -803,7 +822,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("agent").join("agent.sock");
         let backend = Arc::new(Keeping { epoch: AtomicU64::new(1), ..Default::default() });
-        let server = Server::start(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let server = Server::start_as(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"), by_file);
         let call = |r: Request| {
             let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
             c.call(&r).unwrap();
@@ -963,8 +982,8 @@ mod tests {
         let backend = Arc::new(Slow { kept: Mutex::new(true), ..Default::default() });
         let (tx, rx) = std::sync::mpsc::channel();
         *guard(&backend.reading) = Some(tx);
-        let server = Server::start(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
-        let key = peer::program(std::process::id()).unwrap().key();
+        let server = Server::start_as(backend.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"), by_file);
+        let key = by_file(std::process::id()).unwrap().key();
         let p2 = path.clone();
         let (stopped, after) = std::sync::mpsc::channel::<()>();
         let first = std::thread::spawn(move || {
@@ -972,7 +991,7 @@ mod tests {
             after.recv().map_err(|e| e.to_string())?;
             c.call(&Request::ComputersSign { data: "00".into() })
         });
-        rx.recv().unwrap();
+        rx.recv_timeout(Duration::from_secs(30)).expect("the kept Allow is read");
         // Stop while the kept Allow is being read; the request comes after it
         assert!(server.stop_program(&key).unwrap());
         let _ = stopped.send(());
