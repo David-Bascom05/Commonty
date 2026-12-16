@@ -1086,7 +1086,11 @@ fn desktop() -> Vec<Step> {
             r#"=performance.now() - window.__mvAt > 1500 && __mv.v().currentTime > __mv.v().duration * 0.965"#),
         s("PlayerWatchedClose", r#"(() => { document.querySelector('.mv-player .mv-p-top button').click(); setTimeout(() => document.querySelector('.mv-t-close')?.click(), 1500); })()"#,
             r#"=!document.querySelector('.mv-player') && !document.querySelector('.mv-title') && !document.querySelector('.mv-shelf .mv-card[data-id="00000000000000000000000000000009"] .mv-progress')"#),
-        s("PlayerDone", "__w.world({ tv: false, moviesForget: true }).then(() => import('./app.js')).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
+        // a conversion that dies before its first picture: said, never a
+        // black player waiting (its exit status in the note, its words in the log)
+        s("PlayerConvertDies", r#"__w.world({ convertDies: true }).then(() => { __mv.card('.mv-shelf').click(); setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play' || b.textContent.startsWith('Resume')).click(), 800); })"#,
+            r#"=(window.__note = document.querySelector('.mv-player .mv-note')?.textContent) && /the conversion stopped: ffmpeg stopped before its first picture \(exit status: \d+\)/.test(window.__note)"#),
+        s("PlayerDone", "document.querySelector('.mv-player .mv-p-top button')?.click(); __w.world({ tv: false, moviesForget: true, convertDies: false }).then(() => import('./app.js')).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
         // an iPhone's HEVC video plays in this window too
         s("VideoHevc", "(() => { window.__videoStarted = -1; import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'eeee', month: 202512, media: 1, tapped: performance.now() })); })()", "=(window.__note = `HEVC starts ${Math.round(window.__videoStarted)} ms, ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
         // a file this window cannot play says so and offers the original

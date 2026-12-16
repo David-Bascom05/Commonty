@@ -104,6 +104,27 @@ pub fn handed(peer: std::net::SocketAddr, session_port: u16) -> bool {
 #[cfg(not(target_os = "linux"))]
 pub fn handed(_peer: std::net::SocketAddr, _session_port: u16) -> bool { false }
 
+/// Start `cmd` from one thread that lives as long as the app. bubblewrap's
+/// `--die-with-parent` (PR_SET_PDEATHSIG) ties ffmpeg to the *thread* that
+/// started it, not the process: started from a command's short-lived
+/// thread, ffmpeg was killed when that thread ended, sometimes before its
+/// first picture (a film that never started) and sometimes mid-film (a
+/// pooled thread let go after idling).
+pub fn spawn(cmd: Command) -> std::io::Result<std::process::Child> {
+    type Ask = (Command, std::sync::mpsc::Sender<std::io::Result<std::process::Child>>);
+    static SPAWNER: std::sync::OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<Ask>>> = std::sync::OnceLock::new();
+    let tx = SPAWNER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Ask>();
+        std::thread::Builder::new().name("movies-spawner".into()).spawn(move || {
+            for (mut c, back) in rx { let _ = back.send(c.spawn()); }
+        }).expect("a thread");
+        std::sync::Mutex::new(tx)
+    }).lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (back, answer) = std::sync::mpsc::channel();
+    if tx.send((cmd, back)).is_err() { return Err(std::io::Error::other("no spawner")); }
+    answer.recv().map_err(|_| std::io::Error::other("no spawner"))?
+}
+
 /// What `command` refuses with when nothing can contain ffmpeg here.
 pub const UNSAFE: &str = "Can't convert safely on this device";
 
@@ -889,5 +910,33 @@ mod handed_tests {
         assert_eq!(s.set_read_timeout(Some(std::time::Duration::from_secs(5))).map(|_| (&s).read(&mut b).unwrap_or(0)).unwrap(), 0);
         assert!(!handed(local, port), "a dropped connection left its grant");
         drop(held);
+    }
+}
+
+// A child tied to its parent thread's death (as bubblewrap's
+// --die-with-parent ties ffmpeg) outlives the short-lived thread that asked
+// for it when started by `spawn`; started by that thread itself, it dies
+#[cfg(all(test, target_os = "linux"))]
+mod spawn_tests {
+    use std::os::unix::process::CommandExt;
+
+    fn tied() -> std::process::Command {
+        let mut c = std::process::Command::new("sleep");
+        c.arg("30");
+        // SAFETY: one prctl between fork and exec
+        unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong); Ok(()) }); }
+        c
+    }
+
+    #[test]
+    fn a_child_tied_to_its_thread_outlives_the_thread_that_asked() {
+        let from_thread = std::thread::spawn(|| tied().spawn().unwrap()).join().unwrap();
+        let from_spawner = std::thread::spawn(|| super::spawn(tied()).unwrap()).join().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let (mut a, mut b) = (from_thread, from_spawner);
+        assert!(a.try_wait().unwrap().is_some(), "the control: killed with its thread");
+        assert!(b.try_wait().unwrap().is_none(), "killed when the asking thread ended");
+        let _ = b.kill();
+        let _ = b.wait();
     }
 }

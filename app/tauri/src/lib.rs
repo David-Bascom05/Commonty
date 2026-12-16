@@ -275,7 +275,8 @@ pub fn run() {
                             Ok(b) => cors(tauri::http::Response::builder()).header("content-type", "video/mp4").header("cache-control", "no-store").body(b),
                             // not made yet (a slow read): the window asks again; else the stream ended
                             Err(e) if e == movies_convert::NOT_YET => cors(tauri::http::Response::builder()).status(503).body(Vec::new()),
-                            Err(_) => cors(tauri::http::Response::builder()).status(404).body(Vec::new()),
+                            // why it ended, in the window's own words (movies_convert.rs)
+                            Err(e) => cors(tauri::http::Response::builder()).status(404).body(e.into_bytes()),
                         };
                         if let Ok(a) = answer { responder.respond(a); }
                         return;

@@ -597,7 +597,14 @@ Built:
   MediaSource ignores (the picture ran 83 ms behind the sound). ffmpeg
   runs at most three pieces and 64 MiB ahead of what the window asked
   for (it read a whole film into memory before); a piece not made in 20
-  seconds is asked for again, never taken for the end of the film.
+  seconds is asked for again, never taken for the end of the film. A
+  conversion that stops before its first picture says so ("the conversion
+  stopped", with ffmpeg's exit status; its last error lines go to the
+  app's log), never a black player waiting. ffmpeg is started from one
+  thread that lives as long as the app: bubblewrap's `--die-with-parent`
+  ties it to the thread that started it, and a command's short-lived
+  thread ending killed it, sometimes before the film began and sometimes
+  part-way.
 - Subtitles (`core/movies/core/src/subtitles.rs`): sidecar SRT and
   WebVTT files beside a video and a Matroska file's text tracks (SRT,
   ASS/SSA with their styling dropped, WebVTT; read from its clusters,

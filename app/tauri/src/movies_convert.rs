@@ -354,17 +354,65 @@ pub(crate) fn convert_here(total: u64, container: &str, read: serve::Ranges, tar
     let pid = Arc::new(OnceLock::new());
     let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
     let args = plan::args_copying(&session.url, container, Encoder::Software, target, from, None, burn, copy)?;
-    let mut child = sandbox::command("ffmpeg", &args)?.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    run_ffmpeg(sandbox::command("ffmpeg", &args)?, pid, session)
+}
+
+/// Lines of ffmpeg's errors kept, the last ones, for when it stops early.
+const SAID: usize = 8;
+
+// ffmpeg started with its output cut into pieces as it comes. One that
+// stops before its first picture is said: its exit status (the reason the
+// window shows) and its last error lines (the app's log), never a player
+// left waiting on nothing
+fn run_ffmpeg(mut cmd: std::process::Command, pid: Arc<OnceLock<u32>>, session: serve::Session) -> Result<(Shared, Stop), String> {
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = sandbox::spawn(cmd).map_err(|e| e.to_string())?;
     let _ = pid.set(child.id());
     let out = child.stdout.take().ok_or("no output")?;
+    let err = child.stderr.take().ok_or("no errors")?;
+    let said: Arc<Mutex<std::collections::VecDeque<String>>> = Arc::default();
+    let s2 = said.clone();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+            let mut s = s2.lock().unwrap_or_else(|e| e.into_inner());
+            if s.len() == SAID { s.pop_front(); }
+            s.push_back(line.chars().take(300).collect());
+        }
+    });
+    let child = Arc::new(Mutex::new(Some(child)));
     let pieces: Shared = Arc::default();
-    let p2 = pieces.clone();
+    let (p2, c2) = (pieces.clone(), child.clone());
     std::thread::spawn(move || {
         let mut s = Segments::new(out);
-        while push(&p2, s.next_piece().map(|p| p.map(|(Piece::Init(b) | Piece::Media(b))| b))) {}
+        let mut made = 0usize;
+        let end = loop {
+            match s.next_piece().map(|p| p.map(|(Piece::Init(b) | Piece::Media(b))| b)) {
+                Ok(Some(b)) => { made += 1; if !push(&p2, Ok(Some(b))) { return; } }
+                end => break end,
+            }
+        };
+        // its init alone or nothing: it stopped before its first picture,
+        // said together with the end, so no reader takes it for the film's
+        if made >= 2 || p2.0.lock().unwrap_or_else(|e| e.into_inner()).stopped { push(&p2, end.map(|_| None)); return; }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let status = loop {
+            let st = c2.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|c| c.try_wait().ok().flatten());
+            if st.is_some() || Instant::now() > deadline { break st; }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let why = format!("ffmpeg stopped before its first picture ({})", status.map_or("still running".to_string(), |s| s.to_string()));
+        // its own words to the log only: they name the session's address
+        std::thread::sleep(Duration::from_millis(50));
+        let words: Vec<String> = said.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+        eprintln!("movies: {why}; ffmpeg said: {}", words.join(" | "));
+        let (lock, cv) = &*p2;
+        let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        g.failed = Some(why);
+        g.done = true;
+        cv.notify_all();
     });
-    Ok((pieces, Stop::Here { child: Arc::new(Mutex::new(Some(child))), _serve: session }))
+    Ok((pieces, Stop::Here { child, _serve: session }))
 }
 
 /// One frame of a file being imported, as a JPEG at the size posters are
@@ -419,7 +467,8 @@ pub(crate) fn still_with(ffmpeg: &str, contained: bool, demux: &str, total: u64,
         "-frames:v", "1", "-vf", "scale='min(780,iw)':'min(780,ih)':force_original_aspect_ratio=decrease", "-f", "image2", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"]
         .map(String::from).to_vec();
     let mut cmd = if contained { sandbox::command(ffmpeg, &args).ok()? } else { sandbox::limited(ffmpeg, &args) };
-    let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let mut child = sandbox::spawn(cmd).ok()?;
     let _ = pid.set(child.id());
     let out = child.stdout.take()?;
     let mut child = Reaped(child);
@@ -487,6 +536,23 @@ mod tests {
             cv.notify_all();
         }
         producer.join().unwrap();
+    }
+
+    // ffmpeg that dies before its first picture: the piece asked for says
+    // so, with its exit status, rather than leaving the player waiting
+    #[cfg(unix)]
+    #[test]
+    fn a_conversion_that_dies_early_says_why() {
+        let pid = std::sync::Arc::new(std::sync::OnceLock::new());
+        let read: commonty_movies_convert::serve::Ranges = std::sync::Arc::new(|_, _| Err("unreadable".into()));
+        let session = commonty_movies_convert::serve::start([127, 0, 0, 1].into(), 16, "application/octet-stream", read, commonty_movies_convert::serve::Peer::Process(pid.clone())).unwrap();
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args(["-c", "echo 'cannot read the film' >&2; exit 3"]);
+        let (pieces, stop) = super::run_ffmpeg(cmd, pid, session).unwrap();
+        let id = super::keep_session(pieces, stop).unwrap();
+        let e = super::piece(&id, 0).unwrap_err();
+        assert!(e.starts_with("ffmpeg stopped before its first picture") && e.contains('3'), "{e}");
+        super::end_session(&id);
     }
 
     #[test]

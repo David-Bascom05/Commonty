@@ -843,7 +843,15 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       if (stopped || mine !== gen) return;
       // not made yet (the file reads slowly): asked again, never taken for the end
       if (res?.status === 503) continue;
-      if (!res?.ok) { if (n > 1 && source.readyState === "open") source.endOfStream(); return; }
+      // the end of the film; before any of it, the conversion stopped:
+      // said, never a black screen waiting
+      if (!res?.ok) {
+        if (n > 1) { if (source.readyState === "open") source.endOfStream(); return; }
+        const why = res ? await res.text().catch(() => "") : "";
+        if (stopped || mine !== gen) return;
+        cannot(`the conversion stopped: ${why || (res ? res.status : "no answer")}`);
+        return;
+      }
       const piece = await res.arrayBuffer();
       if (stopped || mine !== gen) return;
       if (sb.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true }));
