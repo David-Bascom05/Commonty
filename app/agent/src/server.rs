@@ -1005,7 +1005,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("agent").join("agent.sock");
         let b = Arc::new(Lowered { level: Mutex::new(proto::Level::All), served: AtomicU64::new(0) });
-        let server = Server::start(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let server = Server::start_as(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"), by_file);
         let (mut c, _) = crate::client::Client::connect_at(&path, Service::Computers, false).unwrap();
         assert!(c.call(&Request::ComputersSign { data: "00".into() }).unwrap_err().contains("may only read"));
         assert_eq!(b.served.load(Ordering::SeqCst), 0);
@@ -1054,7 +1054,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("agent").join("agent.sock");
         let b = Arc::new(Choosing { epoch: AtomicU64::new(1), ..Default::default() });
-        let server = Server::start(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"));
+        let server = Server::start_as(b.clone(), Listener::bind(&path).unwrap(), &tmp.path().join("in"), by_file);
         b.server.set(Arc::downgrade(&server)).unwrap();
         let list = || crate::client::Client::connect_at(&path, Service::Computers, false).and_then(|(mut c, _)| c.call(&Request::ComputersList));
         b.lock_while_asking.store(true, Ordering::SeqCst);
