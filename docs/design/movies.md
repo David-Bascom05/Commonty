@@ -233,10 +233,15 @@ Play direct when the device can; else a box converts on the fly (M3).
   read-only, home, /tmp and run directories hidden); where it cannot
   (stock Ubuntu 24.04 keeps unprivileged user namespaces from bwrap
   unless an AppArmor profile allows it), under Landlock (read only the
-  system's folders, write nothing, execute only ffmpeg and its loader,
-  connect only to its session's port; Linux 6.7 and later) and a seccomp
-  filter (TCP/IP sockets only; no ptrace, mounts, namespaces, BPF, keys
-  or modules); with neither, nothing runs and the player says "Can't
+  system's folders, write nothing, execute only ffmpeg and its loader, no
+  TCP connect or bind of its own; Linux 6.7 and later; from Linux 6.12
+  its signals and abstract sockets kept within) and a seccomp filter (TCP
+  stream sockets only, no socket pairs or TCP Fast Open, signals to
+  itself only; no pidfds, SysV IPC, ptrace, mounts, namespaces, BPF, keys
+  or modules). Every connect ffmpeg makes is handed to the app (seccomp's
+  user notification): the app connects to the session on 127.0.0.1 and
+  puts that socket in place of ffmpeg's, so whatever address it names it
+  reaches its session and nothing else; with neither, nothing runs and the player says "Can't
   convert safely on this device" (a box converts when one can). Always
   with limits on memory, open files and core dumps; on a box as its own system user under systemd's
   sandboxing (ProtectSystem, ProtectHome, no new privileges, a memory and

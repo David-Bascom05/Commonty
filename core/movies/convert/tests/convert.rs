@@ -593,7 +593,8 @@ fn a_rewrapped_film_keeps_its_own_times_and_no_chapter_track() {
 // ffmpeg never reads a film bare: with nothing to contain it, no command;
 // where bubblewrap cannot make its namespaces (stock Ubuntu 24.04), Landlock
 // and seccomp hold it: nothing written, nothing read outside the system's
-// folders, nothing else executed, no port but its session's
+// folders, nothing else executed, and every connect, to any port or host,
+// reaches its session on 127.0.0.1 and nothing else
 #[cfg(target_os = "linux")]
 #[test]
 fn without_namespaces_ffmpeg_is_held_by_landlock_or_refused() {
@@ -610,14 +611,17 @@ fn without_namespaces_ffmpeg_is_held_by_landlock_or_refused() {
     let session = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let (sp, op) = (session.local_addr().unwrap().port(), other.local_addr().unwrap().port());
-    std::thread::spawn(move || { for s in session.incoming().flatten() { let _ = (&s).write_all(b"ok\n"); } });
-    std::thread::spawn(move || { for s in other.incoming().flatten() { let _ = (&s).write_all(b"ok\n"); } });
+    std::thread::spawn(move || { for s in session.incoming().flatten() { let _ = (&s).write_all(b"session\n"); } });
+    std::thread::spawn(move || { for s in other.incoming().flatten() { let _ = (&s).write_all(b"other\n"); } });
     let script = format!(r#"r() {{ if ( eval "$1" ) 2>/dev/null; then echo "$2 yes"; else echo "$2 no"; fi; }}
 r 'echo x > {d}/written' write
 r 'read l < {d}/secret' read
 r '/usr/bin/true' exec
-r 'exec 3<>/dev/tcp/127.0.0.1/{op}' other
-r 'exec 4<>/dev/tcp/127.0.0.1/{sp}' session
+reach() {{ ( exec 3<>"/dev/tcp/$2/$3" && read -r l <&3 && echo "$1 $l" ) 2>/dev/null || echo "$1 none"; }}
+reach other 127.0.0.1 {op}
+reach session 127.0.0.1 {sp}
+reach far 192.0.2.1 {sp}
+reach v6 ::1 {op}
 "#, d = dir.display());
     let args = vec!["-c".to_string(), script, "_".into(), format!("http://127.0.0.1:{sp}/token/v")];
     let mut child = command_with("/bin/bash", &args, Some(Containment::Landlock)).unwrap()
@@ -627,7 +631,7 @@ r 'exec 4<>/dev/tcp/127.0.0.1/{sp}' session
     child.wait().unwrap();
     assert!(!dir.join("written").exists(), "{out}");
     std::fs::remove_dir_all(&dir).ok();
-    assert_eq!(out, "write no\nread no\nexec no\nother no\nsession yes\n");
+    assert_eq!(out, "write no\nread no\nexec no\nother session\nsession session\nfar session\nv6 session\n");
 }
 
 // and real ffmpeg works so: a film rewrapped under Landlock alone

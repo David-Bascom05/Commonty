@@ -88,6 +88,9 @@ pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: P
             if shared.last.lock().map(|l| l.elapsed() > IDLE).unwrap_or(true) { break; }
             match listener.accept() {
                 Ok((conn, from)) => {
+                    // a connection the app handed to its contained ffmpeg
+                    // (sandbox.rs): its grant taken now, whatever follows
+                    let granted = crate::sandbox::handed(from, port);
                     // over the limit: closed at once
                     if shared.open.fetch_add(1, Ordering::SeqCst) >= MAX_CONN {
                         shared.open.fetch_sub(1, Ordering::SeqCst);
@@ -95,7 +98,7 @@ pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: P
                     }
                     let sh = shared.clone();
                     std::thread::spawn(move || {
-                        let _ = answer(conn, from, port, &sh);
+                        let _ = answer(conn, from, port, granted, &sh);
                         sh.open.fetch_sub(1, Ordering::SeqCst);
                     });
                 }
@@ -161,7 +164,7 @@ pub fn request(r: &mut impl BufRead, deadline: Instant) -> std::io::Result<Optio
     Ok(Some((method, target, asked, close)))
 }
 
-fn allowed(sh: &Shared, from: SocketAddr, port: u16) -> bool {
+fn allowed(sh: &Shared, from: SocketAddr, port: u16, granted: bool) -> bool {
     match &sh.peer {
         Peer::FirstAddress => sh.first.lock().map(|mut f| *f.get_or_insert(from.ip()) == from.ip()).unwrap_or(false),
         Peer::Process(pid) => {
@@ -172,18 +175,26 @@ fn allowed(sh: &Shared, from: SocketAddr, port: u16) -> bool {
                 if Instant::now() > until { return false; }
                 std::thread::sleep(Duration::from_millis(10));
             };
-            from.ip().is_loopback() && owned_by(pid, from.port(), port)
+            if !from.ip().is_loopback() { return false; }
+            // a connection the app made and handed to its contained ffmpeg
+            // (sandbox.rs, granted at accept) is ffmpeg's
+            let until = Instant::now() + Duration::from_secs(1);
+            loop {
+                if granted || owned_by(pid, from.port(), port) { return true; }
+                if Instant::now() > until { return false; }
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         Peer::Uid(uid) => from.ip().is_loopback() && socket_uid(from.port(), port) == Some(*uid),
     }
 }
 
-fn answer(conn: TcpStream, from: SocketAddr, port: u16, sh: &Shared) -> std::io::Result<()> {
+fn answer(conn: TcpStream, from: SocketAddr, port: u16, granted: bool, sh: &Shared) -> std::io::Result<()> {
     conn.set_nonblocking(false)?;
     conn.set_read_timeout(Some(DEADLINE))?;
     conn.set_write_timeout(Some(Duration::from_secs(30)))?;
     // the peer first, before a byte of the request is read
-    if !allowed(sh, from, port) { return Ok(()); }
+    if !allowed(sh, from, port, granted) { return Ok(()); }
     let mut r = BufReader::new(conn.try_clone()?);
     let mut w = conn;
     loop {
@@ -219,19 +230,27 @@ fn answer(conn: TcpStream, from: SocketAddr, port: u16, sh: &Shared) -> std::io:
 /// by `pid` or a process under it (Linux: /proc).
 #[cfg(target_os = "linux")]
 pub fn owned_by(pid: u32, peer_port: u16, our_port: u16) -> bool {
-    let port = |a: &str| a.rsplit(':').next().and_then(|p| u16::from_str_radix(p, 16).ok());
-    let inode = ["/proc/net/tcp", "/proc/net/tcp6"].iter().filter_map(|f| std::fs::read_to_string(f).ok()).find_map(|t| {
-        t.lines().skip(1).find_map(|l| {
-            let c: Vec<&str> = l.split_whitespace().collect();
-            (c.len() > 9 && port(c[1]) == Some(peer_port) && port(c[2]) == Some(our_port)).then(|| c[9].to_string())
-        })
-    });
-    let Some(inode) = inode else { return false };
+    let Some(inode) = peer_inode(peer_port, our_port) else { return false };
     let want = format!("socket:[{inode}]");
     tree(pid).into_iter().any(|p| {
         std::fs::read_dir(format!("/proc/{p}/fd")).map(|d| d.flatten().any(|e| std::fs::read_link(e.path()).is_ok_and(|l| l.to_string_lossy() == want))).unwrap_or(false)
     })
 }
+
+/// The inode of the peer's socket of the loopback connection from
+/// `peer_port` to `our_port` (Linux: /proc/net/tcp).
+#[cfg(target_os = "linux")]
+pub fn peer_inode(peer_port: u16, our_port: u16) -> Option<u64> {
+    let port = |a: &str| a.rsplit(':').next().and_then(|p| u16::from_str_radix(p, 16).ok());
+    ["/proc/net/tcp", "/proc/net/tcp6"].iter().filter_map(|f| std::fs::read_to_string(f).ok()).find_map(|t| {
+        t.lines().skip(1).find_map(|l| {
+            let c: Vec<&str> = l.split_whitespace().collect();
+            (c.len() > 9 && port(c[1]) == Some(peer_port) && port(c[2]) == Some(our_port)).then(|| c[9].parse().ok()).flatten()
+        })
+    })
+}
+#[cfg(not(target_os = "linux"))]
+pub fn peer_inode(_peer_port: u16, _our_port: u16) -> Option<u64> { None }
 
 /// The user id holding the loopback connection from `peer_port` to
 /// `our_port` (Linux: /proc/net/tcp's uid column).
