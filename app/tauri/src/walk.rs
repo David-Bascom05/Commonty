@@ -1022,6 +1022,71 @@ fn desktop() -> Vec<Step> {
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
         s("MoviesRibbonFilm", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=document.querySelector('.mv-title .mv-t-copy h2')?.textContent === 'Charade' && document.activeElement?.classList.contains('white') && Math.abs(document.querySelector('.mv-title').getBoundingClientRect().width - 880) < 2"),
         s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
+        // The player, on a film as films come (WALK_MOVIE, Matroska with
+        // AC-3, chapters and subtitles), rewrapped by ffmpeg here as the app
+        // does it: what is here ahead shows on the bar, the controls and the
+        // cursor go while it plays and come back, a click pauses and a
+        // double click is the whole screen, paused shows a play button and
+        // the controls, a pause holds, the sound mutes and keeps its level,
+        // no TV shows nothing, subtitles show and leave the sound alone, and
+        // where it stopped comes back as Continue watching and Resume
+        s("PlayerOpen", r#"(() => { const q = (x) => document.querySelector(x); window.__mv = { p: () => q('.mv-player'), v: () => q('.mv-player video'), b: (l) => q(`.mv-player [aria-label="${l}"]`), card: (sel) => q(`${sel} .mv-card[data-id="00000000000000000000000000000009"]`) }; window.__movies.play = -1; __mv.card('.mv-shelf').click(); setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play').click(), 800); })()"#,
+            r#"=(window.__note = `film starts ${Math.round(window.__movies.play)} ms, ${__mv.v()?.videoWidth}x${__mv.v()?.videoHeight} ${document.querySelector('.mv-player .mv-note')?.textContent ?? ''}`) && __mv.v()?.currentTime > 2 && !__mv.v().paused && __mv.v().videoWidth > 0 && __mv.b('Play on a TV').hidden && !document.querySelector('.mv-player .mv-note').textContent"#),
+        s("PlayerBuffered", "", r#"=(() => { const w = (c) => parseFloat(document.querySelector(`.mv-bar .${c}`).style.width); window.__note = `played ${w('played').toFixed(1)}%, here ${w('buffered').toFixed(1)}%`; return w('buffered') > w('played') + 0.3; })()"#),
+        s("PlayerIdle", "", r#"=__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-controls')).opacity === '0' && getComputedStyle(__mv.p()).cursor === 'none' && !__mv.v().paused"#),
+        s("PlayerWake", r#"__mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 }))"#,
+            r#"=!__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1'"#),
+        s("PlayerClickPause", r#"(() => { window.__mvAt = performance.now(); __mv.v().click(); })()"#,
+            r#"=performance.now() - window.__mvAt > 3600 && __mv.v().paused && __mv.p().classList.contains('paused') && !__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-big')).display !== 'none' && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1' && __mv.b('Play').querySelector('.i-play')"#),
+        // a play from elsewhere (a player readied ahead starting, a stream
+        // begun again) does not undo the person's pause
+        s("PlayerPauseHolds", r#"(() => { window.__mvT = __mv.v().currentTime; __mv.v().play().catch(() => {}); })()"#,
+            r#"=__mv.v().paused && Math.abs(__mv.v().currentTime - window.__mvT) < 0.3 && __mv.p().classList.contains('paused')"#),
+        s("PlayerClickPlay", "document.querySelector('.mv-big').click()", r#"=!__mv.v().paused && !__mv.p().classList.contains('paused') && getComputedStyle(document.querySelector('.mv-big')).display === 'none'"#),
+        // Space pauses whatever control was last used, never presses it again
+        s("PlayerSpaceOnButton", r#"(() => { const b = __mv.b('On 10 seconds'); b.focus(); window.__mvT = __mv.v().currentTime; b.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); })()"#,
+            r#"=__mv.v().paused && Math.abs(__mv.v().currentTime - window.__mvT) < 3"#),
+        s("PlayerSpacePlays", r#"__mv.b('On 10 seconds').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))"#, "=!__mv.v().paused"),
+        // paused at once during a seek past what is here (the stream begun
+        // again there): it lands paused and stays so
+        s("PlayerSeekPause", r#"(() => { const v = __mv.v(); window.__movies.seek = -1; window.__mvLen = v.duration; window.__mvTo = Math.min(v.duration - 30, v.currentTime + 70); v.currentTime = window.__mvTo; setTimeout(() => v.click(), 30); window.__mvAt = performance.now(); })()"#,
+            r#"=(window.__note = `seek past what is here ${Math.round(window.__movies.seek)} ms, landed at ${__mv.v().currentTime.toFixed(1)} of ${__mv.v().duration.toFixed(1)}`) && performance.now() - window.__mvAt > 4000 && Math.abs(__mv.v().currentTime - window.__mvTo) < 1 && Math.abs(__mv.v().duration - window.__mvLen) < 1 && window.__movies.seek >= 0 && window.__movies.seek < 5000 && __mv.v().paused && !__mv.v().seeking && __mv.v().readyState >= 2"#),
+        s("PlayerSeekPlay", "document.querySelector('.mv-big').click()", "=!__mv.v().paused && __mv.v().readyState >= 3"),
+        // played on for eight seconds with the next pieces here: it never
+        // waits for data, and the picture keeps its clock
+        s("PlayerSmooth", r#"(() => { const v = __mv.v(); window.__mvSmooth = { at: v.currentTime, t: performance.now(), waiting: window.__mvStats.waiting }; })()"#,
+            r#"=(() => { const v = __mv.v(), s = window.__mvSmooth, q = v.getVideoPlaybackQuality?.(); const ran = (performance.now() - s.t) / 1000, went = v.currentTime - s.at; window.__note = `${went.toFixed(2)} s played in ${ran.toFixed(2)} s, ${window.__mvStats.waiting - s.waiting} waits, frames ${q?.totalVideoFrames} dropped ${q?.droppedVideoFrames}`; return ran > 8 && went > ran - 1 && window.__mvStats.waiting === s.waiting; })()"#),
+        s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
+            "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
+        s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
+        s("PlayerVolume", r#"(() => { const r = document.querySelector('.mv-volume'); r.value = '0.4'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); })()"#,
+            r#"=!__mv.v().muted && Math.abs(__mv.v().volume - 0.4) < 0.01 && document.querySelector('.mv-sound .i-sound') && __mv.b('Mute')"#),
+        // the film's own subtitles: a menu of its languages (no other
+        // button), one chosen shows on the picture, and the sound goes on
+        s("PlayerSubtitles", r#"(async () => { const v = __mv.v(); window.__mvSound = [v.muted, v.volume, v.webkitAudioDecodedByteCount ?? -1]; window.__mvCue = null; __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); const items = [...document.querySelectorAll('.mv-menu .item')]; window.__mvItems = items.map((i) => i.textContent).join(', '); items.find((i) => i.textContent === 'English').click(); const ask = (a) => window.__TAURI__.core.invoke('movies', { action: { space: null, ...a } }); const t = await ask({ do: 'title', id: '00000000000000000000000000000009' }); const n = t.videos[0].subs.indexOf('eng'); const r = await ask({ do: 'subtitle', video: t.videos[0].id, n }); const at = v.currentTime; const cue = r.vtt.split('\n\n').map((b) => b.split('\n')).filter((l) => l[0].includes('-->')).map((l) => ({ from: l[0].split(' --> ')[0].split(':').reduce((a, x) => a * 60 + Number(x), 0), text: l[1] })).find((c) => c.from > at + 4); __mv.b('Pause').click(); v.currentTime = cue.from + 0.3; window.__mvCue = cue.text; })().catch((e) => window.__errors.push('walk: ' + e))"#,
+            r#"=(window.__note = `menu ${window.__mvItems}; shows ${document.querySelector('.mv-subs')?.textContent}; sound decoded ${window.__mvSound?.[2]} then ${__mv.v().webkitAudioDecodedByteCount}`) && window.__mvCue && document.querySelector('.mv-subs')?.textContent === window.__mvCue && __mv.v().muted === window.__mvSound[0] && __mv.v().volume === window.__mvSound[1] && ![...document.querySelectorAll('.mv-player button')].some((b) => b.textContent === 'Aa') && __mv.b('Subtitles').ariaPressed === 'true'"#),
+        s("PlayerSubtitleSize", r#"(() => { __mv.b('Subtitles').click(); setTimeout(() => document.querySelector('.mv-menu .sizes [aria-label=large]').click(), 300); })()"#,
+            r#"=__mv.p().dataset.subs === 'large' && parseFloat(getComputedStyle(document.querySelector('.mv-subs span') || document.body).fontSize) > 30"#),
+        // played on with them: the picture goes on, the sound as it was
+        s("PlayerSubtitlesPlay", "document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); __mv.b('Play').click()",
+            r#"=!__mv.v().paused && __mv.v().muted === window.__mvSound[0] && __mv.v().volume === window.__mvSound[1]"#),
+        // forty seconds in, then closed: the title behind says where it
+        // stopped, and Continue watching has it at once, without leaving
+        s("PlayerStop", r#"(() => { document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); __mv.v().currentTime = 40; window.__mvAt = performance.now(); })()"#,
+            r#"=performance.now() - window.__mvAt > 2000 && __mv.v().currentTime > 41 && __mv.v().currentTime < 45 && !__mv.v().paused && Math.abs(__mv.v().duration - window.__mvLen) < 1"#),
+        s("PlayerClosedRibbon", "document.querySelector('.mv-player .mv-p-top button').click()",
+            r#"=(window.__note = document.querySelector('.mv-t-actions .mv-btn.white')?.textContent) && !document.querySelector('.mv-player') && /^Resume at 0:4\d$/.test(document.querySelector('.mv-t-actions .mv-btn.white')?.textContent) && [...document.querySelectorAll('.mv-t-actions button')].some((b) => b.textContent === 'Start over') && document.querySelector('.mv-title .mv-progress')"#),
+        s("PlayerContinueRow", "document.querySelector('.mv-t-close').click()",
+            r#"=!document.querySelector('.mv-title') && [...document.querySelectorAll('.mv-shelf')].find((x) => x.querySelector('h2')?.textContent === 'Continue watching')?.querySelector('.mv-card[data-id="00000000000000000000000000000009"] .mv-progress')"#),
+        // resumed from the title, with a TV now on the network; the sound as left
+        s("PlayerResume", r#"__w.world({ tv: true }).then(() => { [...document.querySelectorAll('.mv-shelf')].find((x) => x.querySelector('h2')?.textContent === 'Continue watching').querySelector('.mv-card[data-id="00000000000000000000000000000009"]').click(); setTimeout(() => document.querySelector('.mv-t-actions .mv-btn.white').click(), 800); })"#,
+            r#"=!__mv.v().paused && __mv.v().currentTime >= 39 && Math.abs(__mv.v().volume - 0.4) < 0.01 && !__mv.b('Play on a TV').hidden"#),
+        // past 95%: watched, and no longer to continue
+        s("PlayerWatched", r#"(() => { const v = __mv.v(); v.currentTime = v.duration * 0.97; window.__mvAt = performance.now(); })()"#,
+            r#"=performance.now() - window.__mvAt > 1500 && __mv.v().currentTime > __mv.v().duration * 0.965"#),
+        s("PlayerWatchedClose", r#"(() => { document.querySelector('.mv-player .mv-p-top button').click(); setTimeout(() => document.querySelector('.mv-t-close')?.click(), 1500); })()"#,
+            r#"=!document.querySelector('.mv-player') && !document.querySelector('.mv-title') && !document.querySelector('.mv-shelf .mv-card[data-id="00000000000000000000000000000009"] .mv-progress')"#),
+        s("PlayerDone", "__w.world({ tv: false, moviesForget: true }).then(() => import('./app.js')).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
         // an iPhone's HEVC video plays in this window too
         s("VideoHevc", "(() => { window.__videoStarted = -1; import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'eeee', month: 202512, media: 1, tapped: performance.now() })); })()", "=(window.__note = `HEVC starts ${Math.round(window.__videoStarted)} ms, ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && document.querySelector('.ph-stage video').videoWidth === 1280"),
         // a file this window cannot play says so and offers the original
@@ -1456,6 +1521,7 @@ pub fn run(app: tauri::AppHandle) {
             crate::testexit::end(1);
         }
         walk_pictures();
+        std::thread::spawn(crate::walk_movies::ready);
         // the page may have asked the real device before the walk began
         #[cfg(target_os = "android")]
         if let Some(w) = app.get_webview_window("main") {
@@ -1510,7 +1576,7 @@ pub fn run(app: tauri::AppHandle) {
                 // when, so a slow machine waits longer instead of failing
                 let _ = w.eval(format!(
                     "(() => {{ const t0 = Date.now(); const look = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch (e) {{}}\
-                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : ''); if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
                        else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),

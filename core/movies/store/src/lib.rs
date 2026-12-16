@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// How much of a video plays from this device before the network is
@@ -121,12 +122,19 @@ pub struct Prefs {
     /// posters and details are asked of TMDB (Settings, Movies); on unless turned off
     #[serde(default = "on")]
     pub lookup: bool,
+    /// the player's sound, 0 to 100, and whether it is muted
+    #[serde(default = "full")]
+    pub volume: u8,
+    #[serde(default)]
+    pub muted: bool,
 }
+
+fn full() -> u8 { 100 }
 
 fn on() -> bool { true }
 
 impl Default for Prefs {
-    fn default() -> Prefs { Prefs { language: String::new(), size: String::new(), auto_remove: false, ahead: 0, lookup: true } }
+    fn default() -> Prefs { Prefs { language: String::new(), size: String::new(), auto_remove: false, ahead: 0, lookup: true, volume: 100, muted: false } }
 }
 
 const PREFS: &str = "movies/prefs";
@@ -145,6 +153,34 @@ pub struct Movies {
     /// the library's space ("me" for the person's own)
     space: String,
     local: Local,
+    // counts every change made here, so a refresh read without the
+    // library held knows whether it is still the latest word
+    changes: AtomicU64,
+}
+
+/// What `refresh` read from storage, without the library held: listed
+/// objects not seen before, and the person's own records.
+pub struct Fetched {
+    from: Snapshot,
+    lists: Vec<(u8, Vec<(String, String)>)>,
+    got: BTreeMap<String, Vec<u8>>,
+    trash: Option<Vec<u8>>,
+    prefs: Option<Prefs>,
+    records: Vec<(String, String, Vec<u8>)>,
+}
+
+/// What a refresh starts from: the stamps this device has read, and how
+/// many changes it had made then.
+#[derive(Clone)]
+pub struct Snapshot { stamps: BTreeMap<String, String>, changes: u64, space: String }
+
+/// Opening bytes to read from storage: the object, from where, how much.
+pub struct Opening { head: String, pub object: String, pub at: u64, pub len: u64 }
+
+/// Where a range of a video comes from: this device, or storage.
+pub enum Range {
+    Here(Vec<u8>, u64),
+    Stored { name: String, at: u64, len: u64, total: u64 },
 }
 
 /// A file to add, as the Import screen settled it.
@@ -172,7 +208,7 @@ impl Movies {
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let recent = Recent::new(dir, key, recent, commonty_photos_store::cache::MOVIES)?;
-        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local })
+        Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0) })
     }
 
     /// The recent cache's cap changed: what is past it goes now.
@@ -189,6 +225,7 @@ impl Movies {
     pub fn flush_kept(&self) { self.recent.flush() }
 
     fn save(&self) -> Result<(), String> {
+        self.changes.fetch_add(1, Ordering::SeqCst);
         self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)
     }
 
@@ -207,19 +244,56 @@ impl Movies {
     /// Take the library from storage (what changed since this device last
     /// looked), and the person's own records of it from theirs.
     pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+        let f = Self::fetch(self.snapshot(), b, mine)?;
+        self.apply(f)?;
+        Ok(())
+    }
+
+    /// Where a refresh read without the library held starts from.
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot { stamps: self.local.stamps.clone(), changes: self.changes.load(Ordering::SeqCst), space: self.space.clone() }
+    }
+
+    /// What changed in storage since `from`, read with nothing held: the
+    /// pictures and the player go on reading the library meanwhile.
+    pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String> {
+        let mut lists = Vec::new();
+        let mut got = BTreeMap::new();
         for (prefix, kind) in [("movies/t/", 0u8), ("movies/v/", 1), ("movies/m/", 2)] {
             let listed = b.list(prefix)?;
+            for (name, stamp) in &listed {
+                if !ok_name(&name[prefix.len()..]) || from.stamps.get(name) == Some(stamp) { continue; }
+                got.insert(name.clone(), b.get(name)?);
+            }
+            lists.push((kind, listed));
+        }
+        let trash = b.get(TRASH).ok();
+        let prefs = mine.0.get(PREFS).ok().and_then(|b| serde_json::from_slice::<Prefs>(&b).ok());
+        let prefix = progress::Personal::prefix(&from.space).ok_or("not a space")?;
+        let mut records = Vec::new();
+        for (name, stamp) in mine.0.list(&prefix)? {
+            if !ok_name(&name[prefix.len()..]) || from.stamps.get(&name) == Some(&stamp) { continue; }
+            records.push((name.clone(), stamp, mine.0.get(&name)?));
+        }
+        Ok(Fetched { from, lists, got, trash, prefs, records })
+    }
+
+    /// What `fetch` read, taken in. False, and nothing taken, when this
+    /// device changed the library since: the caller reads again.
+    pub fn apply(&mut self, f: Fetched) -> Result<bool, String> {
+        if f.from.changes != self.changes.load(Ordering::SeqCst) || f.from.space != self.space { return Ok(false); }
+        for (kind, listed) in f.lists {
+            let prefix = ["movies/t/", "movies/v/", "movies/m/"][usize::from(kind)];
             let mut seen = std::collections::BTreeSet::new();
             for (name, stamp) in listed {
                 let id = name[prefix.len()..].to_string();
                 if !ok_name(&id) { continue; }
                 seen.insert(id.clone());
-                if self.local.stamps.get(&name) == Some(&stamp) { continue; }
-                let bytes = b.get(&name)?;
+                let Some(bytes) = f.got.get(&name) else { continue };
                 match kind {
-                    0 => { if let Ok(t) = serde_json::from_slice::<Title>(&bytes) { if t.id == id { self.local.lib.titles.insert(id, t); } } }
-                    1 => { if let Ok(v) = serde_json::from_slice::<Video>(&bytes) { if v.id == id { self.local.lib.videos.insert(id, v); } } }
-                    _ => { if let Ok(d) = serde_json::from_slice::<Details>(&bytes) { self.local.details.insert(id, d); } }
+                    0 => { if let Ok(t) = serde_json::from_slice::<Title>(bytes) { if t.id == id { self.local.lib.titles.insert(id, t); } } }
+                    1 => { if let Ok(v) = serde_json::from_slice::<Video>(bytes) { if v.id == id { self.local.lib.videos.insert(id, v); } } }
+                    _ => { if let Ok(d) = serde_json::from_slice::<Details>(bytes) { self.local.details.insert(id, d); } }
                 }
                 self.local.stamps.insert(name, stamp);
             }
@@ -230,19 +304,19 @@ impl Movies {
                 _ => self.local.details.retain(|k, _| seen.contains(k)),
             }
         }
-        if let Ok(t) = b.get(TRASH) { self.local.trash_days = serde_json::from_slice(&t).ok(); }
-        if let Some(p) = mine.0.get(PREFS).ok().and_then(|b| serde_json::from_slice::<Prefs>(&b).ok()) { self.local.prefs = p; }
+        if let Some(t) = f.trash { self.local.trash_days = serde_json::from_slice(&t).ok(); }
+        if let Some(p) = f.prefs { self.local.prefs = p; }
         let prefix = progress::Personal::prefix(&self.space).ok_or("not a space")?;
-        for (name, stamp) in mine.0.list(&prefix)? {
-            let title = name[prefix.len()..].to_string();
-            if !ok_name(&title) || self.local.stamps.get(&name) == Some(&stamp) { continue; }
-            if let Ok(r) = serde_json::from_slice::<Record>(&mine.0.get(&name)?) {
+        for (name, stamp, bytes) in f.records {
+            if let Ok(r) = serde_json::from_slice::<Record>(&bytes) {
+                let title = name[prefix.len()..].to_string();
                 let merged = match self.local.records.get(&title) { Some(here) => here.merge(&r), None => r };
                 self.local.records.insert(title, merged);
             }
             self.local.stamps.insert(name, stamp);
         }
-        self.save()
+        self.save()?;
+        Ok(true)
     }
 
     fn put_json<T: Serialize>(b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> {
@@ -356,12 +430,21 @@ impl Movies {
 
     /// The person's subtitle choice, kept here at once and in their own storage.
     pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Result<(), String> {
+        self.prefs_here(p.clone())?;
+        Self::store_prefs(mine, &p)
+    }
+
+    /// The person's choices, checked and kept on this device.
+    pub fn prefs_here(&mut self, p: Prefs) -> Result<(), String> {
         let ok = |s: &str| s.len() <= 16 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
         if !ok(&p.language) || !matches!(p.size.as_str(), "" | "small" | "medium" | "large") { return Err("not a subtitle choice".into()); }
-        Self::put_json(mine.0, PREFS, &p)?;
+        if p.volume > 100 { return Err("not a volume".into()); }
         self.local.prefs = p;
         self.save()
     }
+
+    /// The person's choices into their own storage, with nothing held.
+    pub fn store_prefs(mine: &Mine, p: &Prefs) -> Result<(), String> { Self::put_json(mine.0, PREFS, p) }
 
     /// A video's subtitle `n` as WebVTT, and its language.
     pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String> {
@@ -388,58 +471,104 @@ impl Movies {
         let name = hex_of(&blake3::keyed_hash(&self.fp_key, format!("movies art {what}").as_bytes()).as_bytes()[..12]);
         b.put(&art_name(&name), jpeg)?;
         self.recent.put(&art_name(&name), jpeg);
+        let _ = self.disk.put(&art_name(&name), jpeg);
         self.art.put(&art_name(&name), Arc::new(jpeg.to_vec()));
         Ok(name)
     }
 
-    /// A picture: from memory, else the recent cache, else storage (and
-    /// kept there after, within its cap).
+    /// A picture: from this device, else storage (and kept here after).
     pub fn art(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String> {
-        if !ok_name(name) { return Err("no such picture".into()); }
-        let n = art_name(name);
-        if let Some(hit) = self.art.get(&n) { return Ok(hit); }
-        let bytes = match self.recent.get(&n) { Some(h) => h, None => { let got = b.get(&n)?; self.recent.keep(&n, got.clone()); got } };
-        let a = Arc::new(bytes);
-        self.art.put(&n, a.clone());
-        Ok(a)
-    }
-    /// Only what this device holds already (the first paint never waits).
-    pub fn art_local(&self, name: &str) -> Option<Arc<Vec<u8>>> {
-        let n = art_name(name);
-        self.art.get(&n).or_else(|| { let a = Arc::new(self.recent.get(&n)?); self.art.put(&n, a.clone()); Some(a) })
+        if let Some(hit) = self.art_local(name) { return Ok(hit); }
+        let got = b.get(&Self::art_object(name)?)?;
+        Ok(self.keep_art(name, got))
     }
 
-    /// The posters the first screen draws, fetched to this device now (after
-    /// an import or a sync), while they fit the recent cache's cap: the rest
-    /// is fetched when it is looked at.
-    pub fn fetch_art(&self, b: &dyn Blobs) {
+    /// The stored object of a picture, to read it with nothing held.
+    pub fn art_object(name: &str) -> Result<String, String> {
+        if !ok_name(name) { return Err("no such picture".into()); }
+        Ok(art_name(name))
+    }
+
+    /// A picture read from storage, kept on this device: every poster,
+    /// backdrop and still is (movies.md, Instant), outside the recent
+    /// cache's cap, so a title reopened never waits on the network.
+    pub fn keep_art(&self, name: &str, bytes: Vec<u8>) -> Arc<Vec<u8>> {
+        let n = art_name(name);
+        let _ = self.disk.put(&n, &bytes);
+        let a = Arc::new(bytes);
+        self.art.put(&n, a.clone());
+        a
+    }
+
+    /// Only what this device holds already (the first paint never waits):
+    /// memory, its kept pictures, then the recent cache of before.
+    pub fn art_local(&self, name: &str) -> Option<Arc<Vec<u8>>> {
+        if !ok_name(name) { return None; }
+        let n = art_name(name);
+        if let Some(a) = self.art.get(&n) { return Some(a); }
+        if let Some(b) = self.disk.get(&n) {
+            let a = Arc::new(b);
+            self.art.put(&n, a.clone());
+            return Some(a);
+        }
+        let b = self.recent.get(&n)?;
+        let _ = self.disk.put(&n, &b);
+        let a = Arc::new(b);
+        self.art.put(&n, a.clone());
+        Some(a)
+    }
+
+    /// Every picture the screens draw that this device does not hold yet:
+    /// posters, backdrops, stills of titles and of episodes.
+    pub fn art_missing(&self) -> Vec<String> {
+        let mut want: Vec<String> = Vec::new();
         for d in self.local.details.values() {
             let Some(f) = &d.found else { continue };
-            for a in f.poster.iter() {
-                if self.recent.bytes() >= self.recent.cap() / 2 { return; }
-                if !self.recent.has(&art_name(a)) { let _ = self.art(b, a); }
-            }
+            want.extend(f.poster.iter().chain(f.backdrop.iter()).cloned());
+            for eps in f.seasons.values() { want.extend(eps.values().filter_map(|e| e.still.clone())); }
         }
+        want.extend(self.local.lib.titles.values().filter_map(|t| t.still.clone()));
+        want.sort();
+        want.dedup();
+        want.retain(|n| ok_name(n) && !self.art.has(&art_name(n)) && !self.disk.has(&art_name(n)));
+        want
+    }
+
+    /// The pictures this device does not hold, fetched now (after an
+    /// import or a sync).
+    pub fn fetch_art(&self, b: &dyn Blobs) {
+        for a in self.art_missing() { let _ = self.art(b, &a); }
     }
 
     /// Opening bytes of a video from `from` (its start, or where the person
     /// stopped, rounded down to a MiB), kept on this device.
     pub fn warm(&self, b: &dyn Blobs, video: &str, from: u64) -> Result<Arc<Vec<u8>>, String> {
+        match self.warm_plan(video, from)? {
+            Ok(h) => Ok(h),
+            Err(r) => { let bytes = b.get_range(&r.object, r.at, r.len)?; Ok(self.keep_head(&r, bytes)) }
+        }
+    }
+
+    /// A video's opening bytes from `from` held here, else what to read for them.
+    pub fn warm_plan(&self, video: &str, from: u64) -> Result<Result<Arc<Vec<u8>>, Opening>, String> {
         let v = self.local.lib.videos.get(video).ok_or("no such video")?;
         let from = from - from % (1 << 20);
         let name = head_name(video, from);
-        if let Some(h) = self.heads.get(&name) { return Ok(h); }
-        let bytes = match self.recent.get(&name) {
-            Some(h) => h,
-            None => {
-                let h = b.get_range(&original(&v.content), kept::HEAD as u64 + from, OPENING.min(v.size.saturating_sub(from)))?;
-                self.recent.keep(&name, h.clone());
-                h
-            }
-        };
+        if let Some(h) = self.heads.get(&name) { return Ok(Ok(h)); }
+        if let Some(h) = self.recent.get(&name) {
+            let h = Arc::new(h);
+            self.heads.put(&name, h.clone());
+            return Ok(Ok(h));
+        }
+        Ok(Err(Opening { head: name, object: original(&v.content), at: kept::HEAD as u64 + from, len: OPENING.min(v.size.saturating_sub(from)) }))
+    }
+
+    /// Opening bytes read as `warm_plan` said, kept here.
+    pub fn keep_head(&self, r: &Opening, bytes: Vec<u8>) -> Arc<Vec<u8>> {
+        self.recent.keep(&r.head, bytes.clone());
         let h = Arc::new(bytes);
-        self.heads.put(&name, h.clone());
-        Ok(h)
+        self.heads.put(&r.head, h.clone());
+        h
     }
 
     /// Part of a video's file, at most MOST_READ from `start`, and its whole
@@ -453,6 +582,15 @@ impl Movies {
     }
 
     pub fn video_range(&self, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+        match self.video_plan(video, start, len)? {
+            Range::Here(bytes, total) => Ok((bytes, total)),
+            Range::Stored { name, at, len, total } => Ok((b.get_range(&name, at, len)?, total)),
+        }
+    }
+
+    /// Where part of a video comes from: this device (its opening bytes or
+    /// a download), or a range of storage to read with nothing held.
+    pub fn video_plan(&self, video: &str, start: u64, len: u64) -> Result<Range, String> {
         let v = self.local.lib.videos.get(video).ok_or("no such video")?;
         let total = v.size;
         if start >= total { return Err("past the video's end".into()); }
@@ -463,7 +601,7 @@ impl Movies {
             let held = self.heads.get(&name).or_else(|| { let h = Arc::new(self.recent.get(&name)?); self.heads.put(&name, h.clone()); Some(h) });
             if let Some(h) = held {
                 let (s, e) = (start - from, start - from + len);
-                if e <= h.len() as u64 { return Ok((h[s as usize..e as usize].to_vec(), total)); }
+                if e <= h.len() as u64 { return Ok(Range::Here(h[s as usize..e as usize].to_vec(), total)); }
             }
         }
         // a download's part, when this device holds it
@@ -472,7 +610,7 @@ impl Movies {
             if start + len <= (i + 1) * PART {
                 if let Some(p) = self.disk.get(&part_name(video, i)) {
                     let s = (start - i * PART) as usize;
-                    if s + len as usize <= p.len() { return Ok((p[s..s + len as usize].to_vec(), total)); }
+                    if s + len as usize <= p.len() { return Ok(Range::Here(p[s..s + len as usize].to_vec(), total)); }
                 }
             } else if d.done {
                 let mut out = Vec::with_capacity(len as usize);
@@ -486,10 +624,10 @@ impl Movies {
                     out.extend_from_slice(&p[s..e]);
                     at += (e - s) as u64;
                 }
-                if out.len() as u64 == len { return Ok((out, total)); }
+                if out.len() as u64 == len { return Ok(Range::Here(out, total)); }
             }
         }
-        Ok((b.get_range(&original(&v.content), kept::HEAD as u64 + start, len)?, total))
+        Ok(Range::Stored { name: original(&v.content), at: kept::HEAD as u64 + start, len, total })
     }
 
     /// The downloads on this device.
@@ -575,11 +713,32 @@ impl Movies {
     /// Where the person stopped, kept here at once and in their own storage
     /// when `store` (pause, close, every two minutes).
     pub fn set_place(&mut self, mine: &Mine, video: &str, p: Place, store: bool) -> Result<(), String> {
+        let title = self.place_here(video, p)?;
+        if store { self.store_record(mine, &title)?; }
+        Ok(())
+    }
+
+    /// Where the person stopped, kept on this device; the title it is of.
+    pub fn place_here(&mut self, video: &str, p: Place) -> Result<String, String> {
         let title = self.local.lib.videos.get(video).ok_or("no such video")?.title.clone();
         self.local.records.entry(title.clone()).or_default().set_place(video, p);
         self.save()?;
-        if store { self.store_record(mine, &title)?; }
-        Ok(())
+        Ok(title)
+    }
+
+    /// A title's record as it goes to the person's own storage, to store
+    /// with nothing held (`store_record_as`).
+    pub fn record_of(&self, title: &str) -> Result<(progress::Personal, Record), String> {
+        let name = progress::personal(&self.space, title).ok_or("not a title")?;
+        Ok((name, self.local.records.get(title).cloned().unwrap_or_default()))
+    }
+
+    /// A record into the person's own storage, another device's newer
+    /// places kept, not overwritten.
+    pub fn store_record_as(mine: &Mine, name: &progress::Personal, r: Record) -> Result<(), String> {
+        let name = name.as_str();
+        let merged = match mine.0.get(name).ok().and_then(|b| serde_json::from_slice::<Record>(&b).ok()) { Some(there) => r.merge(&there), None => r };
+        Self::put_json(mine.0, name, &merged)
     }
 
     pub fn rate(&mut self, mine: &Mine, title: &str, stars: Option<u8>, now: i64) -> Result<(), String> {
@@ -601,11 +760,8 @@ impl Movies {
     // A record goes only to the person's own storage, under the one name
     // `progress::personal` makes (proofs/model/Movies/Progress.lean).
     fn store_record(&self, mine: &Mine, title: &str) -> Result<(), String> {
-        let name = progress::personal(&self.space, title).ok_or("not a title")?;
-        let r = self.local.records.get(title).cloned().unwrap_or_default();
-        // another device's newer places are kept, not overwritten
-        let merged = match mine.0.get(name.as_str()).ok().and_then(|b| serde_json::from_slice::<Record>(&b).ok()) { Some(there) => r.merge(&there), None => r };
-        Self::put_json(mine.0, name.as_str(), &merged)
+        let (name, r) = self.record_of(title)?;
+        Self::store_record_as(mine, &name, r)
     }
 
     pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String> {

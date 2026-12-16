@@ -11,7 +11,7 @@ fn convert(bytes: Vec<u8>, container: &str) -> (commonty_movies_convert::serve::
     let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
         Arc::new(move |at, len| Ok(bytes[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
     let a = args(&s.url, container, Encoder::Software, Target::for_link(2000), 0.0, None, None).unwrap();
-    let child = commonty_movies_convert::sandbox::command("ffmpeg", &a).stdin(std::process::Stdio::null())
+    let child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
     pid.set(child.id()).unwrap();
     (s, child)
@@ -407,7 +407,7 @@ fn a_matroska_file_is_rewrapped_as_it_is() {
             Arc::new(move |at, len| Ok(b2[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
         let a = args_copying(&s.url, "mkv", Encoder::Software, Target::COPY, 4.0, None, None, copy).unwrap();
         assert!(a.windows(2).any(|w| w == ["-c:v", "copy"]) && !a.iter().any(|x| x == "libx264"));
-        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).stdin(std::process::Stdio::null())
+        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
         pid.set(child.id()).unwrap();
         let mut seg = Segments::new(child.stdout.take().unwrap());
@@ -480,7 +480,7 @@ fn a_picture_subtitle_is_burned_in() {
         let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
             Arc::new(move |at, len| Ok(b2[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
         let a = args_copying(&s.url, "mkv", Encoder::Software, Target { height: 480, kbps: 1000 }, from, None, burn, Copy::default()).unwrap();
-        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).stdin(std::process::Stdio::null())
+        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
         pid.set(child.id()).unwrap();
         let mut out = Vec::new();
@@ -501,4 +501,163 @@ fn a_picture_subtitle_is_burned_in() {
     assert!(bright(1.0, Some(0), 0.1) > 100, "shown after a seek into it");
     assert_eq!(bright(1.0, Some(0), 0.9), 0);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// A box's children (or a file's top boxes): type and body.
+fn boxes(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 8 <= b.len() {
+        let size = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        if size < 8 || at + size > b.len() { break; }
+        out.push((b[at + 4..at + 8].try_into().unwrap(), &b[at + 8..at + size]));
+        at += size;
+    }
+    out
+}
+fn find<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Vec<&'a [u8]> {
+    let Some((first, rest)) = path.split_first() else { return vec![b] };
+    boxes(b).into_iter().filter(|(k, _)| k == *first).flat_map(|(_, body)| find(body, rest)).collect()
+}
+
+// A film as films come (H.264 with B-frames, AC-3, chapters, subtitles)
+// rewrapped for the window: only its picture and sound, each fragment at
+// the film's own time and the picture not shifted by an edit list (a
+// MediaSource ignores them: from a seek the film played from its start,
+// and the picture ran two frames behind the sound), from the start and
+// from a seek
+#[test]
+fn a_rewrapped_film_keeps_its_own_times_and_no_chapter_track() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let dir = std::env::temp_dir().join(format!("movies-sync-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ch.txt"), ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=4000\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=4000\nEND=8000\ntitle=Two\n").unwrap();
+    std::fs::write(dir.join("a.srt"), "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+    let src = dir.join("film.mkv");
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24:duration=8",
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=5.1"]).arg("-i").arg(dir.join("ch.txt")).arg("-i").arg(dir.join("a.srt"))
+        .args(["-map", "0:v", "-map", "1:a", "-map", "3:s", "-map_chapters", "2", "-t", "8", "-c:v", "libx264", "-bf", "2", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-c:s", "srt"])
+        .arg(&src).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    for from in [0.0, 3.0] {
+        let total = bytes.len() as u64;
+        let b2 = bytes.clone();
+        let pid = Arc::new(OnceLock::new());
+        let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+            Arc::new(move |at, len| Ok(b2[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+        let a = args_copying(&s.url, "mkv", Encoder::Software, Target::COPY, from, None, None, Copy { video: true, audio: true, hevc: false }).unwrap();
+        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        pid.set(child.id()).unwrap();
+        let mut seg = Segments::new(child.stdout.take().unwrap());
+        let Some(Piece::Init(init)) = seg.next_piece().unwrap() else { panic!("init first") };
+        let handlers: Vec<&[u8]> = find(&init, &[b"moov", b"trak", b"mdia", b"hdlr"]).into_iter().map(|h| &h[8..12]).collect();
+        assert_eq!(handlers, [&b"vide"[..], b"soun"], "picture and sound only, from {from}");
+        // an edit list, where there is one, shifts no track by more than a
+        // sound encoder's priming (the B-frames' two frames are 83 ms)
+        for trak in find(&init, &[b"moov", b"trak"]) {
+            let mdhd = find(trak, &[b"mdia", b"mdhd"])[0];
+            let scale = i64::from(u32::from_be_bytes(if mdhd[0] == 1 { mdhd[20..24].try_into().unwrap() } else { mdhd[12..16].try_into().unwrap() }));
+            for elst in find(trak, &[b"edts", b"elst"]) {
+                let media_time = if elst[0] == 1 { i64::from_be_bytes(elst[16..24].try_into().unwrap()) } else { i64::from(i32::from_be_bytes(elst[12..16].try_into().unwrap())) };
+                assert!(media_time * 50 <= scale, "a track shifted by {media_time}/{scale} s from {from}");
+            }
+        }
+        let Some(Piece::Media(first)) = seg.next_piece().unwrap() else { panic!("media next") };
+        // the picture's first fragment at the film's own time: the keyframe
+        // at or before `from` (one every two seconds), never moved to 0
+        let video_scale = {
+            let trak = find(&init, &[b"moov", b"trak"])[0];
+            let mdhd = find(trak, &[b"mdia", b"mdhd"])[0];
+            f64::from(u32::from_be_bytes(if mdhd[0] == 1 { mdhd[20..24].try_into().unwrap() } else { mdhd[12..16].try_into().unwrap() }))
+        };
+        let tfdt = find(&first, &[b"moof", b"traf", b"tfdt"])[0];
+        let at = if tfdt[0] == 1 { u64::from_be_bytes(tfdt[4..12].try_into().unwrap()) } else { u64::from(u32::from_be_bytes(tfdt[4..8].try_into().unwrap())) } as f64 / video_scale;
+        assert!(at <= from + 0.01 && at > from - 2.1, "the first fragment at {at} s from {from}");
+        // and the sound's beside it, never before 0 (a time near 2^64)
+        for t in find(&first, &[b"moof", b"traf", b"tfdt"]) {
+            let x = if t[0] == 1 { u64::from_be_bytes(t[4..12].try_into().unwrap()) } else { u64::from(u32::from_be_bytes(t[4..8].try_into().unwrap())) };
+            assert!(x < 1 << 40, "a fragment at {x} from {from}");
+        }
+        // the picture's runs may say a frame shows before it decodes
+        let runs = find(&first, &[b"moof", b"traf", b"trun"]);
+        assert!(!runs.is_empty() && runs.iter().all(|t| t[0] == 1), "runs of version 1 from {from}");
+        while seg.next_piece().unwrap().is_some() {}
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+// ffmpeg never reads a film bare: with nothing to contain it, no command;
+// where bubblewrap cannot make its namespaces (stock Ubuntu 24.04), Landlock
+// and seccomp hold it: nothing written, nothing read outside the system's
+// folders, nothing else executed, and every connect, to any port or host,
+// reaches its session on 127.0.0.1 and nothing else
+#[cfg(target_os = "linux")]
+#[test]
+fn without_namespaces_ffmpeg_is_held_by_landlock_or_refused() {
+    use commonty_movies_convert::sandbox::{command_with, Containment, UNSAFE};
+    use std::io::{Read, Write};
+    assert_eq!(command_with("/bin/sh", &[], None).err().as_deref(), Some(UNSAFE), "never bare");
+    let Ok(_) = command_with("/bin/bash", &[], Some(Containment::Landlock)) else {
+        eprintln!("no Landlock with ports here: refused, which is the other right answer");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("movies-landlock-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("secret"), "x").unwrap();
+    let session = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (sp, op) = (session.local_addr().unwrap().port(), other.local_addr().unwrap().port());
+    std::thread::spawn(move || { for s in session.incoming().flatten() { let _ = (&s).write_all(b"session\n"); } });
+    std::thread::spawn(move || { for s in other.incoming().flatten() { let _ = (&s).write_all(b"other\n"); } });
+    let script = format!(r#"r() {{ if ( eval "$1" ) 2>/dev/null; then echo "$2 yes"; else echo "$2 no"; fi; }}
+r 'echo x > {d}/written' write
+r 'read l < {d}/secret' read
+r '/usr/bin/true' exec
+reach() {{ ( exec 3<>"/dev/tcp/$2/$3" && read -r l <&3 && echo "$1 $l" ) 2>/dev/null || echo "$1 none"; }}
+reach other 127.0.0.1 {op}
+reach session 127.0.0.1 {sp}
+reach far 192.0.2.1 {sp}
+reach v6 ::1 {op}
+"#, d = dir.display());
+    let args = vec!["-c".to_string(), script, "_".into(), format!("http://127.0.0.1:{sp}/token/v")];
+    let mut child = command_with("/bin/bash", &args, Some(Containment::Landlock)).unwrap()
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let mut out = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    child.wait().unwrap();
+    assert!(!dir.join("written").exists(), "{out}");
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(out, "write no\nread no\nexec no\nother session\nsession session\nfar session\nv6 session\n");
+}
+
+// and real ffmpeg works so: a film rewrapped under Landlock alone
+#[cfg(target_os = "linux")]
+#[test]
+fn ffmpeg_converts_under_landlock() {
+    use commonty_movies_convert::sandbox::{command_with, Containment};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let src = std::env::temp_dir().join(format!("movies-ll-{}.mkv", std::process::id()));
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=4",
+        "-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p"]).arg(&src).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_file(&src).ok();
+    let total = bytes.len() as u64;
+    let pid = Arc::new(OnceLock::new());
+    let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+        Arc::new(move |at, len| Ok(bytes[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+    let a = commonty_movies_convert::plan::args_copying(&s.url, "mkv", Encoder::Software, Target::COPY, 0.0, None, None,
+        commonty_movies_convert::plan::Copy { video: true, audio: false, hevc: false }).unwrap();
+    let Ok(mut c) = command_with("ffmpeg", &a, Some(Containment::Landlock)) else { eprintln!("no Landlock with ports here: skipped"); return };
+    let mut child = c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    pid.set(child.id()).unwrap();
+    let mut seg = Segments::new(child.stdout.take().unwrap());
+    assert!(matches!(seg.next_piece().unwrap(), Some(Piece::Init(_))));
+    let mut media = 0;
+    while seg.next_piece().unwrap().is_some() { media += 1; }
+    assert!(child.wait().unwrap().success() && media > 0);
 }

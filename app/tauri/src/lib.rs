@@ -269,8 +269,11 @@ pub fn run() {
                     }
                     // a converted piece (movies_convert.rs), whole, never kept
                     if kind == "mc" {
-                        let answer = match device.movie_piece(&path) {
+                        let got = if walk::on() { crate::walk_movies::piece(&path) } else { device.movie_piece(&path) };
+                        let answer = match got {
                             Ok(b) => cors(tauri::http::Response::builder()).header("content-type", "video/mp4").header("cache-control", "no-store").body(b),
+                            // not made yet (a slow read): the window asks again; else the stream ended
+                            Err(e) if e == movies_convert::NOT_YET => cors(tauri::http::Response::builder()).status(503).body(Vec::new()),
                             Err(_) => cors(tauri::http::Response::builder()).status(404).body(Vec::new()),
                         };
                         if let Ok(a) = answer { responder.respond(a); }

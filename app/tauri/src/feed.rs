@@ -63,8 +63,11 @@ impl Pending {
         let mut out = vec![];
         let all = self.gap;
         let t = |x: Topic| all || self.topics.contains(&(x as u8));
+        // the person's own storage: their files, photos and settings, and
+        // Movies' places, ratings and list (movies/p/, another device's
+        // position shows as Continue watching here)
         if t(Topic::Files) {
-            out.extend(["files", "photos", "home"]);
+            out.extend(["files", "photos", "home", "movies"]);
         }
         // a shared space's own service; a sealed signal names none: all
         if self.topics.contains(&(Topic::Shared as u8)) && self.shared.is_empty() {
@@ -446,7 +449,7 @@ mod tests {
         f.signal(Pending { topics: [Topic::Files as u8].into(), ..Default::default() });
         let p = f.wait(Duration::from_millis(10));
         assert!(p.has(Topic::Mail) && p.has(Topic::Files) && !p.has(Topic::Git));
-        assert_eq!(p.services(), vec!["bell", "files", "home", "mail", "photos"]);
+        assert_eq!(p.services(), vec!["bell", "files", "home", "mail", "movies", "photos"]);
         assert!(!f.wait(Duration::from_millis(10)).any(), "taken once");
         let gap = Pending { topics: BTreeSet::new(), gap: true, ..Default::default() };
         assert!(gap.services().contains(&"git"));

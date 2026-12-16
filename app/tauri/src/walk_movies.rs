@@ -1,8 +1,15 @@
 // The walk's Movies library, made up: films and a show with two seasons,
 // one episode part-way watched; every video is the walk's own sample file
-// ("/walk/mv/<id>", walk::video), every picture one made once
+// ("/walk/mv/<id>", walk::video), every picture one made once. With
+// WALK_MOVIE naming a Matroska film (the check makes one; locally a real
+// film), the library has it too, played as the app plays one: rewrapped by
+// ffmpeg on this computer (movies_convert.rs), its subtitles read from its
+// own text tracks, and where it stopped kept as the app keeps it
+use commonty_movies_core::progress::Place;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 // the walk's Movies world: an empty library, a library that is slow to
 // open or does not open, and TMDB slow and then failing
@@ -30,6 +37,11 @@ fn import_state() -> Value {
     json!({ "plan": plan, "running": running, "done": if started.is_some() && !running { 2 } else { 0 }, "total": 2, "bytes": 0, "of": 0, "current": "", "errors": [], "adding": adding })
 }
 const TMDB_MS: u64 = 1500;
+// a TV on the network (movies.md, Casting): none unless a step says so
+static TV: AtomicBool = AtomicBool::new(false);
+// where each video stopped, and the player's sound, as the app keeps them
+static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
+static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
 
 /// The walk's world changed by a step (`__w.world`).
 pub fn set(v: &Value) {
@@ -37,13 +49,51 @@ pub fn set(v: &Value) {
     if let Some(ms) = v["moviesOpenMs"].as_u64() { OPEN_MS.store(ms, Ordering::SeqCst); }
     if let Some(on) = v["moviesOpenFails"].as_bool() { OPEN_FAILS.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
+    if let Some(on) = v["tv"].as_bool() { TV.store(on, Ordering::SeqCst); }
+    if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
+}
+
+// The film WALK_MOVIE names: its tracks and length as import reads them,
+// and its subtitles from its own text tracks
+struct Film {
+    path: std::path::PathBuf,
+    // its name and year as the file's name says (Import's parse)
+    name: String,
+    year: u32,
+    size: u64,
+    tracks: Vec<commonty_movies_core::library::Track>,
+    ms: u64,
+    subs: Vec<(String, String)>,
+}
+const FILM: u32 = 9;
+/// The film read once, behind the walk's start (a real film's subtitles
+/// take a while to read), so the library's first paint never waits on it.
+pub fn ready() { let _ = film(); }
+fn film() -> Option<&'static Film> {
+    static F: OnceLock<Option<Film>> = OnceLock::new();
+    F.get_or_init(|| {
+        let path = std::path::PathBuf::from(std::env::var_os("WALK_MOVIE")?);
+        let f = crate::movies::LocalFile::open(&path)?;
+        let size = std::fs::metadata(&path).ok()?.len();
+        let found = commonty_movies_core::probe::probe("mkv", &f)?;
+        let subs = commonty_movies_core::subtitles::mkv_text(&f).into_iter().filter(|t| !t.cues.is_empty())
+            .map(|t| (t.language, commonty_movies_core::subtitles::vtt(&t.cues))).collect();
+        let parsed = commonty_movies_core::name::parse(&path.file_name()?.to_string_lossy());
+        Some(Film { path, size, tracks: found.tracks, ms: found.duration_ms, subs, name: parsed.title, year: parsed.year.unwrap_or(2010) })
+    }).as_ref()
 }
 
 fn id(n: u32) -> String { format!("{n:032x}") }
 
+fn place_json(p: &Place) -> Value {
+    json!({ "at": p.at, "of": p.of, "when": p.when, "device": p.device, "done": p.done, "started": p.started() })
+}
+
 fn place(at: u32, of: u32) -> Value { json!({ "at": at, "of": of, "when": 1_764_000_000, "device": "the app on Linux", "done": false, "started": at > 30 }) }
 
 fn video(n: u32, title: u32, season: Option<u32>, episode: Option<u32>, name: &str, p: Value) -> Value {
+    // where it stopped in this walk, once the player has said
+    let p = PLACES.lock().unwrap_or_else(|e| e.into_inner()).get(&id(n)).map_or(p, place_json);
     json!({ "id": id(n), "title": id(title), "season": season, "episode": episode, "size": 2_000_000, "name": name, "file": format!("{name}.mp4"),
         "overview": "", "runtime": 50, "still": if season.is_some() { Some(id(n)) } else { None }, "place": p })
 }
@@ -65,15 +115,40 @@ fn episodes() -> Vec<Value> {
     })).collect()
 }
 
+// the Matroska film, as the app describes its video to the window
+fn film_video(f: &Film) -> Value {
+    let mut v = video(200 + FILM, FILM, None, None, &f.name, Value::Null);
+    v["size"] = json!(f.size);
+    v["file"] = json!(f.path.file_name().map(|n| n.to_string_lossy().to_string()));
+    v["container"] = json!("mkv");
+    v["ms"] = json!(f.ms);
+    v["mime"] = json!(commonty_movies_core::probe::mime(&f.tracks, false));
+    v["subs"] = json!(f.subs.iter().map(|(l, _)| l).collect::<Vec<_>>());
+    v["burn"] = json!([]);
+    v
+}
+
 fn library() -> Value {
     let mut titles = serde_json::Map::new();
     for (n, name, year) in FILMS { titles.insert(id(n), title(n, "film", name, year, 1, n % 3 != 0)); }
     titles.insert(id(SHOW), title(SHOW, "show", "Severance", 2022, 12, true));
-    let film: serde_json::Map<String, Value> = FILMS.iter().map(|(n, name, _)| (id(*n), video(200 + n, *n, None, None, name, Value::Null))).collect();
-    let ep = episodes().into_iter().find(|e| !e["place"].is_null()).unwrap_or_default();
-    json!({ "token": "walk", "titles": titles, "continuing": [{ "title": id(SHOW), "video": ep.clone() }],
-        "recent": FILMS.iter().map(|f| id(f.0)).collect::<Vec<_>>(), "shows": [id(SHOW)], "films": FILMS.iter().map(|f| id(f.0)).collect::<Vec<_>>(),
-        "listed": [], "next": { id(SHOW): ep }, "film": film, "credit": true })
+    let mut file: serde_json::Map<String, Value> = FILMS.iter().map(|(n, name, _)| (id(*n), video(200 + n, *n, None, None, name, Value::Null))).collect();
+    let mut films: Vec<String> = FILMS.iter().map(|f| id(f.0)).collect();
+    if let Some(f) = film() {
+        titles.insert(id(FILM), title(FILM, "film", &f.name, f.year, 1, true));
+        file.insert(id(FILM), film_video(f));
+        films.insert(0, id(FILM));
+    }
+    let ep = episodes().into_iter().find(|e| e["place"]["started"] == true).unwrap_or_default();
+    // part-way watched, newest first, as Continue watching is (library.rs)
+    let mut going: Vec<(i64, Value)> = file.values().filter(|v| v["place"]["started"] == true).map(|v| (v["place"]["when"].as_i64().unwrap_or(0), json!({ "title": v["title"], "video": v }))).collect();
+    if !ep.is_null() { going.push((ep["place"]["when"].as_i64().unwrap_or(0), json!({ "title": id(SHOW), "video": ep.clone() }))); }
+    going.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let (volume, muted) = *SOUND.lock().unwrap_or_else(|e| e.into_inner());
+    json!({ "token": "walk", "titles": titles, "continuing": going.into_iter().map(|g| g.1).collect::<Vec<_>>(),
+        "recent": films.clone(), "shows": [id(SHOW)], "films": films,
+        "listed": [], "next": { id(SHOW): ep }, "film": file, "credit": true, "converts": film().is_some(),
+        "sound": { "volume": volume, "muted": muted } })
 }
 
 // a library nobody has imported into, as the app answers it
@@ -96,6 +171,12 @@ pub fn movies(action: &Value) -> Result<Value, String> {
         }
         "title" => {
             let l = library();
+            if action["id"] == id(FILM) {
+                if let Some(f) = film() {
+                    let v = film_video(f);
+                    return Ok(json!({ "title": l["titles"][id(FILM)], "seasons": [], "videos": [v.clone()], "next": v["id"] }));
+                }
+            }
             let t = l["titles"][action["id"].as_str().unwrap_or("")].clone();
             if t.is_null() { return Err("no such title".into()); }
             if t["kind"] == "show" {
@@ -105,9 +186,67 @@ pub fn movies(action: &Value) -> Result<Value, String> {
                 Ok(json!({ "title": t, "seasons": [], "videos": [v.clone()], "next": v["id"] }))
             }
         }
+        // where the player stopped in the film, kept as the app keeps it
+        // (Place::new: watched past 95%); the made-up titles' places stay as
+        // made up (their eight-second sample is not their length)
+        "place" => {
+            let v = action["video"].as_str().ok_or("say which video")?.to_string();
+            if v != id(200 + FILM) { return Ok(json!({ "ok": true, "download": [] })); }
+            let at = action["at"].as_u64().and_then(|x| u32::try_from(x).ok()).ok_or("say where")?;
+            let of = action["of"].as_u64().and_then(|x| u32::try_from(x).ok());
+            let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            PLACES.lock().unwrap_or_else(|e| e.into_inner()).insert(v, Place::new(at, of, when, "the app on Linux"));
+            Ok(json!({ "ok": true, "download": [] }))
+        }
+        "prefs" => {
+            let mut s = SOUND.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(v) = action["volume"].as_u64() { s.0 = v.min(100) as u8; }
+            if let Some(m) = action["muted"].as_bool() { s.1 = m; }
+            Ok(json!({ "ok": true }))
+        }
+        "subtitle" => {
+            let f = film().ok_or("no such video")?;
+            let n = action["n"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("say which subtitle")?;
+            let (lang, vtt) = f.subs.get(n).ok_or("no such subtitle")?;
+            Ok(json!({ "lang": lang, "vtt": vtt }))
+        }
+        "castFind" => Ok(json!({ "receivers": if TV.load(Ordering::SeqCst) { json!([{ "id": "tv1", "name": "Living room TV", "kind": "cast" }]) } else { json!([]) } })),
+        // the film rewrapped by ffmpeg here, as the app does it
+        "convert" => {
+            let f = film().ok_or("no such video")?;
+            let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
+            let copied = action["copy"].as_str().and_then(|how| crate::movies::copy_of(&f.tracks, how));
+            let path = f.path.clone();
+            let read: commonty_movies_convert::serve::Ranges = std::sync::Arc::new(move |at, len| {
+                use std::io::{Read, Seek, SeekFrom};
+                let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+                file.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
+                let mut out = Vec::new();
+                file.take(len).read_to_end(&mut out).map_err(|e| e.to_string())?;
+                Ok(out)
+            });
+            let target = commonty_movies_convert::plan::Target::for_link(12_000);
+            let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
+            let (pieces, stop) = crate::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
+            let session = crate::movies_convert::keep_session(pieces, stop)?;
+            let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
+            Ok(json!({ "session": session, "mime": mime, "from": from, "offset": offset, "on": "here", "copied": copied.is_some() }))
+        }
+        "convertStop" => {
+            if let Some(s) = action["session"].as_str() { crate::movies_convert::end_session(s); }
+            Ok(json!({ "ok": true }))
+        }
         "importPick" | "importDropped" => { PICKED.store(true, Ordering::SeqCst); Ok(import_state()) }
         "importRun" => { PICKED.store(false, Ordering::SeqCst); *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now()); Ok(json!({ "ok": true })) }
         "importState" => Ok(import_state()),
         _ => Ok(json!({ "ok": true })),
     }
+}
+
+/// A piece of the walk's conversion ("/walk/mc/<session>/<n>").
+pub fn piece(path: &str) -> Result<Vec<u8>, String> {
+    let mut parts = path.trim_start_matches('/').split('/');
+    let (token, kind, session, n) = (parts.next(), parts.next(), parts.next().unwrap_or_default(), parts.next().and_then(|n| n.parse::<usize>().ok()).ok_or("no such piece")?);
+    if token != Some("walk") || kind != Some("mc") { return Err("no such piece".into()); }
+    crate::movies_convert::piece(session, n)
 }

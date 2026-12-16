@@ -424,6 +424,55 @@ fn by_token(device: &Device, token: &str) -> Result<Opened, String> {
         .map(|(_, o)| o.clone()).ok_or_else(|| "no such picture".into())
 }
 
+/// What of a file with `tracks` is copied as it is ("all": its picture and
+/// sound, "video": its picture, the sound made AAC), and the MediaSource
+/// type of the result.
+pub(crate) fn copy_of(tracks: &[library::Track], how: &str) -> Option<(commonty_movies_convert::plan::Copy, String)> {
+    let audio = match how { "all" => true, "video" => false, _ => return None };
+    let picture = tracks.iter().find(|t| t.kind == "video")?;
+    let mut out = vec![picture.clone()];
+    let sound = tracks.iter().find(|t| t.kind == "audio");
+    match (sound, audio) {
+        (Some(s), true) => out.push(s.clone()),
+        (Some(_), false) => out.push(library::Track { kind: "audio".into(), codec: "mp4a.40.2".into(), ..Default::default() }),
+        (None, _) => {}
+    }
+    let mime = commonty_movies_core::probe::mime(&out, false)?;
+    let hevc = picture.codec.starts_with("hvc1") || picture.codec.starts_with("hev1");
+    Some((commonty_movies_convert::plan::Copy { video: true, audio: audio && sound.is_some(), hevc }, mime))
+}
+
+// Part of a video: what this device holds, else a range of storage read
+// with the library free (a place being saved never waits behind the read,
+// and the next read never waits behind the save)
+fn range(o: &Opened, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+    let plan = o.lib.read().unwrap_or_else(|e| e.into_inner()).video_plan(video, start, len)?;
+    match plan {
+        commonty_movies_store::Range::Here(bytes, total) => Ok((bytes, total)),
+        commonty_movies_store::Range::Stored { name, at, len, total } => Ok((b.get_range(&name, at, len)?, total)),
+    }
+}
+
+// The library read from storage with nothing held, then taken in; read
+// again when this device changed it meanwhile (a few times, then held)
+fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
+    for _ in 0..3 {
+        let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
+        let got = Movies::fetch(from, b, mine)?;
+        if o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)? { return Ok(()); }
+    }
+    o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(b, mine)
+}
+
+// Every picture the screens draw, kept on this device, read with the library free
+fn fetch_art(o: &Opened, b: &dyn Blobs) {
+    let missing = o.lib.read().unwrap_or_else(|e| e.into_inner()).art_missing();
+    for name in missing {
+        let Ok(obj) = Movies::art_object(&name) else { continue };
+        if let Ok(bytes) = b.get(&obj) { o.lib.read().unwrap_or_else(|e| e.into_inner()).keep_art(&name, bytes); }
+    }
+}
+
 fn id_of<'a>(v: &'a Value, k: &str) -> Result<&'a str, String> {
     v[k].as_str().filter(|s| commonty_movies_core::progress::ok_id(s)).ok_or_else(|| format!("say which {k}"))
 }
@@ -490,6 +539,7 @@ fn home(m: &Movies, token: &str, now: i64, converts: bool, space: Value) -> Valu
         "converts": converts,
         "space": space,
         "subtitles": { "language": m.prefs().language, "size": m.prefs().size },
+        "sound": { "volume": m.prefs().volume, "muted": m.prefs().muted },
         "lookup": m.prefs().lookup,
         "downloads": { "autoRemove": m.prefs().auto_remove, "ahead": m.prefs().ahead,
             "videos": m.downloads().iter().map(|(v, d)| (v.clone(), json!(d.done))).collect::<serde_json::Map<String, Value>>() },
@@ -524,8 +574,8 @@ impl Device {
                 let rights = if space == ME { held() } else { self.movies_rights(&space).unwrap_or_else(|_| held()) };
                 // a shared library nobody has added to yet has no namespace: nothing to read
                 let read = self.with_movies(&space, false, |b, mine| {
-                    o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(b, mine)?;
-                    o.lib.read().unwrap_or_else(|e| e.into_inner()).fetch_art(b);
+                    refresh(&o, b, mine)?;
+                    fetch_art(&o, b);
                     // videos added before tracks were read at import
                     let found = o.lib.read().unwrap_or_else(|e| e.into_inner()).probe_unread(b, 20);
                     let _ = o.lib.write().unwrap_or_else(|e| e.into_inner()).set_probed(b, found);
@@ -578,8 +628,12 @@ impl Device {
                     auto_remove: action["autoRemove"].as_bool().unwrap_or(was.auto_remove),
                     ahead: action["ahead"].as_u64().map_or(was.ahead, |a| a.min(20) as u8),
                     lookup: action["lookup"].as_bool().unwrap_or(was.lookup),
+                    volume: action["volume"].as_u64().map_or(was.volume, |v| v.min(100) as u8),
+                    muted: action["muted"].as_bool().unwrap_or(was.muted),
                 };
-                o.lib.write().unwrap_or_else(|e| e.into_inner()).set_prefs(&mine, p)?;
+                // kept here at once; the person's own storage written with the library free
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).prefs_here(p.clone())?;
+                Movies::store_prefs(&mine, &p)?;
                 Ok(json!({ "ok": true }))
             }
             "place" => {
@@ -587,7 +641,13 @@ impl Device {
                 let at = action["at"].as_u64().and_then(|x| u32::try_from(x).ok()).ok_or("say where")?;
                 let of = action["of"].as_u64().and_then(|x| u32::try_from(x).ok());
                 let store = action["store"].as_bool().unwrap_or(false);
-                o.lib.write().unwrap_or_else(|e| e.into_inner()).set_place(&mine, v, Place::new(at, of, now, &this_device()), store)?;
+                // kept here at once; the person's own storage written with the
+                // library free, so pictures and the player never wait on it
+                let title = o.lib.write().unwrap_or_else(|e| e.into_inner()).place_here(v, Place::new(at, of, now, &this_device()))?;
+                if store {
+                    let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
+                    Movies::store_record_as(&mine, &name, record)?;
+                }
                 // watched to the end, with auto-remove: its download goes, and
                 // the window asks for the next episodes
                 let want = if store && o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().auto_remove {
@@ -652,32 +712,39 @@ impl Device {
         let b = self.movies_reader(&space);
         let b = b.as_ref();
         for w in action["videos"].as_array().into_iter().flatten().take(16) {
-            if self.movies_unlocked().is_err() { return; }
+            if self.unlocked_here().is_err() { return; }
             let Some(v) = w["id"].as_str() else { continue };
             let from = w["from"].as_u64().unwrap_or(0);
-            let _ = o.lib.read().unwrap_or_else(|e| e.into_inner()).warm(b, v, from);
+            // read with the library free
+            let Ok(Err(r)) = o.lib.read().unwrap_or_else(|e| e.into_inner()).warm_plan(v, from) else { continue };
+            if let Ok(bytes) = b.get_range(&r.object, r.at, r.len) { o.lib.read().unwrap_or_else(|e| e.into_inner()).keep_head(&r, bytes); }
         }
     }
 
     /// A picture or part of a video for the `photo:` scheme, under this
     /// opening's token: "/<token>/ma/<art>" or "/<token>/mv/<video>".
+    // Neither waits for the storage client (a sync holds it for minutes)
+    // nor reads the network with the library held: a picture this device
+    // has is drawn at once (movies.md, Instant).
     pub(crate) fn movie_art(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.movies_unlocked()?;
+        self.unlocked_here()?;
         let mut parts = path.trim_start_matches('/').splitn(3, '/');
         let o = by_token(self, parts.next().unwrap_or_default())?;
         if parts.next() != Some("ma") { return Err("no such picture".into()); }
         let name = parts.next().unwrap_or_default();
-        let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-        m.art_local(name).map_or_else(|| m.art(self.movies_reader(&o.space).as_ref(), name).map(|a| a.to_vec()), |a| Ok(a.to_vec()))
+        if let Some(a) = o.lib.read().unwrap_or_else(|e| e.into_inner()).art_local(name) { return Ok(a.to_vec()); }
+        let bytes = self.movies_reader(&o.space).get(&Movies::art_object(name)?)?;
+        let kept = o.lib.read().unwrap_or_else(|e| e.into_inner()).keep_art(name, bytes);
+        Ok(kept.to_vec())
     }
 
     pub(crate) fn movie_bytes(&self, path: &str, start: u64, len: u64) -> Result<crate::photos::Played, String> {
-        self.movies_unlocked()?;
+        self.unlocked_here()?;
         let mut parts = path.trim_start_matches('/').splitn(3, '/');
         let o = by_token(self, parts.next().unwrap_or_default())?;
         if parts.next() != Some("mv") { return Err("no such video".into()); }
         let v = parts.next().unwrap_or_default();
-        let (bytes, total) = o.lib.read().unwrap_or_else(|e| e.into_inner()).video_range(self.movies_reader(&o.space).as_ref(), v, start, len)?;
+        let (bytes, total) = range(&o, self.movies_reader(&o.space).as_ref(), v, start, len)?;
         if bytes.is_empty() { return Err("nothing there".into()); }
         Ok(crate::photos::Played { bytes, start, total })
     }
@@ -687,21 +754,9 @@ impl Device {
     /// sound, "video": its video, the sound made AAC), with the MediaSource
     /// type of the result; None to convert it whole.
     pub(crate) fn movie_copy(&self, video: &str, how: Option<&str>) -> Option<(commonty_movies_convert::plan::Copy, String)> {
-        let audio = match how? { "all" => true, "video" => false, _ => return None };
         let o = opened(self, &self.movies_space()).ok()?;
         let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-        let v = m.library().videos.get(video)?;
-        let picture = v.tracks.iter().find(|t| t.kind == "video")?;
-        let mut tracks = vec![picture.clone()];
-        let sound = v.tracks.iter().find(|t| t.kind == "audio");
-        match (sound, audio) {
-            (Some(s), true) => tracks.push(s.clone()),
-            (Some(_), false) => tracks.push(library::Track { kind: "audio".into(), codec: "mp4a.40.2".into(), ..Default::default() }),
-            (None, _) => {}
-        }
-        let mime = commonty_movies_core::probe::mime(&tracks, false)?;
-        let hevc = picture.codec.starts_with("hvc1") || picture.codec.starts_with("hev1");
-        Some((commonty_movies_convert::plan::Copy { video: true, audio: audio && sound.is_some(), hevc }, mime))
+        copy_of(&m.library().videos.get(video)?.tracks, how?)
     }
 
     /// The video's stored object: its name, the header before the video,
@@ -716,11 +771,10 @@ impl Device {
         opened(self, &self.movies_space())?.lib.read().unwrap_or_else(|e| e.into_inner()).library().videos.get(video).map(|v| (v.size, v.container.clone())).ok_or_else(|| "no such video".into())
     }
     pub(crate) fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String> {
-        self.movies_unlocked()?;
+        self.unlocked_here()?;
         let space = self.movies_space();
         let o = opened(self, &space)?;
-        let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-        Ok(m.video_range(self.movies_reader(&space).as_ref(), video, at, len)?.0)
+        Ok(range(&o, self.movies_reader(&space).as_ref(), video, at, len)?.0)
     }
     /// A video's length in bytes, container, MediaSource type and seconds, for casting it.
     pub(crate) fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String> {
@@ -1057,7 +1111,7 @@ fn sidecars(video: &std::path::Path) -> Vec<(String, String)> {
 // a file picked for import, read by range for its index
 pub(crate) struct LocalFile(std::fs::File, u64);
 impl LocalFile {
-    fn open(p: &std::path::Path) -> Option<LocalFile> {
+    pub(crate) fn open(p: &std::path::Path) -> Option<LocalFile> {
         let f = std::fs::File::open(p).ok()?;
         let n = f.metadata().ok()?.len();
         Some(LocalFile(f, n))

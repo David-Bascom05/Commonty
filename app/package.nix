@@ -228,6 +228,9 @@ if runTests then
         ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart walk-pixel.mp4
         ${ffmpeg-headless}/bin/ffmpeg -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart walk-iphone.mov
         export WALK_VIDEO=$PWD/walk-pixel.mp4 WALK_VIDEO_HEVC=$PWD/walk-iphone.mov
+        # a film as films come, for Movies' player, rewrapped by the ffmpeg on the path
+        bash ${../tests/movies/walk-film.sh} ${ffmpeg-headless}/bin/ffmpeg walk-film.mkv
+        export WALK_MOVIE=$PWD/walk-film.mkv PATH=${ffmpeg-headless}/bin:$PATH
         # stock git pushes to the walk's repository through git-remote-commonty
         ${lib.optionalString (commontyGit != null) "export PATH=${commontyGit}/bin:$PATH"}
         timeout 2500 xvfb-run -a -s "-screen 0 1600x1000x24 -dpi 96" \
