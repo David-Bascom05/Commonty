@@ -1,0 +1,53 @@
+# The merge queue (docs/design/ci.md, Merge queue): pull requests labelled
+# `queue` are tested together on queue/<n> branches and merged in order once
+# their combination passed every gate. One driver at a time; it runs until
+# the queue is empty. It never runs a pull request's code: it reads main's
+# own .github/queue.py and only merges trees with git.
+name: queue
+
+on:
+  # main's copy of this file, whatever the pull request holds
+  pull_request_target:
+    types: [labeled, unlabeled, synchronize, closed, reopened]
+  workflow_dispatch:
+  # a driver that died (a lost runner) is replaced within the hour
+  schedule:
+    - cron: "23 * * * *"
+
+permissions: {}
+
+concurrency:
+  group: queue
+  cancel-in-progress: false
+
+jobs:
+  queue:
+    if: >-
+      github.event_name != 'pull_request_target' ||
+      (github.event.pull_request.base.ref == 'main' &&
+       (github.event.label.name == 'queue' || contains(github.event.pull_request.labels.*.name, 'queue')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      # queue/* branches and the merges
+      contents: write
+      # labels and comments
+      pull-requests: write
+      issues: write
+      # the gates' runs on queue/*, and main's after a merge
+      actions: write
+      # queue-tested on a pull request's head
+      checks: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: The queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # optional: a token that may push and merge workflow changes
+          QUEUE_TOKEN: ${{ secrets.QUEUE_TOKEN }}
+        run: python3 .github/queue.py run
