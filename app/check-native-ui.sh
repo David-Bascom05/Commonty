@@ -43,6 +43,7 @@ run_case() {
     "XDG_CONFIG_HOME=$case_dir/config" "XDG_CACHE_HOME=$case_dir/cache"
     "XDG_CONFIG_DIRS=$case_dir/etc" "XDG_STATE_HOME=$case_dir/state"
     "XDG_RUNTIME_DIR=$case_dir/run" "TMPDIR=$case_dir/tmp" GDK_BACKEND=x11
+    PULSE_SERVER=none "GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX"
     WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
     WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe)
   if [[ $mode != smoke ]]; then

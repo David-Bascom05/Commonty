@@ -208,6 +208,8 @@ if runTests then
         export XDG_DATA_HOME=$HOME/real-data XDG_CONFIG_HOME=$HOME/real-config XDG_CACHE_HOME=$HOME/real-cache
         mkdir -p $XDG_DATA_HOME $XDG_CACHE_HOME $XDG_CONFIG_HOME
         export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+        # no sound: a null audio sink, never a device (or a missing one) to probe
+        export PULSE_SERVER=none GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX
         export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
         export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib
