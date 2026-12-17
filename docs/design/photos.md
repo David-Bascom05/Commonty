@@ -534,3 +534,4 @@ Stored is never let go.
 
 Git's mirrors are the one gap: whether a mirror can be let go safely
 (nothing in it not yet in storage) is David's question.
+
