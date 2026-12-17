@@ -139,6 +139,9 @@ fn bwrap(again: bool) -> Option<&'static str> {
     // a failure is tried again at the next conversion (`again`), and when only
     // asked whether one could run, after a minute, not on every library opened
     static FAILED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    // a debug build's walk takes the way of a computer bubblewrap cannot
+    // run on (stock Ubuntu 24.04, as GitHub's runners) when told to
+    if cfg!(debug_assertions) && std::env::var_os("COMMONTY_TEST_NO_BWRAP").is_some_and(|v| !v.is_empty()) { return None; }
     if let Some(b) = WORKS.get() { return Some(b); }
     if !cfg!(target_os = "linux") { return None; }
     if !again && FAILED.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(60)) { return None; }

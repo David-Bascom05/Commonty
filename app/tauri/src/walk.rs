@@ -1558,6 +1558,9 @@ pub fn run(app: tauri::AppHandle) {
         std::thread::sleep(Duration::from_millis(800));
         // after each step: at desktop size, the screen at every size and
         // back; at phone width, as it is
+        // each step's line says when it ended, from the first: a slow walk
+        // shows where its time went
+        let began = std::time::Instant::now();
         let walk = |steps: Vec<Step>, sizes: &[(u32, u32)], home: (u32, u32)| {
             // a shorter walk too: steps whose names start with any of
             // WALK_SKIP's (comma separated) are left out
@@ -1588,7 +1591,7 @@ pub fn run(app: tauri::AppHandle) {
                 if !step_seen(st.name, STEP_MOST + Duration::from_secs(15)) {
                     eprintln!("walk: {} not reported: the page stopped answering", st.name);
                 }
-                eprintln!("walk: {}", st.name);
+                eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);
                 for &(sw, sh) in sizes {
                     layout_at(&w, st.name, sw, sh, true);
