@@ -108,8 +108,9 @@ jobs:
           path: ${{ runner.temp }}/tree
           retention-days: 90
 
-  # On a proven tree: a tag skips the tests, main only builds them so its
-  # cache stays current for the pull requests (MODE cache)
+  # On a proven tree: a tag skips the tests; main, when its cache missed,
+  # runs the same steps with nothing run (MODE cache, NORUN), so the cache
+  # holds exactly what a pull request's tests build
   test:
     needs: changes
     if: >-
@@ -119,6 +120,8 @@ jobs:
     # the build, the link and the cache bigger
     env:
       MODE: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.test_proven == 'true') && 'cache' || 'test' }}
+      # cache mode builds what the tests build, the same commands, and runs nothing
+      NORUN: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.test_proven == 'true') && '--no-run' || '' }}
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     strategy:
@@ -155,8 +158,10 @@ jobs:
       - id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # the debug info setting above is not in the key rust-cache makes
-          key: deps-nodebug
+          # the debug info setting above is not in the key rust-cache makes;
+          # "steps": saved since main builds with the tests' own steps (the
+          # caches saved before held another build, Windows' a failed one)
+          key: deps-nodebug-steps
           # A failing UI assertion must still rerun, but need not rebuild dependencies.
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -166,27 +171,19 @@ jobs:
           sudo apt-get update
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
-      - name: Build only, for the cache (a proven tree on main)
-        timeout-minutes: 60
-        if: env.MODE == 'cache' && steps.cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          cargo test --no-run -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app
-          cargo build -p commonty -p commonty-git -p commonty-agent --bins
-          cargo build -p commonty-git-testing --bin commonty-test-agent
-      - if: env.MODE == 'test'
+      - if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         timeout-minutes: 60
         run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
       # the sign-in test runs the admin's command (Linux and Mac)
       - name: The admin's command, for the sign-in test
         timeout-minutes: 45
-        if: env.MODE == 'test' && runner.os != 'Windows'
+        if: (env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true') && runner.os != 'Windows'
         run: cargo build -p commonty
       # the git test pushes with stock git, which finds git-remote-commonty on
       # PATH, answered by the test agent (keys in files, tests only)
       - name: The bundled commands and the test agent
         timeout-minutes: 45
-        if: env.MODE == 'test'
+        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cargo build -p commonty-git -p commonty-agent --bins
@@ -197,26 +194,28 @@ jobs:
       # user refused (sudo -u nobody, Linux and Mac), choosing the program
       - name: The agent
         timeout-minutes: 30
-        if: env.MODE == 'test'
-        run: cargo test -p commonty-agent
+        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo test $NORUN -p commonty-agent
       - name: Tests
         timeout-minutes: 60
-        if: env.MODE == 'test' && runner.os != 'Linux'
-        run: cargo test -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
+        if: (env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true') && runner.os != 'Linux'
+        shell: bash
+        run: cargo test $NORUN -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
       - name: Tests, the key store's and getting back in against a software TPM and a private keyring
         timeout-minutes: 60
-        if: env.MODE == 'test' && runner.os == 'Linux'
+        if: (env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true') && runner.os == 'Linux'
         run: |
-          cargo test -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
-          sh keystore/test-session.sh cargo test -p commonty-app-keystore
+          cargo test $NORUN -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
+          sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore
           # getting back in with the device keys in software TPMs of its own
-          sh keystore/test-session.sh cargo test -p commonty-app e2e_recovery
+          sh keystore/test-session.sh cargo test $NORUN -p commonty-app e2e_recovery
       - name: The window, loaded and driven
         timeout-minutes: 30
-        if: env.MODE == 'test' && runner.os == 'Linux'
+        if: (env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true') && runner.os == 'Linux'
         run: |
           cargo build -p commonty-app
-          ./check-native-ui.sh
+          if [ "$MODE" = test ]; then ./check-native-ui.sh; fi
       - name: Native window test logs
         if: env.MODE == 'test' && always() && runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
