@@ -5,14 +5,11 @@
 # own .github/queue.py and only merges trees with git.
 name: queue
 
+# TRIAL ONLY (never merged): driven by a push to queue-kick, merging into
+# queue-trial instead of main
 on:
-  # main's copy of this file, whatever the pull request holds
-  pull_request_target:
-    types: [labeled, unlabeled, synchronize, closed, reopened]
-  workflow_dispatch:
-  # a driver that died (a lost runner) is replaced within the hour
-  schedule:
-    - cron: "23 * * * *"
+  push:
+    branches: [queue-kick]
 
 permissions: {}
 
@@ -22,10 +19,6 @@ concurrency:
 
 jobs:
   queue:
-    if: >-
-      github.event_name != 'pull_request_target' ||
-      (github.event.pull_request.base.ref == 'main' &&
-       (github.event.label.name == 'queue' || contains(github.event.pull_request.labels.*.name, 'queue')))
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -41,7 +34,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: queue-trial
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
@@ -50,4 +43,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # optional: a token that may push and merge workflow changes
           QUEUE_TOKEN: ${{ secrets.QUEUE_TOKEN }}
+          QUEUE_BASE: queue-trial
+          QUEUE_POLL: "60"
+          QUEUE_HOURS: "3"
         run: python3 .github/queue.py run
