@@ -2,6 +2,9 @@
 # (docs/design/app.md, Must hold). Bundles are built for app-v* tags; they are
 # signed offline afterwards, never here (docs/internal/releases.md)
 name: app
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:
