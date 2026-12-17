@@ -199,6 +199,11 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
     }
 }
 
+// one expansion per build, for run and for the audit's test (smoke.rs)
+fn context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // the private networks' helper, run as root by pkexec once the person
@@ -220,7 +225,7 @@ pub fn run() {
     headless::isolate();
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
-    let context = tauri::generate_context!();
+    let context = context();
     // WebKit's own caches kept small, before the window starts (webdata.rs);
     // never for the walk's or a test's isolated folders' sake alone
     #[cfg(all(target_os = "linux", not(target_os = "android")))]

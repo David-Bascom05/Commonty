@@ -196,11 +196,6 @@ jobs:
           sh keystore/test-session.sh cargo test -p commonty-app-keystore
           # getting back in with the device keys in software TPMs of its own
           sh keystore/test-session.sh cargo test -p commonty-app e2e_recovery
-      - name: The configuration audit
-        timeout-minutes: 15
-        if: env.MODE == 'test'
-        shell: bash
-        run: cargo run -q -p commonty-app -- --audit
       - name: The window, loaded and driven
         timeout-minutes: 30
         if: env.MODE == 'test' && runner.os == 'Linux'

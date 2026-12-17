@@ -53,3 +53,14 @@ pub fn audit(config: &tauri::Config) -> Vec<String> {
 mod web {
     include!(concat!(env!("OUT_DIR"), "/web_scripts.rs"));
 }
+
+// what `--audit` checks, from the tests' own build: CI needs no second
+// build of the app for it
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_configuration_and_pages_built_in_pass_the_audit() {
+        let context = crate::context::<tauri::Wry>();
+        assert_eq!(super::audit(context.config()), Vec::<String>::new());
+    }
+}
