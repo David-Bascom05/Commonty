@@ -462,6 +462,8 @@ impl Device {
         self.photos_weekly();
         // Photos: new files in the watched folders go up (photos_backup.rs)
         self.photos_backup_pass(now() as i64);
+        // Photos: dates and pictures an earlier version left out (photos_mend.rs)
+        self.photos_mend();
     }
 
     /// Work on the network with the client, without holding the state while

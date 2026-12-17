@@ -279,6 +279,8 @@ impl Blobs for Sending<'_> {
 // they place and store is never raced by another's. The library itself is
 // held only to read where a file goes and to commit
 static WRITERS: Mutex<()> = Mutex::new(());
+/// One writer of the library at a time (imports, the mending pass).
+pub(crate) fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or_else(|e| e.into_inner()) }
 
 /// What `photos_bring` did: each file's result with its original's hash,
 /// and whether a send to the boxes failed.

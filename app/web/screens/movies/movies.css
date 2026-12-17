@@ -76,8 +76,12 @@
 
 /* a title in a card centred over the library (movies.js, openTitle) */
 /* the library stays drawn behind, blurred and dimmed under a veil that
-   starts below the app's header, which stays sharp and works */
-.mv-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 40; background: rgba(15, 31, 51, .45); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+   starts below the app's header, which stays sharp and works. The blur is
+   the library's own (filter, drawn once while it is still): WebKitGTK
+   draws backdrop-filter only with compositing on, and many systems run
+   without it */
+.mv-veil { position: fixed; inset: var(--header) 0 0 0; z-index: 40; background: rgba(15, 31, 51, .45); }
+.mv-main.under { filter: blur(7px); }
 .mv-left { margin: 6px 0 0; font: 13px var(--mono); color: var(--ink-3); }
 .mv-seasons { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .mv-seasons button { padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font: 500 14px var(--sans); cursor: pointer; }
@@ -200,7 +204,7 @@
 }
 
 /* the player covers everything: nothing blurred is drawn under it */
-body:has(.mv-player) .mv-layer { visibility: hidden; }
+body:has(.mv-player) .mv-layer, body:has(.mv-player) .mv-main { visibility: hidden; }
 
 /* Add to Movies: a popup centred over the library (movies.js, openImport) */
 .mv-layer { position: fixed; inset: var(--header) 0 0 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 24px; }
@@ -232,7 +236,7 @@ body:has(.mv-player) .mv-layer { visibility: hidden; }
 
 /* the downloads dialog */
 .mv-dialog { border: 0; border-radius: var(--r); padding: 20px 24px; min-width: min(560px, 92vw); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-card); font: 14px var(--sans); }
-.mv-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.mv-dialog::backdrop { background: rgba(15, 31, 51, .45); }
 .mv-dl-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 6px; }
 .mv-dl-list li { display: flex; align-items: center; gap: 12px; }
 .mv-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }

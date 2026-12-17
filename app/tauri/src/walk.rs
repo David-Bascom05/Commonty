@@ -1010,7 +1010,7 @@ fn desktop() -> Vec<Step> {
         // Add to Movies (David 2026-12-14): a popup over the library, the
         // library drawn behind it, the header above the veil and working;
         // Esc closes it
-        s("MoviesImportOpen", "__w.click('.mv-head .mv-btn', 'Import')", "=(() => { const p = document.querySelector('.mv-pop'); if (!p || p.querySelector('h2')?.textContent !== 'Add to Movies') return false; const v = document.querySelector('.mv-layer > .mv-veil').getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(), r = p.getBoundingClientRect(); const lib = document.querySelector('.mv-main'); return Math.abs(v.top - h.bottom) < 2 && getComputedStyle(lib).visibility === 'visible' && lib.inert && document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2)?.closest('c-header') && Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 4 && document.querySelector('.mv-drop')?.textContent.includes('Drop films or a show folder') && document.querySelector('.mv-pop-foot')?.textContent.includes('Uploads keep going if you close this'); })()"),
+        s("MoviesImportOpen", "__w.click('.mv-head .mv-btn', 'Import')", "=(() => { const p = document.querySelector('.mv-pop'); if (!p || p.querySelector('h2')?.textContent !== 'Add to Movies') return false; const v = document.querySelector('.mv-layer > .mv-veil').getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(), r = p.getBoundingClientRect(); const lib = document.querySelector('.mv-main'); return Math.abs(v.top - h.bottom) < 2 && getComputedStyle(lib).visibility === 'visible' && getComputedStyle(lib).filter.includes('blur') && lib.inert && document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2)?.closest('c-header') && Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 4 && document.querySelector('.mv-drop')?.textContent.includes('Drop films or a show folder') && document.querySelector('.mv-pop-foot')?.textContent.includes('Uploads keep going if you close this'); })()"),
         s("MoviesImportEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-pop') && !document.querySelector('.mv-main').inert"),
         s("MoviesImportPicked", "__w.click('.mv-head .mv-btn', 'Import'); setTimeout(() => __w.click('.mv-drop .mv-btn', 'Choose files'), 300)", "=document.querySelectorAll('.mv-import li').length === 2 && [...document.querySelectorAll('.mv-pop-foot button')].some((b) => b.textContent === 'Add 2 films') && document.querySelector('.mv-import .file')?.textContent === 'Sintel.2010.1080p.mkv · 1.1 GB · Film'"),
         // added, then closed: the upload goes on, its progress on the covers
@@ -1018,7 +1018,7 @@ fn desktop() -> Vec<Step> {
         s("MoviesImportProgress", "", "=(() => { const w = [...document.querySelectorAll('.mv-card.adding .mv-progress i')].map((i) => parseFloat(i.style.width)); return w.length === 2 && w.every((x) => x > 10); })()"),
         s("MoviesImportDone", "", "=!document.querySelector('.mv-shelf.adding') && document.querySelectorAll('.mv-card').length > 8"),
         // a title's ribbon over the library: the same veil, below the header
-        s("MoviesRibbonVeil", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=(() => { const v = document.querySelector('.mv-ribbon-wrap > .mv-veil')?.getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(); return v && Math.abs(v.top - h.bottom) < 2 && getComputedStyle(document.querySelector('.mv-main')).visibility === 'visible' && document.querySelector('.mv-title'); })()"),
+        s("MoviesRibbonVeil", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=(() => { const v = document.querySelector('.mv-ribbon-wrap > .mv-veil')?.getBoundingClientRect(), h = document.querySelector('c-header').getBoundingClientRect(); return v && Math.abs(v.top - h.bottom) < 2 && getComputedStyle(document.querySelector('.mv-main')).visibility === 'visible' && getComputedStyle(document.querySelector('.mv-main')).filter.includes('blur') && document.querySelector('.mv-title'); })()"),
         s("MoviesRibbonEsc", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))", "=!document.querySelector('.mv-title') && !document.querySelector('.mv-main').inert"),
         s("MoviesRibbonFilm", "[...document.querySelectorAll('.mv-card')].find((c) => c.querySelector('.t')?.textContent === 'Charade').click()", "=document.querySelector('.mv-title .mv-t-copy h2')?.textContent === 'Charade' && document.activeElement?.classList.contains('white') && Math.abs(document.querySelector('.mv-title').getBoundingClientRect().width - 880) < 2"),
         s("MoviesRibbonClosed", "document.querySelector('.mv-t-close').click()", "=!document.querySelector('.mv-title')"),
@@ -1364,7 +1364,7 @@ fn desktop() -> Vec<Step> {
         // a keystroke filters the grid within a frame
         s("GamesSearch", "(() => { const t = performance.now(); __w.type('.games-page .gsearch', 'valh'); window.__s = performance.now() - t; })()", "=window.__s < 16 && [...document.querySelectorAll('.ggrid li')].filter((l) => !l.hidden).length === 3"),
         // a game's ribbon opens within 50 ms
-        s("GamesRibbon", "(() => { const t = performance.now(); __w.click('.ggrid li:not([hidden]) .tile', 'Valheim'); window.__r = document.querySelector('.ribbon .open h2')?.textContent.startsWith('Valheim') ? performance.now() - t : -1; })()", "=window.__r >= 0 && window.__r < 50 && document.querySelector('.ribbon .fields input') && document.querySelector('.ribbon img.cover.big') && document.querySelector('.ribbon .start')"),
+        s("GamesRibbon", "(() => { const t = performance.now(); __w.click('.ggrid li:not([hidden]) .tile', 'Valheim'); window.__r = document.querySelector('.ribbon .open h2')?.textContent.startsWith('Valheim') ? performance.now() - t : -1; })()", "=window.__r >= 0 && window.__r < 50 && document.querySelector('.ribbon .fields input') && document.querySelector('.ribbon img.cover.big') && document.querySelector('.ribbon .start') && document.querySelector('.games-page.veiled') && Math.abs(document.querySelector('.games-page .veil').getBoundingClientRect().top - document.querySelector('c-header').getBoundingClientRect().bottom) < 2 && getComputedStyle(document.querySelector('.games-page > .ggrid') ?? document.querySelector('.games-page > :not(.veil):not(.ribbon)')).filter.includes('blur')"),
         s("GamesRibbonClosed", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=!document.querySelector('.ribbon') && !document.querySelector('.veil')"),
         s("GamesStart", "__w.type('.games-page .gsearch', 'terraria'); __w.click('.ggrid li:not([hidden]) .tile', 'Terraria'); setTimeout(() => __w.click('.ribbon .start'), 100)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'terraria' && document.querySelector('.server-page .copy input').value === 'terraria3.david.internal:2456'"),
         s("GamesRunning", "setTimeout(() => __w.click('.server-page .back'), 1800)", "=[...document.querySelectorAll('.games-page .server')].some((c) => c.textContent.includes('terraria') && c.textContent.includes('running'))"),
@@ -1910,11 +1910,24 @@ fn walk_tiles(px: u32) -> &'static Vec<Vec<u8>> {
     lock.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect())
 }
 
+// the walk's video's first frame as grid tiles (photos_mend.rs), where
+// this computer has ffmpeg
+fn walk_frame() -> Option<&'static (Vec<u8>, Vec<u8>)> {
+    static F: std::sync::OnceLock<Option<(Vec<u8>, Vec<u8>)>> = std::sync::OnceLock::new();
+    F.get_or_init(|| {
+        let bytes = std::fs::read(std::env::var_os("WALK_VIDEO")?).ok()?;
+        let n = bytes.len() as u64;
+        let r = commonty_photos_render::make(&crate::movies_convert::frame_of(bytes, n)?).ok()?;
+        Some((r.grid, r.grid2x))
+    }).as_ref()
+}
+
 /// The walk's pictures, made before its steps as a device's are made at
 /// upload: making them is no part of what a step measures.
 fn walk_pictures() {
     walk_tiles(256);
     walk_tiles(512);
+    walk_frame();
     walk_screen(commonty_photos_core::pack::Size::Screen);
     walk_screen(commonty_photos_core::pack::Size::Half);
 }
@@ -1939,6 +1952,10 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
                 if c.0 { Some(*c.1.entry(pack).or_insert_with(|| std::time::Instant::now() + PACK_FETCH)) } else { None }
             };
             if let Some(at) = ready { std::thread::sleep(at.saturating_duration_since(std::time::Instant::now())); }
+            // a video's tile: a frame of the walk's own video, made by
+            // ffmpeg in its sandbox as the mending pass makes one
+            let video = num(id.get(32..)).is_some_and(|i| i % 37 == 5);
+            if let Some((g, g2)) = video.then(walk_frame).flatten() { return Ok((if size == "g" { g.clone() } else { g2.clone() }, "image/jpeg", true)); }
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }

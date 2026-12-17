@@ -403,8 +403,9 @@ async function downloadsDialog(l) {
     rows.length ? el("ul", { className: "mv-dl-list" }, ...rows) : el("p", { text: "Nothing downloaded." }),
     el("label", { className: "mv-check" }, auto, el("span", { text: "Remove a download once watched, and download the next episodes:" }), ahead),
     el("div", { className: "mv-actions" }, el("button", { type: "button", className: "mv-btn primary", text: "Done", onclick: () => dlg.close() })));
-  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("close", () => { dlg.remove(); under(false); });
   document.body.append(dlg);
+  under(true);
   dlg.showModal();
 }
 

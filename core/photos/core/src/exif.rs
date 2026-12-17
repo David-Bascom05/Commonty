@@ -22,9 +22,11 @@ pub fn read(file: &[u8]) -> Details {
     match tiff_of(file) { Some(t) => tiff(t).unwrap_or_default(), None => Details::default() }
 }
 
-// the EXIF TIFF block: a JPEG's APP1 "Exif", or the file itself if a TIFF
+// the EXIF TIFF block: a JPEG's APP1 "Exif", a HEIC's Exif item, or the
+// file itself if a TIFF
 fn tiff_of(b: &[u8]) -> Option<&[u8]> {
     if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") { return Some(b); }
+    if b.get(4..8) == Some(b"ftyp") { return heic_exif(b); }
     if !b.starts_with(&[0xff, 0xd8]) { return None; }
     let mut i = 2;
     while i + 4 <= b.len() {
@@ -35,6 +37,80 @@ fn tiff_of(b: &[u8]) -> Option<&[u8]> {
         let seg = b.get(i + 4..i + 2 + len)?;
         if marker == 0xe1 && seg.starts_with(b"Exif\0\0") { return Some(&seg[6..]); }
         i += 2 + len;
+    }
+    None
+}
+
+// ISO base media boxes in `b`: (type, body)
+fn bmff(b: &[u8]) -> Vec<([u8; 4], &[u8])> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while out.len() < 4096 {
+        let Some(h) = b.get(i..i + 8) else { break };
+        let size = u32::from_be_bytes([h[0], h[1], h[2], h[3]]) as usize;
+        let (head, len) = match size {
+            1 => match b.get(i + 8..i + 16).and_then(|x| usize::try_from(u64::from_be_bytes(x.try_into().ok()?)).ok()) { Some(l) => (16, l), None => break },
+            0 => (8, b.len() - i),
+            n => (8, n),
+        };
+        let Some(body) = i.checked_add(len).and_then(|end| b.get(i + head..end)) else { break };
+        out.push(([h[4], h[5], h[6], h[7]], body));
+        i += len;
+    }
+    out
+}
+fn be(b: &[u8], at: usize, n: usize) -> Option<u64> {
+    if n == 0 { return Some(0); }
+    let x = b.get(at..at + n)?;
+    Some(x.iter().fold(0u64, |a, v| (a << 8) | u64::from(*v)))
+}
+
+// A HEIC (or AVIF) file's Exif item: found through its meta box's item
+// info (iinf) and locations (iloc), the TIFF block after its offset word
+fn heic_exif(b: &[u8]) -> Option<&[u8]> {
+    let meta = bmff(b).into_iter().find(|(k, _)| k == b"meta")?.1;
+    let kids = bmff(meta.get(4..)?);
+    let iinf = kids.iter().find(|(k, _)| k == b"iinf")?.1;
+    let v = *iinf.first()?;
+    let first = if v == 0 { 6 } else { 8 };
+    let id = bmff(iinf.get(first..)?).into_iter().filter(|(k, _)| k == b"infe").find_map(|(_, e)| {
+        let ver = *e.first()?;
+        if ver < 2 { return None; }
+        let (id, at) = if ver == 2 { (be(e, 4, 2)?, 6) } else { (be(e, 4, 4)?, 8) };
+        (e.get(at + 2..at + 6)? == b"Exif").then_some(id)
+    })?;
+    let iloc = kids.iter().find(|(k, _)| k == b"iloc")?.1;
+    let ver = *iloc.first()?;
+    let (sizes, sizes2) = (*iloc.get(4)?, *iloc.get(5)?);
+    let (off_n, len_n, base_n) = (usize::from(sizes >> 4), usize::from(sizes & 15), usize::from(sizes2 >> 4));
+    let idx_n = if ver >= 1 { usize::from(sizes2 & 15) } else { 0 };
+    let (count, mut at) = if ver < 2 { (be(iloc, 6, 2)?, 8) } else { (be(iloc, 6, 4)?, 10) };
+    for _ in 0..count.min(65_536) {
+        let id_n = if ver < 2 { 2 } else { 4 };
+        let item = be(iloc, at, id_n)?;
+        at += id_n;
+        let method = if ver >= 1 { let m = be(iloc, at, 2)? & 15; at += 2; m } else { 0 };
+        at += 2; // data reference index
+        let base = be(iloc, at, base_n)?;
+        at += base_n;
+        let extents = be(iloc, at, 2)?;
+        at += 2;
+        let mut first: Option<(u64, u64)> = None;
+        for _ in 0..extents.min(4096) {
+            at += idx_n;
+            let off = be(iloc, at, off_n)?;
+            at += off_n;
+            let len = be(iloc, at, len_n)?;
+            at += len_n;
+            first.get_or_insert((off, len));
+        }
+        if item != id { continue; }
+        if method != 0 { return None; }
+        let (off, len) = first?;
+        let start = usize::try_from(base.checked_add(off)?).ok()?;
+        let data = b.get(start..start.checked_add(usize::try_from(len).ok()?)?)?;
+        let skip = usize::try_from(be(data, 0, 4)?).ok()?;
+        return data.get(4 + skip..);
     }
     None
 }
@@ -261,6 +337,30 @@ pub(crate) mod tests {
         let (lat, lon) = (d.lat.unwrap(), d.lon.unwrap());
         assert!((lat - 42.36).abs() < 0.001 && (lon + 71.06).abs() < 0.001, "{lat} {lon}");
         assert_eq!(read(&sample_tiff()), d);
+    }
+
+    #[test]
+    fn reads_when_and_where_from_a_heic() {
+        let bx = |k: &[u8; 4], body: &[u8]| [&((8 + body.len()) as u32).to_be_bytes()[..], k, body].concat();
+        let tiff = sample_tiff();
+        let exif = [&0u32.to_be_bytes()[..], &tiff].concat();
+        let make = |offset: u32| {
+            let infe = bx(b"infe", &[&[2, 0, 0, 0][..], &1u16.to_be_bytes(), &0u16.to_be_bytes(), b"Exif", b"\0"].concat());
+            let iinf = bx(b"iinf", &[&[0, 0, 0, 0][..], &1u16.to_be_bytes(), &infe].concat());
+            let iloc = bx(b"iloc", &[&[0, 0, 0, 0][..], &[0x44, 0x00], &1u16.to_be_bytes(), &1u16.to_be_bytes(), &0u16.to_be_bytes(),
+                &1u16.to_be_bytes(), &offset.to_be_bytes(), &(exif.len() as u32).to_be_bytes()].concat());
+            let meta = bx(b"meta", &[&[0, 0, 0, 0][..], &bx(b"hdlr", &[0; 24]), &iinf, &iloc].concat());
+            [bx(b"ftyp", b"heic\0\0\0\0mif1heic"), meta].concat()
+        };
+        let head = make(0);
+        // the Exif item's bytes in the mdat after the meta box
+        let file = [make(head.len() as u32 + 8), bx(b"mdat", &exif)].concat();
+        let d = read(&file);
+        assert_eq!(d, read(&tiff));
+        assert!(d.taken.is_some() && d.lat.is_some());
+        // cut short, or the item pointing past the end: nothing, never a panic
+        for n in [10, 40, file.len() - 5] { let _ = read(&file[..n]); }
+        assert_eq!(read(&make(9_999_999)), Details::default());
     }
 
     #[test]

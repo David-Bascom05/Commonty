@@ -594,3 +594,64 @@ fn a_video_is_dated_by_itself_and_the_grid_knows_what_it_cannot_draw() {
     two.refresh(&b).unwrap();
     assert!(!two.has_tile(&clip) && !two.has_tile(&heic) && two.has_tile(&photo));
 }
+
+// David's library as 0.13 left it (2026-12-14): videos and HEIC dated by
+// when their files were copied, no grid picture. The dating pass reads each
+// once from the file itself and moves only those a later copy dated; a
+// frame of their own gives them tiles, through the same packs
+#[test]
+fn the_dating_pass_moves_copy_dated_videos_and_frames_give_them_tiles() {
+    let bx = |kind: &[u8; 4], body: &[u8]| [&((8 + body.len()) as u32).to_be_bytes()[..], kind, body].concat();
+    let video = |made: i64| {
+        let mut mvhd = vec![0u8; 100];
+        mvhd[4..8].copy_from_slice(&((made + 2_082_844_800) as u32).to_be_bytes());
+        [bx(b"ftyp", b"isom\0\0\0\0isom"), bx(b"moov", &bx(b"mvhd", &mvhd)), bx(b"mdat", &[made as u8; 64])].concat()
+    };
+    let heic = [bx(b"ftyp", b"heic\0\0\0\0mif1heic"), bx(b"meta", &[0; 32])].concat();
+    let (made, copied, ente): (i64, i64, i64) = (1_560_000_000, 1_727_200_800, 1_560_003_600);
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = device(d1.path());
+    let a = ids(&one.add(&b, vec![up("old.mp4", video(made), copied), up("ente.mp4", video(made + 7), copied), up("IMG_2.HEIC", heic, copied), up("a.jpg", jpeg(1), copied)], T).unwrap());
+    let (old, from_ente, heic, photo) = (a[0], a[1], a[2], a[3]);
+    // as 0.13 wrote them: the copy's date, or an import record's (an hour
+    // after the video's own, as Ente's can be), and never read again
+    for i in one.lib.items.values_mut() {
+        if i.id == old || i.id == heic { i.taken = copied; }
+        if i.id == from_ente { i.taken = ente; }
+        i.dated = false;
+    }
+    assert_eq!(one.undated().len(), 3, "videos and HEIC only");
+    for id in one.undated() {
+        let own = one.own_date(&b, &id).unwrap();
+        one.redate(&b, &id, own, T + 10).unwrap();
+    }
+    assert!(one.undated().is_empty(), "read once");
+    let taken = |p: &Photos, id: &[u8; 32]| p.get(id, false).unwrap().taken;
+    assert_eq!((taken(&one, &old), taken(&one, &from_ente), taken(&one, &heic), taken(&one, &photo)), (made, ente, copied, copied));
+    // another device reads the moved date, and nothing left to do
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    assert_eq!(taken(&two, &old), made);
+    assert!(two.undated().is_empty());
+
+    // a frame of its own: tiles in the month it now shows under, a screen picture
+    let mut want: Vec<[u8; 32]> = vec![old, from_ente, heic];
+    want.sort();
+    let mut got = one.pictureless();
+    got.sort();
+    assert_eq!(got, want);
+    let (src, total) = one.frame_source(&b, &old).unwrap();
+    assert_eq!((src.len() as u64, total), (total, video(made).len() as u64));
+    one.add_frame(&b, &old, &jpeg(9)).unwrap();
+    assert!(one.has_tile(&old) && !one.pictureless().contains(&old));
+    for size in [Size::Grid, Size::Grid2x, Size::Screen] { assert!(one.image(&b, size, &old, false).unwrap().starts_with(&[0xff, 0xd8]), "{size:?}"); }
+    two.refresh(&b).unwrap();
+    assert!(two.has_tile(&old) && two.image(&b, Size::Grid, &old, false).is_ok());
+    // a frame that is no picture is refused, nothing written
+    assert!(one.add_frame(&b, &heic, b"not a jpeg").is_err() && !one.has_tile(&heic));
+    // emptied from Trash, its tiles leave their pack
+    one.change(&b, &old, T + 20, |l| l.trash(&old, T + 20)).unwrap();
+    one.purge(&b, T + 30, true, false).unwrap();
+    assert!(!one.has_tile(&old));
+}
