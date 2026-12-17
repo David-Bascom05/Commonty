@@ -26,6 +26,10 @@ case $kind in
     [ -z "$missing" ] || { echo "the .deb does not depend on what these link:" >&2; echo "$missing" >&2; exit 1; }
     dpkg -l gstreamer1.0-libav gstreamer1.0-plugins-good | grep '^ii' ;;
   appimage)
+    # what AppImages leave to the system (linuxdeploy's excludelist), which
+    # every desktop has and a bare container does not
+    apt-get install -y -qq libegl1 libasound2t64 libfontconfig1 libfribidi0 \
+      libharfbuzz0b libjack-jackd2-0 libpipewire-0.3-0t64 libusb-1.0-0 > /dev/null
     cp "$pkg" /tmp/app.AppImage && chmod +x /tmp/app.AppImage
     export APPIMAGE_EXTRACT_AND_RUN=1
     app=/tmp/app.AppImage ;;
