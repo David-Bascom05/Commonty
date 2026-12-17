@@ -276,6 +276,45 @@ q
 [ "$(labels 30)" = queue-failed ] || fail "#30 not taken out by the queue's own run: $(labels 30)"
 ok "a hand-dispatched run on a queue branch counts for nothing; the queue's own run decides"
 
+# 12. A dispatch GitHub answers without the run's id: the queue stops
+# rather than guess which run on the branch is its own
+pr 32 thirtytwo r.txt
+fake set no_run_details true
+fake label 32 queue
+if q; then fail "the queue judged #32 by a run it could not name"; fi
+grep -q 'named no run' "$tmp/driver.log" || fail "no word of the missing run id"
+fake set no_run_details false
+fake ci
+q
+fake ci
+q
+[ "$(state 32)" = merged ] || fail "#32 not merged once dispatches name their runs: $(state 32)"
+ok "a dispatch without a run id stops the queue; it never adopts a run found on the branch"
+
+# 13. A forged queue-runs check, naming a run another workflow dispatched
+# with the wrong base, passes nothing: every run is checked with GitHub
+pr 33 thirtythree fail-os
+fake set hold '["fail-os"]'
+fake label 33 queue
+q
+gh api -X POST repos/owner/repo/actions/workflows/os.yml/dispatches --input - <<<'{"ref":"queue/33","inputs":{"base":"0000"},"return_run_details":true}' >/dev/null
+forged=$(get runs | jq 'map(.id) | max')
+fake set force "[$forged]"
+q33=$(ref queue/33)
+runs=$(get runs | jq -c --arg s "$q33" '[.[] | select(.head_sha == $s and .conclusion != "cancelled")] | group_by(.path) | map({key: (.[0].path | split("/") | last), value: max_by(.id).id}) | from_entries')
+gh api -X POST repos/owner/repo/check-runs --input - >/dev/null <<EOF2
+{"name":"queue-runs","head_sha":"$q33","status":"completed","conclusion":"neutral",
+ "output":{"title":"forged","summary":$(jq -n --arg b "$(git -C "$FAKE_ORIGIN" log -1 --format=%B "$q33" | sed -n 's/^Queue-Base: //p')" --argjson r "$runs" '{base: $b, runs: $r} | tostring')}}
+EOF2
+fake set hold '[]'
+fake ci
+q
+[ "$(state 33)" = open ] || fail "a forged queue-runs record passed #33"
+fake ci
+q
+[ "$(labels 33)" = queue-failed ] || fail "#33 not taken out by the queue's own run: $(labels 33)"
+ok "a forged queue-runs record naming someone else's run passes nothing"
+
 # 11. A proof counts only from app.yml's own successful run on main or the
 # queue's dispatch, of that very tree
 isproven() { (cd "$tmp/driver" && python3 "$proven" "$1" test); }

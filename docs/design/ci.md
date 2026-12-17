@@ -716,14 +716,21 @@ How it works:
   the branch's (`CHANGES_TREE`), so each combination runs what all its pull
   requests together need. A newer build of a branch cancels the runs of the
   older one.
-- A combination passes when the run of each workflow the queue itself
+- A combination passes when, for each workflow, the latest run the queue
   dispatched on that exact commit succeeded and that run's own gate check
   (`app-required`, `os-required`, `proofs-required`, `cargo-deny`, from
-  GitHub Actions) is green. The queue writes the ids of its runs, with the
-  base it gave them, in a `queue-runs` check on the commit (only a workflow
-  here can write a check); a run anyone else dispatches on the branch, or
-  with another base, counts for nothing. A cancelled run is asked for again:
-  a cancel is not a result.
+  GitHub Actions, in the run's check suite) is green. A run is the queue's
+  only by its id as GitHub's dispatch answer names it
+  (`return_run_details`); a dispatch answered without one stops the driver
+  rather than guess which run on the branch is its own. The ids are kept by
+  the driver, and written in a `queue-runs` check on the commit for the next
+  driver, but that record is only a hint: every run it names is read back
+  from GitHub and counts only if it is that workflow, on that branch and
+  commit, a `workflow_dispatch` by GitHub Actions' own token, with the
+  commit's `Queue-Base` in its run name (each gated workflow's `run-name`
+  carries its `base` input), from this repository. A run anyone else
+  dispatches on the branch, with another base or by hand, counts for
+  nothing. A cancelled run is asked for again: a cancel is not a result.
 - When the combinations up to some pull request have all passed, those pull
   requests merge, in order, each with a merge commit, as soon as they pass;
   the ones still running carry on, since their base is the same tree.
@@ -782,6 +789,19 @@ after merging. Weighed and not taken:
 
 ### Tokens and threat model
 
+The repository's default workflow token is read-only (Settings, Actions:
+`default_workflow_permissions: read`). What each workflow on main asks for:
+
+```
+app.yml      contents: read; its changes job also actions: read (proofs)
+os.yml       contents: read
+proofs.yml   contents: read
+deps.yml     contents: read
+check.yml    contents: read
+queue.yml    nothing at the top; its one job: contents, pull-requests,
+             issues, actions and checks write. Optional QUEUE_TOKEN secret
+```
+
 - The driver runs main's own `queue.yml` and `queue.py`
   (`pull_request_target`, schedule, dispatch), never a pull request's: it
   checks out main and only reads pull requests' commits with git
@@ -791,17 +811,10 @@ after merging. Weighed and not taken:
 - It queues only pull requests from this repository's own branches, opened
   by the owner, aimed at main and not drafts. Anyone else's is labelled
   `queue-failed` and never built: a fork's code never reaches a queue branch
-  or a token.
-- The gated workflows on queue branches run with the permissions they
-  already have (`contents: read`); the queue's own job has write access to
-  contents, pull requests, issues, actions and checks, and nothing else.
-- What a pull request's code can do in the queue is what it can do today in
-  its own run: its workflows run its own copies. The queue adds nothing to
-  that: no secret reaches a queue branch's run.
-- `queue-tested` can only come from a workflow in this repository; one that
-  posted it for itself would be a change to `.github/workflows`, in plain
-  sight. The owner, an administrator, can still merge past protection; that
-  is outside what the queue guards.
+  or a token, and a fork's runs get no write token and no secret.
+- The gated workflows' runs on a queue branch are those of the combination's
+  own workflow files with their own permissions (`contents: read`); no
+  secret reaches them.
 - GitHub's own token may not push or merge a change to `.github/workflows`.
   A `QUEUE_TOKEN` secret (a fine-grained token for this repository only:
   contents, pull requests and workflows, read and write) lets the queue take
@@ -809,6 +822,42 @@ after merging. Weighed and not taken:
   merges start main's push runs themselves. Without it the queue takes such
   a pull request out, saying so, and the owner merges it past protection
   the old way: up to date with main, every gate green on it.
+
+What the queue checks, so that nothing but its own runs passes a tree:
+
+- Its runs: named by GitHub's dispatch answer, then each read back from
+  GitHub (workflow, branch, commit, event, dispatcher, base in its run name,
+  repository) before it counts, and the gate check bound to that run's
+  suite. Forged `queue-runs` records, runs dispatched by hand or by another
+  workflow with another base, and runs found on the branch are ignored.
+- Proofs (`.github/proven.py`): only from a successful `app.yml` run on main
+  or on a queue branch dispatched by GitHub Actions' own token, whose commit
+  is that tree. An artifact of the name from any other run proves nothing.
+- The merge: GitHub's test merge, and then main itself, must be the tested
+  tree; otherwise nothing merges, or the queue stops at `queue/stop`.
+
+What a same-repository branch can still do, and why that is no weaker than
+before the queue:
+
+- A branch's own `pull_request` runs use the branch's own workflow files,
+  and GitHub lets those ask for write permissions on a branch of this
+  repository (not a fork's), the default notwithstanding. Such a workflow
+  could post a green `queue-tested` (or any check) from GitHub Actions on
+  its own head, or dispatch a run with the right base. Before the queue the
+  same branch could make its gates pass by editing them. Either way it is a
+  change to `.github/workflows` in the pull request's own diff, in plain
+  sight, by the owner's own agents; the gates guard against mistakes, not
+  against the owner.
+- A dispatched run with the right base on the right commit is a genuine run
+  of that combination's own workflows: if it counted, it would test the
+  same tree the same way. It does not count anyway: the dispatcher must be
+  the queue's.
+- Closing the first gap needs `queue-tested` from an identity no workflow
+  on a branch can hold: a GitHub App of our own whose key is kept in an
+  environment open to main only, with main's protection pinning that app.
+  Not built: a new GitHub App is David's decision.
+- The owner, an administrator, can merge past protection; that is outside
+  what the queue guards.
 
 ## VM tests of this repository
 

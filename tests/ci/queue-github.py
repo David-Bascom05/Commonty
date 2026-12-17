@@ -158,8 +158,13 @@ def api(s, method, path, body):
                     r.update(status="completed", conclusion="cancelled")
         r = new_run(s, wf, ref, sha, "workflow_dispatch", s.get("actor", "github-actions[bot]"))
         r["inputs"] = body.get("inputs", {})
-        s["log"].append(f"dispatch {wf} {ref} {sha[:8]} base {body.get('inputs', {}).get('base', '')[:8]}")
-        return 200, {"workflow_run_id": r["id"]}
+        base = r["inputs"].get("base", "")
+        # run-name in the gated workflows
+        r["display_title"] = f"{wf.removesuffix('.yml')} queue/base {base}" if base else ref
+        s["log"].append(f"dispatch {wf} {ref} {sha[:8]} base {base[:8]}")
+        if not body.get("return_run_details") or s.get("no_run_details"):
+            return 204, None
+        return 200, {"workflow_run_id": r["id"], "run_url": "", "html_url": ""}
     if rest[:2] == ["actions", "runs"] and len(rest) == 2:
         runs = [r for r in s["runs"] if r["event"] == q.get("event", r["event"])
                 and r["head_sha"] == q.get("head_sha", r["head_sha"])

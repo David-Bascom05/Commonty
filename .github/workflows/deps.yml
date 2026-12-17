@@ -2,6 +2,9 @@
 # and sources, as deny.toml says (docs/internal/dependencies.md). Required
 # on main: a pull request merges only with it green
 name: deps
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:

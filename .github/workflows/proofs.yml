@@ -3,6 +3,9 @@
 # this tree. Locally: docs/internal/proofs.md. Each job runs when its files
 # changed (.github/changes.py); "proofs-required" reports for the whole run
 name: proofs
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:

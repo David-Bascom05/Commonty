@@ -27,7 +27,8 @@ HOURS = float(os.environ.get("QUEUE_HOURS", "5.5"))
 # one (GitHub's own token may not); checks and dispatches: GitHub's own
 WRITER = os.environ.get("QUEUE_TOKEN") or ""
 LABEL, FAILED, CHECK, RUNS = "queue", "queue-failed", "queue-tested", "queue-runs"
-POLL_DISPATCH = float(os.environ.get("QUEUE_POLL_DISPATCH", "2"))
+# who the queue's dispatches come from: GitHub's own token in queue.yml
+QUEUE_ACTORS = {"github-actions[bot]"}
 # each workflow that gates main, and its gate job
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
          "proofs.yml": "proofs-required", "deps.yml": "cargo-deny"}
@@ -189,6 +190,7 @@ class Queue:
         self.write = write
         self.final = {}       # sha -> (state, detail): pass and fail never change
         self.dispatched = {}  # (sha, workflow) -> time
+        self.mine = {}        # sha -> workflow -> run ids this driver dispatched
         self.gone = set()     # pull requests taken out in this pass
 
     def comment(self, pr, body):
@@ -227,29 +229,28 @@ class Queue:
         ids = {}
         for wf in wfs:
             log(f"dispatch {wf} on {ref} ({sha[:12]}, base {base[:12]})")
-            out = api(f"repos/{REPO}/actions/workflows/{wf}/dispatches", "POST", {"ref": ref, "inputs": {"base": base}})
+            out = api(f"repos/{REPO}/actions/workflows/{wf}/dispatches", "POST",
+                      {"ref": ref, "inputs": {"base": base}, "return_run_details": True})
             self.dispatched[(sha, wf)] = time.time()
-            if out and out.get("workflow_run_id"):
-                ids[wf] = out["workflow_run_id"]
+            # the run is the one GitHub names for this dispatch, never one
+            # found on the branch afterwards (someone else's could be there)
+            if not (out or {}).get("workflow_run_id"):
+                raise Fatal(f"dispatching {wf} on {ref} named no run; nothing is judged without its id")
+            ids[wf] = out["workflow_run_id"]
         return ids
 
-    # The runs a combination is judged by are the ones this queue dispatched,
-    # with the base its commit was built on: their ids go in a queue-runs
-    # check on the commit, which only a workflow here can write. A run
-    # anyone else dispatched on the branch counts for nothing
+    # The runs a combination is judged by are the ones this driver
+    # dispatched (self.mine). For a later driver their ids are also written
+    # in a queue-runs check on the commit, which is only a hint: any
+    # workflow allowed to write checks could write one, so every run is
+    # checked against GitHub itself before it counts (genuine)
     def record(self, sha, n, wfs):
         base = holds(sha)["Queue-Base"]
-        before = {r["id"] for r in self.runs(sha, n)}
         ids = self.dispatch(sha, f"queue/{n}", base, wfs)
-        for _ in range(30):
-            if all(wf in ids for wf in wfs):
-                break
-            time.sleep(POLL_DISPATCH)
-            for r in self.runs(sha, n):
-                wf = workflow(r)
-                if wf in wfs and wf not in ids and r["id"] not in before:
-                    ids[wf] = r["id"]
-        runs = dict(self.recorded(sha, base, self.checks(sha)), **ids)
+        mine = self.mine.setdefault(sha, {})
+        for wf, i in ids.items():
+            mine.setdefault(wf, set()).add(i)
+        runs = {wf: sorted(v) for wf, v in mine.items()}
         api(f"repos/{REPO}/check-runs", "POST", {
             "name": RUNS, "head_sha": sha, "status": "completed", "conclusion": "neutral",
             "output": {"title": f"the queue's runs, base {base[:12]}",
@@ -262,15 +263,28 @@ class Queue:
     def checks(self, sha):
         return api(f"repos/{REPO}/commits/{sha}/check-runs?per_page=100")["check_runs"]
 
-    def recorded(self, sha, base, checks):
-        mine = [c for c in checks if c["name"] == RUNS and (c.get("app") or {}).get("slug") == ACTIONS_APP]
-        if not mine:
-            return {}
-        try:
-            rec = json.loads(max(mine, key=lambda c: c["id"])["output"]["summary"])
-        except (KeyError, TypeError, ValueError):
-            return {}
-        return rec["runs"] if rec.get("base") == base else {}
+    def hinted(self, checks):
+        out = {}
+        for c in checks:
+            if c["name"] != RUNS or (c.get("app") or {}).get("slug") != ACTIONS_APP:
+                continue
+            try:
+                for wf, ids in json.loads(c["output"]["summary"])["runs"].items():
+                    out.setdefault(wf, set()).update(int(i) for i in (ids if isinstance(ids, list) else [ids]))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+        return out
+
+    # A run counts for a combination only if GitHub says it is that
+    # workflow, dispatched by the queue's own identity on that branch and
+    # commit, with the commit's base (its run name, run-name in the
+    # workflow), from this repository
+    def genuine(self, r, wf, sha, n, base):
+        return (workflow(r) == wf and r.get("head_sha") == sha and r.get("head_branch") == f"queue/{n}"
+                and r.get("event") == "workflow_dispatch"
+                and (r.get("triggering_actor") or {}).get("login") in QUEUE_ACTORS
+                and (r.get("display_title") or "").endswith(f"queue/base {base}")
+                and (r.get("repository") or {}).get("id") == (r.get("head_repository") or {}).get("id"))
 
     # pass, fail (with the run that failed) or pending, for one combination
     def result(self, sha, n):
@@ -278,9 +292,15 @@ class Queue:
             return self.final[sha]
         base = holds(sha)["Queue-Base"]
         checks = self.checks(sha)
-        ids = self.recorded(sha, base, checks)
+        ids = self.hinted(checks)
+        for wf, v in self.mine.get(sha, {}).items():
+            ids.setdefault(wf, set()).update(v)
         by_id = {r["id"]: r for r in self.runs(sha, n)}
-        latest = {wf: by_id[i] for wf, i in ids.items() if wf in GATES and i in by_id}
+        latest = {}
+        for wf in GATES:
+            ok = [by_id[i] for i in ids.get(wf, ()) if i in by_id and self.genuine(by_id[i], wf, sha, n, base)]
+            if ok:
+                latest[wf] = max(ok, key=lambda r: r["id"])
         for wf, r in latest.items():
             if r["status"] == "completed" and r["conclusion"] not in ("success", "cancelled"):
                 self.final[sha] = ("fail", f"{wf} {r['conclusion']}: {run_url(r)}")

@@ -3,6 +3,9 @@
 # takes, a module that does not evaluate). Runs when a Nix file, the fleet or
 # the os changed (.github/changes.py); "os-required" reports for the whole run
 name: os
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:
