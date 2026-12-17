@@ -68,8 +68,9 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
              "core/updates/core", "core/ci/core"]
 
 JOBS = {
-    "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml"],
-    "android": SHARED + RUST + ANDROID + [".github/workflows/app.yml"],
+    "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml",
+                                  ".github/proven.py"],
+    "android": SHARED + RUST + ANDROID + [".github/workflows/app.yml", ".github/proven.py"],
     # what a pull request bundles the Linux app and installs it clean for:
     # the packages' own settings and the clean install's test
     "packaging": SHARED + ["app/tauri/tauri.conf.json", "app/tauri/Cargo.toml", "app/clean-linux-video.sh",
