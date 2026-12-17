@@ -18,6 +18,12 @@ case $kind in
   deb)
     apt-get install -y -qq "$pkg" > /dev/null
     app=$(dpkg -L commonty | grep -E '/bin/commonty-app$' | head -1)
+    # every program and library the package installs finds what it links
+    # through the package's dependencies alone
+    missing=$(dpkg -L commonty | while read -r f; do
+      [ -f "$f" ] && ldd "$f" 2>/dev/null | sed -n "s|^\s*\(\S*\) => not found|$f: \1|p"; true
+    done)
+    [ -z "$missing" ] || { echo "the .deb does not depend on what these link:" >&2; echo "$missing" >&2; exit 1; }
     dpkg -l gstreamer1.0-libav gstreamer1.0-plugins-good | grep '^ii' ;;
   appimage)
     cp "$pkg" /tmp/app.AppImage && chmod +x /tmp/app.AppImage

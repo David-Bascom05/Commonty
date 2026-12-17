@@ -68,6 +68,10 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
 JOBS = {
     "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml"],
     "android": SHARED + RUST + ANDROID + [".github/workflows/app.yml"],
+    # what a pull request bundles the Linux app and installs it clean for:
+    # the packages' own settings and the clean install's test
+    "packaging": SHARED + ["app/tauri/tauri.conf.json", "app/tauri/Cargo.toml", "app/clean-linux-video.sh",
+                           ".github/workflows/app.yml"],
     "proofs_current": SHARED + EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
     "proofs_models": SHARED + ["proofs/model", ".github/workflows/proofs.yml"],
     "proofs_code": SHARED + ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],
