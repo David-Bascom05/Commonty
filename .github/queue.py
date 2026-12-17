@@ -444,22 +444,14 @@ class Queue:
                 except ApiError as e:
                     log(f"  {e}")
 
-    # GitHub's merge of the pull request, onto main as it is now, must be the
-    # tree the queue tested
-    def github_merge(self, p, cur):
-        for _ in range(24):
-            pr = api(f"repos/{REPO}/pulls/{p.number}")
-            if pr["state"] != "open" or pr["head"]["sha"] != p.head:
-                return None, "changed"
-            if pr.get("mergeable") is False:
-                return None, "conflict"
-            if pr.get("mergeable") and pr.get("merge_commit_sha"):
-                git("fetch", "-q", "origin", f"refs/pull/{p.number}/merge")
-                m = git("rev-parse", "FETCH_HEAD")
-                if parents(m) == [cur, p.head]:
-                    return m, None
-            time.sleep(5)
-        return None, "stale"
+    # The merge of the pull request's head onto main as it is now, the two
+    # commits GitHub's merge will join, must be the tree the queue tested.
+    # GitHub's own test merge (refs/pull/<n>/merge) is no help here: it is
+    # not made again after a merge by GitHub's own token (seen in the trial,
+    # 2026-12-17), so it stays on the old main
+    def merge_tree(self, cur, head):
+        r = git("merge-tree", "--write-tree", "--no-messages", cur, head, ok=True)
+        return None if r.returncode else r.stdout.split()[0]
 
     def land(self, passed):
         start = remote_base()
@@ -469,13 +461,15 @@ class Queue:
             if tree(parents(q)[0]) != tree(cur):
                 log(f"#{p.number}: {BASE} moved under the queue; built again next pass")
                 break
-            m, why = self.github_merge(p, cur)
-            if why:
-                log(f"#{p.number}: no merge now ({why})")
+            pr = api(f"repos/{REPO}/pulls/{p.number}")
+            if pr["state"] != "open" or pr["head"]["sha"] != p.head or pr["base"]["ref"] != BASE:
+                log(f"#{p.number}: changed since it was tested; next pass")
                 break
-            if tree(m) != tree(q):
-                self.eject(p, f"GitHub's merge of it ({m}, tree {tree(m)}) is not the tree the queue tested "
-                              f"({q}, tree {tree(q)}).")
+            if self.merge_tree(cur, p.head) != tree(q):
+                # the same trees merged from a different base: built again on
+                # main as it is, and tested again
+                log(f"#{p.number}: its merge onto {BASE} now is not the tree tested; built again")
+                push(f":refs/heads/queue/{p.number}")
                 break
             detail = self.final[q][1]
             check = api(f"repos/{REPO}/check-runs", "POST", {
