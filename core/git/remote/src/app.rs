@@ -550,22 +550,7 @@ impl Local {
             took.search = t.elapsed().as_millis();
             card
         });
-        let mut m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
-        match &got {
-            Ok((card, conflicts)) => {
-                m.insert(dir, (card.clone(), conflicts.clone(), stamped));
-                self.keep_card(repo, card, conflicts);
-                let mut moved = MOVED.lock().unwrap_or_else(|e| e.into_inner());
-                if moved.1.get(&key).copied() == moves {
-                    moved.1.remove(&key);
-                }
-            }
-            Err(_) => {
-                m.remove(&dir);
-                let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
-            }
-        }
-        drop(m);
+        self.mirrored(repo, &got, stamped, moves);
         let all = began.elapsed().as_millis();
         if all >= 150 {
             eprintln!(
@@ -576,9 +561,42 @@ impl Local {
         got
     }
 
+    // What a mirror found, remembered in memory and beside the copy. The
+    // card goes to the disk (flushed, so slow on a busy one) after the lock
+    // every cold read takes is let go: a page opened while the list's fresh
+    // look mirrors other repositories never waits on their writes
+    // (GitRepoColdNew, 111 ms on a CI runner). Mirrors run one at a time,
+    // each holding the client, so the files are written in their order
+    fn mirrored(&self, repo: &str, got: &Result<(Card, BTreeMap<String, String>), String>, stamped: u64, moves: Option<u64>) {
+        let dir = self.bare(repo);
+        let key = commonty_git_core::name::repo_key(repo);
+        let mut m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
+        match got {
+            Ok((card, conflicts)) => {
+                m.insert(dir, (card.clone(), conflicts.clone(), stamped));
+                let mut moved = MOVED.lock().unwrap_or_else(|e| e.into_inner());
+                if moved.1.get(&key).copied() == moves {
+                    moved.1.remove(&key);
+                }
+            }
+            Err(_) => {
+                m.remove(&dir);
+            }
+        }
+        drop(m);
+        match got {
+            Ok((card, conflicts)) => self.keep_card(repo, card, conflicts),
+            Err(_) => {
+                let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
+            }
+        }
+    }
+
     // the card and conflict branches as mirrored, kept beside the copy for
     // `quick` after a restart
     fn keep_card(&self, repo: &str, card: &Card, conflicts: &BTreeMap<String, String>) {
+        #[cfg(test)]
+        tests::keeping(&self.kept(repo));
         if let Ok(b) = serde_json::to_vec(&json!({ "card": card, "conflicts": conflicts })) {
             let _ = commonty_storage::boxes::atomic_write(&self.kept(repo), "card.json", &b, None);
         }
@@ -634,8 +652,11 @@ impl Local {
             | Action::Paths { repo, .. } => repo,
             _ => return None,
         };
+        let began = std::time::Instant::now();
         let _use = crate::mirrors::using();
-        let (card, conflicts) = self.quick_card(repo)?;
+        let found = self.quick_card(repo);
+        let carded = began.elapsed().as_millis();
+        let (card, conflicts) = found?;
         let read = || -> Result<Value, String> {
             let open = || Repo::open(&self.bare(repo)).map_err(view);
             let d = &card.default_branch;
@@ -658,6 +679,10 @@ impl Local {
         let out = read().ok().map(Ok);
         if out.is_some() {
             crate::mirrors::used(&self.kept(repo));
+        }
+        let all = began.elapsed().as_millis();
+        if all >= 50 {
+            eprintln!("git: {repo} read from its copy in {all} ms, {carded} ms of it for the card");
         }
         out
     }
@@ -1492,5 +1517,113 @@ impl Local {
             });
         }
         Ok(json!(out))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    type Hold = (PathBuf, mpsc::Sender<()>, mpsc::Receiver<()>);
+    // a card being kept for this folder waits here: told it began, then
+    // held until let go (a slow disk under the list's fresh look)
+    static HOLD: std::sync::Mutex<Option<Hold>> = std::sync::Mutex::new(None);
+
+    pub(super) fn keeping(kept: &Path) {
+        let mut h = HOLD.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, began, go)) = h.as_ref() {
+            if at == kept {
+                let _ = began.send(());
+                let _ = go.recv();
+                *h = None;
+            }
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let o = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+            .env("GIT_AUTHOR_NAME", "david")
+            .env("GIT_AUTHOR_EMAIL", "david@commonty.org")
+            .env("GIT_COMMITTER_NAME", "david")
+            .env("GIT_COMMITTER_EMAIL", "david@commonty.org")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    }
+
+    // a copy as the list's fresh look leaves it: the bare repository and
+    // its card kept beside it
+    fn copy(local: &Local, repo: &str) -> Card {
+        let work = local.dir.join(format!("work-{repo}"));
+        std::fs::create_dir_all(work.join("src")).unwrap();
+        git(&work, &["init", "-q", "--initial-branch=main"]);
+        std::fs::write(work.join("README.md"), "# Garden planner\n").unwrap();
+        std::fs::write(work.join("src/main.rs"), "fn main() {}\n").unwrap();
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "First planting"]);
+        let bare = local.bare(repo);
+        git(&local.dir, &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        git(&work, &["push", "-q", bare.to_str().unwrap(), "main"]);
+        let card: Card = serde_json::from_value(json!({ "owner": "david", "name": repo, "description": "", "topics": [],
+            "defaultBranch": "main", "public": false, "updated": 0, "branches": 1, "tags": 0,
+            "cloneUrl": format!("commonty://david/{repo}"), "conflicts": [] })).unwrap();
+        local.keep_card(repo, &card, &BTreeMap::new());
+        card
+    }
+
+    // Git's home takes its fresh look after a restart (GitColdRestartNew)
+    // and the person opens a repository at once (GitRepoColdNew, 111 ms
+    // on a CI runner where 12-21 ms is usual): the page answers from the
+    // copy while the fresh look writes another repository's card to a slow
+    // disk, waiting on nothing of it
+    #[test]
+    fn a_cold_repository_opens_while_the_list_keeps_another_card() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = Local::new(tmp.path(), "david");
+        copy(&local, "cold-meadow");
+        let hedge = copy(&local, "cold-hedge");
+        let (began_tx, began) = mpsc::channel();
+        let (go, go_rx) = mpsc::channel();
+        *HOLD.lock().unwrap() = Some((local.kept("cold-hedge"), began_tx, go_rx));
+        let refresh = {
+            let dir = local.dir.clone();
+            std::thread::spawn(move || Local::new(&dir, "david").mirrored("cold-hedge", &Ok((hedge, BTreeMap::new())), 0, None))
+        };
+        began.recv_timeout(Duration::from_secs(30)).expect("the fresh look did not reach the card");
+        let (tx, opened) = mpsc::channel();
+        let dir = local.dir.clone();
+        std::thread::spawn(move || {
+            let local = Local::new(&dir, "david");
+            for a in [
+                Action::Repo { repo: "cold-meadow".into() },
+                Action::Tree { repo: "cold-meadow".into(), reference: None, path: None },
+                Action::Commits { repo: "cold-meadow".into(), reference: None, path: None, limit: Some(1), after: None },
+            ] {
+                let _ = tx.send(local.quick(&a));
+            }
+        });
+        let mut got = Vec::new();
+        for _ in 0..3 {
+            match opened.recv_timeout(Duration::from_secs(5)) {
+                Ok(answer) => got.push(answer.expect("answered from the copy").unwrap()),
+                Err(_) => {
+                    let _ = go.send(());
+                    refresh.join().unwrap();
+                    panic!("the page waited on the fresh look keeping another repository's card");
+                }
+            }
+        }
+        let _ = go.send(());
+        refresh.join().unwrap();
+        assert_eq!(got[0]["name"], "cold-meadow");
+        let names: Vec<&str> = got[1]["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["src", "README.md"]);
+        assert_eq!(got[2]["commits"][0]["summary"], "First planting");
     }
 }

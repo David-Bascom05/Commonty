@@ -528,7 +528,7 @@ impl Device {
             c
         };
         let waited = began.elapsed().as_millis();
-        if waited >= 150 {
+        if waited >= 50 {
             eprintln!("the client waited for {waited} ms");
         }
         // back on every way out, a panic included
