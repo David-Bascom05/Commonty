@@ -831,8 +831,9 @@ fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
     // ffmpeg only ever runs contained: where this computer cannot contain it
     // (Ubuntu 24.04's runners refuse bubblewrap its namespaces), no frame is
     // made, the marked tile stays, and the entry is not tried again here
-    let contained = commonty_movies_convert::sandbox::command("ffmpeg", &["-version".to_string()])
-        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+    let contained = commonty_movies_convert::sandbox::command("ffmpeg", &["-version".to_string()]).is_ok_and(|mut c| {
+        c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    });
     if contained {
         assert_eq!(open["first"]["entries"][0]["tile"], true, "a picture of its own");
         let (bytes, kind, _) = laptop.photo_bytes(&format!("/{token}/g/{id}")).unwrap();
