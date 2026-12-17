@@ -49,7 +49,7 @@ class Workflows(unittest.TestCase):
 
     def test_vm_required_fails_for_forks_and_for_anything_but_success(self):
         text = (WORKFLOWS / "vm.yml").read_text()
-        required = jobs(text)["required"]
+        required = jobs(text)["vm-required"]
         self.assertIn("if: always()", required)
         self.assertIn("needs: [list, vm]", required)
         self.assertIn('test "$VM" = success', required)

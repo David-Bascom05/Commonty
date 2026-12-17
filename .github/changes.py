@@ -61,6 +61,8 @@ def closure(names):
 APP = closure(["commonty-app-core", "commonty-app-keystore", "commonty-app-authn", "commonty-agent",
                "commonty-app", "commonty", "commonty-git", "commonty-git-testing"])
 ANDROID = closure(["commonty-app-keystore", "commonty-app-core", "commonty-app-authn"])
+# the crates storage.yml tests
+STORAGE = closure(["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport"])
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
 EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control",
              "core/updates/core", "core/ci/core"]
@@ -72,6 +74,7 @@ JOBS = {
     # the packages' own settings and the clean install's test
     "packaging": SHARED + ["app/tauri/tauri.conf.json", "app/tauri/Cargo.toml", "app/clean-linux-video.sh",
                            ".github/workflows/app.yml"],
+    "storage": SHARED + RUST + STORAGE + [".github/storage", ".github/workflows/storage.yml"],
     "proofs_current": SHARED + EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
     "proofs_models": SHARED + ["proofs/model", ".github/workflows/proofs.yml"],
     "proofs_code": SHARED + ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],

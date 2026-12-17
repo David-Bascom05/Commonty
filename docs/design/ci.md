@@ -640,7 +640,8 @@ Decided 2026-12-07 (David):
 
 ## Pull request checks of this repository
 
-Decided 2026-12-09. `app.yml`, `os.yml` and `proofs.yml` start on every pull
+Decided 2026-12-09. `app.yml`, `os.yml`, `proofs.yml`, `storage.yml` and
+`vm.yml` start on every pull
 request and merge, with no path filter. Their `changes` job
 (`.github/changes.py`) says which jobs the change needs, and one gate job is
 the result of the whole workflow: it passes when every job passed or was
@@ -661,10 +662,12 @@ app's gate finished, 8 of them with it failing or never running. Main
 requires exactly:
 
 ```
-app-required     app.yml
-os-required      os.yml
-proofs-required  proofs.yml
-cargo-deny       deps.yml
+app-required      app.yml
+os-required       os.yml
+proofs-required   proofs.yml
+cargo-deny        deps.yml
+storage-required  storage.yml (added with #271)
+vm-required       vm.yml (added with #271)
 ```
 
 A new workflow that gates main must run on every `pull_request` (never
