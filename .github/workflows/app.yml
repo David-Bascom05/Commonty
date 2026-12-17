@@ -143,6 +143,7 @@ jobs:
       - name: Dependencies without debug info
         shell: bash
         run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
           cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
           [profile.dev.package."*"]
           debug = false
@@ -216,59 +217,6 @@ jobs:
         run: |
           cargo build -p commonty-app
           ./check-native-ui.sh
-      # TEMPORARY: what the cache would keep, measured before rust-cache's cleanup
-      - name: Cache size census
-        if: always()
-        continue-on-error: true
-        shell: bash
-        working-directory: .
-        run: |
-          cargo metadata --no-deps --format-version 1 > "$RUNNER_TEMP/meta.json"
-          PY=$(command -v python3 || command -v python)
-          "$PY" - "$RUNNER_TEMP/meta.json" <<'PYEOF'
-          import json, os, sys, collections
-          meta = json.load(open(sys.argv[1]))
-          ws = set()
-          for p in meta["packages"]:
-              ws |= {p["name"], p["name"].replace("-", "_")} | {t["name"].replace("-", "_") for t in p["targets"]}
-          def walk(path):
-              if os.path.isfile(path):
-                  yield path, os.path.getsize(path)
-                  return
-              for d, _, fs in os.walk(path):
-                  for f in fs:
-                      fp = os.path.join(d, f)
-                      if not os.path.islink(fp):
-                          yield fp, os.path.getsize(fp)
-          size = lambda path: sum(s for _, s in walk(path))
-          G = 1e9
-          home = os.path.expanduser("~/.cargo")
-          for sub in ["registry/index", "registry/cache", "registry/src", "git", "bin"]:
-              print(f"cargo {sub}: {size(os.path.join(home, sub))/G:.2f} GB")
-          for prof in ["target/debug", "target/release", "target/aarch64-linux-android/debug"]:
-              if not os.path.isdir(prof):
-                  continue
-              for sub in sorted(os.listdir(prof)):
-                  print(f"{prof}/{sub}: {size(os.path.join(prof, sub))/G:.2f} GB")
-              for top in ["build", ".fingerprint", "deps"]:
-                  root = os.path.join(prof, top)
-                  if not os.path.isdir(root):
-                      continue
-                  by, kinds, total, variants = {}, collections.Counter(), collections.Counter(), {}
-                  for e in os.listdir(root):
-                      name = e if os.path.isdir(os.path.join(root, e)) and top == "build" else e.rsplit("-", 1)[0]
-                      mine = e in ws or name in ws or name.removeprefix("lib") in ws
-                      for fp, sz in walk(os.path.join(root, e)):
-                          total["workspace" if mine else "deps"] += sz
-                          if not mine:
-                              kinds[os.path.splitext(fp)[1] or os.path.basename(fp)[:20]] += sz
-                              by[name] = by.get(name, 0) + sz
-                      if not mine and top == "build" and os.path.isdir(os.path.join(root, e)):
-                          variants[name] = len(os.listdir(os.path.join(root, e)))
-                  print(f"  {prof}/{top}: workspace {total['workspace']/G:.2f} GB, deps (kept) {total['deps']/G:.2f} GB")
-                  print("    kept, by file type: " + ", ".join(f"{k} {v/G:.2f}" for k, v in kinds.most_common(12)))
-                  print("    kept, largest packages (GB, builds): " + ", ".join(f"{k} {v/G:.3f} x{variants.get(k, '?')}" for k, v in sorted(by.items(), key=lambda x: -x[1])[:30]))
-          PYEOF
       - name: Native window test logs
         if: env.MODE == 'test' && always() && runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
