@@ -5,7 +5,7 @@
 use super::github::Client;
 use anyhow::{bail, Result};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Where Commonty's commits are checked
 pub const REPO: &str = "David-Bascom05/Commonty";
@@ -18,6 +18,11 @@ pub const REQUIRED: &[&str] = &[
     ".github/workflows/proofs.yml",
     ".github/workflows/storage.yml",
 ];
+
+/// Jobs of a floor workflow that must have run and passed in main's run, not
+/// been skipped: a gate passes over a skipped job (a pull request that does
+/// not touch it), and its success says nothing about the released tree then
+pub const MUST_RUN: &[(&str, &[&str])] = &[(".github/workflows/storage.yml", &["tests"])];
 
 #[derive(clap::Args)]
 pub struct Checks {
@@ -93,7 +98,9 @@ pub fn judge(facts: &Facts, rev: &str) -> Result<()> {
     on_main(&facts.compared, rev)?;
     let contexts = required_contexts(&facts.protection)?;
     let suites = verdict(&facts.runs, rev)?;
-    checked(&facts.check_runs, &contexts, &suites, rev)
+    ran(&facts.check_runs, &suites, rev)?;
+    let all = suites.values().copied().collect();
+    checked(&facts.check_runs, &contexts, &all, rev)
 }
 
 /// The checks main's protection requires, by name. No protection, or none
@@ -142,10 +149,11 @@ fn of_main(run: &Value, rev: &str) -> bool {
 }
 
 /// For each workflow of the floor, its newest run for the push to main must
-/// have finished with success. Returns the check suites of those newest runs
-pub fn verdict(runs: &[Value], rev: &str) -> Result<BTreeSet<u64>> {
+/// have finished with success. Returns the check suite of each newest run,
+/// by workflow file
+pub fn verdict(runs: &[Value], rev: &str) -> Result<BTreeMap<&'static str, u64>> {
     let mut wrong = Vec::new();
-    let mut suites = BTreeSet::new();
+    let mut suites = BTreeMap::new();
     for path in REQUIRED {
         let newest = runs
             .iter()
@@ -162,7 +170,9 @@ pub fn verdict(runs: &[Value], rev: &str) -> Result<BTreeSet<u64>> {
                 } else if conclusion != "success" {
                     wrong.push(format!("{name}: {conclusion}"));
                 }
-                suites.extend(r["check_suite_id"].as_u64());
+                if let Some(s) = r["check_suite_id"].as_u64() {
+                    suites.insert(*path, s);
+                }
             }
         }
     }
@@ -173,6 +183,39 @@ pub fn verdict(runs: &[Value], rev: &str) -> Result<BTreeSet<u64>> {
         );
     }
     Ok(suites)
+}
+
+/// Each job of MUST_RUN ran in its workflow's run for main and passed: a
+/// skipped one refuses, whatever the run's gate said
+pub fn ran(check_runs: &[Value], suites: &BTreeMap<&'static str, u64>, rev: &str) -> Result<()> {
+    let mut wrong = Vec::new();
+    for (path, jobs) in MUST_RUN {
+        let name = path.trim_start_matches(".github/workflows/");
+        let Some(suite) = suites.get(path) else {
+            wrong.push(format!("{name}: no run"));
+            continue;
+        };
+        for job in *jobs {
+            let runs: Vec<&Value> = check_runs
+                .iter()
+                .filter(|c| c["name"].as_str() == Some(job))
+                .filter(|c| c["head_sha"].as_str() == Some(rev))
+                .filter(|c| c["check_suite"]["id"].as_u64() == Some(*suite))
+                .collect();
+            if runs.is_empty() {
+                wrong.push(format!("{name} {job}: no run"));
+            }
+            for c in runs {
+                if c["status"].as_str() != Some("completed") || c["conclusion"].as_str() != Some("success") {
+                    wrong.push(format!("{name} {job}: {}", c["conclusion"].as_str().unwrap_or("not finished")));
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        bail!("GitHub has not tested {rev} whole: {}. Nothing is signed", wrong.join(", "));
+    }
+    Ok(())
 }
 
 /// Each check main's protection names must have run in those suites, and
@@ -253,8 +296,34 @@ mod tests {
             runs: green(),
             check_runs: (1..=4)
                 .map(|i| check(i * 10, "completed", Some("success")))
+                .chain([job("tests", 40, "completed", Some("success"))])
                 .collect(),
         }
+    }
+
+    fn job(name: &str, suite: u64, status: &str, conclusion: Option<&str>) -> Value {
+        json!({ "name": name, "head_sha": REV, "check_suite": { "id": suite },
+                "status": status, "conclusion": conclusion })
+    }
+
+    #[test]
+    fn a_gate_passing_over_skipped_storage_tests_is_not_enough() {
+        // storage.yml's run passed and its gate too, but its tests were
+        // skipped: this tree was never tested
+        let mut f = facts();
+        let at = f.check_runs.len() - 1;
+        f.check_runs[at] = job("tests", 40, "completed", Some("skipped"));
+        let e = judge(&f, REV).unwrap_err().to_string();
+        assert!(e.contains("storage.yml tests: skipped"), "{e}");
+        // never run at all
+        let mut f = facts();
+        f.check_runs.pop();
+        assert!(judge(&f, REV).is_err());
+        // a passing run of the tests elsewhere (a pull request's suite)
+        let mut f = facts();
+        let at = f.check_runs.len() - 1;
+        f.check_runs[at] = job("tests", 77, "completed", Some("success"));
+        assert!(judge(&f, REV).is_err());
     }
 
     #[test]
