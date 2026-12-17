@@ -212,3 +212,4 @@ to members, the fleet's boxes and guests.
 3. The storage client and server move onto it; the Cloudflare relay becomes
    the fallback; then the app, then port forwarding.
 4. Told to the coordinator before the release it rides.
+
