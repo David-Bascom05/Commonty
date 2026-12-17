@@ -89,6 +89,38 @@ fn answer(host: &Mutex<Host>, line: &str) -> serde_json::Value {
     }
 }
 
+/// How often running computers are told their image has a newer version
+const TELL_EVERY: Duration = Duration::from_secs(600);
+
+/// Each running computer whose image is behind told so in the guest
+/// (host::NOTICE), through its agent; one whose agent does not answer is
+/// told at the next round
+fn tell(host: &Mutex<Host>) {
+    let (list, c) = {
+        let h = lock(host);
+        (h.to_tell(), h.config.clone())
+    };
+    // which they are, for the control agent to say (observe.rs)
+    let mut ids: Vec<&str> = list.iter().map(|(id, _, _)| id.as_str()).collect();
+    ids.sort();
+    let path = c.run.join(commonty_compute_box::host::BEHIND);
+    let tmp = path.with_extension("new");
+    let written = std::fs::write(&tmp, serde_json::json!(ids).to_string())
+        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)))
+        .and_then(|_| std::fs::rename(&tmp, &path));
+    if let Err(e) = written {
+        eprintln!("{}: {e}", path.display());
+    }
+    for (id, uid, notice) in list {
+        let d = commonty_compute_box::host::dirs(&c, &id);
+        let told = commonty_compute_box::qmp::agent(&d.agent(), uid, Duration::from_secs(20))
+            .and_then(|mut a| commonty_compute_box::qmp::write_guest_file(&mut a, commonty_compute_box::host::NOTICE, notice.to_string().as_bytes()));
+        if let Err(e) = told {
+            eprintln!("computer {id}: not told of its newer image: {e}");
+        }
+    }
+}
+
 /// How often a computer left running is tried again at the service's start
 const RESTORE_TRIES: u32 = 30;
 
@@ -131,6 +163,12 @@ fn serve(path: &str) -> Result<String, String> {
     // what the owners left running runs again, beside the orders
     let again = host.clone();
     std::thread::spawn(move || restore(&again, RESTORE_TRIES, Duration::from_secs(5)));
+    // a running computer is told when its image has a newer version
+    let telling = host.clone();
+    std::thread::spawn(move || loop {
+        tell(&telling);
+        std::thread::sleep(TELL_EVERY);
+    });
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
     // root's, and the group that hands the controller's orders on (the

@@ -344,7 +344,7 @@ impl Engine {
                     }
                     // a member's computers: made, started, stopped, deleted,
                     // listed (docs/design/compute.md, compute.rs)
-                    "computer-create" | "computer-change" | "computers" => {
+                    "computer-create" | "computer-change" | "computers" | "image-builds" => {
                         use crate::admin::refuse;
                         let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
                         let device = authority::key(&req.subject)?;
@@ -373,12 +373,14 @@ impl Engine {
                             .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
                         let owner = hex::encode(account);
                         let shown = |e: &Engine, id: &str, k: &crate::compute::Kept| serde_json::json!({
-                            "id": id, "name": k.name, "os": k.os, "cpuMillis": k.res.cpu_millis, "memory": k.res.memory,
+                            "id": id, "name": k.name, "os": k.os, "image": crate::compute::image_of(k), "cpuMillis": k.res.cpu_millis, "memory": k.res.memory,
                             "running": k.running, "trashed": k.trashed,
                             "box": e.state.nodes.get(&k.box_id).map(|n| n.name.clone()).unwrap_or_default(),
                             "boxKey": k.box_key, "rootBytes": k.root_bytes, "homeBytes": k.home_bytes, "kind": k.kind, "ours": k.ours,
                             "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
                             "pending": e.compute.pending(id, k),
+                            // its image has a newer version on its box (images.md, Computers)
+                            "newerImage": e.state.nodes.get(&k.box_id).is_some_and(|n| n.observed.compute_behind.iter().any(|b| b == id)),
                         });
                         // the boxes as placement sees them, for this member
                         let tag = tagger(signer);
@@ -418,6 +420,30 @@ impl Engine {
                                     _ => {}
                                 }
                                 serde_json::to_string(&shown(engine, &c.id, &k)).map_err(|e| e.to_string())?
+                            }
+                            // how the library's images stand on boxes (images.md,
+                            // Building): on the member's own boxes by name, and
+                            // for each image how many active boxes have it ready
+                            "image-builds" => {
+                                let tag = tagger(signer);
+                                let mut by: std::collections::BTreeMap<(String, String), (u64, Vec<serde_json::Value>)> = Default::default();
+                                for n in engine.state.nodes.values() {
+                                    let mine = engine.fleet.boxes.get(&n.key).is_some_and(|j| tag.tag(&n.key, &account) == j.owner_tag);
+                                    let active = n.lifecycle == crate::scheduler::Lifecycle::Active;
+                                    for b in &n.observed.image_builds {
+                                        let e = by.entry((b.image.clone(), b.use_.clone())).or_default();
+                                        if active && b.state == "ready" {
+                                            e.0 += 1;
+                                        }
+                                        if mine {
+                                            e.1.push(serde_json::json!({ "box": n.name, "state": b.state, "reason": b.reason, "at": b.at }));
+                                        }
+                                    }
+                                }
+                                let images: Vec<serde_json::Value> = by.into_iter()
+                                    .map(|((image, use_), (ready, boxes))| serde_json::json!({ "image": image, "use": use_, "ready": ready, "boxes": boxes }))
+                                    .collect();
+                                serde_json::to_string(&serde_json::json!({ "images": images })).map_err(|e| e.to_string())?
                             }
                             _ => {
                                 let list: Vec<serde_json::Value> = engine.compute.of(&owner).map(|(id, k)| shown(engine, id, k)).collect();

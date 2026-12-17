@@ -422,7 +422,33 @@ in
     assert !small.commonty.compute.enable && !arm.commonty.compute.enable;
     assert !(builtins.elem "compute" small.commonty.control.capabilities);
     assert (big.systemd.services ? commonty-compute-images) == ((pkgs.lib.importJSON ../core/compute/images/pin.json).revision != null);
-    pkgs.writeText "ci-windows-lean-capability" big.systemd.services.commonty-ci-images.serviceConfig.ExecStart;
+    # both image builders built (and so shellchecked), with their word on
+    # each build (os/services/images/say.nix)
+    pkgs.writeText "ci-windows-lean-capability" (big.systemd.services.commonty-ci-images.serviceConfig.ExecStart
+      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart);
+
+  # what the builders write is what the control agent reads
+  # (observe.rs, image_builds): each state, the reason cut to 200, an
+  # image once ready staying ready when a newer build fails
+  image-builds-say =
+    pkgs.runCommand "image-builds-say" { nativeBuildInputs = [ pkgs.jq ]; } ''
+      export HOME=$TMPDIR
+      sed "s#/var/lib/commonty-image-builds#$TMPDIR/builds#" > say.sh <<'EOS'
+      ${import ../os/services/images/say.nix "ci"}
+      EOS
+      . ./say.sh
+      say nixos building
+      jq -e '.image == "commonty/nixos" and .use == "ci" and .state == "building" and .reason == "" and (.at | type == "number")' builds/ci-nixos.json
+      kept nixos failed "the build failed"
+      jq -e '.state == "failed" and .reason == "the build failed"' builds/ci-nixos.json
+      say nixos ready
+      kept nixos failed "$(printf 'x%.0s' $(seq 300))"
+      jq -e '.state == "ready" and (.reason | startswith("a newer build: x")) and (.reason | length) == 200' builds/ci-nixos.json
+      kept windows-lean cannot "the box has no Windows licence of its own"
+      jq -e '.state == "cannot"' builds/ci-windows-lean.json
+      [ "$(stat -c %a builds/ci-nixos.json)" = 644 ]
+      touch $out
+    '';
 
   # the installer's look for newer firmware, against a stand-in for fwupd
   firmware =

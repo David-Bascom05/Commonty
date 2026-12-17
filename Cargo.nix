@@ -5926,6 +5926,10 @@ rec {
             packageId = "commonty-accounts";
           }
           {
+            name = "commonty-ci-workflow";
+            packageId = "commonty-ci-workflow";
+          }
+          {
             name = "crypto_box";
             packageId = "crypto_box";
             features = [ "seal" "std" ];

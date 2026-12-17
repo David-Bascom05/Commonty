@@ -77,7 +77,13 @@ pub struct Ask {
     pub id: String,
     /// its name on the member's private network: `<name>.<member>.internal`
     pub name: String,
+    /// the OS image's word (OSES); taken from `image` when that is given
+    #[serde(default)]
     pub os: String,
+    /// the image library's id (docs/design/images.md, Computers), as the
+    /// app's picker gives it
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
     pub cpu_millis: u64,
     pub memory: u64,
     pub root_bytes: u64,
@@ -98,6 +104,8 @@ pub struct Kept {
     pub owner: String,
     pub name: String,
     pub os: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
     pub res: Res,
     pub mine_only: bool,
     /// on the member's own box (charged to no allowance)
@@ -259,7 +267,27 @@ pub fn member_network(account: &[u8; 32]) -> String {
     hex::encode(h.finalize())
 }
 
+/// The library's images boxes build for computers now, and the OS word a
+/// box's order names (images.md, Migration: the fleet's NixOS is
+/// commonty/nixos); a member's own images follow once boxes build them
+pub const IMAGES: &[(&str, &str)] = &[("commonty/nixos", "nixos")];
+
+pub fn image_os(id: &str) -> Option<&'static str> {
+    IMAGES.iter().find(|(i, _)| *i == id).map(|(_, o)| *o)
+}
+
+/// The library id a kept computer shows: its own, or the fleet's image of
+/// its OS for one made before the library
+pub fn image_of(k: &Kept) -> String {
+    k.image.clone().unwrap_or_else(|| IMAGES.iter().find(|(_, o)| *o == k.os).map_or_else(|| format!("commonty/{}", k.os), |(i, _)| i.to_string()))
+}
+
 impl Ask {
+    /// The OS word the box's order names
+    pub fn os_word(&self) -> &str {
+        self.image.as_deref().and_then(image_os).unwrap_or(&self.os)
+    }
+
     /// The rules the box checks again (commonty-compute-box, computer.rs and
     /// order.rs), so a member hears at once what it would refuse
     pub fn check(&self) -> Result<(), String> {
@@ -269,7 +297,13 @@ impl Ask {
         if !label_ok(&self.name) {
             return Err("a name of lowercase letters, digits and -, at most 40".into());
         }
-        if !OSES.contains(&self.os.as_str()) {
+        if let Some(id) = &self.image {
+            match image_os(id) {
+                Some(os) if self.os.is_empty() || self.os == os => {}
+                Some(_) => return Err("the image and the OS disagree".into()),
+                None => return Err(format!("{id}: not an image boxes build for computers yet")),
+            }
+        } else if !OSES.contains(&self.os.as_str()) {
             return Err("an OS image: ubuntu, debian, fedora or nixos".into());
         }
         if self.cpu_millis < 250 || !self.cpu_millis.is_multiple_of(250) || self.cpu_millis > 64_000 {
@@ -344,7 +378,7 @@ impl Computers {
                 why = if mine_only { "none of your boxes hosts computers" } else { why };
                 continue;
             }
-            if !b.kvm || !b.images.iter().any(|i| i == &ask.os) {
+            if !b.kvm || !b.images.iter().any(|i| i == ask.os_word()) {
                 why = "no box that may run it has that OS image ready";
                 continue;
             }
@@ -456,7 +490,7 @@ impl Computers {
         let settings = serde_json::json!({
             "id": ask.id,
             "name": ask.name,
-            "os": ask.os,
+            "os": ask.os_word(),
             "cpuMillis": ask.cpu_millis,
             "memory": ask.memory,
             "rootBytes": ask.root_bytes,
@@ -472,7 +506,8 @@ impl Computers {
             Kept {
                 owner: owner_hex,
                 name: ask.name.clone(),
-                os: ask.os.clone(),
+                os: ask.os_word().to_string(),
+                image: ask.image.clone(),
                 res: ask.res(),
                 mine_only: ask.place == "myHardwareOnly",
                 ours: on.ours,
@@ -662,6 +697,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             os: "nixos".into(),
+            image: None,
             cpu_millis: 1000,
             memory: 2 * GIB,
             root_bytes: 8 * GIB,
@@ -959,9 +995,25 @@ mod tests {
             Ask { ssh_keys: vec![], ..ask("0123456789abcdef", "dev") },
             Ask { ssh_keys: vec![format!("{SSH}\nssh-ed25519 AAAA")], ..ask("0123456789abcdef", "dev") },
             Ask { place: "elsewhere".into(), ..ask("0123456789abcdef", "dev") },
+            Ask { image: Some("alice/dev".into()), ..ask("0123456789abcdef", "dev") },
+            Ask { image: Some("commonty/nixos".into()), os: "ubuntu".into(), ..ask("0123456789abcdef", "dev") },
+            Ask { image: None, os: String::new(), ..ask("0123456789abcdef", "dev") },
         ] {
             assert!(bad.check().is_err(), "{bad:?}");
         }
         assert_eq!(label("Alice B."), "alice-b");
+        let by_id = Ask { image: Some("commonty/nixos".into()), os: String::new(), ..ask("0123456789abcdef", "dev") };
+        assert!(by_id.check().is_ok());
+        assert_eq!(by_id.os_word(), "nixos");
+    }
+
+    #[test]
+    fn the_images_are_the_librarys() {
+        let lib = commonty_ci_workflow::library::fleet_entries();
+        for (id, os) in IMAGES {
+            let e = lib.iter().find(|e| e.id() == *id).expect("a fleet image");
+            assert!(e.uses.contains(&commonty_ci_workflow::library::Use::Computers));
+            assert_eq!(e.newest().unwrap().os.word(), *os);
+        }
     }
 }

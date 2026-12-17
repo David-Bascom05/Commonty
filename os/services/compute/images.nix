@@ -12,6 +12,7 @@ let
   cfg = config.commonty.compute;
   b = cfg.imageBuild;
   system = pkgs.stdenv.hostPlatform.system;
+  say = import ../images/say.nix;
   # os: the flake check that builds it, and the disk it may take (GiB)
   known = {
     nixos = { attribute = "compute-image-nixos"; disk = 8; };
@@ -19,36 +20,42 @@ let
   wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}") b.images;
   script = pkgs.writeShellApplication {
     name = "commonty-compute-images";
-    runtimeInputs = with pkgs; [ nix coreutils findutils ];
+    runtimeInputs = with pkgs; [ nix coreutils findutils jq ];
     text = ''
       # never fails the unit: no image yet only means no computers placed here
       rev=${toString b.revision}
       dir=${b.dir}
       roots=$dir/roots
       mkdir -p "$roots"
+      ${say "computers"}
       # shellcheck disable=SC2043 # one image so far
       for entry in ${wanted}; do
         IFS=: read -r os attribute disk <<< "$entry"
         read -r size avail < <(df --output=size,avail -B1G /nix | tail -1)
         if (( (avail - disk) * 4 < size )); then
           echo "$os: not built, it would leave less than a quarter of the disk free"
+          kept "$os" waiting "it would leave less than a quarter of the disk free"
           continue
         fi
         old=""
         [ -L "$roots/$os" ] && old=$(readlink "$roots/$os")
+        say "$os" building
         # local store: the build runs here, under this unit's limits
         if ! new=$(NIX_REMOTE=local nix --extra-experimental-features 'nix-command flakes' build \
             --no-write-lock-file --print-out-paths --out-link "$roots/$os.next" \
             "https://github.com/David-Bascom05/Commonty/archive/$rev.tar.gz#checks.${system}.$attribute"); then
           echo "$os: the build failed; the image ready before stays"
+          kept "$os" failed "the build failed"
           continue
         fi
         if [ "$new" = "$old" ] && [ -e "$dir/$os.qcow2" ]; then
+          say "$os" ready
           unlink "$roots/$os.next"
           continue
         fi
         if [ ! -e "$new/$os.qcow2" ]; then
           echo "$os: no $os.qcow2 in $new"
+          kept "$os" failed "the build made no disk"
           unlink "$roots/$os.next"
           continue
         fi
@@ -57,6 +64,7 @@ let
         ln -sfn "$(readlink -f "$new/$os.qcow2")" "$dir/$os.qcow2.new"
         mv -T "$dir/$os.qcow2.new" "$dir/$os.qcow2"
         echo "$os: ready, $new"
+        say "$os" ready
         # the one before: the computers made from it have their own copy
         if [ -n "$old" ] && [ "$old" != "$new" ]; then
           NIX_REMOTE=local nix-store --delete "$old" || true

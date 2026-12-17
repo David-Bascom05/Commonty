@@ -4,8 +4,47 @@
 //! table (its presence; the key is never read), its edition once the CI
 //! executor activated a guest with it, and phones attached with USB
 //! debugging on, each named by a digest of the box key and its serial.
-use commonty_control_worker::protocol::{Edition, Observed};
+use commonty_control_worker::protocol::{Edition, ImageBuild, Observed, MOST_IMAGE_BUILDS};
 use std::{fs, path::Path};
+
+/// Where the box's image builders write each build's state, one
+/// `<use>-<name>.json` each (os/services/ci/images.nix, compute/images.nix)
+pub const IMAGE_BUILDS: &str = "/var/lib/commonty-image-builds";
+
+/// The builds' states the builders wrote: well formed ones only, at most
+/// MOST_IMAGE_BUILDS, sorted
+pub fn image_builds(dir: &Path) -> Vec<ImageBuild> {
+    let mut out: Vec<ImageBuild> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".json"))
+        .filter(|e| e.metadata().is_ok_and(|m| m.len() <= 4096))
+        .filter_map(|e| serde_json::from_slice::<ImageBuild>(&fs::read(e.path()).ok()?).ok())
+        .filter(ImageBuild::ok)
+        .collect();
+    out.sort();
+    out.dedup_by(|a, b| a.image == b.image && a.use_ == b.use_);
+    out.truncate(MOST_IMAGE_BUILDS);
+    out
+}
+
+/// The compute service's list of running computers whose image is behind
+pub const COMPUTE_BEHIND: &str = "/run/commonty-compute/behind.json";
+
+/// That list, when it reads and is well formed
+pub fn behind(file: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = fs::read(file)
+        .ok()
+        .filter(|b| b.len() <= 4096)
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    ids.retain(|i| i.len() == 16 && i.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    ids.sort();
+    ids.dedup();
+    ids.truncate(64);
+    ids
+}
 
 /// Where the CI executor writes the edition its Windows guest activated as
 pub const WINDOWS_EDITION: &str = "/var/lib/commonty-ci/windows-edition";
@@ -66,6 +105,8 @@ pub fn observe(root: &Path, box_key: &str) -> Observed {
         windows_edition,
         android,
         compute_images: crate::compute::images(&at(crate::compute::IMAGES)),
+        image_builds: image_builds(&at(IMAGE_BUILDS)),
+        compute_behind: behind(&at(COMPUTE_BEHIND)),
     }
 }
 
@@ -111,6 +152,21 @@ mod tests {
         assert_eq!(o.android.len(), 1);
         assert_ne!(o.android[0], "ABC123");
         assert_eq!(o.capabilities(), vec!["kvm", "gpu", "gpu:intel", "gpu:nvidia", "windows-licence"]);
+        assert!(o.image_builds.is_empty());
+        write(&dir, "var/lib/commonty-image-builds/computers-nixos.json", r#"{"image":"commonty/nixos","use":"computers","state":"ready","at":5}"#);
+        write(&dir, "var/lib/commonty-image-builds/ci-windows-lean.json",
+            r#"{"image":"commonty/windows-lean","use":"ci","state":"cannot","reason":"the box has no Windows licence of its own","at":6}"#);
+        write(&dir, "var/lib/commonty-image-builds/ci-bad.json", r#"{"image":"commonty/x","use":"ci","state":"done","at":1}"#);
+        write(&dir, "var/lib/commonty-image-builds/ci-junk.json", "not json");
+        let o = observe(&dir, "k");
+        o.validate().unwrap();
+        assert_eq!(o.image_builds.iter().map(|b| (b.image.as_str(), b.state.as_str())).collect::<Vec<_>>(),
+            vec![("commonty/nixos", "ready"), ("commonty/windows-lean", "cannot")]);
+        assert!(o.compute_behind.is_empty());
+        write(&dir, "run/commonty-compute/behind.json", r#"["fedcba9876543210","0123456789abcdef","nope"]"#);
+        let o = observe(&dir, "k");
+        o.validate().unwrap();
+        assert_eq!(o.compute_behind, vec!["0123456789abcdef", "fedcba9876543210"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 }

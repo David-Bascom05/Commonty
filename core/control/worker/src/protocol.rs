@@ -68,6 +68,51 @@ pub struct Observed {
     /// (os/services/compute/images.nix)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compute_images: Vec<String>,
+    /// how its builds of the library's images stand (docs/design/images.md,
+    /// Building), sorted by image and use
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_builds: Vec<ImageBuild>,
+    /// its running computers whose image has a newer version on it, sorted
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub compute_behind: Vec<String>,
+}
+
+/// One image's build on a box, as the box says: shown to its owner, and
+/// counted (ready ones) for the fleet's public images
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct ImageBuild {
+    /// the library's id, `owner/name`
+    pub image: String,
+    /// `ci` or `computers`
+    #[serde(rename = "use")]
+    pub use_: String,
+    /// BUILD_STATES
+    pub state: String,
+    /// why it waits, failed or cannot be built here, in the box's words
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// when the state was last written
+    pub at: u64,
+}
+
+pub const BUILD_STATES: &[&str] = &["waiting", "building", "ready", "failed", "cannot"];
+pub const MOST_IMAGE_BUILDS: usize = 32;
+
+impl ImageBuild {
+    pub fn ok(&self) -> bool {
+        let id = |s: &str| {
+            s.split_once('/').is_some_and(|(o, n)| {
+                let part = |p: &str| !p.is_empty() && p.len() <= 64 && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+                part(o) && part(n)
+            })
+        };
+        id(&self.image)
+            && matches!(self.use_.as_str(), "ci" | "computers")
+            && BUILD_STATES.contains(&self.state.as_str())
+            && self.reason.len() <= 200
+            && !self.reason.chars().any(char::is_control)
+    }
 }
 impl Observed {
     pub fn is_empty(&self) -> bool {
@@ -83,6 +128,12 @@ impl Observed {
             || (self.windows_edition.is_some() && !self.msdm)
             || self.compute_images.windows(2).any(|w| w[0] >= w[1])
             || self.compute_images.iter().any(|i| !crate::compute::OSES.contains(&i.as_str()))
+            || self.image_builds.len() > MOST_IMAGE_BUILDS
+            || self.image_builds.windows(2).any(|w| (&w[0].image, &w[0].use_) >= (&w[1].image, &w[1].use_))
+            || self.image_builds.iter().any(|b| !b.ok())
+            || self.compute_behind.len() > 64
+            || self.compute_behind.windows(2).any(|w| w[0] >= w[1])
+            || self.compute_behind.iter().any(|i| i.len() != 16 || !i.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
         {
             return Err("invalid observations".into());
         }

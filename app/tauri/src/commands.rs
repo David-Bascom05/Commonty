@@ -270,6 +270,8 @@ pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json:
         None => device.git(action),
         Some(space) => device.git_in((!space.is_empty()).then_some(space.as_str()), action),
     };
+    // the library's images with how they stand on boxes (images.rs)
+    let r = if what == "library" { r.map(|v| device.with_builds(v)) } else { r };
     // a page waits on every call it shows: the slow ones are said, to be fixed
     let took = began.elapsed().as_millis();
     // the copies within the recently viewed budget, behind the answer
