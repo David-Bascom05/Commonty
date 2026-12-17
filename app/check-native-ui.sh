@@ -43,6 +43,7 @@ run_case() {
     "XDG_CONFIG_HOME=$case_dir/config" "XDG_CACHE_HOME=$case_dir/cache"
     "XDG_CONFIG_DIRS=$case_dir/etc" "XDG_STATE_HOME=$case_dir/state"
     "XDG_RUNTIME_DIR=$case_dir/run" "TMPDIR=$case_dir/tmp" GDK_BACKEND=x11
+    PULSE_SERVER=none "GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX"
     WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
     WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe)
   if [[ $mode != smoke ]]; then
@@ -52,8 +53,22 @@ run_case() {
     grep -q 'refused' "$ui_logs/$mode-refused.log"
   fi
   local status=0
+  # a window that stops answering: every thread's stack of the app and its
+  # web process, once, into the logs (the cause of a hang, not just its time)
+  ( while sleep 5; do
+      grep -q 'the page stopped answering' "$ui_logs/$mode.log" 2>/dev/null || continue
+      command -v gdb > /dev/null || sudo -n apt-get install -y -q gdb > /dev/null 2>&1 || true
+      for p in $(pgrep -f "$app_binary --$mode") $(pgrep -x WebKitWebProces); do
+        echo "== stacks of $p ($(cat /proc/$p/comm 2>/dev/null))"
+        sudo -n gdb -p "$p" -batch -ex 'thread apply all bt 12' 2>/dev/null | grep -E '^(Thread|#)' || sudo -n cat /proc/$p/task/*/stack 2>/dev/null
+      done > "$ui_logs/$mode-stacks.log" 2>&1
+      break
+    done ) &
+  local watch=$!
   "${services[@]}" timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
     dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode.log" 2>&1 || status=$?
+  kill "$watch" 2>/dev/null || true
+  [[ -s "$ui_logs/$mode-stacks.log" ]] && { echo "--$mode stopped answering; stacks:" >&2; head -400 "$ui_logs/$mode-stacks.log" >&2; }
   if [[ $status != 0 ]]; then
     # the status says how it ended: 124 the time limit, 128+n a signal
     cat "$ui_logs/$mode.log" >&2; echo "--$mode ended with status $status" >&2; return 1

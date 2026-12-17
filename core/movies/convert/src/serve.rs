@@ -181,7 +181,11 @@ fn allowed(sh: &Shared, from: SocketAddr, port: u16, granted: bool) -> bool {
             let until = Instant::now() + Duration::from_secs(1);
             loop {
                 if granted || owned_by(pid, from.port(), port) { return true; }
-                if Instant::now() > until { return false; }
+                if Instant::now() > until {
+                    // said in the app's log: a refused ffmpeg reads nothing
+                    eprintln!("movies: a session refused a connection from {from}: not its ffmpeg's");
+                    return false;
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
         }

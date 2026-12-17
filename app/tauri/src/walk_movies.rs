@@ -39,6 +39,8 @@ fn import_state() -> Value {
 const TMDB_MS: u64 = 1500;
 // a TV on the network (movies.md, Casting): none unless a step says so
 static TV: AtomicBool = AtomicBool::new(false);
+// the film unreadable to ffmpeg: its conversion dies before a picture
+static CONVERT_DIES: AtomicBool = AtomicBool::new(false);
 // where each video stopped, and the player's sound, as the app keeps them
 static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
 static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
@@ -50,6 +52,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["moviesOpenFails"].as_bool() { OPEN_FAILS.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tv"].as_bool() { TV.store(on, Ordering::SeqCst); }
+    if let Some(on) = v["convertDies"].as_bool() { CONVERT_DIES.store(on, Ordering::SeqCst); }
     if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
 }
 
@@ -217,7 +220,9 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
             let copied = action["copy"].as_str().and_then(|how| crate::movies::copy_of(&f.tracks, how));
             let path = f.path.clone();
+            let dies = CONVERT_DIES.load(Ordering::SeqCst);
             let read: commonty_movies_convert::serve::Ranges = std::sync::Arc::new(move |at, len| {
+                if dies { return Err("the walk's film made unreadable".into()); }
                 use std::io::{Read, Seek, SeekFrom};
                 let mut file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
                 file.seek(SeekFrom::Start(at)).map_err(|e| e.to_string())?;
