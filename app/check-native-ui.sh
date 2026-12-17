@@ -5,7 +5,10 @@ app_binary=$(realpath "${1:-../target/debug/commonty-app}")
 ui_logs=${2:-"${RUNNER_TEMP:-/tmp}/commonty-native-ui"}
 mkdir -p "$ui_logs"
 ui_logs=$(realpath "$ui_logs")
-ui_root=$(mktemp -d)
+# the runs' files in memory: the runner's disk stalls everything on it for
+# up to a second at a time (its I/O pressure, in each case's -load.log), and
+# the steps' budgets are the app's, not the runner's disk
+ui_root=$(mktemp -d -p /dev/shm 2>/dev/null || mktemp -d)
 # D-Bus may start xdg-document-portal for a case, which mounts its FUSE
 # filesystem at that case's run/doc and outlives it: unmounted first, or
 # the removal fails on it and fails the check after every case passed
@@ -44,7 +47,10 @@ run_case() {
     "XDG_CONFIG_DIRS=$case_dir/etc" "XDG_STATE_HOME=$case_dir/state"
     "XDG_RUNTIME_DIR=$case_dir/run" "TMPDIR=$case_dir/tmp" GDK_BACKEND=x11
     PULSE_SERVER=none "GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX"
-    WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+    # composited, as people's windows are: without it a playing video's frame
+    # waits on the page while a pause on the page waits on that frame, and the
+    # window hangs (WebKitGTK 2.52 with GStreamer 1.24, 2026-12-17)
+    WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
     WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe)
   if [[ $mode != smoke ]]; then
     if env -u DISPLAY "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode-refused.log" 2>&1; then
@@ -65,9 +71,38 @@ run_case() {
       break
     done ) &
   local watch=$!
+  # the machine each second, beside the steps' own seconds: a step over its
+  # budget is matched with the runner's CPU (idle, stolen), its disk (time
+  # every task, or some task, stalled on I/O: /proc/pressure) and its busiest
+  # processes at that moment
+  ( stalled() { awk -v k="$2" '$1 == k { split($5, t, "="); print t[2] }' "/proc/pressure/$1" 2>/dev/null || echo 0; }
+    started=$SECONDS; read -r _ u0 n0 s0 i0 w0 _ _ t0 _ < /proc/stat
+    io0=$(stalled io some) iof0=$(stalled io full) cpu0=$(stalled cpu some)
+    while sleep 1; do
+      read -r _ u n s i w _ _ t _ < /proc/stat
+      io=$(stalled io some) iof=$(stalled io full) cpu=$(stalled cpu some)
+      all=$(( (u - u0) + (n - n0) + (s - s0) + (i - i0) + (w - w0) + (t - t0) ))
+      (( all > 0 )) || continue
+      idle=$(( 100 * (i - i0) / all )) steal=$(( 100 * (t - t0) / all ))
+      iosome=$(( (io - io0) / 1000 )) iofull=$(( (iof - iof0) / 1000 )) cpusome=$(( (cpu - cpu0) / 1000 ))
+      echo "$((SECONDS - started)) s: idle $idle%, steal $steal%, io stalled ${iosome} ms (all ${iofull} ms), cpu stalled ${cpusome} ms, load $(cut -d' ' -f1 /proc/loadavg)"
+      (( idle < 15 || steal > 5 || iosome > 200 )) && ps -eo pcpu=,stat=,comm= --sort=-pcpu | head -4 | sed 's/^/    /'
+      u0=$u n0=$n s0=$s i0=$i w0=$w t0=$t io0=$io iof0=$iof cpu0=$cpu
+    done > "$ui_logs/$mode-load.log" 2>&1 ) &
+  local load=$!
   "${services[@]}" timeout "$limit" xvfb-run -a -s "-screen 0 ${size}x24 -dpi 96" \
     dbus-run-session -- "${isolated[@]}" "$app_binary" "--$mode" > "$ui_logs/$mode.log" 2>&1 || status=$?
-  kill "$watch" 2>/dev/null || true
+  kill "$watch" "$load" 2>/dev/null || true
+  # each step over its budget, with the machine in the seconds around it
+  awk -v load="$ui_logs/$mode-load.log" '
+    BEGIN { while ((getline l < load) > 0) { split(l, f, " "); at[f[1]] = l } }
+    /did not hold/ { held = $0; next }
+    /^walk: [A-Za-z]+ \([0-9]+ s\)$/ {
+      n = $0; sub(/.*\(/, "", n); sub(/ s\)$/, "", n)
+      if (held != "") { print "--" $0 " " held; for (t = prev; t <= n; t++) if (t in at) print "    " at[t] }
+      held = ""; prev = n
+    }
+  ' "$ui_logs/$mode.log" >&2 || true
   [[ -s "$ui_logs/$mode-stacks.log" ]] && { echo "--$mode stopped answering; stacks:" >&2; head -400 "$ui_logs/$mode-stacks.log" >&2; }
   if [[ $status != 0 ]]; then
     # the status says how it ended: 124 the time limit, 128+n a signal

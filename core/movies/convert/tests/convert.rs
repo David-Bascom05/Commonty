@@ -417,11 +417,42 @@ fn a_matroska_file_is_rewrapped_as_it_is() {
         let mut media = 0;
         while let Some(p) = seg.next_piece().unwrap() { assert!(matches!(p, Piece::Media(_))); media += 1; }
         assert!(child.wait().unwrap().success());
-        // from the keyframe at four seconds: two GOPs of two seconds
-        assert!((1..=4).contains(&media), "{media}");
+        // from the keyframe at four seconds: four seconds in pieces of at
+        // most a second
+        assert!((4..=8).contains(&media), "{media}");
     }
     assert_eq!(Copy::from_byte(Copy { video: true, audio: true, hevc: true }.byte()), Copy { video: true, audio: true, hevc: true });
     assert_eq!(Copy::from_byte(6), Copy::default(), "nothing copied without the video");
+}
+
+// a film whose keyframes are ten seconds apart (Sintel's 1080p are): its
+// rewrap comes a second at a time, so the first picture waits on a second
+// of the film, not on the ten (12 MB) before the next keyframe
+#[test]
+fn a_rewrap_comes_a_second_at_a_time() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let src = std::env::temp_dir().join(format!("movies-gop-{}.mkv", std::process::id()));
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25:duration=12",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=12", "-c:v", "libx264", "-g", "250", "-keyint_min", "250", "-sc_threshold", "0", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-shortest"]).arg(&src).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_file(&src).ok();
+    let total = bytes.len() as u64;
+    let pid = Arc::new(OnceLock::new());
+    let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+        Arc::new(move |at, len| Ok(bytes[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+    let a = args_copying(&s.url, "mkv", Encoder::Software, Target::COPY, 0.0, None, None, Copy { video: true, audio: true, hevc: false }).unwrap();
+    let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    pid.set(child.id()).unwrap();
+    let mut seg = Segments::new(child.stdout.take().unwrap());
+    let Some(Piece::Init(_)) = seg.next_piece().unwrap() else { panic!("init first") };
+    let mut media = 0;
+    while let Some(p) = seg.next_piece().unwrap() { assert!(matches!(p, Piece::Media(_))); media += 1; }
+    assert!(child.wait().unwrap().success());
+    // twelve seconds, two keyframes: a piece a second, not one a keyframe
+    assert!(media >= 10, "{media} pieces");
 }
 
 // the text tracks of a Matroska file ffmpeg wrote (SRT and ASS), read from
