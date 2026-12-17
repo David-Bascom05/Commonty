@@ -55,7 +55,11 @@ is allowed). Security review, the same day: never silent access.
 
 - A program never allowed in a service is asked once, reads too: "<Program>
   wants to use <Service>", with Allow and Deny and its level from now on
-  chosen in the question. The Allow is remembered (agent.md, Remembered).
+  chosen in the question. The Allow is remembered (agent.md, Remembered),
+  and its level with it, in one write: only while the program is still
+  allowed (a Stop or a lock after the answer keeps neither), and always,
+  Default too, so the newest choice replaces an older one. A run asked at
+  Ask every time keeps nothing and shows no level to choose.
 - A program said no to is refused, reads and changes, at every level, until
   the app locks.
 - Once allowed, its level decides:
@@ -75,7 +79,12 @@ Allow everything                nothing asks, risky steps neither
 - Developer settings lists each program with its level in each service it
   used, and Stop. A level is kept with the program (agent.md, Remembered);
   a changed level ends the program's connections at once, so it holds from
-  the next request. Stop forgets the program, its Allow and its levels.
+  the next request. A connection's level is read after the program is
+  found allowed, under the lock a level change is written under, so one
+  admitted on the old level is always cut. Stop forgets the program, its
+  Allow and its levels.
+- Photos keeps its grant: at Ask every time it is asked once, as below Ask,
+  and its risky steps ask every time.
 - A list that cannot be trusted makes every program Ask: a level set to
   ask is never lost to a deleted key.
 
@@ -119,8 +128,11 @@ agent can tell it from a refusal by the person or a lock.
 Modelled in Lean (`proofs/model/Agent/Edge.lean`, `leveledEdge`): a service
 switched off serves nothing; a program said no to runs nothing; below Ask a
 request, a read too, runs only for a program allowed in the service, at Ask
-only on the run's own Allow; at Read nothing that changes runs; below All a
-risky request runs only once confirmed; nothing reaches an account action.
+only on the run's own Allow (Photos: on its Allow); at Read nothing that
+changes runs; below All a risky request runs only once confirmed; nothing
+reaches an account action. `Agent/Authorization.lean`, `keepLevel`: a level
+chosen with an Allow is kept only while the program's ticket is live, so a
+Stop or lock after the answer keeps none, and the newest choice wins.
 
 ## The services and their commands
 

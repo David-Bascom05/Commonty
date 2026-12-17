@@ -213,9 +213,10 @@ impl Kept {
         write(k, &key, &list, generation)
     }
 
-    /// `p` kept for `s`, the person's fresh Allow: with no key that checks,
-    /// a new list is begun under a new key, with this program alone
-    pub fn remember(&self, k: &dyn Keep, p: &Program, s: Service, g: Option<&Grant>) -> Result<(), String> {
+    /// `p` kept for `s`, the person's fresh Allow, with the level chosen with
+    /// it in the same write (Default too: the newest choice wins): with no
+    /// key that checks, a new list is begun under a new key, with this program alone
+    pub fn remember(&self, k: &dyn Keep, p: &Program, s: Service, g: Option<&Grant>, level: Level) -> Result<(), String> {
         if p.process.is_some() || p.digest.is_empty() {
             return Ok(());
         }
@@ -225,12 +226,13 @@ impl Kept {
         match programs.iter_mut().find(|x| x.is(p)) {
             Some(x) => {
                 x.services.insert(s, g.cloned());
+                x.levels.insert(s, level);
             }
             None => {
                 if programs.len() >= MOST_KEPT {
                     programs.remove(0);
                 }
-                programs.push(KeptProgram { path: p.path.clone(), digest: p.digest.clone(), services: BTreeMap::from([(s, g.cloned())]), levels: BTreeMap::new() });
+                programs.push(KeptProgram { path: p.path.clone(), digest: p.digest.clone(), services: BTreeMap::from([(s, g.cloned())]), levels: BTreeMap::from([(s, level)]) });
             }
         }
         write(k, &key, &list, generation)
@@ -380,7 +382,7 @@ mod tests {
     fn kept_across_sittings_until_stop() {
         let (k, kept, a) = (fake(), Kept::default(), prog(1));
         assert_eq!(kept.remembered(&k, &a, Service::Computers), None);
-        kept.remember(&k, &a, Service::Computers, None).unwrap();
+        kept.remember(&k, &a, Service::Computers, None, Level::Default).unwrap();
         assert_eq!(kept.remembered(&k, &a, Service::Computers), Some(None));
         assert_eq!(kept.remembered(&k, &a, Service::Git), None, "one service at a time");
         assert_eq!(kept.rows(&k).len(), 1);
@@ -397,7 +399,7 @@ mod tests {
         assert_eq!(kept.switches(&k), Some(None), "never set");
         kept.set_switches(&k, vec!["git".into()]).unwrap();
         assert_eq!(kept.switches(&k), Some(Some(vec!["git".to_string()])));
-        kept.remember(&k, &a, Service::Git, None).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
         assert_eq!(kept.switches(&k), Some(Some(vec!["git".to_string()])), "kept beside the programs");
         let list = std::fs::read_to_string(k.dir().join("kept")).unwrap();
         std::fs::write(k.dir().join("kept"), list.replace("[\"git\"]", "[\"git\",\"mail\"]")).unwrap();
@@ -405,7 +407,7 @@ mod tests {
         std::fs::remove_file(k.dir().join("kept")).unwrap();
         std::fs::remove_file(k.dir().join("key.sealed")).unwrap();
         assert_eq!(kept.switches(&k), None, "list and key deleted: every switch off");
-        kept.remember(&k, &a, Service::Git, None).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
         assert_eq!(kept.switches(&k), Some(Some(vec![])), "begun again: every switch off");
     }
 
@@ -425,12 +427,25 @@ mod tests {
         assert_eq!(kept.level(&k, &a, Service::Git), Level::Ask, "storage not read: Ask");
     }
 
+    // security review: the level chosen with an Allow is kept with it, and
+    // the newest choice wins, Default over an older, higher one too
+    #[test]
+    fn the_newest_level_wins() {
+        let (k, kept, a) = (fake(), Kept::default(), prog(1));
+        kept.set_level(&k, &a, Service::Git, Level::All).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
+        assert_eq!(kept.level(&k, &a, Service::Git), Level::Default);
+        kept.remember(&k, &a, Service::Mail, None, Level::Read).unwrap();
+        assert_eq!(kept.level(&k, &a, Service::Mail), Level::Read);
+        assert_eq!(kept.remembered(&k, &a, Service::Mail), Some(None), "kept with its Allow");
+    }
+
     #[test]
     fn a_program_known_by_its_process_is_never_kept() {
         let (k, kept) = (fake(), Kept::default());
         let mut p = prog(1);
         p.process = Some(commonty_agent::peer::Process { pid: 9, start: 1 });
-        kept.remember(&k, &p, Service::Git, None).unwrap();
+        kept.remember(&k, &p, Service::Git, None, Level::Default).unwrap();
         assert!(kept.rows(&k).is_empty());
     }
 
@@ -439,8 +454,8 @@ mod tests {
     #[test]
     fn older_copies_put_back_do_not_check() {
         let (k, kept, a, b) = (fake(), Kept::default(), prog(1), prog(2));
-        kept.remember(&k, &a, Service::Git, None).unwrap();
-        kept.remember(&k, &b, Service::Git, None).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
+        kept.remember(&k, &b, Service::Git, None, Level::Default).unwrap();
         let (old_list, old_key) = copy(&k);
         assert!(kept.forget(&k, &a.key()).unwrap());
         std::fs::write(k.dir().join("kept"), &old_list).unwrap();
@@ -448,7 +463,7 @@ mod tests {
         std::fs::write(k.dir().join("key.sealed"), &old_key).unwrap();
         assert_eq!(kept.remembered(&k, &a, Service::Git), None, "the old list with its old key: of an older generation");
         assert_eq!(kept.remembered(&k, &b, Service::Git), None);
-        kept.remember(&k, &b, Service::Git, None).unwrap();
+        kept.remember(&k, &b, Service::Git, None, Level::Default).unwrap();
         let (old_list, old_key) = copy(&k);
         kept.clear(&k).unwrap();
         assert!(!k.dir().join("kept").exists(), "turned off: the list is gone");
@@ -463,15 +478,15 @@ mod tests {
     #[test]
     fn a_missing_key_is_nothing_kept() {
         let (k, kept, a, b) = (fake(), Kept::default(), prog(1), prog(2));
-        kept.remember(&k, &a, Service::Git, None).unwrap();
-        kept.remember(&k, &b, Service::Git, None).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
+        kept.remember(&k, &b, Service::Git, None, Level::Default).unwrap();
         let (old_list, _) = copy(&k);
         std::fs::remove_file(k.dir().join("key.sealed")).unwrap();
         std::fs::write(k.dir().join("kept"), &old_list).unwrap();
         assert_eq!(kept.remembered(&k, &a, Service::Git), None);
         assert_eq!(kept.remembered(&k, &b, Service::Git), None);
         assert!(kept.rows(&k).is_empty());
-        kept.remember(&k, &a, Service::Git, None).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
         assert_eq!(kept.remembered(&k, &a, Service::Git), Some(None), "a fresh Allow");
         assert_eq!(kept.remembered(&k, &b, Service::Git), None, "and that one alone");
     }
@@ -480,7 +495,7 @@ mod tests {
     #[test]
     fn a_forged_file_is_nothing_kept() {
         let (k, kept, a) = (fake(), Kept::default(), prog(1));
-        kept.remember(&k, &prog(2), Service::Git, None).unwrap();
+        kept.remember(&k, &prog(2), Service::Git, None, Level::Default).unwrap();
         let programs = serde_json::to_value(vec![KeptProgram {
             path: a.path.clone(), digest: a.digest.clone(), services: BTreeMap::from([(Service::Git, None)]), levels: BTreeMap::new(),
         }]).unwrap();
@@ -493,7 +508,7 @@ mod tests {
     #[test]
     fn a_storage_error_means_nothing_kept() {
         let (k, kept, a) = (fake(), Kept::default(), prog(1));
-        kept.remember(&k, &a, Service::Git, None).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
         k.fail_read.store(true, Ordering::SeqCst);
         assert_eq!(kept.remembered(&k, &a, Service::Git), None);
         assert!(kept.rows(&k).is_empty());
@@ -506,14 +521,14 @@ mod tests {
     #[test]
     fn stop_and_turning_off_fail_closed() {
         let (k, kept, a, b) = (fake(), Kept::default(), prog(1), prog(2));
-        kept.remember(&k, &a, Service::Git, None).unwrap();
-        kept.remember(&k, &b, Service::Git, None).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
+        kept.remember(&k, &b, Service::Git, None, Level::Default).unwrap();
         k.fail_raise.store(true, Ordering::SeqCst);
         assert!(kept.forget(&k, &a.key()).is_err(), "Stop says it failed");
         assert_eq!(kept.remembered(&k, &a, Service::Git), None, "and the program is forgotten all the same");
         assert_eq!(kept.remembered(&k, &b, Service::Git), None, "with every other");
         k.fail_raise.store(false, Ordering::SeqCst);
-        kept.remember(&k, &a, Service::Git, None).unwrap();
+        kept.remember(&k, &a, Service::Git, None, Level::Default).unwrap();
         k.fail_raise.store(true, Ordering::SeqCst);
         assert!(kept.clear(&k).is_err(), "turning off says it failed");
         assert!(!k.dir().join("kept").exists(), "and nothing is kept");

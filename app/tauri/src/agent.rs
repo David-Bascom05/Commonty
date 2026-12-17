@@ -29,8 +29,10 @@ struct Asking {
     // what an Allow for Photos chose, by question, then by program
     chosen: BTreeMap<u64, Grant>,
     granted: BTreeMap<String, Grant>,
-    // the level chosen with an Allow (cli.md, Levels), by question
+    // the level chosen with an Allow (cli.md, Levels), by question, then by
+    // program until the door keeps it with the Allow (Backend::level_for)
     levels: BTreeMap<u64, commonty_agent::proto::Level>,
+    leveled: BTreeMap<String, commonty_agent::proto::Level>,
 }
 
 /// The app's agent: the door while it is on, and the questions waiting
@@ -51,7 +53,70 @@ pub struct Agent {
     // the switches in force, read once a sitting: checked inside a request's
     // phases, while the device's client is out serving it, so never read
     // through the client there
-    switched: Mutex<Option<(u64, Vec<String>)>>,
+    switched: Switched,
+    // one switch change at a time: each reads the list, changes one, keeps it
+    setting: Mutex<()>,
+}
+
+/// The switches in force for a sitting (epoch). Read through the client
+/// outside the lock (a request's phases check them while the client is out
+/// serving it); every change moves the generation on, so a read begun before
+/// a change never puts the old list back in force after it
+#[derive(Default)]
+struct Switched {
+    // the generation, and the list with the sitting it was read in
+    held: Mutex<(u64, Option<Sitting>)>,
+}
+
+type Sitting = (u64, Vec<String>);
+
+impl Switched {
+    fn get(&self, epoch: Option<u64>, read: impl FnOnce() -> Vec<String>) -> Vec<String> {
+        let generation = {
+            let h = guard(&self.held);
+            if let (Some(e), Some((at, on))) = (epoch, h.1.as_ref()) {
+                if e == *at {
+                    return on.clone();
+                }
+            }
+            h.0
+        };
+        let on = read();
+        let mut h = guard(&self.held);
+        if let (Some(e), true) = (epoch, h.0 == generation) {
+            h.1 = Some((e, on.clone()));
+        }
+        on
+    }
+
+    // while `write` keeps `on`, only what is on both before and after is in
+    // force: a switch turned off is off at once, one turned on once kept; a
+    // write that fails leaves the list to be read again
+    fn set(&self, epoch: Option<u64>, on: Vec<String>, write: impl FnOnce(Vec<String>) -> Result<(), String>) -> Result<(), String> {
+        {
+            let mut h = guard(&self.held);
+            h.0 = h.0.wrapping_add(1);
+            let before = match (epoch, h.1.take()) {
+                (Some(e), Some((at, l))) if at == e => l,
+                _ => Vec::new(),
+            };
+            h.1 = epoch.map(|e| (e, before.into_iter().filter(|n| on.contains(n)).collect()));
+        }
+        let r = write(on.clone());
+        let mut h = guard(&self.held);
+        h.0 = h.0.wrapping_add(1);
+        h.1 = match (&r, epoch) {
+            (Ok(()), Some(e)) => Some((e, on)),
+            _ => None,
+        };
+        r
+    }
+
+    fn clear(&self) {
+        let mut h = guard(&self.held);
+        h.0 = h.0.wrapping_add(1);
+        h.1 = None;
+    }
 }
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -125,16 +190,12 @@ impl Backend for AppBackend {
         if let Some(g) = a.chosen.remove(&id) {
             a.granted.insert(q.program().key(), g);
         }
-        let level = a.levels.remove(&id);
+        // kept by the door with the Allow, after its checks (Server::ask)
+        match (answer, a.levels.remove(&id)) {
+            (true, Some(l)) => a.leveled.insert(q.program().key(), l),
+            _ => a.leveled.remove(&q.program().key()),
+        };
         drop(a);
-        // the level chosen with the Allow, kept with the program
-        if let (true, Some(level), Question::Use { program, service }) = (answer, level, q) {
-            if level != commonty_agent::proto::Level::Default {
-                if let Err(e) = agent.kept.set_level(&AppKeep(&self.app), program, *service, level) {
-                    eprintln!("developer settings: the level not kept: {e}");
-                }
-            }
-        }
         tell(&self.app);
         answer
     }
@@ -176,12 +237,16 @@ impl Backend for AppBackend {
         }
     }
 
+    fn level_for(&self, q: &Question) -> Option<commonty_agent::proto::Level> {
+        guard(&self.app.state::<Agent>().asking).leveled.remove(&q.program().key())
+    }
+
     fn remembered(&self, p: &Program, s: Service) -> Option<Option<Grant>> {
         self.app.state::<Agent>().kept.remembered(&AppKeep(&self.app), p, s)
     }
 
-    fn remember(&self, p: &Program, s: Service, g: Option<&Grant>) {
-        if let Err(e) = self.app.state::<Agent>().kept.remember(&AppKeep(&self.app), p, s, g) {
+    fn remember(&self, p: &Program, s: Service, g: Option<&Grant>, level: commonty_agent::proto::Level) {
+        if let Err(e) = self.app.state::<Agent>().kept.remember(&AppKeep(&self.app), p, s, g, level) {
             eprintln!("developer settings: the Allow not kept: {e}");
         }
     }
@@ -443,8 +508,10 @@ impl Agent {
             let albums = if photos { device.photos_album_names() } else { Vec::new() };
             json!({ "id": id, "words": q.words(), "path": q.program().shown_path(),
                     "risk": matches!(q, Question::Risk { .. }), "photos": photos, "albums": albums,
-                    // a level is chosen with the Allow, for a program kept by its file
-                    "level": matches!(q, Question::Use { program, .. } if program.process.is_none()) })
+                    // a level is chosen with the Allow, for a program kept by its file;
+                    // not for a run asked at Ask, which keeps nothing
+                    "level": matches!(q, Question::Use { program, service } if program.process.is_none()
+                        && (*service == Service::Photos || self.kept.level(&AppKeep(app), program, *service) != commonty_agent::proto::Level::Ask)) })
         });
         let on = if device.settings().developer && device.session().is_some() { self.switches(app) } else { Vec::new() };
         let services: Vec<Value> = commonty_app_core::settings::AGENT_SERVICES.iter()
@@ -482,17 +549,7 @@ impl Agent {
     /// device that had Developer settings on before them, those it served
     /// then, kept now; when the list cannot be trusted, every one off
     fn switches(&self, app: &AppHandle) -> Vec<String> {
-        let epoch = app.state::<Device>().session();
-        if let (Some(e), Some((at, on))) = (epoch, guard(&self.switched).as_ref()) {
-            if e == *at {
-                return on.clone();
-            }
-        }
-        let on = self.read_switches(app);
-        if let Some(e) = epoch {
-            *guard(&self.switched) = Some((e, on.clone()));
-        }
-        on
+        self.switched.get(app.state::<Device>().session(), || self.read_switches(app))
     }
 
     fn read_switches(&self, app: &AppHandle) -> Vec<String> {
@@ -522,13 +579,13 @@ impl Agent {
     pub fn set_service(&self, app: &AppHandle, name: &str, on: bool) -> Result<(), String> {
         let device = app.state::<Device>();
         let service = service_of(name).ok_or("not a service")?;
+        let _one = guard(&self.setting);
         let mut list = self.switches(app);
         list.retain(|n| n != name);
         if on {
             list.push(name.to_string());
         }
-        *guard(&self.switched) = None;
-        self.kept.set_switches(&AppKeep(app), list.clone())?;
+        self.switched.set(device.session(), list.clone(), |l| self.kept.set_switches(&AppKeep(app), l))?;
         device.set_services(Some(list))?;
         if !on {
             if let Some(server) = guard(&self.server).clone() {
@@ -546,12 +603,12 @@ impl Agent {
         let program = guard(&self.server).clone().and_then(|s| s.program(key))
             .or_else(|| self.kept.program(&keep, key))
             .ok_or("no such program")?;
-        self.kept.set_level(&keep, &program, service, level)?;
-        // a lower level holds at once: the program's connections end
-        if let Some(server) = guard(&self.server).clone() {
-            let _ = server.cut_program(key);
+        // a lower level holds at once: the program's connections end, under
+        // the lock a connection reads its level under
+        match guard(&self.server).clone() {
+            Some(server) => server.level_changed(key, || self.kept.set_level(&keep, &program, service, level)),
+            None => self.kept.set_level(&keep, &program, service, level),
         }
-        Ok(())
     }
 
     /// Stop beside a program: cut off and forgotten. Fails closed (agent_kept.rs):
@@ -599,9 +656,10 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     commonty_git::lfs::install();
     agent.open(app)?;
     // turned on now: every service's switch starts off (cli.md)
-    *guard(&agent.switched) = None;
-    agent.kept.set_switches(&AppKeep(app), Vec::new())?;
+    let one = guard(&agent.setting);
+    agent.switched.set(device.session(), Vec::new(), |l| agent.kept.set_switches(&AppKeep(app), l))?;
     device.set_services(Some(Vec::new()))?;
+    drop(one);
     device.set_developer(true)?;
     Ok(agent.state(app))
 }
@@ -614,11 +672,43 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     // nothing kept for when it is turned on again: every program is asked
     // anew. Not turned off while that cannot be made sure
     agent.kept.clear(&AppKeep(app)).map_err(|e| format!("Developer settings stayed on: the remembered programs could not be cleared ({e}); try again"))?;
-    *guard(&agent.switched) = None;
+    agent.switched.clear();
     agent.close();
     device.set_developer(false)?;
     let to = install::bin_dir().map_err(|e| e.to_string())?;
     let home = install::home().map_err(|e| e.to_string())?;
     install::uninstall(&to, &home).map_err(|e| e.to_string())?;
     Ok(agent.state(app))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // security review: a reader that read the switches before a change
+    // never puts the old list back in force after it
+    #[test]
+    fn a_switch_turned_off_never_reads_as_on() {
+        let s = Switched::default();
+        let git = || vec!["git".to_string()];
+        assert_eq!(s.get(Some(1), git), git());
+        // read while it is being written: the old list on disk
+        s.set(Some(1), Vec::new(), |_| {
+            s.get(Some(1), git);
+            Ok(())
+        }).unwrap();
+        assert!(s.get(Some(1), git).is_empty(), "turned off between the clear and the write");
+        // read before the write, the cache filled after it
+        s.clear();
+        s.get(Some(1), || {
+            s.set(Some(1), Vec::new(), |_| Ok(())).unwrap();
+            git()
+        });
+        assert!(s.get(Some(1), git).is_empty(), "a read begun before the write");
+        // a write that fails leaves nothing in force from before it
+        s.clear();
+        s.get(Some(1), git);
+        assert!(s.set(Some(1), Vec::new(), |_| Err("no".into())).is_err());
+        assert_eq!(s.get(Some(1), || vec!["mail".to_string()]), vec!["mail".to_string()], "read again from what is kept");
+    }
 }

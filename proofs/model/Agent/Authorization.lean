@@ -129,4 +129,40 @@ theorem pending_lock_refuses_queued_phase (unlocked authorized : Bool)
 theorem withdrawn_scope_refuses_queued_phase (unlocked : Bool) (pending now deadline : Nat) :
     devicePhase unlocked pending now deadline false = false := by simp [devicePhase]
 
+/-! Levels chosen with an Allow (docs/design/cli.md, Levels; server.rs `ask` and
+`Backend::remember`). The level is kept with the Allow, in one write under the remembering
+lock that Stop also holds, and only when the asking program's ticket is still live there: a
+Stop or a lock between the answer and the save keeps no level. The newest choice replaces an
+older one, Default included. A run asked at Ask (`ask_once`) keeps nothing. -/
+
+def keepLevel (s : State) (kept : Program → Service → Option Level) (p : Program)
+    (service : Service) (t : Ticket) (yes : Bool) (lv : Level) : Program → Service → Option Level :=
+  if yes && phase (allow s p service) p service t then
+    fun q x => if q = p ∧ x = service then some lv else kept q x
+  else kept
+
+theorem stopped_keeps_no_level (s : State) (kept : Program → Service → Option Level) (p : Program)
+    (service : Service) (epoch : Nat) (yes : Bool) (lv : Level) (consistent : s.gateEpoch = s.session) :
+    keepLevel (stop s p) kept p service { epoch, revision := s.revision p } yes lv = kept := by
+  simp [keepLevel, stop_reapprove_refuses_old_ticket s p service epoch consistent]
+
+theorem locked_keeps_no_level (s : State) (kept : Program → Service → Option Level) (p : Program)
+    (service : Service) (t : Ticket) (yes : Bool) (lv : Level) (locked : s.session = none) :
+    keepLevel s kept p service t yes lv = kept := by
+  have h : phase (allow s p service) p service t = false :=
+    locked_refuses_phase (allow s p service) p service t (by simp [allow, locked])
+  simp [keepLevel, h]
+
+theorem denied_keeps_no_level (s : State) (kept : Program → Service → Option Level) (p : Program)
+    (service : Service) (t : Ticket) (lv : Level) :
+    keepLevel s kept p service t false lv = kept := by
+  simp [keepLevel]
+
+/-- The newest choice wins, whatever was kept before it (Default too). -/
+theorem newest_level_wins (s : State) (kept : Program → Service → Option Level) (p : Program)
+    (service : Service) (t : Ticket) (lv : Level)
+    (live : phase (allow s p service) p service t = true) :
+    keepLevel s kept p service t true lv p service = some lv := by
+  simp [keepLevel, live]
+
 end Agent.Authorization
