@@ -1094,6 +1094,12 @@ fn desktop() -> Vec<Step> {
         // resumed from the title, with a TV now on the network; the sound as left
         s("PlayerResume", r#"__w.world({ tv: true }).then(() => { [...document.querySelectorAll('.mv-shelf')].find((x) => x.querySelector('h2')?.textContent === 'Continue watching').querySelector('.mv-card[data-id="00000000000000000000000000000009"]').click(); setTimeout(() => document.querySelector('.mv-t-actions .mv-btn.white').click(), 800); })"#,
             r#"=!__mv.v().paused && __mv.v().currentTime >= 39 && Math.abs(__mv.v().volume - 0.4) < 0.01 && !__mv.b('Play on a TV').hidden"#),
+        // paused with every control showing, the TV's too, and a long film's
+        // time: at a phone's width the row still fits the window (the
+        // Whole screen button was pushed past its edge, 2026-12-17)
+        s("PlayerControlsFit", r#"(() => { __mv.b('Pause').click(); const p = __mv.p(); p.style.right = 'auto'; p.style.width = '390px'; setTimeout(() => document.querySelector('.mv-player .mv-volume').focus(), 300); })()"#,
+            r#"=(() => { const p = __mv.p(); document.querySelector('.mv-player .mv-time').textContent = '1:14:48 / 1:58:02'; const row = document.querySelector('.mv-c-row').getBoundingClientRect(), out = [...document.querySelectorAll('.mv-c-row > *')].filter((e) => !e.hidden && e.getBoundingClientRect().right > p.getBoundingClientRect().right + 1).map((e) => e.ariaLabel || e.className); window.__note = `${Math.round(row.width)} px row, past the edge: ${out.join(', ') || 'nothing'}`; const ok = document.activeElement?.classList.contains('mv-volume') && __mv.v().paused && !__mv.b('Play on a TV').hidden && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1' && !out.length; if (ok) { p.style.right = ''; p.style.width = ''; } return ok; })()"#),
+        s("PlayerControlsFitPlay", "__mv.b('Play').click()", "=!__mv.v().paused"),
         // past 95%: watched, and no longer to continue
         s("PlayerWatched", r#"(() => { const v = __mv.v(); v.currentTime = v.duration * 0.97; window.__mvAt = performance.now(); })()"#,
             r#"=performance.now() - window.__mvAt > 1500 && __mv.v().currentTime > __mv.v().duration * 0.965"#),

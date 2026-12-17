@@ -298,6 +298,28 @@ fn the_service_converts_what_it_is_given_by_range() {
     }
     assert_eq!(last, Some(Kind::Fail));
     assert!(t.join().unwrap().is_err());
+    // the app stops waiting after the first piece (it plays from
+    // elsewhere): the box says so, not "failed to fill whole buffer" as if
+    // its conversion had failed
+    let (box_side, service) = std::os::unix::net::UnixStream::pair().unwrap();
+    let t = std::thread::spawn(move || commonty_movies_convert::daemon::serve_one(service, "ffmpeg", Encoder::Software, None));
+    let mut w = box_side.try_clone().unwrap();
+    let mut r = std::io::BufReader::new(box_side.try_clone().unwrap());
+    write_frame(&mut w, Kind::Start, &Start { container: "mkv".into(), from_ms: 0, height: 480, kbps: 800, total: bytes.len() as u64, copy: 0, burn: 255 }.encode()).unwrap();
+    while let Some((k, b)) = read_frame(&mut r).unwrap() {
+        match k {
+            Kind::Range => {
+                let (id, at, len) = order::parse_range(&b).unwrap();
+                let end = (at + len).min(bytes.len() as u64) as usize;
+                write_frame(&mut w, Kind::Bytes, &order::with_id(id, &bytes[at as usize..end])).unwrap();
+            }
+            Kind::Piece => break,
+            k => panic!("{k:?}"),
+        }
+    }
+    box_side.shutdown(std::net::Shutdown::Both).unwrap();
+    let why = t.join().unwrap().unwrap_err();
+    assert!(why.starts_with("the app stopped waiting"), "{why}");
     // no Start: refused
     let (box_side, service) = std::os::unix::net::UnixStream::pair().unwrap();
     drop(box_side);
@@ -453,6 +475,46 @@ fn a_rewrap_comes_a_second_at_a_time() {
     assert!(child.wait().unwrap().success());
     // twelve seconds, two keyframes: a piece a second, not one a keyframe
     assert!(media >= 10, "{media} pieces");
+}
+
+// a big film's first picture reads little of it: ffmpeg's probe jumps from
+// the header to the index at the end and back, and each jump was answered
+// with four megabytes read from storage (from a box, seconds) before ffmpeg
+// saw its first byte
+#[test]
+fn a_first_picture_reads_little_of_a_big_film() {
+    use commonty_movies_convert::plan::{args_copying, Copy};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let src = std::env::temp_dir().join(format!("movies-big-{}.mkv", std::process::id()));
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=40",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=40", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "12M", "-g", "50", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-shortest"]).arg(&src).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_file(&src).ok();
+    assert!(bytes.len() > 20 << 20, "a big film: {} bytes", bytes.len());
+    let total = bytes.len() as u64;
+    let bytes = Arc::new(bytes);
+    for from in [30.0, 0.0] {
+        let read = Arc::new(AtomicU64::new(0));
+        let (r2, b2) = (read.clone(), bytes.clone());
+        let pid = Arc::new(OnceLock::new());
+        let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+            Arc::new(move |at, len| { r2.fetch_add(len, Ordering::SeqCst); Ok(b2[at as usize..(at + len).min(total) as usize].to_vec()) }), Peer::Process(pid.clone())).unwrap();
+        let a = args_copying(&s.url, "mkv", Encoder::Software, Target::COPY, from, None, None, Copy { video: true, audio: true, hevc: false }).unwrap();
+        let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        pid.set(child.id()).unwrap();
+        let mut seg = Segments::new(child.stdout.take().unwrap());
+        let Some(Piece::Init(_)) = seg.next_piece().unwrap() else { panic!("init first") };
+        let Some(Piece::Media(_)) = seg.next_piece().unwrap() else { panic!("a picture next") };
+        let got = read.load(Ordering::SeqCst);
+        let _ = child.kill();
+        let _ = child.wait();
+        // a second of this 12 Mbit/s film is 1.5 MB, the whole of it 23 MB (all
+        // of it was read before)
+        assert!(got < 6 << 20, "from {from} s: {} kB read for the first picture", got >> 10);
+    }
 }
 
 // the text tracks of a Matroska file ffmpeg wrote (SRT and ASS), read from

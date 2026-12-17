@@ -132,6 +132,17 @@
 .mv-ic.txt { font: 600 13px var(--mono); }
 .mv-ic.txt[aria-pressed="true"] { color: #7CCBA2; }
 .mv-time { font: 14px var(--mono); color: #CBD3DD; margin-left: 8px; }
+/* a phone's width: the row nearer the edges and tighter, the volume shorter,
+   and the time smaller and cut short before it pushes a button out of the row */
+.mv-player { container-type: inline-size; }
+@container (max-width: 560px) {
+  .mv-controls { padding: 16px 10px 10px; }
+  .mv-c-row { gap: 0; }
+  .mv-ic { width: 36px; }
+  .mv-time { flex: 0 1 auto; min-width: 0; margin-left: 4px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mv-c-row .grow { min-width: 0; }
+  .mv-sound:hover .mv-volume, .mv-sound:focus-within .mv-volume { width: 64px; margin: 0 4px; }
+}
 /* the bar: what has played, and lighter, what is here ahead of it */
 .mv-bar { position: relative; height: 18px; margin: 0 0 8px; }
 .mv-bar .rail { position: absolute; left: 0; right: 0; top: 7px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .22); overflow: hidden; }
