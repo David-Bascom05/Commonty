@@ -209,6 +209,20 @@ impl Library {
         Ok(moved)
     }
 
+    /// A raw entry as its own file says, once read (`raw::details`): a raw
+    /// one (an earlier version may have called it something else), the
+    /// size of its preview upright, its camera if none was known, and
+    /// dated by `redate`'s rule. Whether it moved.
+    pub fn raw_seen(&mut self, id: &[u8; 32], kind: &str, size: (u32, u32), camera: Option<String>, own: Option<(i64, Option<i16>)>) -> Result<bool, String> {
+        self.with(id, |i| {
+            i.media = 2;
+            i.kind = kind.to_string();
+            (i.width, i.height) = size;
+            if i.camera.is_none() { i.camera = camera; }
+        })?;
+        self.redate(id, own)
+    }
+
     pub fn set_trash_days(&mut self, days: u32) -> Result<(), String> {
         if days == 0 || days > MOST_TRASH_DAYS { return Err(format!("keep Trash between 1 and {MOST_TRASH_DAYS} days")); }
         self.trash_days = days;

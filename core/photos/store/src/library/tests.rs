@@ -655,3 +655,76 @@ fn the_dating_pass_moves_copy_dated_videos_and_frames_give_them_tiles() {
     one.purge(&b, T + 30, true, false).unwrap();
     assert!(!one.has_tile(&old));
 }
+
+// Camera raw: an import's NEF gets its grid picture from the JPEG it
+// carries, upright, dated by its own EXIF beside its JPEG twin. One an
+// earlier version left without a picture (and called something else) gets
+// one on the mending pass, its original read in two small parts, never
+// whole, and moved to the date the camera wrote
+#[test]
+fn raw_files_get_pictures_from_their_own_preview() {
+    #[derive(Default)]
+    struct Reads { m: Mem, whole: Mutex<Vec<String>>, ranged: Mutex<u64> }
+    impl Blobs for Reads {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.whole.lock().unwrap().push(n.to_string()); self.m.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.m.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.m.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.m.list(p) }
+        fn age(&self) -> Option<i64> { Some(0) }
+        fn get_range(&self, n: &str, at: u64, len: u64) -> Result<Vec<u8>, String> {
+            let all = self.m.get(n)?;
+            let (a, e) = ((at as usize).min(all.len()), ((at + len) as usize).min(all.len()));
+            *self.ranged.lock().unwrap() += (e - a) as u64;
+            Ok(all[a..e].to_vec())
+        }
+    }
+    let b = Reads::default();
+    let d = tempfile::tempdir().unwrap();
+    let mut one = device(d.path());
+    // a landscape preview, turned a quarter by the raw's orientation
+    let pic = image::RgbImage::from_fn(640, 480, |x, _| image::Rgb([(x / 3) as u8, 90, 200]));
+    let mut preview = Vec::new();
+    jpeg_encoder::Encoder::new(&mut preview, 85).encode(pic.as_raw(), 640, 480, jpeg_encoder::ColorType::Rgb).unwrap();
+    let nef = |seed: u8| { let mut n = commonty_photos_core::raw::sample(&preview, 6, "2024:09:29 21:41:45"); n.push(seed); n };
+    let when = exif::parse_local("2024:09:29 21:41:45").unwrap();
+    let a = ids(&one.add(&b, vec![up("DSC_6052.NEF", nef(1), T), up("DSC_6052.JPG", jpeg(1), when)], T).unwrap());
+    let raw = one.library().get(&a[0]).unwrap().clone();
+    assert_eq!((raw.media, raw.kind.as_str(), raw.taken, raw.width, raw.height), (2, "rawtiff", when, 480, 640));
+    assert_eq!(raw.camera.as_deref(), Some("NIKON Z 50"));
+    assert!(one.has_tile(&a[0]) && one.rawless().is_empty());
+    let screen = image::load_from_memory(&one.image(&b, Size::Screen, &a[0], false).unwrap()).unwrap();
+    assert_eq!((screen.width(), screen.height()), (480, 640), "upright");
+
+    // as an earlier version left one: no picture, dated by its copy, and
+    // called by another kind
+    let c = ids(&one.add(&b, vec![up("DSC_7000.NEF", nef(2), T)], T).unwrap())[0];
+    let hex = hex::encode(c);
+    one.packs.at.retain(|k, _| !k.ends_with(&hex));
+    let item = one.lib.items.get_mut(&hex).unwrap();
+    (item.media, item.kind, item.taken, item.width) = (0, "other".into(), when + 100 * 86_400, 0);
+    assert_eq!(one.rawless(), vec![c]);
+    b.whole.lock().unwrap().clear();
+    *b.ranged.lock().unwrap() = 0;
+    let p = one.raw_picture(&b, &c).unwrap().expect("its preview");
+    assert_eq!(p.jpeg, preview);
+    assert!(b.whole.lock().unwrap().is_empty(), "read whole: {:?}", b.whole.lock().unwrap());
+    assert!(*b.ranged.lock().unwrap() < nef(2).len() as u64 + preview.len() as u64 + 64);
+    let r = commonty_photos_render::picture(&p.jpeg, p.details.orientation.unwrap_or(1)).unwrap();
+    one.add_raw(&b, &c, &p, &r, T + 10).unwrap();
+    let item = one.library().get(&c).unwrap();
+    assert_eq!((item.media, item.kind.as_str(), item.taken, item.width, item.height), (2, "rawtiff", when, 480, 640));
+    assert!(one.has_tile(&c) && one.rawless().is_empty());
+    assert!(one.image(&b, Size::Grid, &c, false).unwrap().starts_with(&[0xff, 0xd8]));
+    // another device sees it too
+    let d2 = tempfile::tempdir().unwrap();
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    assert!(two.has_tile(&c) && two.library().get(&c).unwrap().media == 2);
+
+    // a raw with no preview it can draw (lossless data only) is none
+    let mut bare = nef(3);
+    bare[512 + 3] = 0xc3;
+    let x = ids(&one.add(&b, vec![up("DSC_7001.NEF", bare, T)], T).unwrap())[0];
+    assert!(!one.has_tile(&x));
+    assert!(one.raw_picture(&b, &x).unwrap().is_none());
+}

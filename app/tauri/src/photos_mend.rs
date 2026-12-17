@@ -1,7 +1,8 @@
 //! What an earlier version left for this one to mend in Photos (photos.md,
 //! Browsing): videos and HEIC dated by when their files were copied, read
 //! again for their own date, and given grid pictures from a frame of their
-//! own. In the background after an unlock, a few at a time, each read with
+//! own; camera raw files with no grid picture given one from the preview
+//! they carry, read from storage in two small parts. In the background after an unlock, a few at a time, each read with
 //! nothing held but a read of the library and each change written alone,
 //! so the window never waits; a lock or a failed read stops it, and the
 //! next unlock goes on from what is left (the entries say what is done).
@@ -19,6 +20,10 @@ const PAUSE: Duration = Duration::from_millis(400);
 // the entries no frame could be made of here, by this device's folder:
 // asked again only by another device (or once this one has ffmpeg 7.1)
 const TRIED: &str = "frames-tried";
+// the same for raw files with no preview this device draws, under the
+// version of the reader that tried: a newer reader asks again
+const RAW_TRIED: &str = "raw-tried";
+const RAW_READER: &str = "raw reader 1";
 
 struct Done;
 impl Drop for Done {
@@ -52,6 +57,7 @@ impl Device {
             std::thread::sleep(PAUSE);
         }
         if read > 0 { eprintln!("photos: {read} videos and HEIC dated from their own files, {moved} moved"); }
+        if !self.photos_mend_raw(&p, &b) { return; }
         if !crate::movies_convert::available() { return; }
         let tried_at = self.dir.join("photos").join(TRIED);
         let mut tried: HashSet<String> = std::fs::read_to_string(&tried_at).unwrap_or_default().lines().map(String::from).collect();
@@ -79,6 +85,43 @@ impl Device {
             }
         }
         if made > 0 { eprintln!("photos: {made} videos and HEIC given pictures of their own"); }
+    }
+}
+
+impl Device {
+    // Raw files with no grid picture, given one from their own preview;
+    // whether the pass went to its end (not stopped by a lock or a failed
+    // read or write)
+    fn photos_mend_raw(&self, p: &std::sync::RwLock<commonty_photos_store::Photos>, b: &crate::photos::Store) -> bool {
+        let tried_at = self.dir.join("photos").join(RAW_TRIED);
+        let kept = std::fs::read_to_string(&tried_at).unwrap_or_default();
+        let mut lines = kept.lines();
+        let mut tried: HashSet<String> = if lines.next() == Some(RAW_READER) { lines.map(String::from).collect() } else { HashSet::new() };
+        let ids: Vec<[u8; 32]> = p.read().unwrap_or_else(|e| e.into_inner()).rawless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
+        let mut made = 0usize;
+        for (n, id) in ids.into_iter().enumerate() {
+            if self.photos_unlocked().is_err() { return false; }
+            if n > 0 && n % BATCH == 0 { std::thread::sleep(PAUSE); }
+            let got = p.read().unwrap_or_else(|e| e.into_inner()).raw_picture(b, &id);
+            let picture = match got {
+                Ok(Some(pic)) => commonty_photos_render::picture(&pic.jpeg, pic.details.orientation.unwrap_or(1)).ok().map(|r| (pic, r)),
+                Ok(None) => None,
+                Err(e) => { eprintln!("photos: raw pictures stopped, {made} made: {e}"); return false; }
+            };
+            let Some((pic, r)) = picture else {
+                tried.insert(hex::encode(id));
+                let list: Vec<&str> = std::iter::once(RAW_READER).chain(tried.iter().map(String::as_str)).collect();
+                let _ = std::fs::write(&tried_at, list.join("\n"));
+                continue;
+            };
+            let _one = crate::photos::writer();
+            match p.write().unwrap_or_else(|e| e.into_inner()).add_raw(b, &id, &pic, &r, crate::device::now() as i64) {
+                Ok(()) => made += 1,
+                Err(e) => { eprintln!("photos: raw pictures stopped, {made} made: {e}"); return false; }
+            }
+        }
+        if made > 0 { eprintln!("photos: {made} raw files given pictures from their own previews"); }
+        true
     }
 }
 

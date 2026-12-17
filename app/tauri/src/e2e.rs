@@ -968,11 +968,22 @@ fn photos_import_ente_with_its_key_and_takeout() {
     std::fs::write(t.join("Trip/IMG_9.PNG"), b"nine").unwrap();
     std::fs::write(t.join("Trip/IMG_9.PNG.json"), br#"{"photoTakenTime":{"timestamp":"1500000000"},"description":"a day"}"#).unwrap();
     std::fs::write(t.join("Trip/metadata.json"), br#"{"title":"Summer trip"}"#).unwrap();
+    // a camera's raw file beside its JPEG: its own grid picture, from the
+    // JPEG it carries, dated by its own EXIF
+    let preview = commonty_photos_render::sample(640, 480, 40);
+    std::fs::write(t.join("Trip/DSC_6052.NEF"), commonty_photos_core::raw::sample(&preview, 1, "2024:09:29 21:41:45")).unwrap();
     laptop.photos_import_picked("takeout", vec![t]);
     let found = laptop.photos_import_plan("takeout", None).unwrap();
     laptop.photos_import_run(found);
     let albums = ask(serde_json::json!({ "do": "albums" }));
-    assert!(albums.as_array().unwrap().iter().any(|a| a["name"] == "Summer trip" && a["count"] == 1));
+    assert!(albums.as_array().unwrap().iter().any(|a| a["name"] == "Summer trip" && a["count"] == 2));
+    let when = commonty_photos_core::exif::parse_local("2024:09:29 21:41:45").unwrap();
+    let month = ask(serde_json::json!({ "do": "month", "month": 202409 }));
+    let nef = month.as_array().unwrap().iter().find(|e| e["taken"] == when).expect("the raw file under its own month");
+    assert_eq!((nef["media"].as_u64(), nef["tile"].as_bool()), (Some(2), Some(true)), "{nef}");
+    let token = ask(serde_json::json!({ "do": "session" }))["token"].as_str().unwrap().to_string();
+    let (tile, _, _) = laptop.photo_bytes(&format!("/{token}/g/{}", nef["id"].as_str().unwrap())).unwrap();
+    assert!(tile.starts_with(&[0xff, 0xd8]));
     // locked: nothing to plan
     laptop.lock(Why::Asked);
     assert!(laptop.photos_import_plan("takeout", None).is_err());
@@ -1027,3 +1038,4 @@ fn photos_backup_sends_new_files_once_and_one_way() {
     assert_eq!(count(), 3);
     assert_eq!(laptop.photos_backup_remove(0).unwrap()["folders"].as_array().unwrap().len(), 0);
 }
+

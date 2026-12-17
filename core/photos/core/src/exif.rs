@@ -17,15 +17,25 @@ pub struct Details {
     pub orientation: Option<u16>,
 }
 
-/// The details of a JPEG, or of a TIFF-based raw file.
+/// The details of a JPEG, HEIC or camera raw file; a raw's preview fills
+/// in what the raw itself does not say (`raw::details`).
 pub fn read(file: &[u8]) -> Details {
+    match crate::raw::form(file) {
+        Some(_) => crate::raw::details(file, crate::raw::preview(file)),
+        None => read_own(file),
+    }
+}
+
+/// The details a file itself keeps, its raw's preview left out.
+pub fn read_own(file: &[u8]) -> Details {
+    if crate::raw::form(file) == Some(crate::raw::Form::Cr3) { return cr3(file).unwrap_or_default(); }
     match tiff_of(file) { Some(t) => tiff(t).unwrap_or_default(), None => Details::default() }
 }
 
 // the EXIF TIFF block: a JPEG's APP1 "Exif", a HEIC's Exif item, or the
-// file itself if a TIFF
+// file itself if a TIFF (or a raw file built as one: ORF, RW2)
 fn tiff_of(b: &[u8]) -> Option<&[u8]> {
-    if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") { return Some(b); }
+    if matches!(crate::raw::form(b), Some(crate::raw::Form::Tiff { .. })) { return Some(b); }
     if b.get(4..8) == Some(b"ftyp") { return heic_exif(b); }
     if !b.starts_with(&[0xff, 0xd8]) { return None; }
     let mut i = 2;
@@ -168,17 +178,7 @@ fn tiff(b: &[u8]) -> Option<Details> {
             _ => {}
         }
     }
-    if let Some(at) = exif {
-        for (tag, kind, count, place) in t.ifd(at as usize) {
-            match tag {
-                0x9003 => when = t.text(place, count),
-                0x9011 => offset = t.text(place, count),
-                0xa002 => d.width = t.number(kind, place),
-                0xa003 => d.height = t.number(kind, place),
-                _ => {}
-            }
-        }
-    }
+    if let Some(at) = exif { exif_tags(&t, at as usize, &mut d, &mut when, &mut offset); }
     if let Some(at) = gps {
         let (mut lat, mut lon, mut lat_ref, mut lon_ref) = (None, None, None, None);
         for (tag, kind, count, place) in t.ifd(at as usize) {
@@ -203,44 +203,54 @@ fn tiff(b: &[u8]) -> Option<Details> {
         (Some(m), Some(n)) => Some(format!("{m} {n}")),
         (m, n) => m.or(n),
     };
+    dated(&mut d, when, offset);
+    Some(d)
+}
+
+// the Exif IFD's date, offset and size
+fn exif_tags(t: &T, at: usize, d: &mut Details, when: &mut Option<String>, offset: &mut Option<String>) {
+    for (tag, kind, count, place) in t.ifd(at) {
+        match tag {
+            0x9003 => *when = t.text(place, count),
+            0x9011 => *offset = t.text(place, count),
+            0xa002 => d.width = t.number(kind, place),
+            0xa003 => d.height = t.number(kind, place),
+            _ => {}
+        }
+    }
+}
+
+fn dated(d: &mut Details, when: Option<String>, offset: Option<String>) {
     d.offset_minutes = offset.as_deref().and_then(parse_offset);
     if let Some(local) = when.as_deref().and_then(parse_local) {
         d.taken = Some(local - i64::from(d.offset_minutes.unwrap_or(0)) * 60);
     }
+}
+
+// A CR3's details, from Canon's uuid box in its moov: CMT1 is a TIFF of its
+// IFD0 (camera, orientation), CMT2 one whose first IFD is its Exif IFD
+fn cr3(b: &[u8]) -> Option<Details> {
+    use crate::raw::{boxes, CANON_META};
+    let total = b.len() as u64;
+    let (_, moov, len) = boxes(b, 0, total).into_iter().find(|(k, _, _)| k == b"moov")?;
+    let (_, meta, mlen) = boxes(b, moov, moov as u64 + len).into_iter()
+        .find(|(k, at, _)| k == b"uuid" && b.get(*at..at.saturating_add(16)) == Some(&CANON_META[..]))?;
+    let cmt = |name: &[u8; 4]| boxes(b, meta.saturating_add(16), meta as u64 + mlen).into_iter()
+        .find(|(k, _, _)| k == name).and_then(|(_, at, l)| b.get(at..at.checked_add(usize::try_from(l).ok()?)?));
+    let mut d = cmt(b"CMT1").and_then(tiff).unwrap_or_default();
+    if let Some(c) = cmt(b"CMT2") {
+        let le = match c.get(..2)? { b"II" => true, b"MM" => false, _ => return Some(d) };
+        let t = T { b: c, le };
+        let (mut when, mut offset) = (None, None);
+        exif_tags(&t, t.u32(4)? as usize, &mut d, &mut when, &mut offset);
+        if when.is_some() { dated(&mut d, when, offset); }
+    }
     Some(d)
 }
 
-/// The largest JPEG preview a TIFF-based raw file carries (IFD0, its next
-/// IFDs and SubIFDs): what its thumbnail is made from, as cameras show it.
-pub fn raw_preview(file: &[u8]) -> Option<&[u8]> {
-    let le = match file.get(..4)? { b"II*\0" => true, b"MM\0*" => false, _ => return None };
-    let t = T { b: file, le };
-    let mut todo = vec![t.u32(4)? as usize];
-    let mut seen = std::collections::BTreeSet::new();
-    let mut best: Option<&[u8]> = None;
-    while let Some(at) = todo.pop() {
-        if at == 0 || !seen.insert(at) || seen.len() > 64 { continue; }
-        let entries = t.ifd(at);
-        let (mut off, mut len) = (None, None);
-        for (tag, kind, count, place) in &entries {
-            match tag {
-                0x0201 => off = t.number(*kind, *place),
-                0x0202 => len = t.number(*kind, *place),
-                0x014a => for k in 0..(*count).min(16) as usize {
-                    if let Some(sub) = t.u32(place + 4 * k) { todo.push(sub as usize); }
-                },
-                _ => {}
-            }
-        }
-        if let (Some(o), Some(l)) = (off, len) {
-            if let Some(j) = file.get(o as usize..(o as usize).saturating_add(l as usize)) {
-                if j.starts_with(&[0xff, 0xd8]) && best.is_none_or(|b| j.len() > b.len()) { best = Some(j); }
-            }
-        }
-        if let Some(next) = t.u16(at).and_then(|n| t.u32(at + 2 + usize::from(n) * 12)) { todo.push(next as usize); }
-    }
-    best
-}
+/// The largest JPEG preview a raw file carries (`raw::preview`): what its
+/// thumbnail is made from, as cameras show it.
+pub fn raw_preview(file: &[u8]) -> Option<&[u8]> { crate::raw::preview(file) }
 
 /// "+05:30" to minutes.
 pub fn parse_offset(s: &str) -> Option<i16> {
@@ -366,27 +376,25 @@ pub(crate) mod tests {
     #[test]
     fn a_raw_files_largest_preview() {
         // IFD0 with a small preview and a SubIFD with a larger one
+        let (small, large) = (crate::raw::tests::jpeg(70), crate::raw::tests::jpeg(200));
         let mut b = b"II*\0\x08\0\0\0".to_vec();
-        let entry = |b: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
-            b.extend_from_slice(&tag.to_le_bytes()); b.extend_from_slice(&kind.to_le_bytes());
-            b.extend_from_slice(&count.to_le_bytes()); b.extend_from_slice(&value.to_le_bytes());
-        };
+        let entry = |b: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| crate::raw::tests::entry(b, true, tag, kind, count, value);
         b.extend_from_slice(&3u16.to_le_bytes());
         entry(&mut b, 0x0201, 4, 1, 100);
-        entry(&mut b, 0x0202, 4, 1, 4);
+        entry(&mut b, 0x0202, 4, 1, small.len() as u32);
         entry(&mut b, 0x014a, 4, 1, 60);
         b.extend_from_slice(&0u32.to_le_bytes());
         b.resize(60, 0);
         b.extend_from_slice(&2u16.to_le_bytes());
-        entry(&mut b, 0x0201, 4, 1, 120);
-        entry(&mut b, 0x0202, 4, 1, 8);
+        entry(&mut b, 0x0201, 4, 1, 200);
+        entry(&mut b, 0x0202, 4, 1, large.len() as u32);
         b.extend_from_slice(&0u32.to_le_bytes());
         b.resize(100, 0);
-        b.extend_from_slice(&[0xff, 0xd8, 0xff, 0xd9]);
-        b.resize(120, 0);
-        b.extend_from_slice(&[0xff, 0xd8, 0xff, 0xe0, 1, 2, 0xff, 0xd9]);
-        assert_eq!(raw_preview(&b), Some(&b[120..128]));
-        assert_eq!(raw_preview(&b[..110]), Some(&b[100..104]));
+        b.extend_from_slice(&small);
+        b.resize(200, 0);
+        b.extend_from_slice(&large);
+        assert_eq!(raw_preview(&b), Some(&large[..]));
+        assert_eq!(raw_preview(&b[..250]), Some(&small[..]), "the larger one cut short");
         assert_eq!(raw_preview(b"not raw"), None);
     }
 
