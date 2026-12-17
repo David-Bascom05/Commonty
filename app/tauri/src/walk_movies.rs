@@ -41,6 +41,8 @@ const TMDB_MS: u64 = 1500;
 static TV: AtomicBool = AtomicBool::new(false);
 // the film unreadable to ffmpeg: its conversion dies before a picture
 static CONVERT_DIES: AtomicBool = AtomicBool::new(false);
+// a conversion's answer held back until a step lets it go
+static CONVERT_HOLD: AtomicBool = AtomicBool::new(false);
 // where each video stopped, and the player's sound, as the app keeps them
 static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
 static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
@@ -53,6 +55,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tv"].as_bool() { TV.store(on, Ordering::SeqCst); }
     if let Some(on) = v["convertDies"].as_bool() { CONVERT_DIES.store(on, Ordering::SeqCst); }
+    if let Some(on) = v["convertHold"].as_bool() { CONVERT_HOLD.store(on, Ordering::SeqCst); }
     if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
 }
 
@@ -234,6 +237,8 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
             let (pieces, stop) = crate::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
             let session = crate::movies_convert::keep_session(pieces, stop)?;
+            let held = std::time::Instant::now();
+            while CONVERT_HOLD.load(Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
             Ok(json!({ "session": session, "mime": mime, "from": from, "offset": offset, "on": "here", "copied": copied.is_some() }))
         }

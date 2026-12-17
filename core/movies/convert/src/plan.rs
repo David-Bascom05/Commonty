@@ -173,7 +173,10 @@ fn copy_args(input: &str, container: &str, from: f64, audio: Option<u32>, copy: 
     // from the start, where a B-frame's or a sound's priming time before 0
     // would be written as a time near 2^64
     let discont = if from > 0.0 { "+frag_discont" } else { "" };
-    a.extend([format!("{MOVFLAGS}+delay_moov{discont}"), "pipe:1".into()]);
+    // a fragment each second too, not only at each keyframe: a film's
+    // keyframes can be ten seconds (12 MB at 1080p) apart, and the first
+    // picture waited on all of it
+    a.extend([format!("{MOVFLAGS}+delay_moov{discont}"), "-frag_duration".into(), "1000000".into(), "pipe:1".into()]);
     Ok(a)
 }
 

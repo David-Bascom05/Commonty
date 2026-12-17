@@ -12,6 +12,15 @@ pub fn wanted(args: &[String]) -> Option<&'static str> {
     ["--walk", "--frame-test", "--agent-test"].into_iter().find(|t| args.iter().any(|a| a == t))
 }
 
+/// Why a walk may not run with compositing off: its videos' frames then
+/// wait on the page while a pause or a seek on the page waits on a frame, and
+/// the window hangs now and then (WebKitGTK 2.52 with GStreamer 1.24, seen on
+/// the CI's Ubuntu, 2026-12-17). People's windows are composited.
+pub fn uncomposited(test: &str, off: Option<OsString>) -> Option<String> {
+    (test == "--walk" && off.is_some_and(|v| !v.is_empty() && v != "0"))
+        .then(|| "WEBKIT_DISABLE_COMPOSITING_MODE is set: a playing video and the page can wait on each other and hang the window".into())
+}
+
 /// The display number of an X display name (`:99`, `:99.0`,
 /// `unix:99`); never one over the network
 pub fn display_number(display: &str) -> Option<u32> {
@@ -100,6 +109,9 @@ pub fn isolate() -> Option<PathBuf> {
     if !xvfb_serves(&cmdlines(), n) {
         refuse(format!("DISPLAY {display:?} is not an Xvfb: it could be a real screen (run under xvfb-run)"));
     }
+    if let Some(why) = uncomposited(test, std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE")) {
+        refuse(why);
+    }
     let root = fresh_root().unwrap_or_else(|e| refuse(e));
     let moved = folders(&root);
     for (_, dir) in &moved {
@@ -125,6 +137,16 @@ pub fn isolate() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // a walk asked to run uncomposited is refused; other checks, and a walk
+    // composited, are not
+    #[test]
+    fn a_walk_runs_composited() {
+        assert!(uncomposited("--walk", Some("1".into())).is_some());
+        assert!(uncomposited("--walk", None).is_none());
+        assert!(uncomposited("--walk", Some("0".into())).is_none());
+        assert!(uncomposited("--frame-test", Some("1".into())).is_none());
+    }
 
     fn within(inner: &Path, outer: &Path) -> bool {
         inner.starts_with(outer)
