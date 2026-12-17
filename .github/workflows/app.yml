@@ -347,9 +347,12 @@ jobs:
           ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov
       - name: The .deb
         run: |
-          deb=$(find bundle -name '*.deb' | head -1)
+          deb=$(find bundle -name 'Commonty_*.deb')
+          [ "$(echo "$deb" | wc -l)" = 1 ] && [ -n "$deb" ] || { echo "not one .deb: $deb" >&2; exit 1; }
           docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh deb "/w/$deb" /w/samples
       - name: The AppImage
         run: |
-          img=$(find bundle -name '*.AppImage' | head -1)
+          # the app's own: the bundle also holds linuxdeploy's AppImages (appimage/tools)
+          img=$(find bundle -name 'Commonty_*.AppImage' -not -path '*/tools/*')
+          [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
           docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh appimage "/w/$img" /w/samples
