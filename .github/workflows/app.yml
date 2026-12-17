@@ -66,10 +66,11 @@ jobs:
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 .github/changes.py "$BASE" "$HEAD"
-      # A tree is proven when an earlier run of this repository's own (not a
-      # fork's) tested it and passed: app-required leaves a
-      # proven-app-<tree>-<job> artifact. Nothing but a pull request tests a
-      # proven tree again: not a merge, a tag, a dispatch or the merge queue.
+      # A tree is proven when an earlier run of app.yml on main, or on a queue
+      # branch the queue dispatched, tested that very commit's tree and passed:
+      # app-required leaves a proven-app-<tree>-<job> artifact, and
+      # .github/proven.py checks the run behind it. Nothing but a pull request
+      # tests a proven tree again: not a merge, a tag, a dispatch or the queue.
       - id: proven
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,13 +79,12 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           for job in test android; do
-            n=0
+            proven=false
             if [ "$LOOKUP" = true ]; then
-              n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=proven-app-$tree-$job&per_page=100" \
-                --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length') || n=0
+              proven=$(python3 .github/proven.py "$tree" "$job")
             fi
-            echo "$job proven for tree $tree: $n run(s)"
-            echo "${job}_proven=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "$job proven for tree $tree: $proven"
+            echo "${job}_proven=$proven" >> "$GITHUB_OUTPUT"
           done
 
   app-required:

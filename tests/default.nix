@@ -206,7 +206,7 @@ in
         ];
       }
       ''
-        bash ${./ci/queue.sh} ${../.github/queue.py} ${./ci/queue-github.py} > log
+        bash ${./ci/queue.sh} ${../.github/queue.py} ${./ci/queue-github.py} ${../.github/proven.py} > log
         cat log
         mv log $out
       '';

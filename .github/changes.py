@@ -68,8 +68,9 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
              "core/updates/core", "core/ci/core"]
 
 JOBS = {
-    "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml"],
-    "android": SHARED + RUST + ANDROID + [".github/workflows/app.yml"],
+    "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml",
+                                  ".github/proven.py"],
+    "android": SHARED + RUST + ANDROID + [".github/workflows/app.yml", ".github/proven.py"],
     "proofs_current": SHARED + EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
     "proofs_models": SHARED + ["proofs/model", ".github/workflows/proofs.yml"],
     "proofs_code": SHARED + ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],

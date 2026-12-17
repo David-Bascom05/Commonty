@@ -716,9 +716,14 @@ How it works:
   the branch's (`CHANGES_TREE`), so each combination runs what all its pull
   requests together need. A newer build of a branch cancels the runs of the
   older one.
-- A combination passes when the latest run of each workflow on that exact
-  commit succeeded and its gate check (`app-required`, `os-required`,
-  `proofs-required`, `cargo-deny`, from GitHub Actions) is green.
+- A combination passes when the run of each workflow the queue itself
+  dispatched on that exact commit succeeded and that run's own gate check
+  (`app-required`, `os-required`, `proofs-required`, `cargo-deny`, from
+  GitHub Actions) is green. The queue writes the ids of its runs, with the
+  base it gave them, in a `queue-runs` check on the commit (only a workflow
+  here can write a check); a run anyone else dispatches on the branch, or
+  with another base, counts for nothing. A cancelled run is asked for again:
+  a cancel is not a result.
 - When the combinations up to some pull request have all passed, those pull
   requests merge, in order, each with a merge commit, as soon as they pass;
   the ones still running carry on, since their base is the same tree.
@@ -739,9 +744,13 @@ How it works:
   back, with the new head.
 - Main moved by anything but the queue: every combination is built again on
   it.
-- A tree already proven (app.yml's `proven-app-<tree>-<job>`) is not tested
-  again on a queue branch: queue/A of a pull request up to date with main is
-  the tree its own run passed.
+- A tree already proven is not tested again (`.github/proven.py`): a
+  `proven-app-<tree>-<job>` artifact counts only from a successful run of
+  `app.yml` on main, or on a queue branch dispatched by the queue (GitHub
+  Actions' own token), whose commit is that very tree. An artifact of that
+  name from any other workflow, branch, dispatcher, failed run or tree
+  proves nothing. A pull request's own runs prove nothing either: they test
+  a merge GitHub made, not a commit, and can change `app.yml`.
 - After merging, main's runs: merges by GitHub's own token start no push
   runs, so the driver dispatches the four workflows on main once, measured
   from the main before. Their trees are proven, so app only builds its tests

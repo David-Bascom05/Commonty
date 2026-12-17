@@ -26,12 +26,17 @@ HOURS = float(os.environ.get("QUEUE_HOURS", "5.5"))
 # pushes and merges: a token that may change workflow files, when there is
 # one (GitHub's own token may not); checks and dispatches: GitHub's own
 WRITER = os.environ.get("QUEUE_TOKEN") or ""
-LABEL, FAILED, CHECK = "queue", "queue-failed", "queue-tested"
+LABEL, FAILED, CHECK, RUNS = "queue", "queue-failed", "queue-tested", "queue-runs"
+POLL_DISPATCH = float(os.environ.get("QUEUE_POLL_DISPATCH", "2"))
 # each workflow that gates main, and its gate job
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
          "proofs.yml": "proofs-required", "deps.yml": "cargo-deny"}
 ACTIONS_APP = "github-actions"
 SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+
+
+def workflow(run):
+    return os.path.basename(run.get("path", "").split("@")[0])
 
 
 class Fatal(Exception):
@@ -219,42 +224,85 @@ class Queue:
                          f"were of the old head, so it is queued again, at the back.")
 
     def dispatch(self, sha, ref, base, wfs=GATES):
+        ids = {}
         for wf in wfs:
             log(f"dispatch {wf} on {ref} ({sha[:12]}, base {base[:12]})")
-            api(f"repos/{REPO}/actions/workflows/{wf}/dispatches", "POST", {"ref": ref, "inputs": {"base": base}})
+            out = api(f"repos/{REPO}/actions/workflows/{wf}/dispatches", "POST", {"ref": ref, "inputs": {"base": base}})
             self.dispatched[(sha, wf)] = time.time()
+            if out and out.get("workflow_run_id"):
+                ids[wf] = out["workflow_run_id"]
+        return ids
+
+    # The runs a combination is judged by are the ones this queue dispatched,
+    # with the base its commit was built on: their ids go in a queue-runs
+    # check on the commit, which only a workflow here can write. A run
+    # anyone else dispatched on the branch counts for nothing
+    def record(self, sha, n, wfs):
+        base = holds(sha)["Queue-Base"]
+        before = {r["id"] for r in self.runs(sha, n)}
+        ids = self.dispatch(sha, f"queue/{n}", base, wfs)
+        for _ in range(30):
+            if all(wf in ids for wf in wfs):
+                break
+            time.sleep(POLL_DISPATCH)
+            for r in self.runs(sha, n):
+                wf = workflow(r)
+                if wf in wfs and wf not in ids and r["id"] not in before:
+                    ids[wf] = r["id"]
+        runs = dict(self.recorded(sha, base, self.checks(sha)), **ids)
+        api(f"repos/{REPO}/check-runs", "POST", {
+            "name": RUNS, "head_sha": sha, "status": "completed", "conclusion": "neutral",
+            "output": {"title": f"the queue's runs, base {base[:12]}",
+                       "summary": json.dumps({"base": base, "runs": runs})}})
+
+    def runs(self, sha, n):
+        out = api(f"repos/{REPO}/actions/runs?head_sha={sha}&event=workflow_dispatch&per_page=100")["workflow_runs"]
+        return [r for r in out if r.get("head_branch") == f"queue/{n}"]
+
+    def checks(self, sha):
+        return api(f"repos/{REPO}/commits/{sha}/check-runs?per_page=100")["check_runs"]
+
+    def recorded(self, sha, base, checks):
+        mine = [c for c in checks if c["name"] == RUNS and (c.get("app") or {}).get("slug") == ACTIONS_APP]
+        if not mine:
+            return {}
+        try:
+            rec = json.loads(max(mine, key=lambda c: c["id"])["output"]["summary"])
+        except (KeyError, TypeError, ValueError):
+            return {}
+        return rec["runs"] if rec.get("base") == base else {}
 
     # pass, fail (with the run that failed) or pending, for one combination
-    def result(self, sha, n, base):
+    def result(self, sha, n):
         if sha in self.final:
             return self.final[sha]
-        runs = api(f"repos/{REPO}/actions/runs?head_sha={sha}&event=workflow_dispatch&per_page=100")["workflow_runs"]
-        latest = {}
-        for r in runs:
-            wf = os.path.basename(r.get("path", "").split("@")[0])
-            if wf in GATES and r.get("head_branch") == f"queue/{n}" and (wf not in latest or r["id"] > latest[wf]["id"]):
-                latest[wf] = r
+        base = holds(sha)["Queue-Base"]
+        checks = self.checks(sha)
+        ids = self.recorded(sha, base, checks)
+        by_id = {r["id"]: r for r in self.runs(sha, n)}
+        latest = {wf: by_id[i] for wf, i in ids.items() if wf in GATES and i in by_id}
         for wf, r in latest.items():
-            if r["status"] == "completed" and r["conclusion"] != "success":
+            if r["status"] == "completed" and r["conclusion"] not in ("success", "cancelled"):
                 self.final[sha] = ("fail", f"{wf} {r['conclusion']}: {run_url(r)}")
                 return self.final[sha]
-        missing = [wf for wf in GATES if wf not in latest]
+        # never asked for, gone, or cancelled (a newer dispatch by someone
+        # else on the branch): asked for again; a cancel is not a result
+        missing = [wf for wf in GATES if wf not in latest or latest[wf]["conclusion"] == "cancelled"]
         lost = [wf for wf in missing if time.time() - self.dispatched.get((sha, wf), 0) > 600]
         if lost and self.write:
-            # no run yet and none asked for by this driver lately (a new
-            # driver, or a dispatch GitHub dropped)
-            self.dispatch(sha, f"queue/{n}", base, lost)
+            self.record(sha, n, lost)
         if missing or any(r["status"] != "completed" for r in latest.values()):
             return ("pending", None)
-        checks = api(f"repos/{REPO}/commits/{sha}/check-runs?per_page=100")["check_runs"]
         for wf, gate in GATES.items():
-            mine = [c for c in checks if c["name"] == gate and (c.get("app") or {}).get("slug") == ACTIONS_APP]
+            r = latest[wf]
+            mine = [c for c in checks if c["name"] == gate and (c.get("app") or {}).get("slug") == ACTIONS_APP
+                    and (c.get("check_suite") or {}).get("id") == r.get("check_suite_id")]
             if not mine:
-                self.final[sha] = ("fail", f"{wf} passed without its gate {gate}: {run_url(latest[wf])}")
+                self.final[sha] = ("fail", f"{wf} passed without its gate {gate}: {run_url(r)}")
                 return self.final[sha]
             c = max(mine, key=lambda c: c["id"])
             if c["status"] != "completed" or c["conclusion"] != "success":
-                self.final[sha] = ("fail", f"{gate} {c['conclusion']}: {run_url(latest[wf])}")
+                self.final[sha] = ("fail", f"{gate} {c['conclusion']}: {run_url(r)}")
                 return self.final[sha]
         self.final[sha] = ("pass", ", ".join(run_url(latest[wf]) for wf in GATES))
         return self.final[sha]
@@ -346,12 +394,12 @@ class Queue:
             if FAILED in p.labels:
                 self.unlabel(p, FAILED)
         for n, q in new:
-            self.dispatch(q, f"queue/{n}", base)
+            self.record(q, n, list(GATES))
 
         # results, in order: merge the passing front, take out the first failure
         passed, failed = [], False
         for p, q in want:
-            state, detail = self.result(q, p.number, base)
+            state, detail = self.result(q, p.number)
             log(f"#{p.number} queue/{p.number} {q[:12]}: {state} {detail or ''}")
             if state == "pending":
                 break
@@ -461,7 +509,7 @@ class Queue:
     def show(self, want, base):
         print(f"{BASE} {base[:12]}")
         for i, (p, q) in enumerate(want):
-            st, detail = self.result(q, p.number, base) if q else ("unbuilt", None)
+            st, detail = self.result(q, p.number) if q else ("unbuilt", None)
             print(f"{i + 1}. #{p.number} {p.title} [{st}] {detail or ''}")
 
 

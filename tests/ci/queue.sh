@@ -2,12 +2,13 @@
 # The merge queue's logic (.github/queue.py) against a stand-in GitHub
 # (queue-github.py): a bare repository for the branches, a JSON file for pull
 # requests, labels, runs, checks and the protected merge.
-#   bash tests/ci/queue.sh [queue.py queue-github.py]
+#   bash tests/ci/queue.sh [queue.py queue-github.py proven.py]
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 driver=${1:-$here/../../.github/queue.py}
 github=${2:-$here/queue-github.py}
+proven=${3:-$here/../../.github/proven.py}
 tmp=$(mktemp -d)
 done_() {
   local rc=$?
@@ -18,7 +19,7 @@ done_() {
 trap done_ EXIT
 
 export FAKE_ORIGIN=$tmp/origin.git FAKE_STATE=$tmp/state.json
-export GITHUB_REPOSITORY=owner/repo QUEUE_DEPTH=4 GH_TOKEN=test
+export GITHUB_REPOSITORY=owner/repo QUEUE_DEPTH=4 GH_TOKEN=test QUEUE_POLL_DISPATCH=0 PYTHONDONTWRITEBYTECODE=1
 export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
 git config --global user.name test
 git config --global user.email test@invalid
@@ -255,5 +256,50 @@ fake ci
 q
 [ "$(state 4)" = merged ] || fail "#4 not merged after its fix"
 ok "fixed and queued again: queue-failed removed, merged"
+
+# 10. Only the queue's own runs count: a run dispatched by hand on a queue
+# branch, with another base, passes nothing
+pr 30 thirty fail-app
+fake set hold '["fail-app"]'
+fake label 30 queue
+q
+fake set actor '"David"'
+gh api -X POST repos/owner/repo/actions/workflows/app.yml/dispatches --input - <<<'{"ref":"queue/30","inputs":{"base":"0000"}}' >/dev/null
+fake set actor '"github-actions[bot]"'
+fake set force "[$(get runs | jq 'map(.id) | max')]"
+fake set hold '[]'
+fake ci
+q
+[ "$(state 30)" = open ] || fail "a run dispatched by hand passed #30"
+fake ci
+q
+[ "$(labels 30)" = queue-failed ] || fail "#30 not taken out by the queue's own run: $(labels 30)"
+ok "a hand-dispatched run on a queue branch counts for nothing; the queue's own run decides"
+
+# 11. A proof counts only from app.yml's own successful run on main or the
+# queue's dispatch, of that very tree
+isproven() { (cd "$tmp/driver" && python3 "$proven" "$1" test); }
+[ "$(isproven "$(tree main^1)")" = true ] || fail "a tree the queue tested is not proven"
+git checkout -q -B untested origin/main
+echo u > u.txt
+git add u.txt
+git commit -qm untested
+git push -q origin untested
+u=$(ref untested)
+forge() {
+  local id
+  id=$(fake run "$@")
+  fake artifact "proven-app-$(tree "$u")-test" "$id"
+  [ "$(isproven "$(tree "$u")")" = false ] || fail "proven by a forged artifact: $*"
+}
+forge os.yml main push owner success "$u"
+forge app.yml feature push owner success "$u"
+forge app.yml queue/99 workflow_dispatch owner success "$u"
+forge app.yml main push owner failure "$u"
+forge app.yml main push owner success "$(ref main)"
+id=$(fake run app.yml main push owner success "$u")
+fake artifact "proven-app-$(tree "$u")-test" "$id"
+[ "$(isproven "$(tree "$u")")" = true ] || fail "app.yml's own run on main does not prove its tree"
+ok "proofs from another workflow, branch, dispatcher, failed run or tree are refused"
 
 echo "$pass passed"
