@@ -161,20 +161,28 @@ q
 git -C "$FAKE_ORIGIN" cat-file -e main:i2.txt || fail "#10's new head not merged"
 ok "#10 updated while queued: dropped, #11 tested without it, #10 queued again behind and merged with its new head"
 
-# 5. The tree guard: GitHub's merge must be the tree tested
+# 5. The tree guard: what merges must be the tree tested. A queue branch
+# whose tree is not the merge it claims (pushed by hand) is tested, but never
+# merged: built again from the pull request and tested again
 pr 12 twelve k.txt
-fake set tamper '[12]'
 fake label 12 queue
 q
+q12=$(ref queue/12)
+blob=$(echo surprise | git -C "$FAKE_ORIGIN" hash-object -w --stdin)
+t=$( (git -C "$FAKE_ORIGIN" ls-tree "$q12"; printf '100644 blob %s\tsurprise\n' "$blob") | git -C "$FAKE_ORIGIN" mktree)
+forged=$(git -C "$FAKE_ORIGIN" log -1 --format=%B "$q12" | git -C "$FAKE_ORIGIN" commit-tree "$t" -p "$q12^1" -p "$q12^2")
+git -C "$FAKE_ORIGIN" update-ref refs/heads/queue/12 "$forged"
+q  # the forged commit is tested: its runs are asked for
 fake ci
-before=$(ref main)
+q  # passed, but it is not the merge of #12: not merged, built again
+[ "$(state 12)" = open ] || fail "the hand-pushed tree was merged"
 q
-[ "$(ref main)" = "$before" ] || fail "#12 merged though GitHub's merge differs"
-[ "$(labels 12)" = queue-failed ] || fail "#12 not taken out for the tree"
-comments 12 | grep -q 'not the tree the queue tested' || fail "#12 not told why"
-get checks | jq -e --arg h "$(ref twelve)" '[.[] | select(.name == "queue-tested" and .head_sha == $h)] | length == 0' >/dev/null || fail "a queue-tested check for #12"
-fake set tamper '[]'
-ok "a merge GitHub would make differently from the tested tree is refused before merging"
+fake ci
+q
+[ "$(state 12)" = merged ] || fail "#12 not merged after its branch was built again"
+git -C "$FAKE_ORIGIN" cat-file -e main:surprise 2>/dev/null && fail "the hand-pushed tree reached main"
+get checks | jq -e --arg h "$(ref twelve)" '[.[] | select(.name == "queue-tested" and .head_sha == $h)] | length == 1' >/dev/null || fail "#12 got more than one queue-tested"
+ok "a queue branch whose tree is not its merge is built again, never merged"
 
 pr 13 thirteen l.txt
 fake set tamper_final '[13]'

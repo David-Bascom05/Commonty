@@ -737,13 +737,15 @@ How it works:
 - When the combinations up to some pull request have all passed, those pull
   requests merge, in order, each with a merge commit, as soon as they pass;
   the ones still running carry on, since their base is the same tree.
-- Before each merge, GitHub's own merge of the pull request onto main as it
-  is (`refs/pull/<n>/merge`, its parents main and the tested head) must be
-  the tree the queue tested; after it, main's new commit must have exactly
-  those parents and that tree. Otherwise nothing more merges: a different
-  test merge takes the pull request out; a merged tree that differs (which
-  only a bug in GitHub or here could cause) stops the queue with a
-  `queue/stop` branch until someone has looked and deleted it.
+- Before each merge, the merge of main as it is now with the tested head
+  (the two commits GitHub's merge joins, the head pinned by `sha`) must be
+  the tree the queue tested; if not, the branch is built again on main and
+  tested again. After it, main's new commit must have exactly those parents
+  and that tree; a merged tree that differs (which only a bug in GitHub or
+  here could cause) stops the queue with a `queue/stop` branch until someone
+  has looked and deleted it. GitHub's own test merge (`refs/pull/<n>/merge`)
+  is not used: it is not made again after a merge by GitHub's own token, so
+  in the trial it still stood on the old main minutes later.
 - The first failing combination, once everything before it passed, takes
   its pull request out (`queue-failed`, a comment with the failed run) and
   the ones behind are built again without it. A failure behind a
@@ -836,7 +838,7 @@ What the queue checks, so that nothing but its own runs passes a tree:
 - Proofs (`.github/proven.py`): only from a successful `app.yml` run on main
   or on a queue branch dispatched by GitHub Actions' own token, whose commit
   is that tree. An artifact of the name from any other run proves nothing.
-- The merge: GitHub's test merge, and then main itself, must be the tested
+- The merge: main with the head, and then main itself, must be the tested
   tree; otherwise nothing merges, or the queue stops at `queue/stop`.
 
 What a same-repository branch can still do, and why that is no weaker than
