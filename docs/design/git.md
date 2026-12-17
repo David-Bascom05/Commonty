@@ -825,7 +825,11 @@ restart waited for the list's fresh look to give back the client (over
 30 s; on its own a mirror took 3.2 s private and 11.2 s public, nearly
 all of it reading the records one by one); now its files are drawn in
 under 100 ms, the UI walk failing above that (GitRepoColdOpen,
-GitRepoColdNew, GitRepoColdSlow). A mirror reads records it kept before
+GitRepoColdNew, GitRepoColdSlow). A mirror keeps its card in memory under
+the lock those reads take and writes it to the disk after letting go: a
+flushed write held under the lock made a cold open wait on the list's
+fresh look of other repositories (111 ms on a CI runner, 2026-12-17). A
+mirror reads records it kept before
 from the device, asks the boxes side by side (their lists, records and
 pack parts, four packs at a time), and takes 1.6 s private and 4 s
 public at that latency. Reads drawn again for an answer that changed

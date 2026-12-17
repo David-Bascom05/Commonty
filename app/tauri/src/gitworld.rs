@@ -82,7 +82,12 @@ impl World {
         // one client, lent to one action at a time, as the device's is: a
         // read waits while a fresh look has it out on the network
         static CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let began = std::time::Instant::now();
         let _lent = CLIENT.lock().unwrap_or_else(|e| e.into_inner());
+        let waited = began.elapsed().as_millis();
+        if waited >= 50 {
+            eprintln!("walk: git {action:?} waited {waited} ms for the client");
+        }
         let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
         // each box as far away as the walk says (`BOX_MS`)
         for b in c.cat.boxes.clone() {
