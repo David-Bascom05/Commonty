@@ -16,6 +16,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # which jobs the change needs (.github/changes.py); "storage-required"
+  # reports for the whole run, so a skipped job still ends in a result
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      storage: ${{ steps.changes.outputs.storage }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/changes.py "$BASE" "$HEAD"
+
   coverage:
     runs-on: ubuntu-24.04
     steps:
@@ -38,6 +56,8 @@ jobs:
         run: python3 .github/storage/coverage.py --require-complete
 
   tests:
+    needs: changes
+    if: needs.changes.outputs.storage == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -61,15 +81,18 @@ jobs:
       - name: Storage scale tests
         run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
 
-  required:
+  storage-required:
     if: always()
-    needs: [coverage, tests]
+    needs: [changes, coverage, tests]
     runs-on: ubuntu-24.04
     steps:
       - name: Require actual successful feedback checks
         env:
+          CHANGES: ${{ needs.changes.result }}
           COVERAGE: ${{ needs.coverage.result }}
           TESTS: ${{ needs.tests.result }}
         run: |
+          echo "changes: $CHANGES, coverage: $COVERAGE, tests: $TESTS"
+          test "$CHANGES" = success
           test "$COVERAGE" = success
-          test "$TESTS" = success
+          case $TESTS in success|skipped) ;; *) exit 1 ;; esac

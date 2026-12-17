@@ -1,9 +1,9 @@
 # The VM tests (every check that is a NixOS test), on the repository's own KVM
-# runner (.github/runner): GitHub is their gate. "required" is the check
+# runner (.github/runner): GitHub is their gate. "vm-required" is the check
 # branch protection names.
 #
 # Only this repository's own branches reach that runner. A pull request from
-# a fork never runs there, and "required" fails for it: push the branch to
+# a fork never runs there, and "vm-required" fails for it: push the branch to
 # the repository to test it. The repository also requires approval before a
 # fork's workflows run at all (docs/design/repository-ci.md, VM tests).
 name: vm
@@ -67,7 +67,7 @@ jobs:
           CHECK: ${{ matrix.check }}
         run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --max-jobs 1
 
-  required:
+  vm-required:
     if: always()
     needs: [list, vm]
     runs-on: ubuntu-24.04

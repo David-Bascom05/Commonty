@@ -17,7 +17,8 @@ untested builds from being released.
 - Before signing, the release tools (`commonty release`, `commonty approve`,
   `app/sign-update.sh`, `app/android/sign-release.sh`) ask GitHub about the
   exact commit being released. main must be protected (since 2026-12-14:
-  pull requests required, the status check `required`, no force pushes or
+  pull requests required, the gate checks (ci.md, Pull request checks of
+  this repository), no force pushes or
   deletions) and its protection must name at least one check; no tag may be
   named main; the commit must be on the branch main. The required checks are
   the union of what main's protection names and a floor fixed in the signing
@@ -47,7 +48,7 @@ its tests. How to release: [releases](../internal/releases.md).
 Decided by David 2026-12-14: GitHub is the gate for the VM tests
 (`vm-test-run-*` checks). [vm.yml](../../.github/workflows/vm.yml) lists them
 on a GitHub runner and builds each on the repository's own KVM runner
-(labels `self-hosted, linux, kvm`), one at a time; its `required` job is an
+(labels `self-hosted, linux, kvm`), one at a time; its `vm-required` job is an
 ordinary required check. A failed VM test fails the check: nothing is
 advisory or inconclusive, and nothing is retried; `--fallback` builds
 locally, in the same run, whatever a cache cannot give. An unchanged test is already in that runner's Nix
@@ -59,7 +60,7 @@ branches reach it:
 
 - Every job that runs there carries
   `if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`.
-  A fork's pull request never runs there, and vm.yml's `required` fails for
+  A fork's pull request never runs there, and vm.yml's `vm-required` fails for
   it: push the branch to the repository to test it. `check.yml` is
   dispatch-only, which needs write access.
 - No workflow uses `pull_request_target`.
@@ -106,9 +107,9 @@ To bring the runner up (David):
 5. Settings, Actions, General: "Require approval for all external
    contributors".
 6. Branch protection for `main` (and any branch gated the same way): add the
-   status check `required` from the `vm` workflow.
+   status check `vm-required` from the `vm` workflow.
 
-Until a runner is registered, VM jobs wait in the queue and `required`
+Until a runner is registered, VM jobs wait in the queue and `vm-required`
 stays pending.
 
 ## Storage verification strategy
