@@ -709,3 +709,4 @@ Not yet:
   - The VM test (`movies-convert-vm`) is the gate for the converter
     service; run it on the laptop (`lapbuild <worktree> movies-convert-vm`),
     as GitHub's AMD runners only advise on VM tests.
+
