@@ -637,21 +637,42 @@ Decided 2026-12-07 (David):
 
 ## Pull request checks of this repository
 
-Decided 2026-12-09. `app.yml` and `proofs.yml` start on every pull request
-and merge. Their `changes` job (`.github/changes.py`) says which jobs the
-change needs, and their `required` job is the one result per workflow: it
-passes when every job passed or was skipped. A newer push to a pull request
-cancels its older run; merges to main, tags and dispatches are never
-cancelled. Rust and Lean caches are written by main's runs only and read by
-every run.
+Decided 2026-12-09. `app.yml`, `os.yml` and `proofs.yml` start on every pull
+request and merge, with no path filter. Their `changes` job
+(`.github/changes.py`) says which jobs the change needs, and one gate job is
+the result of the whole workflow: it passes when every job passed or was
+skipped, so a change a workflow has nothing to do for still gets a green gate.
+A newer push to a pull request cancels its older run; merges to main, tags and
+dispatches are never cancelled. Rust and Lean caches are written by main's
+runs only and read by every run.
 
-The agents share one GitHub API limit (5,000 calls an hour). To wait for a
-pull request, ask for both `required` results in one call, at most every
-five minutes:
+Branch protection on main requires checks by name, from any workflow, and a
+gate job's check does not exist until the jobs it needs have finished. So
+every gate has a name no other job has: when they were all called
+`required`, os's gate (done in a minute) made pull requests mergeable while
+app's tests still ran, and 20 pull requests from #227 to #284 merged before
+app's gate finished, 8 of them with it failing or never running. Main
+requires exactly:
 
 ```
-gh api repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?check_name=required \
-  --jq '.check_runs[] | [.status, .conclusion] | @tsv'
+app-required     app.yml
+os-required      os.yml
+proofs-required  proofs.yml
+cargo-deny       deps.yml
+```
+
+A new workflow that gates main must run on every `pull_request` (never
+`on.paths`: a workflow that does not start leaves its required check pending
+for good), gate with its own `<workflow>-required` job, and be added to main's
+protection in the same window it merges.
+
+The agents share one GitHub API limit (5,000 calls an hour). To wait for a
+pull request, ask for all the gates in one call, at most every five minutes:
+
+```
+gh api 'repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?per_page=100' \
+  --jq '.check_runs[] | select((.name | endswith("-required")) or .name == "cargo-deny")
+        | [.name, .status, .conclusion] | @tsv'
 ```
 
 ## VM tests of this repository

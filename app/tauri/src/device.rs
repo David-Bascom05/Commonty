@@ -1211,14 +1211,17 @@ mod tests {
     }
 
     // the live storage Worker is never asked: its signed box list would add
-    // the fleet's real boxes to the device under test
+    // the fleet's real boxes to the device under test. The PIN file's Argon2
+    // is cheap here (the key store's own tests hold the real cost): at the
+    // real 128 MiB, the unlocks of the tests side by side took 4 to 6 s on a
+    // macos-15-intel runner, and the unlock timings measured that, not boxes
     fn device(dir: &Path) -> Device {
         let mut cfg = Config::from_fleet();
         cfg.storage_url = None;
         cfg.storage_key = None;
         Device::with_parts(
             dir,
-            Box::new(FileStore::new(dir.join("keys"))),
+            Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)),
             cfg,
             commonty_app_authn::security_key(),
             commonty_app_authn::native_passkey(),

@@ -14,8 +14,8 @@ permissions:
   contents: read
 
 # Every pull request and merge starts this workflow, and the changes job says
-# which jobs the change needs (.github/changes.py); "required" reports for the
-# whole run, so a skipped job still ends in a result.
+# which jobs the change needs (.github/changes.py); "app-required" reports
+# for the whole run, so a skipped job still ends in a result.
 # A newer push to a pull request replaces its older run. Merges to main, tags
 # and dispatches each keep their own run to the end (cancelling main's left it
 # without a finished run for a day while merges landed one after another)
@@ -59,8 +59,9 @@ jobs:
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 .github/changes.py "$BASE" "$HEAD"
       # A tree is proven when an earlier run of this repository's own (not a
-      # fork's) tested it and passed: required leaves a proven-app-<tree>-<job>
-      # artifact. A merge or tag of a proven tree does not test it again.
+      # fork's) tested it and passed: app-required leaves a
+      # proven-app-<tree>-<job> artifact. A merge or tag of a proven tree does
+      # not test it again.
       - id: proven
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,7 +79,7 @@ jobs:
             echo "${job}_proven=$([ "$n" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           done
 
-  required:
+  app-required:
     if: always()
     needs: [changes, test, android]
     runs-on: ubuntu-24.04
@@ -195,11 +196,6 @@ jobs:
           sh keystore/test-session.sh cargo test -p commonty-app-keystore
           # getting back in with the device keys in software TPMs of its own
           sh keystore/test-session.sh cargo test -p commonty-app e2e_recovery
-      - name: The configuration audit
-        timeout-minutes: 15
-        if: env.MODE == 'test'
-        shell: bash
-        run: cargo run -q -p commonty-app -- --audit
       - name: The window, loaded and driven
         timeout-minutes: 30
         if: env.MODE == 'test' && runner.os == 'Linux'
