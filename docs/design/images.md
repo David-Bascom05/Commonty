@@ -456,3 +456,4 @@ Not yet: Public and organisation entries (written in the clear by Git's
 ordered rule; an organisation's space), boxes building members' images
 (the build VM, the lock's recording and replay, delivery sealed to the
 box), the newer-version notice in a running computer, Windows computers.
+
