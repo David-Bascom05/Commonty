@@ -43,6 +43,13 @@ untested builds from being released.
 The required list is `REQUIRED` in `core/cli/src/releases/checks.rs`, with
 its tests. How to release: [releases](../internal/releases.md).
 
+A gate passes a pull request over a job its change does not need, so a
+gate's success alone does not say a tree was tested. On a push to main the
+storage workflow always runs its tests, and the release tools also require
+its `tests` job itself to have run and passed in main's run
+(`MUST_RUN`, core/cli/src/releases/checks.rs); a skipped one refuses.
+vm.yml's `vm-required` never passes a skip.
+
 ## VM tests
 
 Decided by David 2026-12-14: GitHub is the gate for the VM tests

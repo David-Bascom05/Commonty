@@ -55,9 +55,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: python3 .github/storage/coverage.py --require-complete
 
+  # skipped only on a pull request that does not touch storage: a push to
+  # main (what the release tools count) and a dispatch always test the tree
   tests:
     needs: changes
-    if: needs.changes.outputs.storage == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.storage == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -91,8 +93,14 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           COVERAGE: ${{ needs.coverage.result }}
           TESTS: ${{ needs.tests.result }}
+          PR: ${{ github.event_name == 'pull_request' }}
         run: |
           echo "changes: $CHANGES, coverage: $COVERAGE, tests: $TESTS"
           test "$CHANGES" = success
           test "$COVERAGE" = success
-          case $TESTS in success|skipped) ;; *) exit 1 ;; esac
+          # a skip passes only a pull request's gate; anywhere else the tests ran
+          if [ "$PR" = true ]; then
+            case $TESTS in success|skipped) ;; *) exit 1 ;; esac
+          else
+            test "$TESTS" = success
+          fi
