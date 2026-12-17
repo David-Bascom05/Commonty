@@ -1715,7 +1715,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             json!([photo_id(202512, i), 51.5, -0.12, 1_764_000_000_i64])
         }).collect::<Vec<_>>())),
         // no planet on the walk's fleet: the page draws the built-in world
-        "mapStatus" => Ok(json!({ "check": null, "verifying": null, "sign": null, "planet": false })),
+        "mapStatus" => Ok(json!({ "check": null, "planet": false })),
         _ => Ok(json!({ "ok": true })),
     }
 }

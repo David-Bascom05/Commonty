@@ -70,6 +70,8 @@
         commonty-app = nixpkgs.legacyPackages.${system}.callPackage ./app/package.nix { };
         # git.commonty.org's page, which boxes serve (docs/design/git.md, Pages)
         git-site = nixpkgs.legacyPackages.${system}.callPackage ./app/git-site.nix { };
+        # the map's glyphs, made for the release's glyph pack (core/photos/glyphs)
+        map-glyphs = nixpkgs.legacyPackages.${system}.callPackage ./core/photos/glyphs/package.nix { };
         default = commonty;
         # the stick `commonty stick` writes
         installer =

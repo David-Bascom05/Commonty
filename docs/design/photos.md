@@ -276,13 +276,17 @@ way.
 - Map is its own place in Photos' list. Photos with places show as
   clusters, a green bubble with the count (the canvas); a tap zooms in or,
   once they no longer split, opens the photos there.
-- Quarterly, one of the admin's boxes with room (never a phone or laptop,
-  unless the admin names its devices as stagers) downloads the new planet
-  and stages it with no key; the Map page on the admin's computer offers it,
-  checks it is Protomaps' build of that date by Protomaps' own list, reads
-  every chunk back, checks it and signs it. Weekly, any computer
-  checks the published file and puts back what a box lost (storage.md,
-  Public fleet files).
+- The map comes with the release (David, 2026-12-15): `commonty map`
+  signs Protomaps' build, checked against Protomaps' own list, and the
+  glyph pack; the box with the most room fetches them and puts their pieces
+  on every box, a newer planet at most monthly, the old one kept until the
+  new one is whole (storage.md, Public fleet files: Delivery). Weekly, any
+  computer checks the published file and puts back what a box lost.
+- The glyph pack is the app's Noto Sans with Noto Sans CJK 2.004 (Simplified
+  Chinese, which carries kana and Hangul) added where Noto Sans has no
+  glyph, from Hangul Jamo and U+2E80 up; made at build time by Stadia Maps'
+  `build_pbf_glyphs` (core/photos/glyphs), which nothing in the app or on
+  the boxes carries.
 
 ## Search
 

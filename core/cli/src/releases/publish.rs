@@ -94,7 +94,7 @@ struct Fleet {
 }
 
 /// owner/name, of an address GitHub serves a repository's newest release at
-fn github(source: &str) -> Option<&str> {
+pub(super) fn github(source: &str) -> Option<&str> {
     let rest = source.strip_prefix("https://github.com/")?;
     rest.strip_suffix("/releases")
         .or_else(|| rest.strip_suffix("/releases/latest/download"))

@@ -30,6 +30,29 @@ pub fn upstream_builds() -> Result<Vec<u8>, String> {
     resp.body_mut().with_config().limit(public::MOST_UPSTREAM).read_to_vec().map_err(|e| format!("Protomaps' build list: {e}"))
 }
 
+/// This box's `public/` area as a store, every write through the gate's
+/// rules as a peer's would be (public_fetch.rs); reads straight from it.
+pub struct Gated {
+    pub gate: std::sync::Arc<PublicGate>,
+    pub store: std::sync::Arc<DirStore>,
+}
+
+impl PieceStore for Gated {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let req = Request { op: Op::Put, disk: 0, name: name.into(), a: 0, b: 0, to: [0; 32], from: [0; 32], time: 0, nonce: [0; 16], body: bytes.to_vec() };
+        let a = self.gate.answer(&req, Role::Peer, &self.store);
+        if a.status == Status::Ok { return Ok(()); }
+        Err(std::io::Error::other(format!("{:?}: {}", a.status, String::from_utf8_lossy(&a.body))))
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.store.get(name) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.store.get_range(name, offset, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.store.exists(name) }
+    fn delete(&self, _: &str) -> std::io::Result<()> { Err(std::io::Error::other("public files are not deleted by a request")) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.store.list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.store.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.store.space() }
+}
+
 pub struct PublicGate {
     admins: Vec<String>,
     // every piece hash the records here name; rebuilt from them when needed

@@ -428,7 +428,6 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         Some("textLayer") => text_layer(&action),
         // the map's own state: the weekly check, and a version for the admin to sign
         Some("mapStatus") => { device.photos_unlocked()?; crate::map::status(&device) }
-        Some("mapSign") => { device.photos_unlocked()?; crate::map::sign(&device, action["name"].as_str().unwrap_or_default(), action["digest"].as_str().unwrap_or_default()) }
         // the map's "© OpenStreetMap": its one link, fixed here, never one the window names
         Some("mapCopyright") => {
             use tauri_plugin_opener::OpenerExt;

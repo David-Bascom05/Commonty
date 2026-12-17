@@ -601,6 +601,23 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let first = r.clone();
                 std::thread::spawn(move || first.bind());
             }
+            // the fleet's public files as the release names them (public_fetch.rs):
+            // one slow, paced thread, with disk 0's gate as this box's own area
+            let local = disk_servers.first().and_then(|s| s.public_store());
+            let repair = repairers.iter().find(|r| r.0 == 0).map(|r| r.2.clone());
+            if let (Some(index), Some(local), Some(repair)) = (cfg.public_index.clone(), local, repair) {
+                let (admins, every, rate) = (cfg.admin_keys.clone(), Duration::from_secs(cfg.public_every.max(600)), cfg.public_rate);
+                let me = hex(&key.verifying_key().to_bytes());
+                std::thread::spawn(move || loop {
+                    // after the box has heard the fleet's other boxes
+                    std::thread::sleep(Duration::from_secs(900));
+                    let boxes = repair.public_boxes(local.clone());
+                    for said in commonty_storage_net::public_fetch::round(&index, &admins, &me, &boxes, rate) {
+                        eprintln!("public: {said}");
+                    }
+                    std::thread::sleep(every.saturating_sub(Duration::from_secs(900)));
+                });
+            }
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
                 eprintln!(

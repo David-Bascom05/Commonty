@@ -325,6 +325,16 @@ impl Repairer {
         m
     }
 
+    // every box as the fleet's public files reach it (public_fetch.rs):
+    // this one through `local` (its own gate), then the others, each with its key
+    pub fn public_boxes(&self, local: Arc<dyn PieceStore>) -> Vec<(String, Arc<dyn PieceStore>)> {
+        let m = self.members();
+        let me = hex(&self.own_key.verifying_key().to_bytes());
+        let mut out = vec![(me, local)];
+        out.extend(m.ways.iter().zip(m.stores.iter().skip(1)).map(|((k, _), s)| (hex(k), s.clone())));
+        out
+    }
+
     // The owners whose spaces this box repairs, but those removed: the
     // owners its settings list and, with the users service, every space it
     // holds (it took writes there only for one it served; a removal is
