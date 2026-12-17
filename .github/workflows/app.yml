@@ -202,6 +202,55 @@ jobs:
         run: |
           cargo build -p commonty-app
           ./check-native-ui.sh
+      # TEMPORARY: what the cache would keep, measured before rust-cache's cleanup
+      - name: Cache size census
+        if: always()
+        shell: bash
+        working-directory: .
+        run: |
+          cargo metadata --no-deps --format-version 1 > "$RUNNER_TEMP/meta.json"
+          PY=$(command -v python3 || command -v python)
+          "$PY" - "$RUNNER_TEMP/meta.json" <<'PYEOF'
+          import json, os, sys, collections
+          ws = {p["name"].replace("-", "_") for p in json.load(open(sys.argv[1]))["packages"]}
+          for p in json.load(open(sys.argv[1]))["packages"]:
+              ws |= {t["name"].replace("-", "_") for t in p["targets"]}
+          def size(path):
+              if os.path.isfile(path):
+                  return os.path.getsize(path)
+              return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(path) for f in fs if not os.path.islink(os.path.join(d, f)))
+          G = 1e9
+          home = os.path.expanduser("~/.cargo")
+          for sub in ["registry/index", "registry/cache", "registry/src", "git", "bin"]:
+              print(f"cargo {sub}: {size(os.path.join(home, sub))/G:.2f} GB")
+          for prof in ["target/debug", "target/release"]:
+              if not os.path.isdir(prof):
+                  continue
+              for sub in sorted(os.listdir(prof)):
+                  print(f"{prof}/{sub}: {size(os.path.join(prof, sub))/G:.2f} GB")
+              deps = os.path.join(prof, "deps")
+              by = collections.defaultdict(lambda: [0, 0])
+              kinds = collections.Counter()
+              for f in os.listdir(deps):
+                  crate = f.split("-")[0].removeprefix("lib")
+                  sz = size(os.path.join(deps, f))
+                  mine = crate in ws
+                  ext = os.path.splitext(f)[1] or "(exe)"
+                  kinds[("workspace" if mine else "deps", ext)] += sz
+                  if not mine:
+                      by[crate][0] += sz
+                      by[crate][1] += 1
+              for (who, ext), sz in sorted(kinds.items(), key=lambda x: -x[1]):
+                  print(f"  deps {who} {ext}: {sz/G:.2f} GB")
+              print("  largest dependencies in deps (GB, files):")
+              for c, (sz, n) in sorted(by.items(), key=lambda x: -x[1][0])[:30]:
+                  print(f"    {sz/G:.3f} {n:3d} {c}")
+              build = os.path.join(prof, "build")
+              outs = sorted(((size(os.path.join(build, d)), d) for d in os.listdir(build)), reverse=True)[:15]
+              print("  largest build script dirs:")
+              for sz, d in outs:
+                  print(f"    {sz/G:.3f} {d}")
+          PYEOF
       - name: Native window test logs
         if: env.MODE == 'test' && always() && runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

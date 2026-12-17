@@ -116,12 +116,9 @@ jobs:
           path: proofs/model/.lake/build
           key: lake-build-models-${{ hashFiles('proofs/model/lake-manifest.json', 'proofs/model/lean-toolchain') }}-${{ hashFiles('proofs/model/**/*.lean', '!proofs/model/.lake/**') }}
           restore-keys: lake-build-models-${{ hashFiles('proofs/model/lake-manifest.json', 'proofs/model/lean-toolchain') }}-
-      - id: packages
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: proofs/model/.lake/packages
-          key: lake-packages-models-${{ hashFiles('proofs/model/lake-manifest.json', 'proofs/model/lean-toolchain') }}
-      # Mathlib prebuilt, never built here
+      # Mathlib and its packages prebuilt from Mathlib's own cache, never
+      # built here nor kept in ours: two copies of them pushed main's Rust
+      # caches out of the 10 GB the repository is given
       - run: lake exe cache get
       - run: lake build
       # saved from main's runs only, read by every run: pull requests' own
@@ -136,11 +133,6 @@ jobs:
         with:
           path: proofs/model/.lake/build
           key: ${{ steps.build.outputs.cache-primary-key }}
-      - if: github.ref == 'refs/heads/main' && steps.packages.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: proofs/model/.lake/packages
-          key: ${{ steps.packages.outputs.cache-primary-key }}
       - name: Axioms audit
         run: |
           out=$(lake env lean Axioms.lean 2>&1) || { echo "$out"; exit 1; }
@@ -183,12 +175,13 @@ jobs:
           key: lake-build-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}-${{ hashFiles('proofs/code/**/*.lean', 'proofs/model/Fleet/**/*.lean', 'proofs/model/Fleet.lean', '!proofs/code/lean/.lake/**') }}
           restore-keys: lake-build-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}-
       # the Aeneas Lean library comes by git at the rev in lake-manifest.json
-      # and is built here once; its build is kept with the packages
-      - id: packages
+      # and is built here once, so its folder alone is kept; Mathlib and the
+      # rest come from Mathlib's own cache
+      - id: aeneas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: proofs/code/lean/.lake/packages
-          key: lake-packages-code-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}
+          path: proofs/code/lean/.lake/packages/aeneas
+          key: lake-aeneas-${{ hashFiles('proofs/code/lean/lake-manifest.json', 'proofs/code/lean/lean-toolchain') }}
       - run: lake exe cache get
       - run: lake build
       # saved from main's runs only, read by every run: pull requests' own
@@ -203,11 +196,11 @@ jobs:
         with:
           path: proofs/code/lean/.lake/build
           key: ${{ steps.build.outputs.cache-primary-key }}
-      - if: github.ref == 'refs/heads/main' && steps.packages.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && steps.aeneas.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: proofs/code/lean/.lake/packages
-          key: ${{ steps.packages.outputs.cache-primary-key }}
+          path: proofs/code/lean/.lake/packages/aeneas
+          key: ${{ steps.aeneas.outputs.cache-primary-key }}
       - name: Axioms audit
         run: |
           out=$(lake env lean Audit.lean 2>&1) || { echo "$out"; exit 1; }
