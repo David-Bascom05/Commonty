@@ -9,6 +9,11 @@ on:
     tags: ["app-v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured against (the merge queue's runs)
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -16,12 +21,13 @@ permissions:
 # Every pull request and merge starts this workflow, and the changes job says
 # which jobs the change needs (.github/changes.py); "app-required" reports
 # for the whole run, so a skipped job still ends in a result.
-# A newer push to a pull request replaces its older run. Merges to main, tags
+# A newer push to a pull request, or a merge queue branch built again
+# (queue/<n>), replaces its older run. Merges to main, tags
 # and dispatches each keep their own run to the end (cancelling main's left it
 # without a finished run for a day while merges landed one after another)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -55,23 +61,25 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          # the queue's runs: what differs from main's tree (.github/queue.py)
+          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 .github/changes.py "$BASE" "$HEAD"
       # A tree is proven when an earlier run of this repository's own (not a
       # fork's) tested it and passed: app-required leaves a
-      # proven-app-<tree>-<job> artifact. A merge or tag of a proven tree does
-      # not test it again.
+      # proven-app-<tree>-<job> artifact. Nothing but a pull request tests a
+      # proven tree again: not a merge, a tag, a dispatch or the merge queue.
       - id: proven
         env:
           GH_TOKEN: ${{ github.token }}
-          PUSH: ${{ github.event_name == 'push' }}
+          LOOKUP: ${{ github.event_name != 'pull_request' }}
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           for job in test android; do
             n=0
-            if [ "$PUSH" = true ]; then
+            if [ "$LOOKUP" = true ]; then
               n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=proven-app-$tree-$job&per_page=100" \
                 --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length') || n=0
             fi
@@ -108,13 +116,13 @@ jobs:
           path: ${{ runner.temp }}/tree
           retention-days: 90
 
-  # On a proven tree: a tag skips the tests, main only builds them so its
-  # cache stays current for the pull requests (MODE cache)
+  # On a proven tree: main only builds the tests so its cache stays current
+  # for the pull requests (MODE cache), anything else skips them
   test:
     needs: changes
     if: >-
       needs.changes.outputs.app == 'true' &&
-      !(startsWith(github.ref, 'refs/tags/') && needs.changes.outputs.test_proven == 'true')
+      !(github.ref != 'refs/heads/main' && needs.changes.outputs.test_proven == 'true')
     # line tables are enough for a test's backtrace; full debug info only made
     # the build, the link and the cache bigger
     env:
@@ -238,11 +246,12 @@ jobs:
           cargo clippy --target aarch64-linux-android
           -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
 
-  # only from a tree tested here or proven by an earlier run
+  # only from a tree tested here or proven by an earlier run; never for the
+  # merge queue's dispatches (they give a base)
   bundle:
     if: >-
       always() &&
-      (startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch') &&
+      (startsWith(github.ref, 'refs/tags/app-v') || (github.event_name == 'workflow_dispatch' && inputs.base == '')) &&
       needs.changes.result == 'success' &&
       (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.changes.outputs.test_proven == 'true')) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.android_proven == 'true'))

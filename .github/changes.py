@@ -3,6 +3,8 @@
 # name=true|false lines to $GITHUB_OUTPUT (or stdout). Everything runs when
 # the range is unknown (tags, dispatch, a new or force-pushed branch).
 #   changes.py <base-rev|""> <head-rev>
+# With CHANGES_TREE=true (the merge queue's runs) the change is what differs
+# between the two trees: a queue commit is built on an earlier one, not on main.
 import os
 import subprocess
 import sys
@@ -81,10 +83,11 @@ JOBS = {
 def changed(base, head):
     if not base or set(base) == {"0"}:
         return None
-    r = subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"],
+    sep = ".." if os.environ.get("CHANGES_TREE") == "true" else "..."
+    r = subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}{sep}{head}"],
                        capture_output=True, text=True, cwd=ROOT)
     if r.returncode != 0:
-        print(f"::warning::no diff for {base}...{head}, running everything: {r.stderr.strip()}", file=sys.stderr)
+        print(f"::warning::no diff for {base}{sep}{head}, running everything: {r.stderr.strip()}", file=sys.stderr)
         return None
     return [line for line in r.stdout.splitlines() if line]
 
