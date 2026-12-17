@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+# The merge queue (docs/design/ci.md, Merge queue). Pull requests labelled
+# `queue` are tested together on throwaway branches queue/<n>: main+A, then
+# main+A+B, ... and merged into main in order once their combination passed
+# every gate. Nothing lands unless GitHub's merge is exactly the tree tested.
+#   queue.py run      the driver, until the queue is empty (queue.yml)
+#   queue.py once     one pass, for the tests (tests/ci/queue.sh)
+#   queue.py status   the queue as it stands, changing nothing
+# Everything it knows is on GitHub: the labels, the queue/* branches (each
+# commit says what it holds) and the runs on them, so any pass may be the
+# first.
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+
+REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
+OWNER, NAME = REPO.split("/")
+BASE = os.environ.get("QUEUE_BASE", "main")
+DEPTH = int(os.environ.get("QUEUE_DEPTH", "4"))
+POLL = int(os.environ.get("QUEUE_POLL", "90"))
+# a job lives six hours at most; the driver hands over to a new run before
+HOURS = float(os.environ.get("QUEUE_HOURS", "5.5"))
+# pushes and merges: a token that may change workflow files, when there is
+# one (GitHub's own token may not); checks and dispatches: GitHub's own
+WRITER = os.environ.get("QUEUE_TOKEN") or ""
+LABEL, FAILED, CHECK = "queue", "queue-failed", "queue-tested"
+# each workflow that gates main, and its gate job
+GATES = {"app.yml": "app-required", "os.yml": "os-required",
+         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny"}
+ACTIONS_APP = "github-actions"
+SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+
+
+class Fatal(Exception):
+    pass
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def sh(*args, ok=False, inp=None):
+    r = subprocess.run(args, capture_output=True, text=True, input=inp)
+    if r.returncode and not ok:
+        raise Fatal(f"{' '.join(args)}: {r.stderr.strip()}")
+    return r if ok else r.stdout.strip()
+
+
+def git(*args, ok=False):
+    return sh("git", *args, ok=ok)
+
+
+def api(path, method="GET", body=None, token=None, fields=()):
+    cmd = ["gh", "api", "-X", method, path]
+    for f in fields:
+        cmd += ["-f", f]
+    env = dict(os.environ)
+    if token:
+        env["GH_TOKEN"] = token
+    r = subprocess.run(cmd + (["--input", "-"] if body is not None else []), capture_output=True,
+                       text=True, env=env, input=json.dumps(body) if body is not None else None)
+    if r.returncode:
+        raise ApiError(f"{method} {path}: {(r.stdout + r.stderr).strip()}")
+    return json.loads(r.stdout) if r.stdout.strip() else None
+
+
+class ApiError(Exception):
+    pass
+
+
+QUEUED = """query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
+ pullRequests(states:OPEN,labels:["queue"],first:50){nodes{
+  number title headRefName headRefOid isDraft baseRefName createdAt
+  author{login} headRepository{nameWithOwner} labels(first:30){nodes{name}}
+  timelineItems(itemTypes:[LABELED_EVENT],last:50){nodes{...on LabeledEvent{createdAt label{name}}}}}}}}"""
+
+
+class PR:
+    def __init__(self, n):
+        self.number = n["number"]
+        self.title = n["title"]
+        self.ref = n["headRefName"]
+        self.head = n["headRefOid"]
+        self.draft = n["isDraft"]
+        self.base = n["baseRefName"]
+        self.author = (n.get("author") or {}).get("login", "")
+        self.repo = (n.get("headRepository") or {}).get("nameWithOwner", "")
+        self.labels = {x["name"] for x in n["labels"]["nodes"]}
+        at = [e["createdAt"] for e in n["timelineItems"]["nodes"] if e and e["label"]["name"] == LABEL]
+        self.queued_at = max(at) if at else n["createdAt"]
+
+    def refusal(self):
+        # only the owner's own branches: the queue pushes and merges with
+        # write tokens, so a fork's code never gets near them
+        if self.repo != REPO:
+            return "it comes from a fork; the queue takes only this repository's own branches"
+        if self.author != OWNER:
+            return f"it was opened by {self.author}; the queue takes only pull requests opened by {OWNER}"
+        if self.base != BASE:
+            return f"it targets {self.base}; the queue merges into {BASE} only"
+        if self.draft:
+            return "it is a draft"
+        return None
+
+
+def queued():
+    out = api("graphql", "POST", fields=[f"query={QUEUED}", f"owner={OWNER}", f"name={NAME}"])
+    prs = [PR(n) for n in out["data"]["repository"]["pullRequests"]["nodes"]]
+    return sorted(prs, key=lambda p: (p.queued_at, p.number))
+
+
+def tree(rev):
+    return git("rev-parse", f"{rev}^{{tree}}")
+
+
+def parents(rev):
+    return git("rev-list", "--parents", "-n1", rev).split()[1:]
+
+
+# what a queue/<n> commit holds, from its message
+def holds(sha):
+    out = {}
+    for line in git("log", "-1", "--format=%B", sha).splitlines():
+        if line.startswith("Queue-") and ": " in line:
+            k, v = line.split(": ", 1)
+            out[k] = v
+    return out
+
+
+def commit(t, ps, msg):
+    env = dict(os.environ, GIT_AUTHOR_NAME="queue", GIT_AUTHOR_EMAIL="queue@invalid",
+               GIT_COMMITTER_NAME="queue", GIT_COMMITTER_EMAIL="queue@invalid")
+    args = ["git", "commit-tree", t, "-F", "-"]
+    for p in ps:
+        args += ["-p", p]
+    return subprocess.run(args, input=msg, capture_output=True, text=True, env=env, check=True).stdout.strip()
+
+
+def auth_args():
+    if not WRITER:
+        tok = os.environ.get("GH_TOKEN", "")
+    else:
+        tok = WRITER
+    if not tok:
+        return []
+    basic = base64.b64encode(f"x-access-token:{tok}".encode()).decode()
+    return ["-c", f"http.{SERVER}/.extraheader=AUTHORIZATION: basic {basic}"]
+
+
+def push(*refspecs):
+    if refspecs:
+        git(*auth_args(), "push", "--force", "--atomic", "origin", *refspecs)
+
+
+def fetch():
+    git("fetch", "-q", "--prune", "origin", f"+refs/heads/{BASE}:refs/remotes/origin/{BASE}",
+        "+refs/heads/queue/*:refs/remotes/origin/queue/*")
+
+
+def remote_base():
+    out = git("ls-remote", "origin", f"refs/heads/{BASE}")
+    return out.split()[0]
+
+
+def branches():
+    out = git("for-each-ref", "--format=%(refname:lstrip=4) %(objectname)", "refs/remotes/origin/queue/")
+    res = {}
+    for line in out.splitlines():
+        n, sha = line.split()
+        if n.isdigit():
+            res[int(n)] = sha
+    return res
+
+
+def run_url(run):
+    return run.get("html_url") or f"{SERVER}/{REPO}/actions/runs/{run['id']}"
+
+
+class Queue:
+    def __init__(self, write=True):
+        self.write = write
+        self.final = {}       # sha -> (state, detail): pass and fail never change
+        self.dispatched = {}  # (sha, workflow) -> time
+        self.gone = set()     # pull requests taken out in this pass
+
+    def comment(self, pr, body):
+        api(f"repos/{REPO}/issues/{pr.number}/comments", "POST", {"body": body})
+
+    def unlabel(self, pr, label):
+        try:
+            api(f"repos/{REPO}/issues/{pr.number}/labels/{label}", "DELETE")
+        except ApiError as e:
+            if "404" not in str(e) and "Label does not exist" not in str(e):
+                raise
+
+    def eject(self, pr, why):
+        log(f"#{pr.number} out of the queue: {why}")
+        self.gone.add(pr.number)
+        if not self.write:
+            return
+        self.unlabel(pr, LABEL)
+        api(f"repos/{REPO}/issues/{pr.number}/labels", "POST", {"labels": [FAILED]})
+        self.comment(pr, f"Taken out of the merge queue: {why}\n\nFix it and add the `{LABEL}` label again "
+                         f"(docs/design/ci.md, Merge queue).")
+
+    # A push to a queued pull request: the commits behind it are rebuilt
+    # without its old head, and it goes to the back with its new one
+    def requeue(self, pr, old):
+        log(f"#{pr.number} changed while queued ({old[:12]} -> {pr.head[:12]}): to the back")
+        self.gone.add(pr.number)
+        if not self.write:
+            return
+        self.unlabel(pr, LABEL)
+        api(f"repos/{REPO}/issues/{pr.number}/labels", "POST", {"labels": [LABEL]})
+        self.comment(pr, f"The head moved while queued ({old[:12]} to {pr.head[:12]}): its tests so far "
+                         f"were of the old head, so it is queued again, at the back.")
+
+    def dispatch(self, sha, ref, base, wfs=GATES):
+        for wf in wfs:
+            log(f"dispatch {wf} on {ref} ({sha[:12]}, base {base[:12]})")
+            api(f"repos/{REPO}/actions/workflows/{wf}/dispatches", "POST", {"ref": ref, "inputs": {"base": base}})
+            self.dispatched[(sha, wf)] = time.time()
+
+    # pass, fail (with the run that failed) or pending, for one combination
+    def result(self, sha, n, base):
+        if sha in self.final:
+            return self.final[sha]
+        runs = api(f"repos/{REPO}/actions/runs?head_sha={sha}&event=workflow_dispatch&per_page=100")["workflow_runs"]
+        latest = {}
+        for r in runs:
+            wf = os.path.basename(r.get("path", "").split("@")[0])
+            if wf in GATES and r.get("head_branch") == f"queue/{n}" and (wf not in latest or r["id"] > latest[wf]["id"]):
+                latest[wf] = r
+        for wf, r in latest.items():
+            if r["status"] == "completed" and r["conclusion"] != "success":
+                self.final[sha] = ("fail", f"{wf} {r['conclusion']}: {run_url(r)}")
+                return self.final[sha]
+        missing = [wf for wf in GATES if wf not in latest]
+        lost = [wf for wf in missing if time.time() - self.dispatched.get((sha, wf), 0) > 600]
+        if lost and self.write:
+            # no run yet and none asked for by this driver lately (a new
+            # driver, or a dispatch GitHub dropped)
+            self.dispatch(sha, f"queue/{n}", base, lost)
+        if missing or any(r["status"] != "completed" for r in latest.values()):
+            return ("pending", None)
+        checks = api(f"repos/{REPO}/commits/{sha}/check-runs?per_page=100")["check_runs"]
+        for wf, gate in GATES.items():
+            mine = [c for c in checks if c["name"] == gate and (c.get("app") or {}).get("slug") == ACTIONS_APP]
+            if not mine:
+                self.final[sha] = ("fail", f"{wf} passed without its gate {gate}: {run_url(latest[wf])}")
+                return self.final[sha]
+            c = max(mine, key=lambda c: c["id"])
+            if c["status"] != "completed" or c["conclusion"] != "success":
+                self.final[sha] = ("fail", f"{gate} {c['conclusion']}: {run_url(latest[wf])}")
+                return self.final[sha]
+        self.final[sha] = ("pass", ", ".join(run_url(latest[wf]) for wf in GATES))
+        return self.final[sha]
+
+    def touches_workflows(self, base, head):
+        return bool(git("diff", "--name-only", f"{base}...{head}", "--", ".github/workflows"))
+
+    # True while there is work in hand; a pull request taken out for a
+    # failure has the ones behind it built again at once
+    def once(self):
+        while True:
+            busy, again = self.step()
+            if not again:
+                return busy
+
+    # one pass: the combinations brought up to date with the queue, their
+    # results read, the passing ones merged and a failing one taken out
+    def step(self):
+        self.gone = set()
+        fetch()
+        stop = git("rev-parse", "-q", "--verify", "refs/remotes/origin/queue/stop", ok=True)
+        if stop.returncode == 0:
+            why = git("log", "-1", "--format=%B", stop.stdout.strip())
+            raise Fatal(f"the queue is stopped until queue/stop is deleted: {why}")
+        base = git("rev-parse", f"refs/remotes/origin/{BASE}")
+        have = branches()
+        prs = queued()
+        for p in prs:
+            why = p.refusal()
+            if why:
+                self.eject(p, why)
+        prs = [p for p in prs if p.number not in self.gone]
+        moved = False
+        for p in prs:
+            if p.number in have:
+                old = holds(have[p.number]).get("Queue-Head")
+                if old and old != p.head:
+                    self.requeue(p, old)
+                    moved = True
+        prs = [p for p in prs if p.number not in self.gone]
+
+        # the combinations: what is on queue/<n> is kept while it still
+        # holds the same heads in the same order on a tree equal to main's
+        want, parent, keep = [], base, True
+        for p in prs:
+            if len(want) >= DEPTH:
+                break
+            q = have.get(p.number)
+            if keep and q:
+                h = holds(q)
+                ps = parents(q)
+                first_ok = (ps[0] == want[-1][1]) if want else (tree(ps[0]) == tree(base))
+                if (len(ps) == 2 and ps[1] == p.head and h.get("Queue-Head") == p.head
+                        and h.get("Queue-At") == p.queued_at and first_ok):
+                    want.append((p, q))
+                    parent = q
+                    continue
+            keep = False
+            git("fetch", "-q", "origin", f"refs/pull/{p.number}/head")
+            if git("rev-parse", "FETCH_HEAD") != p.head:
+                continue  # it moved since the listing: the next pass
+            if not WRITER and self.touches_workflows(base, p.head):
+                self.eject(p, "it changes .github/workflows, which GitHub's own token may not push or merge, "
+                              "and the queue has no QUEUE_TOKEN. Merge it the old way: up to date with main, "
+                              "its gates green.")
+                continue
+            r = git("merge-tree", "--write-tree", "--no-messages", parent, p.head, ok=True)
+            if r.returncode:
+                self.eject(p, f"it does not merge cleanly onto {BASE} and the pull requests queued before it "
+                              f"({', '.join('#%d' % w[0].number for w in want) or 'none'}).")
+                continue
+            t = r.stdout.split()[0]
+            msg = (f"queue: #{p.number} {p.title}\n\nQueue-PR: {p.number}\nQueue-Head: {p.head}\n"
+                   f"Queue-At: {p.queued_at}\nQueue-Base: {base}\n")
+            q = commit(t, [parent, p.head], msg)
+            want.append((p, q))
+            parent = q
+
+        wanted = {p.number: q for p, q in want}
+        new = [(n, q) for n, q in wanted.items() if have.get(n) != q]
+        stale = [n for n in have if n not in wanted]
+        if not self.write:
+            self.show(want, base)
+            return bool(want), False
+        push(*[f"{q}:refs/heads/queue/{n}" for n, q in new], *[f":refs/heads/queue/{n}" for n in stale])
+        for n in stale:
+            self.cancel(n)
+        for p, q in want:
+            if FAILED in p.labels:
+                self.unlabel(p, FAILED)
+        for n, q in new:
+            self.dispatch(q, f"queue/{n}", base)
+
+        # results, in order: merge the passing front, take out the first failure
+        passed, failed = [], False
+        for p, q in want:
+            state, detail = self.result(q, p.number, base)
+            log(f"#{p.number} queue/{p.number} {q[:12]}: {state} {detail or ''}")
+            if state == "pending":
+                break
+            if state == "fail":
+                # every combination before it passed: this pull request broke it
+                self.eject(p, f"the combination of {BASE} and the pull requests up to this one failed: {detail}\n\n"
+                              f"Tested commit {q}. Nothing is retried: a flaky test is a bug to fix first.")
+                failed = True
+                break
+            passed.append((p, q))
+        if passed:
+            self.land(passed)
+        return bool(want) or bool(stale), failed or moved
+
+    def cancel(self, n):
+        runs = api(f"repos/{REPO}/actions/runs?branch=queue/{n}&event=workflow_dispatch&per_page=50")["workflow_runs"]
+        for r in runs:
+            if r["status"] != "completed":
+                log(f"cancel {run_url(r)} (queue/{n} is gone)")
+                try:
+                    api(f"repos/{REPO}/actions/runs/{r['id']}/cancel", "POST")
+                except ApiError as e:
+                    log(f"  {e}")
+
+    # GitHub's merge of the pull request, onto main as it is now, must be the
+    # tree the queue tested
+    def github_merge(self, p, cur):
+        for _ in range(24):
+            pr = api(f"repos/{REPO}/pulls/{p.number}")
+            if pr["state"] != "open" or pr["head"]["sha"] != p.head:
+                return None, "changed"
+            if pr.get("mergeable") is False:
+                return None, "conflict"
+            if pr.get("mergeable") and pr.get("merge_commit_sha"):
+                git("fetch", "-q", "origin", f"refs/pull/{p.number}/merge")
+                m = git("rev-parse", "FETCH_HEAD")
+                if parents(m) == [cur, p.head]:
+                    return m, None
+            time.sleep(5)
+        return None, "stale"
+
+    def land(self, passed):
+        start = remote_base()
+        cur = start
+        landed = []
+        for p, q in passed:
+            if tree(parents(q)[0]) != tree(cur):
+                log(f"#{p.number}: {BASE} moved under the queue; built again next pass")
+                break
+            m, why = self.github_merge(p, cur)
+            if why:
+                log(f"#{p.number}: no merge now ({why})")
+                break
+            if tree(m) != tree(q):
+                self.eject(p, f"GitHub's merge of it ({m}, tree {tree(m)}) is not the tree the queue tested "
+                              f"({q}, tree {tree(q)}).")
+                break
+            detail = self.final[q][1]
+            check = api(f"repos/{REPO}/check-runs", "POST", {
+                "name": CHECK, "head_sha": p.head, "status": "completed", "conclusion": "success",
+                "output": {"title": f"tested as {q[:12]}, tree {tree(q)[:12]}",
+                           "summary": f"{BASE} at {cur} merged with this head is tree {tree(q)}, "
+                                      f"tested as {q} on queue/{p.number}: {detail}"}})
+            try:
+                api(f"repos/{REPO}/pulls/{p.number}/merge", "PUT", {"merge_method": "merge", "sha": p.head},
+                    token=WRITER or None)
+            except ApiError as e:
+                # the check must not outlive this attempt
+                self.withdraw(p, f"the merge failed: {e}")
+                log(f"#{p.number}: merge failed: {e}")
+                break
+            fetch()
+            new = git("rev-parse", f"refs/remotes/origin/{BASE}")
+            if parents(new) != [cur, p.head] or tree(new) != tree(q):
+                self.comment(p, f"The queue merged this, and {BASE} is now {new}, which is not the merge it "
+                                f"tested ({q}). The queue has stopped (the branch queue/stop); look before "
+                                f"anything else merges, then delete queue/stop.")
+                why = f"{BASE} at {new} after merging #{p.number} is not the tested tree {tree(q)} ({q})"
+                # no later driver merges anything until someone has looked
+                stop = commit(tree(new), [new], why)
+                push(f"{stop}:refs/heads/queue/stop")
+                raise Fatal(why)
+            log(f"#{p.number} merged as {new} (check {check['id']})")
+            self.unlabel(p, LABEL)
+            push(f":refs/heads/queue/{p.number}")
+            landed.append(p)
+            cur = new
+        # merges by GitHub's own token start no push runs: main's runs are
+        # asked for here, and find the trees proven
+        if landed and not WRITER:
+            self.dispatch(cur, BASE, start)
+
+    def withdraw(self, p, why):
+        api(f"repos/{REPO}/check-runs", "POST", {
+            "name": CHECK, "head_sha": p.head, "status": "completed", "conclusion": "failure",
+            "output": {"title": "not merged", "summary": why}})
+
+    # a queue-tested check left green by a driver that stopped between it
+    # and the merge must not let the pull request merge onto a later main
+    def sweep(self):
+        for p in queued():
+            checks = api(f"repos/{REPO}/commits/{p.head}/check-runs?check_name={CHECK}")["check_runs"]
+            mine = [c for c in checks if (c.get("app") or {}).get("slug") == ACTIONS_APP]
+            if mine and max(mine, key=lambda c: c["id"])["conclusion"] == "success":
+                self.withdraw(p, "a driver stopped between testing and merging; tested again")
+
+    def show(self, want, base):
+        print(f"{BASE} {base[:12]}")
+        for i, (p, q) in enumerate(want):
+            st, detail = self.result(q, p.number, base) if q else ("unbuilt", None)
+            print(f"{i + 1}. #{p.number} {p.title} [{st}] {detail or ''}")
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+    if cmd == "status":
+        Queue(write=False).once()
+        return
+    q = Queue()
+    if cmd == "once":
+        q.once()
+        return
+    q.sweep()
+    end = time.time() + HOURS * 3600
+    while q.once():
+        if time.time() > end:
+            # a new driver takes over; it waits for this one (queue.yml's
+            # concurrency group)
+            api(f"repos/{REPO}/actions/workflows/queue.yml/dispatches", "POST", {"ref": BASE})
+            return
+        time.sleep(POLL)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Fatal as e:
+        log(f"::error::{e}")
+        sys.exit(1)

@@ -8,13 +8,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured against (the merge queue's runs)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+# as app.yml's: a pull request's or queue branch's newer run replaces its older
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
   cargo-deny:

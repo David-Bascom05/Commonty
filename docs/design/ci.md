@@ -678,6 +678,132 @@ gh api 'repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?per_page=100
         | [.name, .status, .conclusion] | @tsv'
 ```
 
+## Merge queue of this repository
+
+Decided 2026-12-17 (David). GitHub's own merge queue is for organisations;
+this repository belongs to a user, so the queue is ours: `.github/queue.py`,
+run by `.github/workflows/queue.yml`, tested by `tests/ci/queue.sh`
+(`checks.x86_64-linux.merge-queue`).
+
+Why: with "branches must be up to date", every merge to main sent every
+other pull request back through an hour of checks, one at a time. The queue
+tests the pull requests waiting together, against main as it will be, and
+merges them in order.
+
+To merge a pull request, queue it, never merge it yourself:
+
+```
+gh pr edit <n> --add-label queue
+python3 .github/queue.py status        # the queue, from a checkout
+```
+
+It is merged when its turn passes, or labelled `queue-failed` with a
+comment linking what failed. Fix it and add `queue` again; `queue-failed`
+goes by itself.
+
+How it works:
+
+- Order is when `queue` was added (last added, last served).
+- One driver at a time (concurrency group `queue`), started by the label,
+  by a push to or the closing of a queued pull request, by hand, and hourly
+  in case one died. It polls every 90 seconds until the queue is empty and
+  hands over to a new run before GitHub's six hours.
+- The first four queued pull requests A, B, C, D are built as merges on
+  throwaway branches: `queue/A` is main+A, `queue/B` is main+A+B, and so on.
+  Each commit says what it holds (`Queue-PR`, `Queue-Head`, `Queue-At`), so
+  the driver keeps no state: the labels, the branches and their runs are
+  all of it.
+- The four gated workflows (`app.yml`, `os.yml`, `proofs.yml`, `deps.yml`)
+  are dispatched on each branch at once, with `base` the main they are built
+  on. `changes.py` picks the jobs from the difference between main's tree and
+  the branch's (`CHANGES_TREE`), so each combination runs what all its pull
+  requests together need. A newer build of a branch cancels the runs of the
+  older one.
+- A combination passes when the latest run of each workflow on that exact
+  commit succeeded and its gate check (`app-required`, `os-required`,
+  `proofs-required`, `cargo-deny`, from GitHub Actions) is green.
+- When the combinations up to some pull request have all passed, those pull
+  requests merge, in order, each with a merge commit, as soon as they pass;
+  the ones still running carry on, since their base is the same tree.
+- Before each merge, GitHub's own merge of the pull request onto main as it
+  is (`refs/pull/<n>/merge`, its parents main and the tested head) must be
+  the tree the queue tested; after it, main's new commit must have exactly
+  those parents and that tree. Otherwise nothing more merges: a different
+  test merge takes the pull request out; a merged tree that differs (which
+  only a bug in GitHub or here could cause) stops the queue with a
+  `queue/stop` branch until someone has looked and deleted it.
+- The first failing combination, once everything before it passed, takes
+  its pull request out (`queue-failed`, a comment with the failed run) and
+  the ones behind are built again without it. A failure behind a
+  combination still running waits: the one in front may be the cause.
+  Nothing is retried: a flaky test is a bug, fixed before anything else.
+- A push to a queued pull request: its tests were of the old head, so the
+  ones behind it are built again without it, and it is queued again, at the
+  back, with the new head.
+- Main moved by anything but the queue: every combination is built again on
+  it.
+- A tree already proven (app.yml's `proven-app-<tree>-<job>`) is not tested
+  again on a queue branch: queue/A of a pull request up to date with main is
+  the tree its own run passed.
+- After merging, main's runs: merges by GitHub's own token start no push
+  runs, so the driver dispatches the four workflows on main once, measured
+  from the main before. Their trees are proven, so app only builds its tests
+  for the cache and android is skipped; os, proofs and cargo-deny take
+  minutes and run as before, keeping Lean's caches current.
+
+### How a merge is allowed
+
+Main requires one check, `queue-tested`, from GitHub Actions (app 15368),
+and no longer requires branches to be up to date. The driver creates it on
+a pull request's head only after the comparison above, just before merging,
+and turns it red if the merge then fails, or if it finds one left green by a
+driver that stopped in between. So a pull request can merge only as the
+queue merges it, onto the main it tested against.
+
+It is as strict as before: then, main required its checks on the pull
+request's merge with an up-to-date main, which is the tree that landed.
+Now each merge on main is the tree a combination passed, checked before and
+after merging. Weighed and not taken:
+
+- Pushing the tested commit to main (a fast-forward, the tested commit
+  itself): main requires a pull request, and a user's repository cannot let
+  a workflow's token bypass that.
+- Keeping the gate checks required on the pull request's head: they would
+  be of the pull request's own run, against a main since moved, and would
+  hold merges back on runs the queue already repeated.
+- A commit status: anyone with write access can set one with a personal
+  token; a check run with an app pinned can only come from a workflow here.
+
+### Tokens and threat model
+
+- The driver runs main's own `queue.yml` and `queue.py`
+  (`pull_request_target`, schedule, dispatch), never a pull request's: it
+  checks out main and only reads pull requests' commits with git
+  (`merge-tree`, `commit-tree`); nothing from a pull request runs with its
+  token. A `pull_request_target` event from a pull request not aimed at main
+  does not start it.
+- It queues only pull requests from this repository's own branches, opened
+  by the owner, aimed at main and not drafts. Anyone else's is labelled
+  `queue-failed` and never built: a fork's code never reaches a queue branch
+  or a token.
+- The gated workflows on queue branches run with the permissions they
+  already have (`contents: read`); the queue's own job has write access to
+  contents, pull requests, issues, actions and checks, and nothing else.
+- What a pull request's code can do in the queue is what it can do today in
+  its own run: its workflows run its own copies. The queue adds nothing to
+  that: no secret reaches a queue branch's run.
+- `queue-tested` can only come from a workflow in this repository; one that
+  posted it for itself would be a change to `.github/workflows`, in plain
+  sight. The owner, an administrator, can still merge past protection; that
+  is outside what the queue guards.
+- GitHub's own token may not push or merge a change to `.github/workflows`.
+  A `QUEUE_TOKEN` secret (a fine-grained token for this repository only:
+  contents, pull requests and workflows, read and write) lets the queue take
+  those too; it is used only to push queue branches and to merge, and its
+  merges start main's push runs themselves. Without it the queue takes such
+  a pull request out, saying so, and the owner merges it past protection
+  the old way: up to date with main, every gate green on it.
+
 ## VM tests of this repository
 
 Decided 2026-12-07. The VM tests (`vm-test-run-*` checks: a test box, and in
