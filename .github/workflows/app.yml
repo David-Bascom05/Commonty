@@ -205,6 +205,7 @@ jobs:
       # TEMPORARY: what the cache would keep, measured before rust-cache's cleanup
       - name: Cache size census
         if: always()
+        continue-on-error: true
         shell: bash
         working-directory: .
         run: |
@@ -212,44 +213,45 @@ jobs:
           PY=$(command -v python3 || command -v python)
           "$PY" - "$RUNNER_TEMP/meta.json" <<'PYEOF'
           import json, os, sys, collections
-          ws = {p["name"].replace("-", "_") for p in json.load(open(sys.argv[1]))["packages"]}
-          for p in json.load(open(sys.argv[1]))["packages"]:
-              ws |= {t["name"].replace("-", "_") for t in p["targets"]}
-          def size(path):
+          meta = json.load(open(sys.argv[1]))
+          ws = set()
+          for p in meta["packages"]:
+              ws |= {p["name"], p["name"].replace("-", "_")} | {t["name"].replace("-", "_") for t in p["targets"]}
+          def walk(path):
               if os.path.isfile(path):
-                  return os.path.getsize(path)
-              return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(path) for f in fs if not os.path.islink(os.path.join(d, f)))
+                  yield path, os.path.getsize(path)
+                  return
+              for d, _, fs in os.walk(path):
+                  for f in fs:
+                      fp = os.path.join(d, f)
+                      if not os.path.islink(fp):
+                          yield fp, os.path.getsize(fp)
+          size = lambda path: sum(s for _, s in walk(path))
           G = 1e9
           home = os.path.expanduser("~/.cargo")
           for sub in ["registry/index", "registry/cache", "registry/src", "git", "bin"]:
               print(f"cargo {sub}: {size(os.path.join(home, sub))/G:.2f} GB")
-          for prof in ["target/debug", "target/release"]:
+          for prof in ["target/debug", "target/release", "target/aarch64-linux-android/debug"]:
               if not os.path.isdir(prof):
                   continue
               for sub in sorted(os.listdir(prof)):
                   print(f"{prof}/{sub}: {size(os.path.join(prof, sub))/G:.2f} GB")
-              deps = os.path.join(prof, "deps")
-              by = collections.defaultdict(lambda: [0, 0])
-              kinds = collections.Counter()
-              for f in os.listdir(deps):
-                  crate = f.split("-")[0].removeprefix("lib")
-                  sz = size(os.path.join(deps, f))
-                  mine = crate in ws
-                  ext = os.path.splitext(f)[1] or "(exe)"
-                  kinds[("workspace" if mine else "deps", ext)] += sz
-                  if not mine:
-                      by[crate][0] += sz
-                      by[crate][1] += 1
-              for (who, ext), sz in sorted(kinds.items(), key=lambda x: -x[1]):
-                  print(f"  deps {who} {ext}: {sz/G:.2f} GB")
-              print("  largest dependencies in deps (GB, files):")
-              for c, (sz, n) in sorted(by.items(), key=lambda x: -x[1][0])[:30]:
-                  print(f"    {sz/G:.3f} {n:3d} {c}")
-              build = os.path.join(prof, "build")
-              outs = sorted(((size(os.path.join(build, d)), d) for d in os.listdir(build)), reverse=True)[:15]
-              print("  largest build script dirs:")
-              for sz, d in outs:
-                  print(f"    {sz/G:.3f} {d}")
+              for top in ["build", ".fingerprint", "deps"]:
+                  root = os.path.join(prof, top)
+                  if not os.path.isdir(root):
+                      continue
+                  by, kinds, total = {}, collections.Counter(), collections.Counter()
+                  for e in os.listdir(root):
+                      name = e if e in ws else e.rsplit("-", 1)[0]
+                      mine = e in ws or name in ws or name.removeprefix("lib") in ws
+                      for fp, sz in walk(os.path.join(root, e)):
+                          total["workspace" if mine else "deps"] += sz
+                          if not mine:
+                              kinds[os.path.splitext(fp)[1] or os.path.basename(fp)[:20]] += sz
+                              by[name] = by.get(name, 0) + sz
+                  print(f"  {prof}/{top}: workspace {total['workspace']/G:.2f} GB, deps (kept) {total['deps']/G:.2f} GB")
+                  print("    kept, by file type: " + ", ".join(f"{k} {v/G:.2f}" for k, v in kinds.most_common(12)))
+                  print("    kept, largest packages: " + ", ".join(f"{k} {v/G:.3f}" for k, v in sorted(by.items(), key=lambda x: -x[1])[:30]))
           PYEOF
       - name: Native window test logs
         if: env.MODE == 'test' && always() && runner.os == 'Linux'
