@@ -246,3 +246,4 @@ unchanged; the table carries the time it was signed.
 - A purge in the table makes the account's hold drop what it keeps, record
   that it did, and refuse anything after, including a message already
   streaming in. A deadline passing deletes nothing.
+
