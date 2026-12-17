@@ -35,10 +35,13 @@ case $kind in
     app=/tmp/app.AppImage ;;
 esac
 useradd -m walker
-export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov WALK_UNTIL=VideoCannot
-su walker -c "cd ~ && WALK_VIDEO=$WALK_VIDEO WALK_VIDEO_HEVC=$WALK_VIDEO_HEVC WALK_UNTIL=$WALK_UNTIL APPIMAGE_EXTRACT_AND_RUN=${APPIMAGE_EXTRACT_AND_RUN:-} \
+# Movies' player has no film here (WALK_MOVIE): its steps, between the
+# Photos video's and HEVC's, would each wait out their time and the walk
+# could end before HEVC
+export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.mov WALK_UNTIL=VideoCannot WALK_SKIP=Movies,Player
+su walker -c "cd ~ && WALK_VIDEO=$WALK_VIDEO WALK_VIDEO_HEVC=$WALK_VIDEO_HEVC WALK_UNTIL=$WALK_UNTIL WALK_SKIP=$WALK_SKIP APPIMAGE_EXTRACT_AND_RUN=${APPIMAGE_EXTRACT_AND_RUN:-} \
   timeout 900 xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- $app --walk" > walk.log 2>&1 || true
-grep -E '^walk:   (video|HEVC|seek)' walk.log || { tail -40 walk.log; exit 1; }
+grep -E '^walk:   (did not hold: )?(video|HEVC|seek)' walk.log || { tail -40 walk.log; exit 1; }
 ok() { grep -Eq "$1" walk.log || { echo "$2" >&2; tail -40 walk.log; exit 1; }; }
 ok '^walk:   video starts ([0-9]|[1-9][0-9]|[12][0-9][0-9]) ms' "the Pixel H.264 sample did not start within 300 ms"
 ok '^walk:   HEVC starts ([0-9]|[1-9][0-9]|[12][0-9][0-9]) ms' "the iPhone HEVC sample did not start within 300 ms"
