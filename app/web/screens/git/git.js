@@ -41,6 +41,7 @@ export const to = {
   actions: (o, r) => `/${enc(o)}/${enc(r)}/actions`,
   releases: (o, r) => `/${enc(o)}/${enc(r)}/releases`,
   packages: (o, r) => `/${enc(o)}/${enc(r)}/packages`,
+  images: (o, r, ref) => `/${enc(o)}/${enc(r)}/images${qs({ ref })}`,
   issues: (o, r, state) => `/${enc(o)}/${enc(r)}/issues${qs({ state: state === "closed" ? "closed" : "" })}`,
   pulls: (o, r, state) => `/${enc(o)}/${enc(r)}/pulls${qs({ state: state === "closed" ? "closed" : "" })}`,
   issue: (o, r, n) => `/${enc(o)}/${enc(r)}/issues/${n}`,
@@ -82,6 +83,7 @@ export function parse(href) {
     case "actions": return segs.length === 3 ? { view: "actions", ...base } : { view: "missing" };
     case "releases": return segs.length === 3 ? { view: "releases", ...base } : { view: "missing" };
     case "packages": return segs.length === 3 ? { view: "packages", ...base } : { view: "missing" };
+    case "images": return segs.length === 3 ? { view: "images", ...base } : { view: "missing" };
     case "issues": case "pulls": {
       const kind = segs[2] === "pulls" ? "pull" : "issue";
       if (segs.length === 3) return { view: "threads", ...base, kind, state: q.get("state") === "closed" ? "closed" : "open" };
@@ -249,7 +251,7 @@ export function render(href, host) {
   const p = parse(href);
   const root = el("div", { className: "git" });
   root.addEventListener("go", (e) => { e.stopPropagation(); host.go(e.detail); });
-  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, threads, thread, newIssue, newPull, notifications };
+  const views = { home, search, profile, new: newRepo, code, file, commits, commit, branches, settings, actions, releases, packages, images, threads, thread, newIssue, newPull, notifications };
   const view = views[p.view];
   // issues and pull requests are the app's: the site has no reader of their records
   const appOnly = ["threads", "thread", "newIssue", "newPull", "notifications"].includes(p.view);
@@ -499,6 +501,7 @@ function repoPage(p, host, root, active, fill) {
       { key: "releases", label: "Releases", href: to.releases(p.owner, p.repo) },
       { key: "packages", label: "Packages", href: to.packages(p.owner, p.repo) },
       { key: "actions", label: "Actions", href: to.actions(p.owner, p.repo) },
+      ...(host.web || p.owner !== host.me() ? [] : [{ key: "images", label: "Images", href: to.images(p.owner, p.repo, p.ref) }]),
       ...(host.web || host.readOnly || p.owner !== host.me() ? [] : [{ key: "settings", label: "Settings", href: to.settings(p.owner, p.repo) }]),
     ] });
   const main = el("main", { className: "git-page repo-main" }, loading());
@@ -1211,6 +1214,84 @@ function packages(p, host, root) {
   });
 }
 
+// The repository's own images (docs/design/images.md, the Git Images tab):
+// every definition in .commonty/images at the branch shown, found by
+// itself, used by the repository's own jobs as it is; Add to library is
+// optional, for using one elsewhere
+const OS_WORD = { nixos: "NixOS", ubuntu: "Ubuntu", windows: "Windows" };
+const SEEN = { me: "Only me", organisation: "Organisation", public: "Public" };
+function images(p, host, root) {
+  repoPage(p, host, root, "images", (main, repo, ref) => {
+    const list = el("div", { className: "rels" }, el("div", { className: "card" }, loading()));
+    main.append(el("div", { className: "tools" }, el("h1", { text: "Images" }), el("span", { className: "grow" }),
+      el("span", { className: "muted", text: `${ref} · .commonty/images` })), list);
+    let found = null;
+    const add = async (img, follow, visibility, btn) => {
+      btn.disabled = true;
+      try {
+        await host.data.libraryAdd(p.repo, img.path, found.commit, follow ? ref : null, visibility);
+        host.toast(`${img.name} is in your library`);
+        load();
+      } catch (e) { btn.disabled = false; host.fail(e); }
+    };
+    const update = async (e, btn) => {
+      btn.disabled = true;
+      try { await host.data.libraryUpdate(e.name, ref); host.toast(`${e.name} updated`); load(); }
+      catch (x) { btn.disabled = false; host.fail(x); }
+    };
+    const adding = (img) => {
+      const follow = el("input", { type: "checkbox", checked: true });
+      const btn = el("button", { type: "button", className: "gbtn", text: "Add to library" });
+      btn.onclick = () => add(img, follow.checked, "me", btn);
+      return el("div", { className: "img-add" }, el("label", { className: "check" }, follow, `Follow ${ref}`), btn);
+    };
+    const draw = () => {
+      const imgs = found?.images ?? [];
+      const entries = found?.entries ?? [];
+      if (!imgs.length) { list.replaceChildren(el("div", { className: "card" }, nothing("No images in .commonty/images"))); return; }
+      list.replaceChildren(...imgs.map((img) => {
+        if (img.error) {
+          return el("section", { className: "card rel" }, el("div", { className: "rel-head" },
+            el("h2", { className: "mono", text: img.path.split("/").pop() }), el("c-badge", { text: "Invalid", tone: "red" })),
+          el("p", { className: "muted", text: img.error }));
+        }
+        const inLib = entries.filter((e) => e.source?.path === img.path);
+        const builds = img.builds ?? [];
+        return el("section", { className: "card rel" },
+          el("div", { className: "rel-head" },
+            el("h2", { className: "mono", text: img.name }),
+            el("c-badge", { text: OS_WORD[img.os] ?? img.base }),
+            ...img.uses.map((u) => el("c-badge", { text: u === "ci" ? "CI" : "Computers", tone: "grey" })),
+            img.locked ? null : el("c-badge", { text: "Not locked", tone: "amber", title: "Each box fetches its own" }),
+            el("span", { className: "grow" }),
+            el("span", { className: "muted mono", text: img.path })),
+          img.description ? el("p", { text: img.description }) : null,
+          img.labels?.length ? el("p", { className: "muted" }, "runs-on: ", ...img.labels.map((l) => el("code", { text: l })), " or ", el("code", { text: `./${img.name}` })) : null,
+          el("div", { className: "assets" }, ...(builds.length ? builds.map((b) => el("div", { className: "asset version" },
+            el("b", { text: b.box }), el("span", { className: `state-word ${b.state}`, text: b.word ?? b.state }),
+            b.stage ? el("span", { className: "muted", text: `stage ${b.stage} of ${b.stages}` }) : null,
+            el("span", { className: "grow" }), b.reason ? el("span", { className: "muted", text: b.reason }) : null))
+            : [el("div", { className: "asset" }, el("span", { className: "muted", text: "Not built on a box yet" }))])),
+          inLib.length ? el("div", { className: "assets" }, ...inLib.map((e) => {
+            const pinned = e.versions[0];
+            const moved = pinned?.commit && pinned.commit !== found.commit;
+            const btn = el("button", { type: "button", className: "gbtn", text: "Update" });
+            btn.onclick = () => update(e, btn);
+            return el("div", { className: "asset version" },
+              el("b", { text: `In your library · v${pinned?.n ?? 1}` }),
+              el("span", { className: "muted", text: `${SEEN[e.visibility]} · ${e.source.follow ? `following ${e.source.follow}` : `pinned ${pinned?.commit?.slice(0, 8) ?? ""}`}` }),
+              el("span", { className: "grow" }),
+              moved && img.version !== pinned.id ? el("c-badge", { text: `Newer commit on ${ref}`, tone: "amber" }) : null,
+              moved && img.version !== pinned.id ? btn : null);
+          })) : adding(img));
+      }));
+    };
+    const load = () => host.data.images(p.repo, ref).then((r) => { found = r; draw(); })
+      .catch((e) => list.replaceChildren(el("div", { className: "card" }, nothing(String(e)))));
+    load();
+  });
+}
+
 function settings(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
   repoPage(p, host, root, "settings", (main, repo) => {
@@ -1814,6 +1895,9 @@ export function appData(call, me, onChange) {
     deletePackage: (r, kind, name, version) => wrote(call({ do: "packageDelete", repo: r, kind, name, version })),
     savePackage: (r, kind, name, version, file) => call({ do: "packageSave", repo: r, kind, name, version, file }),
     caches: (r) => k.read(at(me(), r, "caches"), () => call({ do: "caches", repo: r })),
+    images: (r, ref) => k.read(at(me(), r, "images", ref ?? ""), () => call({ do: "images", repo: r, ref: ref || null })),
+    libraryAdd: (r, path, commit, follow, visibility) => wrote(call({ do: "libraryAdd", repo: r, path, ref: commit, follow, visibility })),
+    libraryUpdate: (name, ref) => wrote(call({ do: "libraryUpdate", name, ref: ref || null })),
     // what the repository's other tabs show, read behind the one open, so
     // moving to them is instant
     prefetch(o, r, ref) {

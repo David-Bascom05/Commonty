@@ -115,6 +115,37 @@ pub enum Git {
     ReleaseDelete { repo: String, tag: String },
     ReleaseSave { repo: String, tag: String, name: String },
     Packages { repo: String },
+    /// the image library (docs/design/images.md)
+    Images {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+    },
+    Library,
+    LibraryPicker,
+    LibraryAdd {
+        repo: String,
+        path: String,
+        #[serde(rename = "ref")]
+        at: String,
+        #[serde(default)]
+        follow: Option<String>,
+        visibility: String,
+    },
+    LibraryUpdate {
+        name: String,
+        #[serde(rename = "ref", default)]
+        at: Option<String>,
+    },
+    LibrarySave {
+        definition: String,
+        #[serde(default)]
+        visibility: Option<String>,
+        #[serde(default)]
+        note: String,
+    },
+    LibraryChange { name: String, change: serde_json::Value },
+    LibraryDefinition { id: String, version: u64 },
     PackageDelete { repo: String, kind: String, name: String, version: String },
     PackageSave { repo: String, kind: String, name: String, version: String, file: String },
     Caches { repo: String },
@@ -298,6 +329,21 @@ pub fn ref_ok(s: &str) -> bool {
         && b.iter().all(|&c| c > b' ' && c != 0x7f && !b"~^:?*[\\\"<>|`@".contains(&c))
 }
 
+fn image_name(n: &str) -> Result<(), String> {
+    if !n.is_empty() && n.len() <= 40 && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        Ok(())
+    } else {
+        Err(format!("{n} is not an image's name"))
+    }
+}
+
+fn image_visibility(v: Option<&String>) -> Result<(), String> {
+    match v.map(String::as_str) {
+        None | Some("me" | "organisation" | "public") => Ok(()),
+        Some(o) => Err(format!("{o}: me, organisation or public")),
+    }
+}
+
 /// A path in a repository: no leading or trailing '/', no empty, "." or
 /// ".." part, no control characters
 pub fn path_ok(s: &str) -> bool {
@@ -377,6 +423,28 @@ impl Git {
                 if to.len() == 40 && to.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { Ok(()) } else { Err("not a commit".into()) },
             ),
             Git::ActionAdd { repo: r, uses } => repo(r).and(uses_ok(uses)),
+            Git::Images { repo: r, at: a } => repo(r).and(at(a)),
+            Git::Library | Git::LibraryPicker => Ok(()),
+            Git::LibraryAdd { repo: r, path: p, at: a, follow, visibility } => repo(r)
+                .and(path(&Some(p.clone())))
+                .and(at(&Some(a.clone())))
+                .and(at(follow))
+                .and(image_visibility(Some(visibility))),
+            Git::LibraryUpdate { name, at: a } => image_name(name).and(at(a)),
+            Git::LibrarySave { definition, visibility, note } => image_visibility(visibility.as_ref()).and(
+                if definition.len() > 256 << 10 || note.len() > 500 { Err("the definition or its note is too long".into()) } else { Ok(()) },
+            ),
+            Git::LibraryChange { name, change } => image_name(name).and(match change {
+                serde_json::Value::Object(m) if m.keys().all(|k| matches!(k.as_str(), "visibility" | "follow" | "deleted")) => {
+                    image_visibility(m.get("visibility").and_then(|v| v.as_str()).map(String::from).as_ref())
+                        .and(at(&m.get("follow").and_then(|f| f.as_str()).map(String::from)))
+                }
+                _ => Err("change: visibility, follow or deleted".into()),
+            }),
+            Git::LibraryDefinition { id, .. } => match id.split_once('/') {
+                Some((o, n)) if owner_ok(o) => image_name(n),
+                _ => Err("not an image".into()),
+            },
             Git::PackageDelete { repo: r, kind, name, version } => repo(r).and(package(kind, name, version)),
             Git::PackageSave { repo: r, kind, name, version, file } => repo(r).and(package(kind, name, version)).and(
                 if !file.is_empty() && file.len() <= 255 && !file.contains(['/', '\\']) && file != "." && file != ".." && !file.chars().any(char::is_control) { Ok(()) } else { Err("not a package file's name".into()) },

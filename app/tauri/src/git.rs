@@ -71,6 +71,9 @@ pub fn changes(a: &Action) -> bool {
         | Action::ActionUpdate { .. }
         | Action::ActionAdd { .. }
         | Action::PackageDelete { .. }
+        // an image from Git is read from the repository's copy with git
+        | Action::LibraryAdd { .. }
+        | Action::LibraryUpdate { .. }
         // merging and opening a pull request need git beside the app
         | Action::NewPull { .. }
         | Action::Fork { .. }
@@ -86,7 +89,10 @@ pub fn changes(a: &Action) -> bool {
         | Action::NewIssue { .. }
         | Action::Comment { .. }
         | Action::SetIssue { .. }
-        | Action::Review { .. } => false,
+        | Action::Review { .. }
+        // a saved image and an entry's settings need no git
+        | Action::LibrarySave { .. }
+        | Action::LibraryChange { .. } => false,
         Action::Repos
         | Action::Repo { .. }
         | Action::Refresh { .. }
@@ -110,6 +116,10 @@ pub fn changes(a: &Action) -> bool {
         | Action::ActionUpdates { .. }
         | Action::Packages { .. }
         | Action::PackageSave { .. }
+        | Action::Images { .. }
+        | Action::Library
+        | Action::LibraryPicker
+        | Action::LibraryDefinition { .. }
         | Action::Public { .. } => false,
     }
 }
