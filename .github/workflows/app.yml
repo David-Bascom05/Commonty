@@ -137,11 +137,26 @@ jobs:
         with:
           toolchain: stable
           components: clippy
+      # No debug info for dependencies, build scripts and proc macros: the
+      # caches of every platform must fit in the 10 GB the repository is
+      # given. Our own crates keep line tables for the tests' backtraces
+      - name: Dependencies without debug info
+        shell: bash
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOF'
+          [profile.dev.package."*"]
+          debug = false
+          [profile.dev.build-override]
+          debug = false
+          EOF
       # written by main's runs only, read by every run: pull requests' own
       # copies pushed main's out of the 10 GB the repository is given
       - id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # the debug info setting above is not in the key rust-cache makes
+          key: deps-nodebug
           # A failing UI assertion must still rerun, but need not rebuild dependencies.
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
