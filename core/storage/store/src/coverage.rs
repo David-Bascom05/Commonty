@@ -66,10 +66,20 @@ impl DeadlineStream {
 
     fn remaining(&self)->io::Result<std::time::Duration>{self.deadline.checked_duration_since(std::time::Instant::now()).filter(|d|!d.is_zero()).ok_or_else(||io::Error::new(io::ErrorKind::TimedOut,"custody request deadline elapsed"))}
 }
+// macOS refuses to set a socket's timeout (EINVAL) once its peer has shut
+// it: the peer answered and closed. Nothing can block then (the answer is
+// buffered, or the read ends), so the read or write goes on without one.
 #[cfg(unix)]
-impl Read for DeadlineStream {fn read(&mut self,b:&mut[u8])->io::Result<usize>{self.stream.set_read_timeout(Some(self.remaining()?))?;self.stream.read(b)}}
+fn timed(set: io::Result<()>) -> io::Result<()> {
+    match set {
+        Err(e) if e.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error()) => Ok(()),
+        other => other,
+    }
+}
 #[cfg(unix)]
-impl Write for DeadlineStream {fn write(&mut self,b:&[u8])->io::Result<usize>{self.stream.set_write_timeout(Some(self.remaining()?))?;self.stream.write(b)}fn flush(&mut self)->io::Result<()>{self.stream.flush()}}
+impl Read for DeadlineStream {fn read(&mut self,b:&mut[u8])->io::Result<usize>{timed(self.stream.set_read_timeout(Some(self.remaining()?)))?;self.stream.read(b)}}
+#[cfg(unix)]
+impl Write for DeadlineStream {fn write(&mut self,b:&[u8])->io::Result<usize>{timed(self.stream.set_write_timeout(Some(self.remaining()?)))?;self.stream.write(b)}fn flush(&mut self)->io::Result<()>{self.stream.flush()}}
 
 pub fn encode_frame<T:Serialize>(value:&T)->io::Result<Vec<u8>> {
     struct Bounded(Vec<u8>);
@@ -85,6 +95,20 @@ mod resource_tests {
         let mut input=io::Cursor::new(((MAX_FRAME+1) as u64).to_le_bytes());
         assert!(read_frame(&mut input).is_err());
         assert_eq!(input.position(),8);
+    }
+    #[test]
+    fn a_peer_that_answered_and_closed_is_still_read() {
+        // the answer is read whole after the peer shut the socket (macOS then
+        // refuses a timeout with EINVAL; the read goes on without one)
+        let (stream,mut peer)=std::os::unix::net::UnixStream::pair().unwrap();
+        let mut stream=DeadlineStream::new(stream,std::time::Duration::from_secs(60));
+        peer.write_all(b"answer").unwrap();
+        drop(peer);
+        let mut got=Vec::new();
+        stream.read_to_end(&mut got).unwrap();
+        assert_eq!(got,b"answer");
+        assert!(timed(Err(io::Error::from_raw_os_error(rustix::io::Errno::INVAL.raw_os_error()))).is_ok());
+        assert!(timed(Err(io::Error::from_raw_os_error(rustix::io::Errno::BADF.raw_os_error()))).is_err());
     }
     #[test]
     fn progress_does_not_extend_the_request_deadline() {
