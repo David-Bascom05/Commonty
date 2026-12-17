@@ -62,6 +62,13 @@ main) had two causes, both on this branch:
   writing there. Directory syncs go through `boxes::sync_dir` (a directory
   on macOS refuses F_FULLFSYNC; Windows cannot open one).
 
+macOS `e2e_mail` (the last macOS failure): the device's list of its box's
+`mail/` over the retention socket failed with EINVAL. A diagnostic run
+showed it; the cause is the socket's timeout: `DeadlineStream` set a read
+timeout before each read, and macOS refuses that (EINVAL) once the peer
+answered and closed. The timeout is skipped then (nothing can block)
+(`a_peer_that_answered_and_closed_is_still_read`).
+
 The `git` check also builds and runs `commonty-git-box`'s tests, which did
 not build (on main either): `Ways` lacked `root_ask` in
 core/git/box/src/access.rs. Fixed; that exposed
