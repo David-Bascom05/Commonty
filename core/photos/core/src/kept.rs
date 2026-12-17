@@ -15,8 +15,11 @@ pub enum Kind {
     Heic,
     Webp,
     Gif,
-    // camera raw in a TIFF container (DNG, CR2, NEF, ARW and others)
+    // camera raw in a TIFF container (DNG, CR2, NEF, ARW, PEF, ORF, RW2)
     RawTiff,
+    // Canon's ISO-BMFF raw, and Fujifilm's
+    Cr3,
+    Raf,
     Video,
     Other,
 }
@@ -27,7 +30,12 @@ pub fn sniff(b: &[u8]) -> Kind {
     if at(0, b"\x89PNG\r\n\x1a\n") { return Kind::Png; }
     if at(0, b"GIF87a") || at(0, b"GIF89a") { return Kind::Gif; }
     if at(0, b"RIFF") && at(8, b"WEBP") { return Kind::Webp; }
-    if at(0, b"II*\0") || at(0, b"MM\0*") { return Kind::RawTiff; }
+    match crate::raw::form(b) {
+        Some(crate::raw::Form::Tiff { .. }) => return Kind::RawTiff,
+        Some(crate::raw::Form::Cr3) => return Kind::Cr3,
+        Some(crate::raw::Form::Raf) => return Kind::Raf,
+        None => {}
+    }
     if at(4, b"ftyp") {
         let brand = b.get(8..12).unwrap_or_default();
         return match brand {
@@ -198,6 +206,10 @@ mod tests {
         assert_eq!(sniff(b"\0\0\0\x18ftypheic"), Kind::Heic);
         assert_eq!(sniff(b"\0\0\0\x18ftypmp42"), Kind::Video);
         assert_eq!(sniff(b"II*\0rest"), Kind::RawTiff);
+        assert_eq!(sniff(b"IIRO\x08\0\0\0"), Kind::RawTiff);
+        assert_eq!(sniff(b"IIU\0\x08\0\0\0"), Kind::RawTiff);
+        assert_eq!(sniff(b"\0\0\0\x18ftypcrx \0\0\0\x01"), Kind::Cr3);
+        assert_eq!(sniff(b"FUJIFILMCCD-RAW 0201"), Kind::Raf);
         assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Kind::Webp);
         assert_eq!(sniff(b"hello"), Kind::Other);
     }

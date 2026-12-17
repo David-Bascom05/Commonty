@@ -974,6 +974,8 @@ fn desktop() -> Vec<Step> {
         // the grid uses the whole window: its scroll bar at the window's
         // right edge and bottom, the photos inside it, clear of the bar
         s("PhotosEdge", "", "=(() => { const sc = document.querySelector('.ph-scroll'); const r = sc.getBoundingClientRect(); const tiles = [...sc.querySelectorAll('.ph-tile')].map((t) => t.getBoundingClientRect().right); const right = Math.max(...tiles); window.__note = `scroller ${Math.round(r.left)}-${Math.round(r.right)} of ${innerWidth}, bottom ${Math.round(r.bottom)} of ${innerHeight}, photos end at ${Math.round(right)}`; return r.right >= innerWidth - 1 && r.bottom >= innerHeight - 1 && right <= r.right - 12 && document.querySelector('#view').scrollHeight <= document.querySelector('#view').clientHeight; })()"),
+        // camera raw files show their own pictures, never a marked tile
+        s("PhotosRaw", "", "=(() => { const sc = document.querySelector('.ph-scroll'); const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); const i = parseInt(t.dataset.id.slice(32), 16); return r.bottom > v.top && r.top < v.bottom && i % 41 === 7 && i % 37 !== 5; }); const drawn = on.filter((t) => !t.classList.contains('none') && t.querySelector('img')?.naturalWidth > 0); window.__note = `${on.length} raw files on screen, ${drawn.length} with their own picture`; return on.length > 0 && drawn.length === on.length; })()"),
         // a fling at 50 photos a second for two seconds: no tile on screen
         // without its picture, and drawing never takes a frame
         s("PhotosFling", "(() => { window.__flung = false; window.__photos.blank = 0; window.__photos.drawMax = 0; const sc = document.querySelector('.ph-scroll'); const per = 50 / (sc.querySelectorAll('.ph-row')[0].children.length || 6) * sc.querySelector('.ph-tile').offsetHeight; const t0 = performance.now(); const step = () => { const t = performance.now() - t0; sc.scrollTop = t * per / 1000; if (t < 2000) requestAnimationFrame(step); else window.__flung = true; }; requestAnimationFrame(step); })()", "=(window.__note = `${window.__photos.blank} blank, longest draw ${window.__photos.drawMax.toFixed(1)} ms`) && window.__flung && window.__photos.blank === 0 && window.__photos.drawMax < 16"),
@@ -1684,7 +1686,7 @@ fn walk_summary(month_of: impl Fn(u32) -> u32) -> Value {
 fn walk_month(m: u32) -> Value {
     let n = if m == 202512 { month_count(0) } else { PER_MONTH };
     json!((0..n).map(|i| json!({ "id": photo_id(m, i), "taken": 1_764_000_000_i64 - i64::from(i) * 3600,
-        "offset": 0, "w": 4000, "h": 3000, "media": u8::from(i % 37 == 5 || (no_tile(m, i) && i % 2 == 0)), "flags": u8::from(i % 11 == 0), "duration": 42_000,
+        "offset": 0, "w": 4000, "h": 3000, "media": if i % 37 == 5 || (no_tile(m, i) && i % 2 == 0) { 1 } else if walk_raw_at(i) { 2 } else { 0 }, "flags": u8::from(i % 11 == 0), "duration": 42_000,
         "tile": !no_tile(m, i) })).collect::<Vec<_>>())
 }
 fn photos(action: &Value) -> Result<Value, String> {
@@ -1928,6 +1930,18 @@ fn walk_tiles(px: u32) -> &'static Vec<Vec<u8>> {
     lock.get_or_init(|| (0..16u8).map(|k| commonty_photos_render::sample(px, px, k * 16)).collect())
 }
 
+// the walk's camera raw files (NEF-shaped, a JPEG in a SubIFD, turned a
+// quarter by the raw's orientation) and their grid tiles
+fn walk_raw_at(i: u32) -> bool { i % 41 == 7 && i % 37 != 5 }
+type Tiles = (Vec<u8>, Vec<u8>);
+fn walk_raw() -> Result<&'static Tiles, String> {
+    static R: std::sync::OnceLock<Result<Tiles, String>> = std::sync::OnceLock::new();
+    R.get_or_init(|| {
+        let nef = commonty_photos_core::raw::sample(&commonty_photos_render::sample(1600, 1200, 220), 6, "2025:12:01 10:00:00");
+        commonty_photos_render::make(&nef).map(|r| (r.grid, r.grid2x))
+    }).as_ref().map_err(Clone::clone)
+}
+
 // the walk's video's first frame as grid tiles (photos_mend.rs), where
 // this computer has ffmpeg
 fn walk_frame() -> Option<&'static (Vec<u8>, Vec<u8>)> {
@@ -1974,6 +1988,12 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
             // ffmpeg in its sandbox as the mending pass makes one
             let video = num(id.get(32..)).is_some_and(|i| i % 37 == 5);
             if let Some((g, g2)) = video.then(walk_frame).flatten() { return Ok((if size == "g" { g.clone() } else { g2.clone() }, "image/jpeg", true)); }
+            // a camera raw file's tile: made from the JPEG it carries, as
+            // an import makes it
+            if num(id.get(32..)).is_some_and(walk_raw_at) {
+                let (g, g2) = walk_raw()?;
+                return Ok((if size == "g" { g.clone() } else { g2.clone() }, "image/jpeg", true));
+            }
             let pics = walk_tiles(if size == "g" { 256 } else { 512 });
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }

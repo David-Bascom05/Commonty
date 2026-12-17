@@ -19,7 +19,7 @@ pub fn edited(original: &[u8], recipe: &Recipe) -> Result<Vec<u8>, String> {
     let source: &[u8] = match kind {
         commonty_photos_core::kept::Kind::Jpeg | commonty_photos_core::kept::Kind::Png
         | commonty_photos_core::kept::Kind::Webp | commonty_photos_core::kept::Kind::Gif => original,
-        commonty_photos_core::kept::Kind::RawTiff => commonty_photos_core::exif::raw_preview(original).ok_or("a raw file without a preview")?,
+        k if commonty_photos_core::raw::is_raw(k) => commonty_photos_core::raw::preview(original).ok_or("a raw file without a preview")?,
         _ => return Err("not a picture this device draws".into()),
     };
     let orientation = details.orientation.unwrap_or(1);

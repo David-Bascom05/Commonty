@@ -535,6 +535,8 @@ fn extension(b: &[u8]) -> &'static str {
         Kind::Webp => "webp",
         Kind::Gif => "gif",
         Kind::RawTiff => "tif",
+        Kind::Cr3 => "cr3",
+        Kind::Raf => "raf",
         Kind::Video if b.get(8..12) == Some(b"qt  ") => "mov",
         Kind::Video if b.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => "mkv",
         Kind::Video if b.starts_with(b"RIFF") => "avi",

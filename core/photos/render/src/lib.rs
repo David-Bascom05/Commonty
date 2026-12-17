@@ -3,7 +3,7 @@
 //! the size it is shown, turned upright by its EXIF orientation. Raw files
 //! use their camera's embedded preview. Decoding and resizing use SIMD
 //! (image's JPEG decoder, fast_image_resize); JPEG out with jpeg-encoder.
-use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size};
+use commonty_photos_core::{exif, kept::{self, Kind}, pack::Size, raw};
 use fast_image_resize::{images::{Image, ImageRef}, PixelType, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageReader, RgbImage};
 use std::io::Cursor;
@@ -77,15 +77,23 @@ fn jpeg(img: &RgbImage, quality: u8) -> Result<Vec<u8>, String> {
 
 /// The renditions of a photo, or an error for a file that is not one this
 /// device can draw (a video, HEIC): the caller keeps the original anyway.
+/// A raw file's are made from its largest preview (`raw::preview`).
 pub fn make(original: &[u8]) -> Result<Renditions, String> {
     let kind = kept::sniff(original);
-    let details = exif::read(original);
-    let source: &[u8] = match kind {
-        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => original,
-        Kind::RawTiff => exif::raw_preview(original).ok_or("a raw file without a preview")?,
-        _ => return Err("not a picture this device draws".into()),
-    };
-    let orientation = details.orientation.or_else(|| exif::read(source).orientation).unwrap_or(1);
+    match kind {
+        Kind::Jpeg | Kind::Png | Kind::Webp | Kind::Gif => picture(original, exif::read(original).orientation.unwrap_or(1)),
+        k if raw::is_raw(k) => {
+            let p = raw::preview(original).ok_or("a raw file without a preview")?;
+            picture(p, raw::details(original, Some(p)).orientation.unwrap_or(1))
+        }
+        _ => Err("not a picture this device draws".into()),
+    }
+}
+
+/// The renditions of a picture turned upright by `orientation` (EXIF's, 1
+/// to 8): a raw file's preview, read on its own (`raw::previews`), with
+/// the raw's orientation.
+pub fn picture(source: &[u8], orientation: u16) -> Result<Renditions, String> {
     let img = upright(decode(source)?, orientation).into_rgb8();
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 { return Err("an empty picture".into()); }

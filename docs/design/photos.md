@@ -243,6 +243,23 @@ at the size it is shown. It is met by making loading and drawing fast:
   ffmpeg in its sandbox on a computer that has it (HEIC needs ffmpeg 7.1),
   stored as an upload's are. Until then the grid draws them as what they
   are, a play or photo mark on a tile of their own, never empty space.
+- Camera raw files are their own tiles (a NEF beside its JPEG twin stays
+  two photos, David 2026-12-17). Their grid and screen pictures are made
+  from the largest JPEG the file carries, turned upright by the raw's
+  orientation, and they are dated by the raw's own EXIF
+  (`core/photos/core/src/raw.rs`): TIFF-based raw (NEF, CR2, ARW, DNG,
+  PEF, ORF, RW2: IFDs, SubIFDs, single JPEG strips, and Nikon, Olympus and
+  Pentax maker notes), CR3 (its PRVW box; date and camera from CMT1 and
+  CMT2) and RAF (its header). The reader is our own and bounded (64 IFDs,
+  512 entries each, every place checked against the file's length, at
+  most 64 MB read for a preview) and never draws a lossless sensor JPEG. A
+  preview is found from the file's first megabyte, so a raw too large to
+  hold whole still gets its pictures. A raw an earlier version left without
+  a grid picture gets one on the pass after an unlock: its original read in
+  two parts from storage (its first megabyte, then the preview), never
+  whole and never kept on the device; one with no preview this device draws
+  is noted per device under the reader's version, and asked again when the
+  reader changes.
 
 ## Map
 

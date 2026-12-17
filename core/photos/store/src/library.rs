@@ -16,7 +16,7 @@ use commonty_photos_core::index::{self, Entry};
 use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size};
-use commonty_photos_core::{exif, fingerprint, mp4};
+use commonty_photos_core::{exif, fingerprint, mp4, raw};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -269,6 +269,22 @@ impl Made<'_> {
     }
 }
 
+/// A raw entry's preview as read from storage (`Photos::raw_picture`).
+pub struct RawPicture {
+    pub jpeg: Vec<u8>,
+    pub details: exif::Details,
+    pub kind: Kind,
+}
+
+fn is_raw_kind(kind: &str) -> bool { matches!(kind, "rawtiff" | "cr3" | "raf") }
+
+// the names camera raw files have, for entries an earlier version did not
+// know were raw
+const RAW_NAMES: [&str; 18] = ["nef", "nrw", "cr2", "cr3", "crw", "arw", "srf", "sr2", "dng", "orf", "rw2", "rwl", "pef", "raf", "srw", "3fr", "erf", "iiq"];
+fn raw_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| RAW_NAMES.iter().any(|r| ext.eq_ignore_ascii_case(r)))
+}
+
 /// Where a made upload's original goes (`Photos::place`), and its entry's id.
 pub struct Placed {
     pub content: String,
@@ -341,6 +357,24 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
     let mut first = vec![0u8; BIG_HEAD.min(len) as usize];
     open().map_err(io)?.read_exact(&mut first).map_err(io)?;
     let kind = kept::sniff(&first);
+    // a raw file's previews and details, from its first bytes; its largest
+    // preview read alone, never the file
+    let (renditions, details) = if raw::is_raw(kind) {
+        let mut head = vec![0u8; (raw::HEAD as u64).min(len) as usize];
+        open().map_err(io)?.read_exact(&mut head).map_err(io)?;
+        let preview = raw::previews(&head, len).into_iter().take(3).find_map(|s| {
+            let mut r = open().ok()?;
+            r.seek(std::io::SeekFrom::Start(s.at)).ok()?;
+            let mut j = vec![0u8; usize::try_from(s.len).ok()?];
+            r.read_exact(&mut j).ok()?;
+            raw::drawable(&j).then_some(j)
+        });
+        let d = raw::details(&head, preview.as_deref());
+        let r = preview.and_then(|p| commonty_photos_render::picture(&p, d.orientation.unwrap_or(1)).ok());
+        (r, d)
+    } else {
+        (None, exif::read(&first))
+    };
     let plan = if kind == Kind::Video { mp4::streamed(&mut open().map_err(io)?, len) } else { None };
     // the index's place, left out of `rest` (it is sent moved)
     let skip = plan.as_ref().map_or(len..len, |p| p.ms..p.ms + p.ml);
@@ -376,7 +410,7 @@ pub fn make_big<'a>(fp_key: &[u8; 32], open: Opener<'a>, up: Upload) -> Result<M
     // its index moved (the plan's), or at its start already (the first bytes)
     let created = if kind == Kind::Video { plan.as_ref().and_then(|p| mp4::moov_created(&p.moov)).or_else(|| mp4::created_head(&first)) } else { None };
     Ok(Made {
-        fp: fp.finish(), renditions: None, details: exif::read(&first), len, kind, duration_ms, created, original: None,
+        fp: fp.finish(), renditions, details, len, kind, duration_ms, created, original: None,
         body: Body::Streamed { open, head, plan, rest: *rest.finalize().as_bytes() }, up,
     })
 }
@@ -417,7 +451,7 @@ pub fn store(b: &dyn Blobs, m: Made, p: Placed) -> Result<Ready, String> {
     let (width, height) = m.renditions.as_ref().map(|r| (r.width, r.height)).unwrap_or((d.width.unwrap_or(0), d.height.unwrap_or(0)));
     let item = Item {
         id: p.id, fp: m.fp, content: p.content, taken: up.given.taken.or(d.taken).or(m.created).unwrap_or(up.modified), offset_minutes: d.offset_minutes.unwrap_or(0),
-        bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, Kind::RawTiff => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
+        bytes: m.len, width, height, media: match m.kind { Kind::Video => 1, k if raw::is_raw(k) => 2, Kind::Gif => 3, _ => 0 }, duration_ms: m.duration_ms,
         name: up.name.clone(), kind: format!("{:?}", m.kind).to_lowercase(), camera: d.camera.clone(),
         place: match (up.given.place, d.lat, d.lon) {
             (Some((lat, lon)), _, _) | (None, Some(lat), Some(lon)) => Some(core::Place { lat, lon }),
@@ -802,6 +836,64 @@ impl Photos {
         let month = month_of(&item);
         self.add_tiles(b, Size::Grid, month, vec![(*id, r.grid)])?;
         self.add_tiles(b, Size::Grid2x, month, vec![(*id, r.grid2x)])?;
+        self.save()
+    }
+
+    /// Raw files the grid has no picture for: an earlier version kept them
+    /// without one (a raw it did not know, or one too large to read whole),
+    /// or its pictures were never stored. Known by their kind, or by their
+    /// name where an earlier version took them for something else (a CR3
+    /// for a video, an ORF or RW2 for an unknown file). Their own preview,
+    /// read in parts, gives them one (`raw_picture`, `add_raw`).
+    pub fn rawless(&self) -> Vec<[u8; 32]> {
+        self.lib.items.values().filter(|i| i.trashed.is_none() && !self.has_tile(&i.id) && (is_raw_kind(&i.kind) || raw_name(&i.name)))
+            .map(|i| i.id).collect()
+    }
+
+    /// A raw entry's largest preview a decoder draws, its details and its
+    /// kind, read from its stored original in two parts: its first bytes,
+    /// then the preview. Never the whole file, unless an earlier version
+    /// kept it in another form (a CR3 kept as a video). None when it has
+    /// no preview this device draws.
+    pub fn raw_picture(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<RawPicture>, String> {
+        let item = self.get(id, true).ok_or("no such photo")?;
+        let name = original(&item.content);
+        let head = b.get_range(&name, 0, (kept::HEAD + raw::HEAD) as u64)?;
+        let (codec, len) = kept::head(&head)?;
+        let body = &head[kept::HEAD..];
+        let kind = kept::sniff(body);
+        if !raw::is_raw(kind) { return Ok(None); }
+        if codec != kept::STORED {
+            let all = kept::restore(&b.get(&name)?, &CODECS)?;
+            return Ok(raw::preview(&all).map(|p| RawPicture { jpeg: p.to_vec(), details: raw::details(&all, Some(p)), kind }));
+        }
+        for s in raw::previews(body, len).into_iter().take(3) {
+            let jpeg = b.get_range(&name, kept::HEAD as u64 + s.at, s.len)?;
+            if jpeg.len() as u64 == s.len && raw::drawable(&jpeg) {
+                return Ok(Some(RawPicture { details: raw::details(body, Some(&jpeg)), jpeg, kind }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// A raw entry given its grid tiles and screen pictures, made with no
+    /// library held from its preview (`raw_picture`, then
+    /// `commonty_photos_render::picture`), through the same packs and
+    /// storage as an upload's; the entry made a raw one of its preview's
+    /// size, dated from its own file by `redate`'s rule (`raw_seen`).
+    pub fn add_raw(&mut self, b: &dyn Blobs, id: &[u8; 32], p: &RawPicture, r: &commonty_photos_render::Renditions, now: i64) -> Result<(), String> {
+        Self::writable(b)?;
+        b.put_source(&screen_name(id), &mut std::io::Cursor::new(&r.screen), r.screen.len() as u64)?;
+        b.put_source(&half_name(id), &mut std::io::Cursor::new(&r.half), r.half.len() as u64)?;
+        b.sources_done()?;
+        let kind = format!("{:?}", p.kind).to_lowercase();
+        let own = p.details.taken.map(|t| (t, p.details.offset_minutes));
+        let camera = p.details.camera.clone();
+        // the entry first: its tiles go into the month it then shows under
+        self.change(b, id, now, |l| l.raw_seen(id, &kind, (r.width, r.height), camera, own).map(|_| ()))?;
+        let month = month_of(self.get(id, true).ok_or("no such photo")?);
+        self.add_tiles(b, Size::Grid, month, vec![(*id, r.grid.clone())])?;
+        self.add_tiles(b, Size::Grid2x, month, vec![(*id, r.grid2x.clone())])?;
         self.save()
     }
 
