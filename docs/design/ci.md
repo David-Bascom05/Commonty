@@ -644,7 +644,10 @@ the result of the whole workflow: it passes when every job passed or was
 skipped, so a change a workflow has nothing to do for still gets a green gate.
 A newer push to a pull request cancels its older run; merges to main, tags and
 dispatches are never cancelled. Rust and Lean caches are written by main's
-runs only and read by every run.
+runs only and read by every run. All of them must fit in the 10 GB GitHub
+gives the repository, or the least used one is evicted: the Rust caches hold
+dependencies built without debug info, and Mathlib comes from its own cache
+(`lake exe cache get`), never ours.
 
 Branch protection on main requires checks by name, from any workflow, and a
 gate job's check does not exist until the jobs it needs have finished. So
