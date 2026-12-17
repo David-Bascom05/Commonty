@@ -410,3 +410,4 @@ Built:
   made up (`app/tauri/src/walk_games.rs`).
 
 Not yet: everything else.
+
