@@ -688,22 +688,11 @@ gh api 'repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?per_page=100
 
 Decided 2026-12-14, replacing the laptop gate of 2026-12-07: GitHub is the
 gate for the VM tests (`vm-test-run-*` checks: a test box, and in the CI
-tests a job VM inside it). They run on the repository's own KVM runner, not
-on GitHub's runners, and pass or fail like any check
-([repository-ci.md](repository-ci.md), VM tests). Nothing is advisory or
-inconclusive.
-
-Why not GitHub's own runners, measured on `ci-vm` (2026-12-07): GitHub's AMD runners (EPYC
-9V74) are Hyper-V guests, so the job VM is three levels of virtualization
-deep. The test box sees SVM with nested paging, TSC scaling and VMCB clean
-bits, `kvm_amd` loads with nested virtualization on, and the box's clock is
-stable, yet the job VM runs at a crawl: its QEMU used 4 minutes 40 seconds
-of CPU in its 5-minute limit and its kernel was still in early boot after
-two minutes. The same test passes in about a minute on GitHub's Intel
-runners (Xeon 6975P-C), on the former build PC (Intel) and on the AMD laptop (bare
-metal, two levels). The slowdown is in the runner's hypervisor, outside
-anything the test or the executor sets; the CPU model QEMU gives the job
-made no difference.
+tests a job VM inside it). Since #311 (2026-12-17) they run on GitHub's own
+runners, one job a test, and pass or fail like any check
+([repository-ci.md](repository-ci.md), VM tests, which also has what makes
+a job VM inside the test box slow on GitHub's AMD runners). Nothing is
+advisory or inconclusive.
 
 ## Required proofs
 

@@ -52,72 +52,36 @@ vm.yml's `vm-required` never passes a skip.
 
 ## VM tests
 
-Decided by David 2026-12-14: GitHub is the gate for the VM tests
-(`vm-test-run-*` checks). [vm.yml](../../.github/workflows/vm.yml) lists them
-on a GitHub runner and builds each on the repository's own KVM runner
-(labels `self-hosted, linux, kvm`), one at a time; its `vm-required` job is an
-ordinary required check. A failed VM test fails the check: nothing is
-advisory or inconclusive, and nothing is retried; `--fallback` builds
-locally, in the same run, whatever a cache cannot give. An unchanged test is already in that runner's Nix
-store and passes at once. [check.yml](../../.github/workflows/check.yml)
-(`ghbuild`) sends a VM test to the same runner.
+Decided by David 2026-12-14 (on GitHub's own runners since #311, 2026-12-17):
+GitHub is the gate for the VM tests (`vm-test-run-*` checks).
+[vm.yml](../../.github/workflows/vm.yml) lists them, then runs each in a job
+of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
+all at once (`fail-fast: false`, each job at most 150 minutes); its
+`vm-required` job is an ordinary required check. KVM is opened to Nix's
+build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
+VM test fails the check: nothing is advisory or inconclusive, nothing is
+retried or skipped. [check.yml](../../.github/workflows/check.yml)
+(`ghbuild`) runs one check, a VM test the same way.
 
-The runner executes the repository's own code, so only the repository's own
-branches reach it:
+The jobs run on GitHub's machines, never one of ours, so a fork's pull
+request runs them like any other workflow; no workflow uses
+`pull_request_target`, and `.github/tests/test_workflows.py` (run by
+vm.yml's `list` job) checks that, and that no workflow names a self-hosted
+runner.
 
-- Every job that runs there carries
-  `if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`.
-  A fork's pull request never runs there, and vm.yml's `vm-required` fails for
-  it: push the branch to the repository to test it. `check.yml` is
-  dispatch-only, which needs write access.
-- No workflow uses `pull_request_target`.
-- The repository requires approval before any fork's workflows run
-  (Settings, Actions, General, "Require approval for all external
-  contributors"). A fork's pull request can change the workflow files it
-  runs with, so the `if` alone is not enough: never approve a fork's run
-  that touches `.github/`.
-- `.github/runner/test_runner.py` (run by vm.yml) checks these guards and
-  that only vm.yml's `vm` job and check.yml's `check` job name the `kvm`
-  label.
-
-The runner (`.github/runner`): an unprivileged `gh-runner` user in the `kvm`
-group and `commonty-gh-runner.service`. The pinned GitHub runner (checked by
-hash, never self-updating) is kept pristine in `/opt/commonty-gh-runner`,
-root's alone. Each start first stops every gh-runner process, by exact PID,
-until none is left; then gh-runner empties its home and unpacks a fresh
-runner there (`prepare`). Root registers a separate copy in its own private
-directory, with the registration token only in that root process's
-environment, and hands gh-runner just the runner's identity files, written
-as gh-runner (`register`). Root runs no runner code where gh-runner can
-write, writes nothing in gh-runner's home, and passes no secret on a command
-line; neither the token nor the key that mints it is anywhere gh-runner can
-read. After the job the home is emptied again, and gh-runner has no cron,
-at or user manager, so nothing a job starts or leaves (files, links, a
-changed runner) reaches the next one
-(`test_register_keeps_the_token_from_gh_runner_and_follows_no_link`,
-`test_prepare_empties_the_home_without_following_links`). The unit has
-`MemoryMax=6G` and no swap, and a job sees only its own processes
-(`ProtectProc=invisible`); the VM tests themselves are built by the
-nix-daemon under its own `MemoryMax`, which `setup.sh` requires.
-
-To bring the runner up (David):
-
-1. On the laptop: `sudo .github/runner/setup.sh` from a checkout.
-2. On GitHub, create a fine-grained personal access token for
-   `David-Bascom05/Commonty` only, with repository permission
-   "Administration: Read and write" (it can only mint runner registration
-   tokens and manage runners) and an expiry you are happy to renew.
-3. `sudo install -m 0600 /dev/stdin /etc/credstore/commonty-gh-runner.token`,
-   paste the token, then Ctrl-D.
-4. `sudo systemctl enable --now commonty-gh-runner`; it appears under
-   Settings, Actions, Runners as `<hostname>-kvm`, idle.
-5. Settings, Actions, General: "Require approval for all external
-   contributors".
-6. Branch protection for `main` (and any branch gated the same way): add the
-   status check `vm-required` from the `vm` workflow.
-
-Until a runner is registered, VM jobs wait in the queue and `vm-required`
-stays pending.
+GitHub hands a job an Intel or an AMD machine, about half each (run of
+2026-12-17: 18 Intel, 24 AMD EPYC 7763, 9V45 and 9V74). Both are Hyper-V
+guests, so a test's machines are the second level of virtualization and a
+VM inside one of them (a CI job, a member's computer) the third. On Intel
+the third level is fast (`ci-vm` in 2 to 3 minutes). On AMD it is not:
+Hyper-V gives the runner no VGIF and, on 9V45 and 9V74, no LBR
+virtualization, so each exit of the third-level guest costs about nine
+exits of the test machine to the runner's KVM (VMRUN, STGI, CLGI, a
+DEBUGCTL read, the timer's TSC-deadline write, interrupt windows), at about
+150 microseconds each; a Linux guest's own 1,000 Hz tick alone then takes
+most of the CPU (`ci-vm`'s job VM: 4 minutes 45 seconds of CPU in 5 minutes,
+still booting). The test machine's clock source (`acpi_pm` as NixOS tests
+set it, or `kvm-clock`) does not change that.
 
 ## Storage verification strategy
 
