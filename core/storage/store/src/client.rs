@@ -100,6 +100,10 @@ pub struct FlushReport {
     pub more: bool,
 }
 
+// the device's own version counter at its last recovery commit from a
+// flush, and "ok", or the time that commit failed
+const FLUSH_COMMITTED: &str = "recovery-flush-seq";
+
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
     pub devices: usize,
@@ -3848,7 +3852,33 @@ impl Client {
             report.strays = self.clean_strays();
             self.save()?;
         }
-        match self.commit_recovery() {
+        // A flush that uploaded nothing, on a device that made no version of
+        // its own since its last recovery commit from a flush, commits
+        // nothing: a device catching up on another's changes has nothing of
+        // its own to protect (the device that saved them commits them). A
+        // commit that failed is tried again by such a flush at most hourly,
+        // as a failed verification is: each try re-admits every recovery
+        // record in a new process (a minute for a device back after a week,
+        // storage-speed-net), and its failure stays reported meanwhile.
+        let last = fs::read_to_string(self.dir.join(FLUSH_COMMITTED)).ok();
+        let last: Option<(u64, Option<u64>)> = last.as_deref().and_then(|s| {
+            let mut w = s.split_whitespace();
+            let seq = w.next()?.parse().ok()?;
+            Some((seq, match w.next() { Some("ok") => None, Some(at) => Some(at.parse().ok()?), None => None }))
+        });
+        let now = self.now();
+        let settled = match last {
+            Some((seq, None)) => seq == self.cat.seq,
+            Some((seq, Some(failed_at))) => seq == self.cat.seq && failed_at <= now && now - failed_at < 3600,
+            None => false,
+        };
+        if report.uploaded + report.migrated + report.strays == 0 && settled {
+            return Ok(report);
+        }
+        let commit = self.commit_recovery();
+        let mark = match &commit { Ok(_) => format!("{} ok", self.cat.seq), Err(_) => format!("{} {now}", self.cat.seq) };
+        atomic_write(&self.dir, FLUSH_COMMITTED, mark.as_bytes(), None)?;
+        match commit {
             Ok(protection) if protection.current_protected => {},
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
             Err(e) => report.warnings.push(format!("RECOVERY COMMIT PENDING: {e}; uploaded pieces are not a protected save")),
