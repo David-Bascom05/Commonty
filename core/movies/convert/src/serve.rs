@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 pub const IDLE: Duration = Duration::from_secs(600);
 /// The most read from storage at once; a long answer is sent in such parts.
 pub const PART: u64 = 4 << 20;
+/// The first part of each answer; each after it twice the one before, up to PART.
+pub const FIRST_PART: u64 = 64 << 10;
 /// A request line or header longer than this ends the connection.
 pub const MAX_LINE: u64 = 8 << 10;
 pub const MAX_HEADERS: usize = 64;
@@ -111,6 +113,22 @@ pub fn start(bind: IpAddr, total: u64, kind: &'static str, read: Ranges, peer: P
     Ok(Session { url, stop })
 }
 
+/// What an answer may have read ahead of its reader, in the socket's own
+/// buffer: ffmpeg's probe asks for the rest of the film from each place it
+/// looks and soon looks elsewhere, and the system's buffer let an answer read
+/// megabytes of it from storage first (from a box, a second or more)
+pub const AHEAD: usize = 256 << 10;
+
+#[cfg(unix)]
+fn little_ahead(conn: &TcpStream) {
+    use std::os::fd::AsRawFd;
+    let n = AHEAD as libc::c_int;
+    // SAFETY: an int option on a socket this function borrows
+    unsafe { libc::setsockopt(conn.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, (&n as *const libc::c_int).cast(), std::mem::size_of::<libc::c_int>() as libc::socklen_t) };
+}
+#[cfg(not(unix))]
+fn little_ahead(_conn: &TcpStream) {}
+
 /// A Range header's first range, clamped to the file: where it starts and
 /// how long it is.
 pub fn range(header: Option<&str>, total: u64) -> Option<(u64, u64)> {
@@ -195,6 +213,7 @@ fn allowed(sh: &Shared, from: SocketAddr, port: u16, granted: bool) -> bool {
 
 fn answer(conn: TcpStream, from: SocketAddr, port: u16, granted: bool, sh: &Shared) -> std::io::Result<()> {
     conn.set_nonblocking(false)?;
+    little_ahead(&conn);
     conn.set_read_timeout(Some(DEADLINE))?;
     conn.set_write_timeout(Some(Duration::from_secs(30)))?;
     // the peer first, before a byte of the request is read
@@ -217,9 +236,14 @@ fn answer(conn: TcpStream, from: SocketAddr, port: u16, granted: bool, sh: &Shar
         if method == "GET" {
             // in parts, so a long answer never sits whole in memory; a
             // client that goes away ends it
-            let mut at = start;
+            // small at first, then larger: ffmpeg's probe reads a little
+            // here and there (the header, the index at the end, the
+            // cluster it seeks to) and closes each answer early, and each
+            // part is read whole from storage before it is sent
+            let (mut at, mut step) = (start, FIRST_PART);
             while at < start + len {
-                let part = (sh.read)(at, PART.min(start + len - at)).map_err(std::io::Error::other)?;
+                let part = (sh.read)(at, step.min(start + len - at)).map_err(std::io::Error::other)?;
+                step = (step * 2).min(PART);
                 if part.is_empty() { return Ok(()); }
                 w.write_all(&part)?;
                 at += part.len() as u64;

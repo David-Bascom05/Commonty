@@ -45,10 +45,14 @@ pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32
         return Err("an empty video".into());
     }
     let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
+    // the piece server closed the connection: the app stopped waiting for
+    // this conversion (it plays from elsewhere, or the window closed), so
+    // ffmpeg's cut-short output is no failure of this box's
+    let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let child: Arc<Mutex<Option<std::process::Child>>> = Arc::default();
     // the piece server's answers, until it goes: then ffmpeg goes too
     {
-        let (waiting, child) = (waiting.clone(), child.clone());
+        let (waiting, child, left) = (waiting.clone(), child.clone(), left.clone());
         std::thread::spawn(move || {
             loop {
                 match order::read_frame(&mut r) {
@@ -58,6 +62,7 @@ pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32
                 }
             }
             waiting.lock().unwrap_or_else(|e| e.into_inner()).take();
+            left.store(true, Ordering::SeqCst);
             if let Some(c) = child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 let _ = c.kill();
             }
@@ -118,9 +123,14 @@ pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32
     let out = c.stdout.take().ok_or("no output")?;
     *child.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
     let mut s = Segments::new(out);
+    let began = std::time::Instant::now();
+    let mut sent = 0usize;
     let ended = loop {
         match s.next_piece() {
             Ok(Some(Piece::Init(b) | Piece::Media(b))) => {
+                sent += 1;
+                // how long the first picture took here, in the box's log
+                if sent == 2 { eprintln!("a conversion's first picture after {} ms", began.elapsed().as_millis()); }
                 if order::write_frame(&mut *w.lock().unwrap_or_else(|e| e.into_inner()), Kind::Piece, &b).is_err() {
                     break Err("the piece server went".to_string());
                 }
@@ -144,6 +154,10 @@ pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32
         None => ended,
     };
     drop(session);
+    let ended = match ended {
+        Err(_) if left.load(Ordering::SeqCst) => Err(format!("the app stopped waiting after {} ms, {sent} pieces sent", began.elapsed().as_millis())),
+        e => e,
+    };
     let mut g = w.lock().unwrap_or_else(|e| e.into_inner());
     let _ = match &ended {
         Ok(()) => order::write_frame(&mut *g, Kind::End, b""),
