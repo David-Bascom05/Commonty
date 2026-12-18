@@ -53,6 +53,10 @@ let
   };
   box = home: {
     imports = [ (on (home + 1) "192.168.${toString home}.2") ];
+    # a storage server reserves its frames from an eighth of the memory
+    # (core/storage/net/src/resource.rs): in 1 GiB it has none and answers
+    # every request busy
+    virtualisation.memorySize = 2048;
     # no QEMU user network: its address is the same in every VM and would
     # read as a network both boxes share
     virtualisation.qemu.networkingOptions = lib.mkForce [ ];
