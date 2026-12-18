@@ -98,6 +98,13 @@ paused rollout, which it does not skip: release a fix that cannot wait
 with `--urgent`. A box on a release from before the command says so and keeps
 updating in its window.
 
+Before it starts, it reads the index itself, as a box does, and names the
+newest signed release for the box (`--expect 0.N` names it instead). A box that
+ends on an older one is asked again after 20 and 60 seconds: right after a
+release, GitHub can still hand out the index from before it. Still behind, it
+exits non-zero, naming both releases. Index reads, the box's and this one, ask
+past caches: an address of their own (`?fresh=`) and `Cache-Control: no-cache`.
+
 ## Explicit rollback and a paused rollout
 
 The first implementation uses the existing fleet release keys. It does **not**
