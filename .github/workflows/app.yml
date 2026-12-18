@@ -41,6 +41,8 @@ jobs:
     outputs:
       app: ${{ steps.changes.outputs.app }}
       android: ${{ steps.changes.outputs.android }}
+      packaging: ${{ steps.changes.outputs.packaging }}
+      bundles: ${{ steps.bundles.outputs.bundles }}
       tree: ${{ steps.proven.outputs.tree }}
       test_proven: ${{ steps.proven.outputs.test_proven }}
       android_proven: ${{ steps.proven.outputs.android_proven }}
@@ -58,6 +60,16 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 .github/changes.py "$BASE" "$HEAD"
+      # every system's bundles for a tag or a dispatch; a pull request that
+      # changes the packaging bundles Linux's only, for linux-clean
+      - id: bundles
+        env:
+          PR: ${{ github.event_name == 'pull_request' }}
+        run: |
+          linux='{"os":"ubuntu-24.04","platform":"linux-x86_64"}'
+          others='{"os":"windows-latest","platform":"windows-x86_64"},{"os":"macos-latest","platform":"darwin-aarch64"},{"os":"macos-15-intel","platform":"darwin-x86_64"}'
+          if [ "$PR" = true ]; then bundles="[$linux]"; else bundles="[$linux,$others]"; fi
+          echo "bundles=$bundles" | tee -a "$GITHUB_OUTPUT"
       # A tree is proven when an earlier run of this repository's own (not a
       # fork's) tested it and passed: app-required leaves a
       # proven-app-<tree>-<job> artifact. A merge or tag of a proven tree does
@@ -81,13 +93,13 @@ jobs:
 
   app-required:
     if: always()
-    needs: [changes, test, android]
+    needs: [changes, test, android, bundle, linux-clean]
     runs-on: ubuntu-24.04
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, test, android: $RESULTS"
+          echo "changes, test, android, bundle, linux-clean: $RESULTS"
           for r in $RESULTS; do
             case $r in success|skipped) ;; *) exit 1 ;; esac
           done
@@ -252,11 +264,13 @@ jobs:
           cargo clippy --target aarch64-linux-android
           -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
 
-  # only from a tree tested here or proven by an earlier run
+  # only from a tree tested here or proven by an earlier run; a pull request
+  # that changes the packaging bundles Linux's for linux-clean
   bundle:
     if: >-
       always() &&
-      (startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch') &&
+      (startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' && needs.changes.outputs.packaging == 'true')) &&
       needs.changes.result == 'success' &&
       (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.changes.outputs.test_proven == 'true')) &&
       (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.android_proven == 'true'))
@@ -265,15 +279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-          - os: windows-latest
-            platform: windows-x86_64
-          - os: macos-latest
-            platform: darwin-aarch64
-          - os: macos-15-intel
-            platform: darwin-x86_64
+        include: ${{ fromJSON(needs.changes.outputs.bundles) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -341,9 +347,12 @@ jobs:
           ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov
       - name: The .deb
         run: |
-          deb=$(find bundle -name '*.deb' | head -1)
+          deb=$(find bundle -name 'Commonty_*.deb')
+          [ "$(echo "$deb" | wc -l)" = 1 ] && [ -n "$deb" ] || { echo "not one .deb: $deb" >&2; exit 1; }
           docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh deb "/w/$deb" /w/samples
       - name: The AppImage
         run: |
-          img=$(find bundle -name '*.AppImage' | head -1)
+          # the app's own: the bundle also holds linuxdeploy's AppImages (appimage/tools)
+          img=$(find bundle -name 'Commonty_*.AppImage' -not -path '*/tools/*')
+          [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
           docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh appimage "/w/$img" /w/samples
