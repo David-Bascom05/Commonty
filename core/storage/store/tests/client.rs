@@ -1018,3 +1018,41 @@ fn a_budgeted_flush_goes_a_bundle_at_a_time() {
     }
 }
 
+
+// A device that saved nothing new since its last recovery commit commits
+// none on a flush (a catch-up sync), and a failed commit is tried again by
+// such a flush at most hourly (storage-speed-net: each try took a minute)
+#[test]
+fn a_flush_with_nothing_new_commits_no_recovery_and_a_failure_waits_an_hour() {
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("dev"), "dev").unwrap();
+    for b in ["b1", "b2"] {
+        c.add_box(&t.path().join(b), "r", b, b).unwrap();
+    }
+    c.put("notes/a", b"one").unwrap();
+    c.sync().unwrap();
+    let mark = t.path().join("dev/recovery-flush-seq");
+    let first = std::fs::read_to_string(&mark).unwrap();
+    // a commit's outcome is noted: the device's own version counter, and how it went
+    let seq: u64 = first.split_whitespace().next().unwrap().parse().unwrap();
+    // nothing new: no commit (the note stays as it was)
+    std::fs::write(&mark, format!("{seq} ok")).unwrap();
+    let current = std::fs::read(t.path().join("dev/recovery-current")).ok();
+    c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
+    assert_eq!(std::fs::read(t.path().join("dev/recovery-current")).ok(), current);
+    // a failure a minute ago: not tried again yet
+    let now = c.now();
+    std::fs::write(&mark, format!("{seq} {}", now - 60)).unwrap();
+    c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} {}", now - 60));
+    // an hour ago: tried again
+    std::fs::write(&mark, format!("{seq} {}", now - 3601)).unwrap();
+    c.flush().unwrap();
+    assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} {}", now - 3601));
+    // a version of its own: committed at once
+    std::fs::write(&mark, format!("{seq} ok")).unwrap();
+    c.put("notes/b", b"two").unwrap();
+    c.flush().unwrap();
+    assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
+}
