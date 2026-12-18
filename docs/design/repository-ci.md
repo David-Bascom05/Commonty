@@ -69,11 +69,12 @@ request runs them like any other workflow; no workflow uses
 vm.yml's `list` job) checks that, and that no workflow names a self-hosted
 runner.
 
-GitHub hands a job an Intel or an AMD machine, about half each (run of
-2026-12-17: 18 Intel, 24 AMD EPYC 7763, 9V45 and 9V74). Both are Hyper-V
+GitHub hands a job an Intel or an AMD machine, about half each (two runs of
+2026-12-17: 38 Intel, 47 AMD EPYC 7763, 9V45 and 9V74). Both are Hyper-V
 guests, so a test's machines are the second level of virtualization and a
 VM inside one of them (a CI job, a member's computer) the third. On Intel
-the third level is fast (`ci-vm` in 2 to 3 minutes). On AMD it is not:
+the third level is mostly fast (`ci-vm` in 2 to 3 minutes on Xeon 6975P-C;
+`ci-vm-commonty` still crawled on a Xeon Platinum 8573C). On AMD it is not:
 Hyper-V gives the runner no VGIF and, on 9V45 and 9V74, no LBR
 virtualization, so each exit of the third-level guest costs about nine
 exits of the test machine to the runner's KVM (VMRUN, STGI, CLGI, a
