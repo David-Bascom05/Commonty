@@ -1,10 +1,11 @@
 """GitHub's REST API as the release gate asks it: main is protected and
-requires the check `required`; any commit asked about is on main, and every
-workflow and its `required` job passed on its push to main. /tmp/github-checks
-changes that: failure, pending, missing, branch (the runs were on another
-branch), foreign (another repository's runs), off-main, unprotected or
-tag-main (a tag named main exists). Each commit whose runs are asked about
-goes in /tmp/github-asked."""
+requires each workflow's gate (`app-required`, ...); any commit asked about
+is on main, and every workflow, its gate and storage's `tests` passed on its
+push to main. /tmp/github-checks changes that: failure, pending, missing,
+skipped (storage's `tests` skipped while its gate passed), branch (the runs
+were on another branch), foreign (another repository's runs), off-main,
+unprotected or tag-main (a tag named main exists). Each commit whose runs
+are asked about goes in /tmp/github-asked."""
 import json
 import os
 import re
@@ -30,7 +31,7 @@ def runs(sha, state):
             continue
         done = state != "pending" or name != "os"
         out.append({
-            "path": f".github/workflows/{name}.yml", "head_sha": sha, "event": "push",
+            "name": name, "path": f".github/workflows/{name}.yml", "head_sha": sha, "event": "push",
             "head_branch": "storage-retention" if state == "branch" else "main",
             "head_repository": {"full_name": "someone/Commonty" if state == "foreign" else REPO},
             "check_suite_id": number * 10, "run_number": number, "run_attempt": 1,
@@ -50,8 +51,9 @@ class GitHub(BaseHTTPRequestHandler):
         if path == "/branches/main/protection":
             if state == "unprotected":
                 return self.answer({"message": "Branch not protected"}, 404)
+            gates = [f"{name}-required" for name in WORKFLOWS]
             return self.answer({"required_status_checks": {
-                "contexts": ["required"], "checks": [{"context": "required", "app_id": 15368}]}})
+                "contexts": gates, "checks": [{"context": g, "app_id": 15368} for g in gates]}})
         if path == "/git/matching-refs/tags/main":
             return self.answer([{"ref": "refs/tags/main"}] if state == "tag-main" else [])
         if path.startswith("/compare/"):
@@ -65,8 +67,13 @@ class GitHub(BaseHTTPRequestHandler):
         found = re.fullmatch(r"/commits/([0-9a-f]+)/check-runs", path)
         if found:
             sha = found.group(1)
-            listed = [{"name": "required", "head_sha": sha, "check_suite": {"id": r["check_suite_id"]},
-                       "status": r["status"], "conclusion": r["conclusion"]} for r in runs(sha, state)]
+            # each run's gate, and storage's `tests`, which the release gate
+            # requires to have run (core/cli/src/releases/checks.rs, MUST_RUN)
+            listed = [{"name": job, "head_sha": sha, "check_suite": {"id": r["check_suite_id"]},
+                       "status": r["status"],
+                       "conclusion": "skipped" if state == "skipped" and job == "tests" else r["conclusion"]}
+                      for r in runs(sha, state)
+                      for job in [r["name"] + "-required"] + (["tests"] if r["name"] == "storage" else [])]
             return self.answer({"total_count": len(listed), "check_runs": listed})
         self.send_error(404)
 
