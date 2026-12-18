@@ -1,11 +1,6 @@
-# The VM tests (every check that is a NixOS test), on the repository's own KVM
-# runner (.github/runner): GitHub is their gate. "vm-required" is the check
-# branch protection names.
-#
-# Only this repository's own branches reach that runner. A pull request from
-# a fork never runs there, and "vm-required" fails for it: push the branch to
-# the repository to test it. The repository also requires approval before a
-# fork's workflows run at all (docs/design/repository-ci.md, VM tests).
+# The VM tests (every check that is a NixOS test), on GitHub's own runners
+# with KVM: GitHub is their gate. "vm-required" is the check branch
+# protection names (docs/design/repository-ci.md, VM tests).
 name: vm
 
 on:
@@ -23,7 +18,6 @@ concurrency:
 
 jobs:
   list:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     outputs:
       checks: ${{ steps.list.outputs.checks }}
@@ -32,8 +26,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - name: The workflows and the runner setup
-        run: python3 -m unittest discover -s .github/runner -p 'test_*.py'
+      - name: The workflows
+        run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
       - id: list
         shell: bash
         run: |
@@ -48,24 +42,42 @@ jobs:
 
   vm:
     needs: list
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, linux, kvm]
-    timeout-minutes: 120
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
     strategy:
       fail-fast: false
-      # one runner, one VM test at a time
-      max-parallel: 1
       matrix:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
     steps:
+      - name: The machine
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          nproc; free -g; df -h / /mnt
+          ls -l /dev/kvm
+          cat /sys/module/kvm_*/parameters/nested || true
+      - name: KVM for the build users
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # an unchanged test is already in the runner's store and passes at once
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+            http-connections = 32
+      - name: The test's machines
+        env:
+          CHECK: ${{ matrix.check }}
+        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L --no-link
       - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
         env:
           CHECK: ${{ matrix.check }}
-        run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link --max-jobs 1
+        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
+      - if: always()
+        run: df -h /
 
   vm-required:
     if: always()
@@ -73,14 +85,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - env:
-          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
           LIST: ${{ needs.list.result }}
           VM: ${{ needs.vm.result }}
         run: |
-          if [ "$FORK" = true ]; then
-            echo "::error::VM tests run only for this repository's own branches; push the branch here to test it"
-            exit 1
-          fi
           echo "list: $LIST, vm: $VM"
           test "$LIST" = success
           test "$VM" = success
