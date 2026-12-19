@@ -43,7 +43,8 @@ jobs:
   vm:
     needs: list
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    # the Windows tests first build their image: Setup in a VM
+    timeout-minutes: ${{ startsWith(matrix.check, 'ci-vm-windows') && 330 || 150 }}
     strategy:
       fail-fast: false
       matrix:
