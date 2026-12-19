@@ -5,9 +5,13 @@
 use super::tunnel;
 use crate::install::Scratch;
 use anyhow::{bail, Context, Result};
+use commonty::release;
 use commonty::update::State;
+use commonty::FLEET;
+use serde::Deserialize;
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -27,7 +31,15 @@ pub struct Update {
     /// Minutes to wait for the box to come back from its restarts
     #[arg(long, default_value_t = 45)]
     wait: u64,
+    /// The release it must end on or past, as 0.44 or 44. The newest signed
+    /// release for it that this machine can see, if unset
+    #[arg(long)]
+    expect: Option<String>,
 }
+
+/// Seconds to wait before asking a box that stayed behind again: right
+/// after a release it can still be handed the index from before it
+const AGAIN: [u64; 2] = [20, 60];
 
 /// Start the update and print its log until it ends, or the box restarts
 const START: &str = "
@@ -60,8 +72,133 @@ sudo journalctl -b -q -o cat -u commonty-boot-check.service
 ";
 
 pub fn run(args: &Update) -> Result<()> {
+    let expected = expected(args)?;
     let remote = Remote::new(args);
     println!("{}: updating now, outside the restart window", args.name);
+    let waits = AGAIN.map(Duration::from_secs);
+    settle(&args.name, expected, &waits, std::thread::sleep, || {
+        once(args, &remote)
+    })
+}
+
+/// Update until the box is on `expected` or past it, asking again after each
+/// of `waits`; behind after the last, it is an error
+fn settle(
+    name: &str,
+    expected: Option<u64>,
+    waits: &[Duration],
+    sleep: impl Fn(Duration),
+    mut once: impl FnMut() -> Result<State>,
+) -> Result<()> {
+    let mut waits = waits.iter();
+    loop {
+        let state = once()?;
+        let Some(want) = expected else {
+            println!("{name}: on {}", kept(&state));
+            return Ok(());
+        };
+        if state.counter.is_some_and(|c| c >= want) {
+            println!("{name}: on {}", kept(&state));
+            return Ok(());
+        }
+        if state.failed.contains(&want) {
+            bail!(
+                "{name}: release {want} failed on it before and is not tried again; it keeps {}",
+                kept(&state)
+            );
+        }
+        match waits.next() {
+            Some(wait) => {
+                println!(
+                    "{name}: still on {}, but release {want} is out: it may have been \
+                     handed the index from before it; asking again in {}s",
+                    kept(&state),
+                    wait.as_secs()
+                );
+                sleep(*wait);
+            }
+            None => bail!(
+                "{name}: stayed on {} where release {want} is the newest: it did not take it.\n\
+                 Its log: `commonty ssh {name} -- journalctl -u commonty-update-now`",
+                kept(&state)
+            ),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Fleet {
+    #[serde(default)]
+    release_sources: Vec<String>,
+    #[serde(default)]
+    release_keys: Vec<String>,
+}
+
+/// The release the box should end on: the one the admin names, or the
+/// newest this machine can see, signed, that has something for it
+fn expected(args: &Update) -> Result<Option<u64>> {
+    let name = &args.name;
+    if let Some(expect) = &args.expect {
+        let counter = expect
+            .strip_prefix("0.")
+            .unwrap_or(expect)
+            .parse()
+            .with_context(|| format!("--expect {expect:?} is not a release, as 0.44"))?;
+        return Ok(Some(counter));
+    }
+    let text = fs::read_to_string(args.repo.join(FLEET).join("fleet.json"))
+        .context("reading fleet.json")?;
+    let fleet: Fleet = serde_json::from_str(&text).context("fleet.json")?;
+    let work = Scratch::new()?;
+    let seen = newest_for(
+        name,
+        &fleet.release_sources,
+        &fleet.release_keys,
+        release::download,
+        &work.0,
+    );
+    match &seen {
+        Ok(Some(n)) => println!("{name}: release {n} is the newest for it"),
+        Ok(None) => println!("{name}: no published release has anything for it"),
+        Err(why) => println!(
+            "{name}: cannot tell which release is the newest ({why:#}): \
+             --expect says which it must end on"
+        ),
+    }
+    Ok(seen.ok().flatten())
+}
+
+/// The newest release any source has, signed by a release key, that names
+/// `name`: what a box reads, read the same way
+fn newest_for(
+    name: &str,
+    sources: &[String],
+    keys: &[String],
+    get: impl Fn(&str, &Path, u64) -> Result<()> + Copy,
+    work: &Path,
+) -> Result<Option<u64>> {
+    let signers = work.join("signers");
+    fs::write(&signers, release::allowed_signers(keys))?;
+    let mut newest = None;
+    let mut errors = Vec::new();
+    for source in sources {
+        let got = release::locate(source, None, get, work, &signers)
+            .and_then(|place| release::fetch_at(&place, get, work, &signers));
+        match got {
+            Ok(r) if r.boxes.contains_key(name) => newest = newest.max(Some(r.counter)),
+            Ok(_) => {}
+            Err(why) => errors.push(format!("{source}: {why:#}")),
+        }
+    }
+    if newest.is_none() && !errors.is_empty() {
+        bail!("{}", errors.join("; "));
+    }
+    Ok(newest)
+}
+
+/// One update on the box, followed to its end: what it keeps then
+fn once(args: &Update, remote: &Remote) -> Result<State> {
     let started = remote.start()?;
     // a connection that ended before the update did: the box is restarting,
     // and its last words may not have come through
@@ -72,7 +209,9 @@ pub fn run(args: &Update) -> Result<()> {
         None => Some(started.restarting.or(started.last)),
     };
     let Some(counter) = restarting else {
-        return finish(args, &started, &remote.status()?);
+        let status = remote.status()?;
+        finish(args, &started, &status)?;
+        return Ok(status.state);
     };
     match counter {
         Some(counter) => println!("{}: restarting into release {counter}", args.name),
@@ -83,7 +222,7 @@ pub fn run(args: &Update) -> Result<()> {
     if let Some(counter) = counter {
         if state.counter == Some(counter) {
             println!("{}: back up on release {counter}", args.name);
-            return Ok(());
+            return Ok(status.state);
         }
         if state.failed.contains(&counter) {
             bail!(
@@ -94,7 +233,7 @@ pub fn run(args: &Update) -> Result<()> {
         }
     }
     println!("{}: back up; it keeps {}", args.name, kept(state));
-    Ok(())
+    Ok(status.state)
 }
 
 /// No restart: the update ended on the box
@@ -115,7 +254,6 @@ fn finish(args: &Update, started: &Started, status: &Status) -> Result<()> {
             kept(&status.state)
         );
     }
-    println!("{name}: on {}", kept(&status.state));
     Ok(())
 }
 
@@ -416,5 +554,192 @@ mod tests {
         assert_eq!(empty.now, "active");
         assert_eq!(empty.state.counter, None);
         assert!(parse_status("boot b3\n").is_err());
+    }
+    use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::process::Command;
+
+    const SOURCE: &str = "https://github.com/o/r/releases";
+    const BOX: &str = "home1";
+
+    /// A release key in `dir`, its public half, and GitHub's files for
+    /// releases 43 and 44 of BOX
+    struct Published {
+        dir: tempfile::TempDir,
+        public: String,
+        files: HashMap<String, Vec<u8>>,
+    }
+
+    impl Published {
+        fn new() -> Published {
+            let dir = tempfile::tempdir().unwrap();
+            let made = Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(dir.path().join("key"))
+                .status()
+                .unwrap();
+            assert!(made.success());
+            let public = fs::read_to_string(dir.path().join("key.pub")).unwrap();
+            let mut p = Published {
+                dir,
+                public: public.trim().into(),
+                files: HashMap::new(),
+            };
+            for n in [43, 44] {
+                let words = serde_json::to_vec(&serde_json::json!({
+                    "counter": n, "rev": "r", "created": 1,
+                    "boxes": {BOX: {"system": format!("/nix/store/s{n}"), "closure": "c", "bytes": 1}},
+                }))
+                .unwrap();
+                let base = release::base(SOURCE, &release::tag(n));
+                let sig = p.sign(release::NAMESPACE, &words);
+                p.files.insert(format!("{base}/release.json"), words);
+                p.files.insert(format!("{base}/release.json.sig"), sig);
+            }
+            p
+        }
+
+        fn sign(&self, namespace: &str, words: &[u8]) -> Vec<u8> {
+            let file = self.dir.path().join("to-sign");
+            fs::write(&file, words).unwrap();
+            let _ = fs::remove_file(self.dir.path().join("to-sign.sig"));
+            let signed = Command::new("ssh-keygen")
+                .args(["-q", "-Y", "sign", "-n", namespace, "-f"])
+                .arg(self.dir.path().join("key"))
+                .arg(&file)
+                .status()
+                .unwrap();
+            assert!(signed.success());
+            fs::read(self.dir.path().join("to-sign.sig")).unwrap()
+        }
+
+        /// The signed index naming release `n`
+        fn index(&self, n: u64) -> Vec<u8> {
+            let words = serde_json::to_vec(&release::Newest::os(SOURCE, n)).unwrap();
+            release::envelope(&words, &self.sign(release::INDEX_NAMESPACE, &words))
+        }
+
+        /// GitHub, with each read of the index answered by the next of
+        /// `indexes`, the last for good
+        fn github<'a>(
+            &'a self,
+            indexes: &'a RefCell<Vec<Vec<u8>>>,
+        ) -> impl Fn(&str, &Path, u64) -> Result<()> + Copy + 'a {
+            move |url: &str, to: &Path, _most: u64| {
+                let path = url.split('?').next().unwrap();
+                let body = if path == release::signed_index_url(SOURCE) {
+                    let mut left = indexes.borrow_mut();
+                    if left.len() > 1 {
+                        left.remove(0)
+                    } else {
+                        left[0].clone()
+                    }
+                } else {
+                    self.files.get(path).cloned().with_context(|| format!("404 {url}"))?
+                };
+                fs::write(to, body)?;
+                Ok(())
+            }
+        }
+
+        /// A box keeping release 43 that runs its update against `get`: what
+        /// it keeps after each run
+        fn on_box(
+            &self,
+            get: impl Fn(&str, &Path, u64) -> Result<()> + Copy,
+            kept: &Cell<u64>,
+            runs: &Cell<u32>,
+        ) -> Result<State> {
+            runs.set(runs.get() + 1);
+            let work = self.dir.path().join("box");
+            fs::create_dir_all(&work)?;
+            let signers = work.join("signers");
+            fs::write(&signers, release::allowed_signers(std::slice::from_ref(&self.public)))?;
+            let place = release::locate(SOURCE, Some(kept.get()), get, &work, &signers)?;
+            let r = release::fetch_at(&place, get, &work, &signers)?;
+            if r.counter > kept.get() && r.boxes.contains_key(BOX) {
+                kept.set(r.counter);
+            }
+            let mut state = State::default();
+            state.counter = Some(kept.get());
+            Ok(state)
+        }
+    }
+
+    const WAITS: [Duration; 2] = [Duration::from_secs(20), Duration::from_secs(60)];
+
+    // Release 44 is out and the admin's machine sees it; the box is first
+    // handed the index from before it, and stays on 43. It is asked again
+    // after a wait, reads 44, and the update ends on it
+    #[test]
+    fn a_stale_index_then_the_fresh_one_ends_on_the_new_release() {
+        let p = Published::new();
+        let fresh = RefCell::new(vec![p.index(44)]);
+        let admin = p.dir.path().join("admin");
+        fs::create_dir_all(&admin).unwrap();
+        let expected =
+            newest_for(BOX, &[SOURCE.into()], std::slice::from_ref(&p.public), p.github(&fresh), &admin).unwrap();
+        assert_eq!(expected, Some(44));
+        // nothing for another box
+        assert_eq!(
+            newest_for("other", &[SOURCE.into()], std::slice::from_ref(&p.public), p.github(&fresh), &admin)
+                .unwrap(),
+            None
+        );
+
+        let stale_first = RefCell::new(vec![p.index(43), p.index(44)]);
+        let (kept, runs) = (Cell::new(43), Cell::new(0));
+        let slept = RefCell::new(Vec::new());
+        settle(BOX, expected, &WAITS, |d| slept.borrow_mut().push(d), || {
+            p.on_box(p.github(&stale_first), &kept, &runs)
+        })
+        .unwrap();
+        assert_eq!(kept.get(), 44);
+        assert_eq!(runs.get(), 2);
+        assert_eq!(*slept.borrow(), [WAITS[0]]);
+    }
+
+    // A box that never sees release 44 is not reported as updated: asked
+    // again after each wait, then an error naming both releases
+    #[test]
+    fn a_box_that_stays_behind_is_an_error() {
+        let p = Published::new();
+        let stale = RefCell::new(vec![p.index(43)]);
+        let (kept, runs) = (Cell::new(43), Cell::new(0));
+        let slept = RefCell::new(Vec::new());
+        let err = settle(BOX, Some(44), &WAITS, |d| slept.borrow_mut().push(d), || {
+            p.on_box(p.github(&stale), &kept, &runs)
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("stayed on release 43 where release 44 is the newest"), "{err}");
+        assert_eq!(kept.get(), 43);
+        assert_eq!(runs.get(), 3, "once, then once after each wait");
+        assert_eq!(*slept.borrow(), WAITS);
+
+        // a release that failed there is not waited for
+        let failed = settle(BOX, Some(44), &WAITS, |_| panic!("waited"), || {
+            let mut s = State::default();
+            s.counter = Some(43);
+            s.failed = vec![44];
+            Ok(s)
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(failed.contains("release 44 failed on it before"), "{failed}");
+
+        // on it, or past it, or nothing expected: done at once
+        for (expected, on) in [(Some(44), 44), (Some(44), 45), (None, 43)] {
+            settle(BOX, expected, &WAITS, |_| panic!("waited"), || {
+                let mut s = State::default();
+                s.counter = Some(on);
+                Ok(s)
+            })
+            .unwrap();
+        }
+        // what the box saw is shown
+        let mut s = Started::default();
+        assert!(s.read("no newer release: the newest it found is release 43"));
+        assert_eq!(s.last, None);
     }
 }

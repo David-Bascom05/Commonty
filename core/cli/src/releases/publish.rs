@@ -128,6 +128,10 @@ fn fetch(url: &str, to: &Path) -> Result<u32> {
             "--silent",
             "--show-error",
             "--location",
+            "--header",
+            release::NO_CACHE[0],
+            "--header",
+            release::NO_CACHE[1],
             "--max-time",
             "30",
             "--write-out",
@@ -154,19 +158,21 @@ fn previous(fleet: &Fleet, work: &Path) -> Result<Option<PathBuf>> {
         let url = release::index_url(source);
         // the envelope, where the index has one: its two halves never disagree
         let enveloped = work.join("previous-index.signed");
-        let have = fetch(&release::signed_index_url(source), &enveloped)? == 200;
+        // never a cached copy from before the last release: this one would
+        // count on from it
+        let have = fetch(&release::fresh(&release::signed_index_url(source)), &enveloped)? == 200;
         if have {
             let bytes = fs::read(&enveloped)?;
             let (m, sig) = release::open_envelope(&bytes).context("an index envelope with no signature")?;
             fs::write(&index, m)?;
             fs::write(work.join("previous-index.json.sig"), sig)?;
         }
-        match if have { 200 } else { fetch(&url, &index)? } {
+        match if have { 200 } else { fetch(&release::fresh(&url), &index)? } {
             // none yet: the release marked latest, as boxes read it before the index
             404 => base = release::latest(source),
             200 => {
                 let signature = work.join("previous-index.json.sig");
-                if !have && fetch(&format!("{url}.sig"), &signature)? != 200 {
+                if !have && fetch(&release::fresh(&format!("{url}.sig")), &signature)? != 200 {
                     bail!("the index has no signature");
                 }
                 let newest = release::verify_index(&fs::read(&index)?, &signature, &signers)
