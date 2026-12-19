@@ -28,7 +28,7 @@ Run the installer (`.exe` or `.msi`) and follow its steps. The installer isn't s
 
 ## macOS
 
-Open the `.dmg` and drag Commonty to Applications. Pick the Apple silicon download for a Mac with an M-series chip, and the Intel one otherwise.
+Pick the Apple silicon download for a Mac with an M-series chip, and the Intel one otherwise. Open the download (`{{macArm_name}}` for Apple silicon), then move Commonty into Applications.
 
 The app isn't notarized by Apple yet, so the first time you open it macOS says it can't check it. Open **System Settings → Privacy & Security**, and choose **Open Anyway** next to Commonty.
 

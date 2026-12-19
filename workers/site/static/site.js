@@ -31,12 +31,12 @@ function home() {
   for (const a of document.querySelectorAll("a.outline[data-os]")) if (a.dataset.os === os) a.hidden = true;
 }
 
-// the fingerprints shown: this platform's files, or every signed file
+// the fingerprints shown: this platform's files, or every file
 let current = null;
 function sums(kinds) {
   const pre = document.querySelector("[data-sums]");
   if (!pre || !current) return;
-  const files = kinds.map((k) => current.files[k]).filter((f) => f && f.sha256);
+  const files = kinds.map((k) => current.files[k]).filter(Boolean);
   if (!files.length) return;
   pre.textContent = files.map((f) => `${f.name}\n${f.sha256}`).join("\n\n");
 }

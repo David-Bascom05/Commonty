@@ -297,8 +297,6 @@ a.tile:hover { border-color: rgba(156,195,234,.5); transform: translateY(-3px); 
 .after p { margin: 14px 0 0; font-size: 16px; line-height: 1.65; color: var(--text2); }
 .light a.more { display: inline-block; margin-top: 10px; font-weight: 700; text-decoration: none; }
 .sums { margin: 12px 0 0; background: #0F1F33; color: var(--fg); border-radius: 10px; padding: 14px 16px; font-family: var(--mono); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.unsigned { font-size: 14px !important; color: var(--text3) !important; }
-.unsigned:empty { display: none; }
 .dlfoot { margin-top: 56px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; border-top: 1px solid var(--rule); padding-top: 28px; }
 .dlfoot p { margin: 0; font-size: 16px; color: var(--text2); }
 .dlfoot b { color: var(--navy); }

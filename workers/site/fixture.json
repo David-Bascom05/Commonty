@@ -1,68 +1,28 @@
 {
- "tag_name": "app-v0.12",
- "draft": false,
- "prerelease": false,
- "published_at": "2026-12-10T23:46:04Z",
  "assets": [
-  {
-   "name": "commonty-0.12.apk",
-   "size": 1000000,
-   "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/commonty-0.12.apk"
-  },
-  {
-   "name": "commonty-0.12.apk.sig",
-   "size": 2000000,
-   "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/commonty-0.12.apk.sig"
-  },
-  {
-   "name": "Commonty_0.12.0_aarch64.dmg",
-   "size": 3000000,
-   "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/Commonty_0.12.0_aarch64.dmg"
-  },
-  {
-   "name": "Commonty_0.12.0_amd64.AppImage",
-   "size": 4000000,
-   "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/Commonty_0.12.0_amd64.AppImage"
-  },
-  {
-   "name": "Commonty_0.12.0_amd64.AppImage.sig",
-   "size": 5000000,
-   "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/Commonty_0.12.0_amd64.AppImage.sig"
-  },
-  {
-   "name": "Commonty_0.12.0_amd64.deb",
-   "size": 6000000,
-   "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/Commonty_0.12.0_amd64.deb"
-  },
-  {
-   "name": "Commonty_0.12.0_x64-setup.exe",
-   "size": 7000000,
-   "digest": "sha256:7777777777777777777777777777777777777777777777777777777777777777",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/Commonty_0.12.0_x64-setup.exe"
-  },
-  {
-   "name": "Commonty_0.12.0_x64.dmg",
-   "size": 8000000,
-   "digest": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/Commonty_0.12.0_x64.dmg"
-  },
-  {
-   "name": "Commonty_0.12.0_x64_en-US.msi",
-   "size": 9000000,
-   "digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/Commonty_0.12.0_x64_en-US.msi"
-  },
-  {
-   "name": "update.json",
-   "size": 10000000,
-   "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-   "browser_download_url": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12/update.json"
-  }
- ]
+  "commonty-0.12.apk",
+  "commonty-0.12.apk.sig",
+  "Commonty_0.12.0_aarch64.app.tar.gz",
+  "Commonty_0.12.0_aarch64.app.tar.gz.minisig",
+  "Commonty_0.12.0_aarch64.app.tar.gz.sig",
+  "Commonty_0.12.0_aarch64.dmg",
+  "Commonty_0.12.0_amd64.AppImage",
+  "Commonty_0.12.0_amd64.AppImage.minisig",
+  "Commonty_0.12.0_amd64.AppImage.sig",
+  "Commonty_0.12.0_amd64.deb",
+  "Commonty_0.12.0_amd64.deb.minisig",
+  "Commonty_0.12.0_amd64.deb.sig",
+  "Commonty_0.12.0_x64-setup.exe",
+  "Commonty_0.12.0_x64-setup.exe.minisig",
+  "Commonty_0.12.0_x64-setup.exe.sig",
+  "Commonty_0.12.0_x64.dmg",
+  "Commonty_0.12.0_x64_en-US.msi",
+  "Commonty_0.12.0_x64_en-US.msi.minisig",
+  "Commonty_0.12.0_x64_en-US.msi.sig",
+  "Commonty_0.12.0_x86_64.app.tar.gz",
+  "Commonty_0.12.0_x86_64.app.tar.gz.minisig",
+  "Commonty_0.12.0_x86_64.app.tar.gz.sig",
+  "update.json"
+ ],
+ "tag_name": "app-v0.12"
 }

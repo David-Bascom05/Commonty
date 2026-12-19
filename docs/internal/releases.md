@@ -369,14 +369,16 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    Upload it, the file first and its signature second:
    `gh release upload index app.json --clobber`, then the same for
    `app.json.sig`.
-6. Write `SHA256SUMS` for every file people download from the release
-   (`sha256sum Commonty_0.N.0_* commonty-0.N.apk > SHA256SUMS`, the
-   `<sha256>  <file>` lines), sign it the same way with
-   `file:SHA256SUMS	version:0.N.0` in the trusted comment, and upload both
-   to `app-v0.N`. commonty.org's download page shows only fingerprints the
-   update key signed: this file's, else a package's own updater signature's
-   (`workers/site/release.mjs`). The disk images (`.dmg`) have no updater
-   signature, so without this file they are offered with no fingerprint.
+6. Sign the release's `SHA256SUMS` offline with the same key:
+   `app/sign-sums.sh <folder of the files> 0.N <update.key>` writes it for
+   every file commonty.org offers (installers, packages, the Mac disk
+   images, the APK) and `SHA256SUMS.sig` with `file:SHA256SUMS
+   version:0.N.0` in the trusted comment; upload both to `app-v0.N`.
+   From 0.13 (`SUMS_SINCE` in `workers/site/release.mjs`) the site's deploy
+   refuses a release without it, or with a file it does not name. Releases
+   before had none: for them the site checks each file's own updater
+   signature, and offers a Mac the signed `.app.tar.gz` instead of the disk
+   image, which nothing signed.
 7. Deploy commonty.org (`workers/site/deploy.sh <account id> <zone id>
    <workers token file>`): the download page is built from the release
    `app.json` names, checked as the app checks it, at deploy time.

@@ -4,12 +4,12 @@ import { mkdtempSync, readFileSync, readdirSync, statSync, existsSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import worker from "./worker.js";
-import { latest, INDEX, KINDS } from "./release.mjs";
+import { latest, INDEX, KINDS, SUMS_SINCE, kinds } from "./release.mjs";
 import { build, markdown, render } from "./build.mjs";
 import { CSP } from "./headers.mjs";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 
-// the GitHub release's file names; contents made here
+// app-v0.12's file names on GitHub, as published
 const fixture = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.url), "utf8"));
 
 // a minisign key and signatures as Tauri writes them (the files in base64)
@@ -27,33 +27,47 @@ function signed(k, data, comment) {
   return Buffer.from(text).toString("base64");
 }
 
-const BASE = "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12";
 const API = "https://api.github.com/repos/David-Bascom05/Commonty/releases/tags/";
+const base = (v) => `https://github.com/David-Bascom05/Commonty/releases/download/app-v${v}`;
+const BASE = base("0.12");
 
-// GitHub as a release of 0.12 signed with `k`; `change` alters it before serving
-function github(k, change = (x) => x) {
+// the files a release of `v` publishes, named as app-v0.12's are (both Mac
+// disk images and updater packages, updater signatures on all but the
+// disk images)
+function names(v) {
+  return fixture.assets.map((n) => n.replaceAll("0.12", v));
+}
+
+// GitHub as release `v` signed with `k`, with a signed SHA256SUMS when
+// `sums`; `change` alters it before serving
+function github(k, change = (x) => x, { v = "0.12", sums = false } = {}) {
   const w = {
-    index: Buffer.from(JSON.stringify({ kind: "app", version: "0.12", tag: "app-v0.12", base: BASE })),
+    index: Buffer.from(JSON.stringify({ kind: "app", version: v, tag: `app-v${v}`, base: base(v) })),
     files: new Map(),
-    release: { tag_name: "app-v0.12", draft: false, prerelease: false, published_at: "2026-12-10T23:46:04Z" },
+    release: { tag_name: `app-v${v}`, draft: false, prerelease: false, published_at: "2026-12-10T23:46:04Z" },
   };
-  for (const a of fixture.assets) {
-    if (a.name.endsWith(".sig")) continue;
-    const body = Buffer.from(`the bytes of ${a.name}`);
-    w.files.set(a.name, body);
-    if (!a.name.endsWith(".dmg") && a.name !== "update.json") {
-      w.files.set(`${a.name}.sig`, Buffer.from(signed(k, body, `timestamp:1\tfile:${a.name}\tversion:0.12.0`)));
+  for (const name of names(v)) {
+    if (name.endsWith(".sig") || name.endsWith(".minisig")) continue;
+    const body = Buffer.from(`the bytes of ${name}`);
+    w.files.set(name, body);
+    if (!name.endsWith(".dmg") && name !== "update.json") {
+      w.files.set(`${name}.sig`, Buffer.from(signed(k, body, `timestamp:1\tfile:${name}\tversion:${v}.0`)));
     }
   }
-  w.indexSig = Buffer.from(signed(k, w.index, "timestamp:1\tfile:app.json\tversion:0.12"));
+  if (sums) {
+    const lines = Object.values(kinds(v)).map((n) => `${createHash("sha256").update(w.files.get(n)).digest("hex")}  ${n}`);
+    w.files.set("SHA256SUMS", Buffer.from(lines.join("\n") + "\n"));
+    w.files.set("SHA256SUMS.sig", Buffer.from(signed(k, w.files.get("SHA256SUMS"), `timestamp:1\tfile:SHA256SUMS\tversion:${v}.0`)));
+  }
+  w.indexSig = Buffer.from(signed(k, w.index, `timestamp:1\tfile:app.json\tversion:${v}`));
   change(w);
   w.release.assets ??= [...w.files].map(([name, body]) => ({ name, size: body.length,
-    digest: `sha256:${createHash("sha256").update(body).digest("hex")}`, browser_download_url: `${BASE}/${name}` }));
+    digest: `sha256:${createHash("sha256").update(body).digest("hex")}`, browser_download_url: `${base(v)}/${name}` }));
   return async (url) => {
     if (url === INDEX) return new Response(w.index);
     if (url === `${INDEX}.sig`) return new Response(w.indexSig);
     if (url.startsWith(API)) return Response.json(w.release);
-    const name = url.startsWith(`${BASE}/`) && url.slice(BASE.length + 1);
+    const name = url.startsWith(`${base(v)}/`) && url.slice(base(v).length + 1);
     if (name && w.files.has(name)) return new Response(w.files.get(name));
     return new Response("no", { status: 404 });
   };
@@ -68,8 +82,13 @@ test("the release app.json names, each file's fingerprint from its signed bytes"
   assert.equal(rel.files.apk.name, "commonty-0.12.apk");
   assert.equal(rel.files.appimage.url, `${BASE}/Commonty_0.12.0_amd64.AppImage`);
   assert.equal(rel.files.msi.sha256, createHash("sha256").update("the bytes of Commonty_0.12.0_x64_en-US.msi").digest("hex"));
-  assert.equal(rel.files.dmgArm.sha256, null, "nothing signed the disk image");
-  assert.deepEqual(Object.keys(rel.files).sort(), Object.keys(KINDS).sort());
+  // before SUMS_SINCE a Mac gets the signed app, never the unsigned disk image
+  assert.equal(rel.files.macArm.name, "Commonty_0.12.0_aarch64.app.tar.gz");
+  assert.equal(rel.files.macIntel.name, "Commonty_0.12.0_x86_64.app.tar.gz");
+  assert.ok(Object.values(rel.files).every((f) => /^[0-9a-f]{64}$/.test(f.sha256)));
+  assert.deepEqual(Object.keys(rel.files).sort(), [...KINDS].sort());
+  // app-v0.12 as published has every file the site offers for it
+  for (const n of Object.values(kinds("0.12"))) assert.ok(fixture.assets.includes(n), n);
 });
 
 test("refused: another key, a tampered app.json, a bad signature, a tag or version mismatch, a digest mismatch", async () => {
@@ -99,7 +118,7 @@ test("refused: another key, a tampered app.json, a bad signature, a tag or versi
 test("refused: a stripped signature, a replayed older index, a file not named for the version", async () => {
   const refused = (change, re, opts = {}) => assert.rejects(latest({ key: key.tauri, fetcher: github(key, change), ...opts }), re);
   for (const name of ["Commonty_0.12.0_amd64.AppImage", "Commonty_0.12.0_amd64.deb", "Commonty_0.12.0_x64-setup.exe",
-    "Commonty_0.12.0_x64_en-US.msi", "commonty-0.12.apk"]) {
+    "Commonty_0.12.0_x64_en-US.msi", "commonty-0.12.apk", "Commonty_0.12.0_aarch64.app.tar.gz", "Commonty_0.12.0_x86_64.app.tar.gz"]) {
     await refused((w) => { w.files.delete(`${name}.sig`); }, new RegExp(`${name.replace(/\./g, "\\.")} has no signature`));
   }
   // an index older than the live site, compared as numbers (0.9 < 0.12)
@@ -115,26 +134,31 @@ test("refused: a stripped signature, a replayed older index, a file not named fo
   }, /has no commonty-0.12.apk/);
 });
 
-test("a signed SHA256SUMS gives the fingerprints, the disk images' too; a forged one is refused", async () => {
-  const withSums = (k, comment) => (w) => {
-    const lines = [...w.files].filter(([n]) => !n.endsWith(".sig")).map(([n, b]) => `${createHash("sha256").update(b).digest("hex")}  ${n}`);
-    w.files.set("SHA256SUMS", Buffer.from(lines.join("\n") + "\n"));
-    w.files.set("SHA256SUMS.sig", Buffer.from(signed(k, w.files.get("SHA256SUMS"), comment)));
-  };
-  const r = await latest({ key: key.tauri, fetcher: github(key, withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")) });
-  assert.equal(r.files.dmgArm.sha256, createHash("sha256").update("the bytes of Commonty_0.12.0_aarch64.dmg").digest("hex"));
-  await assert.rejects(latest({ key: key.tauri, fetcher: github(key, withSums(keyPair(), "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")) }), /another key/);
-  await assert.rejects(latest({ key: key.tauri, fetcher: github(key, withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.11.0")) }), /SHA256SUMS's signature/);
-  // every file offered is in it; a signature alone is not enough once it exists
-  const partial = (w) => {
-    withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")(w);
-    const text = w.files.get("SHA256SUMS").toString().split("\n").filter((l) => !l.endsWith("x64_en-US.msi")).join("\n");
+test("from SUMS_SINCE a signed SHA256SUMS is required, names every file, and gives the disk images", async () => {
+  assert.equal(SUMS_SINCE, "0.13");
+  const v = SUMS_SINCE;
+  const r = await latest({ key: key.tauri, fetcher: github(key, undefined, { v, sums: true }) });
+  assert.equal(r.files.macArm.name, `Commonty_${v}.0_aarch64.dmg`);
+  assert.equal(r.files.macArm.sha256, createHash("sha256").update(`the bytes of Commonty_${v}.0_aarch64.dmg`).digest("hex"));
+  const refused = (change, re, sums = true) => assert.rejects(latest({ key: key.tauri, fetcher: github(key, change, { v, sums }) }), re);
+  // without it, even with every package's own signature
+  await refused(() => {}, /app-v0.13 has no signed SHA256SUMS/, false);
+  await refused((w) => { w.files.delete("SHA256SUMS.sig"); }, /no signed SHA256SUMS/);
+  await refused((w) => { w.files.set("SHA256SUMS.sig", Buffer.from(signed(keyPair(), w.files.get("SHA256SUMS"), "timestamp:1\tfile:SHA256SUMS\tversion:0.13.0"))); }, /another key/);
+  await refused((w) => { w.files.set("SHA256SUMS.sig", Buffer.from(signed(key, w.files.get("SHA256SUMS"), "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0"))); }, /SHA256SUMS's signature/);
+  await refused((w) => {
+    const text = w.files.get("SHA256SUMS").toString().split("\n").filter((l) => !l.endsWith("_x64.dmg")).join("\n");
     w.files.set("SHA256SUMS", Buffer.from(text));
-    w.files.set("SHA256SUMS.sig", Buffer.from(signed(key, w.files.get("SHA256SUMS"), "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")));
-  };
-  await assert.rejects(latest({ key: key.tauri, fetcher: github(key, partial) }), /does not name Commonty_0.12.0_x64_en-US.msi/);
-  const halfway = (w) => { withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")(w); w.files.delete("SHA256SUMS.sig"); };
-  await assert.rejects(latest({ key: key.tauri, fetcher: github(key, halfway) }), /no signed SHA256SUMS/);
+    w.files.set("SHA256SUMS.sig", Buffer.from(signed(key, w.files.get("SHA256SUMS"), "timestamp:1\tfile:SHA256SUMS\tversion:0.13.0")));
+  }, /does not name Commonty_0.13.0_x64.dmg/);
+  await refused((w) => { w.files.set("Commonty_0.13.0_x64.dmg", Buffer.from("swapped")); w.release.assets = undefined; }, /GitHub's SHA-256 is not the signed file's/);
+});
+
+test("app/sign-sums.sh signs exactly the files the site offers from SUMS_SINCE", () => {
+  const script = readFileSync(new URL("../../app/sign-sums.sh", import.meta.url), "utf8");
+  const listed = [...script.matchAll(/"((?:Commonty|commonty)[^"]+)"/g)].map((m) => m[1].replace(/\$\{v\}/g, "0.13.0").replace(/\$\{version\}/g, "0.13"));
+  assert.deepEqual(listed.sort(), Object.values(kinds("0.13")).sort());
+  assert.match(script, /file:SHA256SUMS\tversion:\$v"/);
 });
 
 test("the update key in the app is the one deploy checks with", () => {
@@ -215,9 +239,9 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   const dl = readFileSync(join(out, "download", "index.html"), "utf8");
   for (const k of Object.values(rel.files)) {
     assert.ok(dl.includes(`href="${k.url}"`), `download page links ${k.name}`);
-    if (k.sha256) assert.ok(dl.includes(k.sha256), `download page shows ${k.name}'s fingerprint`);
+    assert.ok(dl.includes(k.sha256), `download page shows ${k.name}'s fingerprint`);
   }
-  assert.match(dl, /no fingerprint is shown: Commonty_0\.12\.0_aarch64\.dmg, Commonty_0\.12\.0_x64\.dmg\./);
+  assert.doesNotMatch(dl, /\.dmg/, "no unsigned disk image offered");
   assert.doesNotMatch(dl, /\.rpm|Fedora/);
   const home = readFileSync(join(out, "index.html"), "utf8");
   assert.doesNotMatch(home, /Passwords|Game servers<\/h3>|Status</);

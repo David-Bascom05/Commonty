@@ -249,6 +249,7 @@ in
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
     shellcheck --shell=bash ${../workers/site/deploy.sh}
+    shellcheck --shell=bash ${../app/sign-sums.sh}
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
@@ -544,6 +545,7 @@ in
         cp -r ${../docs/policies} site/docs/policies
         cp -r ${../app/web/fonts} site/app/web/fonts
         mkdir -p site/app/tauri
+        cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         cp ${../app/tauri/tauri.conf.json} site/app/tauri/tauri.conf.json
         chmod -R u+w site
         HOME=$TMPDIR node --test site/workers/site/worker.test.mjs

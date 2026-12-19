@@ -29,11 +29,11 @@
       </div>
     </section>
     <section class="plat" id="macos" aria-labelledby="p-mac"
-      data-os="macos" data-title="Commonty for macOS" data-file="dmgArm" data-meta="Apple silicon" data-alt="dmgIntel" data-alt-label="Or for a Mac with an Intel chip">
+      data-os="macos" data-title="Commonty for macOS" data-file="macArm" data-meta="Apple silicon" data-alt="macIntel" data-alt-label="Or for a Mac with an Intel chip">
       <div class="plat-h">{{logo:apple:#1A1F1C:30}}<div><h3 id="p-mac">macOS</h3><p>Apple silicon and Intel</p></div></div>
       <div class="opts">
-        <a class="opt" href="{{dmgArm_url}}" data-f="dmgArm">Apple silicon (.dmg)<small data-s="dmgArm">{{dmgArm_mb}} ↓</small></a>
-        <a class="opt" href="{{dmgIntel_url}}" data-f="dmgIntel">Intel (.dmg)<small data-s="dmgIntel">{{dmgIntel_mb}} ↓</small></a>
+        <a class="opt" href="{{macArm_url}}" data-f="macArm">Apple silicon ({{macArm_ext}})<small data-s="macArm">{{macArm_mb}} ↓</small></a>
+        <a class="opt" href="{{macIntel_url}}" data-f="macIntel">Intel ({{macIntel_ext}})<small data-s="macIntel">{{macIntel_mb}} ↓</small></a>
       </div>
     </section>
     <section class="plat" id="linux" aria-labelledby="p-linux"
@@ -67,7 +67,6 @@
       <h2 id="check-h">Check your download</h2>
       <p>Updates are checked by the app. For this first download, compare the fingerprint (SHA-256):</p>
       <pre class="sums" tabindex="0" aria-label="SHA-256 fingerprints" data-sums>{{sums}}</pre>
-      <p class="unsigned">{{unsigned}}</p>
     </section>
   </div>
 
