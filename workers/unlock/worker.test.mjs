@@ -34,6 +34,8 @@ function boxKey(encoding = 'der') {
   const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   return {
     public: pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+    // as the box makes it from its TPM's half (os/base/disks/unlock/lib.sh, place_of)
+    place: randomBytes(32).toString('hex'),
     sign: (message) => sign('sha256', Buffer.from(message), { key: pair.privateKey, dsaEncoding: encoding }).toString('base64url'),
   };
 }
@@ -47,21 +49,33 @@ function service() {
       get: async (k) => (kept.has(k) ? kept.get(k) : null),
       put: async (k, v) => void ((counts.writes += 1), kept.set(k, v)),
       delete: async (k) => void ((counts.writes += 1), kept.delete(k)),
+      // one key a page, so a sweep must follow the cursor
+      list: async ({ prefix = '', cursor } = {}) => {
+        const names = [...kept.keys()].filter((k) => k.startsWith(prefix)).sort();
+        const from = cursor ? Number(cursor) : 0;
+        const done = from + 1 >= names.length;
+        return { keys: names.slice(from, from + 1).map((name) => ({ name })), list_complete: done, cursor: done ? undefined : String(from + 1) };
+      },
     },
   };
+  // every request this service was sent, for the canary
+  const sent = [];
   let clock = Math.floor(Date.now() / 1000) - 100;
-  const post = async (path, body, ip = '198.51.100.1', asn = 64500) => {
+  const post = async (path, body, ip = '198.51.100.1', asn = 64500, country = 'US') => {
+    sent.push({ ip, asn });
     const request = new Request(`https://unlock${path}`, {
       method: 'POST', body: JSON.stringify(body), headers: { 'cf-connecting-ip': ip },
     });
     // as Cloudflare adds it
-    Object.defineProperty(request, 'cf', { value: { asn } });
+    Object.defineProperty(request, 'cf', { value: { asn, country } });
     const answer = await worker.fetch(request, env);
     return [answer.status, await answer.text()];
   };
   const tick = () => (clock += 1);
   return {
     counts,
+    kept,
+    sent,
     post,
     publish(boxes, key = admin, at = tick()) {
       const message = JSON.stringify({ at, boxes });
@@ -71,10 +85,10 @@ function service() {
       const message = JSON.stringify({ action, box, at });
       return post('/api/admin', { message, signature: key.sign(message) });
     },
-    ask(name, key, { mac = 'aa:bb:cc:dd:ee:ff', ip, asn, share, path = 'unlock', at = tick() } = {}) {
+    ask(name, key, { mac = 'aa:bb:cc:dd:ee:ff', ip, asn, share, path = 'unlock', at = tick(), place = key.place } = {}) {
       const words = { unlock: 'unlock', checkin: 'unlock checkin', share: 'unlock share' }[path];
       const message = `commonty ${words} v1\0${name}\0${at}\0${path === 'share' ? share : mac}`;
-      const body = { box: name, at, sig: key.sign(message), ...(path === 'share' ? { share } : { mac }) };
+      const body = { box: name, at, sig: key.sign(message), ...(path === 'share' ? { share } : { mac }), ...(place ? { place } : {}) };
       return post(path === 'unlock' ? '/api/unlock' : `/api/unlock/${path}`, body, ip, asn);
     },
   };
@@ -235,7 +249,10 @@ test('somewhere new waits for an approval, which serves once, there', async () =
   assert.equal((await s.ask('one', key, elsewhere))[0], 202);
   assert.equal((await s.order('approve', 'one', stranger))[0], 403);
   const [, status] = await s.order('status');
-  assert.equal(JSON.parse(status)[0].waiting.ip, elsewhere.ip);
+  assert.deepEqual(
+    { ...JSON.parse(status)[0].waiting, at: 0 },
+    { at: 0, address: 'new', router: 'new', provider: 'home', country: 'US' },
+  );
   assert.equal((await s.order('approve', 'one'))[0], 200);
   // not from a third place
   assert.equal((await s.ask('one', key, { ip: '192.0.2.7', mac: '66:77:88:99:aa:bb' }))[0], 202);
@@ -293,4 +310,80 @@ test('anything else is turned away', async () => {
   assert.equal((await s.post('/api/nothing', {}))[0], 404);
   assert.equal((await s.post('/api/unlock', 'not an object'))[0], 403);
   assert.equal((await s.post('/api/admin', { message: '{}' }))[0], 403);
+});
+
+test('a request without the box\u2019s place is refused, and another place is not home', async () => {
+  const [s, key] = await enrolled();
+  assert.equal((await s.ask('one', key, { place: '' }))[0], 400);
+  assert.equal((await s.ask('one', key, { place: 'zz'.repeat(32) }))[0], 400);
+  // the same address under another key is no home: the tags are the box's own
+  assert.equal((await s.ask('one', key, { place: 'c3'.repeat(32) }))[0], 202);
+  assert.deepEqual(await s.ask('one', key), [200, HALF]);
+});
+
+// Every spelling of an address someone could search the rows for
+function spellings(ip) {
+  const out = new Set([ip]);
+  if (ip.includes('.')) {
+    const p = ip.split('.').map(Number);
+    out.add(p.slice(0, 3).join('.') + '.');
+    out.add(p.map((x) => x.toString(16).padStart(2, '0')).join(''));
+    out.add(String(((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3]));
+  } else {
+    const [head, tail = ''] = ip.split('::');
+    const groups = (h) => (h ? h.split(':') : []);
+    const fill = 8 - groups(head).length - groups(tail).length;
+    const all = [...groups(head), ...Array(fill).fill('0'), ...groups(tail)].map((g) => g.padStart(4, '0'));
+    out.add(all.join(':'));
+    out.add(all.join(''));
+    out.add(all.slice(0, 4).join(':'));
+  }
+  return [...out].map((x) => x.toLowerCase());
+}
+
+test('no address, router or provider is ever kept, whatever is asked', async () => {
+  const canaries = ['81.2.69.142', '2a02:1234:5678:9abc::77', '203.0.113.9'];
+  const routers = ['de:ad:be:ef:00:01', '00:11:22:33:44:55'];
+  const [s, key] = await enrolled();
+  for (const ip of canaries) {
+    for (const mac of routers) {
+      await s.ask('one', key, { ip, mac, asn: 64999 });
+      await s.ask('one', key, { ip, mac, asn: 64999, path: 'checkin' });
+    }
+  }
+  await s.ask('one', key, { ip: canaries[0], mac: routers[0], asn: 65001 });
+  await s.order('approve', 'one');
+  await s.ask('one', key, { ip: canaries[0], mac: routers[0], asn: 65001 });
+  await s.ask('one', key, { ip: canaries[1], mac: routers[1], asn: 65002 });
+  await s.order('status');
+  const rows = JSON.stringify([...s.kept]).toLowerCase();
+  for (const ip of [...canaries, ...s.sent.map((x) => x.ip)]) {
+    for (const spelled of spellings(ip)) assert.ok(!rows.includes(spelled), `${spelled} kept`);
+  }
+  for (const mac of routers) {
+    assert.ok(!rows.includes(mac), `${mac} kept`);
+    assert.ok(!rows.includes(mac.replace(/:/g, '')), `${mac} kept`);
+  }
+  for (const asn of ['64999', '65001', '65002', '64500']) assert.ok(!rows.includes(asn), `provider ${asn} kept`);
+  // nor the key the tags are made under
+  assert.ok(!rows.includes(key.place));
+});
+
+test('the admin\u2019s order forgets every row from before places, and home comes back', async () => {
+  const [s, key] = await enrolled();
+  s.kept.set('home:one', JSON.stringify({ ip: '81.2.69.142', mac: 'aa:bb:cc:dd:ee:ff', asn: 64500, at: 1 }));
+  s.kept.set('pending:one', JSON.stringify({ ip: '81.2.69.143', mac: '', asn: 64500, at: 2 }));
+  s.kept.set('approved:two', JSON.stringify({ ip: '81.2.69.144', mac: '', asn: 64500, asked: 2, until: 3 }));
+  // a row from before counts as nothing
+  const [, status] = await s.order('status');
+  assert.equal(JSON.parse(status)[0].lastHome, null);
+  assert.equal((await s.order('forget-addresses', undefined, stranger))[0], 403);
+  assert.deepEqual(await s.order('forget-addresses'), [200, '3 rows from before places deleted']);
+  // an older order again is not carried out twice
+  assert.equal((await s.order('forget-addresses', undefined, admin, Math.floor(Date.now() / 1000) - 400))[0], 409);
+  assert.ok(![...s.kept.keys()].some((k) => /^(home|pending|approved):/.test(k)));
+  // a running box checks in and is home again
+  assert.equal((await s.ask('one', key, { path: 'checkin' }))[0], 200);
+  assert.deepEqual(await s.ask('one', key), [200, HALF]);
+  assert.ok(!JSON.stringify([...s.kept]).includes('81.2.69.'));
 });

@@ -26,6 +26,9 @@ pub enum Unlock {
     Stolen(OneBox),
     /// Unlock it again
     Found(OneBox),
+    /// Delete the rows the service kept before it kept no addresses
+    /// (docs/design/addresses.md, Migration)
+    ForgetAddresses(Signed),
     /// Put the service's code on Cloudflare
     Deploy(Deploy),
 }
@@ -93,6 +96,11 @@ pub fn run(command: &Unlock) -> Result<()> {
         Unlock::Approve(args) => order(args, "approve"),
         Unlock::Stolen(args) => order(args, "stolen"),
         Unlock::Found(args) => order(args, "found"),
+        Unlock::ForgetAddresses(args) => {
+            let answer = send(args, "admin", json!({ "action": "forget-addresses" }))?;
+            println!("{}", answer.chars().filter(|c| c.is_ascii_alphanumeric() || " ,".contains(*c)).collect::<String>());
+            Ok(())
+        }
         Unlock::Deploy(args) => deploy(args),
     }
 }
@@ -197,10 +205,16 @@ struct Status {
     stolen: bool,
 }
 
+// Where a waiting box asks from, as the service compares it with home: never
+// an address (docs/design/addresses.md, Unlock)
 #[derive(Deserialize)]
 struct Waiting {
-    ip: String,
     at: u64,
+    address: String,
+    router: String,
+    provider: String,
+    #[serde(default)]
+    country: String,
 }
 
 fn table(answer: &str, now: u64) -> Result<String> {
@@ -218,12 +232,21 @@ fn table(answer: &str, now: u64) -> Result<String> {
             line.push_str(&format!("  home {}", ago(at)));
         }
         if let Some(w) = b.waiting {
-            // an address is the service's word: shown only if it looks like one
-            let ip: String =
-                w.ip.chars()
-                    .filter(|c| c.is_ascii_hexdigit() || ".:".contains(*c))
-                    .collect();
-            line.push_str(&format!("  WAITING at {ip} ({})", ago(w.at)));
+            // the service's words: shown only as the few it may say
+            let said = |what: &str| match what {
+                "home" => "as at home",
+                "new" => "new",
+                _ => "unknown",
+            };
+            let country: String = w.country.chars().filter(|c| c.is_ascii_uppercase()).take(2).collect();
+            line.push_str(&format!(
+                "  WAITING: address {}, router {}, provider {}{} ({})",
+                said(&w.address),
+                said(&w.router),
+                said(&w.provider),
+                if country.len() == 2 { format!(", in {country}") } else { String::new() },
+                ago(w.at)
+            ));
         }
         if b.stolen {
             line.push_str("  STOLEN");
@@ -297,12 +320,12 @@ mod tests {
 
     #[test]
     fn status_says_what_matters() {
-        let answer = r#"[{"box":"one","enrolled":true,"lastHome":60,"waiting":{"ip":"203.0.113.9\u001b[2J","at":120},"stolen":true},
+        let answer = r#"[{"box":"one","enrolled":true,"lastHome":60,"waiting":{"at":120,"address":"new","router":"\u001b[2Jnew","provider":"home","country":"U\u001bS"},"stolen":true},
             {"box":"two","enrolled":false,"lastHome":null,"waiting":null,"stolen":false}]"#;
         let out = table(answer, 180).unwrap();
         assert_eq!(
             out,
-            "one  enrolled  home 2 min ago  WAITING at 203.0.113.92 (1 min ago)  STOLEN\ntwo  not enrolled\n"
+            "one  enrolled  home 2 min ago  WAITING: address new, router unknown, provider as at home, in US (1 min ago)  STOLEN\ntwo  not enrolled\n"
         );
     }
 }
