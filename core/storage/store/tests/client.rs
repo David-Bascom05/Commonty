@@ -267,6 +267,10 @@ fn the_recovery_key_alone_recovers_everything() {
 #[test]
 fn offline_devices_keep_both_edits_and_agree() {
     let mut w = world(3);
+    // Imported devices conservatively enforce protection; this fixture models
+    // three independent retention authorities rather than unprotected blobs.
+    w.boxes=(0..3).map(|_|Arc::new(MemStore::retaining(1<<40))).collect();
+    attach(&mut w.c,&w.boxes);
     w.c.put("notes.txt", b"v1").unwrap();
     w.c.sync().unwrap();
     let (_d, mut phone) = other_device(&w, "phone");
@@ -477,6 +481,8 @@ fn one_box_says_so_loudly() {
         "{:?}",
         s.warnings
     );
+    assert!(s.warnings.iter().any(|w| w.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert!(s.warnings.iter().any(|w| w.starts_with("BEST EFFORT:")));
     assert!(
         s.warnings
             .iter()
@@ -504,6 +510,60 @@ fn one_box_says_so_loudly() {
         .warnings
         .iter()
         .any(|w| w.starts_with("NO BOXES")));
+}
+
+#[test]
+fn home_loss_status_checks_holders_and_never_certifies_metadata_by_piece_count() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    let warnings = w.c.status().warnings;
+    assert!(!warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")), "{warnings:?}");
+    assert!(warnings.iter().any(|s| s.starts_with("BEST EFFORT:")), "{warnings:?}");
+
+    // A catalog claiming three holders of one piece is not three pieces.
+    for b in w.c.cat.bundles.values_mut() {
+        if let Some(st) = &mut b.stripe {
+            for h in &mut st.holders {
+                h.piece = 0;
+            }
+        }
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(w.c.status().worst.unwrap().home_failures, 0);
+}
+
+#[test]
+fn home_loss_status_includes_stored_bundles_with_missing_stripes() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    assert!(w.c.status().worst.unwrap().home_failures > 0);
+    let mut unknown = w.c.cat.bundles.values().next().unwrap().clone();
+    unknown.id[0] ^= 1;
+    unknown.stripe = None;
+    w.c.cat.bundles.insert(unknown.id, unknown);
+    let status = w.c.status();
+    assert!(status.warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(status.worst.unwrap().home_failures, 0);
+}
+
+#[test]
+fn home_loss_status_does_not_treat_three_boxes_or_unknown_homes_as_protection() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    for b in &mut w.c.cat.boxes {
+        b.region = "same-region".into();
+        b.home = "same-home".into();
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    for (i, b) in w.c.cat.boxes.iter_mut().enumerate() {
+        b.region = format!("region{i}");
+        b.home = "unknown".into();
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(w.c.status().worst.unwrap().home_failures, 0);
 }
 
 #[test]
@@ -565,7 +625,8 @@ fn large_files_keep_a_data_piece_at_home() {
         assert!(d.contains(&103), "no data piece at home: {d:?}");
     }
     let s = w.c.status();
-    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    assert!(s.warnings.iter().any(|w|w.starts_with("BEST EFFORT:")));
+    assert!(s.warnings.iter().all(|w|w.starts_with("BEST EFFORT:") || w.starts_with("RECOVERY VERIFICATION OVERDUE:")),"{:?}",s.warnings);
 
     let mut small = world(6);
     small.c.set_own_home(Some("box3")).unwrap();
@@ -957,3 +1018,58 @@ fn a_budgeted_flush_goes_a_bundle_at_a_time() {
     }
 }
 
+
+// A device that saved nothing new since its last recovery commit commits
+// none on a flush (a catch-up sync). Only a commit that left it protected
+// counts as done: a best-effort or failed one is tried again by such a flush
+// within the hour (storage-speed-net: each try took a minute), and its
+// warning is said every time meanwhile
+#[test]
+fn a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection() {
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("dev"), "dev").unwrap();
+    for b in ["b1", "b2"] {
+        c.add_box(&t.path().join(b), "r", b, b).unwrap();
+    }
+    c.put("notes/a", b"one").unwrap();
+    c.sync().unwrap();
+    let mark = t.path().join("dev/recovery-flush-seq");
+    let note = std::fs::read_to_string(&mark).unwrap();
+    let seq: u64 = note.split_whitespace().next().unwrap().parse().unwrap();
+    // "ok" only for a protected state; these two boxes in one region are not
+    assert!(!c.protection_status().current_protected);
+    assert!(note.contains(" best-effort ") || note.contains(" failed "), "{note}");
+    let warned = |r: &commonty_storage::client::FlushReport, what: &str| r.warnings.iter().any(|w| w.contains(what));
+    let now = c.now();
+    // protected and nothing new: no commit, nothing to say
+    std::fs::write(&mark, format!("{seq} ok")).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // best effort a minute ago: not tried again yet, and still said
+    std::fs::write(&mark, format!("{seq} best-effort {}", now - 60)).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} best-effort {}", now - 60));
+    assert!(warned(&r, "BEST EFFORT"), "{:?}", r.warnings);
+    // failed a minute ago: the same, pending
+    std::fs::write(&mark, format!("{seq} failed {}", now - 60)).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} failed {}", now - 60));
+    assert!(warned(&r, "RECOVERY COMMIT PENDING"), "{:?}", r.warnings);
+    // an hour ago: tried again
+    std::fs::write(&mark, format!("{seq} failed {}", now - 3601)).unwrap();
+    c.flush().unwrap();
+    assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} failed {}", now - 3601));
+    // a version of its own: committed at once
+    std::fs::write(&mark, format!("{seq} ok")).unwrap();
+    c.put("notes/b", b"two").unwrap();
+    c.flush().unwrap();
+    assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
+    // the note cannot be kept: said, and the commit's own result still is
+    std::fs::remove_file(&mark).unwrap();
+    std::fs::create_dir(&mark).unwrap();
+    c.put("notes/c", b"three").unwrap();
+    let r = c.flush().unwrap();
+    assert!(warned(&r, "was not noted"), "{:?}", r.warnings);
+    assert!(warned(&r, "BEST EFFORT") || warned(&r, "RECOVERY COMMIT PENDING"), "{:?}", r.warnings);
+}

@@ -19,6 +19,10 @@ const ANSWER_CONTEXT: &[u8] = b"commonty storage answer v1\0";
 // the relay carries a frame as one WebSocket message; Cloudflare takes up to
 // 32 MiB in one, and a piece of a 16 MiB bundle fits
 pub const MOST_FRAME: usize = 30 << 20;
+/// What a box at its frame limit answers in place of a signed answer, after a
+/// bounded wait for a slot. Unsigned: it can only ever make a caller try
+/// again later, never stand for an answer or for a missing piece.
+pub const BUSY: &[u8] = b"commonty storage box busy v1";
 pub const MOST_NAME: usize = 512;
 
 pub type Key = [u8; 32];
@@ -40,6 +44,23 @@ pub enum Op {
     // its data disks: for each, its number, free and total bytes and whether
     // it is up. A box from before disks were places does not know it
     Disks = 10,
+    RetentionCapability = 11,
+    RecoveryCommit = 12,
+    ProtectionState = 13,
+    ProtectionLatch = 14,
+    RetentionAuthority = 15,
+    RecoveryReceipt = 16,
+    RecoveryCertificate = 17,
+    ReserveCapacity = 18,
+    CapacityGrant = 19,
+    ChargedUsage = 20,
+    RetirementProof = 21,
+    SharedChallenge = 22,
+    SharedAuthorization = 23,
+    ProtectionReceipt = 24,
+    ListPage = 25,
+    // RecoveryCommit with its pins as chunks already stored on the box
+    RecoveryCommitListed = 26,
 }
 
 impl Op {
@@ -55,6 +76,22 @@ impl Op {
             8 => Op::Spot,
             9 => Op::Binding,
             10 => Op::Disks,
+            11 => Op::RetentionCapability,
+            12 => Op::RecoveryCommit,
+            13 => Op::ProtectionState,
+            14 => Op::ProtectionLatch,
+            15 => Op::RetentionAuthority,
+            16 => Op::RecoveryReceipt,
+            17 => Op::RecoveryCertificate,
+            18 => Op::ReserveCapacity,
+            19 => Op::CapacityGrant,
+            20 => Op::ChargedUsage,
+            21 => Op::RetirementProof,
+            22 => Op::SharedChallenge,
+            23 => Op::SharedAuthorization,
+            24 => Op::ProtectionReceipt,
+            25 => Op::ListPage,
+            26 => Op::RecoveryCommitListed,
             _ => return None,
         })
     }

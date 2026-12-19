@@ -1,5 +1,6 @@
-# Files from a laptop over four boxes in two homes, at 2+1, placed by where the
-# Worker saw each box connect from (each box claims a made-up place): read back, a box
+# Files from a laptop over four boxes in two homes, at 2+1, placed by the homes the
+# owner pinned and located by where the Worker saw each box connect from (each box
+# claims a made-up place): read back, a box
 # lost and repaired around, one copy of each rebuilt piece removed when it
 # returns and the laptop has checked them, and a
 # box with damaged or missing data caught by the Worker's checks, losing nothing.
@@ -7,9 +8,10 @@
 # and removes one, whose pieces of theirs move to the other boxes. Then a box
 # whose storage is killed again and again, as for memory: left down, the files
 # read from the others, and it comes back whole. Then an admin removes the
-# second member: refused at once, erased after the grace. Last, the recovery
+# second member: refused at once, retained despite the grace. Last, the recovery
 # key replaced.
 import json
+import re
 import time
 from typing import Any, cast
 
@@ -39,7 +41,20 @@ def device(d):
             f"{env} commonty-storage boxes add {spec(name)} "
             f"--region {b['region']} --home {b['homeName']} --name {name}"
         )
+    known_and_pinned(env)
     return env
+
+
+# As `init --recover` says: add the boxes, then sync. The sync puts the device
+# in the account and gives that to the Worker, which says where boxes are only
+# to keys it knows. The owner pins each box's home.
+def known_and_pinned(env):
+    laptop.succeed(f"{env} commonty-storage sync")
+    for name, b in boxes.items():
+        laptop.succeed(f"{env} commonty-storage protect-home {name} {pinned[b['home']]} house{b['home']}")
+
+
+pinned = {1: "NA-US-northeast", 2: "EU-DE"}
 
 
 readers = 0
@@ -60,6 +75,34 @@ def fresh_read():
     for f in files:
         laptop.succeed(f"{env} commonty-storage get {f} /tmp/out-{f}")
         laptop.succeed(f"cmp /tmp/{f} /tmp/out-{f}")
+
+
+# the newest stripe record of each bundle any box holds: (pieces, [(piece, place)])
+def records():
+    newest: dict[str, Any] = {}
+    for m in named.values():
+        if m.execute("systemctl is-active commonty-storage")[0] != 0:
+            continue
+        out = m.succeed(
+            "python3 - <<'EOF'\n"
+            "import glob, json, struct\n"
+            "out = {}\n"
+            f"for p in glob.glob('/data/storage/o/{owner}/stripes/*'):\n"
+            "    b = open(p, 'rb').read()\n"
+            "    if b[:18] != b'commonty stripe v2': continue\n"
+            "    at = 18 + 32; k, m = struct.unpack_from('<II', b, at); at += 8 + 16\n"
+            "    for _ in range(2):\n"
+            "        n, = struct.unpack_from('<Q', b, at); at += 8 + 32 * n\n"
+            "    at += 32 + 64; rev, n = struct.unpack_from('<QQ', b, at); at += 16\n"
+            "    hs = [struct.unpack_from('<QQ', b, at + 24 * i) for i in range(n)]\n"
+            "    out[b[18:50].hex()] = [k + m, rev, hs]\n"
+            "print(json.dumps(out))\n"
+            "EOF"
+        )
+        for bundle, (n, rev, hs) in json.loads(out).items():
+            if bundle not in newest or newest[bundle][1] < rev:
+                newest[bundle] = (n, rev, [tuple(h) for h in hs])
+    return {b: (n, hs) for b, (n, _, hs) in newest.items()}
 
 
 def pieces(name):
@@ -142,6 +185,8 @@ with subtest("files go from the laptop to the boxes at 2+1, and read back"):
     for f in files:
         laptop.succeed(f"commonty-storage put /tmp/{f} {f}")
     laptop.succeed("commonty-storage sync")
+    # two homes are not enough for home-loss protection: best effort, and said so
+    assert "BEST EFFORT" in laptop.succeed("commonty-storage status")
     held = {n: pieces(n) for n in named}
     total = sum(len(p) for p in held.values())
     assert total >= 6 and total % 3 == 0, held
@@ -162,7 +207,7 @@ with subtest("where a box is, the Worker says, never the box"):
     assert at[key_of["a1"]]["home"] != at[key_of["b1"]]["home"], out
     said = json.dumps(out)
     assert "198.51.100" not in said and "203.0.113" not in said and "York" not in said, said
-    # every box said it was in "claimed": the laptop places by what was signed
+    # every box said it was in "claimed": the laptop shows what was signed
     listing = laptop.succeed("commonty-storage boxes")
     assert "claimed" not in listing and "NA-US-northeast" in listing and "EU-DE" in listing, listing
     # and the files went to both regions, every stripe of them
@@ -192,6 +237,7 @@ with subtest("a second owner's files live apart on the same boxes"):
             f"{env} commonty-storage boxes add {spec(name)} "
             f"--region {b['region']} --home {b['homeName']} --name {name}"
         )
+    known_and_pinned(env)
     laptop.succeed("head -c 2000000 /dev/urandom > /tmp/theirs")
     laptop.succeed(f"{env} commonty-storage put /tmp/theirs theirs", f"{env} commonty-storage sync")
     laptop.succeed(f"{env} commonty-storage get theirs /tmp/out-theirs", "cmp /tmp/theirs /tmp/out-theirs")
@@ -223,20 +269,43 @@ with subtest("a box goes away: files still read, and its pieces are rebuilt once
         assert len(lease["grants"]) == 1, (name, lease)
         assert lease["gen"] == 1, (name, lease)
 
-with subtest("it comes back: one copy of each goes once the laptop has checked both"):
+with subtest("it comes back: one copy of each stays in the records once the laptop has checked both"):
     # the laptop checks the rebuilt copies while the box is away, and signs
-    # where each piece is kept; only that lets a box drop a copy
+    # where each piece is kept; only that lets a box drop a copy. Its commit
+    # here also pins the rebuilt copies where it is admitted: a dropped copy
+    # a commitment pins stays retained until the pin expires, outside the records
     laptop.succeed("commonty-storage sync")
     named[victim].succeed("systemctl start commonty-storage")
     named[victim].wait_for_open_port(7480)
 
-    def one_copy_each():
+    def one_holder_each():
         laptop.succeed("commonty-storage sync")
-        return sum(len(pieces(n)) for n in named) == total
+        newest = records()
+        return bool(newest) and all(
+            sorted(h[0] for h in holders) == list(range(n)) for n, holders in newest.values()
+        )
 
-    until("one copy of each rebuilt piece removed", one_copy_each)
+    try:
+        until("one holder of each piece in the stripe records", one_holder_each)
+    except Exception:
+        # which copies stayed, and what each box's rounds said
+        for n in named:
+            print(n, sorted(pieces(n)))
+            print(named[n].execute("journalctl -u commonty-storage --no-pager | grep -v 'removed 0, retained 0, bad 0' | tail -15")[1])
+        print(records())
+        print(laptop.execute("commonty-storage status 2>&1")[1])
+        raise
+    # every lost piece is held, and the extra copies were let go visibly:
+    # removed, or retained where a commitment admitted on that box still
+    # pins it (which boxes a commit is admitted on varies, so either may show)
     for p in lost:
-        assert sum(1 for n in named if p in pieces(n)) == 1, p
+        assert any(p in pieces(n) for n in named), p
+    said = "".join(named[n].succeed("journalctl -u commonty-storage --no-pager") for n in named)
+    assert re.search(r"(removed|retained) [1-9]", said), "no box reported letting a copy go"
+    # settled: a sync places nothing again and writes no piece
+    laptop.succeed("commonty-storage sync")
+    out = laptop.succeed("commonty-storage sync 2>&1")
+    assert "placing" not in out and "moving" not in out, out
     fresh_read()
 
 with subtest("a box with changed and missing data fails its checks and loses nothing"):
@@ -284,19 +353,56 @@ EOF""".replace("OWNER", owner),
     cloud.succeed(f"grep -q '{liar} failed a storage check' /tmp/mailbox")
     # honest boxes are not blamed
     for n in named:
-        if n != liar:
-            assert fleet("status")["boxes"][boxes[n]["key"]]["fail"] == 0, n
+        if n != liar and fleet("status")["boxes"][boxes[n]["key"]]["fail"] != 0:
+            print("leases", json.dumps(fleet("status")["leases"]))
+            for b in named:
+                print(b, "place", boxes[b].get("place"), named[b].succeed(
+                    "python3 - <<'EOF'\n"
+                    "import glob, os, struct\n"
+                    f"for p in sorted(glob.glob('/data/storage/o/{owner}/keep/*')):\n"
+                    "    b = open(p, 'rb').read()\n"
+                    "    at = 16 + 32 + 8; rev, g = struct.unpack_from('<QQ', b, at); at += 16\n"
+                    "    seen = struct.unpack_from('<%dQ' % g, b, at); at += 8 * g\n"
+                    "    n, = struct.unpack_from('<Q', b, at); at += 8\n"
+                    "    kept = [struct.unpack_from('<QQ', b, at + 16 * i) for i in range(n)]\n"
+                    "    print('keep', os.path.basename(p)[:12], 'rev', rev, 'seen', seen, 'kept', kept, 'by', b[at + 16 * n:at + 16 * n + 32].hex()[:12])\n"
+                    f"for p in sorted(glob.glob('/data/storage/o/{owner}/receipts/*')):\n"
+                    "    print('receipt', os.path.basename(p)[:12], os.path.basename(p)[64:], os.path.getsize(p))\n"
+                    "EOF"
+                ))
+                print(b, named[b].execute("journalctl -u commonty-storage --no-pager | grep -v 'removed 0, retained 0, bad 0' | grep repair | tail -8")[1])
+            print(laptop.succeed("commonty-storage status 2>&1"))
+            raise AssertionError((n, cloud.succeed("cat /tmp/mailbox")))
     fresh_read()
 
     # it turns honest: its own round throws the damaged pieces away, and the
-    # others rebuild them
+    # others rebuild them. A damaged copy a commitment pins stays on the box
+    # (its archive is the same damaged file: evidence, never erased), but
+    # leaves the records, and the piece is rebuilt elsewhere
     m.succeed("systemctl stop liar")
-    m.fail("find /data/storage ! -user commonty-storage | grep .")
+    # the store is the retention authority's alone (tests/storage/retention.py):
+    # the liar, as the piece server's user, wrote only through it
+    m.fail("find /data/storage ! -user commonty-retention | grep .")
     m.succeed("systemctl start commonty-storage")
 
+    at = {str(b["place"]): n for n, b in boxes.items()}
+
+    def whole(name, bundle, k_m, piece):
+        path = f"/data/storage/o/{owner}/pieces/{bundle[:2]}/{bundle}.{k_m}.{piece}"
+        code, out = named[name].execute(f"sha256sum {path} | cut -d' ' -f1")
+        return code == 0 and out.strip() not in tampered
+
     def whole_again():
-        now = set(m.succeed(f"cd /data/storage/o/{owner} && find pieces -type f -exec sha256sum {{}} + | cut -d' ' -f1").split())
-        return not (now & tampered) and sum(len(pieces(n)) for n in named) == total
+        # every piece of every stripe listed on a box whose copy is not a damaged one
+        newest = records()
+        for bundle, (n, holders) in newest.items():
+            ratio = next((p.split("/")[-1].split(".")[1] for b in named for p in pieces(b) if bundle in p), None)
+            if ratio is None:
+                return False
+            for piece in range(n):
+                if not any(at.get(str(place)) and whole(at[str(place)], bundle, ratio, piece) for i, place in holders if i == piece):
+                    return False
+        return bool(newest)
 
     until("repair puts every piece back", whole_again)
     fresh_read()
@@ -321,27 +427,30 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     laptop.succeed(f"{theirs} commonty-storage mine add b1 cupboard")
     # what the other member sees, as bytes, before and after the first adds boxes
     before = laptop.succeed(f"{theirs} commonty-storage mine --json")
-    laptop.succeed("commonty-storage mine add a1 attic")
-    # the box taken off later: the one (not a1) holding most of the first
-    # owner's pieces, which repair may have moved anywhere by now
-    gone = max(["a2", "b1", "b2"], key=lambda n: len(pieces(n)))
+    # the box taken off later is the liar, honest again: the damaged copies it
+    # keeps as evidence (pinned) still take its disk, so no piece of their
+    # stripes may move onto it, while any other box can take its pieces. The
+    # box kept is a1, or a2 when a1 was the liar
+    gone = liar
+    keeper = "a2" if liar == "a1" else "a1"
+    laptop.succeed(f"commonty-storage mine add {keeper} attic")
     laptop.succeed(f"commonty-storage mine add {gone} garage")
     laptop.fail(f"commonty-storage mine add {gone} again")
-    assert named_boxes() == [("a1", "attic"), (gone, "garage")], mine()
+    assert sorted(named_boxes()) == sorted([(keeper, "attic"), (gone, "garage")]), mine()
     assert all(b["up"] for b in mine()["boxes"]), mine()
     assert laptop.succeed(f"{theirs} commonty-storage mine --json") == before
     assert named_boxes(theirs) == [("b1", "cupboard")]
 
     # anyone may read the Worker's list: one length, no owner, no device, no box
-    records = listed()
-    assert len(records) == 3, records
-    assert all(len(r["sealed"]) == 518 for r in records), records
-    said = json.dumps(records)
+    sealed_list = listed()
+    assert len(sealed_list) == 3, sealed_list
+    assert all(len(r["sealed"]) == 518 for r in sealed_list), sealed_list
+    said = json.dumps(sealed_list)
     for secret in [owner, other, "attic", "garage", "cupboard", *(boxes[n]["key"] for n in named)]:
         assert secret not in said, secret
 
-    laptop.succeed("commonty-storage mine rename a1 loft")
-    assert named_boxes() == [("a1", "loft"), (gone, "garage")]
+    laptop.succeed(f"commonty-storage mine rename {keeper} loft")
+    assert sorted(named_boxes()) == sorted([(keeper, "loft"), (gone, "garage")])
     assert laptop.succeed(f"{theirs} commonty-storage mine --json") == before
     assert len(listed()) == 3
 
@@ -350,11 +459,16 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     on_b2 = pieces(gone)
     assert on_b2, f"{gone} holds pieces of the first owner"
     print(laptop.succeed(f"commonty-storage mine remove {gone}"))
-    assert named_boxes() == [("a1", "loft")]
+    assert named_boxes() == [(keeper, "loft")]
+
+    # the pieces the newest records list on a box (a copy a commitment pins
+    # stays on it, retained, outside the records, until the pin expires)
+    def listed_on(name):
+        return {(b, i) for b, (_, hs) in records().items() for i, place in hs if str(place) == str(boxes[name]["place"])}
 
     def drained():
         laptop.succeed("commonty-storage mine")
-        return not pieces(gone)
+        return not listed_on(gone)
 
     try:
         until(f"the first owner's pieces off {gone}", drained)
@@ -362,26 +476,27 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
         # what is left, and what the device thinks of it, for whoever reads the log
         print(named[gone].succeed(f"cd /data/storage/o/{owner} && find . -type f -printf '%p %s %TT\\n' | sort"))
         print(laptop.execute("commonty-storage mine; commonty-storage status 2>&1")[1])
+        print(records(), {n: sorted(pieces(n)) for n in named})
         raise
     assert space(gone, other) == others_on_b2
-    # every stripe still has all its pieces, on the other boxes
-    assert sum(len(pieces(n)) for n in named) == total, {n: len(pieces(n)) for n in named}
+    # every stripe still has all its pieces, whole, on the other boxes
+    assert whole_again(), records()
     fresh_read()
     # its record stays, marked removed and sealed like any: nothing new goes there
     assert len(listed()) == 3
     laptop.succeed("commonty-storage mine")
     laptop.succeed("head -c 3000000 /dev/urandom > /tmp/later", "commonty-storage put /tmp/later later")
     laptop.succeed("commonty-storage sync", "commonty-storage mine")
-    assert not pieces(gone)
+    assert not listed_on(gone), records()
     # the spare still counts: a box lost, everything reads
-    a1.succeed("systemctl stop commonty-storage")
+    named[keeper].succeed("systemctl stop commonty-storage")
     files.append("later")
     fresh_read()
-    a1.succeed("systemctl start commonty-storage")
+    named[keeper].succeed("systemctl start commonty-storage")
 
 with subtest("a box's storage killed again and again: left down, files read, and back whole"):
-    # a1, just started again above, answering before the readers ask it
-    a1.wait_until_succeeds(
+    # the kept box, just started again above, answering before the readers ask it
+    named[keeper].wait_until_succeeds(
         "journalctl -u commonty-storage --since \"$(systemctl show -p ActiveEnterTimestamp --value commonty-storage)\" | grep -q 'serving '"
     )
     for i in (11, 12):
@@ -390,10 +505,10 @@ with subtest("a box's storage killed again and again: left down, files read, and
     def held_names():
         return {p for n in named for p in pieces(n)}
 
-    # every piece somewhere (spare copies a1's stop above left may come and go)
+    # every piece somewhere (spare copies the kept box's stop above left may come and go)
     settled = held_names()
     assert settled
-    victim = max(["a1", "a2", "b1"], key=lambda n: len(pieces(n)))
+    victim = max([n for n in named if n != gone], key=lambda n: len(pieces(n)))
     m = named[victim]
 
     def hashes():
@@ -490,14 +605,14 @@ with subtest("an admin removes a member: refused at once, nothing erased without
     # the first member reads as before
     fresh_read()
 
-    # past the old grace nothing is erased either: only an admin's terminal
-    # purge in the names log lets a box drop a member's pieces
-    # (docs/design/accounts.md, Bans and download access)
+    # Past the old grace nothing is erased either. Even a terminal account
+    # purge is not evidence of expiry of the mandatory storage retention.
     import time
     time.sleep(65)  # the boxes' old grace (removedGrace, storage.nix) and a little
     for n, m in named.items():
         assert space(n, other) == held_theirs[n], n
-        m.succeed(f"grep -q {other} /data/storage/removed.json")
+        # the members an admin removed, in the server's own state (stateDir)
+        m.succeed(f"grep -q {other} /data/storage-state/removed.json")
     laptop.fail(f"{after} commonty-storage sync && {after} commonty-storage get theirs /tmp/refused")
     # the first member's files all read, from a device with nothing cached
     fresh_read()

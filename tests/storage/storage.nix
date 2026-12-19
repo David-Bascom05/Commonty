@@ -8,6 +8,11 @@
   # its first (tests/storage/disks.nix)
   only ? null,
   disks ? { },
+  # boxes moved to a third home, behind its own address (tests/storage/protected.nix)
+  thirdHome ? [ ],
+  # retention's signed time from three test authorities on each box, which the
+  # test moves on by the seconds in /run/roughtime-offset (tests/storage/expiry.nix)
+  signedTime ? false,
 }:
 { pkgs, lib, ... }:
 let
@@ -15,7 +20,17 @@ let
   extra = name: disks.${name} or 0;
   # test keys, made by core/storage/net/examples/fixture.rs and checked in
   # core/storage/net/src/config.rs (places_are_what_the_worker_computes)
-  boxes = lib.filterAttrs (n: _: only == null || lib.elem n only) allBoxes;
+  boxes = lib.mapAttrs (
+    n: b:
+    if lib.elem n thirdHome then
+      b
+      // {
+        home = 3;
+        ip = "10.3.0.${lib.last (lib.splitString "." b.ip)}";
+      }
+    else
+      b
+  ) (lib.filterAttrs (n: _: only == null || lib.elem n only) allBoxes);
   allBoxes = {
     a1 = {
       seed = "11";
@@ -87,6 +102,15 @@ let
       };
       address = "203.0.113.2";
     };
+    "3" = {
+      cf = {
+        continent = "AS";
+        country = "JP";
+        regionCode = "13";
+        city = "Tokyo";
+      };
+      address = "192.0.2.3";
+    };
   };
   service = pkgs.runCommand "storage-service" { } ''
     mkdir -p $out/storage $out/unlock
@@ -150,6 +174,24 @@ let
       ) (lib.range 0 (n - 1))
     );
   package = self.packages.${pkgs.stdenv.hostPlatform.system}.storage;
+  # the authorities' public keys, of seeds 1, 2 and 3 (tests/storage/roughtime.py)
+  timeKeys = [
+    [ 138 136 227 221 116 9 241 149 253 82 219 45 60 186 93 114 202 103 9 191 29 148 18 27 243 116 136 1 180 15 111 92 ]
+    [ 129 57 119 14 168 125 23 95 86 163 84 102 195 76 126 204 203 141 138 145 180 238 55 162 93 246 15 91 143 201 179 148 ]
+    [ 237 73 40 198 40 209 194 198 234 233 3 56 144 89 149 97 41 89 39 58 92 99 249 54 54 193 70 20 172 135 55 209 ]
+  ];
+  timePolicy = {
+    authorities = lib.imap1 (i: k: {
+      protocol = "Rfc10049";
+      operator = "test-${toString i}";
+      public_key = k;
+      address = "127.0.0.1:${toString (5330 + i)}";
+    }) timeKeys;
+    quorum = 3;
+    max_faulty = 1;
+    max_radius_seconds = 10;
+  };
+  roughtime = pkgs.python3.withPackages (p: [ p.cryptography ]);
   address = ip: vlan: {
     virtualisation.vlans = [ vlan ];
     networking.interfaces."eth1".ipv4.addresses = lib.mkForce [
@@ -168,10 +210,27 @@ let
         ../../os/services/storage
         ../../os/base/disks/release.nix
         (address b.ip b.home)
+        {
+          config = lib.mkIf signedTime {
+          systemd.services = lib.listToAttrs (
+            map (
+              i:
+              lib.nameValuePair "roughtime-${toString i}" {
+                wantedBy = [ "multi-user.target" ];
+                before = [ "commonty-retention.service" ];
+                serviceConfig.ExecStart = "${roughtime}/bin/python3 -I ${./roughtime.py} ${toString i} ${toString (5330 + i)} /run/roughtime-offset";
+              }
+            ) [ 1 2 3 ]
+          );
+          commonty.storage.retentionTimePolicy = timePolicy;
+          # a round every two seconds, not every minute
+          commonty.storage.retentionPollEvery = 2;
+          };
+        }
       ];
       # a failed data disk never holds up a shutdown, as on a box
       commonty.disks.release = map (i: "data${toString i}") (lib.range 0 (extra name - 1));
-      virtualisation.memorySize = 768;
+      virtualisation.memorySize = 2048;
       virtualisation.tpm.enable = true;
       # the other data disks after the first, each with its pool's name as
       # serial, so the test knows which to pull (empty<i+1>.qcow2)
@@ -242,6 +301,12 @@ let
         restartSec = "1s";
         maxDelay = "4s";
       };
+      # the authorities start once the pools are there, as a box imports its
+      # pools at boot before any service
+      systemd.services.commonty-retention-custodian.after = [ "test-pool.service" ];
+      systemd.services.commonty-retention-custodian.wants = [ "test-pool.service" ];
+      systemd.services.commonty-retention.after = [ "test-pool.service" ];
+      systemd.services.commonty-retention.wants = [ "test-pool.service" ];
       # started by the test, once the Worker knows the boxes' TPM keys
       systemd.services.commonty-storage = {
         wantedBy = lib.mkForce [ ];
@@ -264,11 +329,12 @@ in
 {
   nodes = lib.mapAttrs box boxes // {
     cloud = {
-      virtualisation.memorySize = 768;
+      virtualisation.memorySize = 2048;
       virtualisation.vlans = [
         1
         2
-      ];
+      ]
+      ++ lib.optional (thirdHome != [ ]) 3;
       networking.interfaces."eth1".ipv4.addresses = lib.mkForce [
         {
           address = cloudIp 1;
@@ -281,6 +347,14 @@ in
           prefixLength = 24;
         }
       ];
+      networking.interfaces."eth3" = lib.mkIf (thirdHome != [ ]) {
+        ipv4.addresses = lib.mkForce [
+          {
+            address = cloudIp 3;
+            prefixLength = 24;
+          }
+        ];
+      };
       networking.firewall.allowedTCPPorts = [
         8787
         8788
@@ -322,7 +396,7 @@ in
     };
     laptop = {
       imports = [ (address "10.1.0.20" 1) ];
-      virtualisation.memorySize = 1024;
+      virtualisation.memorySize = 2048;
       environment.systemPackages = [
         package
         pkgs.curl
@@ -333,7 +407,7 @@ in
     inherit (fixture) recovery owner owner_seed;
     inherit (fixture.account) other_owner other_recovery other_root_seed;
     boxes = lib.mapAttrs (n: b: {
-      inherit (b) key home ip;
+      inherit (b) key home ip place;
       region = region b.home;
       homeName = homeName b.home;
     }) boxes;

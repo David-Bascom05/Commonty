@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +17,14 @@ pub trait PieceStore: Send + Sync {
     fn delete(&self, name: &str) -> io::Result<()>;
     // names under a directory prefix such as "stripes/"
     fn list(&self, prefix: &str) -> io::Result<Vec<String>>;
+    /// Lexical page; callers use the last name as the next exclusive cursor.
+    /// Mutating inventories require a new pass to observe earlier insertions.
+    fn list_page(&self,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {
+        if limit==0 || limit>1024 {return Err(io::Error::new(io::ErrorKind::InvalidInput,"inventory page limit must be 1..=1024"));}
+        let mut names=self.list(prefix)?;names.sort();names.dedup();
+        Ok(names.into_iter().filter(|n|n.as_str()>after).take(limit).collect())
+    }
+
     fn free(&self) -> io::Result<u64>;
     // free and total bytes; a total of 0 is a box that does not say
     fn space(&self) -> io::Result<(u64, u64)> {
@@ -35,6 +43,60 @@ pub trait PieceStore: Send + Sync {
     fn takes_checkpoints(&self) -> io::Result<bool> {
         Ok(true)
     }
+    fn retention_capability(&self) -> io::Result<bool> { Ok(false) }
+    fn commit_recovery(&self, _name: &str, _bytes: &[u8], _dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "store has no recovery admission authority"))
+    }
+    /// The same commit with its pins as a chunk list (recovery_list::split of
+    /// the sorted pins, names relative to the commit's namespace), each chunk
+    /// already stored there under `recovery/metadata/`. A list of any length
+    /// travels as its small index.
+    fn commit_recovery_listed(&self, _name: &str, _bytes: &[u8], _list: &crate::recovery_list::ListRef) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "store has no chunked recovery admission"))
+    }
+    fn retention_protected(&self, _namespace: &str) -> io::Result<bool> { Ok(false) }
+    fn latch_protection(&self, _namespace: &str) -> io::Result<()> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "store has no protection policy authority"))
+    }
+    fn protection_receipt(&self, _namespace:&str)->io::Result<Vec<u8>> {Err(io::Error::new(io::ErrorKind::Unsupported,"no signed protection latch"))}
+    fn authority_key(&self) -> io::Result<[u8; 32]> { Err(io::Error::new(io::ErrorKind::Unsupported, "no retention authority")) }
+    fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]> { Err(io::Error::new(io::ErrorKind::Unsupported, "no shared retention authority")) }
+    fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()> { Err(io::Error::new(io::ErrorKind::Unsupported, "no shared retention authority")) }
+    fn retirement_proof(&self, _name: &str) -> io::Result<Vec<u8>> { Err(io::Error::new(io::ErrorKind::Unsupported, "no verified expiry inventory")) }
+    fn recovery_receipt(&self, _name: &str, _epoch: u64) -> io::Result<Vec<u8>> { Err(io::Error::new(io::ErrorKind::Unsupported, "no durable receipt authority")) }
+    fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()> { Err(io::Error::new(io::ErrorKind::Unsupported, "no recovery certificate authority")) }
+    fn reserve_capacity(&self, _namespace: &str, _desired_total_bytes: u64) -> io::Result<u64> { Err(io::Error::new(io::ErrorKind::Unsupported, "no capacity authority")) }
+    fn capacity_grant(&self, _namespace: &str) -> io::Result<u64> { Ok(0) }
+    fn charged_usage(&self, _namespace: &str) -> io::Result<u64> { Err(io::Error::new(io::ErrorKind::Unsupported, "no authoritative usage")) }
+}
+
+impl DirStore {
+    // the authority's own admission; the pin list is the ledger's from here
+    fn commit_local(&self, name: &str, bytes: &[u8], dependencies: crate::retention::Dependencies<'_>) -> io::Result<()> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        {
+            let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+            let _disk_lock = mutation_lock(&self.root)?;
+            self.checked_name(name)?;
+            crate::retention::admit_commit(self, name, bytes, dependencies)?;
+        }
+        self.put(name, bytes)
+    }
+}
+
+/// The namespace a commit's chunked pins (and their chunks) are relative to.
+fn listed_prefix(name: &str) -> io::Result<&str> {
+    name.split_once("recovery/commits/").map(|(prefix, _)| prefix)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a recovery commit"))
+}
+
+/// Bound allocation even for sparse/corrupt legacy files. The limit includes
+/// historical 64 MiB pieces; callers with smaller wire frames use a tighter cap.
+pub(crate) fn read_blob(path:&Path,limit:u64)->io::Result<Vec<u8>> {
+    let file=crate::nofollow::open(path)?;let size=file.metadata()?.len();
+    if size>limit{return Err(io::Error::new(io::ErrorKind::InvalidData,"stored blob exceeds supported read budget"));}
+    let mut bytes=Vec::with_capacity(size as usize);file.take(limit+1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64>limit{return Err(io::Error::new(io::ErrorKind::InvalidData,"stored blob grew past read budget"));}Ok(bytes)
 }
 
 // what a box's free-space answer says it can do, in a third word after free
@@ -43,11 +105,12 @@ pub const FEATURE_CHECKPOINTS: u64 = 1;
 
 fn check_name(name: &str) -> io::Result<()> {
     let ok = !name.is_empty()
+        && name.len()<=4096
         && !name.starts_with('/')
         && !name.contains(['\\', '\0'])
         && name
             .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..");
+            .all(|part| !part.is_empty() && part.len()<=255 && part != "." && part != "..");
     if ok {
         Ok(())
     } else {
@@ -108,6 +171,40 @@ impl Faults {
 
 // The write path shared by boxes and the device's own files: a temp file
 // written, flushed to disk, renamed over the name, and the directory flushed.
+// which step of a store write failed, said with its error (a box's answer
+// carries it to the device)
+fn at<T>(what: &str, r: io::Result<T>) -> io::Result<T> {
+    r.map_err(|e| io::Error::new(e.kind(), format!("{what}: {e}")))
+}
+
+/// A file's bytes flushed to the disk. Windows flushes only through a
+/// handle open for writing (a read-only one is refused: Access is denied).
+pub fn sync_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    return OpenOptions::new().write(true).open(path)?.sync_all();
+    #[cfg(not(windows))]
+    return File::open(path)?.sync_all();
+}
+
+/// A directory's entries flushed to the disk. Windows opens no directory as a
+/// file (Access is denied) and NTFS journals renames itself: nothing to do
+/// there. macOS's sync_all is F_FULLFSYNC, which a directory refuses with
+/// EINVAL: plain fsync there, which is what a directory supports.
+pub fn sync_dir(path: &Path) -> io::Result<()> {
+    #[cfg(all(unix, not(target_vendor = "apple")))]
+    return File::open(path)?.sync_all();
+    #[cfg(target_vendor = "apple")]
+    return match rustix::fs::fsync(&File::open(path)?) {
+        Ok(()) | Err(rustix::io::Errno::INVAL) | Err(rustix::io::Errno::NOTSUP) => Ok(()),
+        Err(e) => Err(e.into()),
+    };
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 pub fn atomic_write(
     root: &Path,
     name: &str,
@@ -160,39 +257,56 @@ fn write_whole(
     drop(f);
     step(faults)?;
     fs::rename(&tmp, &dest)?;
+    crate::note_change(&dest);
+    crate::note_change(&tmp);
     step(faults)?;
-    // Windows opens no directory as a file; NTFS journals the rename itself
-    #[cfg(unix)]
     if flushed {
-        File::open(&dir)?.sync_all()?;
+        sync_dir(&dir)?;
     }
     Ok(())
 }
 
-// What a box keeps whole but does not flush: the owner's health record
-// (a status the next one replaces; a bad one reads as none) and a device's
-// catalog mark (`index/<device>.<change key>`), which only says the catalog
-// put and flushed before it was read already: lost, the catalog is read
-// again. Everything else is on the disk before a put answers
-pub fn flushes(name: &str) -> bool {
-    !unflushed(name)
-}
-
-fn unflushed(name: &str) -> bool {
-    let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
-    let index = dir == "index" || dir.ends_with("/index");
-    file == crate::health::HEALTH
-        || (index
-            && file
-                .split_once('.')
-                .is_some_and(|(d, _)| d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit())))
+// Capture-on-write flushes every admitted value, including health records
+// and catalog marks. There is no volatile bypass around retained storage.
+pub fn flushes(_name: &str) -> bool {
+    true
 }
 
 const MARKER: &str = "commonty-box";
 
+// All cooperating writers, including separate repair/server processes, lock
+// the stable marker for each mutation. Never hold this across a store's
+// lifetime: several handles to a disk are normal.
+fn mutation_lock(root: &Path) -> io::Result<File> {
+    let file = OpenOptions::new().read(true).write(true).open(root.join(MARKER))?;
+    exclusive_file_lock(file)
+}
+
+/// Lock a stable authority-owned inode until the returned file is dropped.
+pub fn exclusive_file_lock(file: File) -> io::Result<File> {
+    #[cfg(unix)]
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).map_err(io::Error::from)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: the file owns this valid handle; locking one marker byte
+        // changes no file content. Closing the handle releases the lock.
+        if unsafe { windows_sys::Win32::Storage::FileSystem::LockFile(file.as_raw_handle(), 0, 0, 1, 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(file)
+}
+
 // A box as a directory on disk (one disk of one box).
 pub struct DirStore {
     root: PathBuf,
+    mutations: Mutex<()>,
+    writable: bool,
+    remote: Option<crate::retention_rpc::Client>,
+    retention_policy: crate::time_evidence::Policy,
+    pub(crate) receipt_custodian: Option<PathBuf>,
+    pub(crate) shared_trust: Option<crate::shared_recovery::SharedTrust>,
     pub faults: Option<Arc<Faults>>,
     // a box can be switched off in tests and the simulation
     pub offline: AtomicBool,
@@ -201,37 +315,76 @@ pub struct DirStore {
 impl DirStore {
     // a new box: the directory and the marker that says it is one
     pub fn create(root: &Path) -> io::Result<DirStore> {
+        if let Some(remote) = crate::retention_rpc::mapped(root)? { return Ok(remote); }
+        Self::create_local(root)
+    }
+
+    /// Retention-authority initialization; filesystem ownership must permit it.
+    pub fn create_local(root: &Path) -> io::Result<DirStore> {
         fs::create_dir_all(root)?;
-        if !root.join(MARKER).is_file() {
-            atomic_write(root, MARKER, b"commonty storage box\n", None)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(root.join(MARKER)) {
+            Ok(mut marker) => {
+                marker.write_all(b"commonty storage box\n")?;
+                marker.sync_all()?;
+                crate::retention::sync_parents(root, root)?;
+            },
+            // The marker is also the lock inode: never replace it during a
+            // concurrent create while another writer may hold its lock.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {},
+            Err(e) => return Err(e),
         }
-        DirStore::open(root)
+        DirStore::open_local(root)
     }
 
     // Opening a box after a crash throws away half-written temp files. A
     // directory without the marker (an unmounted disk, say) is not a box.
     pub fn open(root: &Path) -> io::Result<DirStore> {
+        if let Some(remote) = crate::retention_rpc::mapped(root)? { return Ok(remote); }
+        Self::open_local(root)
+    }
+
+    fn open_local(root: &Path) -> io::Result<DirStore> {
         if !root.join(MARKER).is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "not a box (no marker)",
             ));
         }
+        let _disk_lock = mutation_lock(root)?;
         let tmp = root.join("tmp");
-        if let Ok(entries) = fs::read_dir(&tmp) {
+        if let Ok(entries) = crate::nofollow::read_dir(&tmp) {
             for e in entries.flatten() {
-                let _ = fs::remove_file(e.path());
+                let _ = crate::nofollow::remove_file(e.path());
             }
         }
-        Ok(DirStore {
+        let store = DirStore {
             root: root.to_path_buf(),
+            mutations: Mutex::new(()),
+            writable: true,
+            remote: None,
+            retention_policy: crate::time_evidence::Policy::public_default(),
+            shared_trust: None,
+            receipt_custodian: None,
             faults: None,
             offline: AtomicBool::new(false),
-        })
+        };
+        store.bootstrap_retention()?;
+        Ok(store)
     }
 
     // a box another process serves, only to read: its temp files stay
     pub fn reading(root: &Path) -> io::Result<DirStore> {
+        if let Some(mut remote) = crate::retention_rpc::mapped(root)? { remote.writable = false; return Ok(remote); }
+        Self::reading_local(root)
+    }
+
+    /// Custodians and offline tools may inspect the actual filesystem without
+    /// following ordinary-service RPC mappings. This never enables writes.
+    pub fn reading_local(root:&Path)->io::Result<DirStore> {
         if !root.join(MARKER).is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -240,6 +393,12 @@ impl DirStore {
         }
         Ok(DirStore {
             root: root.to_path_buf(),
+            mutations: Mutex::new(()),
+            writable: false,
+            remote: None,
+            retention_policy: crate::time_evidence::Policy::public_default(),
+            shared_trust: None,
+            receipt_custodian: None,
             faults: None,
             offline: AtomicBool::new(false),
         })
@@ -254,6 +413,176 @@ impl DirStore {
         &self.root
     }
 
+    /// Socket-backed authority. `state` contains only ordinary service state;
+    /// the protected data directory is never opened by this process.
+    pub fn remote(state: &Path, socket: &Path, disk: u64) -> DirStore {
+        DirStore { root: state.to_path_buf(), mutations: Mutex::new(()), writable: true,
+            remote: Some(crate::retention_rpc::Client::new(socket.to_path_buf(), disk)),
+            retention_policy: crate::time_evidence::Policy::public_default(),
+            shared_trust: None,
+            receipt_custodian: None,
+            faults: None, offline: AtomicBool::new(false) }
+    }
+    pub fn remote_readonly(state: &Path, socket: &Path, disk: u64) -> DirStore {
+        let mut store = Self::remote(state, socket, disk); store.writable = false; store
+    }
+    pub fn with_receipt_custodian(mut self, socket: PathBuf) -> Self {
+        self.receipt_custodian=Some(socket); self
+    }
+
+    /// Set only from the authority's root-owned configuration, never RPC.
+    pub fn with_shared_trust(mut self, trust: crate::shared_recovery::SharedTrust) -> Self {
+        self.shared_trust = Some(trust); self
+    }
+
+    pub fn with_retention_policy(mut self, policy: crate::time_evidence::Policy) -> io::Result<DirStore> {
+        policy.validate()?;
+        if self.remote.is_some() { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "remote clients cannot change retention policy")); }
+        self.retention_policy = policy;
+        Ok(self)
+    }
+
+    pub fn retained_usage(&self) -> io::Result<BTreeMap<String, crate::retention_rpc::Usage>> {
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Usage, ""); }
+        crate::retention_rpc::usage(self)
+    }
+    pub fn retention_status(&self) -> io::Result<serde_json::Value> {
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::LifecycleStatus, ""); }
+        match crate::nofollow::read(&crate::retention::checked(&self.root, ".retained-v1/lifecycle-status")?) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({"pending": 0, "reclaimed": 0, "warnings": ["retention cleanup has not yet been checked"]})),
+            Err(e) => Err(e),
+        }
+    }
+    pub fn reserve_authority(&self, namespace: &str, desired: u64, repair_reserve: u64) -> io::Result<u64> {
+        let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk_lock = mutation_lock(&self.root)?;
+        crate::retention::reserve(self, namespace, desired, repair_reserve)
+    }
+    /// Run a small authority transaction. The callback must not call put,
+    /// delete or other locking mutations recursively. Network work belongs
+    /// outside this boundary; callbacks recheck state before authorizing it.
+    pub fn compact_reference_index(&self)->io::Result<()>{self.with_authority_lock(|store|crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(store.root()),true)?.compact())}
+    pub fn reconcile_reference_index(&self)->io::Result<bool>{self.with_authority_lock(|store|crate::retention::reconcile_pin_index(store.root()))}
+    pub fn with_authority_lock<T>(&self, operation: impl FnOnce(&DirStore) -> io::Result<T>) -> io::Result<T> {
+        if !self.writable || self.remote.is_some() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "local retention authority required"));
+        }
+        let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk_lock = mutation_lock(&self.root)?;
+        self.up()?;
+        operation(self)
+    }
+
+    /// Retained raw encrypted blobs, including deleted and superseded values.
+    /// No retirement-time evidence exists yet, so these are never reclaimed.
+    pub fn retained_versions(&self) -> io::Result<Vec<crate::retention::Version>> {
+        self.up()?;
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Versions, ""); }
+        crate::retention::versions(&self.root)
+    }
+
+    pub fn visit_live_names(&self,visitor:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
+        self.up()?;if self.remote.is_some(){return Err(io::Error::new(io::ErrorKind::Unsupported,"streaming live visitor requires local source"));}
+        walk_visit(&self.root,&self.root,visitor)
+    }
+
+    /// Advance one bounded accounting slice. False is a readiness state, not
+    /// a failed operation; startup workers/tests explicitly drain this work.
+    pub fn reconcile_accounting(&self)->io::Result<bool>{
+        match self.retained_usage(){Ok(_)=>Ok(true),Err(e) if e.kind()==io::ErrorKind::WouldBlock=>Ok(false),Err(e)=>Err(e)}
+    }
+
+    /// Streams local retained inventory without holding all versions in RAM.
+    pub fn visit_retained_versions(&self,visitor:&mut dyn FnMut(crate::retention::Version)->io::Result<()>)->io::Result<()> {
+        self.up()?;
+        if self.remote.is_some(){return Err(io::Error::new(io::ErrorKind::Unsupported,"streaming retained visitor requires a local recovery source"));}
+        crate::retention::visit_versions(&self.root,visitor)
+    }
+    pub fn retained_versions_for_name(&self,name:&str)->io::Result<Vec<crate::retention::Version>> {
+        self.up()?;self.checked_name(name)?;
+        if let Some(remote)=&self.remote{return remote.value(crate::retention_rpc::Op::VersionsName,name);}
+        crate::retention::versions_for_name(&self.root,name)
+    }
+
+    /// Read without modifying the source; suitable for offline recovery tools.
+    pub fn read_retained(&self, name: &str, digest: &str) -> io::Result<Vec<u8>> {
+        if let Some(remote) = &self.remote {
+            let mut request = remote.request(crate::retention_rpc::Op::Retained, name);
+            request.digest = digest.into();
+            return remote.call(request, &[]);
+        }
+        self.checked_name(name)?;
+        self.up()?;
+        crate::retention::read(&self.root, name, digest)
+    }
+
+    /// Export a raw encrypted blob to a new file outside the source store.
+    /// Never overwrites a destination or changes the recovery source.
+    pub fn export_retained(&self, name: &str, digest: &str, destination: &Path) -> io::Result<()> {
+        let parent = destination.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        if parent.canonicalize()?.starts_with(self.root.canonicalize()?) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery output must be outside the source store"));
+        }
+        let bytes = self.read_retained(name, digest)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(destination)?;
+        file.write_all(&bytes)?;
+        file.sync_all()
+    }
+
+    fn bootstrap_retention(&self) -> io::Result<()> {
+        crate::retention::bootstrap_pin_index(&self.root)?;
+        let marker = format!("{}/bootstrapped", crate::retention::DIRECTORY);
+        if self.root.join(&marker).is_file() { return Ok(()); }
+        // Migration streams names in lexical order and durably records the last
+        // captured name, so an interrupted capture resumes there; capturing a
+        // name twice is harmless. Writes after the walk passes a name capture
+        // it themselves before replacing it.
+        let cursor_name = format!("{}/bootstrap-cursor", crate::retention::DIRECTORY);
+        let resume = match fs::read(self.root.join(&cursor_name)) {
+            Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "bootstrap cursor is not a name"))?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        let mut since_checkpoint = 0usize;
+        crate::retention::paced_capture(||walk_sorted(&self.root,&self.root,resume.as_deref(),&mut |name|{
+            if name!=MARKER && !name.starts_with("tmp/") {
+                self.checked_name(&name)?;crate::retention::capture_existing(&self.root,&name,None)?;
+            }
+            since_checkpoint+=1;
+            #[cfg(test)] BOOTSTRAP_VISITS.with(|v|v.set(v.get()+1));
+            if since_checkpoint>=BOOTSTRAP_CHECKPOINT {atomic_write(&self.root,&cursor_name,name.as_bytes(),None)?;since_checkpoint=0;}
+            #[cfg(test)] if BOOTSTRAP_STOP.with(|s|s.get()).is_some_and(|n|n==0){return Err(io::Error::other("test stop"));}
+            #[cfg(test)] BOOTSTRAP_STOP.with(|s|s.set(s.get().map(|n|n-1)));
+            Ok(())
+        }))?;
+        atomic_write(&self.root, &marker, b"capture-on-write v1\n", None)?;
+        match crate::nofollow::remove_file(self.root.join(&cursor_name)) {Ok(())=>(),Err(e) if e.kind()==io::ErrorKind::NotFound=>(),Err(e)=>return Err(e)}
+        crate::retention::sync_parents(&self.root, &self.root.join(crate::retention::DIRECTORY))
+    }
+
+    fn checked_name(&self, name: &str) -> io::Result<()> {
+        check_name(name)?;
+        if name.split('/').next() == Some(crate::retention::DIRECTORY) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "retained storage is not an ordinary blob namespace"));
+        }
+        let mut path = self.root.clone();
+        for component in name.split('/') {
+            path.push(component);
+            match fs::symlink_metadata(&path) {
+                Ok(m) if m.file_type().is_symlink() => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "symlink in blob path")),
+                Ok(_) => {},
+                Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
     fn up(&self) -> io::Result<()> {
         if self.offline.load(Ordering::SeqCst) || self.faults.as_ref().is_some_and(|f| f.crashed())
         {
@@ -265,41 +594,119 @@ impl DirStore {
 
 impl PieceStore for DirStore {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        check_name(name)?;
+        if !self.writable {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source"));
+        }
+        if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Put, name), bytes).map(|_| ()); }
+        let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk_lock = at("lock", mutation_lock(&self.root))?;
+        self.checked_name(name)?;
         self.up()?;
-        write_whole(&self.root, name, bytes, self.faults.as_deref(), !unflushed(name))
+        if name == MARKER || name == ".retention-isolated-v1" || name.starts_with("tmp/") { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "storage marker is reserved")); }
+        if name == crate::purge::NAME {
+            return crate::purge::apply(&self.root, None, bytes);
+        }
+        if let Some(space) = name.strip_prefix("o/").and_then(|r| r.strip_suffix(crate::purge::NAME)).and_then(|s| s.strip_suffix('/')) {
+            return crate::purge::apply(&self.root, Some(space), bytes);
+        }
+        at("commit check", crate::retention::check_commit_put(&self.root, name, bytes))?;
+        at("account check", crate::retention::check_account_put(&self.root, name, bytes))?;
+        let pins = at("pins", crate::retention::pins_for_name(&self.root, name))?;
+        if pins.iter().any(|digest| digest != blake3::hash(bytes).as_bytes()) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a recovery commitment pins this value"));
+        }
+        if at("unchanged", crate::retention::captured_unchanged(&self.root,name,bytes))? {
+            at("observe", crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(bytes).to_hex().as_str()))?;
+            return Ok(());
+        }
+        // Reconcile values introduced by older writers after bootstrap.
+        // New writes still capture before publication, independently of delete.
+        at("capture existing", crate::retention::capture_existing(&self.root, name, self.faults.as_deref()))?;
+        let old_digest = match crate::retention::digest_file(&self.root.join(name)) {
+            Ok(digest) => Some(digest),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return at("digest", Err(e)),
+        };
+        let object = at("capture", crate::retention::capture(&self.root, name, bytes, self.faults.as_deref()))?;
+        at("publish", crate::retention::publish(&self.root, name, &object, self.faults.as_deref()))?;
+        let digest = blake3::hash(bytes).to_hex().to_string();
+        at("observe", crate::retention_lifecycle::observe_publish(&self.root, name, &digest))?;
+        if let Some(old) = old_digest.filter(|old| old != &digest) {
+            at("replacement", crate::retention_lifecycle::observe_replacement(&self.root, name, &old, &self.retention_policy))?;
+        }
+        Ok(())
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
-        check_name(name)?;
+        if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Get, name), &[]); }
+        self.checked_name(name)?;
         self.up()?;
-        fs::read(self.root.join(name))
+        read_blob(&self.root.join(name),80*1024*1024)
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
-        check_name(name)?;
+        if let Some(remote) = &self.remote {
+            let mut req = remote.request(crate::retention_rpc::Op::Range, name); req.offset = offset; req.len = len;
+            return remote.call(req, &[]);
+        }
+        self.checked_name(name)?;
         self.up()?;
-        let mut f = File::open(self.root.join(name))?;
+        let mut f = crate::nofollow::open(self.root.join(name))?;
         f.seek(SeekFrom::Start(offset))?;
-        let mut out = Vec::with_capacity(len.min(1 << 30) as usize);
-        f.take(len).read_to_end(&mut out)?;
+        let remaining=f.metadata()?.len().saturating_sub(offset).min(len);
+        if remaining>30*1024*1024{return Err(io::Error::new(io::ErrorKind::InvalidInput,"range exceeds 30 MiB; split the read"));}
+        let mut out = Vec::with_capacity(remaining as usize);
+        f.take(remaining).read_to_end(&mut out)?;
         Ok(out)
     }
     fn exists(&self, name: &str) -> io::Result<bool> {
-        check_name(name)?;
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Exists, name); }
+        self.checked_name(name)?;
         self.up()?;
         Ok(self.root.join(name).is_file())
     }
     fn delete(&self, name: &str) -> io::Result<()> {
-        check_name(name)?;
+        if !self.writable {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source"));
+        }
+        if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Delete, name), &[]).map(|_| ()); }
+        let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk_lock = mutation_lock(&self.root)?;
+        self.checked_name(name)?;
         self.up()?;
-        match fs::remove_file(self.root.join(name)) {
+        if name == MARKER || name == ".retention-isolated-v1" || name.starts_with("tmp/") { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "storage marker is reserved")); }
+        if crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some() { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery commitments and certificates are immutable")); }
+        crate::retention::capture_existing(&self.root, name, self.faults.as_deref())?;
+        crate::retention_lifecycle::observe_delete(&self.root, name, &self.retention_policy)?;
+        let pins=crate::retention::pins_for_name(&self.root,name)?;
+        if !pins.is_empty() {
+            // A damaged live alias must not make a retained commitment unreadable.
+            // Verify every pinned archive before restoring; never erase the only
+            // remaining evidence when a captured object is itself corrupt.
+            let mut original=None;
+            for digest in &pins {
+                let bytes=self.read_retained(name,&hex::encode(digest))?;
+                if original.is_none(){original=Some(bytes);}
+            }
+            let current=crate::nofollow::read(self.root.join(name))?;
+            if !pins.contains(blake3::hash(&current).as_bytes()) {
+                let bytes=original.expect("nonempty pins");
+                let object=crate::retention::capture(&self.root,name,&bytes,self.faults.as_deref())?;
+                crate::retention::publish(&self.root,name,&object,self.faults.as_deref())?;
+                crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(&bytes).to_hex().as_str())?;
+            }
+            return Ok(());
+        }
+        // Only remove the live alias. Capture occurred on write (or during
+        // bootstrap); no deletion callback is needed to preserve recovery.
+        match crate::nofollow::remove_file(self.root.join(name)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             r => r,
         }
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::List, prefix); }
         // a directory under the box, or the whole box: never outside it
         if !prefix.is_empty() {
-            check_name(prefix.strip_suffix('/').unwrap_or(""))?;
+            self.checked_name(prefix.strip_suffix('/').unwrap_or(""))?;
         }
         self.up()?;
         let mut out = Vec::new();
@@ -308,13 +715,147 @@ impl PieceStore for DirStore {
         out.sort();
         Ok(out)
     }
+    fn list_page(&self,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {
+        if limit==0 || limit>1024{return Err(io::Error::new(io::ErrorKind::InvalidInput,"inventory page limit must be 1..=1024"));}
+        if let Some(remote)=&self.remote {let mut req=remote.request(crate::retention_rpc::Op::ListPage,prefix);req.digest=after.into();req.len=limit as u64;return serde_json::from_slice(&remote.call(req,&[])?).map_err(io::Error::other);}
+        if !prefix.is_empty(){self.checked_name(prefix.trim_end_matches('/'))?;}
+        self.up()?;
+        #[cfg(target_os="linux")] {crate::usage_index::list_page(self,prefix,after,limit)}
+        #[cfg(not(target_os="linux"))] {
+            let mut out=std::collections::BTreeSet::new();walk_page(&self.root,&self.root.join(prefix),after,limit,&mut out)?;Ok(out.into_iter().collect())
+        }
+    }
     fn free(&self) -> io::Result<u64> {
+        if self.remote.is_some() { return self.space().map(|s| s.0); }
         self.up()?;
         Ok(disk_space(&self.root)?.0)
     }
     fn space(&self) -> io::Result<(u64, u64)> {
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Space, ""); }
         self.up()?;
         disk_space(&self.root)
+    }
+    fn retention_capability(&self) -> io::Result<bool> {
+        match &self.remote { Some(remote) => remote.value(crate::retention_rpc::Op::Capability, ""), None => Ok(false) }
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        if let Some(remote) = &self.remote {
+            let mut req = remote.request(crate::retention_rpc::Op::Commit, name); req.dependencies = dependencies.to_vec();
+            return remote.call(req, bytes).map(|_| ());
+        }
+        self.commit_local(name, bytes, crate::retention::Dependencies::Inline(dependencies.to_vec()))
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &crate::recovery_list::ListRef) -> io::Result<()> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        if let Some(remote) = &self.remote {
+            let mut req = remote.request(crate::retention_rpc::Op::CommitListed, name); req.list = Some(list.clone());
+            return remote.call(req, bytes).map(|_| ());
+        }
+        let prefix = listed_prefix(name)?;
+        self.commit_local(name, bytes, crate::retention::Dependencies::Listed { prefix, list })
+    }
+    fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Protected, namespace); }
+        crate::retention::protected(&self.root, namespace)
+    }
+    fn latch_protection(&self, namespace: &str) -> io::Result<()> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Latch, namespace), &[]).map(|_| ()); }
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk_lock = mutation_lock(&self.root)?;
+        if let Some(socket)=&self.receipt_custodian {crate::coverage::call(socket,&self.root,crate::coverage::Operation::Latch{namespace:namespace.into()})?;}
+        if !crate::retention::local_protected_inventory(&self.root,namespace)? {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"complete retained inventory lacks home-safe coverage"));}
+        crate::retention::latch(&self.root, namespace)
+    }
+    fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>> {
+        if let Some(remote)=&self.remote {return remote.call(remote.request(crate::retention_rpc::Op::ProtectionReceipt,namespace),&[]);}
+        if let Some(socket)=&self.receipt_custodian {return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Protection{namespace:namespace.into()});}
+        if !self.writable {return crate::nofollow::read(self.root.join(format!(".retained-v1/protection-proofs/{}",blake3::hash(namespace.trim_end_matches('/').as_bytes()).to_hex())));}
+        self.with_authority_lock(|_| {
+            if !crate::retention::protected(&self.root,namespace)? {return Err(io::Error::new(io::ErrorKind::PermissionDenied,"protection not established"));}
+            let key=crate::retention::authority_key(&self.root,self.writable)?;
+            let canonical=crate::retention::protection_namespace(&self.root,namespace)?;
+            serde_json::to_vec(&crate::recovery_certificate::ProtectionLatchReceipt::issue(&canonical,&key).map_err(io::Error::other)?).map_err(io::Error::other)
+        })
+    }
+    fn shared_challenge(&self, namespace: &str) -> io::Result<[u8; 32]> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::SharedChallenge, namespace); }
+        self.with_authority_lock(|_| crate::shared_authority::challenge(self, namespace))
+    }
+    fn authorize_shared(&self, namespace: &str, commit: [u8; 32], authorization: &[u8]) -> io::Result<()> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        if let Some(remote) = &self.remote {
+            let mut req = remote.request(crate::retention_rpc::Op::SharedAuthorization, namespace); req.digest=hex::encode(commit);
+            return remote.call(req, authorization).map(|_|());
+        }
+        self.with_authority_lock(|_| crate::shared_authority::authorize(self, namespace, commit, authorization))
+    }
+    fn authority_key(&self) -> io::Result<[u8; 32]> {
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::AuthorityKey, ""); }
+        if let Some(socket)=&self.receipt_custodian {
+            return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Identity)?.try_into().map_err(|_|io::Error::other("invalid custodian identity"));
+        }
+        if !self.writable {
+            match crate::nofollow::read(self.root.join(".retained-v1/authority-public")) {
+                Ok(bytes)=>return bytes.try_into().map_err(|_|io::Error::other("invalid retained authority identity")),
+                Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
+            }
+            return crate::retention::authority_key(&self.root, false).map(|key|key.verifying_key().to_bytes());
+        }
+        let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk_lock = mutation_lock(&self.root)?;
+        crate::retention::authority_key(&self.root, self.writable).map(|key| key.verifying_key().to_bytes())
+    }
+    fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> {
+        if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Expiry, name), &[]); }
+        self.checked_name(name)?;
+        if let Some(socket)=&self.receipt_custodian {return crate::coverage::call(socket,&self.root,crate::coverage::Operation::Expiry{name:name.into()});}
+        if !self.writable {
+            match crate::nofollow::read(self.root.join(format!(".retained-v1/expiry-proofs/{}",blake3::hash(name.as_bytes()).to_hex()))) {
+                Ok(bytes)=>return Ok(bytes),Err(e) if e.kind()==io::ErrorKind::NotFound=>{},Err(e)=>return Err(e),
+            }
+            return serde_json::to_vec(&crate::retention_lifecycle::retirement_proof(&self.root,name)?).map_err(io::Error::other);
+        }
+        self.with_authority_lock(|_| serde_json::to_vec(&crate::retention_lifecycle::retirement_proof(&self.root, name)?).map_err(io::Error::other))
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+        if let Some(remote) = &self.remote { let mut req = remote.request(crate::retention_rpc::Op::Receipt, name); req.offset = epoch; return remote.call(req, &[]); }
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source cannot issue new admissions")); }
+        let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk_lock = mutation_lock(&self.root)?;
+        crate::retention::receipt(self, name, epoch)
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Certificate, name), bytes).map(|_| ()); }
+        {
+            let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+            let _disk_lock = mutation_lock(&self.root)?;
+            self.checked_name(name)?;
+            crate::retention::admit_certificate(self, name, bytes)?;
+        }
+        self.put(name, bytes)?;
+        if serde_json::from_slice::<serde_json::Value>(bytes).map_err(io::Error::other)?.get("upgrade").and_then(serde_json::Value::as_bool)==Some(true) {return Ok(());}
+        self.with_authority_lock(|store| crate::retention_lifecycle::observe_certificate(&store.root, name, &store.retention_policy))
+    }
+    fn reserve_capacity(&self, namespace: &str, desired_total_bytes: u64) -> io::Result<u64> {
+        if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
+        if let Some(remote) = &self.remote { let mut req = remote.request(crate::retention_rpc::Op::Reserve, namespace); req.len = desired_total_bytes; return serde_json::from_slice(&remote.call(req, &[])?).map_err(io::Error::other); }
+        let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
+        let _disk_lock = mutation_lock(&self.root)?;
+        crate::retention::reserve(self, namespace, desired_total_bytes, 0)
+    }
+    fn capacity_grant(&self, namespace: &str) -> io::Result<u64> {
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Grant, namespace); }
+        crate::retention::grant(&self.root, namespace)
+    }
+    fn charged_usage(&self, namespace: &str) -> io::Result<u64> {
+        if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Charged, namespace); }
+        let namespace = namespace.trim_end_matches('/');
+        crate::retention_rpc::charged_namespace(self,namespace)
     }
 }
 
@@ -342,8 +883,8 @@ pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
     Ok((free, total))
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
-    let entries = match fs::read_dir(dir) {
+fn walk_visit(root:&Path,dir:&Path,visitor:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
+    let entries = match crate::nofollow::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
@@ -351,13 +892,69 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
     for e in entries {
         let e = e?;
         let p = e.path();
+        if p == root.join(crate::retention::DIRECTORY) { continue; }
         if e.file_type()?.is_dir() {
-            walk(root, &p, out)?;
+            walk_visit(root, &p, visitor)?;
         } else if let Ok(rel) = p.strip_prefix(root) {
-            out.push(rel.to_string_lossy().into_owned());
+            visitor(rel.to_string_lossy().into_owned())?;
         }
     }
     Ok(())
+}
+
+const BOOTSTRAP_CHECKPOINT: usize = 256;
+#[cfg(test)]
+thread_local! {
+    static BOOTSTRAP_STOP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static BOOTSTRAP_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Preorder with each directory's entries sorted: names arrive in component-wise
+// lexical order, so everything at or before `after` can be skipped on resume.
+fn walk_sorted(root:&Path,dir:&Path,resume:Option<&str>,visitor:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
+    let mut entries = match crate::nofollow::read_dir(dir) {
+        Ok(e) => e.map(|e| e.map(|e| e.file_name())).collect::<io::Result<Vec<_>>>()?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    entries.sort();
+    let after: Option<Vec<&str>> = resume.map(|a| a.split('/').collect());
+    for name in entries {
+        let p = dir.join(&name);
+        if p == root.join(crate::retention::DIRECTORY) { continue; }
+        let Ok(rel) = p.strip_prefix(root) else { continue };
+        let rel = rel.to_string_lossy().into_owned();
+        let parts: Vec<&str> = rel.split('/').collect();
+        let file_type = fs::symlink_metadata(&p)?.file_type();
+        if let Some(after) = &after {
+            let ancestor = file_type.is_dir() && after.len() > parts.len() && after[..parts.len()] == parts[..];
+            if !ancestor && parts <= *after { continue; }
+        }
+        if file_type.is_dir() {
+            walk_sorted(root, &p, resume, visitor)?;
+        } else {
+            visitor(rel)?;
+        }
+    }
+    Ok(())
+}
+
+fn walk(root:&Path,dir:&Path,out:&mut Vec<String>)->io::Result<()> {walk_visit(root,dir,&mut |name|{out.push(name);Ok(())})}
+
+#[cfg(not(target_os="linux"))]
+fn walk_page(root:&Path,dir:&Path,after:&str,limit:usize,out:&mut std::collections::BTreeSet<String>)->io::Result<()> {
+    let entries=match crate::nofollow::read_dir(dir){Ok(v)=>v,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(()),Err(e)=>return Err(e)};
+    for entry in entries {
+        let entry=entry?;let path=entry.path();
+        if path==root.join(crate::retention::DIRECTORY){continue;}
+        let relative=path.strip_prefix(root).map_err(io::Error::other)?.to_string_lossy().into_owned();
+        if entry.file_type()?.is_dir(){
+            let prefix=format!("{relative}/");
+            if prefix.as_str()>after || after.starts_with(&prefix){walk_page(root,&path,after,limit,out)?;}
+        } else if relative.as_str()>after {
+            out.insert(relative);if out.len()>limit{out.pop_last();}
+        }
+    }Ok(())
 }
 
 // A box in memory, for the simulation and fast tests. It can go silent,
@@ -365,6 +962,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
 #[derive(Default)]
 pub struct MemStore {
     blobs: Mutex<BTreeMap<String, Vec<u8>>>,
+    retention: Mutex<MemoryRetention>,
     pub offline: AtomicBool,
     pub capacity: AtomicU64,
     pub reads: AtomicU64,
@@ -374,10 +972,40 @@ pub struct MemStore {
     pub fail_puts: AtomicBool,
 }
 
+#[derive(Default)]
+struct MemoryRetention {
+    enabled: bool,
+    versions: BTreeMap<(String, String), Vec<u8>>,
+    protected: std::collections::BTreeSet<String>,
+    pins: BTreeMap<String, std::collections::BTreeSet<[u8; 32]>>,
+    commits: BTreeMap<String, Vec<(String, [u8; 32])>>,
+    key: Option<[u8; 32]>,
+    grants: BTreeMap<String, u64>,
+    shared_trust:Option<crate::shared_recovery::SharedTrust>,
+    shared_challenges:BTreeMap<String,BTreeSet<[u8;32]>>,
+    shared_pending:BTreeMap<[u8;32],(String,[u8;32],Vec<u8>)>,
+    shared_epochs:BTreeMap<String,crate::shared_recovery::Envelope>,
+    shared_bindings:BTreeMap<String,(u64,BTreeMap<[u8;32],crate::recovery_certificate::Binding>)>,
+}
+
+impl MemoryRetention {
+    fn key(&mut self) -> io::Result<ed25519_dalek::SigningKey> {
+        if !self.enabled { return Err(io::Error::new(io::ErrorKind::Unsupported, "retention disabled")); }
+        if self.key.is_none() { self.key = Some(crate::crypto::random_bytes::<32>().map_err(io::Error::other)?); }
+        Ok(ed25519_dalek::SigningKey::from_bytes(&self.key.unwrap()))
+    }
+}
+
 impl MemStore {
     pub fn new(capacity: u64) -> MemStore {
         let s = MemStore::default();
         s.capacity.store(capacity, Ordering::SeqCst);
+        s
+    }
+    /// In-memory model of the retention authority for integration tests.
+    pub fn retaining(capacity: u64) -> MemStore {
+        let s = Self::new(capacity);
+        s.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled = true;
         s
     }
     fn up(&self) -> io::Result<()> {
@@ -386,7 +1014,16 @@ impl MemStore {
         }
         Ok(())
     }
+    /// Explicit root trust for the in-memory authority model.
+    pub fn trust_shared(&self,owner:[u8;32],names_key:[u8;32])->io::Result<()> {
+        let mut retention=self.retention.lock().unwrap_or_else(|e|e.into_inner());
+        let box_key=retention.key()?.verifying_key().to_bytes();
+        retention.shared_trust=Some(crate::shared_recovery::SharedTrust{owner,names_key,box_key});Ok(())
+    }
     pub fn wipe(&self) {
+        let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        retention.versions.clear(); retention.protected.clear(); retention.pins.clear(); retention.commits.clear(); retention.grants.clear(); retention.key = None;
+        retention.shared_trust=None;retention.shared_challenges.clear();retention.shared_pending.clear();retention.shared_epochs.clear();retention.shared_bindings.clear();
         self.blobs.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
     pub fn tamper(&self, name: &str, at: usize) -> bool {
@@ -400,6 +1037,12 @@ impl MemStore {
         }
     }
     pub fn used(&self) -> u64 {
+        let retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        if retention.enabled {
+            let mut counted = std::collections::BTreeSet::new();
+            return retention.versions.iter().filter(|((_, digest), _)| counted.insert(digest))
+                .map(|(_, bytes)| bytes.len() as u64).sum();
+        }
         self.blobs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -410,11 +1053,47 @@ impl MemStore {
 }
 
 impl PieceStore for MemStore {
+    fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>> {
+        self.up()?;let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
+        let namespace=namespace.trim_end_matches('/');
+        if !state.protected.contains(namespace){return Err(io::Error::other("namespace is not permanently protected"));}
+        let scope=if namespace.is_empty(){
+            let owners:std::collections::BTreeSet<_>=state.versions.iter().filter_map(|((name,_),bytes)|
+                name.starts_with("recovery/commits/").then(||crate::recovery::Envelope::parse(bytes).ok().map(|(_,a)|a.owner)).flatten()).collect();
+            if owners.len()!=1{return Err(io::Error::other("ambiguous unscoped protection namespace"));}
+            format!("o/{}",hex::encode(owners.into_iter().next().unwrap()))
+        }else{namespace.into()};
+        let receipt=crate::recovery_certificate::ProtectionLatchReceipt::issue(&scope,&state.key()?).map_err(io::Error::other)?;
+        serde_json::to_vec(&receipt).map_err(io::Error::other)
+    }
+
+    fn shared_challenge(&self,namespace:&str)->io::Result<[u8;32]> {
+        self.up()?;let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
+        if state.shared_trust.is_none(){return Err(io::Error::other("shared trust not configured"));}
+        let nonce=crate::crypto::random_bytes().map_err(io::Error::other)?;
+        let outstanding=state.shared_challenges.entry(namespace.into()).or_default();
+        while outstanding.len()>=crate::shared_authority::MOST_CHALLENGES {outstanding.pop_first();}
+        outstanding.insert(nonce);Ok(nonce)
+    }
+    fn authorize_shared(&self,namespace:&str,commit:[u8;32],authorization:&[u8])->io::Result<()> {
+        self.up()?;let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
+        let parsed:crate::shared_recovery::Authorization=serde_json::from_slice(authorization).map_err(io::Error::other)?;
+        let nonce=parsed.challenge().filter(|nonce|state.shared_challenges.get_mut(namespace).is_some_and(|set|set.remove(nonce)))
+            .ok_or_else(||io::Error::new(io::ErrorKind::PermissionDenied,"unknown or consumed authority challenge"))?;
+        state.shared_pending.insert(commit,(namespace.into(),nonce,authorization.to_vec()));Ok(())
+    }
+
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         check_name(name)?;
         self.up()?;
         if self.fail_puts.load(Ordering::SeqCst) {
             return Err(io::Error::other("write failed"));
+        }
+        let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        if retention.enabled {
+            if crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some() { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "use recovery admission for immutable commitments")); }
+            if retention.pins.get(name).is_some_and(|pins| pins.iter().any(|d| d != blake3::hash(bytes).as_bytes())) { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery pins this value")); }
+            retention.versions.insert((name.into(), blake3::hash(bytes).to_hex().to_string()), bytes.to_vec());
         }
         self.blobs
             .lock()
@@ -458,6 +1137,11 @@ impl PieceStore for MemStore {
     }
     fn delete(&self, name: &str) -> io::Result<()> {
         self.up()?;
+        let retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        if retention.enabled && (crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some()) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery commits are immutable"));
+        }
+        if retention.enabled && retention.pins.contains_key(name) { return Ok(()); }
         if name.starts_with("pieces/") {
             self.piece_deletes.fetch_add(1, Ordering::SeqCst);
         }
@@ -466,6 +1150,174 @@ impl PieceStore for MemStore {
             .unwrap_or_else(|e| e.into_inner())
             .remove(name);
         Ok(())
+    }
+    fn retention_capability(&self) -> io::Result<bool> {
+        self.up()?;
+        Ok(self.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled)
+    }
+    fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
+        self.up()?;
+        Ok(self.retention.lock().unwrap_or_else(|e| e.into_inner()).protected.contains(namespace.trim_end_matches('/')))
+    }
+    fn latch_protection(&self, namespace: &str) -> io::Result<()> {
+        self.up()?;
+        let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        if !retention.enabled { return Err(io::Error::new(io::ErrorKind::Unsupported, "retention disabled")); }
+        let namespace=namespace.trim_end_matches('/');
+        if namespace.starts_with("s/") && !retention.protected.contains(namespace){
+            let blobs=self.blobs.lock().unwrap_or_else(|e|e.into_inner());
+            let certificates:Vec<_>=blobs.iter().filter(|(name,_)|crate::retention::certificate_namespace(name)==Some(namespace))
+                .filter_map(|(_,bytes)|serde_json::from_slice::<crate::shared_recovery::Certificate>(bytes).ok())
+                .filter_map(|mut c|{let ns=c.namespace.clone();c.load(&|part:&crate::recovery::MetadataChunk|blobs.get(&format!("{ns}{}",part.name())).cloned().ok_or(crate::Error::NotFound("chunk".into()))).ok().map(|_|c)}).collect();
+            for (name,_) in retention.commits.iter().filter(|(name,_)|crate::retention::commit_namespace(name)==Some(namespace)){
+                let old=blobs.get(name).ok_or_else(||io::Error::other("retained recovery metadata is missing"))?;
+                if !certificates.iter().any(|certificate|{
+                    let candidate_name=format!("{}recovery/commits/{}",certificate.namespace,hex::encode(certificate.commit));
+                    blobs.get(&candidate_name).is_some_and(|candidate|certificate.protected
+                        && ((candidate_name==*name && certificate.verify_placement_for_envelope(candidate).is_ok())
+                            || certificate.placement_covers_with(candidate,old,&|part:&crate::recovery::MetadataChunk|blobs.get(&format!("{}{}",certificate.namespace,part.name())).cloned().ok_or(crate::Error::NotFound("chunk".into())))))
+                }){return Err(io::Error::other("protected transition has uncovered retained shared history"));}
+            }
+        }
+        if !namespace.starts_with("s/") && !retention.protected.contains(namespace) {
+            let blobs=self.blobs.lock().unwrap_or_else(|e|e.into_inner());
+            let certificates:Vec<_>=blobs.iter().filter(|(name,_)|crate::retention::certificate_namespace(name)==Some(namespace))
+                .filter_map(|(_,bytes)|serde_json::from_slice::<crate::recovery_certificate::Certificate>(bytes).ok()).collect();
+            let prefix=if namespace.is_empty(){String::new()}else{format!("{namespace}/")};
+            for (name,_) in retention.commits.iter().filter(|(name,_)|crate::retention::commit_namespace(name)==Some(namespace)) {
+                let old=blobs.get(name).ok_or_else(||io::Error::other("retained recovery metadata is missing"))?;
+                if !certificates.iter().any(|certificate| {
+                    let candidate_name=format!("{prefix}recovery/commits/{}",hex::encode(certificate.commit));
+                    let fetch=|part:&crate::recovery::MetadataChunk|blobs.get(&format!("{prefix}{}",part.name())).cloned().ok_or(crate::Error::NotFound("recovery list chunk".into()));
+                    blobs.get(&candidate_name).is_some_and(|candidate|certificate.protected
+                        && ((candidate_name==*name && certificate.verify_placement_for_envelope_with(candidate,&fetch).is_ok())
+                            || certificate.placement_covers_with(candidate,old,&fetch)))
+                }) {return Err(io::Error::other("protected transition has uncovered retained personal history"));}
+            }
+        }
+        retention.protected.insert(namespace.into());
+        Ok(())
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
+        self.up()?; check_name(name)?;
+        if self.fail_puts.load(Ordering::SeqCst) { return Err(io::Error::other("write failed")); }
+        let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        if !retention.enabled { return Err(io::Error::new(io::ErrorKind::Unsupported, "retention disabled")); }
+        let namespace = crate::retention::commit_namespace(name).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a recovery commit"))?;
+        if name.rsplit('/').next() != Some(blake3::hash(bytes).to_hex().as_str()) { return Err(io::Error::new(io::ErrorKind::InvalidInput, "commit hash mismatch")); }
+        let envelope: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let protected = envelope.get("protected").and_then(|v| v.as_bool()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing protection mode"))?;
+        if retention.protected.contains(namespace) && !protected { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "protection cannot downgrade")); }
+        let mut shared_admission=None;
+        if namespace.starts_with("s/") {
+            let envelope=crate::shared_recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
+            if envelope.namespace.trim_end_matches('/')!=namespace{return Err(io::Error::other("another shared namespace"));}
+            if !retention.commits.contains_key(name){
+                let commit=*blake3::hash(bytes).as_bytes();
+                let (scope,nonce,authorization)=retention.shared_pending.get(&commit).ok_or_else(||io::Error::other("no exact shared authorization"))?;
+                if scope!=&envelope.namespace{return Err(io::Error::other("another shared authorization namespace"));}
+                let auth:crate::shared_recovery::Authorization=serde_json::from_slice(authorization).map_err(io::Error::other)?;
+                auth.verify(retention.shared_trust.as_ref().ok_or_else(||io::Error::other("shared trust absent"))?,nonce,&envelope).map_err(io::Error::other)?;
+                if retention.shared_epochs.get(namespace).is_some_and(|old|!envelope.verify_successor(old) || old.bootstrap_anchors.iter().any(|anchor|!envelope.bootstrap_anchors.contains(anchor))){return Err(io::Error::other("shared epoch rollback or bootstrap anchor removal"));}
+                shared_admission=Some((commit,envelope));
+            }
+        }
+        let mut blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
+        for (name, digest) in dependencies {
+            let good = blobs.get(name).is_some_and(|bytes| blake3::hash(bytes).as_bytes() == digest)
+                || retention.versions.get(&(name.clone(), hex::encode(digest))).is_some_and(|bytes| blake3::hash(bytes).as_bytes() == digest);
+            if !good { return Err(io::Error::new(io::ErrorKind::NotFound, "missing recovery dependency")); }
+        }
+        if let Some((commit,envelope))=shared_admission {retention.shared_epochs.insert(namespace.into(),envelope);retention.shared_pending.remove(&commit);}
+        for (name, digest) in dependencies { retention.pins.entry(name.clone()).or_default().insert(*digest); }
+        let ledger = retention.commits.entry(name.into()).or_default();
+        ledger.extend_from_slice(dependencies); ledger.sort(); ledger.dedup();
+        retention.versions.insert((name.into(), blake3::hash(bytes).to_hex().to_string()), bytes.to_vec());
+        blobs.insert(name.into(), bytes.to_vec());
+        Ok(())
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &crate::recovery_list::ListRef) -> io::Result<()> {
+        self.up()?;
+        let dependencies = crate::recovery_list::read_pins(self, listed_prefix(name)?, list)?;
+        self.commit_recovery(name, bytes, &dependencies)
+    }
+    fn authority_key(&self) -> io::Result<[u8; 32]> {
+        self.up()?;
+        self.retention.lock().unwrap_or_else(|e| e.into_inner()).key().map(|key| key.verifying_key().to_bytes())
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+        self.up()?;
+        let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        let key = retention.key()?;
+        let blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
+        let bytes = blobs.get(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "commit absent"))?;
+        let (owner, prefix) = crate::retention::owner_and_prefix(name, bytes)?;
+        let dependencies = retention.commits.get(name).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "commit pins absent"))?.iter().map(|(name, digest)| {
+            name.strip_prefix(&prefix).map(|relative| (relative.into(), *digest)).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "dependency outside namespace"))
+        }).collect::<io::Result<Vec<_>>>()?;
+        serde_json::to_vec(&crate::recovery_certificate::Receipt::issue(owner, *blake3::hash(bytes).as_bytes(), epoch, dependencies, &key).map_err(io::Error::other)?).map_err(io::Error::other)
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.up()?;
+        let namespace = crate::retention::certificate_namespace(name).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a certificate name"))?;
+        if namespace.starts_with("s/") {
+            let mut certificate:crate::shared_recovery::Certificate=serde_json::from_slice(bytes).map_err(io::Error::other)?;
+            if certificate.name().map_err(io::Error::other)?!=name || certificate.namespace.trim_end_matches('/')!=namespace{return Err(io::Error::other("shared certificate namespace"));}
+            {let ns=certificate.namespace.clone();certificate.load(&|part:&crate::recovery::MetadataChunk|self.get(&format!("{ns}{}",part.name())).map_err(crate::Error::from)).map_err(io::Error::other)?;}
+            let commit_name=format!("{}recovery/commits/{}",certificate.namespace,hex::encode(certificate.commit));
+            if certificate.upgrade{certificate.verify_placement_for_envelope(&self.get(&commit_name)?)}else{certificate.verify_for_envelope(&self.get(&commit_name)?)}.map_err(io::Error::other)?;
+            let own:crate::recovery_certificate::Receipt=serde_json::from_slice(&self.recovery_receipt(&commit_name,certificate.assignment_epoch)?).map_err(io::Error::other)?;
+            if !certificate.receipts.iter().any(|r|r.authority==own.authority && r.signature==own.signature){return Err(io::Error::other("own durable receipt missing"));}
+            let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
+            if state.protected.contains(namespace) && !certificate.protected{return Err(io::Error::other("shared policy cannot downgrade"));}
+            let (epoch,bindings)=state.shared_bindings.entry(namespace.into()).or_default();
+            if certificate.assignment_epoch<*epoch{return Err(io::Error::other("shared assignment rollback"));}
+            for binding in &certificate.bindings {
+                if bindings.get(&binding.authority).is_some_and(|old|old!=binding){return Err(io::Error::other("pinned shared home changed"));}
+            }
+            *epoch=certificate.assignment_epoch;for binding in &certificate.bindings{bindings.insert(binding.authority,binding.clone());}
+            state.versions.insert((name.into(),blake3::hash(bytes).to_hex().to_string()),bytes.to_vec());
+            self.blobs.lock().unwrap_or_else(|e|e.into_inner()).insert(name.into(),bytes.to_vec());return Ok(());
+        }
+        let certificate: crate::recovery_certificate::Certificate = serde_json::from_slice(bytes).map_err(io::Error::other)?;
+        let prefix = if namespace.is_empty() { String::new() } else { format!("{namespace}/") };
+        if name != format!("{prefix}{}", certificate.name().map_err(io::Error::other)?) { return Err(io::Error::new(io::ErrorKind::InvalidInput, "certificate name mismatch")); }
+        let commit_name = format!("{prefix}recovery/commits/{}", hex::encode(certificate.commit));
+        let commit = self.get(&commit_name)?;
+        let fetch=|part:&crate::recovery::MetadataChunk|self.get(&format!("{prefix}{}",part.name())).map_err(|e|crate::Error::NotFound(e.to_string()));
+        (if certificate.upgrade {certificate.verify_placement_for_envelope_with(&commit,&fetch)} else {certificate.verify_for_envelope_with(&commit,&fetch)}).map_err(io::Error::other)?;
+        let own: crate::recovery_certificate::Receipt = serde_json::from_slice(&self.recovery_receipt(&commit_name, certificate.assignment.epoch)?).map_err(io::Error::other)?;
+        if !certificate.receipts.iter().any(|r| r.authority == own.authority && r.signature == own.signature) { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "certificate omits own durable receipt")); }
+        let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        if retention.protected.contains(namespace) && !certificate.protected {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "established protection refuses a best-effort certificate"));
+        }
+        retention.versions.insert((name.into(), blake3::hash(bytes).to_hex().to_string()), bytes.to_vec());
+        self.blobs.lock().unwrap_or_else(|e| e.into_inner()).insert(name.into(), bytes.to_vec());
+        Ok(())
+    }
+    fn reserve_capacity(&self, namespace: &str, desired: u64) -> io::Result<u64> {
+        self.up()?;
+        let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        if !retention.enabled { return Err(io::Error::new(io::ErrorKind::Unsupported, "retention disabled")); }
+        let namespace = namespace.trim_end_matches('/');
+        let old = *retention.grants.get(namespace).unwrap_or(&0);
+        if desired <= old { return Ok(old); }
+        let promised = retention.grants.values().try_fold(0u64, |sum, n| sum.checked_add(*n)).ok_or_else(|| io::Error::other("capacity overflow"))?;
+        if promised.saturating_sub(old).saturating_add(desired) > self.capacity.load(Ordering::SeqCst) { return Err(io::Error::other("protected capacity exhausted")); }
+        retention.grants.insert(namespace.into(), desired); Ok(desired)
+    }
+    fn capacity_grant(&self, namespace: &str) -> io::Result<u64> {
+        self.up()?;
+        Ok(*self.retention.lock().unwrap_or_else(|e| e.into_inner()).grants.get(namespace.trim_end_matches('/')).unwrap_or(&0))
+    }
+    fn charged_usage(&self, namespace: &str) -> io::Result<u64> {
+        self.up()?;
+        let retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
+        let prefix = if namespace.is_empty() { String::new() } else { format!("{}/", namespace.trim_end_matches('/')) };
+        let mut counted = std::collections::BTreeSet::new();
+        Ok(retention.versions.iter().filter(|((name, digest), _)| name.starts_with(&prefix) && counted.insert(digest))
+            .map(|((name, _), bytes)| bytes.len() as u64 + name.len() as u64).sum())
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
         self.up()?;
@@ -554,6 +1406,10 @@ impl PieceStore for Scoped {
             })
             .collect())
     }
+    fn list_page(&self,prefix:&str,after:&str,limit:usize)->io::Result<Vec<String>> {
+        let full=self.name(prefix);let cursor=if after.is_empty(){String::new()}else{self.name(after)};
+        Ok(self.inner.list_page(&full,&cursor,limit)?.into_iter().map(|n|match n.strip_prefix(&self.prefix){Some(rest) if !prefix.starts_with("join/")=>rest.to_string(),_=>n}).collect())
+    }
     fn free(&self) -> io::Result<u64> {
         self.inner.free()
     }
@@ -565,5 +1421,53 @@ impl PieceStore for Scoped {
     }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
         self.inner.disks()
+    }
+    fn retention_capability(&self) -> io::Result<bool> { self.inner.retention_capability() }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
+        let dependencies = dependencies.iter().map(|(name, digest)| (self.name(name), *digest)).collect::<Vec<_>>();
+        self.inner.commit_recovery(&self.name(name), bytes, &dependencies)
+    }
+    // the list's names are already relative to the namespace, as its chunks are
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &crate::recovery_list::ListRef) -> io::Result<()> {
+        self.inner.commit_recovery_listed(&self.name(name), bytes, list)
+    }
+    fn retention_protected(&self, namespace: &str) -> io::Result<bool> { self.inner.retention_protected(&self.name(namespace)) }
+    fn latch_protection(&self, namespace: &str) -> io::Result<()> { self.inner.latch_protection(&self.name(namespace)) }
+    fn authority_key(&self) -> io::Result<[u8; 32]> { self.inner.authority_key() }
+    fn protection_receipt(&self, namespace:&str)->io::Result<Vec<u8>> {self.inner.protection_receipt(&self.name(namespace))}
+    fn shared_challenge(&self, namespace: &str) -> io::Result<[u8; 32]> { self.inner.shared_challenge(&self.name(namespace)) }
+    fn authorize_shared(&self, namespace: &str, commit: [u8; 32], authorization: &[u8]) -> io::Result<()> { self.inner.authorize_shared(&self.name(namespace), commit, authorization) }
+    fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> { self.inner.retirement_proof(&self.name(name)) }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> { self.inner.recovery_receipt(&self.name(name), epoch) }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> { self.inner.admit_recovery_certificate(&self.name(name), bytes) }
+    fn reserve_capacity(&self, namespace: &str, desired: u64) -> io::Result<u64> { self.inner.reserve_capacity(&self.name(namespace), desired) }
+    fn capacity_grant(&self, namespace: &str) -> io::Result<u64> { self.inner.capacity_grant(&self.name(namespace)) }
+    fn charged_usage(&self, namespace: &str) -> io::Result<u64> { self.inner.charged_usage(&self.name(namespace)) }
+}
+
+#[cfg(test)]
+mod bootstrap_tests {
+    use super::*;
+    // audit-retention-hardware P2: the one-time capture of an old store restarted from the beginning
+    #[test]
+    fn interrupted_legacy_capture_resumes_after_its_last_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(MARKER), b"legacy").unwrap();
+        for d in 0..6 { fs::create_dir_all(dir.path().join(format!("o/a/d{d}"))).unwrap(); for f in 0..100 { fs::write(dir.path().join(format!("o/a/d{d}/f{f:03}")), format!("{d}/{f}")).unwrap(); } }
+        BOOTSTRAP_STOP.with(|s| s.set(Some(300)));
+        assert!(DirStore::open(dir.path()).is_err());
+        BOOTSTRAP_STOP.with(|s| s.set(None));
+        let cursor = fs::read_to_string(dir.path().join(".retained-v1/bootstrap-cursor")).unwrap();
+        assert_eq!(cursor, "o/a/d2/f054", "checkpoint after 256 names in lexical order, the box marker first");
+        BOOTSTRAP_VISITS.with(|v| v.set(0));
+        let store = DirStore::open(dir.path()).unwrap();
+        let resumed = BOOTSTRAP_VISITS.with(|v| v.get());
+        assert_eq!(resumed, 601 - 256, "only names after the checkpoint are walked again");
+        assert!(!dir.path().join(".retained-v1/bootstrap-cursor").exists());
+        let captured: std::collections::BTreeSet<_> = store.retained_versions().unwrap().into_iter().map(|v| v.name).collect();
+        for d in 0..6 { for f in 0..100 { assert!(captured.contains(&format!("o/a/d{d}/f{f:03}")), "{d}/{f}"); } }
+        BOOTSTRAP_VISITS.with(|v| v.set(0));
+        DirStore::open(dir.path()).unwrap();
+        assert_eq!(BOOTSTRAP_VISITS.with(|v| v.get()), 0, "a finished capture never walks again");
     }
 }

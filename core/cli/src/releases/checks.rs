@@ -1,0 +1,451 @@
+//! GitHub is the gate: a release is signed only for a commit on main on which
+//! every required check, run for the push to main, finished and passed.
+//! Pending, failed, cancelled or missing all refuse
+//! (docs/design/repository-ci.md)
+use super::github::Client;
+use anyhow::{bail, Result};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Where Commonty's commits are checked
+pub const REPO: &str = "David-Bascom05/Commonty";
+
+/// The floor: workflows that must have passed on the push to main whatever
+/// main's protection names, by file
+pub const REQUIRED: &[&str] = &[
+    ".github/workflows/app.yml",
+    ".github/workflows/os.yml",
+    ".github/workflows/proofs.yml",
+    ".github/workflows/storage.yml",
+];
+
+/// Jobs of a floor workflow that must have run and passed in main's run, not
+/// been skipped: a gate passes over a skipped job (a pull request that does
+/// not touch it), and its success says nothing about the released tree then
+pub const MUST_RUN: &[(&str, &[&str])] = &[(".github/workflows/storage.yml", &["tests"])];
+
+#[derive(clap::Args)]
+pub struct Checks {
+    /// The full commit id to ask about
+    pub rev: String,
+}
+
+pub fn run(args: &Checks) -> Result<()> {
+    passed(&args.rev)?;
+    println!("{}: every required check passed on GitHub", args.rev);
+    Ok(())
+}
+
+/// What GitHub says about a commit, everything the gate decides from
+pub struct Facts {
+    /// `branches/main/protection`
+    pub protection: Value,
+    /// `git/matching-refs/tags/main`: tags whose names start with main
+    pub tags: Vec<Value>,
+    /// `compare/<rev>...<the commit the branches API says main is at>`
+    pub compared: Value,
+    /// `actions/runs?head_sha=<rev>`
+    pub runs: Vec<Value>,
+    /// `commits/<rev>/check-runs`
+    pub check_runs: Vec<Value>,
+}
+
+fn full_id(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Refuses unless the commit is on main and GitHub checked exactly it, for
+/// the push to main, and every required check passed
+pub fn passed(rev: &str) -> Result<()> {
+    if !full_id(rev) {
+        bail!("{rev:?} is not a full commit id");
+    }
+    let github = Client::from_env()?;
+    let repo = format!("repos/{REPO}");
+    // the branch itself, never a name a tag could also match
+    let main = github.get(&format!("{repo}/branches/main"))?;
+    let head = main["commit"]["sha"].as_str().unwrap_or_default();
+    if !full_id(head) {
+        bail!("GitHub named no commit for the branch main. Nothing is signed");
+    }
+    let facts = Facts {
+        protection: github
+            .get(&format!("{repo}/branches/main/protection"))
+            .map_err(|e| anyhow::anyhow!("main's branch protection: {e}. Nothing is signed"))?,
+        tags: github
+            .get(&format!("{repo}/git/matching-refs/tags/main"))?
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+        compared: github.get(&format!("{repo}/compare/{rev}...{head}?per_page=1"))?,
+        runs: github.listed(
+            &format!("{repo}/actions/runs?head_sha={rev}"),
+            "workflow_runs",
+        )?,
+        check_runs: github.listed(&format!("{repo}/commits/{rev}/check-runs"), "check_runs")?,
+    };
+    judge(&facts, rev)
+}
+
+pub fn judge(facts: &Facts, rev: &str) -> Result<()> {
+    if facts
+        .tags
+        .iter()
+        .any(|t| t["ref"].as_str() == Some("refs/tags/main"))
+    {
+        bail!("a tag named main exists: main is ambiguous. Nothing is signed");
+    }
+    on_main(&facts.compared, rev)?;
+    let contexts = required_contexts(&facts.protection)?;
+    let suites = verdict(&facts.runs, rev)?;
+    ran(&facts.check_runs, &suites, rev)?;
+    let all = suites.values().copied().collect();
+    checked(&facts.check_runs, &contexts, &all, rev)
+}
+
+/// The checks main's protection requires, by name. No protection, or none
+/// named, refuses: the gate then has nothing of GitHub's to hold to
+pub fn required_contexts(protection: &Value) -> Result<BTreeSet<String>> {
+    let checks = &protection["required_status_checks"];
+    let mut names: BTreeSet<String> = checks["contexts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.as_str().map(String::from))
+        .collect();
+    names.extend(
+        checks["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["context"].as_str().map(String::from)),
+    );
+    if names.is_empty() {
+        bail!("main's branch protection requires no status check. Nothing is signed");
+    }
+    Ok(names)
+}
+
+/// GitHub's comparison of the commit with main's commit: main must be the
+/// commit or come after it
+pub fn on_main(compared: &Value, rev: &str) -> Result<()> {
+    match compared["status"].as_str() {
+        Some("identical" | "ahead") => Ok(()),
+        other => bail!(
+            "{rev} is not on main ({}). Only merged commits are released. Nothing is signed",
+            other.unwrap_or("unknown")
+        ),
+    }
+}
+
+/// A run of this repository for the push of this commit to main. A run on
+/// another branch, a fork, a pull request or a manual dispatch ran workflow
+/// files someone could choose, so it does not count
+fn of_main(run: &Value, rev: &str) -> bool {
+    run["head_sha"].as_str() == Some(rev)
+        && run["event"].as_str() == Some("push")
+        && run["head_branch"].as_str() == Some("main")
+        && run["head_repository"]["full_name"].as_str() == Some(REPO)
+}
+
+/// For each workflow of the floor, its newest run for the push to main must
+/// have finished with success. Returns the check suite of each newest run,
+/// by workflow file
+pub fn verdict(runs: &[Value], rev: &str) -> Result<BTreeMap<&'static str, u64>> {
+    let mut wrong = Vec::new();
+    let mut suites = BTreeMap::new();
+    for path in REQUIRED {
+        let newest = runs
+            .iter()
+            .filter(|r| r["path"].as_str() == Some(path) && of_main(r, rev))
+            .max_by_key(|r| (r["run_number"].as_u64(), r["run_attempt"].as_u64()));
+        let name = path.trim_start_matches(".github/workflows/");
+        match newest {
+            None => wrong.push(format!("{name}: no run")),
+            Some(r) => {
+                let status = r["status"].as_str().unwrap_or("?");
+                let conclusion = r["conclusion"].as_str().unwrap_or("none");
+                if status != "completed" {
+                    wrong.push(format!("{name}: {status}"));
+                } else if conclusion != "success" {
+                    wrong.push(format!("{name}: {conclusion}"));
+                }
+                if let Some(s) = r["check_suite_id"].as_u64() {
+                    suites.insert(*path, s);
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        bail!(
+            "GitHub has not passed {rev}: {}. Nothing is signed",
+            wrong.join(", ")
+        );
+    }
+    Ok(suites)
+}
+
+/// Each job of MUST_RUN ran in its workflow's run for main and passed: a
+/// skipped one refuses, whatever the run's gate said
+pub fn ran(check_runs: &[Value], suites: &BTreeMap<&'static str, u64>, rev: &str) -> Result<()> {
+    let mut wrong = Vec::new();
+    for (path, jobs) in MUST_RUN {
+        let name = path.trim_start_matches(".github/workflows/");
+        let Some(suite) = suites.get(path) else {
+            wrong.push(format!("{name}: no run"));
+            continue;
+        };
+        for job in *jobs {
+            let runs: Vec<&Value> = check_runs
+                .iter()
+                .filter(|c| c["name"].as_str() == Some(job))
+                .filter(|c| c["head_sha"].as_str() == Some(rev))
+                .filter(|c| c["check_suite"]["id"].as_u64() == Some(*suite))
+                .collect();
+            if runs.is_empty() {
+                wrong.push(format!("{name} {job}: no run"));
+            }
+            for c in runs {
+                if c["status"].as_str() != Some("completed") || c["conclusion"].as_str() != Some("success") {
+                    wrong.push(format!("{name} {job}: {}", c["conclusion"].as_str().unwrap_or("not finished")));
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        bail!("GitHub has not tested {rev} whole: {}. Nothing is signed", wrong.join(", "));
+    }
+    Ok(())
+}
+
+/// Each check main's protection names must have run in those suites, and
+/// passed every time it did
+pub fn checked(
+    check_runs: &[Value],
+    contexts: &BTreeSet<String>,
+    suites: &BTreeSet<u64>,
+    rev: &str,
+) -> Result<()> {
+    let mut wrong = Vec::new();
+    for name in contexts {
+        let ran: Vec<&Value> = check_runs
+            .iter()
+            .filter(|c| c["name"].as_str() == Some(name))
+            .filter(|c| c["head_sha"].as_str() == Some(rev))
+            .filter(|c| {
+                c["check_suite"]["id"]
+                    .as_u64()
+                    .is_some_and(|s| suites.contains(&s))
+            })
+            .collect();
+        if ran.is_empty() {
+            wrong.push(format!("{name}: no run"));
+        }
+        for c in ran {
+            if c["status"].as_str() != Some("completed") {
+                wrong.push(format!("{name}: {}", c["status"].as_str().unwrap_or("?")));
+            } else if c["conclusion"].as_str() != Some("success") {
+                wrong.push(format!(
+                    "{name}: {}",
+                    c["conclusion"].as_str().unwrap_or("none")
+                ));
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        bail!(
+            "GitHub has not passed {rev}: {}. Nothing is signed",
+            wrong.join(", ")
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const REV: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+    fn run(path: &str, number: u64, status: &str, conclusion: Option<&str>) -> Value {
+        json!({ "path": path, "head_sha": REV, "event": "push", "head_branch": "main",
+                "head_repository": { "full_name": REPO }, "check_suite_id": number * 10,
+                "run_number": number, "run_attempt": 1, "status": status, "conclusion": conclusion })
+    }
+
+    fn green() -> Vec<Value> {
+        REQUIRED
+            .iter()
+            .enumerate()
+            .map(|(i, p)| run(p, i as u64 + 1, "completed", Some("success")))
+            .collect()
+    }
+
+    fn check(suite: u64, status: &str, conclusion: Option<&str>) -> Value {
+        json!({ "name": "required", "head_sha": REV, "check_suite": { "id": suite },
+                "status": status, "conclusion": conclusion })
+    }
+
+    fn facts() -> Facts {
+        Facts {
+            protection: json!({ "required_status_checks": {
+                "contexts": ["required"], "checks": [{ "context": "required", "app_id": 15368 }] } }),
+            tags: vec![json!({ "ref": "refs/tags/main-old" })],
+            compared: json!({ "status": "ahead" }),
+            runs: green(),
+            check_runs: (1..=4)
+                .map(|i| check(i * 10, "completed", Some("success")))
+                .chain([job("tests", 40, "completed", Some("success"))])
+                .collect(),
+        }
+    }
+
+    fn job(name: &str, suite: u64, status: &str, conclusion: Option<&str>) -> Value {
+        json!({ "name": name, "head_sha": REV, "check_suite": { "id": suite },
+                "status": status, "conclusion": conclusion })
+    }
+
+    #[test]
+    fn a_gate_passing_over_skipped_storage_tests_is_not_enough() {
+        // storage.yml's run passed and its gate too, but its tests were
+        // skipped: this tree was never tested
+        let mut f = facts();
+        let at = f.check_runs.len() - 1;
+        f.check_runs[at] = job("tests", 40, "completed", Some("skipped"));
+        let e = judge(&f, REV).unwrap_err().to_string();
+        assert!(e.contains("storage.yml tests: skipped"), "{e}");
+        // never run at all
+        let mut f = facts();
+        f.check_runs.pop();
+        assert!(judge(&f, REV).is_err());
+        // a passing run of the tests elsewhere (a pull request's suite)
+        let mut f = facts();
+        let at = f.check_runs.len() - 1;
+        f.check_runs[at] = job("tests", 77, "completed", Some("success"));
+        assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn every_required_check_passed_on_main() {
+        judge(&facts(), REV).unwrap();
+        let mut f = facts();
+        f.compared = json!({ "status": "identical" });
+        judge(&f, REV).unwrap();
+    }
+
+    #[test]
+    fn pending_failed_cancelled_or_missing_workflows_refuse() {
+        for (status, conclusion) in [
+            ("in_progress", None),
+            ("queued", None),
+            ("completed", Some("failure")),
+            ("completed", Some("cancelled")),
+            ("completed", Some("skipped")),
+            ("completed", Some("timed_out")),
+        ] {
+            let mut f = facts();
+            f.runs[1] = run(REQUIRED[1], 2, status, conclusion);
+            assert!(judge(&f, REV).is_err(), "{status} {conclusion:?}");
+        }
+        let mut f = facts();
+        f.runs.remove(3);
+        assert!(judge(&f, REV).is_err());
+        f.runs.clear();
+        assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn only_this_commit_counts() {
+        assert!(judge(&facts(), &"d".repeat(40)).is_err());
+        let mut f = facts();
+        f.runs[0]["head_sha"] = json!("d".repeat(40));
+        assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn only_this_repositorys_push_to_main_counts() {
+        for event in ["pull_request", "pull_request_target", "workflow_dispatch"] {
+            let mut f = facts();
+            f.runs[2]["event"] = json!(event);
+            assert!(judge(&f, REV).is_err(), "{event}");
+        }
+        let mut f = facts();
+        f.runs[2]["head_branch"] = json!("storage-retention");
+        assert!(judge(&f, REV).is_err());
+        let mut f = facts();
+        f.runs[2]["head_repository"]["full_name"] = json!("someone/Commonty");
+        assert!(judge(&f, REV).is_err());
+        let mut f = facts();
+        f.runs[2]["head_repository"] = Value::Null;
+        assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn the_newest_run_decides() {
+        let mut f = facts();
+        f.runs
+            .push(run(REQUIRED[0], 9, "completed", Some("failure")));
+        assert!(judge(&f, REV).is_err());
+        let mut f = facts();
+        f.runs.push(run(REQUIRED[0], 9, "in_progress", None));
+        assert!(judge(&f, REV).is_err());
+        let mut f = facts();
+        f.runs[0] = run(REQUIRED[0], 1, "completed", Some("failure"));
+        f.runs
+            .push(run(REQUIRED[0], 9, "completed", Some("success")));
+        f.check_runs.push(check(90, "completed", Some("success")));
+        judge(&f, REV).unwrap();
+    }
+
+    #[test]
+    fn only_a_commit_on_main_is_released() {
+        for status in ["behind", "diverged"] {
+            let mut f = facts();
+            f.compared = json!({ "status": status });
+            assert!(judge(&f, REV).is_err(), "{status}");
+        }
+        let mut f = facts();
+        f.compared = json!({ "message": "Not Found" });
+        assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn a_tag_named_main_refuses() {
+        let mut f = facts();
+        f.tags.push(json!({ "ref": "refs/tags/main" }));
+        assert!(judge(&f, REV).is_err());
+    }
+
+    #[test]
+    fn mains_protection_must_name_checks() {
+        let mut f = facts();
+        f.protection = json!({ "message": "Branch not protected" });
+        assert!(judge(&f, REV).is_err());
+        let mut f = facts();
+        f.protection = json!({ "required_status_checks": { "contexts": [], "checks": [] } });
+        assert!(judge(&f, REV).is_err());
+        let mut f = facts();
+        f.protection =
+            json!({ "required_status_checks": { "checks": [{ "context": "required" }] } });
+        judge(&f, REV).unwrap();
+    }
+
+    #[test]
+    fn every_check_the_protection_names_must_pass_in_mains_runs() {
+        let mut f = facts();
+        f.protection["required_status_checks"]["contexts"] = json!(["required", "lint"]);
+        assert!(judge(&f, REV).is_err(), "lint never ran");
+        let mut f = facts();
+        f.check_runs[2] = check(30, "completed", Some("failure"));
+        assert!(judge(&f, REV).is_err());
+        let mut f = facts();
+        f.check_runs[2] = check(30, "in_progress", None);
+        assert!(judge(&f, REV).is_err());
+        // a passing run of the check in another suite (a branch, a pull
+        // request) does not stand in for main's
+        let mut f = facts();
+        f.check_runs = vec![check(77, "completed", Some("success"))];
+        assert!(judge(&f, REV).is_err());
+    }
+}

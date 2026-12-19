@@ -36,3 +36,6 @@ import CoreProofs.Rate
 import CoreProofs.Local
 import CoreProofs.Inbox
 import CoreProofs.Disks
+
+import CoreProofs.Retention
+import CoreProofs.HomeLoss

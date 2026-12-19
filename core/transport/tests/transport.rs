@@ -363,3 +363,17 @@ fn colliding_pins_are_refused_and_never_stand_for_roots() {
     let (kept, _) = sound(&urls, &[a, b]);
     assert_eq!(kept, vec!["https://relay.example".to_string(), "https://[2600::1]:443".to_string()]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_control_config_is_bounded_before_handlers() {
+    let roster = Arc::new(Roster::default());
+    let transport = node(42, roster).await;
+    // the endpoint's own server config, as connections are accepted with it
+    // (pre-accept limits: tests/preaccept_memory.rs)
+    let cfg = transport.endpoint().create_server_config_builder(vec![ALPN.to_vec()]).build();
+    let effective = format!("{cfg:?}");
+    for setting in ["stream_receive_window: 131072", "receive_window: 524288", "send_window: 524288"] {
+        assert!(effective.split([',', '{', '}']).any(|field| field.trim() == setting), "missing {setting}: {effective}");
+    }
+    transport.close().await;
+}

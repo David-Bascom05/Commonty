@@ -49,6 +49,11 @@ fn boxes(n: usize) -> Vec<Arc<MemStore>> {
     (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect()
 }
 
+// Imported writers require isolated retention authorities for new admission.
+fn retaining_boxes(n: usize) -> Vec<Arc<MemStore>> {
+    (0..n).map(|_| Arc::new(MemStore::retaining(1 << 40))).collect()
+}
+
 fn rec(i: usize) -> BoxRec {
     BoxRec {
         place: i as u64 + 1,
@@ -471,7 +476,7 @@ fn join(dir: &TempDir, a: &mut Client, bs: &[Arc<MemStore>], name: &str) -> Clie
 #[test]
 fn a_revoked_device_opens_nothing_written_after() {
     let dir = TempDir::new().unwrap();
-    let bs = boxes(3);
+    let bs = retaining_boxes(3);
     let mut a = laptop(&dir, &bs);
     let files: Vec<Vec<u8>> = (0..4).map(|i| data(300_000, 40 + i)).collect();
     for (i, f) in files.iter().enumerate() {
@@ -546,7 +551,7 @@ fn a_revoked_device_opens_nothing_written_after() {
 #[test]
 fn bundles_written_before_a_revoke_arrived_stay_readable() {
     let dir = TempDir::new().unwrap();
-    let bs = boxes(3);
+    let bs = retaining_boxes(3);
     let mut a = laptop(&dir, &bs);
     a.put("a", &data(100_000, 60)).unwrap();
     a.sync().unwrap();
@@ -716,7 +721,7 @@ fn taking_back_never_endorses_a_box_served_extension() {
 fn devices_still_on_the_account_resync_after_a_take_back() {
     use commonty_storage::account::ACCOUNT;
     let dir = TempDir::new().unwrap();
-    let bs = boxes(3);
+    let bs = retaining_boxes(3);
     let mut a = laptop(&dir, &bs);
     a.put("a", &data(150_000, 90)).unwrap();
     a.sync().unwrap();
@@ -818,6 +823,18 @@ struct Counted {
 }
 
 impl PieceStore for Counted {
+    fn retention_capability(&self)->std::io::Result<bool>{self.inner.retention_capability()}
+    fn authority_key(&self)->std::io::Result<[u8;32]>{self.inner.authority_key()}
+    fn retention_protected(&self,n:&str)->std::io::Result<bool>{self.inner.retention_protected(n)}
+    fn latch_protection(&self,n:&str)->std::io::Result<()>{self.inner.latch_protection(n)}
+    fn protection_receipt(&self,n:&str)->std::io::Result<Vec<u8>>{self.inner.protection_receipt(n)}
+    fn commit_recovery(&self,n:&str,b:&[u8],d:&[(String,[u8;32])])->std::io::Result<()>{self.inner.commit_recovery(n,b,d)}
+    fn commit_recovery_listed(&self,n:&str,b:&[u8],l:&commonty_storage::recovery_list::ListRef)->std::io::Result<()>{self.inner.commit_recovery_listed(n,b,l)}
+    fn recovery_receipt(&self,n:&str,e:u64)->std::io::Result<Vec<u8>>{self.inner.recovery_receipt(n,e)}
+    fn admit_recovery_certificate(&self,n:&str,b:&[u8])->std::io::Result<()>{self.inner.admit_recovery_certificate(n,b)}
+    fn reserve_capacity(&self,n:&str,b:u64)->std::io::Result<u64>{self.inner.reserve_capacity(n,b)}
+    fn capacity_grant(&self,n:&str)->std::io::Result<u64>{self.inner.capacity_grant(n)}
+    fn charged_usage(&self,n:&str)->std::io::Result<u64>{self.inner.charged_usage(n)}
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         if name.starts_with("index/") {
             self.index_puts.fetch_add(1, Ordering::SeqCst);
@@ -853,7 +870,7 @@ impl PieceStore for Counted {
 #[test]
 fn a_sync_with_nothing_new_moves_no_catalog() {
     let dir = TempDir::new().unwrap();
-    let bs = boxes(2);
+    let bs = retaining_boxes(2);
     let mut a = laptop(&dir, &bs);
     a.put("doc", &data(50_000, 3)).unwrap();
     a.sync().unwrap();
@@ -948,7 +965,7 @@ fn a_box_s_made_up_index_names_are_passed_over() {
 #[test]
 fn nothing_is_taken_in_before_this_device_is_known() {
     let dir = TempDir::new().unwrap();
-    let bs = boxes(2);
+    let bs = retaining_boxes(2);
     let mut a = laptop(&dir, &bs);
     a.put("doc", &data(20_000, 7)).unwrap();
     a.sync().unwrap();

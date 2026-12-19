@@ -275,6 +275,7 @@ impl Device {
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
+            shared_protection: if unlocked { self.shared_protection_status() } else { None },
         }
     }
 

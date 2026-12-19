@@ -87,6 +87,9 @@ pub struct Link {
     pub signer: Key,
     pub hand_over: Option<HandOver>,
     pub checkpoint: Option<Checkpoint>,
+    // the account reached home-loss protection: once one link says so the
+    // chain does for good (Account::protected), whatever boxes a device reaches
+    pub protected: bool,
     pub signature: [u8; 64],
 }
 
@@ -111,6 +114,8 @@ pub const MOST_EVER: usize = 65_536;
 // a generation in the archive: its number and its keys
 const ARCHIVED: usize = 8 + 96;
 pub const MOST_ARCHIVE: usize = MOST_EVER * ARCHIVED + 40;
+// after a link's signer (and hand-over): the account is protected from here on
+const PROTECTED: &[u8; 8] = b"PROTECT1";
 // links in a chain: far more than a lifetime of devices and revokes, and a
 // bound on the rule checks anyone can make a box run (they grow with the
 // square of the links and the devices, and with the hand-overs)
@@ -127,7 +132,7 @@ pub const MOST_PREV: usize = 160;
 // the longest link, and so the longest account, these allow: what a box or
 // the storage Worker must take whole (a hand-over link: 256 after the signer)
 pub const MOST_LINK_BYTES: usize = 8 + 32 + 8 + MOST_DEVICES * (8 + 8 + MOST_NAME + 32 + 32) + 8
-    + MOST_SEALS * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256;
+    + MOST_SEALS * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256 + PROTECTED.len();
 pub const MOST_ACCOUNT_BYTES: usize = 8 + 32 + 8 + MOST_LINKS * (8 + MOST_LINK_BYTES);
 // hand-overs in a chain: each costs a pass over the chain before it
 pub const MOST_HAND_OVERS: usize = 32;
@@ -173,6 +178,9 @@ fn put_link_body(w: &mut Writer, l: &Link) {
             }
         }
         w.bytes(&c.archive);
+    }
+    if l.protected {
+        w.raw(PROTECTED);
     }
 }
 
@@ -268,7 +276,7 @@ impl Account {
         w.u64(self.links.len() as u64);
         for l in &self.links {
             if v2 {
-                let mut b = vec![u8::from(l.hand_over.is_some()) | (u8::from(l.checkpoint.is_some()) << 1)];
+                let mut b = vec![u8::from(l.hand_over.is_some()) | (u8::from(l.checkpoint.is_some()) << 1) | (u8::from(l.protected) << 2)];
                 b.extend(link_bytes(l));
                 w.bytes(&b);
             } else {
@@ -297,10 +305,10 @@ impl Account {
             let b = r.bytes()?;
             links.push(if v2 {
                 let (kind, rest) = b.split_first().ok_or(Error::Corrupt("account link"))?;
-                if *kind > 3 {
+                if *kind > 7 {
                     return Err(Error::Corrupt("account link: kind"));
                 }
-                get_link_as(rest, kind & 1 == 1, kind & 2 == 2)?
+                get_link_as(rest, kind & 1 == 1, kind & 2 == 2, kind & 4 == 4)?
             } else {
                 get_link(b)?
             });
@@ -462,6 +470,10 @@ impl Account {
             k
         };
         for (i, l) in self.links.iter().enumerate() {
+            // protection is never taken back
+            if i > 0 && self.links[i - 1].protected && !l.protected {
+                return false;
+            }
             if i > 0 {
                 // the root's link, or a hand-over (a device's is taken only
                 // where the users log holds its new root, server.rs)
@@ -474,7 +486,8 @@ impl Account {
                     // most DEVICE_RUN in a row before the root signs again
                     if i >= MOST_LINKS - HEADROOM
                         || run > DEVICE_RUN
-                        || (l.gen == prev.gen && keys(&l.devices) == keys(&prev.devices))
+                        || (l.gen == prev.gen && keys(&l.devices) == keys(&prev.devices)
+                            && !(l.protected && !prev.protected))
                     {
                         return false;
                     }
@@ -678,7 +691,9 @@ impl Account {
             .is_some_and(|l| l.signer == self.root_at(common));
         // two hand-overs racing from one old root (core::account::race_wins)
         let race = race_wins(&self.first(), &held.core_links(), &self.core_links(), common + off);
+        // a chain that drops the protection mark never replaces one holding it
         self.owner == held.owner
+            && (self.protected() || !held.protected())
             && may_replace(
                 held.links.len() as u64,
                 self.links.len() as u64,
@@ -771,6 +786,35 @@ impl Account {
             signer: signer.public(),
             hand_over: None,
             checkpoint: None,
+            protected: self.protected(),
+            signature: [0; 64],
+        };
+        link.signature = signer.sign(&self.signed(self.links.len(), &link));
+        self.push_checked(link)
+    }
+
+    // whether any link says the account reached home-loss protection
+    pub fn protected(&self) -> bool {
+        self.links.iter().any(|l| l.protected)
+    }
+
+    // A link saying the account reached protection: the last link's devices
+    // and generation again, signed by one of them, with nothing sealed
+    pub fn mark_protected(&mut self, signer: &dyn KeySigner) -> Result<(), Error> {
+        if self.protected() {
+            return Ok(());
+        }
+        let last = self.last().ok_or(Error::Refused("no account to mark".into()))?.clone();
+        let mut link = Link {
+            gen: last.gen,
+            recovery: last.recovery,
+            devices: last.devices,
+            seals: vec![],
+            prev: vec![],
+            signer: signer.public(),
+            hand_over: None,
+            checkpoint: None,
+            protected: true,
             signature: [0; 64],
         };
         link.signature = signer.sign(&self.signed(self.links.len(), &link));
@@ -875,6 +919,7 @@ impl Account {
                 witnessed: [0; 64],
             }),
             checkpoint: None,
+            protected: self.protected(),
             signature: [0; 64],
         };
         let msg = self.signed(self.links.len(), &link);
@@ -969,6 +1014,8 @@ impl Account {
                 devices: sorted(devices),
                 archive,
             }),
+            // a compacted chain keeps the mark: it starts from this link
+            protected: self.protected(),
             signature: [0; 64],
         };
         link.signature = root.sign(&self.signed(i, &link));
@@ -1082,11 +1129,11 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
 }
 
 // a link of a chain that says each link's kind
-fn get_link_as(b: &[u8], hand_over: bool, checkpoint: bool) -> Result<Link, Error> {
-    get_link_with(b, Some((hand_over, checkpoint)))
+fn get_link_as(b: &[u8], hand_over: bool, checkpoint: bool, protected: bool) -> Result<Link, Error> {
+    get_link_with(b, Some((hand_over, checkpoint, protected)))
 }
 
-fn get_link_with(b: &[u8], kind: Option<(bool, bool)>) -> Result<Link, Error> {
+fn get_link_with(b: &[u8], kind: Option<(bool, bool, bool)>) -> Result<Link, Error> {
     let mut r = Reader::new(b);
     let gen = r.u64()?;
     let recovery = r.hash()?;
@@ -1129,12 +1176,15 @@ fn get_link_with(b: &[u8], kind: Option<(bool, bool)>) -> Result<Link, Error> {
     let signer = r.hash()?;
     // after the signer: the signature alone, or a hand-over's new root and
     // witness, their signatures and the signature; with the kind said, a
-    // checkpoint's state after the hand-over's keys
-    let (has_hand_over, has_checkpoint) = match kind {
+    // checkpoint's state after the hand-over's keys; the protection mark last
+    // (8 bytes), told by the kind or, without one, by the length
+    let (has_hand_over, has_checkpoint, protected) = match kind {
         Some(k) => k,
         None => match r.left() {
-            64 => (false, false),
-            256 => (true, false),
+            64 => (false, false, false),
+            72 => (false, false, true),
+            256 => (true, false, false),
+            264 => (true, false, true),
             _ => return Err(Error::Corrupt("account link")),
         },
     };
@@ -1167,6 +1217,9 @@ fn get_link_with(b: &[u8], kind: Option<(bool, bool)>) -> Result<Link, Error> {
     } else {
         None
     };
+    if protected && r.raw(PROTECTED.len())? != PROTECTED {
+        return Err(Error::Corrupt("account link"));
+    }
     let hand_over = match keys {
         None => None,
         Some((root, witness)) => {
@@ -1201,6 +1254,7 @@ fn get_link_with(b: &[u8], kind: Option<(bool, bool)>) -> Result<Link, Error> {
         signer,
         hand_over,
         checkpoint,
+        protected,
         signature,
     })
 }
@@ -1264,6 +1318,54 @@ mod tests {
     // What a box decodes is bounded before any check runs: devices and seals
     // per link, hand-overs per chain; and a chain whose first signature is bad
     // is refused before the rule checks
+    // A device may add the protection mark and nothing else; a later link
+    // without it, by a device or the root, is refused; a chain without it
+    // never replaces one holding it
+    #[test]
+    fn a_device_marks_protection_and_nobody_takes_it_back() {
+        let root = Keys::generate().unwrap();
+        let g0 = root.gen0();
+        let (laptop, lm) = dev(1);
+        let mut a = Account::new(root.owner());
+        a.append(root.signer(), 0, root.recovery_public(), vec![lm.clone()], &g0, None, &[]).unwrap();
+        let before = a.clone();
+        assert!(!a.protected());
+        a.mark_protected(&laptop).unwrap();
+        assert!(a.protected() && a.valid());
+        let back = Account::decode(&a.encode()).unwrap();
+        assert!(back.protected() && back.valid());
+        assert!(a.replaces(&before) && !before.replaces(&a));
+        // a second mark changes nothing: refused as any empty device link
+        let mut again = a.clone();
+        let mut l = again.links.last().unwrap().clone();
+        l.signature = laptop.sign(&again.signed(again.links.len(), &l));
+        assert!(again.push_checked(l).is_err());
+        // true to false: refused whoever signs it
+        for signer in [&laptop as &dyn KeySigner, root.signer()] {
+            let mut dropped = a.clone();
+            let mut l = dropped.links.last().unwrap().clone();
+            l.protected = false;
+            l.signer = signer.public();
+            l.devices = vec![lm.clone()];
+            l.signature = signer.sign(&dropped.signed(dropped.links.len(), &l));
+            assert!(dropped.push_checked(l).is_err());
+        }
+        // links appended later keep the mark
+        let (_, pm) = dev(2);
+        let fresh = [pm.seal];
+        a.append(&laptop, 0, root.recovery_public(), vec![lm, pm], &g0, None, &fresh).unwrap();
+        assert!(a.links.last().unwrap().protected);
+        // a checkpoint keeps it, and so does the chain compacted from there
+        // (CTYACCT2, the mark in each link's kind)
+        let mut ring = Ring::default();
+        ring.gens.insert(0, g0.clone());
+        a.checkpoint(root.signer(), &ring).unwrap();
+        let c = a.compacted();
+        assert!(c.protected() && c.valid());
+        let back = Account::decode(&c.encode()).unwrap();
+        assert!(back.protected() && back.valid() && back.links.len() == c.links.len());
+    }
+
     #[test]
     fn a_box_checks_only_bounded_chains_and_signatures_first() {
         let root = Keys::generate().unwrap();
@@ -1352,11 +1454,12 @@ mod tests {
             signer: [2; 32],
             hand_over: Some(HandOver { root: [3; 32], witness: [4; 32], proof: [5; 64], witnessed: [6; 64] }),
             checkpoint: None,
+            protected: true,
             signature: [8; 64],
         };
         let b = link_bytes(&l);
         assert_eq!(b.len(), MOST_LINK_BYTES);
-        assert_eq!(MOST_LINK_BYTES, 22728, "the storage Worker's bound, too");
+        assert_eq!(MOST_LINK_BYTES, 22736, "the storage Worker's bound, too");
         assert!(get_link(&b).is_ok());
         let mut long = l.clone();
         long.devices[0].name.push('x');
@@ -1637,6 +1740,7 @@ mod tests {
             signer: mallory.owner(),
             hand_over: None,
             checkpoint: Some(cp),
+            protected: false,
             signature: [0; 64],
         };
         l.signature = KeySigner::sign(mallory.signer(), &forged.signed(0, &l));

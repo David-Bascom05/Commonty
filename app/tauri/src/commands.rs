@@ -478,13 +478,7 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.photos_unlocked()?;
             let picked = app.dialog().file().set_title("Add photos").blocking_pick_files();
             let paths: Vec<_> = picked.unwrap_or_default().into_iter().filter_map(|p| p.into_path().ok()).collect();
-            let files = paths.iter().map(|p| {
-                let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
-                let modified = std::fs::metadata(p).and_then(|m| m.modified()).ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
-                Ok((p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), bytes, modified))
-            }).collect::<Result<Vec<_>, String>>()?;
-            device.photos_add(files)
+            device.photos_add_paths(paths)
         }
         #[cfg(target_os = "android")]
         Some("add") => {

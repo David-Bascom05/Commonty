@@ -5,7 +5,7 @@ mod releases;
 use clap::{Parser, Subcommand};
 use fleet::{account, alerts, secrets, storage, tunnel, unlock, update};
 use install::{enrol, finish, machine, ssh, stick};
-use releases::{approve, map, publish};
+use releases::{approve, checks, map, publish};
 
 #[derive(Parser)]
 #[command(
@@ -67,6 +67,8 @@ enum Command {
     Manifest(approve::Manifest),
     /// Check that the builds agree, show what changed, and sign a release
     Approve(approve::Approve),
+    /// Say whether GitHub passed every required check on a commit
+    Checks(checks::Checks),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -94,6 +96,7 @@ fn main() -> anyhow::Result<()> {
         Command::Unlock(command) => unlock::run(&command),
         Command::Manifest(args) => approve::manifest(&args),
         Command::Approve(args) => approve::approve(&args),
+        Command::Checks(args) => checks::run(&args),
     }
 }
 

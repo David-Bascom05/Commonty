@@ -19,6 +19,8 @@ pub trait Storage {
     fn sync(&mut self) -> Result<(), String>;
     fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>;
     fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String>;
+    // whether every file under `prefix` is on the boxes, not only here
+    fn on_boxes(&self, _prefix: &str) -> bool { false }
 }
 impl Storage for Client {
     fn owner(&self) -> Key { Client::owner(self) }
@@ -34,4 +36,5 @@ impl Storage for Client {
     fn sync(&mut self) -> Result<(), String> { Client::sync(self).map(|_| ()).map_err(|e| e.to_string()) }
     fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String> { Client::put_reader(self, name, reader).map(|_| ()).map_err(|e| e.to_string()) }
     fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String> { Client::reader(self, name).map(|r| Box::new(r) as Box<dyn Read>).map_err(|e| e.to_string()) }
+    fn on_boxes(&self, prefix: &str) -> bool { Client::on_boxes(self, prefix) }
 }

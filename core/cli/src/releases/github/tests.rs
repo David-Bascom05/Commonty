@@ -605,3 +605,19 @@ fn the_index_replaces_its_files_after_the_new_ones_are_up() {
         .unwrap();
     assert!(renamed < sig, "{events:?}");
 }
+
+#[test]
+fn only_a_loopback_test_server_stands_in_for_github() {
+    assert!(loopback("http://127.0.0.1:8099"));
+    for api in [
+        "https://api.github.com",
+        "http://127.0.0.1",
+        "http://127.0.0.1:80@evil.example",
+        "http://127.0.0.1:80/x",
+        "http://localhost:8099",
+        "https://127.0.0.1:8099",
+        "http://10.0.0.1:8099",
+    ] {
+        assert!(!loopback(api), "{api}");
+    }
+}

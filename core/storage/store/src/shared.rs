@@ -122,7 +122,7 @@ pub fn check_stripe(s: &Stripe) -> Result<(), Error> {
         return bad;
     }
     match s.piece_len.checked_mul(s.k as u64) {
-        Some(data) if s.len <= data => Ok(()),
+        Some(data) if s.len <= data && commonty_storage_core::ratio::piece_len(s.len, s.k as u64) == Some(s.piece_len) => Ok(()),
         _ => bad,
     }
 }

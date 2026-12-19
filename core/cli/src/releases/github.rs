@@ -175,6 +175,12 @@ struct Draft {
     draft: bool,
 }
 
+/// Only a test's own server: plain http on 127.0.0.1, a port and nothing else
+fn loopback(api: &str) -> bool {
+    api.strip_prefix("http://127.0.0.1:")
+        .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+}
+
 impl Client {
     pub fn new(api: &str, token: &str, pace: Pace) -> Client {
         Client {
@@ -187,6 +193,14 @@ impl Client {
 
     /// GitHub, with the token `gh` signs in with
     pub fn from_env() -> Result<Client> {
+        // a VM test answers for GitHub on its own loopback address; the token
+        // is never read for it, so it goes nowhere but api.github.com
+        if let Ok(api) = std::env::var("COMMONTY_GITHUB_API") {
+            if !loopback(&api) {
+                bail!("COMMONTY_GITHUB_API may only name http://127.0.0.1:<port>");
+            }
+            return Ok(Client::new(&api, "", Pace::default()));
+        }
         let token = match std::env::var("GH_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN")) {
             Ok(t) if !t.is_empty() => t,
             _ => {
@@ -202,6 +216,31 @@ impl Client {
             }
         };
         Ok(Client::new(API, &token, Pace::default()))
+    }
+
+    /// One answer of the REST API, at a path under the API's root
+    pub fn get(&self, path: &str) -> Result<Value> {
+        let url = format!("{}/{path}", self.api);
+        self.expect("GET", &url, Body::None, &[200])?.json()
+    }
+
+    /// Every item of a paged list that GitHub wraps in an object under `key`
+    /// (`workflow_runs`, `check_runs`)
+    pub fn listed(&self, path: &str, key: &str) -> Result<Vec<Value>> {
+        let mut all = Vec::new();
+        let join = if path.contains('?') { '&' } else { '?' };
+        for page in 1.. {
+            let list = self.get(&format!("{path}{join}per_page=100&page={page}"))?[key]
+                .as_array()
+                .cloned()
+                .with_context(|| format!("a list of {key}"))?;
+            let more = list.len() == 100;
+            all.extend(list);
+            if !more {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     fn turn(&self) {
@@ -273,7 +312,9 @@ impl Client {
             .spawn()
             .context("running curl")?;
         let mut stdin = child.stdin.take().context("curl's input")?;
-        writeln!(stdin, "Authorization: Bearer {}", self.token)?;
+        if !self.token.is_empty() {
+            writeln!(stdin, "Authorization: Bearer {}", self.token)?;
+        }
         drop(stdin);
         let out = child.wait_with_output()?;
         let text = out.stdout;

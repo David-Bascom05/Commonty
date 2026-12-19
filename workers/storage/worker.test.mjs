@@ -664,6 +664,34 @@ test('a box that dropped a rebuilt piece is excused only by a keep record that s
   assert.ok(r.onA.some((x) => !x.ok), JSON.stringify(r.onA));
 });
 
+// A piece rebuilt a second time: while the second claim is open, its new
+// target holds nothing yet, and only the committed rebuild is checked
+test('a piece claimed again is checked where its last rebuild was committed, not where the claim points', async () => {
+  const lease = LEASE.replace(/\.1$/, '.0');
+  const { env, mail, call } = await service();
+  serving(env);
+  assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'commit', { lease }))[1].committed, true);
+  // a rebuilds the piece again, onto b, and has not committed
+  assert.deepEqual(await call(boxA, 'claim', { lease, target: placeB, seen_gen: 1 }), [200, { granted: true }]);
+  // b holds nothing of the stripe yet
+  fakeBox(env, boxB, () => [1, new Uint8Array(0)]);
+  for (let i = 0; i < 40; i += 1) {
+    const [, results] = await call(owner, 'check', { count: 4 });
+    const blamed = results.filter((r) => r.box === boxB.pub && !r.ok && r.why.includes('rebuilt onto it'));
+    assert.equal(blamed.length, 0, JSON.stringify(blamed));
+  }
+  assert.equal(mail.filter((m) => m.subject.includes('b failed a storage check')).length, 0);
+  // once it commits, b holds the rebuild, and is checked for it
+  assert.equal((await call(boxA, 'commit', { lease }))[1].committed, true);
+  let checked = 0;
+  for (let i = 0; i < 40 && !checked; i += 1) {
+    const [, results] = await call(owner, 'check', { count: 4 });
+    checked += results.filter((r) => r.box === boxB.pub && !r.ok && r.why.includes('rebuilt onto it')).length;
+  }
+  assert.ok(checked > 0, 'the committed rebuild on b is checked');
+});
+
 // The owner's devices sign its requests while its account lists them; a
 // device revoked is refused once this service takes the link, and an older
 // account cannot be put back.
@@ -1808,7 +1836,7 @@ test('account bodies are bounded as read', async () => {
 // The bounds on one link, and so on a whole account, match the boxes'
 test('an account body takes the longest chain the bounds allow', async () => {
   const { MOST_LINK_BYTES, MOST_ACCOUNT_BYTES, MOST_ACCOUNT_BODY } = await import('./worker.js');
-  assert.equal(MOST_LINK_BYTES, 22728, 'account.rs MOST_LINK_BYTES');
+  assert.equal(MOST_LINK_BYTES, 22736, 'account.rs MOST_LINK_BYTES');
   assert.ok(MOST_ACCOUNT_BODY >= 2 * MOST_ACCOUNT_BYTES + 32, 'the longest account in hex, with its JSON');
 });
 

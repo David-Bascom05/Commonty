@@ -23,6 +23,7 @@ pub mod public;
 pub mod public_fetch;
 pub mod removed;
 pub mod remote;
+pub mod resource;
 pub mod server;
 pub mod shared;
 pub mod service;

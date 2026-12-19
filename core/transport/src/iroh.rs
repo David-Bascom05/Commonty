@@ -192,6 +192,7 @@ pub struct IrohTransport {
     ep: Endpoint,
     trust: Arc<dyn Trust>,
     incoming: Mutex<mpsc::Receiver<Conn>>,
+    admission: Arc<tokio::sync::Semaphore>,
     relays: Mutex<Relays>,
     pins: Pins,
     token: Mutex<Option<String>>,
@@ -297,6 +298,14 @@ impl IrohTransport {
         let relay_mode = RelayMode::Custom(RelayMap::from_iter(configs.iter().map(|(_, c)| c.clone())));
         let pins: Pins = Arc::new(RwLock::new(pins_of(&config.pinned)));
         let transport = QuicTransportConfig::builder()
+            // Bound library buffering before application frame admission.
+            .max_concurrent_bidi_streams(VarInt::from_u32(8))
+            .max_concurrent_uni_streams(VarInt::from_u32(0))
+            .stream_receive_window(VarInt::from_u32(128 << 10))
+            .receive_window(VarInt::from_u32(512 << 10))
+            .send_window(512 << 10)
+            .datagram_receive_buffer_size(Some(64 << 10))
+            .datagram_send_buffer_size(64 << 10)
             .keep_alive_interval(Duration::from_secs(15))
             .build();
         let mut b = Endpoint::builder(presets::Minimal)
@@ -328,6 +337,7 @@ impl IrohTransport {
             ep: ep.clone(),
             trust: config.trust,
             incoming: Mutex::new(rx),
+            admission: Arc::new(tokio::sync::Semaphore::new(64)),
             relays: Mutex::new(Relays {
                 urls: config.relays,
                 pinned: config.pinned,
@@ -336,7 +346,7 @@ impl IrohTransport {
             pins,
             token: Mutex::new(config.relay_token),
         });
-        tokio::spawn(accept_loop(ep, t.trust.clone(), tx));
+        tokio::spawn(accept_loop(ep, t.trust.clone(), tx, t.admission.clone()));
         Ok(t)
     }
 
@@ -350,7 +360,27 @@ impl IrohTransport {
         if self.relays.lock().await.held.is_empty() {
             return true;
         }
-        tokio::time::timeout(max, self.ep.online()).await.is_ok()
+        use ::iroh::Watcher;
+        // iroh picks the home relay from a net report. A report whose probes
+        // miss their 3 s window (a loaded host) is retried only by the 20-26 s
+        // periodic timer, so with no home relay chosen after a round, ask for
+        // a new report rather than wait for that timer.
+        let deadline = tokio::time::Instant::now() + max;
+        let mut round = Duration::from_secs(3);
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if tokio::time::timeout(round.min(left), self.ep.online()).await.is_ok() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                eprintln!("transport relay readiness timed out: {:?}", self.ep.home_relay_status().get());
+                return false;
+            }
+            if self.ep.home_relay_status().get().is_empty() {
+                self.ep.network_change().await;
+            }
+            round = (round * 2).min(Duration::from_secs(10));
+        }
     }
 
     // the relays change with the signed boxes list
@@ -417,15 +447,16 @@ fn relay_config(url: &RelayUrl, qad: Option<u16>, token: &Option<String>) -> Arc
     })
 }
 
-async fn accept_loop(ep: Endpoint, trust: Arc<dyn Trust>, tx: mpsc::Sender<Conn>) {
+async fn accept_loop(ep: Endpoint, trust: Arc<dyn Trust>, tx: mpsc::Sender<Conn>, admission: Arc<tokio::sync::Semaphore>) {
     while let Some(incoming) = ep.accept().await {
+        let Ok(permit) = admission.clone().try_acquire_owned() else { incoming.refuse(); continue; };
         let (tx, trust) = (tx.clone(), trust.clone());
         tokio::spawn(async move {
             let Ok(Ok(conn)) = tokio::time::timeout(HANDSHAKE, incoming.into_future()).await else {
                 return;
             };
-            if let Some(c) = wrap(conn, trust.as_ref()).await {
-                let _ = tx.send(c).await;
+            if let Ok(Some(c)) = tokio::time::timeout(HANDSHAKE, wrap(conn, trust.as_ref(), permit)).await {
+                let _ = tokio::time::timeout(HANDSHAKE, tx.send(c)).await;
             }
         });
     }
@@ -433,13 +464,14 @@ async fn accept_loop(ep: Endpoint, trust: Arc<dyn Trust>, tx: mpsc::Sender<Conn>
 
 // the hook has passed it; the records are read once more for what the peer
 // is, and a key dropped in between is refused here
-async fn wrap(conn: ::iroh::endpoint::Connection, trust: &dyn Trust) -> Option<Conn> {
+async fn wrap(conn: ::iroh::endpoint::Connection, trust: &dyn Trust, permit: tokio::sync::OwnedSemaphorePermit) -> Option<Conn> {
     let key = NodeKey(*conn.remote_id().as_bytes());
     let Some(peer) = trust.check(&key).await else {
         conn.close(VarInt::from_u32(REFUSED), b"not in the signed records");
         return None;
     };
     Some(Arc::new(IrohConn {
+        _permit: permit,
         alpn: conn.alpn().to_vec(),
         conn,
         key,
@@ -467,7 +499,9 @@ impl Transport for IrohTransport {
 
     fn dial<'a>(&'a self, to: &'a NodeAddr, alpn: &'a [u8]) -> BoxFuture<'a, Result<Conn, Error>> {
         Box::pin(async move {
-            if self.trust.check(&to.key).await.is_none() {
+            let permit = self.admission.clone().try_acquire_owned().map_err(|_| Error::Refused("transport connection budget exhausted".into()))?;
+            if tokio::time::timeout(HANDSHAKE, self.trust.check(&to.key)).await
+                .map_err(|_| Error::Unreachable("trust lookup timed out".into()))?.is_none() {
                 return Err(Error::Refused(format!("{} is in no signed record", to.key)));
             }
             // every relay of our own set: the peer is on one of them, and
@@ -476,7 +510,8 @@ impl Transport for IrohTransport {
             let mut to = to.clone();
             to.relays = ours.iter().map(|u| u.to_string()).collect();
             let addr = endpoint_addr(&to, &ours)?;
-            let conn = self.ep.connect(addr, alpn).await.map_err(|e| {
+            let conn = tokio::time::timeout(HANDSHAKE, self.ep.connect(addr, alpn)).await
+                .map_err(|_| Error::Unreachable("connection handshake timed out".into()))?.map_err(|e| {
                 let s = e.to_string();
                 if s.contains("rejected") || s.contains(&REFUSED.to_string()) {
                     Error::Refused(s)
@@ -484,8 +519,8 @@ impl Transport for IrohTransport {
                     Error::Unreachable(s)
                 }
             })?;
-            wrap(conn, self.trust.as_ref())
-                .await
+            tokio::time::timeout(HANDSHAKE, wrap(conn, self.trust.as_ref(), permit))
+                .await.map_err(|_| Error::Unreachable("connection authorization timed out".into()))?
                 .ok_or_else(|| Error::Refused(format!("{} left the signed records", to.key)))
         })
     }
@@ -500,10 +535,17 @@ impl Transport for IrohTransport {
 }
 
 struct IrohConn {
+    _permit: tokio::sync::OwnedSemaphorePermit,
     conn: ::iroh::endpoint::Connection,
     key: NodeKey,
     peer: Peer,
     alpn: Vec<u8>,
+}
+
+impl Drop for IrohConn {
+    fn drop(&mut self) {
+        self.conn.close(VarInt::from_u32(0), b"connection owner dropped");
+    }
 }
 
 fn closed(e: impl std::fmt::Display) -> Error {

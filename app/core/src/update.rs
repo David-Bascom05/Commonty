@@ -142,6 +142,11 @@ mod tests {
             signed_version("timestamp:1700000000\tfile:app.tar.gz\tversion:0.4.0"),
             Some("0.4.0")
         );
+        // app/sign-update.sh adds the commit after the version
+        assert_eq!(
+            signed_version("timestamp:1\tfile:app.tar.gz\tversion:0.4.0\trev:ab12"),
+            Some("0.4.0")
+        );
         assert_eq!(signed_version("timestamp:1700000000\tfile:app.tar.gz"), None);
     }
 

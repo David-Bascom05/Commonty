@@ -50,6 +50,59 @@ owner's device.
   private access for now.
 - A web page never offers sign-in.
 
+### Purging the public copy
+
+Decided 2026-12-14 (David, option 1). A box keeps every write for 90 days
+(storage.md, Retention), but public plaintext is outside that keep: when a
+repository goes private, its public copy and every retained version of it
+leave the boxes once the encrypted copy is safe.
+
+- Safe means the encrypted copy is on the boxes: every file under the
+  repository's private name in a bundle whose pieces were placed.
+- The device that goes private writes the purge down in its own folder
+  (`git-purges/<repo>`) first. When the users service answered its order
+  with the private record as the current one, and the copy is safe, it
+  signs the purge and puts it on every box it reaches at once. Otherwise,
+  and for every box that has not taken it, the purge stays written down,
+  and the device tries it again on each git request and each look at the
+  repository in the app, so a box away purges when it is back. Tried again,
+  it goes only while the users service says the private record is still
+  the current one (for a repository it does not order: every box answering
+  and no newer record seen, by the device's own newest number). Unconfirmed,
+  it waits; it is dropped only once a newer record is confirmed current.
+- The purge names the owner, `git/pub/<repo>/` and the sequence number of
+  the private record, signed by a device of the owner's account. A box
+  checks the signature against the account it holds for the owner and
+  refuses anything else: a purge outside `git/pub/<one repository>/`, for
+  another owner's space, unsigned, signed by a key that is no device of the
+  account, older than a purge of the same repository it ran, or older than
+  the newest public record of the repository it holds (made public again
+  since: the box is the last check). Only a record that holds back a purge
+  counts there: the owner's, of that repository, signed by a device of the
+  account, numbered below 2^40; a record anyone made up holds nothing back. Encrypted data is never purged; it
+  keeps its normal retention.
+- The box removes the live files under `git/pub/<repo>/` but its records
+  (`meta/`, which say it is private), every retained version under it, and
+  their content unless another name holds the same bytes.
+- Crash-safe on the box: it writes the purge down first
+  (`.retained-v1/purging/`), then the content it will remove, then removes,
+  then marks it done with its sequence number. A purge cut short finishes on
+  the next try or the box's next retention poll; the repository reads,
+  private, throughout.
+- A device with an old view (the app's look at a repository it holds as
+  private) purges only while the users service says its private record is
+  current.
+- A public repository's files deleted while it stays public (a deleted CI
+  run's outputs, a release's assets, a cache, a package) are public
+  plaintext too. The device puts a history purge naming exactly those
+  files' versions (each Git LFS part by its name and hash, at most 4096 a
+  purge), signed the same way; each box drops the retained versions named,
+  but never one whose file is live with those bytes, nor anything under
+  `meta/`, and their content unless another name holds it. Replayed later,
+  it drops nothing it did not name. Written down and tried again until
+  every box took it; dropped only once the repository is confirmed private
+  (its whole copy is purged then), never for want of a record.
+
 ### Writing in the clear
 
 Redesigned 2026-12-08 (David): a public push needed every box the device
@@ -591,9 +644,9 @@ Defaults picked while building step 1 (2026-12-05), for David to review.
   device reaches, with a newer repository record saying public. Going back:
   `commonty git private <repo>` writes it into storage again, encrypted,
   leaves a newer record saying private on the boxes (they stop serving it at
-  once), and deletes the public copy from every box it reaches; boxes away
-  then are cleaned by running `commonty git private` again. A clone
-  someone already made cannot be taken back.
+  once), and deletes the public copy from every box it reaches. Then it
+  purges it (Purging the public copy). A clone someone already made cannot
+  be taken back.
 - Large files: a file over 100 MB is refused at push, naming it (GitHub
   refuses there too); larger files go in Git LFS (Large files). A
   public pack is kept in parts of 16 MB, one box request each.

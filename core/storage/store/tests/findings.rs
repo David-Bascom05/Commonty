@@ -167,6 +167,10 @@ fn a_lying_box_makes_no_honest_box_delete_anything() {
         c.put(n, d).unwrap();
     }
     c.sync().unwrap();
+    // Initial sync runs the scheduled generated-piece recovery probe and
+    // cleans up its own files. Count only deletions after the attack begins.
+    for store in &honest {store.piece_deletes.store(0,Ordering::SeqCst);}
+
     // now the liar joins and forges every record it can find
     c.attach(liar_place, "r9", "h9", "b9", liar.clone());
     stores.push(liar.clone());
@@ -227,6 +231,10 @@ fn forged_holder_lists_and_revisions_get_no_honest_box_to_delete() {
         c.put(n, d).unwrap();
     }
     c.sync().unwrap();
+    // Initial sync runs the scheduled generated-piece recovery probe and
+    // cleans up its own files. Count only deletions after the attack begins.
+    for store in &honest {store.piece_deletes.store(0,Ordering::SeqCst);}
+
     c.attach(liar_place, "r9", "h9", "b9", liar.clone());
     stores.push(liar.clone());
     // the liar copies every piece (boxes may read each other's) and writes a
@@ -1164,6 +1172,87 @@ fn an_old_keep_record_put_back_deletes_nothing() {
     let newest = keep(7, &[h]);
     for b in &honest {
         b.put(&kname, &newest).unwrap();
+    }
+    assert_eq!(round().removed, 1);
+    assert!(at(h).exists(&pname).unwrap());
+}
+
+// A piece rebuilt twice onto the same box (storage-boxes, 2026-12-14): the
+// owner's record that lets the copy go was signed having seen only the first
+// rebuild. The box keeps the second rebuild until a record that saw it says
+// so, as the Worker excuses a dropped rebuild only on such a record.
+#[test]
+fn a_record_signed_before_a_second_rebuild_does_not_drop_it() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(5);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 83)).unwrap();
+    c.sync().unwrap();
+    let mut st = c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let owner = c.signers();
+    // a higher place H keeps the piece; A, below it, holds a rebuild of it
+    let h = (1..=5u64).filter(|p| !st.holders.iter().any(|x| x.place == *p)).max().unwrap();
+    let a = *st.holders.iter().filter(|x| x.place < h).max_by_key(|x| x.place).unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
+    let at = |p: u64| &honest[p as usize - 1];
+    at(h).put(&pname, &at(a.place).get(&pname).unwrap()).unwrap();
+    st.holders.push(Holder { piece: a.piece, place: h, gen: 0 });
+    st.rev += 1;
+    for b in &honest {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode()).unwrap();
+    }
+    // two rebuilds of the piece onto A, committed: the receipt beside the copy says 2
+    let lease = Lease { owner: c.owner(), bundle: st.bundle, k: st.k, m: st.m, piece: a.piece };
+    let mut receipt = None;
+    for gen in 0..2 {
+        assert!(c.arbiter.claim(&lease, h, a.place, gen, 1_000_000));
+        receipt = c.arbiter.commit(&lease, h, 1_000_000);
+    }
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.gen, 2);
+    at(a.place).put(&receipt_name(&st.bundle, st.k, st.m, a.piece), &receipt.encode()).unwrap();
+    let keep = |rev: u64, seen: u64| {
+        let mut kp = Keep {
+            bundle: st.bundle,
+            k: st.k,
+            m: st.m,
+            rev,
+            seen: (0..st.n() as u64).map(|i| if i == a.piece { seen } else { 0 }).collect(),
+            kept: st
+                .holders
+                .iter()
+                .filter(|x| x.piece != a.piece)
+                .map(|x| Holder { gen: 0, ..*x })
+                .chain([Holder { piece: a.piece, place: h, gen: 0 }])
+                .collect(),
+            signer: [0; 32],
+            signature: [0; 64],
+        };
+        kp.sign(c.device_key().as_ref());
+        kp.encode()
+    };
+    let kname = keep_name(&st.bundle, st.k, st.m);
+    let fleet = c.fleet();
+    let me = fleet.places.iter().position(|x| x.id == a.place).unwrap();
+    let round = || {
+        run_box(&fleet, me, &owner, &|_| 0, &Helpers {
+            arbiter: c.arbiter.as_ref(),
+            throttle: &Throttle::new(0),
+            now: 2_000_000,
+            full: commonty_storage::repair::FullCheck::ALWAYS,
+        })
+    };
+    // signed having seen the first rebuild only: the second stays
+    for b in &honest {
+        b.put(&kname, &keep(5, 1)).unwrap();
+    }
+    assert_eq!(round().removed, 0, "dropped a rebuild the record had not seen");
+    assert!(at(a.place).exists(&pname).unwrap());
+    // signed having seen it: the copy goes
+    for b in &honest {
+        b.put(&kname, &keep(6, 2)).unwrap();
     }
     assert_eq!(round().removed, 1);
     assert!(at(h).exists(&pname).unwrap());

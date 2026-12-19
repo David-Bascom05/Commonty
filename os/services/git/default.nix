@@ -114,6 +114,7 @@ in
       description = "Public git repositories, served read-only";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
+      requires = [ "commonty-retention.service" ];
       after = [
         "network-online.target"
         "commonty-storage.service"
@@ -131,7 +132,7 @@ in
         Group = "commonty-storage";
         ProtectSystem = "strict";
         ProtectHome = true;
-        ReadOnlyPaths = [ storage.dataDir ];
+        InaccessiblePaths = [ storage.dataDir ];
         ReadWritePaths = [ cfg.stateDir ];
         PrivateTmp = true;
         PrivateDevices = true;

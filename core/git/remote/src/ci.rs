@@ -248,12 +248,23 @@ pub fn delete(c: &mut dyn Storage, repo: &str, run: &str, fresh: &Fresh) -> Resu
         .collect();
     let mut a = area(c, repo, public);
     a.put_all(None, &[(format!("ci/{}", hex(&id_of(&b))), b)])?;
+    let mut drops = Vec::new();
     for o in &old.outputs {
         if !kept.contains(&o.oid) {
+            if public {
+                drops.extend(crate::repo::lfs_versions(a.as_mut(), &o.oid));
+            }
             a.lfs_delete(&o.oid)?;
         }
     }
-    a.done()
+    a.done()?;
+    drop(a);
+    // in the clear, exactly those files' retained versions go too (git.md,
+    // Purging the public copy)
+    if !drops.is_empty() {
+        crate::repo::purge_history(c, repo, drops, fresh.seen());
+    }
+    Ok(())
 }
 
 // The newest run records of a repository's place, for moving it (going
