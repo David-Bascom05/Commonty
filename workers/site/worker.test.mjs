@@ -178,7 +178,10 @@ test("app/sign-sums.sh signs only verified files, and its SHA256SUMS passes the 
   const dir = mkdtempSync(join(tmpdir(), "sums-"));
   const run = (args, opts = {}) => spawnSync(args[0], args.slice(1), { encoding: "utf8", ...opts });
   // a minisign key with no password, and its public half as Tauri keeps it
-  assert.equal(run(["minisign", "-G", "-E", "-W", "-p", join(dir, "k.pub"), "-s", join(dir, "k.sec")]).status, 0);
+  // an Ed25519 key, the kind Tauri's is: minisign 2 asks for one with -E,
+  // earlier versions make nothing else and have no -E
+  const gen = (more) => run(["minisign", "-G", ...more, "-W", "-p", join(dir, "k.pub"), "-s", join(dir, "k.sec")]);
+  assert.equal(gen(["-E"]).status === 0 ? 0 : gen([]).status, 0);
   writeFileSync(join(dir, "update.key"), readFileSync(join(dir, "k.sec")).toString("base64"));
   const pub = readFileSync(join(dir, "k.pub")).toString("base64");
   const files = join(dir, "files");
