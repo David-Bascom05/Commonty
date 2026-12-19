@@ -2,6 +2,8 @@ name = "commonty-controller"
 main = "build/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
+# no request logs kept: Workers Logs and Logpush off
+logpush = false
 # git.<domain> is served through the controller: its requests go to the
 # ready instances of public Git (DEPLOYMENT's "sites")
 routes = [
@@ -32,3 +34,7 @@ crons = ["*/5 * * * *"]
 [[services]]
 binding = "USERS"
 service = "commonty-users"
+
+# Workers Logs off: no request, address or console line is kept
+[observability]
+enabled = false
