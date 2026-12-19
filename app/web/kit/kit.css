@@ -218,7 +218,8 @@ c-header .home { display: flex; align-items: center; gap: 12px; width: 300px; mi
 c-header .home .mark { width: 28px; height: 28px; background: url(logo-light.svg) center / contain no-repeat; flex-shrink: 0; }
 c-header .home .back { display: none; }
 c-header .home .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-c-header .mid { flex: 1; display: flex; justify-content: center; min-width: 0; }
+/* never narrower than a search box can be used in: the name and the end give way first */
+c-header .mid { flex: 1; display: flex; justify-content: center; min-width: 180px; }
 c-header .search { display: flex; align-items: center; gap: 10px; width: 420px; max-width: 100%; height: 38px; padding: 0 12px; border-radius: var(--r); background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .14); color: var(--head-ink); }
 c-header .search .icon { width: 16px; height: 16px; }
 c-header .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 15px var(--sans); color: #fff; }

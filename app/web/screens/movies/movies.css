@@ -133,9 +133,11 @@
 .mv-ic.txt[aria-pressed="true"] { color: #7CCBA2; }
 .mv-time { font: 14px var(--mono); color: #CBD3DD; margin-left: 8px; }
 /* a phone's width: the row nearer the edges and tighter, the volume shorter,
-   and the time smaller and cut short before it pushes a button out of the row */
-.mv-player { container-type: inline-size; }
-@container (max-width: 560px) {
+   and the time smaller and cut short before it pushes a button out of the row.
+   The window's width, which the player always fills: never a container
+   query, as WebKitGTK's layouts for one leave the page's media queries as
+   they were (the header kept its desktop rules at 640 px, 2026-12-17) */
+@media (max-width: 560px) {
   .mv-controls { padding: 16px 10px 10px; }
   .mv-c-row { gap: 0; }
   .mv-ic { width: 36px; }
