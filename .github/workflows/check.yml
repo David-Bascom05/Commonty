@@ -64,5 +64,5 @@ jobs:
           sudo apt-get install -y -qq systemd-container
           nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
           mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
-          sudo systemd-run --scope --quiet -p Delegate=yes --setenv=LOGFILE=/dev/null \
-            --setenv=TMPDIR="$RUNNER_TEMP" "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
+          sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
+            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
