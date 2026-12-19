@@ -444,9 +444,11 @@ Decided 2026-12-07 (David):
   archive's files from the snapshot of the moment they were fetched);
   everything else (API answers, moving links such as aka.ms or `latest`,
   indexes, git packs) comes from one bundle, published once and pinned by
-  its hash in the lock. A request the recording never saw is answered 404
-  and listed with the stage's results (PowerShell Gallery's speculative
-  paging and telemetry posts so far). The disk is a chain of qcow2 layers,
+  its hash in the lock. An OData page past one recorded empty (PowerShell
+  Gallery's paging, whose look-ahead depends on timing) is answered with
+  that empty page, as the gallery would answer it. Any other request the
+  recording never saw is answered 404 and listed with the stage's results
+  (telemetry posts so far). The disk is a chain of qcow2 layers,
   one per stage of the template (`plan.sh`), each compressed and over the
   one before, so a change late in the template rebuilds only the stages
   from there; the last stage is ours (`commonty.sh`): the executor's guest
