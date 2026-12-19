@@ -260,6 +260,13 @@ impl DurableObject for Users {
         };
         let now = Date::now().as_millis() / 1000;
         let source = req.headers().get("CF-Connecting-IP").ok().flatten();
+        // closed accounts whose time is up expire first, stored on their own
+        // before the answer, which may be asked again (closing.rs)
+        let expired = self.service.borrow_mut().as_mut().map(|s| s.expire_due(now)).unwrap_or_default();
+        if let Err(e) = self.store(expired).await {
+            *self.service.borrow_mut() = None;
+            return Err(e);
+        }
         let mut rng = rand_core::OsRng;
         // an answer may first ask for what a cold start does not load (an
         // access record's snapshot, a listing): read, handed over, asked again

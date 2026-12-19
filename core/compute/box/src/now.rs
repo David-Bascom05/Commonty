@@ -261,7 +261,7 @@ mod tests {
         let c: crate::computer::Computer = serde_json::from_value(json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos",
             "cpuMillis": 1000, "memory": 1u64 << 30, "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any" })).unwrap();
         let mut r = Record { settings: c, user: "dana".into(), ssh_keys: vec![], uid: 1, generation: 1, backing: "/x".into(), running: true,
-            saves: 0, trashed: None, events: vec![], asleep: false };
+            saves: 0, trashed: None, events: vec![], asleep: false, closing_start: None };
         for i in 0..EVENTS + 5 {
             push(&mut r, "started", Some(format!("{i}\nnext")));
         }

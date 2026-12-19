@@ -875,6 +875,18 @@ export async function sendNotice(env, msg) {
       [`Until ${at(msg.until)} UTC you can still restore it or download everything in it. Then everything in it is erased for good. Its username stays reserved.`],
       ["If this wasn't you, someone has your recovery key: open Commonty on a device you trust, restore the account and replace the key."],
     ]);
+  } else if (msg.op === 'account-closing') {
+    // a week before a closed account is erased
+    if (!oneLine(msg.username, 39) || !Number.isSafeInteger(msg.until)) return text(400, 'account-closing: username and until');
+    subject = 'Your Commonty account will be erased in a week';
+    lines = [
+      `The account ${msg.username} is closed. Until ${at(msg.until)} UTC you can still restore it or download everything in it, from any of your devices.`,
+      'Then everything in it is erased for good. Its username stays reserved.',
+    ];
+    page = noticePage('Your account will be erased in a week', [
+      [{ b: msg.username }, ` is closed. Until ${at(msg.until)} UTC you can still restore it or download everything in it.`],
+      ['Then everything in it is erased for good. Its username stays reserved.'],
+    ]);
   } else if (msg.op === 'account-erased') {
     // the last notice, after which this address is forgotten too (`forget`:
     // no other account uses it)

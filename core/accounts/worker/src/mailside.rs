@@ -349,11 +349,18 @@ impl Service {
                     "when": e.at,
                     "until": e.at.saturating_add(crate::closing::CLOSE_SECONDS),
                 }),
+                ("account-closing", _) => json!({
+                    "op": "account-closing",
+                    "email": e.to,
+                    "username": e.username.clone().unwrap_or_default(),
+                    "until": e.at.saturating_add(crate::closing::REMIND_BEFORE),
+                }),
+                // the address is forgotten only if nobody uses it now
                 ("account-erased", _) => json!({
                     "op": "account-erased",
                     "email": e.to,
                     "username": e.username.clone().unwrap_or_default(),
-                    "forget": e.forget,
+                    "forget": e.forget && !self.address_in_use(&e.to, now),
                 }),
                 ("address-changed", _) => json!({
                     "op": "address-changed",

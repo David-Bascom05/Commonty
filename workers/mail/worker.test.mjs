@@ -1333,6 +1333,9 @@ test('a closed account: told when and until; erased: one last notice, then the a
   assert.equal(sent[0].subject, 'Your Commonty account was closed');
   assert.match(sent[0].text, /you can still restore it or download everything in it/);
   assert.match(sent[0].text, /username stays reserved/);
+  assert.equal((await notice(env, users, 'account-closing', { email, username: 'ann' }))[0], 400);
+  assert.equal((await notice(env, users, 'account-closing', { email, username: 'ann', until: now() + 604800 }))[0], 200);
+  assert.equal(sent.at(-1).subject, 'Your Commonty account will be erased in a week');
   assert.equal((await notice(env, users, 'account-erased', { email, username: 'ann' }))[0], 400);
   // another account still uses the address: kept at Cloudflare
   assert.equal((await notice(env, users, 'account-erased', { email, username: 'ann', forget: false }))[0], 200);
