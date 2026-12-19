@@ -38,9 +38,9 @@ elif [ "$type" != AAAA ] || [ "$content" != 100:: ]; then
   exit 1
 fi
 
-pattern=$host/*
+pattern="$host/*"
 route="{\"pattern\":\"$pattern\",\"script\":\"$name\"}"
-rid= script=
+rid="" script=""
 read -r rid script < <(cf "$api/zones/$zone/workers/routes" | python3 -c 'import json,sys; print(next((r["id"] + " " + str(r.get("script")) for r in json.load(sys.stdin)["result"] if r["pattern"] == sys.argv[1]), ""))' "$pattern") || true
 if [ -z "${rid:-}" ]; then
   cf --request POST "$api/zones/$zone/workers/routes" --header 'Content-Type: application/json' --data "$route" | ok
