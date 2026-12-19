@@ -209,6 +209,40 @@ window.__layoutCheck = () => {
     }
   }
 
+  // the page's style for this window: each of its sheets' media queries as
+  // the window answers it, against the same query in a sheet kept since the
+  // walk's first look. WebKitGTK re-reads media queries only in a layout of
+  // its own; one made to answer a container query skips them, and the page
+  // kept its old width's rules after a resize (the header's at 640 px with a
+  // film playing, 2026-12-17)
+  // (a constructed sheet: the page's content policy refuses a <style>)
+  if (!window.__walkMedia) {
+    const asked = new Set();
+    const collect = (rules) => {
+      for (const r of rules) {
+        if (r instanceof CSSMediaRule && /width|height|aspect-ratio|orientation/.test(r.conditionText)) asked.add(r.conditionText);
+        if (r.cssRules) collect(r.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try { collect(sheet.cssRules); } catch {}
+    }
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync([...asked].map((q, i) => `@media ${q} { :root { --walk-media-${i}: 1; } }`).join("\n"));
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    window.__walkMedia = [...asked];
+  }
+  const rootStyle = getComputedStyle(document.documentElement);
+  window.__walkMedia.forEach((q, i) => {
+    const forWindow = matchMedia(q).matches, inPage = rootStyle.getPropertyValue(`--walk-media-${i}`).trim() === "1";
+    if (forWindow !== inPage) out.add(`the page's style is for another window: ${q} is ${forWindow} for the window, ${inPage} in the page's style`);
+  });
+  // a query container: what makes WebKitGTK skip the media queries above
+  for (const e of document.querySelectorAll("*")) {
+    const c = css(e).containerType;
+    if (c && c !== "normal") out.add(`a query container (container-type: ${c}), whose layouts leave the page's media queries as they were: ${tag(e)}`);
+  }
+
   // the page itself wider than the window
   const page = document.scrollingElement || document.documentElement;
   if (page.scrollWidth > vw + 1) out.add(`the page is ${page.scrollWidth} wide in a ${vw} window`);

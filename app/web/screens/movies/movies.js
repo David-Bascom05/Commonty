@@ -539,7 +539,7 @@ function play(t, v, resume, convert = false, burn = null) {
       if (!cast || !st) return;
       if (!st.on) { castOff(); return; }
       cast.at = st.at;
-      time.textContent = clock(st.at);
+      time.textContent = time.title = clock(st.at);
       if (st.error) say(st.error);
     }, 2000) };
   };
@@ -693,7 +693,8 @@ function play(t, v, resume, convert = false, burn = null) {
     const pct = (x) => `${len ? Math.min(100, (x / len) * 100) : 0}%`;
     played.style.width = pct(video.currentTime);
     buffered.style.width = pct(ahead());
-    if (!cast) time.textContent = len ? `${clock(video.currentTime)} / ${clock(len)}` : clock(video.currentTime);
+    // all of it on hover where a phone's width cuts it short
+    if (!cast) time.textContent = time.title = len ? `${clock(video.currentTime)} / ${clock(len)}` : clock(video.currentTime);
     const paused = cast ? cast.paused : want === "pause";
     playBtn.replaceChildren(icon(paused ? "play" : "pause"));
     playBtn.ariaLabel = paused ? "Play" : "Pause";
