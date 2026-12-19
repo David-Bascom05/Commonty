@@ -102,5 +102,8 @@ The old system's relay still answers at control.commonty.org
 
 - Members' verified email addresses: the users Worker adds those
   ([email.md](email.md)).
-- What Workers store.
+- What Workers store. Whatever it is, it is never a box's address, a hash of
+  one a Worker could undo, which boxes share a home, or which boxes hold
+  copies of the same thing ([addresses.md](addresses.md)); every Worker runs
+  with Workers Logs and Logpush off.
 - The Cloudflare account's own login.

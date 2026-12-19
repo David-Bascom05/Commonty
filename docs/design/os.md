@@ -85,7 +85,10 @@ says so, and its file records it. Forging them would need a second preimage of
 SHA-1, which no known attack gives, and the other half is still needed.
 
 Home is the same internet address, or the same router behind the same internet
-provider. The box reports its router, so the router alone proves nothing.
+provider. The box reports its router, so the router alone proves nothing. The
+Worker keeps none of the three, only keyed hashes of them under a key the box
+derives from its TPM half and gives with each request ([addresses.md](addresses.md),
+Unlock), so it never holds an address.
 
 The Worker changes rarely and is separate from the other Workers. A running box
 checks every ten minutes, and before it restarts itself, that it could unlock
