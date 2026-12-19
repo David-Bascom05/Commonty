@@ -949,6 +949,16 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
   new MutationObserver(() => { const p = pill(); if (p && p !== window.__cp.said.at(-1)) window.__cp.said.push(p); }).observe(document.querySelector('.cp-page'), { childList: true, subtree: true, characterData: true });\
   __w.click('.cp-acts button', 'Restart'); window.__cp.clicked = pill(); window.__cp.busy = document.querySelector('.cp-acts button[aria-busy=true]')?.textContent; }, 1600)";
 
+// the scroll's frames, the first half at a wheel's pace, then a fling (px a frame)
+const SCROLL_LOAD: &str = "(() => { window.__sl = null; const sc = document.querySelector('.ph-scroll'); sc.scrollTop = 0; const N = 300; const inv = (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } });\
+  setTimeout(() => inv('walkCpu').then((c0) => { const gaps = []; let y = 0, n = 0, last = 0; const t0 = performance.now();\
+    const step = (t) => { if (n) gaps.push(t - last); last = t; n++; y += n <= N / 2 ? 40 : 120; sc.scrollTop = y; if (n < N) requestAnimationFrame(step); else inv('walkCpu').then((c1) => { window.__sl = { c0, c1, gaps, n, ms: performance.now() - t0, end: sc.scrollTop }; }); };\
+    requestAnimationFrame(step); }), 600); })()";
+const SCROLL_LOAD_OK: &str = "=(() => { const r = window.__sl; if (!r) return false; const g = [...r.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
+  const cpu = r.c0 && r.c1 ? (r.c1.main - r.c0.main) / 1e6 / r.n : null; const all = r.c0 && r.c1 ? (r.c1.all - r.c0.all) / 1e6 / r.n : null;\
+  window.__note = `${r.n} frames to ${Math.round(r.end)} px in ${Math.round(r.ms)} ms; main thread ${cpu === null ? 'not read' : cpu.toFixed(2) + ' ms'} CPU a frame (web process ${all === null ? '-' : all.toFixed(2)} ms); frame gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms, ${g.filter((x) => x > 50).length} over 50 ms`;\
+  return r.end > 20000 && (cpu === null || cpu < 6.5); })()";
+
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
 
@@ -979,16 +989,23 @@ fn desktop() -> Vec<Step> {
         s("MailCompose", "__w.click('.cmd.new')", ".compose textarea"),
         s("MailAddresses", "__w.click('.compose-bar .ghost', 'Discard'); setTimeout(() => __w.click('.folder.manage'), 600)", ".addresses .addr-row"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
-        s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0"),
+        s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),
         // the grid uses the whole window: its scroll bar at the window's
         // right edge and bottom, the photos inside it, clear of the bar
         s("PhotosEdge", "", "=(() => { const sc = document.querySelector('.ph-scroll'); const r = sc.getBoundingClientRect(); const tiles = [...sc.querySelectorAll('.ph-tile')].map((t) => t.getBoundingClientRect().right); const right = Math.max(...tiles); window.__note = `scroller ${Math.round(r.left)}-${Math.round(r.right)} of ${innerWidth}, bottom ${Math.round(r.bottom)} of ${innerHeight}, photos end at ${Math.round(right)}`; return r.right >= innerWidth - 1 && r.bottom >= innerHeight - 1 && right <= r.right - 12 && document.querySelector('#view').scrollHeight <= document.querySelector('#view').clientHeight; })()"),
         // camera raw files show their own pictures, never a marked tile
-        s("PhotosRaw", "", "=(() => { const sc = document.querySelector('.ph-scroll'); const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); const i = parseInt(t.dataset.id.slice(32), 16); return r.bottom > v.top && r.top < v.bottom && i % 41 === 7 && i % 37 !== 5; }); const drawn = on.filter((t) => !t.classList.contains('none') && t.querySelector('img')?.naturalWidth > 0); window.__note = `${on.length} raw files on screen, ${drawn.length} with their own picture`; return on.length > 0 && drawn.length === on.length; })()"),
+        s("PhotosRaw", "", "=(() => { const sc = document.querySelector('.ph-scroll'); const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); const i = parseInt(t.dataset.id.slice(32), 16); return r.bottom > v.top && r.top < v.bottom && i % 41 === 7 && i % 37 !== 5; }); const drawn = on.filter((t) => !t.classList.contains('none') && (t.querySelector('canvas')?.width ?? t.querySelector('img')?.naturalWidth) > 0); window.__note = `${on.length} raw files on screen, ${drawn.length} with their own picture`; return on.length > 0 && drawn.length === on.length; })()"),
         // a fling at 50 photos a second for two seconds: no tile on screen
         // without its picture, and drawing never takes a frame
         s("PhotosFling", "(() => { window.__flung = false; window.__photos.blank = 0; window.__photos.drawMax = 0; const sc = document.querySelector('.ph-scroll'); const per = 50 / (sc.querySelectorAll('.ph-row')[0].children.length || 6) * sc.querySelector('.ph-tile').offsetHeight; const t0 = performance.now(); const step = () => { const t = performance.now() - t0; sc.scrollTop = t * per / 1000; if (t < 2000) requestAnimationFrame(step); else window.__flung = true; }; requestAnimationFrame(step); })()", "=(window.__note = `${window.__photos.blank} blank, longest draw ${window.__photos.drawMax.toFixed(1)} ms`) && window.__flung && window.__photos.blank === 0 && window.__photos.drawMax < 16"),
+        // a long scroll through thousands of photos, a steady wheel's pace
+        // then a fast fling, a set distance each frame: the web process's
+        // main thread works under 6.5 ms of its own CPU time a frame on
+        // average (its schedstat, walkCpu: the same on an idle runner as on
+        // a laptop busy with builds, whose share of a core shrinks). The
+        // frames' wall times are said, not judged: they are the machine's
+        s("PhotosScrollLoad", SCROLL_LOAD, SCROLL_LOAD_OK),
         // a plain click on the photo on screen farthest from its middle, the
         // last the grid gets ready: no hover, as on a phone
         s("PhotoOpen", "(() => { const sc = document.querySelector('.ph-scroll').getBoundingClientRect(); const mx = (sc.left + sc.right) / 2, my = (sc.top + sc.bottom) / 2; const seen = [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.top >= sc.top && r.bottom <= sc.bottom; }); const far = (t) => { const r = t.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - mx, (r.top + r.bottom) / 2 - my); }; seen.sort((a, b) => far(b) - far(a))[0].click(); })()", "=(window.__note = `open ${Math.round(window.__photoShown)} ms`) && window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
@@ -1171,18 +1188,18 @@ fn desktop() -> Vec<Step> {
         // empty places between months
         // nothing kept on this device: the first screen's packs read from
         // the boxes as they are drawn, the visible screen first
-        s("PhotosFirstPaintCold", "__w.world({ photosCold: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms with nothing kept, each month's tiles read from the boxes (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked)`) && document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100"),
-        s("PhotosImportPaint", "__w.world({ photosCold: false, photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile img').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
+        s("PhotosFirstPaintCold", "__w.world({ photosCold: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms with nothing kept, each month's tiles read from the boxes (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked)`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100"),
+        s("PhotosImportPaint", "__w.world({ photosCold: false, photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
         s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
         // the device cannot answer: the grid as last read stays, with a quiet word
-        s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile img').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile img').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
-        s("PhotosImportDone", "__w.world({ photosOpenFails: false })", "=document.querySelectorAll('.ph-tile img').length > 10 && document.querySelector('.ph-note')?.textContent === ''"),
+        s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile :is(canvas, img)').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
+        s("PhotosImportDone", "__w.world({ photosOpenFails: false })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === ''"),
         // a month whose newest photos and videos have no picture the grid
         // can draw (videos, HEIC: David's library, 2026-12-14, a screen of
         // empty space under its first month): each drawn as what it is,
         // nothing on screen left empty
-        s("PhotosNoTiles", "__w.world({ photosNoTiles: true }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc || sc.scrollTop > 0) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); const none = on.filter((t) => t.classList.contains('none')); window.__note = `${on.length} tiles on screen, ${none.length} without a picture`; return on.length > 10 && none.length > 10 && on.every((t) => t.querySelector('img') || (t.classList.contains('none') && getComputedStyle(t).backgroundColor !== 'rgba(0, 0, 0, 0)' && t.querySelector('.icon'))) && none.some((t) => t.querySelector('.ph-dur')); })()"),
-        s("PhotosNoTilesDone", "__w.world({ photosNoTiles: false }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=document.querySelectorAll('.ph-tile img').length > 10 && !document.querySelector('.ph-tile.none')"),
+        s("PhotosNoTiles", "__w.world({ photosNoTiles: true }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=(() => { const sc = document.querySelector('.ph-scroll'); if (!sc || sc.scrollTop > 0) return false; const v = sc.getBoundingClientRect(); const on = [...sc.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; }); const none = on.filter((t) => t.classList.contains('none')); window.__note = `${on.length} tiles on screen, ${none.length} without a picture`; return on.length > 10 && none.length > 10 && on.every((t) => t.querySelector('canvas, img') || (t.classList.contains('none') && getComputedStyle(t).backgroundColor !== 'rgba(0, 0, 0, 0)' && t.querySelector('.icon'))) && none.some((t) => t.querySelector('.ph-dur')); })()"),
+        s("PhotosNoTilesDone", "__w.world({ photosNoTiles: false }).then(() => import('./screens/photos/photos.js')).then((m) => { m.forgetSession(); m.forgetMonths(); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600); })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && !document.querySelector('.ph-tile.none')"),
         s("PhotoAlbums", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300); setTimeout(() => __w.click('.ph-nav button', 'Albums'), 900)", "=document.querySelectorAll('.ph-album:not([data-album])').length === 2 && document.querySelector('.ph-cover img')"),
         // shared albums (photos.md, Sharing): the list, an album, a photo,
         // adding and taking out photos, and who sees it, each timed
@@ -1200,7 +1217,7 @@ fn desktop() -> Vec<Step> {
         // Hidden asks for the device's PIN on its own page, opens with it,
         // and locks again once left
         s("HiddenAsk", "window.__hiddenClosed = false; __w.world({ needsPin: true }).then(() => __w.click('.ph-nav button', 'Hidden'))", "=document.querySelector('.ph-ask c-pin#hidden-pin') && !document.querySelector('.ph-tile') && document.querySelectorAll('.ph-veil span').length >= 40 && !document.querySelector('.ph-veil img') && (() => { const a = document.querySelector('.ph-ask').getBoundingClientRect(), m = document.querySelector('.ph-locked').getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (m.left + m.right) / 2) < 4 && Math.abs((a.top + a.bottom) / 2 - (m.top + m.bottom) / 2) < 4; })()"),
-        s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Unlock')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile img') && !document.querySelector('c-pin#hidden-pin')"),
+        s("HiddenOpen", "__w.type('#hidden-pin input', '123456'); __w.click('.ph-ask .ph-btn', 'Unlock')", "=document.querySelector('.ph-head h1')?.textContent === 'Hidden' && document.querySelector('.ph-tile :is(canvas, img)') && !document.querySelector('c-pin#hidden-pin')"),
         s("HiddenLockAgain", "__w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Hidden'), 600)", "=window.__hiddenClosed === true && document.querySelector('c-pin#hidden-pin')"),
         s("PhotoImport", "__w.click('.ph-nav button', 'Import')", "=(() => { const t = [...document.querySelectorAll('.ph-card:not([hidden]) h2')].map((h) => h.textContent); return t.join('|') === 'Ente|Google Photos' && !document.querySelector('.ph-main').textContent.includes('old system'); })()"),
         // the map (photos.md, Map): MapLibre from the app's own files, its
@@ -1739,6 +1756,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "walkTextExport" => text_export(action),
+        "walkCpu" => Ok(web_cpu()),
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
         "month" => Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32)),
@@ -1838,6 +1856,49 @@ fn walk_import(on: bool) {
             let _ = std::fs::remove_dir_all(&dir);
         }
     });
+}
+
+// The CPU time the window's web process has had, in ns: its main thread
+// (the page's scripts, style, layout and paint) and all its threads. Read
+// by PhotosScrollLoad around a scroll, so its budget is the thread's own
+// work, the same on an idle machine as on one busy with builds. Null where
+// it cannot be read (not Linux, or no such process seen). The busiest,
+// should there be more than one
+fn web_cpu() -> Value {
+    #[cfg(target_os = "linux")]
+    {
+        let ns = |task: &std::path::Path| std::fs::read_to_string(task.join("schedstat")).ok()
+            .and_then(|s| s.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()));
+        // the app's descendants (the sandbox puts a launcher between)
+        let mut parent = std::collections::HashMap::new();
+        for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
+            let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else { continue };
+            let Some(rest) = stat.rfind(')').map(|i| &stat[i + 1..]) else { continue };
+            if let Some(pp) = rest.split_whitespace().nth(1).and_then(|p| p.parse::<u32>().ok()) {
+                parent.insert(pid, pp);
+            }
+        }
+        let me = std::process::id();
+        let ours = |mut p: u32| { for _ in 0..8 { match parent.get(&p) { Some(&pp) if pp == me => return true, Some(&pp) if pp > 1 => p = pp, _ => return false } } false };
+        let mut best: Option<(u64, u64)> = None;
+        for &pid in parent.keys() {
+            let dir = std::path::PathBuf::from(format!("/proc/{pid}"));
+            let comm = std::fs::read_to_string(dir.join("comm")).unwrap_or_default();
+            if !comm.starts_with("WebKitWebProces") || !ours(pid) {
+                continue;
+            }
+            let Some(main) = ns(&dir.join("task").join(pid.to_string())) else { continue };
+            let all: u64 = std::fs::read_dir(dir.join("task")).into_iter().flatten().flatten().filter_map(|t| ns(&t.path())).sum();
+            if best.is_none_or(|(m, _)| main > m) {
+                best = Some((main, all));
+            }
+        }
+        if let Some((main, all)) = best {
+            return json!({ "main": main, "all": all });
+        }
+    }
+    Value::Null
 }
 
 // The last saved recipe, exported by the device onto `original` (a white
