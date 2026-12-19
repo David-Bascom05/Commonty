@@ -401,6 +401,12 @@ impl Engine {
                             .map(|w| w.account)
                             .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
                         let owner = hex::encode(account);
+                        // chip-ins of givers no longer members go before any
+                        // admission (and with each renewal of the names log)
+                        if matches!(req.operation.as_str(), "game-create" | "game-change" | "game-chip-in") {
+                            let policy = engine.compute_policy.clone();
+                            engine.compute.drop_chips(|g| authority::key(g).is_ok_and(|k| accounts.access(&k, Purpose::JobSubmit, now)), &policy, now)?;
+                        }
                         let shown = |e: &Engine, id: &str, k: &crate::compute::Kept| serde_json::json!({
                             "id": id, "name": k.name, "os": k.os, "image": crate::compute::image_of(k), "cpuMillis": k.res.cpu_millis, "memory": k.res.memory,
                             "running": k.running, "trashed": k.trashed,
@@ -1475,6 +1481,9 @@ impl Engine {
                     e.compute.purge_banned(&p.account, now);
                 }
             }
+            // what a member who is one no more chipped in to game servers goes
+            let policy = e.compute_policy.clone();
+            e.compute.drop_chips(|g| authority::key(g).is_ok_and(|k| accounts.access(&k, Purpose::JobSubmit, now)), &policy, now)?;
             e.state.authority_until = e.state.authority_until.max(until);
             let canceled: Vec<_> = e.state.jobs.iter()
                 .filter(|(_, j)| !matches!(j.status, JobStatus::Accepted | JobStatus::Canceled))
