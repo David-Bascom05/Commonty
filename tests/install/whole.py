@@ -29,7 +29,8 @@ with subtest("it then enrols the box, restarts it, proves it and commits"):
     import time as _t
     for _i in range(70):
         if laptop.execute("test -s /tmp/install.done")[0] == 0: break
-        print("INSTALLLOG", _i, laptop.execute("tail -c 600 /tmp/install.log")[1].replace("\n", " | "))
+        print("INSTALLLOG", _i, laptop.execute("tail -c 200 /tmp/install.log")[1].replace("\n", " | "))
+        print("LAPTOPPS", _i, laptop.execute("ps -eo pid,etimes,args | grep -E '[s]sh |[c]ommonty' | cut -c1-160; ss -tnp | grep ':22 ' | head -5")[1].replace("\n", " | "))
         _t.sleep(10)
     laptop.wait_until_succeeds("test -s /tmp/install.done", timeout=60)
     said = laptop.succeed("cat /tmp/install.log")
