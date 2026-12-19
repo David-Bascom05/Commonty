@@ -13,12 +13,12 @@ use crate::server::PieceServer;
 use crate::wire::Key;
 use commonty_movies_convert::order::{self, Kind, Order, Start};
 use commonty_storage::boxes::PieceStore;
-use commonty_storage::shared::{self, RefReader};
+use commonty_storage::shared::{self, RefReader, SharedFile};
 use commonty_transport::{Conn, Kind as PeerKind};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufReader, BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -182,7 +182,7 @@ impl Convert {
         if o.total == 0 || o.skip.checked_add(o.total).is_none_or(|end| end > stored) {
             return Err("a video longer than its file".into());
         }
-        let reader = RefReader::new(o.owner, (self.stores)(&o.owner));
+        let film = Film::new(Arc::new(file), Arc::new(RefReader::new(o.owner, (self.stores)(&o.owner))));
         let sock = std::os::unix::net::UnixStream::connect(&self.socket).map_err(|e| format!("the converter: {e}"))?;
         let mut w = BufWriter::new(sock.try_clone().map_err(|e| e.to_string())?);
         let mut r = BufReader::new(sock);
@@ -193,7 +193,7 @@ impl Convert {
                 Some((Kind::Range, b)) => {
                     let (id, at, len) = order::parse_range(&b)?;
                     let len = len.min(order::MOST_RANGE).min(o.total.saturating_sub(at));
-                    let answer = match reader.range_keyed(&file, o.skip + at, len) {
+                    let answer = match film.range(o.skip + at, len) {
                         Ok(bytes) => order::write_frame(&mut w, Kind::Bytes, &order::with_id(id, &bytes)),
                         Err(e) => order::write_frame(&mut w, Kind::RangeFailed, &order::with_id(id, e.to_string().as_bytes())),
                     };
@@ -211,6 +211,162 @@ impl Convert {
                 None => return Err("the converter stopped".into()),
             }
         }
+    }
+}
+
+// Opened chunks kept for one conversion, in bytes
+const KEEP: usize = 24 << 20;
+// read ahead of a run of reads, in bytes
+const AHEAD: u64 = 8 << 20;
+// chunks read at once from the boxes that hold them
+const READERS: usize = 4;
+
+// A conversion's film read by range from its chunks: each chunk opened
+// once and kept while ffmpeg may come back to it (its probe reads the head
+// twice and looks at the index at the end), and after a run of reads the
+// chunks next opened before they are asked, several at once. Before, each
+// range opened every chunk it touched again, one after another: from a
+// resume point 15 chunk reads for 7 chunks before the first picture, 0.5
+// to 1.4 s on a box (2026-12-19).
+struct Film {
+    starts: Vec<u64>,
+    total: u64,
+    held: Arc<(Mutex<Held>, Condvar)>,
+}
+
+#[derive(Default)]
+struct Held {
+    got: HashMap<usize, Arc<Vec<u8>>>,
+    // the kept chunks, the least lately read first
+    used: VecDeque<usize>,
+    bytes: usize,
+    // queued or being read
+    asked: HashSet<usize>,
+    queue: VecDeque<usize>,
+    failed: HashMap<usize, String>,
+    last_end: u64,
+    // bytes read in the run that ended at last_end
+    run: u64,
+    closed: bool,
+}
+
+impl Held {
+    fn want(&mut self, i: usize, first: bool) {
+        if self.got.contains_key(&i) || self.asked.contains(&i) {
+            return;
+        }
+        self.asked.insert(i);
+        if first { self.queue.push_front(i) } else { self.queue.push_back(i) }
+    }
+    fn touch(&mut self, i: usize) {
+        if let Some(p) = self.used.iter().position(|x| *x == i) {
+            self.used.remove(p);
+        }
+        self.used.push_back(i);
+    }
+}
+
+impl Film {
+    fn new(file: Arc<SharedFile>, reader: Arc<RefReader>) -> Film {
+        let mut starts = Vec::with_capacity(file.chunks.len());
+        let mut total = 0u64;
+        for c in &file.chunks {
+            starts.push(total);
+            total += c.len;
+        }
+        let held: Arc<(Mutex<Held>, Condvar)> = Arc::default();
+        for _ in 0..READERS.min(file.chunks.len()) {
+            let (held, file, reader) = (held.clone(), file.clone(), reader.clone());
+            std::thread::spawn(move || {
+                let (lock, cv) = &*held;
+                loop {
+                    let mut h = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    while h.queue.is_empty() && !h.closed {
+                        h = cv.wait(h).unwrap_or_else(|e| e.into_inner());
+                    }
+                    let Some(i) = h.queue.pop_front().filter(|_| !h.closed) else { return };
+                    drop(h);
+                    let got = reader.chunk_keyed(&file, i);
+                    let mut h = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    h.asked.remove(&i);
+                    match got {
+                        Ok(b) => {
+                            h.bytes += b.len();
+                            h.got.insert(i, Arc::new(b));
+                            h.touch(i);
+                        }
+                        Err(e) => {
+                            h.failed.insert(i, e.to_string());
+                        }
+                    }
+                    cv.notify_all();
+                }
+            });
+        }
+        Film { starts, total, held }
+    }
+
+    fn index(&self, at: u64) -> usize {
+        self.starts.partition_point(|s| *s <= at).saturating_sub(1)
+    }
+
+    // [at, at+len) of the film, cut at its end
+    fn range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
+        let end = at.saturating_add(len).min(self.total);
+        if at >= end {
+            return Ok(Vec::new());
+        }
+        let (first, last) = (self.index(at), self.index(end - 1));
+        let (lock, cv) = &*self.held;
+        let mut h = lock.lock().unwrap_or_else(|e| e.into_inner());
+        for i in (first..=last).rev() {
+            h.want(i, true);
+        }
+        // a run of reads goes on where this one ends: read ahead of it as
+        // far as it has come, up to AHEAD (a probe's jump reads no more)
+        h.run = if h.last_end == at { h.run + (end - at) } else { end - at };
+        if h.last_end == at {
+            let mut i = last + 1;
+            while i < self.starts.len() && self.starts[i] < end + h.run.min(AHEAD) {
+                h.want(i, false);
+                i += 1;
+            }
+        }
+        h.last_end = end;
+        cv.notify_all();
+        let mut out = Vec::with_capacity((end - at) as usize);
+        for (i, &start) in self.starts.iter().enumerate().take(last + 1).skip(first) {
+            let chunk = loop {
+                if let Some(b) = h.got.get(&i) {
+                    break b.clone();
+                }
+                if let Some(e) = h.failed.remove(&i) {
+                    return Err(e);
+                }
+                h = cv.wait(h).unwrap_or_else(|e| e.into_inner());
+            };
+            h.touch(i);
+            let from = (at.max(start) - start) as usize;
+            let to = (end.min(start + chunk.len() as u64) - start) as usize;
+            out.extend_from_slice(chunk.get(from..to).ok_or("a chunk shorter than named")?);
+        }
+        // the least lately read go past what is kept, never this range's
+        while h.bytes > KEEP {
+            let Some(p) = h.used.iter().position(|x| *x < first || *x > last) else { break };
+            let Some(i) = h.used.remove(p) else { break };
+            if let Some(b) = h.got.remove(&i) {
+                h.bytes -= b.len();
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Drop for Film {
+    fn drop(&mut self) {
+        let (lock, cv) = &*self.held;
+        lock.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        cv.notify_all();
     }
 }
 
