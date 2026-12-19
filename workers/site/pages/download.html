@@ -1,0 +1,81 @@
+{{> head}}
+<body class="light">
+{{> lhead}}
+<main id="main" class="wrap w1120 dlmain">
+  <h1 class="h1dl">Download Commonty</h1>
+  <p class="dlsub">Free and open source. Version <span data-r="version">{{version}}</span>, released <time data-r="date" datetime="{{dateIso}}">{{date}}</time>.</p>
+
+  <section class="rec" aria-labelledby="rec-t" data-rec hidden>
+    <div class="rec-icon" data-rec-icon></div>
+    <div class="rec-text">
+      <div class="rec-k">Recommended for this device</div>
+      <h2 class="rec-t" id="rec-t" data-rec-title></h2>
+      <div class="rec-m" data-rec-meta></div>
+    </div>
+    <div class="rec-btns">
+      <a class="dl" href="#" data-rec-file><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 3v13M6 11l6 6 6-6M4 21h16"/></svg>Download</a>
+      <a class="alt" href="#" data-rec-alt hidden></a>
+    </div>
+  </section>
+
+  <h2 class="h2dl">All platforms</h2>
+  <div class="plats">
+    <section class="plat" id="windows" aria-labelledby="p-win"
+      data-os="windows" data-title="Commonty for Windows" data-file="exe" data-meta="Installer · 64-bit" data-alt="msi" data-alt-label="Or the .msi installer">
+      <div class="plat-h">{{logo:windows11:#0078D4:30}}<div><h3 id="p-win">Windows</h3><p>10 and 11, 64-bit</p></div></div>
+      <div class="opts">
+        <a class="opt" href="{{exe_url}}" data-f="exe">Installer (.exe)<small data-s="exe">{{exe_mb}} ↓</small></a>
+        <a class="opt" href="{{msi_url}}" data-f="msi">Installer (.msi)<small data-s="msi">{{msi_mb}} ↓</small></a>
+      </div>
+    </section>
+    <section class="plat" id="macos" aria-labelledby="p-mac"
+      data-os="macos" data-title="Commonty for macOS" data-file="dmgArm" data-meta="Apple silicon" data-alt="dmgIntel" data-alt-label="Or for a Mac with an Intel chip">
+      <div class="plat-h">{{logo:apple:#1A1F1C:30}}<div><h3 id="p-mac">macOS</h3><p>Apple silicon and Intel</p></div></div>
+      <div class="opts">
+        <a class="opt" href="{{dmgArm_url}}" data-f="dmgArm">Apple silicon (.dmg)<small data-s="dmgArm">{{dmgArm_mb}} ↓</small></a>
+        <a class="opt" href="{{dmgIntel_url}}" data-f="dmgIntel">Intel (.dmg)<small data-s="dmgIntel">{{dmgIntel_mb}} ↓</small></a>
+      </div>
+    </section>
+    <section class="plat" id="linux" aria-labelledby="p-linux"
+      data-os="linux" data-title="Commonty for Linux" data-file="appimage" data-meta="AppImage · x86-64 · for recent 64-bit Linux" data-alt="deb" data-alt-label="Or the .deb for Ubuntu and Debian">
+      <div class="plat-h">{{logo:linux:#1A1F1C:30}}<div><h3 id="p-linux">Linux</h3><p>x86-64</p></div></div>
+      <div class="opts">
+        <a class="opt" href="{{appimage_url}}" data-f="appimage">AppImage<small data-s="appimage">{{appimage_mb}} ↓</small></a>
+        <a class="opt" href="{{deb_url}}" data-f="deb">Ubuntu, Debian (.deb)<small data-s="deb">{{deb_mb}} ↓</small></a>
+      </div>
+    </section>
+    <section class="plat" id="android" aria-labelledby="p-android"
+      data-os="android" data-title="Commonty for Android" data-file="apk" data-meta="APK · Android 9 and later, 64-bit ARM">
+      <div class="plat-h">{{logo:android:#34A853:30}}<div><h3 id="p-android">Android</h3><p>9 and later, 64-bit ARM</p></div></div>
+      <div class="opts">
+        <a class="opt" href="{{apk_url}}" data-f="apk">APK<small data-s="apk">{{apk_mb}} ↓</small></a>
+      </div>
+    </section>
+  </div>
+
+  <div class="after">
+    <section aria-labelledby="after-h">
+      <h2 id="after-h">After installing</h2>
+      <ol>
+        <li>Open the app and choose Join with an invite.</li>
+        <li>Paste a friend's invite and pick your username.</li>
+        <li>Save your recovery key somewhere safe.</li>
+      </ol>
+      <a class="more" href="/docs/install/">Full install guide →</a>
+    </section>
+    <section aria-labelledby="check-h">
+      <h2 id="check-h">Check your download</h2>
+      <p>Updates are checked by the app. For this first download, compare the fingerprint (SHA-256):</p>
+      <pre class="sums" tabindex="0" aria-label="SHA-256 fingerprints" data-sums>{{sums}}</pre>
+    </section>
+  </div>
+
+  <section class="dlfoot" aria-label="More">
+    <p><b>Have a spare computer?</b> Turn it into a box.</p>
+    <nav aria-label="Releases"><a class="plain" href="/box/">Run a box →</a><a class="plain" href="{{notes}}" data-r="notes">Release notes →</a><a class="plain" href="https://github.com/David-Bascom05/Commonty/releases?q=app-v">Older versions →</a></nav>
+  </section>
+<script type="application/json" data-release>{{{releaseJson}}}</script>
+</main>
+{{> foot-light}}
+</body>
+</html>

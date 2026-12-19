@@ -248,6 +248,7 @@ in
     shellcheck --shell=bash ${./no-addresses.sh}
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
+    shellcheck --shell=bash ${../workers/site/deploy.sh}
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
@@ -536,6 +537,14 @@ in
         cp ${../app/authn/src/lib.rs} links/app/authn/src/lib.rs
         cp ${../app/android/assetlinks.json} links/app/android/assetlinks.json
         HOME=$TMPDIR node --test links/workers/assetlinks/worker.test.mjs
+        # commonty.org: built from its pages, the docs and the app's fonts
+        mkdir -p site/workers/site site/docs site/app/web
+        cp -r ${../workers/site}/. site/workers/site/
+        cp -r ${../docs/guide} site/docs/guide
+        cp -r ${../docs/policies} site/docs/policies
+        cp -r ${../app/web/fonts} site/app/web/fonts
+        chmod -R u+w site
+        HOME=$TMPDIR node --test site/workers/site/worker.test.mjs
         touch $out
       '';
 

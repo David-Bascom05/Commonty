@@ -1,0 +1,272 @@
+// Builds commonty.org into a folder of static files:
+//   node build.mjs <out> <release.json>
+// release.json is release.mjs's shape (deploy.sh fetches it). Pages are
+// pages/*.html with {{key}} (escaped), {{{key}}} (as is), {{> partial}} and
+// {{logo:<name>:<colour>:<size>}}; the docs are docs/guide/*.md and the
+// policy docs/policies/privacy.md, in the small Markdown below
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { headersFile } from "./headers.mjs";
+import { KINDS, REPO, longDate, megabytes } from "./release.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, "..", "..");
+const EDIT = `https://github.com/${REPO}/edit/main/`;
+
+export const escape = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// ---- Markdown: headings, paragraphs, lists, fenced code, a "> " note,
+// **bold**, *em*, `code` and [links](url), the site's own written in full
+// (https://commonty.org/...) so the repository's link check passes them;
+// nothing else is meant to be in it
+function inline(text) {
+  const parts = text.split(/(`[^`]+`)/);
+  return parts.map((p) => {
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 1) return `<code>${escape(p.slice(1, -1))}</code>`;
+    return escape(p)
+      .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+      .replace(/\*(.+?)\*/g, "<em>$1</em>")
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => `<a href="${u.replace(/^https:\/\/commonty\.org\//, "/")}">${t}</a>`);
+  }).join("");
+}
+
+export const slug = (s) => s.toLowerCase().replace(/<[^>]+>/g, "").replace(/&[a-z#0-9]+;/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+const NOTE_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#6B4510" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
+
+export function frontMatter(src) {
+  const m = /^---\n([\s\S]*?)\n---\n/.exec(src);
+  if (!m) return { meta: {}, body: src };
+  const meta = {};
+  for (const line of m[1].split("\n")) {
+    const i = line.indexOf(":");
+    if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return { meta, body: src.slice(m[0].length) };
+}
+
+// html, the h2s for "On this page", the first paragraph's text, and plain text
+export function markdown(src) {
+  const lines = src.replace(/\r/g, "").split("\n");
+  const out = [], headings = [], text = [];
+  let intro = null;
+  let i = 0;
+  const para = [];
+  const flush = () => {
+    if (!para.length) return;
+    const t = para.join(" ");
+    text.push(t);
+    out.push(intro === null && !headings.length ? `<p class="intro">${inline(t)}</p>` : `<p>${inline(t)}</p>`);
+    if (intro === null) intro = t;
+    para.length = 0;
+  };
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      flush();
+      const code = [];
+      for (i++; i < lines.length && !lines[i].startsWith("```"); i++) code.push(lines[i]);
+      if (i >= lines.length) throw new Error("unclosed code block");
+      out.push(`<pre><code>${escape(code.join("\n"))}</code></pre>`);
+      text.push(code.join(" "));
+      i++;
+      continue;
+    }
+    const h = /^(#{2,3}) (.+)$/.exec(line);
+    if (h) {
+      flush();
+      const level = h[1].length, html = inline(h[2]), id = slug(html);
+      if (level === 2) headings.push({ id, html });
+      out.push(`<h${level} id="${id}">${html}</h${level}>`);
+      text.push(h[2]);
+      i++;
+      continue;
+    }
+    if (line.startsWith("> ")) {
+      flush();
+      const note = [];
+      for (; i < lines.length && lines[i].startsWith("> "); i++) note.push(lines[i].slice(2));
+      out.push(`<div class="note" role="note">${NOTE_ICON}<p>${inline(note.join(" "))}</p></div>`);
+      text.push(note.join(" "));
+      continue;
+    }
+    const li = /^(- |\d+\. )/.exec(line);
+    if (li) {
+      flush();
+      const ordered = li[1] !== "- ";
+      const items = [];
+      for (; i < lines.length && /^(- |\d+\. )/.test(lines[i]); i++) {
+        let item = lines[i].replace(/^(- |\d+\. )/, "");
+        for (; i + 1 < lines.length && /^ {2,}\S/.test(lines[i + 1]); i++) item += " " + lines[i + 1].trim();
+        items.push(item);
+      }
+      const tag = ordered ? "ol" : "ul";
+      out.push(`<${tag}>${items.map((x) => `<li>${inline(x)}</li>`).join("")}</${tag}>`);
+      text.push(items.join(" "));
+      continue;
+    }
+    if (/^# /.test(line)) throw new Error(`use front matter for the title: ${line}`);
+    if (line.trim() === "") flush();
+    else para.push(line.trim());
+    i++;
+  }
+  flush();
+  return { html: out.join("\n"), headings, intro: intro ?? "", text: text.join(" ") };
+}
+
+// ---- templates
+export function render(template, values, partials, logos) {
+  let s = template;
+  for (let n = 0; n < 5 && s.includes("{{>"); n++) {
+    s = s.replace(/\{\{> ([\w-]+)\}\}/g, (_, p) => {
+      if (!(p in partials)) throw new Error(`no partial ${p}`);
+      return partials[p].trimEnd();
+    });
+  }
+  s = s.replace(/\{\{logo:([\w-]+):(#[0-9A-Fa-f]{6}):(\d+)\}\}/g, (_, name, colour, size) => {
+    const svg = logos[name];
+    if (!svg) throw new Error(`no logo ${name}`);
+    const title = /<title>([^<]*)<\/title>/.exec(svg)[1].replace(/ 11$/, "");
+    const d = /<path d="([^"]+)"/.exec(svg)[1];
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" role="img" aria-label="${escape(title)}"><path d="${d}" fill="${colour}"/></svg>`;
+  });
+  s = s.replace(/\{\{\{(\w+)\}\}\}/g, (_, k) => {
+    if (!(k in values)) throw new Error(`no value ${k}`);
+    return values[k];
+  });
+  s = s.replace(/\{\{(\w+)\}\}/g, (_, k) => {
+    if (!(k in values)) throw new Error(`no value ${k}`);
+    return escape(values[k]);
+  });
+  if (/\{\{/.test(s)) throw new Error(`unfilled: ${/\{\{[^}]*\}\}/.exec(s)[0]}`);
+  return s;
+}
+
+const fingerprint = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 10);
+
+function readDir(dir, ext) {
+  const o = {};
+  for (const f of readdirSync(dir)) if (f.endsWith(ext)) o[f.slice(0, -ext.length)] = readFileSync(join(dir, f), "utf8");
+  return o;
+}
+
+// the release's values for the pages: <kind>_url, _mb, _name; sums
+export function releaseValues(rel) {
+  const v = { version: rel.version, date: longDate(rel.date), dateIso: rel.date.slice(0, 10), notes: rel.notes };
+  for (const kind of Object.keys(KINDS)) {
+    const f = rel.files[kind];
+    if (!f) throw new Error(`release has no ${kind}`);
+    v[`${kind}_url`] = f.url;
+    v[`${kind}_mb`] = megabytes(f.size);
+    v[`${kind}_name`] = f.name;
+  }
+  v.sums = Object.keys(KINDS).map((k) => `${rel.files[k].name}\n${rel.files[k].sha256}`).join("\n\n");
+  return v;
+}
+
+export function build(out, rel, { root = ROOT } = {}) {
+  const pages = readDir(join(HERE, "pages"), ".html");
+  const partials = readDir(join(HERE, "partials"), ".html");
+  const logos = readDir(join(HERE, "static"), ".svg");
+  if (existsSync(out)) rmSync(out, { recursive: true });
+  mkdirSync(join(out, "assets"), { recursive: true });
+
+  // fingerprinted assets
+  const asset = (name, bytes) => {
+    const dot = name.lastIndexOf(".");
+    const fp = `${name.slice(0, dot)}.${fingerprint(bytes)}${name.slice(dot)}`;
+    writeFileSync(join(out, "assets", fp), bytes);
+    return fp;
+  };
+  const css = asset("site.css", readFileSync(join(HERE, "static", "site.css")));
+  const js = asset("site.js", readFileSync(join(HERE, "static", "site.js")));
+  const icon = asset("icon.svg", readFileSync(join(HERE, "static", "icon.svg")));
+  // fonts keep their names: the stylesheet asks for them by name
+  const fonts = join(root, "app", "web", "fonts");
+  for (const f of ["PublicSans.woff2", "IBMPlexMono-Medium.woff2", "IBMPlexMono-SemiBold.woff2", "OFL.txt"]) {
+    copyFileSync(join(fonts, f), join(out, "assets", f));
+  }
+
+  const r = releaseValues(rel);
+  const releaseJson = JSON.stringify(rel).replace(/</g, "\\u003c");
+  const base = { ...r, css, js, icon, width: "", releaseJson };
+  const files = {};
+  const page = (path, template, values) => {
+    const html = render(pages[template], { ...base, ...values, path }, partials, logos);
+    const file = path === "/404" ? "404.html" : join(path.slice(1), "index.html");
+    files[file] = html;
+  };
+
+  page("/", "index", { title: "Commonty: keep it yours", description: "Files, photos, films, mail and code, locked on your own devices and kept on boxes in your friends' homes. Free and open source.", theme: "#070D18" });
+  page("/download/", "download", { title: "Download Commonty", description: `Commonty ${rel.version} for Windows, macOS, Linux and Android. Free and open source.`, theme: "#16304F", width: "w1120" });
+  page("/box/", "box", { title: "Run a box · Commonty", description: "Turn a spare computer into a box for your Commonty.", theme: "#070D18", width: "w1180" });
+  page("/privacy/", "privacy", { title: "Privacy · Commonty", description: "What nobody but you can read, and the few things that can be seen.", theme: "#070D18", width: "w1100" });
+  page("/404", "404", { title: "Not found · Commonty", description: "This page doesn't exist.", theme: "#070D18" });
+
+  // the policy
+  const policySrc = readFileSync(join(root, "docs", "policies", "privacy.md"), "utf8");
+  const pol = frontMatter(policySrc);
+  const polMd = markdown(pol.body);
+  page("/privacy/policy/", "policy", { title: `${pol.meta.title} · Commonty`, description: pol.meta.description, theme: "#16304F", heading: pol.meta.title, body: polMd.html, width: "w1120" });
+
+  // the docs, in their sections' and their own order
+  const guideDir = join(root, "docs", "guide");
+  const docs = readdirSync(guideDir).filter((f) => f.endsWith(".md")).map((f) => {
+    const { meta, body } = frontMatter(readFileSync(join(guideDir, f), "utf8"));
+    for (const k of ["title", "section", "order", "description"]) if (!meta[k]) throw new Error(`${f} has no ${k}`);
+    const filled = body.replace(/\{\{(\w+)\}\}/g, (_, k) => {
+      if (!(k in r)) throw new Error(`${f}: no value ${k}`);
+      return r[k];
+    });
+    const md = markdown(filled);
+    return { file: f, slug: f.slice(0, -3), ...meta, order: Number(meta.order), md };
+  });
+  const sections = [];
+  for (const d of docs) if (!sections.includes(d.section)) sections.push(d.section);
+  const sectionOrder = (s) => Math.min(...docs.filter((d) => d.section === s).map((d) => d.order));
+  sections.sort((a, b) => sectionOrder(a) - sectionOrder(b));
+  const ordered = sections.flatMap((s) => docs.filter((d) => d.section === s).sort((a, b) => a.order - b.order));
+  const index = [];
+  ordered.forEach((d, n) => {
+    const href = `/docs/${d.slug}/`;
+    const nav = sections.map((s) => `    <h2>${escape(s)}</h2>\n    <ul>${ordered.filter((x) => x.section === s).map((x) =>
+      `<li><a href="/docs/${x.slug}/"${x === d ? ' aria-current="page"' : ""}>${escape(x.title)}</a></li>`).join("")}</ul>`).join("\n");
+    const toc = d.md.headings.length
+      ? `    <ul>${d.md.headings.map((h) => `<li><a href="#${h.id}">${h.html}</a></li>`).join("")}</ul>`
+      : "";
+    const prev = ordered[n - 1], next = ordered[n + 1];
+    page(href, "doc", {
+      title: `${d.title} · Commonty Docs`, description: d.description, theme: "#16304F",
+      heading: d.title, section: d.section, body: d.md.html, nav, toc,
+      prev: prev ? `<a href="/docs/${prev.slug}/">← ${escape(prev.title)}</a>` : "",
+      next: next ? `<a href="/docs/${next.slug}/">Next: ${escape(next.title)} →</a>` : "",
+      edit: `${EDIT}docs/guide/${d.file}`,
+    });
+    index.push({ title: d.title, section: d.section, url: href, summary: d.description,
+      headings: d.md.headings.map((h) => ({ id: h.id, text: h.html.replace(/<[^>]+>/g, "") })), text: d.md.text });
+  });
+  if (!ordered.length) throw new Error("no docs");
+
+  for (const [file, html] of Object.entries(files)) {
+    mkdirSync(dirname(join(out, file)), { recursive: true });
+    writeFileSync(join(out, file), html);
+  }
+  writeFileSync(join(out, "docs", "search.json"), JSON.stringify(index));
+  writeFileSync(join(out, "release.baked.json"), JSON.stringify(rel));
+  writeFileSync(join(out, "_headers"), headersFile());
+  writeFileSync(join(out, "_redirects"), `/docs/ /docs/${ordered[0].slug}/ 302\n/docs /docs/${ordered[0].slug}/ 302\n`);
+  writeFileSync(join(out, "robots.txt"), "User-agent: *\nAllow: /\n");
+  return { files: Object.keys(files), docs: ordered.map((d) => d.slug) };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [out, relFile] = process.argv.slice(2);
+  if (!out || !relFile) {
+    console.error("usage: node build.mjs <out> <release.json>");
+    process.exit(2);
+  }
+  const res = build(out, JSON.parse(readFileSync(relFile, "utf8")));
+  console.log(`built ${res.files.length} pages into ${out}`);
+}
