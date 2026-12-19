@@ -285,6 +285,9 @@ fn deploy(args: &Deploy) -> Result<()> {
         // secrets set by hand stay: USAGE_TOKEN and ACCOUNT_ID, for the
         // hourly usage check (docs/internal/cloudflare-budget.md)
         "keep_bindings": ["secret_text"],
+        // no request logs kept: Workers Logs and Logpush off
+        "observability": { "enabled": false },
+        "logpush": false,
     });
     if !made {
         metadata["migrations"] = json!({ "new_tag": "v1", "new_sqlite_classes": ["Box", "Fleet"] });
