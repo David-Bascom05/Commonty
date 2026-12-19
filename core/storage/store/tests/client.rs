@@ -1073,3 +1073,61 @@ fn a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection() {
     assert!(warned(&r, "was not noted"), "{:?}", r.warnings);
     assert!(warned(&r, "BEST EFFORT") || warned(&r, "RECOVERY COMMIT PENDING"), "{:?}", r.warnings);
 }
+
+// A box's physical home is the owner's enrollment fact, pinned on one of
+// their devices (`protect-home`), never a Worker's claim. Another device of
+// the owner (a phone recovered from the key) takes those owner-signed pins
+// from the boxes; without them every recovery commit it made failed
+// ("needs a reachable pinned bootstrap authority"), so nothing it saved was
+// ever protected.
+#[test]
+fn another_device_takes_the_owners_pinned_homes_and_commits_recovery() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    let stores: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::retaining(256 << 20))).collect();
+    let attach = |c: &mut Client| {
+        for (i, s) in stores.iter().enumerate() {
+            c.attach(100 + i as u64, "eu", &format!("home{i}"), &format!("box{i}"), s.clone());
+        }
+    };
+    // a fleet: a Worker says where boxes are, which pins nothing
+    attach(&mut laptop);
+    laptop.set_worker_key([5; 32]).unwrap();
+    for i in 0..3 {
+        laptop.pin_recovery_home(&format!("box{i}"), "eu", &format!("home{i}")).unwrap();
+    }
+    laptop.put("notes/a", b"one").unwrap();
+    laptop.sync().unwrap();
+    laptop.commit_recovery().unwrap();
+
+    let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+    phone.set_worker_key([5; 32]).unwrap();
+    attach(&mut phone);
+    phone.sync().unwrap();
+    assert_eq!(phone.pinned_recovery_locations().unwrap(), laptop.pinned_recovery_locations().unwrap());
+    phone.put("notes/b", b"two").unwrap();
+    phone.sync().unwrap();
+    phone.commit_recovery().unwrap();
+
+    // pins a box made up, signed by no device of the account, are never
+    // taken: a third device sees only the owner's
+    let other = tempfile::TempDir::new().unwrap();
+    let (mut stranger, _) = Client::init(&other.path().join("s"), "s").unwrap();
+    stranger.attach(900, "eu", "elsewhere", "box9", Arc::new(MemStore::retaining(1 << 20)));
+    stranger.pin_recovery_home("box9", "eu", "elsewhere").unwrap();
+    let made_up = std::fs::read(other.path().join("s/recovery-homes")).unwrap();
+    // numbered past the owner's, put on every box
+    let mut v: serde_json::Value = serde_json::from_slice(&made_up).unwrap();
+    v["seq"] = serde_json::json!(99);
+    for s in &stores {
+        s.put("recovery/homes", &serde_json::to_vec(&v).unwrap()).unwrap();
+        s.put(&format!("o/{}/recovery/homes", hex::encode(laptop.owner())), &serde_json::to_vec(&v).unwrap()).unwrap();
+    }
+    let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+    tablet.set_worker_key([5; 32]).unwrap();
+    attach(&mut tablet);
+    tablet.sync().unwrap();
+    assert!(tablet.pinned_recovery_locations().unwrap().is_empty());
+}

@@ -4292,6 +4292,8 @@ impl Client {
             self.save()?;
         }
         self.refresh_account()?;
+        // the owner's home pins, from another of their devices
+        self.adopt_home_pins();
         if self.resync || self.dir.join("resync").exists() {
             // records signed again by this device, and what boxes hold read
             // anew (a branch's records count no more); nothing re-encrypted

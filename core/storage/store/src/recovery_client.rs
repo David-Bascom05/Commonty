@@ -42,7 +42,19 @@ struct Homes {
     homes: BTreeMap<u64, (String, String)>,
     signer: String,
     signature: String,
+    // which pinning this is, counted by the owner's devices: the newest a
+    // device has seen wins (absent in pins from before it was counted)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    seq: u64,
 }
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+// where the owner's signed home pins are kept on each box, for the owner's
+// other devices
+const HOMES_NAME: &str = "recovery/homes";
 
 fn home_message(h: &Homes) -> Result<Vec<u8>, Error> {
     let mut h = h.clone(); h.signature.clear();
@@ -343,10 +355,69 @@ impl Client {
             return Err(Error::Refused("a protected home assignment cannot be silently changed; migrate its commitments first".into()));
         }
         pins.homes.insert(b.place, (region.into(), home.into()));
+        pins.seq = self.pinned_seq().max(pins.seq) + 1;
         pins.signer = hex(&self.device.public());
         pins.signature = hex(&self.device.sign(&home_message(&pins)?));
-        atomic_write(&self.dir, "recovery-homes", &serde_json::to_vec(&pins).map_err(|_| Error::Corrupt("home pins"))?, self.faults.as_deref())?;
+        let bytes = serde_json::to_vec(&pins).map_err(|_| Error::Corrupt("home pins"))?;
+        atomic_write(&self.dir, "recovery-homes", &bytes, self.faults.as_deref())?;
+        // the owner's other devices take them from the boxes (adopt_home_pins)
+        for store in self.stores.values() {
+            let _ = store.put(HOMES_NAME, &bytes);
+        }
         Ok(())
+    }
+
+    // the seq of the pins this device holds; 0 for none
+    fn pinned_seq(&self) -> u64 {
+        fs::read(self.dir.join("recovery-homes")).ok()
+            .and_then(|b| serde_json::from_slice::<Homes>(&b).ok())
+            .map_or(0, |h| h.seq)
+    }
+
+    // pins signed by a device of this account, else none
+    fn checked_pins(&self, bytes: &[u8]) -> Option<Homes> {
+        let pins: Homes = serde_json::from_slice(bytes).ok()?;
+        let signer: [u8; 32] = hex::decode(&pins.signer).ok()?.try_into().ok()?;
+        let sig: [u8; 64] = hex::decode(&pins.signature).ok()?.try_into().ok()?;
+        (self.account.signers().accepts(&signer) && crate::keys::verify(&signer, &home_message(&pins).ok()?, &sig)).then_some(pins)
+    }
+
+    /// The owner's home pins, as another of their devices signed them: taken
+    /// from the boxes when newer than this device's, and this device's put
+    /// back where a box lacks them. A box can withhold newer pins, never make
+    /// up any: only pins a device of the account signed count.
+    pub(crate) fn adopt_home_pins(&mut self) {
+        let mine = self.pinned_seq();
+        let mut newest: Option<(Homes, Vec<u8>)> = None;
+        let mut behind = Vec::new();
+        for (place, store) in &self.stores {
+            match store.get(HOMES_NAME).ok().and_then(|b| self.checked_pins(&b).map(|h| (h, b))) {
+                Some((h, b)) => {
+                    if h.seq < mine {
+                        behind.push(*place);
+                    }
+                    if newest.as_ref().is_none_or(|(n, _)| h.seq > n.seq) {
+                        newest = Some((h, b));
+                    }
+                }
+                None => behind.push(*place),
+            }
+        }
+        if let Some((h, bytes)) = newest.filter(|(h, _)| h.seq > mine) {
+            if self.protection_established() && self.home_pins().is_ok_and(|old| old.homes.iter().any(|(p, v)| h.homes.get(p).is_some_and(|n| n != v))) {
+                eprintln!("storage: newer home pins move a protected home; kept this device's (migrate its commitments first)");
+                return;
+            }
+            let _ = atomic_write(&self.dir, "recovery-homes", &bytes, self.faults.as_deref());
+        } else if mine > 0 {
+            if let Ok(bytes) = fs::read(self.dir.join("recovery-homes")) {
+                for place in behind {
+                    if let Some(store) = self.stores.get(&place) {
+                        let _ = store.put(HOMES_NAME, &bytes);
+                    }
+                }
+            }
+        }
     }
 
     fn home_pins(&self) -> Result<Homes, Error> {
