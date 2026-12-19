@@ -1265,6 +1265,8 @@ test('new box record slots are rationed, and the fleet\'s owner clears a flood',
   // the test's calls all come from one (unknown) address: three a day
   for (let n = 0; n < 3; n += 1) assert.equal((await call(slot(n), 'mine-put', { id: id(n), slot: slot(n).pub, sealed }))[0], 200);
   assert.equal((await call(slot(3), 'mine-put', { id: id(3), slot: slot(3).pub, sealed }))[0], 403);
+  // the ration is counted in memory: no address, keyed or not, is written
+  assert.deepEqual([...env.STORAGE.get('fleet').kept.keys()].filter((k) => k.startsWith('minerate:')), []);
   // changing a slot one holds is not rationed
   assert.equal((await call(slot(0), 'mine-put', { id: id(0), slot: slot(0).pub, sealed: 'cd'.repeat(259) }))[0], 200);
   // a day on, more from the address

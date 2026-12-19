@@ -18,6 +18,8 @@ name = "commonty-users"
 main = "build/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = false
+# no request logs kept: Workers Logs and Logpush off
+logpush = false
 
 routes = [{ pattern = "users.commonty.org", custom_domain = true }]
 
@@ -50,3 +52,7 @@ ROOT_ASK = "closed"
 [[services]]
 binding = "MAIL"
 service = "commonty-mail-v2"
+
+# Workers Logs off: no request, address or console line is kept
+[observability]
+enabled = false

@@ -250,6 +250,9 @@ fn deploy(args: &Deploy) -> Result<()> {
             { "type": "kv_namespace", "name": "STATE", "namespace_id": args.kv },
             { "type": "plain_text", "name": "ADMIN_KEYS", "text": keys.join("\n") },
         ],
+        // no request logs kept: Workers Logs and Logpush off
+        "observability": { "enabled": false },
+        "logpush": false,
     })
     .to_string();
     let token = fs::read_to_string(&args.token_file).context("reading the token")?;
