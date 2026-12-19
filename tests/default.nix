@@ -485,6 +485,9 @@ in
         nativeBuildInputs = [
           pkgs.openssh
           pkgs.nodejs
+          # commonty.org's app/sign-sums.sh, run for real
+          pkgs.minisign
+          pkgs.python3
         ];
       }
       ''
@@ -548,7 +551,7 @@ in
         cp ${../app/sign-sums.sh} site/app/sign-sums.sh
         cp ${../app/tauri/tauri.conf.json} site/app/tauri/tauri.conf.json
         chmod -R u+w site
-        HOME=$TMPDIR node --test site/workers/site/worker.test.mjs
+        HOME=$TMPDIR REQUIRE_MINISIGN=1 node --test site/workers/site/worker.test.mjs
         touch $out
       '';
 

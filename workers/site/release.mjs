@@ -157,22 +157,23 @@ export async function latest({ key, minimum = FLOOR, fetcher = fetch, log = () =
   for (const [kind, name] of Object.entries(kinds(version))) {
     const a = assets.get(name);
     if (!a) throw new Error(`${tag} has no ${name}`);
-    let sha256;
-    if (sums) {
-      // the signed manifest names every file offered
-      if (!sums.has(name)) throw new Error(`${SUMS} does not name ${name}`);
-      sha256 = sums.get(name);
-    } else {
-      // before it, each file is checked against its own updater signature
-      if (!assets.has(`${name}.sig`)) throw new Error(`${name} has no signature`);
-      const d = await digests(fetcher, `${base}/${name}`);
+    // every file is fetched and hashed here: the signed manifest's entry, the
+    // file's own signature where it has one, its size and GitHub's digest
+    // must all agree with the bytes
+    const github = /^sha256:([0-9a-f]{64})$/.exec(a.digest ?? "")?.[1];
+    if (!github) throw new Error(`${name}: GitHub has no SHA-256 for it`);
+    const hasSig = assets.has(`${name}.sig`);
+    if (!sums && !hasSig) throw new Error(`${name} has no signature`);
+    if (sums && !sums.has(name)) throw new Error(`${SUMS} does not name ${name}`);
+    const d = await digests(fetcher, `${base}/${name}`);
+    if (d.size !== a.size) throw new Error(`${name}: ${d.size} bytes, GitHub says ${a.size}`);
+    if (sums && sums.get(name) !== d.sha256) throw new Error(`${name} is not the file ${SUMS} names`);
+    if (hasSig) {
       const f = checkSigned((await bytes(fetcher, `${base}/${name}.sig`)).toString("utf8"), pk, { blake: d.blake });
       if (f.file !== name || f.version !== `${version}.0`) throw new Error(`${name}'s signature names ${f.file} ${f.version}`);
-      if (d.size !== a.size) throw new Error(`${name}: ${d.size} bytes, GitHub says ${a.size}`);
-      sha256 = d.sha256;
     }
-    const github = /^sha256:([0-9a-f]{64})$/.exec(a.digest ?? "")?.[1];
-    if (github && github !== sha256) throw new Error(`${name}: GitHub's SHA-256 is not the signed file's`);
+    if (github !== d.sha256) throw new Error(`${name}: GitHub's SHA-256 is not the signed file's`);
+    const sha256 = d.sha256;
     log(`${name}: signed`);
     files[kind] = { name, size: a.size, sha256, url: `${base}/${name}` };
   }

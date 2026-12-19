@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, statSync, existsSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import worker from "./worker.js";
@@ -8,6 +9,8 @@ import { latest, INDEX, KINDS, SUMS_SINCE, kinds } from "./release.mjs";
 import { build, markdown, render } from "./build.mjs";
 import { CSP } from "./headers.mjs";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+
+const hasMinisign = () => spawnSync("minisign", ["-v"]).status === 0;
 
 // app-v0.12's file names on GitHub, as published
 const fixture = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.url), "utf8"));
@@ -151,7 +154,98 @@ test("from SUMS_SINCE a signed SHA256SUMS is required, names every file, and giv
     w.files.set("SHA256SUMS", Buffer.from(text));
     w.files.set("SHA256SUMS.sig", Buffer.from(signed(key, w.files.get("SHA256SUMS"), "timestamp:1\tfile:SHA256SUMS\tversion:0.13.0")));
   }, /does not name Commonty_0.13.0_x64.dmg/);
-  await refused((w) => { w.files.set("Commonty_0.13.0_x64.dmg", Buffer.from("swapped")); w.release.assets = undefined; }, /GitHub's SHA-256 is not the signed file's/);
+  // a file swapped after the manifest was signed, GitHub's digest following it
+  await refused((w) => { w.files.set("Commonty_0.13.0_x64.dmg", Buffer.from("swapped")); }, /Commonty_0.13.0_x64.dmg is not the file SHA256SUMS names/);
+  // a manifest signed over a package that is not the one its own signature covers
+  await refused((w) => {
+    w.files.set("Commonty_0.13.0_amd64.deb", Buffer.from("another build"));
+    const lines = Object.values(kinds(v)).map((n) => `${createHash("sha256").update(w.files.get(n)).digest("hex")}  ${n}`);
+    w.files.set("SHA256SUMS", Buffer.from(lines.join("\n") + "\n"));
+    w.files.set("SHA256SUMS.sig", Buffer.from(signed(key, w.files.get("SHA256SUMS"), "timestamp:1\tfile:SHA256SUMS\tversion:0.13.0")));
+  }, /not signed with the update key/);
+  // GitHub without a digest for a file
+  await refused((w) => {
+    w.release.assets = [...w.files].map(([name, body]) => ({ name, size: body.length, browser_download_url: `${base(v)}/${name}` }));
+  }, /GitHub has no SHA-256/);
+  // a size that is not the bytes'
+  await refused((w) => {
+    w.release.assets = [...w.files].map(([name, body]) => ({ name, size: body.length + 1,
+      digest: `sha256:${createHash("sha256").update(body).digest("hex")}`, browser_download_url: `${base(v)}/${name}` }));
+  }, /bytes, GitHub says/);
+});
+
+test("app/sign-sums.sh signs only verified files, and its SHA256SUMS passes the deploy's check", { skip: !hasMinisign() && !process.env.REQUIRE_MINISIGN && "no minisign on PATH" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sums-"));
+  const run = (args, opts = {}) => spawnSync(args[0], args.slice(1), { encoding: "utf8", ...opts });
+  // a minisign key with no password, and its public half as Tauri keeps it
+  assert.equal(run(["minisign", "-G", "-E", "-W", "-p", join(dir, "k.pub"), "-s", join(dir, "k.sec")]).status, 0);
+  writeFileSync(join(dir, "update.key"), readFileSync(join(dir, "k.sec")).toString("base64"));
+  const pub = readFileSync(join(dir, "k.pub")).toString("base64");
+  const files = join(dir, "files");
+  mkdirSync(files);
+  const v = "0.13";
+  const digests = {};
+  for (const name of Object.values(kinds(v))) {
+    writeFileSync(join(files, name), `the bytes of ${name}`);
+    digests[name] = createHash("sha256").update(`the bytes of ${name}`).digest("hex");
+    if (name.endsWith(".dmg")) continue;
+    assert.equal(run(["minisign", "-S", "-s", join(dir, "k.sec"), "-m", join(files, name), "-x", join(dir, "s"),
+      "-t", `timestamp:1\tfile:${name}\tversion:${v}.0`]).status, 0);
+    writeFileSync(join(files, `${name}.sig`), readFileSync(join(dir, "s")).toString("base64"));
+  }
+  // GitHub, as `gh api` answers for the disk images CI uploaded
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const ghAnswer = join(dir, "gh-answer");
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec python3 -c 'import json,sys; q=sys.argv[1]; d=json.load(open(sys.argv[2])); n=q.split("== \\"")[1].split("\\"")[0]; print(d.get(n, ""))' "$4" ${ghAnswer}\n`, { mode: 0o755 });
+  const sign = (answer = "y\n") => run(["bash", new URL("../../app/sign-sums.sh", import.meta.url).pathname, files, v, join(dir, "update.key")],
+    { input: answer, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COMMONTY_UPDATE_PUBKEY: pub } });
+  writeFileSync(ghAnswer, JSON.stringify(Object.fromEntries(Object.entries(digests).map(([n, h]) => [n, `sha256:${h}`]))));
+
+  // shown, then refused without "y"
+  let r = sign("n\n");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stdout, /Commonty_0\.13\.0_x64\.dmg/);
+  assert.ok(!existsSync(join(files, "SHA256SUMS")));
+  // a package whose signature is for another version
+  const deb = `Commonty_${v}.0_amd64.deb`;
+  const goodDeb = readFileSync(join(files, `${deb}.sig`));
+  run(["minisign", "-S", "-s", join(dir, "k.sec"), "-m", join(files, deb), "-x", join(dir, "s"), "-t", `timestamp:1\tfile:${deb}\tversion:0.12.0`]);
+  writeFileSync(join(files, `${deb}.sig`), readFileSync(join(dir, "s")).toString("base64"));
+  r = sign();
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /its signature names/);
+  writeFileSync(join(files, `${deb}.sig`), goodDeb);
+  // a package that is not what its signature covers
+  writeFileSync(join(files, deb), "another build");
+  assert.match(sign().stderr, /not signed with the update key/);
+  writeFileSync(join(files, deb), `the bytes of ${deb}`);
+  // a disk image that is not the one CI uploaded
+  writeFileSync(join(files, `Commonty_${v}.0_x64.dmg`), "swapped");
+  assert.match(sign().stderr, /not the file CI uploaded/);
+  writeFileSync(join(files, `Commonty_${v}.0_x64.dmg`), `the bytes of Commonty_${v}.0_x64.dmg`);
+
+  r = sign();
+  assert.equal(r.status, 0, r.stderr);
+  const sums = readFileSync(join(files, "SHA256SUMS"), "utf8");
+  for (const [n, h] of Object.entries(digests)) assert.ok(sums.includes(`${h}  ${n}`), n);
+  // the deploy's check takes the release it made, with an index signed by the same key
+  const index = Buffer.from(JSON.stringify({ kind: "app", version: v, tag: `app-v${v}`, base: base(v) }));
+  writeFileSync(join(dir, "app.json"), index);
+  assert.equal(run(["minisign", "-S", "-s", join(dir, "k.sec"), "-m", join(dir, "app.json"), "-x", join(dir, "s"), "-t", "x"]).status, 0);
+  const indexSig = readFileSync(join(dir, "s")).toString("base64");
+  const served = new Map(readdirSync(files).map((n) => [n, readFileSync(join(files, n))]));
+  const release = { tag_name: `app-v${v}`, published_at: "2026-12-20T00:00:00Z", assets: [...served].map(([name, body]) => ({ name, size: body.length,
+    digest: `sha256:${createHash("sha256").update(body).digest("hex")}` })) };
+  const fetcher = async (url) => {
+    if (url === INDEX) return new Response(index);
+    if (url === `${INDEX}.sig`) return new Response(indexSig);
+    if (url.startsWith(API)) return Response.json(release);
+    const name = url.slice(base(v).length + 1);
+    return served.has(name) ? new Response(served.get(name)) : new Response("no", { status: 404 });
+  };
+  const got = await latest({ key: pub, fetcher });
+  assert.equal(got.files.macIntel.sha256, digests[`Commonty_${v}.0_x64.dmg`]);
 });
 
 test("app/sign-sums.sh signs exactly the files the site offers from SUMS_SINCE", () => {
