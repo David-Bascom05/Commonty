@@ -171,11 +171,11 @@ function pumpTiles() {
     const r = waiting.shift();
     r.waiting = false;
     decodingTiles++;
-    const w = tileWorker();
-    if (!w) { byWindow(r); continue; }
+    if (!tileWorker()) { byWindow(r); continue; }
     const job = ++jobs;
     asked.set(job, r);
-    w.postMessage({ job, url: r.url, px: r.px });
+    // the app's one message to a worker of its own (audit.rs, OWN_WORKER_CALLS)
+    worker.postMessage({ job, url: r.url, px: r.px });
   }
 }
 // a tile's picture, `px` device pixels square: a canvas, an <img> where no
