@@ -15,11 +15,17 @@ def waits_saying(machine, text):
 
 
 def types_at_prompt(machine, text):
-    # only once the next prompt shows: the asking agent drops what was typed
-    # before it opened the line, and the box can take a while between saying
-    # why it waits and asking (it reports the wait first)
+    # only once the next question is open: the asking agent drops what was
+    # typed before it opened the line, and the box can take a while between
+    # saying why it waits and asking (it reports the wait first). The prompt
+    # ends no line, and the driver reads whole lines: it would see the prompt
+    # only when the box gives up on it and asks again, and the key typed then
+    # was lost. The agent's own line about the query does end, at its start
     seen = len(machine.get_console_log())
-    retry(lambda _: "Disk key, or wait:" in machine.get_console_log()[seen:], 300)
+    retry(lambda _: "Starting password query on /dev/ttyS0" in machine.get_console_log()[seen:], 300)
+    # the agent opens the line just after it says so; the box asks again
+    # only after five seconds
+    __import__("time").sleep(1)
     machine.send_console(text + "\n")
 
 
