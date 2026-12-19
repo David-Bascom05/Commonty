@@ -42,8 +42,27 @@ jobs:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
             http-connections = 32
+      # a test whose box is a container runs its driver as root, as vm.yml does
+      - id: kind
+        env:
+          CHECK: ${{ inputs.check }}
+        run: |
+          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
       - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
+        if: steps.kind.outputs.container != 'true'
         env:
           CHECK: ${{ inputs.check }}
         # once: a failure is the answer
         run: nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
+      - name: ${{ inputs.check }}, the box a container
+        if: steps.kind.outputs.container == 'true'
+        env:
+          CHECK: ${{ inputs.check }}
+        run: |
+          sudo modprobe zfs
+          sudo mkdir -p /var/lib/commonty-test-zfs
+          sudo apt-get install -y -qq systemd-container
+          nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
+          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
+          sudo systemd-run --scope --quiet -p Delegate=yes --setenv=LOGFILE=/dev/null \
+            --setenv=TMPDIR="$RUNNER_TEMP" "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
