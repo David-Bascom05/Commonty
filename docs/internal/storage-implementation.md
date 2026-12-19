@@ -80,10 +80,13 @@ authority") and nothing it saved was protected. Pins are now numbered,
 signed by a device of the account, put on the boxes and taken by the
 owner's other devices at their sync
 (`another_device_takes_the_owners_pinned_homes_and_commits_recovery`).
-Only pins a current device of the account signed count; after a revoke,
-hand-over or resync the remaining device signs them again; pinning first
-takes the other devices' pins; once protected, no pins move or drop a
-pinned home (the `pins::` tests). The phone in storage-speed-net now has
+Only pins a current device of the account signed count, and a device
+never takes pins numbered below the highest it ever held (a replay). A
+revoke, hand-over or take-back first takes the newest pins while their
+signer is still accepted, then the device signs them again; pins a device
+taken out as hostile signed are set aside for the owner to pin again.
+Pinning first takes the other devices' pins; once protected, no pins move
+or drop a pinned home (the `pins::` and `pin_tests` tests). The phone in storage-speed-net now has
 the pins; recovered from the key, it needs protected admission, which the
 test's one home cannot give, so its saves wait, by design.
 

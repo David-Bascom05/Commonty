@@ -1243,4 +1243,71 @@ mod pins {
         laptop.sync().unwrap();
         laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
     }
+
+    // Pins below any this device ever took are a replay, never taken, even
+    // when the pins it holds were signed by a device revoked since
+    #[test]
+    fn older_pins_are_never_taken_back() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        phone.pin_recovery_home("box0", "eu", "home0").unwrap();
+        let old = s[0].get("recovery/homes").unwrap();
+        laptop.sync().unwrap();
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+        laptop.pin_recovery_home("box2", "eu", "home2").unwrap();
+        let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+        attach(&mut tablet, &s);
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
+        // the laptop is revoked elsewhere; the boxes hand the tablet the
+        // phone's first pins again (still signed by a device of the account)
+        phone.revoke("laptop").unwrap();
+        let resigned = s[0].get("recovery/homes").unwrap();
+        for st in &s {
+            st.put("recovery/homes", &old).unwrap();
+        }
+        tablet.sync().unwrap();
+        // not taken: the tablet keeps the three pins it had (signed by the
+        // revoked laptop, so they count for nothing until the owner's pins
+        // signed again reach it: it fails closed meanwhile)
+        let held: serde_json::Value = serde_json::from_slice(&std::fs::read(t.path().join("tablet/recovery-homes")).unwrap()).unwrap();
+        assert_eq!(held["homes"].as_object().unwrap().len(), 3);
+        assert!(tablet.pinned_recovery_locations().is_err());
+        for st in &s {
+            st.put("recovery/homes", &resigned).unwrap();
+        }
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
+    }
+
+    // A revoke first takes the newest pins the boxes hold, while their
+    // signer is still accepted, so a pin made meanwhile on the revoked
+    // device is not lost
+    #[test]
+    fn a_revoke_keeps_the_newest_pins() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        laptop.pin_recovery_home("box0", "eu", "home0").unwrap();
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+        phone.sync().unwrap();
+        laptop.pin_recovery_home("box2", "eu", "home2").unwrap();
+        phone.revoke("laptop").unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap().len(), 3);
+        let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+        attach(&mut tablet, &s);
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
+    }
 }

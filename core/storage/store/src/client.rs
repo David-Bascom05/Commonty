@@ -1502,6 +1502,8 @@ impl Client {
 
     pub fn revoke(&mut self, name: &str) -> Result<RevokeReport, Error> {
         self.refresh_account()?;
+        // the newest home pins while their signer is still accepted
+        self.adopt_home_pins();
         // a way in another device added (a security key, a passkey) is in the
         // account, not in this device's catalog: found there by its id
         let d = match self.find_device(name) {
@@ -1572,6 +1574,9 @@ impl Client {
             }
         }
         let resigned = self.resign_records();
+        if let Err(e) = self.resign_home_pins(&[]) {
+            eprintln!("storage: home pins not signed again: {e}");
+        }
         self.save()?;
         // nothing re-encrypted (storage.md, Key hierarchy, Revoking): what
         // was written before stays under its generation
@@ -1644,6 +1649,8 @@ impl Client {
         later: bool,
     ) -> Result<HandOverReport, Error> {
         self.refresh_account()?;
+        // the newest home pins while their signer is still accepted
+        self.adopt_home_pins();
         if self.account.links.is_empty() || self.account.member(&self.device.public()).is_none() {
             return Err(Error::Refused(
                 "this device is not in the account yet".into(),
@@ -1732,6 +1739,9 @@ impl Client {
             });
         }
         let resigned = self.resign_records();
+        if let Err(e) = self.resign_home_pins(&[]) {
+            eprintln!("storage: home pins not signed again: {e}");
+        }
         self.save()?;
         let rewritten = 0;
         fs::remove_file(self.dir.join("resync"))?;
@@ -1876,6 +1886,8 @@ impl Client {
                 pending: self.account_pending(),
             });
         }
+        // the newest home pins while their signer is still accepted
+        self.adopt_home_pins();
         let mut next = plan.base.resigned_from(plan.from, root.signer());
         let recovery = root.recovery_public();
         let cur = self.ring.gen(plan.base.gen())?.clone();
@@ -1912,6 +1924,11 @@ impl Client {
             }
         }
         self.resign_records();
+        // pins a device taken out signed are not carried over
+        let hostile: Vec<Key> = plan.removed.iter().map(|d| d.sign).collect();
+        if let Err(e) = self.resign_home_pins(&hostile) {
+            eprintln!("storage: {e}");
+        }
         self.save()?;
         Ok(TakeBack {
             forks: plan.forks,
@@ -1945,11 +1962,6 @@ impl Client {
             }
         }
         self.sign_keeps();
-        // the owner's home pins too: their signer may be the device just
-        // revoked or handed over from
-        if let Err(e) = self.resign_home_pins() {
-            eprintln!("storage: home pins not signed again: {e}");
-        }
         n
     }
 
@@ -4308,6 +4320,9 @@ impl Client {
                 .clear();
             self.refresh_stripes();
             self.resign_records();
+            if let Err(e) = self.resign_home_pins(&[]) {
+                eprintln!("storage: home pins not signed again: {e}");
+            }
             for b in self.cat.bundles.values_mut() {
                 if b.state == BundleState::Open && b.len > 0 {
                     b.state = BundleState::Sealed;

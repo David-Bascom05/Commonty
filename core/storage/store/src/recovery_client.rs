@@ -58,6 +58,8 @@ const HOMES_NAME: &str = "recovery/homes";
 // pins numbered further past a device's own than this are not taken: one
 // pinning a box, a few hundred boxes over a fleet's life
 const MOST_PIN_JUMP: u64 = 1 << 16;
+// the highest pin number this device ever took or made
+const PIN_FLOOR: &str = "recovery-homes-floor";
 
 fn home_message(h: &Homes) -> Result<Vec<u8>, Error> {
     let mut h = h.clone(); h.signature.clear();
@@ -366,35 +368,65 @@ impl Client {
         self.sign_and_share_pins(pins)
     }
 
-    // the pins, numbered one past any this device has, signed by this
-    // device, kept here and put on every box
+    // the pins, numbered above any this device has taken or seen accepted,
+    // signed by this device, kept here and put on every box that does not
+    // hold newer accepted ones
     fn sign_and_share_pins(&mut self, mut pins: Homes) -> Result<(), Error> {
-        pins.seq = self.pinned_seq().max(pins.seq).checked_add(1).ok_or(Error::Corrupt("home pin number exhausted"))?;
+        let seen = self.stores.values()
+            .filter_map(|s| s.get(HOMES_NAME).ok().and_then(|b| self.checked_pins(&b)))
+            .map(|h| h.seq).max().unwrap_or(0);
+        pins.seq = self.pinned_seq().max(self.pin_floor()).max(seen).max(pins.seq)
+            .checked_add(1).ok_or(Error::Corrupt("home pin number exhausted"))?;
         pins.signer = hex(&self.device.public());
         pins.signature.clear();
         pins.signature = hex(&self.device.sign(&home_message(&pins)?));
         let bytes = serde_json::to_vec(&pins).map_err(|_| Error::Corrupt("home pins"))?;
         atomic_write(&self.dir, "recovery-homes", &bytes, self.faults.as_deref())?;
+        self.raise_pin_floor(pins.seq)?;
         // the owner's other devices take them from the boxes (adopt_home_pins)
         for store in self.stores.values() {
+            if store.get(HOMES_NAME).ok().and_then(|b| self.checked_pins(&b)).is_some_and(|h| h.seq >= pins.seq) {
+                continue;
+            }
             let _ = store.put(HOMES_NAME, &bytes);
         }
         Ok(())
     }
 
-    /// After a revoke, hand-over or resync: the pins this device holds,
-    /// verified when they were taken, signed again by this device (their
-    /// signer may be the device just revoked) and put on the boxes.
-    pub(crate) fn resign_home_pins(&mut self) -> Result<(), Error> {
+    // the highest pin number this device ever took or made, whoever signed
+    // them: box pins below it are a replay, never taken
+    fn pin_floor(&self) -> u64 {
+        fs::read_to_string(self.dir.join(PIN_FLOOR)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+    }
+    fn raise_pin_floor(&self, seq: u64) -> Result<(), Error> {
+        if seq > self.pin_floor() {
+            atomic_write(&self.dir, PIN_FLOOR, seq.to_string().as_bytes(), self.faults.as_deref())?;
+        }
+        Ok(())
+    }
+
+    /// Before a revoke, hand-over or take-back changes who signs: the newest
+    /// pins the boxes hold, while their signer is still accepted. After it
+    /// (`resign_home_pins`): the pins this device holds, signed again by it
+    /// when their signer is no longer accepted. Pins a device removed as
+    /// hostile (`hostile`, a take-back's removed devices) signed are not
+    /// carried over: they are set aside, and the owner pins those homes again.
+    pub(crate) fn resign_home_pins(&mut self, hostile: &[Key]) -> Result<(), Error> {
+        self.adopt_home_pins();
         let Ok(bytes) = fs::read(self.dir.join("recovery-homes")) else { return Ok(()) };
+        if self.checked_pins(&bytes).is_some() {
+            return Ok(());
+        }
         let pins: Homes = serde_json::from_slice(&bytes).map_err(|_| Error::Corrupt("home pins"))?;
         let signer: [u8; 32] = hex::decode(&pins.signer).ok().and_then(|b| b.try_into().ok()).ok_or(Error::Corrupt("home signer"))?;
         let sig: [u8; 64] = hex::decode(&pins.signature).ok().and_then(|b| b.try_into().ok()).ok_or(Error::Corrupt("home signature"))?;
         if !crate::keys::verify(&signer, &home_message(&pins)?, &sig) {
             return Err(Error::Tampered("home assignments"));
         }
-        if signer == self.device.public() && self.checked_pins(&bytes).is_some() {
-            return Ok(());
+        if hostile.contains(&signer) {
+            atomic_write(&self.dir, "recovery-homes.unconfirmed", &bytes, self.faults.as_deref())?;
+            fs::remove_file(self.dir.join("recovery-homes"))?;
+            return Err(Error::Refused("the boxes' homes were pinned by a device taken out of the account: pin each box's home again (protect-home)".into()));
         }
         self.sign_and_share_pins(pins)
     }
@@ -460,7 +492,7 @@ impl Client {
     /// most MOST_PIN_JUMP past this device's, never moving or dropping a
     /// protected home.
     pub(crate) fn adopt_home_pins(&mut self) {
-        let mine = self.pinned_seq();
+        let mine = self.pinned_seq().max(self.pin_floor());
         let mut newest: Option<(Homes, Vec<u8>)> = None;
         let mut behind = Vec::new();
         for (place, store) in &self.stores {
@@ -481,7 +513,9 @@ impl Client {
                 eprintln!("storage: newer home pins not taken: {e}");
                 return;
             }
-            let _ = atomic_write(&self.dir, "recovery-homes", &bytes, self.faults.as_deref());
+            if atomic_write(&self.dir, "recovery-homes", &bytes, self.faults.as_deref()).is_ok() {
+                let _ = self.raise_pin_floor(h.seq);
+            }
         } else if mine > 0 {
             if let Ok(bytes) = fs::read(self.dir.join("recovery-homes")) {
                 for place in behind {
@@ -1716,5 +1750,50 @@ mod resource_tests {
         client.clock=Some(101+7*86400);client.verify_recovery_if_due().unwrap();
         assert_eq!(client.recovery_verification_status().checked_at,failed.checked_at);
         assert!(!client.protection_status().current_protected);
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use crate::boxes::{MemStore, PieceStore};
+    use crate::client::Client;
+    use std::sync::Arc;
+
+    fn stores() -> Vec<Arc<MemStore>> {
+        (0..3).map(|_| Arc::new(MemStore::retaining(256 << 20))).collect()
+    }
+    fn attach(c: &mut Client, stores: &[Arc<MemStore>]) {
+        for (i, s) in stores.iter().enumerate() {
+            c.attach(100 + i as u64, "eu", &format!("home{i}"), &format!("box{i}"), s.clone());
+        }
+        c.set_worker_key([5; 32]).unwrap();
+    }
+
+    // Pins a device removed as hostile signed are not signed again: they are
+    // set aside and the owner pins those homes again
+    #[test]
+    fn a_hostile_signers_pins_are_not_carried_over() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        laptop.pin_recovery_home("box0", "eu", "home0").unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap().len(), 1);
+        let hostile = laptop.device_key().public();
+        phone.revoke("laptop").unwrap_or_else(|e| panic!("{e}"));
+        // the revoke signed them again: a plain revoke carries them over
+        assert_eq!(phone.pinned_recovery_locations().unwrap().len(), 1);
+        // pins the hostile device signed are set aside instead
+        std::fs::copy(t.path().join("laptop/recovery-homes"), t.path().join("phone/recovery-homes")).unwrap();
+        for st in &s {
+            let _ = st.delete("recovery/homes");
+        }
+        assert!(phone.resign_home_pins(&[hostile]).is_err());
+        assert!(!t.path().join("phone/recovery-homes").exists());
+        assert!(t.path().join("phone/recovery-homes.unconfirmed").exists());
     }
 }
