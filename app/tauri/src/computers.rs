@@ -98,7 +98,7 @@ pub fn shown(c: &Value, username: &str) -> Value {
     } else {
         match (c["pending"].as_str(), c["running"] == true) {
             (Some("create" | "start" | "restore"), _) => "starting",
-            (Some("stop" | "delete"), _) => "stopping",
+            (Some("stop" | "delete" | "restart"), _) => "stopping",
             (_, true) => "running",
             _ => "stopped",
         }
@@ -114,6 +114,8 @@ pub fn shown(c: &Value, username: &str) -> Value {
         "system": gb("rootBytes"),
         "home": gb("homeBytes"),
         "state": state,
+        // the order its box has yet to answer, if any
+        "pending": c["pending"],
         "failed": c["failed"],
         // on one of the member's own boxes, or someone else's
         "ours": c["ours"] == true,
@@ -154,6 +156,114 @@ pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     })
 }
 
+/// What an AppImage's own launcher sets for the app's libraries, Python,
+/// Perl, GTK and GStreamer, and which would break any program started from
+/// it: Ubuntu's gnome-terminal is a Python script, and with the AppImage's
+/// PYTHONHOME it dies before it draws (2026-12-19, Open terminal did
+/// nothing). Path lists keep their entries outside the AppImage
+#[cfg(target_os = "linux")]
+const APPIMAGE_ONLY: &[&str] = &[
+    "APPDIR", "APPIMAGE", "ARGV0", "OWD", "GTK_THEME", "GTK_MODULES", "GDK_BACKEND", "GST_REGISTRY_REUSE_PLUGIN_SCANNER", "PYTHONDONTWRITEBYTECODE",
+];
+
+/// The environment for a program the app starts for the person, as the
+/// desktop would give it: without what an AppImage set for the app alone
+#[cfg(target_os = "linux")]
+pub fn desktop_env(vars: impl IntoIterator<Item = (String, String)>) -> (Vec<(String, String)>, Vec<String>) {
+    let vars: Vec<(String, String)> = vars.into_iter().collect();
+    let Some(dir) = vars.iter().find(|(k, _)| k == "APPDIR").map(|(_, v)| v.trim_end_matches('/').to_string()).filter(|d| d.len() > 1) else {
+        return (vars, vec![]);
+    };
+    let (mut keep, mut drop) = (vec![], vec![]);
+    for (k, v) in vars {
+        if APPIMAGE_ONLY.contains(&k.as_str()) {
+            drop.push(k);
+        } else if v.contains(&dir) {
+            let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.starts_with(&dir)).collect();
+            // a list, of which some was the system's
+            if v.contains(':') && !rest.is_empty() {
+                keep.push((k, rest.join(":")));
+            } else {
+                drop.push(k);
+            }
+        } else {
+            keep.push((k, v));
+        }
+    }
+    (keep, drop)
+}
+
+/// how long a terminal has to fail before it counts as opened: a terminal
+/// that hands the window to its server (gnome-terminal) has left by then,
+/// one that runs the window itself (xterm) is still there
+#[cfg(target_os = "linux")]
+const TERMINAL_FAILS_WITHIN: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// A started program, waited on until it fails or the time is up: Ok once
+/// it ran that long or left without an error, else what it said
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub fn started(mut child: std::process::Child, within: std::time::Duration) -> Result<(), String> {
+    use std::io::Read;
+    let until = std::time::Instant::now() + within;
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => return Ok(()),
+            Ok(Some(st)) => {
+                let mut said = String::new();
+                if let Some(mut e) = child.stderr.take() {
+                    let _ = (&mut e).take(8 << 10).read_to_string(&mut said);
+                }
+                let line = said.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").chars().take(200).collect::<String>();
+                return Err(if line.is_empty() { format!("it stopped ({st})") } else { line });
+            }
+            Ok(None) if std::time::Instant::now() >= until => {
+                // still running: its window is open; what it says read
+                // away (a full pipe would stop it) and it reaped when it ends
+                std::thread::spawn(move || {
+                    if let Some(mut e) = child.stderr.take() {
+                        let _ = std::io::copy(&mut e, &mut std::io::sink());
+                    }
+                    let _ = child.wait();
+                });
+                return Ok(());
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// The line run in the terminal: the command, and should it fail, the
+/// window kept open with its error until the person closes it
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn ssh_script() -> &'static str {
+    r#""$0" computer ssh "$1"; s=$?; if [ "$s" -ne 0 ]; then printf '\ncommonty computer ssh %s stopped (%s). Press Enter to close.\n' "$1" "$s"; read -r _; fi"#
+}
+
+/// Opens `name`'s SSH in a terminal on Linux: each terminal in turn until
+/// one opens, `cmd` the commonty command, `vars` the app's environment
+#[cfg(target_os = "linux")]
+pub fn open_terminal_linux(cmd: &std::path::Path, name: &str, terminals: Vec<(String, Vec<&'static str>)>, vars: Vec<(String, String)>) -> Result<(), String> {
+    let (vars, _) = desktop_env(vars);
+    let path = vars.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()).unwrap_or_default();
+    let mut tried = vec![];
+    for (t, how) in terminals {
+        let Some(exe) = on_path_in(&t, &path) else { continue };
+        let mut c = std::process::Command::new(&exe);
+        c.args(&how).arg("sh").arg("-c").arg(ssh_script()).arg(cmd).arg(name);
+        c.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
+        c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+        match c.spawn().map_err(|e| e.to_string()).and_then(|child| started(child, TERMINAL_FAILS_WITHIN)) {
+            Ok(()) => return Ok(()),
+            Err(e) => tried.push(format!("{t}: {e}")),
+        }
+    }
+    if tried.is_empty() {
+        return Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into());
+    }
+    Err(format!("No terminal opened. {}", tried.join("; ")))
+}
+
 /// The terminals tried, in order, each with how it takes a command: the
 /// person's own choice ($TERMINAL), then the system's default, then the
 /// usual ones
@@ -164,8 +274,8 @@ pub fn terminals(chosen: Option<String>) -> Vec<(String, Vec<&'static str>)> {
         t.push((c, vec!["-e"]));
     }
     for (name, how) in [
-        ("x-terminal-emulator", vec!["-e"]),
         ("xdg-terminal-exec", vec![]),
+        ("x-terminal-emulator", vec!["-e"]),
         ("gnome-terminal", vec!["--"]),
         ("ptyxis", vec!["--"]),
         ("kgx", vec!["--"]),
@@ -182,47 +292,66 @@ pub fn terminals(chosen: Option<String>) -> Vec<(String, Vec<&'static str>)> {
     t
 }
 
-/// Where a program is on PATH
+/// Where a program is on a PATH
 #[cfg(target_os = "linux")]
-pub fn on_path(name: &str) -> Option<std::path::PathBuf> {
+pub fn on_path_in(name: &str, path: &str) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
     let p = std::path::Path::new(name);
+    let runnable = |f: &std::path::Path| f.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
     if p.is_absolute() {
-        return p.is_file().then(|| p.to_path_buf());
+        return runnable(p).then(|| p.to_path_buf());
     }
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|f| f.is_file())
+    std::env::split_paths(path).map(|d| d.join(name)).find(|f| runnable(f))
 }
 
-/// The person's terminal, running `commonty computer ssh <name>`
+/// The person's terminal, running `commonty computer ssh <name>`; an error
+/// that says why when none opened
 pub fn open_terminal(name: &str) -> Result<(), String> {
     if !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') || name.is_empty() {
         return Err("not a computer's name".into());
     }
-    let cmd = commonty_agent::install::bin_dir().map_err(|e| e.to_string())?.join("commonty");
+    let cmd = commonty_agent::install::bin_dir().map_err(|e| e.to_string())?.join(if cfg!(windows) { "commonty.exe" } else { "commonty" });
     if !cmd.is_file() {
         return Err("Turn on Developer settings first: they put the commonty command on this computer".into());
     }
     #[cfg(target_os = "linux")]
     {
-        for (t, how) in terminals(std::env::var("TERMINAL").ok()) {
-            let Some(path) = on_path(&t) else { continue };
-            let mut c = std::process::Command::new(path);
-            c.args(&how).arg(&cmd).args(["computer", "ssh", name]);
-            c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            return c.spawn().map(|_| ()).map_err(|e| format!("{t}: {e}"));
-        }
-        Err("no terminal found on this computer".into())
+        open_terminal_linux(&cmd, name, terminals(std::env::var("TERMINAL").ok()), std::env::vars().collect())
     }
+    // a .command file opens in the person's terminal (Terminal, or the one
+    // they chose for such files) with no permission to script it asked for
     #[cfg(target_os = "macos")]
     {
-        let line = format!("'{}' computer ssh {name}", cmd.display().to_string().replace('\'', "'\\''"));
-        let script = format!("tell application \"Terminal\" to do script \"{}\"", line.replace('\\', "\\\\").replace('"', "\\\""));
-        std::process::Command::new("osascript").args(["-e", &script, "-e", "tell application \"Terminal\" to activate"])
-            .spawn().map(|_| ()).map_err(|e| e.to_string())
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join("commonty-terminal");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let file = dir.join(format!("{name}.command"));
+        let q = format!("'{}'", cmd.display().to_string().replace('\'', "'\\''"));
+        let body = format!("#!/bin/sh\nset -- {q} {name}\n{}\n", ssh_script().replace("\"$1\"", "\"$2\"").replace("\"$0\"", "\"$1\""));
+        std::fs::write(&file, body).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        let child = std::process::Command::new("/usr/bin/open").arg(&file)
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
+            .spawn().map_err(|e| format!("open: {e}"))?;
+        started(child, std::time::Duration::from_secs(5)).map_err(|e| format!("Terminal did not open: {e}"))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    // a console of its own (Windows Terminal where it is the default),
+    // opened by `start` so it has the console's own input and output, and
+    // kept open after, so an error stays to be read
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let line = format!("/D /C start \"\" cmd.exe /D /K \"\"{}\" computer ssh {name}\"", cmd.display());
+        let child = std::process::Command::new("cmd.exe").raw_arg(line).creation_flags(CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped())
+            .spawn().map_err(|e| format!("Could not open a console: {e}"))?;
+        started(child, std::time::Duration::from_secs(5)).map_err(|e| format!("The console did not open: {e}"))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = cmd;
-        Err("Open terminal is on Linux and Mac for now".into())
+        Err("Open terminal is on computers, not phones; copy the command instead".into())
     }
 }
 
@@ -319,20 +448,35 @@ impl Device {
 /// the page or a program asks (2026-12-12: a loop spent the account's daily
 /// request budget in an hour), and after a failure not again for a minute,
 /// doubling up to an hour. Between, the last answer, or the last failure.
+/// While a change this device made is under way (an order its box has not
+/// answered), every LIST_BUSY_EVERY seconds for at most BUSY_FOR after it,
+/// so the page sees a restart through as it happens
 pub const LIST_EVERY: u64 = 60;
 pub const LIST_MOST_WAIT: u64 = 3600;
+pub const LIST_BUSY_EVERY: u64 = 4;
+pub const BUSY_FOR: u64 = 600;
 
 #[derive(Default)]
 pub struct Paced {
     /// the account it is for, when it was asked, and what came
     last: Option<(String, u64, Result<Value, String>)>,
     wait: u64,
+    /// when this device last changed one, for that account
+    changed: Option<(String, u64)>,
+}
+
+/// a computer with an order on its way to its box, or being purged
+fn under_way(list: &Value) -> bool {
+    list["computers"].as_array().into_iter().flatten().any(|c| c["pending"].is_string() || c["purging"] == true)
 }
 
 impl Paced {
     pub fn get(&mut self, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
         if let Some((w, at, answer)) = &self.last {
-            if w == who && now < at.saturating_add(self.wait.max(LIST_EVERY)) {
+            let busy = answer.as_ref().is_ok_and(under_way)
+                && self.changed.as_ref().is_some_and(|(c, t)| c == who && now < t.saturating_add(BUSY_FOR));
+            let every = if busy { LIST_BUSY_EVERY } else { self.wait.max(LIST_EVERY) };
+            if w == who && now < at.saturating_add(every) {
                 return answer.clone();
             }
         }
@@ -347,6 +491,7 @@ impl Paced {
 
     /// What a change answered is the newest word: kept as the list's
     pub fn changed(&mut self, who: &str, now: u64, c: &Value) {
+        self.changed = Some((who.to_string(), now));
         if let Some((w, at, Ok(list))) = &mut self.last {
             if w == who {
                 if let Some(all) = list["computers"].as_array_mut() {
@@ -515,6 +660,59 @@ impl Device {
 mod tests {
     use super::*;
 
+    // a terminal of the test's own: a script, run as a terminal is
+    #[cfg(target_os = "linux")]
+    fn script(dir: &std::path::Path, name: &str, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let f = dir.join(name);
+        std::fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // from an AppImage: what it set for the app alone is not the terminal's
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_terminal_gets_the_desktops_environment() {
+        let v = |l: &[(&str, &str)]| l.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        let (keep, drop) = desktop_env(v(&[
+            ("APPDIR", "/tmp/.mount_Commo1"), ("APPIMAGE", "/home/d/Commonty.AppImage"), ("HOME", "/home/d"),
+            ("PYTHONHOME", "/tmp/.mount_Commo1/usr/"), ("LD_LIBRARY_PATH", "/tmp/.mount_Commo1/usr/lib/:/tmp/.mount_Commo1/lib/"),
+            ("PATH", "/tmp/.mount_Commo1/usr/bin/:/home/d/.local/bin:/usr/bin"), ("XDG_DATA_DIRS", "/tmp/.mount_Commo1/usr/share/:/usr/share"),
+            ("GTK_MODULES", "gail:atk-bridge"), ("DISPLAY", ":0"),
+        ]));
+        assert_eq!(keep, v(&[("HOME", "/home/d"), ("PATH", "/home/d/.local/bin:/usr/bin"), ("XDG_DATA_DIRS", "/usr/share"), ("DISPLAY", ":0")]));
+        assert_eq!(drop, ["APPDIR", "APPIMAGE", "PYTHONHOME", "LD_LIBRARY_PATH", "GTK_MODULES"]);
+        // not from an AppImage: as it is
+        let plain = v(&[("PATH", "/usr/bin"), ("GTK_THEME", "Adwaita:dark")]);
+        assert_eq!(desktop_env(plain.clone()), (plain, vec![]));
+    }
+
+    // the first terminal that opens runs the command; one that fails is
+    // passed over and named if none opens; none at all says so
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_terminal_runs_the_command_or_says_why_not() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let out = dir.join("out");
+        script(dir, "commonty", &format!("echo \"$@\" > {}/ran", dir.display()));
+        script(dir, "broken-term", "echo 'Fatal Python error: init_fs_encoding' >&2; exit 1");
+        script(dir, "good-term", &format!("env > {}; shift; \"$@\"", out.display()));
+        let path = format!("/tmp/.mount_X/usr/bin:{}:/usr/bin:/bin", dir.display());
+        let vars = vec![("PATH".to_string(), path), ("APPDIR".into(), "/tmp/.mount_X".into()), ("PYTHONHOME".into(), "/tmp/.mount_X/usr".into())];
+        let t = |l: &[&str]| l.iter().map(|n| (n.to_string(), vec!["-e"])).collect::<Vec<_>>();
+        let cmd = dir.join("commonty");
+        let e = open_terminal_linux(&cmd, "dev", t(&["no-such-term", "broken-term"]), vars.clone()).unwrap_err();
+        assert!(e.contains("broken-term: Fatal Python error: init_fs_encoding"), "{e}");
+        assert!(!dir.join("ran").exists());
+        open_terminal_linux(&cmd, "dev", t(&["broken-term", "good-term"]), vars.clone()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("ran")).unwrap(), "computer ssh dev\n");
+        let env = std::fs::read_to_string(&out).unwrap();
+        assert!(!env.contains("PYTHONHOME") && !env.contains("APPDIR") && !env.contains(".mount_X"), "{env}");
+        let e = open_terminal_linux(&cmd, "dev", t(&["no-such-term"]), vars).unwrap_err();
+        assert!(e.starts_with("No terminal found"), "{e}");
+    }
+
     #[test]
     fn the_key_is_in_openssh_form() {
         // RFC 8709's test key's public half
@@ -597,6 +795,43 @@ mod tests {
         p.changed("dana", start + 5, &json!({ "id": "a", "running": true }));
         let l = p.get("dana", start + 6, || panic!("not asked again")).unwrap();
         assert_eq!(l["computers"][0]["running"], true);
+    }
+
+    // a restart seen through: asked every few seconds while its orders are
+    // with its box, once a minute again once they are answered, and never
+    // faster for long however long its box takes
+    #[test]
+    fn a_change_under_way_is_followed_closely() {
+        let mut p = Paced::default();
+        let start = 1_797_000_000u64;
+        let mut asked = vec![];
+        let pending = |t: u64| if t < 30 { json!("stop") } else { Value::Null };
+        p.get("dana", start, || Ok(json!({ "computers": [{ "id": "a", "running": true }] }))).unwrap();
+        p.changed("dana", start + 1, &json!({ "id": "a", "running": true, "pending": "stop" }));
+        for t in 1..200 {
+            let _ = p.get("dana", start + t, || { asked.push(t); Ok(json!({ "computers": [{ "id": "a", "running": true, "pending": pending(t) }] })) });
+        }
+        let gaps: Vec<u64> = asked.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(asked.iter().filter(|&&t| t < 30).count() >= 6, "{asked:?}");
+        assert!(gaps.iter().all(|&g| g >= LIST_BUSY_EVERY), "{gaps:?}");
+        let after: Vec<u64> = asked.iter().copied().filter(|&t| t >= 30).collect();
+        assert!(after.len() >= 2 && after.windows(2).all(|w| w[1] - w[0] >= LIST_EVERY), "{asked:?}");
+        // a box that never answers: busy at most BUSY_FOR after the change
+        let mut p = Paced::default();
+        let mut n = 0;
+        p.changed("dana", start, &json!({ "id": "a" }));
+        for t in 0..3600 {
+            let _ = p.get("dana", start + t, || { n += 1; Ok(json!({ "computers": [{ "id": "a", "pending": "start" }] })) });
+        }
+        assert!(n <= BUSY_FOR / LIST_BUSY_EVERY + (3600 - BUSY_FOR) / LIST_EVERY + 2, "{n}");
+        // another account's change makes none of this one's busy
+        let mut p = Paced::default();
+        let mut n = 0;
+        p.changed("ravi", start, &json!({ "id": "a" }));
+        for t in 0..60 {
+            let _ = p.get("dana", start + t, || { n += 1; Ok(json!({ "computers": [{ "id": "a", "pending": "start" }] })) });
+        }
+        assert_eq!(n, 1);
     }
 
     #[test]

@@ -873,6 +873,10 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(on) = value["photosNoTiles"].as_bool() {
             PHOTOS_NO_TILES.store(on, Ordering::SeqCst);
         }
+        // the next change to a computer refused by the controller
+        if let Some(on) = value["computerRefuses"].as_bool() {
+            crate::walk_computers::REFUSES.store(on, Ordering::SeqCst);
+        }
         // stock git pushes through the walk's own agent, as through the app's
         if let Some(repo) = value["gitPush"].as_str() {
             walk_git()?.push_example(repo)?;
@@ -938,6 +942,12 @@ const HELPERS: &str = "window.__w = {\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
 };";
+
+// Restart on a computer's page, after its reset is through: the pill as
+// the click leaves it, the busy button, and each word the pill says after
+const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.querySelector('.cp-one .cp-pill')?.textContent; window.__cp = { said: [pill()] };\
+  new MutationObserver(() => { const p = pill(); if (p && p !== window.__cp.said.at(-1)) window.__cp.said.push(p); }).observe(document.querySelector('.cp-page'), { childList: true, subtree: true, characterData: true });\
+  __w.click('.cp-acts button', 'Restart'); window.__cp.clicked = pill(); window.__cp.busy = document.querySelector('.cp-acts button[aria-busy=true]')?.textContent; }, 1600)";
 
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
@@ -1414,8 +1424,16 @@ fn desktop() -> Vec<Step> {
         s("ComputerNew", "__w.click('.cp-page .cp-add'); setTimeout(() => { __w.type('.cp-new input[name=name]', 'build'); const n = document.querySelectorAll('.cp-amount input[type=number]'); n[0].value = '3.5'; n[0].dispatchEvent(new Event('change')); n[2].value = '64'; n[2].dispatchEvent(new Event('change')); __w.click('.c-popup-foot button', 'Create'); }, 200)", "=document.querySelector('.cp-one h1')?.textContent === 'build' && document.querySelector('.cp-one .cp-spec')?.textContent === 'NixOS · 3.5 cores · 4 GB · on home2' && document.querySelector('.cp-cmd code')?.textContent === '$ commonty computer ssh build' && document.querySelector('.cp-addr')?.textContent === 'build.david.internal' && document.querySelector('.cp-one .cp-warn') && !document.querySelector('.c-veil')"),
         s("ComputerRunning", "setTimeout(() => { __w.click('.cp-one .cp-back'); setTimeout(() => __w.click('.cp-card .cp-name', 'build'), 300); }, 1600)", "=document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running · ') && [...document.querySelectorAll('.cp-now .cp-bar-head .mono')].some((m) => m.textContent === '6 of 16 GB') && document.querySelectorAll('.cp-activity li').length === 5 && document.querySelector('.cp-activity li .what')?.textContent === 'Connected from this device'"),
         s("ComputerTerminal", "__w.click('.cp-connect button', 'Open terminal')", "=document.querySelector('#toast')?.hidden !== false || !document.querySelector('#toast').classList.contains('error')"),
+        // no terminal opened: said, never nothing
+        s("ComputerTerminalFails", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-connect button', 'Open terminal'))", "=document.querySelector('#toast.error')?.hidden === false && document.querySelector('#toast').textContent.startsWith('Could not open a terminal: No terminal found') && !document.querySelector('.cp-connect button').disabled"),
         s("ComputerReset", "__w.click('.cp-more'); setTimeout(() => { __w.click('.cp-menu button', 'Reset system, keep my files'); setTimeout(() => __w.click('.c-popup-foot button', 'Reset system'), 200); }, 200)", "=!document.querySelector('.c-veil') && document.querySelector('.cp-menu').hidden"),
-        s("ComputerStop", "setTimeout(() => __w.click('.cp-acts button', 'Stop'), 1600)", "=['Stopping', 'Stopped'].some((w) => document.querySelector('.cp-one .cp-pill')?.textContent.startsWith(w)) && [...document.querySelectorAll('.cp-acts button')].every((b) => b.textContent !== 'Stop')"),
+        // a restart shows at once, and as one thing (the controller's stop,
+        // then start) until it runs again; the pill's every word is kept
+        s("ComputerRestarting", COMPUTER_RESTART, "=window.__cp?.clicked === 'Restarting…' && window.__cp.busy === 'Restart' && document.querySelector('.cp-one .cp-pill .c-spin') && [...document.querySelectorAll('.cp-acts > button')].every((b) => b.disabled)"),
+        s("ComputerRestarted", "", "=(window.__note = window.__cp.said.join(' > ')) && document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running · ') && window.__cp.said[0].startsWith('Running') && window.__cp.said[1] === 'Restarting…' && window.__cp.said.slice(2).every((w) => w.startsWith('Running')) && ![...document.querySelectorAll('.cp-acts > button')].some((b) => b.disabled || b.ariaBusy)"),
+        s("ComputerRestartRefused", "__w.world({ computerRefuses: true }).then(() => __w.click('.cp-acts button', 'Restart'))", "=document.querySelector('.cp-one .cp-why')?.textContent === 'Could not restart build: that box has as many orders waiting as it takes; try again later' && document.querySelector('#toast.error')?.textContent.startsWith('Could not restart build') && document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running') && ![...document.querySelectorAll('.cp-acts > button')].some((b) => b.disabled)"),
+        s("ComputerStop", "__w.click('.cp-acts button', 'Stop'); window.__cp.stopping = document.querySelector('.cp-one .cp-pill')?.textContent", "=window.__cp.stopping === 'Stopping…' && document.querySelector('.cp-one .cp-pill')?.textContent === 'Stopped' && !document.querySelector('.cp-one .cp-why') && [...document.querySelectorAll('.cp-acts button')].every((b) => b.textContent !== 'Stop')"),
+        s("ComputerStart", "__w.click('.cp-acts button', 'Start'); window.__cp.starting = document.querySelector('.cp-one .cp-pill')?.textContent", "=window.__cp.starting === 'Starting…' && document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running') && [...document.querySelectorAll('.cp-acts > button')].some((b) => b.textContent === 'Stop' && !b.disabled)"),
         s("ComputerTrash", "__w.click('.cp-more'); setTimeout(() => { __w.click('.cp-menu button', 'Delete'); setTimeout(() => __w.click('.c-popup-foot button.danger', 'Delete'), 200); }, 200)", "=document.querySelectorAll('.cp-trash c-row').length === 2 && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("ComputerPurge", "document.querySelector('.cp-trash').open = true; __w.click('.cp-trash c-row .act', 'Purge'); setTimeout(() => __w.click('.cp-trash c-row .act.danger', 'Purge'), 200)", "=document.querySelectorAll('.cp-trash c-row').length === 1"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
