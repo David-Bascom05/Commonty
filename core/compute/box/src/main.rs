@@ -240,9 +240,19 @@ fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>) {
     }
 }
 
-/// asks on wake.sock and game.sock answered at once, at most
+/// connections on wake.sock and game.sock read at once, at most: what a
+/// game.sock ask may then do is held per server and on the box in games.rs
 const WAKE_AT_ONCE: usize = 8;
-const GAME_AT_ONCE: usize = 8;
+const GAME_AT_ONCE: usize = 32;
+
+/// A place among the connections, given back however its thread ends
+struct Slot(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 /// One line asked on each connection to `listener`, at most `cap` bytes,
 /// answered by `answer`; at most `at_once` at a time, the rest told busy
@@ -258,8 +268,9 @@ fn serve_lines(listener: UnixListener, at_once: usize, cap: u64, answer: impl Fn
             let _ = writeln!(out, "{}", serde_json::json!({"error": "busy"}));
             continue;
         }
-        let (answer, busy) = (answer.clone(), busy.clone());
+        let (answer, slot) = (answer.clone(), Slot(busy.clone()));
         std::thread::spawn(move || {
+            let _slot = slot;
             let _ = conn.set_read_timeout(Some(Duration::from_secs(30)));
             if let Ok(mut out) = conn.try_clone() {
                 let mut line = String::new();
@@ -269,7 +280,6 @@ fn serve_lines(listener: UnixListener, at_once: usize, cap: u64, answer: impl Fn
                     let _ = writeln!(out, "{a}");
                 }
             }
-            busy.fetch_sub(1, SeqCst);
         });
     }
 }

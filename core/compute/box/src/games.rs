@@ -18,6 +18,9 @@
 //   server's node; it is started once, however many words come.
 // - `game.sock`: the app's requests for a server, passed by the storage
 //   service once it has decided who may ask what (commonty-storage-net).
+// - What the box keeps of a server (its settings, the asleep copy) is
+//   sealed (XChaCha20-Poly1305) under a key derived from the computer's own
+//   disk key, opened only to make a spec or serve a piece.
 
 use crate::computer::Os;
 use crate::host::{self, Config, Host, Record, State};
@@ -27,7 +30,9 @@ use commonty_games_core::catalogue::Catalogue;
 use commonty_games_core::spec::{self, Kept, Settings};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Seek, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -41,6 +46,8 @@ pub const SETTINGS: &str = "game.json";
 /// the newest backup, taken out when it went to sleep, and what it is
 const ASLEEP_COPY: &str = "asleep.zip";
 const ASLEEP_META: &str = "asleep.json";
+/// every file the box keeps for a game server beside its disks
+pub const FILES: [&str; 4] = [SETTINGS, ASLEEP_COPY, "asleep.zip.part", ASLEEP_META];
 /// a request or an answer on game.sock, and an answer from a runner
 pub const LINE_MAX: u64 = 8 << 20;
 /// a piece of a backup, either way (the runner's own)
@@ -49,7 +56,15 @@ pub const PIECE: u64 = 4 << 20;
 pub const COPY_MAX: u64 = 2 << 30;
 /// how often each running server's status is read
 pub const WATCH_EVERY: Duration = Duration::from_secs(5);
-const STATUS_WAIT: Duration = Duration::from_secs(10);
+const STATUS_WAIT: Duration = Duration::from_secs(5);
+/// a server whose status keeps failing is looked at less often, up to this
+const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// taking the asleep copy out takes this long at most
+const COPY_TIME: Duration = Duration::from_secs(600);
+/// asks waiting or under way on one server at once (one of each)
+const PER_SERVER: usize = 2;
+/// asks under way on the box at once
+pub const AT_ONCE: usize = 8;
 const STATUS_CAP: u64 = 64 << 10;
 /// how long a request waits for the one before it on the same server
 const QUEUE_WAIT: Duration = Duration::from_secs(20);
@@ -93,12 +108,133 @@ pub struct Games {
     pub catalogue: Catalogue,
     pub channels: Arc<OneAtATime>,
     pub waking: Arc<OneAtATime>,
+    // asks per server, waiting or under way; and on the whole box
+    queued: Arc<Mutex<BTreeMap<String, usize>>>,
+    running: Arc<Mutex<usize>>,
+    // servers whose status failed: how many times, and when to look again
+    failing: Mutex<BTreeMap<String, (u32, Instant)>>,
 }
 
 impl Default for Games {
     fn default() -> Self {
-        Games { catalogue: commonty_games_core::catalogue::bundled(), channels: Default::default(), waking: Default::default() }
+        Games {
+            catalogue: commonty_games_core::catalogue::bundled(),
+            channels: Default::default(),
+            waking: Default::default(),
+            queued: Default::default(),
+            running: Default::default(),
+            failing: Default::default(),
+        }
     }
+}
+
+/// A place counted while held, given back on drop
+pub struct Counted<F: FnMut()>(F);
+
+impl<F: FnMut()> Drop for Counted<F> {
+    fn drop(&mut self) {
+        (self.0)()
+    }
+}
+
+impl Games {
+    /// A place in a server's queue: one under way and one waiting, no more
+    pub fn queue(&self, id: &str) -> Option<Counted<impl FnMut()>> {
+        let mut q = self.queued.lock().unwrap_or_else(|p| p.into_inner());
+        let n = q.entry(id.to_string()).or_default();
+        if *n >= PER_SERVER {
+            return None;
+        }
+        *n += 1;
+        let (queued, id) = (self.queued.clone(), id.to_string());
+        Some(Counted(move || {
+            let mut q = queued.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(n) = q.get_mut(&id) {
+                *n -= 1;
+                if *n == 0 {
+                    q.remove(&id);
+                }
+            }
+        }))
+    }
+
+    /// A place among the asks under way on the box
+    pub fn slot(&self) -> Option<Counted<impl FnMut()>> {
+        let mut n = self.running.lock().unwrap_or_else(|p| p.into_inner());
+        if *n >= AT_ONCE {
+            return None;
+        }
+        *n += 1;
+        let running = self.running.clone();
+        Some(Counted(move || *running.lock().unwrap_or_else(|p| p.into_inner()) -= 1))
+    }
+
+    /// Whether a server's status is due a look now
+    fn due(&self, id: &str, now: Instant) -> bool {
+        self.failing.lock().unwrap_or_else(|p| p.into_inner()).get(id).is_none_or(|(_, at)| now >= *at)
+    }
+
+    /// A look that worked, or one that failed: each failure waits twice as
+    /// long as the last before the next, up to a minute
+    fn looked(&self, id: &str, ok: bool, now: Instant) {
+        let mut f = self.failing.lock().unwrap_or_else(|p| p.into_inner());
+        if ok {
+            f.remove(id);
+            return;
+        }
+        let n = f.get(id).map_or(1, |(n, _)| n.saturating_add(1));
+        let wait = (WATCH_EVERY * 2u32.saturating_pow(n.min(8) - 1)).min(BACKOFF_MAX);
+        f.insert(id.to_string(), (n, now + wait));
+    }
+}
+
+/// The key the box seals a server's files with: from the computer's own
+/// disk key (state/keys/<id>), never kept
+fn sealing_key(c: &Config, id: &str) -> Result<[u8; 32], String> {
+    let text = fs::read_to_string(c.state.join("keys").join(id)).map_err(|e| format!("the computer's key: {e}"))?;
+    let raw: [u8; 32] = hex::decode(text.trim()).ok().and_then(|b| b.try_into().ok()).ok_or("the computer's key is not a key")?;
+    let mut out = [0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(None, &raw).expand(b"commonty game server files v1", &mut out).map_err(|_| "a key".to_string())?;
+    Ok(out)
+}
+
+/// `plain` sealed: a random nonce, then the ciphertext and its tag; `aad`
+/// binds it to its place (which server, which file, which piece)
+pub fn seal(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8> {
+    let mut nonce = [0u8; 24];
+    random(&mut nonce);
+    let ct = XChaCha20Poly1305::new(key.into()).encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad }).expect("sealing in memory");
+    [&nonce[..], &ct].concat()
+}
+
+pub fn open(key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String> {
+    if sealed.len() < 24 + 16 {
+        return Err("a sealed file cut short".into());
+    }
+    XChaCha20Poly1305::new(key.into())
+        .decrypt(XNonce::from_slice(&sealed[..24]), Payload { msg: &sealed[24..], aad })
+        .map_err(|_| "a sealed file that does not open".to_string())
+}
+
+/// The asleep copy's pieces, each sealed alone: where piece `i` starts
+fn sealed_at(i: u64) -> u64 {
+    i * (24 + PIECE + 16)
+}
+
+fn piece_aad(id: &str, save: u64, i: u64, last: bool) -> Vec<u8> {
+    format!("commonty asleep copy\0{id}\0{save}\0{i}\0{last}").into_bytes()
+}
+
+/// Every file the box keeps for a game server, gone (a wipe, another OS)
+pub fn forget(disks: &std::path::Path) -> Result<(), String> {
+    for f in FILES {
+        match fs::remove_file(disks.join(f)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{f}: {e}")),
+        }
+    }
+    Ok(())
 }
 
 /// The game server on this box that carries `node`, in or out of Trash
@@ -142,7 +278,10 @@ fn settings_path(c: &Config, id: &str) -> PathBuf {
 /// The settings the box keeps for a server; None before its owner gave any
 pub fn kept(c: &Config, id: &str) -> Result<Option<Kept>, String> {
     match fs::read(settings_path(c, id)) {
-        Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("{SETTINGS}: {e}")),
+        Ok(b) => {
+            let plain = open(&sealing_key(c, id)?, format!("{SETTINGS}\0{id}").as_bytes(), &b)?;
+            serde_json::from_slice(&plain).map(Some).map_err(|e| format!("{SETTINGS}: {e}"))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
     }
@@ -150,7 +289,8 @@ pub fn kept(c: &Config, id: &str) -> Result<Option<Kept>, String> {
 
 fn keep(c: &Config, id: &str, k: &Kept) -> Result<(), String> {
     let bytes = serde_json::to_vec(k).map_err(|e| e.to_string())?;
-    host::replace_file(&settings_path(c, id), &bytes, host::own_uid(), 0o600)
+    let sealed = seal(&sealing_key(c, id)?, format!("{SETTINGS}\0{id}").as_bytes(), &bytes);
+    host::replace_file(&settings_path(c, id), &sealed, host::own_uid(), 0o600)
 }
 
 /// The answer carrying `id` among the lines `next` reads: answers left from
@@ -210,36 +350,77 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 /// The newest backup copied out of the VM into its state directory, a piece
-/// at a time, before the VM goes off
+/// at a time, each sealed, before the VM goes off: within COPY_TIME and
+/// COPY_MAX, every piece but the last exactly PIECE bytes. A copy not
+/// finished leaves nothing behind
 fn copy_out(c: &Config, r: &Record) -> Result<(), String> {
+    let dir = host::dirs(c, &r.settings.id).disks;
+    let part = dir.join(format!("{ASLEEP_COPY}.part"));
+    let copied = copy_pieces(c, r, &part);
+    if copied.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    copied
+}
+
+/// A piece the runner gave, held to the copy's rules: the total the same
+/// each time and within COPY_MAX, every piece but the last exactly PIECE;
+/// its bytes, and whether it is the last
+pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>) -> Result<(Vec<u8>, bool), String> {
+    let t = p["total"].as_u64().ok_or("an odd piece of the backup")?;
+    if t > COPY_MAX {
+        return Err("the backup is too large to take out".into());
+    }
+    if *total.get_or_insert(t) != t {
+        return Err("the backup changed while it was taken out".into());
+    }
+    let bytes = p["bytes_b64"].as_str().and_then(b64_decode).ok_or("an odd piece of the backup")?;
+    let last = offset + bytes.len() as u64 == t;
+    if p["end"] != json!(last) || bytes.len() as u64 > PIECE || (!last && bytes.len() as u64 != PIECE) {
+        return Err("an odd piece of the backup".into());
+    }
+    Ok((bytes, last))
+}
+
+/// A running server's status as the box tells it: the runner's (the guest's,
+/// so anything), which must be an object
+pub fn told(mut v: Value, waiting: bool) -> Result<Value, String> {
+    let o = v.as_object_mut().ok_or("the runner's status is not one")?;
+    o.insert("vm".into(), json!(true));
+    if waiting {
+        o.insert("waiting".into(), json!("no settings yet"));
+    }
+    Ok(v)
+}
+
+fn copy_pieces(c: &Config, r: &Record, part: &std::path::Path) -> Result<(), String> {
+    let until = Instant::now() + COPY_TIME;
+    let id = &r.settings.id;
     let list = ask(c, r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX)?;
     let newest = list["backups"].as_array().and_then(|b| b.last()).ok_or("no backup to take out")?;
     let save = newest["save"].as_u64().ok_or("an odd backup")?;
-    let dir = host::dirs(c, &r.settings.id).disks;
-    let part = dir.join(format!("{ASLEEP_COPY}.part"));
-    let _ = fs::remove_file(&part);
-    host::create_file(&part, b"", host::own_uid(), 0o600)?;
-    let mut f = fs::OpenOptions::new().append(true).custom_flags(libc::O_NOFOLLOW).open(&part).map_err(|e| e.to_string())?;
+    let key = sealing_key(c, id)?;
+    let dir = host::dirs(c, id).disks;
+    let _ = fs::remove_file(part);
+    host::create_file(part, b"", host::own_uid(), 0o600)?;
+    let mut f = fs::OpenOptions::new().append(true).custom_flags(libc::O_NOFOLLOW).open(part).map_err(|e| e.to_string())?;
     let mut offset = 0u64;
-    let copied = loop {
-        let p = ask(c, r, &json!({"do": "backup-read", "save": save, "offset": offset}), deadline(&json!({"do": "backup-read"})), LINE_MAX)?;
-        let bytes = p["bytes_b64"].as_str().and_then(b64_decode).ok_or("an odd piece of the backup")?;
-        if bytes.len() as u64 > PIECE || (bytes.is_empty() && p["end"] != true) {
-            return Err("an odd piece of the backup".into());
-        }
+    let mut total = None;
+    for i in 0..=COPY_MAX / PIECE {
+        let left = until.checked_duration_since(Instant::now()).ok_or("taking the backup out took too long")?;
+        let req = json!({"do": "backup-read", "save": save, "offset": offset});
+        let p = ask(c, r, &req, deadline(&req).min(left), LINE_MAX)?;
+        let (bytes, last) = check_piece(&p, offset, &mut total)?;
+        f.write_all(&seal(&key, &piece_aad(id, save, i, last), &bytes)).map_err(|e| e.to_string())?;
         offset += bytes.len() as u64;
-        if offset > COPY_MAX {
-            return Err("the backup is too large to take out".into());
+        if last {
+            f.sync_all().map_err(|e| e.to_string())?;
+            fs::rename(part, dir.join(ASLEEP_COPY)).map_err(|e| e.to_string())?;
+            let meta = json!({"save": save, "at": newest["at"].as_u64().unwrap_or(0), "bytes": offset, "files": newest["files"].as_u64(), "copy": true});
+            return host::replace_file(&dir.join(ASLEEP_META), meta.to_string().as_bytes(), host::own_uid(), 0o600);
         }
-        f.write_all(&bytes).map_err(|e| e.to_string())?;
-        if p["end"] == true {
-            break offset;
-        }
-    };
-    f.sync_all().map_err(|e| e.to_string())?;
-    fs::rename(&part, dir.join(ASLEEP_COPY)).map_err(|e| e.to_string())?;
-    let meta = json!({"save": save, "at": newest["at"].as_u64().unwrap_or(0), "bytes": copied, "files": newest["files"], "copy": true});
-    host::replace_file(&dir.join(ASLEEP_META), meta.to_string().as_bytes(), host::own_uid(), 0o600)
+    }
+    Err("the backup has too many pieces".into())
 }
 
 /// The copy taken out when the server went to sleep, if there is one
@@ -249,17 +430,20 @@ fn asleep_meta(c: &Config, id: &str) -> Option<Value> {
 
 fn asleep_piece(c: &Config, id: &str, save: u64, offset: u64) -> Result<Value, String> {
     let meta = asleep_meta(c, id).filter(|m| m["save"] == save).ok_or("that backup is in the server: start it to read it")?;
+    let total = meta["bytes"].as_u64().ok_or("the copy is not whole")?;
+    if offset % PIECE != 0 || offset > total || (offset == total && total != 0) {
+        return Err("read a backup a piece at a time".into());
+    }
+    let i = offset / PIECE;
+    let len = (total - offset).min(PIECE);
+    let last = offset + len == total;
     let path = host::dirs(c, id).disks.join(ASLEEP_COPY);
     let mut f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path).map_err(|e| e.to_string())?;
-    let total = f.metadata().map_err(|e| e.to_string())?.len();
-    if total != meta["bytes"].as_u64().unwrap_or(0) || offset > total {
-        return Err("the copy is not whole".into());
-    }
-    f.seek(std::io::SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
-    let mut piece = Vec::new();
-    f.take(PIECE).read_to_end(&mut piece).map_err(|e| e.to_string())?;
-    let end = offset + piece.len() as u64 >= total;
-    Ok(json!({"save": save, "offset": offset, "total": total, "bytes_b64": qmp::b64(&piece), "end": end}))
+    f.seek(std::io::SeekFrom::Start(sealed_at(i))).map_err(|e| e.to_string())?;
+    let mut sealed = vec![0u8; (24 + len + 16) as usize];
+    f.read_exact(&mut sealed).map_err(|_| "the copy is not whole".to_string())?;
+    let piece = open(&sealing_key(c, id)?, &piece_aad(id, save, i, last), &sealed)?;
+    Ok(json!({"save": save, "offset": offset, "total": total, "bytes_b64": qmp::b64(&piece), "end": last}))
 }
 
 /// A running server's runner told its spec, when it says it has none
@@ -289,8 +473,9 @@ fn put_to_sleep(host: &Mutex<Host>, c: &Config, r: &Record) {
     }
 }
 
-/// One look at each running game server: a spec to those waiting for one,
-/// sleep for those whose game auto-stop stopped
+/// One look at each running game server, each on its own thread so a slow
+/// guest holds up only itself: a spec to those waiting for one, sleep for
+/// those whose game auto-stop stopped
 pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
     let (c, list) = {
         let h = host::lock(host);
@@ -304,23 +489,30 @@ pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
         (h.config.clone(), list)
     };
     for r in list {
-        if !host::running(&c, &r.settings.id) {
+        let id = r.settings.id.clone();
+        if !games.due(&id, Instant::now()) {
             continue;
         }
-        let Some(held) = games.channels.take(&r.settings.id, Duration::ZERO) else { continue };
-        // a runner not up yet (the VM boots) is looked at next time
-        let Ok(st) = ask(&c, &r, &json!({"do": "status"}), STATUS_WAIT, STATUS_CAP) else { continue };
-        if st["spec"] == false {
-            if let Err(e) = give_spec(&c, &r, &games.catalogue) {
-                eprintln!("game server {}: its spec: {e}", r.settings.id);
+        // a look still under way, or an ask, holds it: next time
+        let Some(held) = games.channels.take(&id, Duration::ZERO) else { continue };
+        let (host, games, c) = (host.clone(), games.clone(), c.clone());
+        std::thread::spawn(move || {
+            if !host::running(&c, &id) {
+                return;
             }
-        } else if st["asleep"] == true {
-            let (host, c) = (host.clone(), c.clone());
-            std::thread::spawn(move || {
+            // a runner not up yet (the VM boots) is looked at again later
+            let st = ask(&c, &r, &json!({"do": "status"}), STATUS_WAIT, STATUS_CAP);
+            games.looked(&id, st.is_ok(), Instant::now());
+            let Ok(st) = st else { return };
+            if st["spec"] == false {
+                if let Err(e) = give_spec(&c, &r, &games.catalogue) {
+                    eprintln!("game server {id}: its spec: {e}");
+                }
+            } else if st["asleep"] == true {
                 let _held = held;
                 put_to_sleep(&host, &c, &r);
-            });
-        }
+            }
+        });
     }
 }
 
@@ -413,7 +605,10 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
             (h.config.clone(), r, busy)
         };
         let id = r.settings.id.clone();
+        // its own queue first, then its channel, then a place on the box
+        let _queued = games.queue(&id).ok_or("the server is busy")?;
         let _held = games.channels.take(&id, QUEUE_WAIT).ok_or("the server is busy")?;
+        let _slot = games.slot().ok_or("the box is busy")?;
         let up = !busy && host::running(&c, &id);
         match (a.verb, a.req) {
             (Some(Verb::Configure { settings }), _) => {
@@ -436,12 +631,10 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
             }
             (Some(Verb::BackupPut { .. }), _) => Err("start the server to put a backup back".into()),
             (None, Some(req)) if up => {
-                let mut v = ask(&c, &r, &req, deadline(&req), LINE_MAX)?;
+                let v = ask(&c, &r, &req, deadline(&req), LINE_MAX)?;
                 if req["do"] == "status" {
-                    v["vm"] = json!(true);
-                    if v["spec"] == false && kept(&c, &id)?.is_none() {
-                        v["waiting"] = json!("no settings yet");
-                    }
+                    let waiting = v["spec"] == false && kept(&c, &id)?.is_none();
+                    return told(v, waiting);
                 }
                 Ok(v)
             }
@@ -611,6 +804,8 @@ mod tests {
         .unwrap();
         let id = "1111111111111111";
         fs::create_dir_all(host::dirs(&cfg, id).disks).unwrap();
+        fs::create_dir_all(cfg.state.join("keys")).unwrap();
+        fs::write(cfg.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
         assert_eq!(kept(&cfg, id).unwrap(), None, "no settings yet");
         let games = Games::default();
         let s: Settings = serde_json::from_value(json!({"game": {"catalogue": "minecraft"}, "backup_every_secs": 3600})).unwrap();
@@ -622,6 +817,101 @@ mod tests {
         let r = record(id, Os::Games, "craft.dana");
         let spec = spec::spec(&games.catalogue, &kept(&cfg, id).unwrap().unwrap(), memory_mib(&r)).unwrap();
         assert_eq!((spec.backup_every_secs, spec.memory_mib), (3600, 3584));
+        // sealed on disk: no setting or password readable there, and a
+        // changed byte opens nothing
+        let raw = fs::read(settings_path(&cfg, id)).unwrap();
+        let rcon = k.env.values().find(|v| v.len() == 20).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("minecraft") && !String::from_utf8_lossy(&raw).contains(rcon.as_str()));
+        let mut bent = raw.clone();
+        *bent.last_mut().unwrap() ^= 1;
+        fs::write(settings_path(&cfg, id), &bent).unwrap();
+        assert!(kept(&cfg, id).is_err());
+        // another computer's key opens nothing either
+        fs::write(settings_path(&cfg, id), &raw).unwrap();
+        fs::write(cfg.state.join("keys").join(id), hex::encode([8u8; 32])).unwrap();
+        assert!(kept(&cfg, id).is_err());
+        fs::write(cfg.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
+        // the asleep copy: pieces sealed one by one, served a piece at a time
+        let disks = host::dirs(&cfg, id).disks;
+        let key = sealing_key(&cfg, id).unwrap();
+        let zip: Vec<u8> = (0..PIECE + 10).map(|i| (i % 251) as u8).collect();
+        let mut file = seal(&key, &piece_aad(id, 4, 0, false), &zip[..PIECE as usize]);
+        file.extend(seal(&key, &piece_aad(id, 4, 1, true), &zip[PIECE as usize..]));
+        fs::write(disks.join(ASLEEP_COPY), &file).unwrap();
+        fs::write(disks.join(ASLEEP_META), json!({"save": 4, "bytes": PIECE + 10}).to_string()).unwrap();
+        let a = asleep_piece(&cfg, id, 4, 0).unwrap();
+        assert_eq!((a["end"].clone(), b64_decode(a["bytes_b64"].as_str().unwrap()).unwrap().len() as u64), (json!(false), PIECE));
+        let b = asleep_piece(&cfg, id, 4, PIECE).unwrap();
+        assert_eq!(b["end"], true);
+        assert_eq!(b64_decode(b["bytes_b64"].as_str().unwrap()).unwrap(), &zip[PIECE as usize..]);
+        assert!(asleep_piece(&cfg, id, 4, 3).is_err(), "a piece at a time");
+        assert!(asleep_piece(&cfg, id, 5, 0).is_err(), "another save is in the server");
+        // pieces swapped do not open
+        let mut swapped = seal(&key, &piece_aad(id, 4, 1, true), &zip[PIECE as usize..]);
+        swapped.extend(seal(&key, &piece_aad(id, 4, 0, false), &zip[..PIECE as usize]));
+        fs::write(disks.join(ASLEEP_COPY), &swapped).unwrap();
+        assert!(asleep_piece(&cfg, id, 4, 0).is_err());
+        // a wipe, or another OS: everything kept for the server goes
+        fs::write(disks.join("asleep.zip.part"), b"x").unwrap();
+        forget(&disks).unwrap();
+        assert!(FILES.iter().all(|f| !disks.join(f).exists()));
+        forget(&disks).unwrap();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pieces_are_held_to_the_copys_rules() {
+        let piece = |n: u64, total: u64, end: bool| json!({"total": total, "end": end, "bytes_b64": qmp::b64(&vec![1u8; n as usize])});
+        let mut t = None;
+        let (b, last) = check_piece(&piece(PIECE, PIECE + 3, false), 0, &mut t).unwrap();
+        assert_eq!((b.len() as u64, last), (PIECE, false));
+        assert!(check_piece(&piece(3, PIECE + 3, true), PIECE, &mut t).unwrap().1);
+        assert!(check_piece(&piece(3, PIECE + 3, true), PIECE, &mut Some(PIECE + 4)).is_err(), "the total changed");
+        assert!(check_piece(&piece(10, PIECE + 3, false), 0, &mut None).is_err(), "short before the last");
+        assert!(check_piece(&piece(3, PIECE + 3, false), PIECE, &mut None).is_err(), "the last not said so");
+        assert!(check_piece(&piece(3, COPY_MAX + 1, false), 0, &mut None).is_err(), "too large, said up front");
+        assert!(check_piece(&json!({"total": 3, "end": true, "bytes_b64": "!!"}), 0, &mut None).is_err());
+    }
+
+    #[test]
+    fn a_runners_odd_status_is_an_error_not_a_panic() {
+        assert_eq!(told(json!({"spec": false}), true).unwrap(), json!({"spec": false, "vm": true, "waiting": "no settings yet"}));
+        for odd in [json!("running"), json!([1]), json!(7), Value::Null] {
+            assert!(told(odd, false).is_err());
+        }
+    }
+
+    #[test]
+    fn one_under_way_and_one_waiting_per_server_and_a_box_wide_cap() {
+        let g = Games::default();
+        let a = g.queue("a").unwrap();
+        let b = g.queue("a").unwrap();
+        assert!(g.queue("a").is_none(), "a third is refused");
+        assert!(g.queue("b").is_some(), "another server's are not");
+        drop(a);
+        assert!(g.queue("a").is_some());
+        drop(b);
+        let slots: Vec<_> = (0..AT_ONCE).map(|_| g.slot().unwrap()).collect();
+        assert!(g.slot().is_none());
+        drop(slots);
+        assert!(g.slot().is_some(), "given back on drop");
+    }
+
+    #[test]
+    fn a_failing_server_is_looked_at_less_often() {
+        let g = Games::default();
+        let t = Instant::now();
+        assert!(g.due("a", t));
+        g.looked("a", false, t);
+        assert!(!g.due("a", t) && g.due("a", t + WATCH_EVERY) && g.due("b", t));
+        g.looked("a", false, t);
+        g.looked("a", false, t);
+        assert!(!g.due("a", t + WATCH_EVERY * 3) && g.due("a", t + WATCH_EVERY * 4));
+        for _ in 0..20 {
+            g.looked("a", false, t);
+        }
+        assert!(g.due("a", t + BACKOFF_MAX), "never longer than a minute");
+        g.looked("a", true, t);
+        assert!(g.due("a", t));
     }
 }

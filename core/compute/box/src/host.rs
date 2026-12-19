@@ -804,6 +804,14 @@ impl Job {
         })();
         self.halt();
         made?;
+        // what the box kept of a game server goes with a wipe, or when it
+        // is a game server no more
+        if wipe || r.settings.os != Os::Games {
+            crate::games::forget(&d.disks)?;
+        }
+        if r.settings.os != Os::Games {
+            r.asleep = false;
+        }
         r.generation += 1;
         r.backing = backing;
         r.running = r.asleep;

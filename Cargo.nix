@@ -5696,6 +5696,10 @@ rec {
         libName = "commonty_compute_box";
         dependencies = [
           {
+            name = "chacha20poly1305";
+            packageId = "chacha20poly1305";
+          }
+          {
             name = "commonty-compute-core";
             packageId = "commonty-compute-core";
           }
@@ -5713,6 +5717,10 @@ rec {
             packageId = "hex";
           }
           {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+          }
+          {
             name = "libc";
             packageId = "libc";
           }
@@ -5724,6 +5732,10 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
           }
           {
             name = "ssh-key";

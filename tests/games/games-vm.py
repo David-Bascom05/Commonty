@@ -47,7 +47,7 @@ with subtest("nothing is installed before the box's spec"):
     assert channel({"do": "status"})["ok"]["spec"] is False
     assert ask({"do": "status"})["ok"]["spec"] is False
     assert "no spec" in channel({"do": "save"})["error"]
-    game.succeed("[ $(stat -c %U /dev/virtio-ports/commonty.game.0) = container ]")
+    game.succeed("[ $(stat -L -c %U /dev/virtio-ports/commonty.game.0) = container ]")
     game.fail("test -e /home/container/world")
 
 with subtest("the spec over the game channel, once"):

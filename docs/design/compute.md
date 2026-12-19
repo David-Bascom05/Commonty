@@ -743,10 +743,16 @@ Built:
   owner's settings for it are kept root-only beside its disks (`game.json`);
   its spec is made from them and the bundled catalogue and given to its
   runner whenever the runner says it has none, which is after each start.
-  The box reads each running server's status every 5 seconds; when its
-  runner says auto-stop stopped the game, the box copies the newest backup
-  out beside the disks (at most 2 GiB), shuts the VM down and marks it
-  asleep (event `asleep`): the owner's word stays running, so it keeps its
+  The box reads each running server's status every 5 seconds, each on a
+  thread of its own with a 5-second deadline, a server that keeps failing
+  looked at less often (up to a minute); when its runner says auto-stop
+  stopped the game, the box copies the newest backup out beside the disks
+  (at most 2 GiB in 10 minutes, 4 MiB pieces, a copy not finished
+  removed), shuts the VM down and marks it asleep (event `asleep`). The
+  settings and the copy are sealed (XChaCha20-Poly1305, each copy's piece
+  alone, bound to its server, save and place) under a key derived from the
+  computer's disk key, and opened only to make a spec or serve a piece; a
+  rebuild that wipes, or leaves `games`, removes them: the owner's word stays running, so it keeps its
   room, but a box restart does not start it. A wake starts it (`woke`); an
   owner's stop or start clears asleep.
 
@@ -833,8 +839,9 @@ stable, and changes are noted here.
   only, update on start, auto-stop and the backup interval),
   `{"do":"backups"}`, `{"do":"backup-get","save":N,"offset":O}` and
   `{"do":"backup-put","offset":O,"bytes_b64":...,"end":B}`. An asleep
-  server's backups are the copy the box took out. At most 8 asks at once, a
-  line at most 8 MiB. Who may ask what is the caller's to decide
+  server's backups are the copy the box took out, read at offsets that are
+  whole pieces. Per server one ask under way and one waiting, the rest
+  refused; 8 under way on the box; a line at most 8 MiB. Who may ask what is the caller's to decide
   (commonty-games-core's access); the socket is its group's only.
 - The app's image picker (`imagePicker(list, value, onchange)` in
   `app/web/screens/computers/computers.js`): a list of `{id, name, base}`,
