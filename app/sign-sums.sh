@@ -5,16 +5,15 @@
 # the version. commonty.org refuses a release from SUMS_SINCE
 # (workers/site/release.mjs) without it, or with a file it does not name.
 #
-# Nothing is signed blind. Each file with an updater signature (<file>.sig)
-# must verify with the update key's public half (app/tauri/tauri.conf.json)
-# for exactly that file and version; the disk images, which nothing signs,
-# must match the SHA-256 GitHub recorded for the asset CI uploaded to the
-# release. The list, sizes and hashes are shown, and signing waits for "y".
+# Nothing is signed blind. Every file must carry its own signature
+# (<file>.sig, the disk images' made offline from CI's artifacts like the
+# updater packages', releases.md step 3) that verifies with the update key's
+# public half (app/tauri/tauri.conf.json) for exactly that file and version.
+# The list, sizes and hashes are shown, and signing waits for "y".
 #   app/sign-sums.sh <folder of the release's files> 0.N <update key file>
 set -euo pipefail
 dir=$1 version=$2 key=$3
 here=$(cd "$(dirname "$0")" && pwd)
-repo=David-Bascom05/Commonty
 [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "not a version: $version" >&2; exit 1; }
 v=$version.0
 # the names workers/site/release.mjs offers, from SUMS_SINCE on
@@ -22,7 +21,7 @@ files=("Commonty_${v}_amd64.AppImage" "Commonty_${v}_amd64.deb" "Commonty_${v}_x
   "Commonty_${v}_x64_en-US.msi" "Commonty_${v}_aarch64.dmg" "Commonty_${v}_x64.dmg" "commonty-${version}.apk")
 # the public key, as Tauri keeps it (the minisign file in base64); a test
 # may name another
-pubkey=${COMMONTY_UPDATE_PUBKEY:-$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"])' "$here/tauri/tauri.conf.json")}
+pubkey=${COMMONTY_UPDATE_PUBKEY:-$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["plugins"]["updater"]["pubkey"])' "$here/tauri/tauri.conf.json")}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 printf '%s' "$pubkey" | base64 -d > "$tmp/update.pub"
@@ -38,13 +37,8 @@ for f in "${files[@]}"; do
       *"file:$f	version:$v"*) ;;
       *) echo "$f: its signature names \"$comment\", not $f $v" >&2; exit 1 ;;
     esac
-  elif [[ $f == *.dmg ]]; then
-    recorded=$(gh api "repos/$repo/releases/tags/app-v$version" --jq ".assets[] | select(.name == \"$f\") | .digest")
-    [[ $recorded =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "$f: GitHub has no SHA-256 for it on app-v$version" >&2; exit 1; }
-    [ "sha256:$(sha256sum "$f" | cut -d' ' -f1)" = "$recorded" ] ||
-      { echo "$f: not the file CI uploaded to app-v$version" >&2; exit 1; }
   else
-    echo "$f has no updater signature" >&2
+    echo "$f has no signature" >&2
     exit 1
   fi
 done

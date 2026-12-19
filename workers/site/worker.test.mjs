@@ -53,7 +53,7 @@ function github(k, change = (x) => x, { v = "0.12", sums = false } = {}) {
     if (name.endsWith(".sig") || name.endsWith(".minisig")) continue;
     const body = Buffer.from(`the bytes of ${name}`);
     w.files.set(name, body);
-    if (!name.endsWith(".dmg") && name !== "update.json") {
+    if ((!name.endsWith(".dmg") || v !== "0.12") && name !== "update.json") {
       w.files.set(`${name}.sig`, Buffer.from(signed(k, body, `timestamp:1\tfile:${name}\tversion:${v}.0`)));
     }
   }
@@ -137,7 +137,7 @@ test("refused: a stripped signature, a replayed older index, a file not named fo
   }, /has no commonty-0.12.apk/);
 });
 
-test("from SUMS_SINCE a signed SHA256SUMS is required, names every file, and gives the disk images", async () => {
+test("from SUMS_SINCE a signed SHA256SUMS naming every file and each disk image's own signature are required", async () => {
   assert.equal(SUMS_SINCE, "0.13");
   const v = SUMS_SINCE;
   const r = await latest({ key: key.tauri, fetcher: github(key, undefined, { v, sums: true }) });
@@ -154,6 +154,8 @@ test("from SUMS_SINCE a signed SHA256SUMS is required, names every file, and giv
     w.files.set("SHA256SUMS", Buffer.from(text));
     w.files.set("SHA256SUMS.sig", Buffer.from(signed(key, w.files.get("SHA256SUMS"), "timestamp:1\tfile:SHA256SUMS\tversion:0.13.0")));
   }, /does not name Commonty_0.13.0_x64.dmg/);
+  // a disk image without its own signature
+  await refused((w) => { w.files.delete("Commonty_0.13.0_x64.dmg.sig"); }, /Commonty_0.13.0_x64.dmg has no signature/);
   // a file swapped after the manifest was signed, GitHub's digest following it
   await refused((w) => { w.files.set("Commonty_0.13.0_x64.dmg", Buffer.from("swapped")); }, /Commonty_0.13.0_x64.dmg is not the file SHA256SUMS names/);
   // a manifest signed over a package that is not the one its own signature covers
@@ -191,19 +193,12 @@ test("app/sign-sums.sh signs only verified files, and its SHA256SUMS passes the 
   for (const name of Object.values(kinds(v))) {
     writeFileSync(join(files, name), `the bytes of ${name}`);
     digests[name] = createHash("sha256").update(`the bytes of ${name}`).digest("hex");
-    if (name.endsWith(".dmg")) continue;
     assert.equal(run(["minisign", "-S", "-s", join(dir, "k.sec"), "-m", join(files, name), "-x", join(dir, "s"),
       "-t", `timestamp:1\tfile:${name}\tversion:${v}.0`]).status, 0);
     writeFileSync(join(files, `${name}.sig`), readFileSync(join(dir, "s")).toString("base64"));
   }
-  // GitHub, as `gh api` answers for the disk images CI uploaded
-  const bin = join(dir, "bin");
-  mkdirSync(bin);
-  const ghAnswer = join(dir, "gh-answer");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec python3 -c 'import json,sys; q=sys.argv[1]; d=json.load(open(sys.argv[2])); n=q.split("== \\"")[1].split("\\"")[0]; print(d.get(n, ""))' "$4" ${ghAnswer}\n`, { mode: 0o755 });
   const sign = (answer = "y\n") => run(["bash", new URL("../../app/sign-sums.sh", import.meta.url).pathname, files, v, join(dir, "update.key")],
-    { input: answer, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COMMONTY_UPDATE_PUBKEY: pub } });
-  writeFileSync(ghAnswer, JSON.stringify(Object.fromEntries(Object.entries(digests).map(([n, h]) => [n, `sha256:${h}`]))));
+    { input: answer, env: { ...process.env, COMMONTY_UPDATE_PUBKEY: pub } });
 
   // shown, then refused without "y"
   let r = sign("n\n");
@@ -223,10 +218,15 @@ test("app/sign-sums.sh signs only verified files, and its SHA256SUMS passes the 
   writeFileSync(join(files, deb), "another build");
   assert.match(sign().stderr, /not signed with the update key/);
   writeFileSync(join(files, deb), `the bytes of ${deb}`);
-  // a disk image that is not the one CI uploaded
-  writeFileSync(join(files, `Commonty_${v}.0_x64.dmg`), "swapped");
-  assert.match(sign().stderr, /not the file CI uploaded/);
-  writeFileSync(join(files, `Commonty_${v}.0_x64.dmg`), `the bytes of Commonty_${v}.0_x64.dmg`);
+  // a disk image that is not the one signed, and one with no signature
+  const dmg = `Commonty_${v}.0_x64.dmg`;
+  writeFileSync(join(files, dmg), "swapped");
+  assert.match(sign().stderr, /not signed with the update key/);
+  writeFileSync(join(files, dmg), `the bytes of ${dmg}`);
+  const dmgSig = readFileSync(join(files, `${dmg}.sig`));
+  writeFileSync(join(files, `${dmg}.sig`), "");
+  assert.notEqual(sign().status, 0);
+  writeFileSync(join(files, `${dmg}.sig`), dmgSig);
 
   r = sign();
   assert.equal(r.status, 0, r.stderr);

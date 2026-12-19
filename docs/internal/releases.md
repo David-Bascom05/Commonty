@@ -327,8 +327,9 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    which Tauri's code generation draws at random in every build (61
    bytes); everything else is the same. A bit-for-bit match needs a patch
    to Tauri that draws them from the sources instead.
-3. Offline, sign each updater package so that its trusted comment names the
-   version: the app refuses a package whose signature does not
+3. Offline, sign each updater package, and from 0.13 the two Mac disk
+   images (`.dmg`, taken from CI's artifacts) too, so that its trusted
+   comment names the file and the version: the app refuses a package whose signature does not
    (`requireSignedVersion`). Tauri's key file is a minisign secret key in
    base64:
 
@@ -374,11 +375,10 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    every file commonty.org offers (installers, packages, the Mac disk
    images, the APK) and `SHA256SUMS.sig` with `file:SHA256SUMS
    version:0.N.0` in the trusted comment; upload both to `app-v0.N`. It
-   signs nothing blind: each package must verify with the update key for
-   its own name and version, each disk image must match the SHA-256 GitHub
-   recorded for CI's upload to `app-v0.N` (so upload the release first,
-   step 4), and it shows the files, sizes and hashes and signs only on
-   "y".
+   signs nothing blind: every file, the disk images included, must carry
+   its own signature from step 3 that verifies with the update key for its
+   own name and version, and it shows the files, sizes and hashes and
+   signs only on "y".
    From 0.13 (`SUMS_SINCE` in `workers/site/release.mjs`) the site's deploy
    refuses a release without it, or with a file it does not name. Releases
    before had none: for them the site checks each file's own updater

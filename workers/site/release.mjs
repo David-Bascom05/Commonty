@@ -2,10 +2,10 @@
 // app's updater checks it (app/core/src/release.rs, app_offer): app.json in
 // the `index` release, signed with the app's update key (minisign, the key in
 // app/tauri/tauri.conf.json), names the release; the release must be that
-// tag. Each file's SHA-256 shown comes from what that key signed: a signed
-// SHA256SUMS when the release has one, else the file itself, fetched and
-// checked against its own updater signature (whose trusted comment must name
-// the file and the version). GitHub's digest must agree. Nothing unsigned is
+// tag. Every file offered is fetched and hashed here, and must verify against
+// its own signature by that key (whose trusted comment names the file and
+// the version); from SUMS_SINCE a signed SHA256SUMS must name it with the
+// same hash. Its size and GitHub's digest must agree. Nothing unsigned is
 // offered. Run at deploy time, in Node
 import { createHash, createPublicKey, verify } from "node:crypto";
 
@@ -163,12 +163,13 @@ export async function latest({ key, minimum = FLOOR, fetcher = fetch, log = () =
     const github = /^sha256:([0-9a-f]{64})$/.exec(a.digest ?? "")?.[1];
     if (!github) throw new Error(`${name}: GitHub has no SHA-256 for it`);
     const hasSig = assets.has(`${name}.sig`);
-    if (!sums && !hasSig) throw new Error(`${name} has no signature`);
+    // from SUMS_SINCE the disk images are signed like the packages too
+    if (!hasSig) throw new Error(`${name} has no signature`);
     if (sums && !sums.has(name)) throw new Error(`${SUMS} does not name ${name}`);
     const d = await digests(fetcher, `${base}/${name}`);
     if (d.size !== a.size) throw new Error(`${name}: ${d.size} bytes, GitHub says ${a.size}`);
     if (sums && sums.get(name) !== d.sha256) throw new Error(`${name} is not the file ${SUMS} names`);
-    if (hasSig) {
+    {
       const f = checkSigned((await bytes(fetcher, `${base}/${name}.sig`)).toString("utf8"), pk, { blake: d.blake });
       if (f.file !== name || f.version !== `${version}.0`) throw new Error(`${name}'s signature names ${f.file} ${f.version}`);
     }
