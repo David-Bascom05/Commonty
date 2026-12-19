@@ -754,6 +754,8 @@ in
   # the remote computers' NixOS image, as a box that hosts computers builds
   # it (os/services/compute/images.nix, from core/compute/images/pin.json)
   compute-image-nixos = pkgs.callPackage ../core/compute/images { };
+  # a game server's: the game guest on a computer's image
+  compute-image-games = pkgs.callPackage ../core/compute/images { os = "games"; };
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/commonty.nix;
     diskSize = 12288;

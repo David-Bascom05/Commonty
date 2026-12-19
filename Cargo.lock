@@ -1561,13 +1561,17 @@ dependencies = [
 name = "commonty-compute-box"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "commonty-compute-core",
  "commonty-control-worker",
+ "commonty-games-core",
  "ed25519-dalek 2.2.0",
  "hex",
+ "hkdf 0.12.4",
  "libc",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "ssh-key",
 ]
 

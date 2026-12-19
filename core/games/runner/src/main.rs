@@ -1,64 +1,55 @@
-//! commonty-game-runner <spec.json> <state dir> <server dir> <socket>
-//! Runs the server the spec describes and answers the host on the socket,
-//! one JSON request a line, one answer a line. The socket is made 0600.
-use commonty_games_runner::confined::Folder;
-use commonty_games_runner::control::{Control, Request};
-use commonty_games_runner::game::{Layout, Server, Spec};
-use std::io::{BufRead, BufReader, Write};
+//! commonty-game-runner [--spec FILE] [--channel PORT] <state dir> <server dir> <socket>
+//! Runs the server its spec describes and answers the host, one JSON request
+//! a line, one answer a line: on PORT (the VM's game channel, the box's
+//! way in) and on the socket (made 0600, for the VM's own use). The spec is
+//! FILE when it is there; otherwise the box's first spec on the channel,
+//! kept in FILE for the rest of the boot.
+use commonty_games_runner::game::Layout;
+use commonty_games_runner::serve::Runner;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
-// one request is at most this: a mod is sent whole
-const REQUEST_MAX: u64 = 300 << 20;
+const USAGE: &str = "usage: commonty-game-runner [--spec FILE] [--channel PORT] <state dir> <server dir> <socket>";
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() != 5 {
-        eprintln!("usage: commonty-game-runner <spec.json> <state dir> <server dir> <socket>");
+    let mut spec = None;
+    let mut channel = None;
+    let mut rest = Vec::new();
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--spec" => spec = Some(PathBuf::from(args.next().expect(USAGE))),
+            "--channel" => channel = Some(PathBuf::from(args.next().expect(USAGE))),
+            _ => rest.push(a),
+        }
+    }
+    if rest.len() != 3 {
+        eprintln!("{USAGE}");
         std::process::exit(2);
     }
-    let spec: Spec = serde_json::from_slice(&std::fs::read(&args[1]).expect("the spec")).expect("a spec");
-    commonty_games_core::catalogue::check_game(&spec.game).unwrap_or_else(|e| panic!("the spec's game: {e}"));
     let wrap: Vec<String> = std::env::var("COMMONTY_GAME_WRAP").map(|w| w.split_whitespace().map(str::to_string).collect()).unwrap_or_default();
     let layout = Layout {
-        state: PathBuf::from(&args[2]),
-        server: PathBuf::from(&args[3]),
+        state: PathBuf::from(&rest[0]),
+        server: PathBuf::from(&rest[1]),
         wrap,
         xvfb: std::env::var("COMMONTY_GAME_XVFB").ok(),
     };
-    let saves = Folder::open(&layout.state.join("saves")).expect("the saves folder");
-    let server = Arc::new(Server::new(spec, layout).expect("the server's folders"));
-    let control = Arc::new(Control::new(server, saves));
-    let life = control.clone();
-    std::thread::spawn(move || life.run(Duration::from_secs(15 * 60)));
-    let _ = std::fs::remove_file(&args[4]);
-    let listener = UnixListener::bind(&args[4]).expect("the socket");
-    std::fs::set_permissions(&args[4], std::fs::Permissions::from_mode(0o600)).expect("the socket's mode");
+    let runner = Runner::new(layout, spec);
+    runner.begin().unwrap_or_else(|e| panic!("{e}"));
+    if let Some(port) = channel {
+        let r = runner.clone();
+        std::thread::spawn(move || r.serve_channel(port));
+    }
+    let _ = std::fs::remove_file(&rest[2]);
+    let listener = UnixListener::bind(&rest[2]).expect("the socket");
+    std::fs::set_permissions(&rest[2], std::fs::Permissions::from_mode(0o600)).expect("the socket's mode");
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
-        let control = control.clone();
+        let runner = runner.clone();
         std::thread::spawn(move || {
-            let mut out = match conn.try_clone() {
-                Ok(o) => o,
-                Err(_) => return,
-            };
-            let mut lines = BufReader::new(std::io::Read::take(conn, REQUEST_MAX));
-            let mut line = String::new();
-            while lines.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
-                let answer = match serde_json::from_str::<Request>(&line) {
-                    Ok(req) => match control.handle(req) {
-                        Ok(v) => serde_json::json!({"ok": v}),
-                        Err(e) => serde_json::json!({"error": e}),
-                    },
-                    Err(e) => serde_json::json!({"error": format!("not a request: {e}")}),
-                };
-                if writeln!(out, "{answer}").is_err() {
-                    return;
-                }
-                line.clear();
+            if let Ok(out) = conn.try_clone() {
+                runner.serve_lines(conn, out);
             }
         });
     }

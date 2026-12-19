@@ -4,11 +4,9 @@
 use crate::confined::Folder;
 use crate::console::Console;
 use crate::{files, players};
-use commonty_games_core::catalogue::Game;
 use commonty_games_core::render;
 use commonty_games_core::settings::Env;
 use commonty_games_core::state::Status;
-use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -16,16 +14,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// What the host hands the VM: the game's recipe and the server's settings.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Spec {
-    pub game: Game,
-    pub env: Env,
-    #[serde(default)]
-    pub update_on_start: bool,
-    // cores and memory the VM was given, for the eggs' SERVER_MEMORY
-    pub memory_mib: u32,
-}
+pub use commonty_games_core::spec::Spec;
 
 /// Where things are, and the commands the image provides.
 #[derive(Clone, Debug)]
@@ -353,7 +342,7 @@ mod tests {
             .iter()
             .map(|(a, b)| (a.to_string(), b.to_string()))
             .collect();
-        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024 };
+        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 900 };
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         Server::new(spec, layout).unwrap()
     }
