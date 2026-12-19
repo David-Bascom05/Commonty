@@ -155,7 +155,14 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
     }
     match state.plan(release.counter) {
         Plan::Try => {}
-        Plan::Old => return Ok(Taken::Nothing),
+        Plan::Old => {
+            // asked by the admin: say what it saw, so `commonty update` can
+            // tell a box that saw an older index from one that is up to date
+            if cli.now {
+                println!("no newer release: the newest it found is release {}", release.counter);
+            }
+            return Ok(Taken::Nothing);
+        }
         Plan::Failed => {
             println!("release {} failed here before", release.counter);
             return Ok(Taken::Nothing);

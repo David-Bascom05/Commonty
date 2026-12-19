@@ -195,6 +195,24 @@ pub fn signed_index_url(source: &str) -> String {
     format!("{source}/download/{INDEX_TAG}/{OS_SIGNED}")
 }
 
+/// `url` with a query no reader has asked for before. The index is one file
+/// replaced in place at every release: GitHub's asset CDN keeps the old
+/// copy under its address for a while, and a box asking seconds after a
+/// release was handed the one before it. An address of its own misses every
+/// cache; GitHub ignores the query
+pub fn fresh(url: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let n = ASKED.fetch_add(1, Ordering::Relaxed);
+    format!("{url}?fresh={nanos}-{}-{n}", std::process::id())
+}
+
+/// What every download asks of caches between: the file as it is now
+pub const NO_CACHE: [&str; 2] = ["Cache-Control: no-cache", "Pragma: no-cache"];
+
 /// An index and its SSH signature as one file: the index's bytes exactly,
 /// then the signature's armour
 pub fn envelope(message: &[u8], signature: &[u8]) -> Vec<u8> {
@@ -357,7 +375,7 @@ pub fn locate(
     let enveloped = work.join("index.signed");
     // the index and its signature in one file; the pair where the source has
     // no envelope yet (published before it)
-    let got = match get(&signed_index_url(source), &enveloped, MOST_INDEX) {
+    let got = match get(&fresh(&signed_index_url(source)), &enveloped, MOST_INDEX) {
         Ok(()) => {
             let bytes = fs::read(&enveloped)?;
             let (m, s) = open_envelope(&bytes).context("an index envelope with no signature")?;
@@ -367,8 +385,8 @@ pub fn locate(
         }
         Err(_) => {
             let url = index_url(source);
-            get(&url, &message, MOST_INDEX)
-                .and_then(|()| get(&format!("{url}.sig"), &signature, MOST_INDEX))
+            get(&fresh(&url), &message, MOST_INDEX)
+                .and_then(|()| get(&fresh(&format!("{url}.sig")), &signature, MOST_INDEX))
         }
     };
     if let Err(why) = got {
@@ -422,23 +440,33 @@ pub fn fetch_at(
 /// Download `url` to `to`, refused once it says or turns out to be more than
 /// `most` bytes: curl stops the transfer there rather than taking it all
 pub fn download(url: &str, to: &Path, most: u64) -> Result<()> {
-    let most = most.to_string();
     let status = Command::new("curl")
-        .args(["--silent", "--show-error", "--fail", "--location"])
-        .args(["--max-time", "30", "--max-filesize", &most, "--output"])
-        .arg(to)
-        .arg(url)
+        .args(curl_args(url, to, most))
         .status()
         .context("running curl")?;
     if !status.success() {
         let _ = fs::remove_file(to);
         bail!("{url}: download failed ({status})");
     }
-    if fs::metadata(to)?.len() > most.parse::<u64>()? {
+    if fs::metadata(to)?.len() > most {
         let _ = fs::remove_file(to);
         bail!("{url}: more than {most} bytes");
     }
     Ok(())
+}
+
+fn curl_args(url: &str, to: &Path, most: u64) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = ["--silent", "--show-error", "--fail", "--location"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    for header in NO_CACHE {
+        args.extend(["--header".into(), header.into()]);
+    }
+    args.extend(["--max-time".into(), "30".into(), "--max-filesize".into()]);
+    args.push(most.to_string().into());
+    args.extend(["--output".into(), to.as_os_str().to_owned(), url.into()]);
+    args
 }
 
 /// The line `ssh-keygen -Y verify` wants for each public key
@@ -691,9 +719,11 @@ mod tests {
 
     type Served = std::collections::HashMap<String, Vec<u8>>;
 
+    /// GitHub: the query a reader adds changes nothing it serves
     fn serve(files: &Served) -> impl Fn(&str, &Path, u64) -> Result<()> + '_ {
         move |url, to, most| {
-            let body = files.get(url).with_context(|| format!("404 {url}"))?;
+            let path = url.split('?').next().unwrap();
+            let body = files.get(path).with_context(|| format!("404 {url}"))?;
             assert!(most <= MOST_RELEASE);
             fs::write(to, body)?;
             Ok(())
@@ -1064,5 +1094,83 @@ mod tests {
             0,
         );
         assert!(download(&url, &to, MOST_INDEX).is_err());
+    }
+    // The index is replaced in place at each release. A cache still holding
+    // the one before under the address boxes ask for (GitHub's asset CDN,
+    // seconds after release 44 replaced 43) is passed by: each read asks at
+    // an address of its own, which no cache has seen
+    #[test]
+    fn a_cache_holding_the_old_index_is_passed_by() {
+        use std::cell::RefCell;
+        let k = Keys::new("stale-cache");
+        let signers = k.dir.join("signers");
+        let signed = |n: u64| {
+            let index = serde_json::to_vec(&Newest::os(SOURCE, n)).unwrap();
+            envelope(&index, &k.sign("key", INDEX_NAMESPACE, &index))
+        };
+        let mut origin = published(&k, &Newest::os(SOURCE, 8), "key", INDEX_NAMESPACE, 8);
+        origin.insert(signed_index_url(SOURCE), signed(8));
+        // what the cache kept from before release 8, under the plain address
+        let cache = RefCell::new(Served::from([(signed_index_url(SOURCE), signed(7))]));
+        let asked = RefCell::new(Vec::new());
+        let through_cache = |url: &str, to: &Path, most: u64| -> Result<()> {
+            asked.borrow_mut().push(url.to_string());
+            let kept = cache.borrow().get(url).cloned();
+            let body = match kept {
+                Some(body) => body,
+                None => {
+                    serve(&origin)(url, to, most)?;
+                    let body = fs::read(to)?;
+                    cache.borrow_mut().insert(url.to_string(), body.clone());
+                    body
+                }
+            };
+            fs::write(to, body)?;
+            Ok(())
+        };
+        // the plain address is what a box read before: the old index
+        through_cache(&signed_index_url(SOURCE), &k.dir.join("plain"), MOST_INDEX).unwrap();
+        let plain = fs::read(k.dir.join("plain")).unwrap();
+        assert_eq!(plain, signed(7));
+        for _ in 0..2 {
+            let place = locate(SOURCE, Some(7), through_cache, &k.dir, &signers).unwrap();
+            assert_eq!(place.counter, Some(8));
+        }
+        let asked = asked.borrow();
+        let index_reads: Vec<_> = asked[1..].iter().filter(|u| u.contains(OS_SIGNED)).collect();
+        assert_eq!(index_reads.len(), 2);
+        assert_ne!(index_reads[0], index_reads[1], "each read is its own address");
+        assert!(index_reads.iter().all(|u| u.starts_with(&format!("{}?", signed_index_url(SOURCE)))));
+    }
+
+    // Every download tells the caches between that it wants the file as it
+    // is now
+    #[test]
+    fn a_download_asks_past_caches() {
+        use std::io::Read;
+        let k = Keys::new("no-cache");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.ends_with(b"\r\n\r\n") {
+                let n = s.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+            }
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            tx.send(String::from_utf8(request).unwrap()).unwrap();
+        });
+        let url = fresh(&format!("http://{addr}/download/index/os.signed"));
+        download(&url, &k.dir.join("got"), MOST_INDEX).unwrap();
+        let request = rx.recv().unwrap().to_ascii_lowercase();
+        assert!(request.starts_with("get /download/index/os.signed?fresh="), "{request}");
+        assert!(request.contains("\r\ncache-control: no-cache\r\n"), "{request}");
+        assert!(request.contains("\r\npragma: no-cache\r\n"), "{request}");
     }
 }
