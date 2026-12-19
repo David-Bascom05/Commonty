@@ -876,7 +876,8 @@ Not yet:
   sent with an account it would say whose the record is. Meanwhile new
   slots are rationed per sender only (16 a day from one IPv4 address or
   IPv6 /56, the place the rest of storage counts as one, so rotating /64s
-  gains nothing; spent only on a slot taken), with no count of everyone
+  gains nothing; spent only on a slot taken; counted in the object's memory
+  only, never written, so an eviction starts the day again), with no count of everyone
   together that one sender could use up. There are at most four slots per
   box and 64 more. A slot is proven once written again a day or more after
   it was made (members' devices write each of theirs again daily); with

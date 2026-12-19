@@ -14,7 +14,7 @@ cf() { printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '[:space:]' < "$t
 ok() { python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("success") else "Cloudflare refused: %s" % d.get("errors"))'; }
 
 cf --request PUT "$api/accounts/$account/workers/scripts/$name" \
-  --form 'metadata={"main_module":"worker.js","compatibility_date":"2026-11-01"};type=application/json' \
+  --form 'metadata={"main_module":"worker.js","compatibility_date":"2026-11-01","observability":{"enabled":false},"logpush":false};type=application/json' \
   --form "worker.js=@$here/worker.js;filename=worker.js;type=application/javascript+module" | ok
 host=$(sed -n 's/^pub const RP_ID: &str = "\(.*\)";$/\1/p' "$here/../../app/authn/src/lib.rs")
 legacy=$(sed -n 's/^pub const LEGACY_RP_ID: &str = "\(.*\)";$/\1/p' "$here/../../app/authn/src/lib.rs")
