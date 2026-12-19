@@ -97,7 +97,9 @@ Decided with David 2026-12-06; not implemented yet.
   guest invite holds no name: the name is taken only by the guest's claim,
   when sign-up completes, and is held for good from then. Guest claims are
   paced per inviting member and per source address in the users Worker's
-  memory only (like password sign-in tries), never stored. `close` is the
+  memory only (like password sign-in tries), never stored; a member's
+  count is spent only by claims taken, failed tries count against their
+  source and key. `close` is the
   guest's own end of its account; an admin's remove works as for anyone.
   Either way the names stay held. A Worker that lies can
   refuse or delay a claim, never give a name to another key.

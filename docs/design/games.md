@@ -104,7 +104,9 @@ hack: Git's guests use it later (git.md, Who may post).
   is held for good (decided 2026-12-19, David). Sign-ups are paced against
   scripted squatting: so many an hour through one member's links and from
   one source, counted in the users Worker's memory only and gone with the
-  hour; no address is stored, on disk or anywhere else.
+  hour; no address is stored, on disk or anywhere else. A member's count
+  is spent only by sign-ups that are taken; tries that fail count against
+  their source and the guest key.
 - A guest has no storage, no mail, no Files, Photos or Git, and creates
   nothing: no servers, organisations, repositories or sites. A guest cannot
   invite anyone or chip in (Chip in).
@@ -435,9 +437,10 @@ Built:
   accounts; property tests hold the model's theorems on the code.
 - No caps on guests (2026-12-19): the names log and the guest rules take
   any number of guests and guest invites from one member; guest sign-ups
-  are paced in the users Worker's memory; each open guest invite is kept
-  in a row of its own in the users Worker, out of the shared ledger record,
-  so invites never crowd out a revoke, cancel or leave; a
+  are paced in the users Worker's memory; each open guest invite and each
+  grant is kept in a row of its own in the users Worker, read with one
+  listing, out of the shared record, so a revoke, cancel or leave always
+  applies; a
   unit test pins an organisation's Read to joining and its Manage to
   settings, console and start and stop.
 - The Games screen (`app/web/screens/games`): the library of covers with
@@ -491,5 +494,7 @@ Not yet:
 - Mods larger than a request line (8 MiB on `game.sock`).
 - The signed guests ledger (guests and their grants) is still one record,
   and grows with every accepted guest: past about 150 grants it outgrows
-  the feed's 48 KiB record and needs pages (compute.md, Limits).
+  the feed's 48 KiB record and needs pages (compute.md, Limits). The users
+  Worker keeps it beside the guests' list, and holds an accept back (never
+  a revoke, cancel or leave) once that nears the storage's 2 MB value.
 - Everything else.

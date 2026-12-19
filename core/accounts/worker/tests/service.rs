@@ -2638,6 +2638,55 @@ fn guest_sign_ups_hold_names_only_once_made_and_are_paced() {
     assert!(commonty_accounts_core::log::holder(&st.names.accounts, b"guest101").is_some());
 }
 
+// The pace is kept where records are applied (batch()), on the state as the
+// batch leaves it: every guest claim in a batch counts, an invite and its
+// claim in one batch count, and no body sent to another path slips past
+#[test]
+fn every_guest_claim_in_a_batch_is_paced() {
+    use commonty_accounts_worker::limits::SOURCE_SIGNUPS;
+    use rand_core::OsRng;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    let send = |w: &mut World, path: &str, body: Value, source: &str| -> u16 {
+        let r = w.s.handle_from(Some(source), "POST", path, None, body.to_string().as_bytes(), w.now, &mut OsRng);
+        for (k, v) in &r.writes.put {
+            w.store.0.insert(k.clone(), v.clone());
+        }
+        r.status
+    };
+    let mut seq = 2;
+    let mut pairs = |n: u8, from: u8| -> Vec<Signed> {
+        let mut v = vec![];
+        for g in from..from + n {
+            v.push(signed(&names_act(2, seq, Action::InviteGuest(public(g))), 61));
+            seq += 1;
+            v.push(signed(&names_act(g, 1, Action::Claim(name(&format!("b{g}")))), g));
+        }
+        v
+    };
+    let is_guest = |w: &World, g: u8| {
+        let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+        commonty_accounts_core::log::is_guest(&st.names, &public(g))
+    };
+    // one batch with more sign-ups than a source may make: refused whole
+    let over = pairs(SOURCE_SIGNUPS as u8 + 1, 150);
+    assert_eq!(send(&mut w, "/v1/batch", json!({ "entries": over }), "203.0.113.60"), 429);
+    assert!(!is_guest(&w, 150));
+    // as many as it may, invites and claims together: all taken, all counted
+    let ok = pairs(SOURCE_SIGNUPS as u8, 170);
+    assert_eq!(send(&mut w, "/v1/batch", json!({ "entries": ok }), "203.0.113.61"), 200);
+    assert!(is_guest(&w, 170) && is_guest(&w, 170 + SOURCE_SIGNUPS as u8 - 1));
+    let next = pairs(1, 190);
+    assert_eq!(send(&mut w, "/v1/batch", json!({ "entries": next.clone() }), "203.0.113.61"), 429);
+    // the same records sent another way are no way round: a claim's body to
+    // /v1/batch, a batch's to /v1/claim
+    let claim = serde_json::to_value(&next[1]).unwrap();
+    assert_ne!(send(&mut w, "/v1/batch", claim.clone(), "203.0.113.61"), 200);
+    assert_ne!(send(&mut w, "/v1/claim", json!({ "entries": next }), "203.0.113.61"), 200);
+    assert!(!is_guest(&w, 190));
+}
+
 // App 0.12's client side of OPAQUE, as it shipped (v0.12's password.rs): the
 // crate's default Argon2id, never on the wire. The Worker it talks to now
 // limits sign-in tries; neither the files it registered nor its logins change
