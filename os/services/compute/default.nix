@@ -50,8 +50,10 @@ let
   # the control agent's way to the orders socket: its own group, never the
   # one the private network's attach socket admits
   ordersGid = builtins.elemAt range 0 - 1;
-  # the network service's way to now.sock: what a computer is doing, for its
-  # owner's devices only (commonty-storage-net compute_now.rs)
+  # the network service's way to now.sock, wake.sock and game.sock: what a
+  # computer is doing, for its owner's devices only (commonty-storage-net
+  # compute_now.rs); a game server woken, and asked by those on its network
+  # (game.rs)
   nowGid = builtins.elemAt range 0 - 2;
 in
 {
@@ -185,6 +187,9 @@ in
   }) (lib.optionalAttrs storage {
     commonty.storage.networkAttachGroup = lib.mkDefault "commonty-compute";
     commonty.storage.computeNow = lib.mkIf ordered "/run/commonty-compute/now.sock";
+    # game servers: woken by the network, reached by the app (games.rs)
+    commonty.storage.computeWake = lib.mkIf ordered "/run/commonty-compute/wake.sock";
+    commonty.storage.computeGame = lib.mkIf ordered "/run/commonty-compute/game.sock";
     systemd.services.commonty-storage.serviceConfig.SupplementaryGroups = lib.mkIf ordered [ "commonty-compute-now" ];
   }) ]);
 }

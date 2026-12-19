@@ -125,6 +125,13 @@ pub struct BoxConfig {
     // box are doing (compute_now.rs)
     #[serde(default)]
     pub compute_now: Option<PathBuf>,
+    // the compute service's wake.sock and game.sock (commonty-compute-box
+    // games.rs): with them and the router, a packet for an asleep game
+    // server here wakes it, and the app reaches a server's runner (game.rs)
+    #[serde(default)]
+    pub compute_wake: Option<PathBuf>,
+    #[serde(default)]
+    pub compute_game: Option<PathBuf>,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]
