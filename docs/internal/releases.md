@@ -373,7 +373,12 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    `app/sign-sums.sh <folder of the files> 0.N <update.key>` writes it for
    every file commonty.org offers (installers, packages, the Mac disk
    images, the APK) and `SHA256SUMS.sig` with `file:SHA256SUMS
-   version:0.N.0` in the trusted comment; upload both to `app-v0.N`.
+   version:0.N.0` in the trusted comment; upload both to `app-v0.N`. It
+   signs nothing blind: each package must verify with the update key for
+   its own name and version, each disk image must match the SHA-256 GitHub
+   recorded for CI's upload to `app-v0.N` (so upload the release first,
+   step 4), and it shows the files, sizes and hashes and signs only on
+   "y".
    From 0.13 (`SUMS_SINCE` in `workers/site/release.mjs`) the site's deploy
    refuses a release without it, or with a file it does not name. Releases
    before had none: for them the site checks each file's own updater
