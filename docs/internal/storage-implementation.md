@@ -62,6 +62,19 @@ main) had two causes, both on this branch:
   writing there. Directory syncs go through `boxes::sync_dir` (a directory
   on macOS refuses F_FULLFSYNC; Windows cannot open one).
 
+storage-speed-net (a device back after a week away catches up, bound 10 s)
+took 60-70 s on this branch. Timing the phone's sync showed it all in
+`flush()`'s recovery commit, which ran on every flush and, in that
+setup, failed after re-admitting every recovery record ("best-effort
+admission needs a reachable pinned bootstrap authority"). A flush that
+uploaded, migrated and cleaned nothing, on a device with no version of its
+own since its last flush commit, commits nothing now. Only a commit that
+left the state protected settles it; a best-effort or failed one is tried
+again within the hour and its warning is said on every flush meanwhile
+(`a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection`).
+Why the phone's best-effort commit finds no reachable pinned bootstrap
+authority in that test is still open.
+
 macOS `e2e_mail` (the last macOS failure): the device's list of its box's
 `mail/` over the retention socket failed with EINVAL. A diagnostic run
 showed it; the cause is the socket's timeout: `DeadlineStream` set a read
