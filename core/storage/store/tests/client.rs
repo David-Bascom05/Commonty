@@ -1020,10 +1020,12 @@ fn a_budgeted_flush_goes_a_bundle_at_a_time() {
 
 
 // A device that saved nothing new since its last recovery commit commits
-// none on a flush (a catch-up sync), and a failed commit is tried again by
-// such a flush at most hourly (storage-speed-net: each try took a minute)
+// none on a flush (a catch-up sync). Only a commit that left it protected
+// counts as done: a best-effort or failed one is tried again by such a flush
+// within the hour (storage-speed-net: each try took a minute), and its
+// warning is said every time meanwhile
 #[test]
-fn a_flush_with_nothing_new_commits_no_recovery_and_a_failure_waits_an_hour() {
+fn a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection() {
     let t = tempfile::TempDir::new().unwrap();
     let (mut c, _) = Client::init(&t.path().join("dev"), "dev").unwrap();
     for b in ["b1", "b2"] {
@@ -1032,27 +1034,42 @@ fn a_flush_with_nothing_new_commits_no_recovery_and_a_failure_waits_an_hour() {
     c.put("notes/a", b"one").unwrap();
     c.sync().unwrap();
     let mark = t.path().join("dev/recovery-flush-seq");
-    let first = std::fs::read_to_string(&mark).unwrap();
-    // a commit's outcome is noted: the device's own version counter, and how it went
-    let seq: u64 = first.split_whitespace().next().unwrap().parse().unwrap();
-    // nothing new: no commit (the note stays as it was)
-    std::fs::write(&mark, format!("{seq} ok")).unwrap();
-    let current = std::fs::read(t.path().join("dev/recovery-current")).ok();
-    c.flush().unwrap();
-    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
-    assert_eq!(std::fs::read(t.path().join("dev/recovery-current")).ok(), current);
-    // a failure a minute ago: not tried again yet
+    let note = std::fs::read_to_string(&mark).unwrap();
+    let seq: u64 = note.split_whitespace().next().unwrap().parse().unwrap();
+    // "ok" only for a protected state; these two boxes in one region are not
+    assert!(!c.protection_status().current_protected);
+    assert!(note.contains(" best-effort ") || note.contains(" failed "), "{note}");
+    let warned = |r: &commonty_storage::client::FlushReport, what: &str| r.warnings.iter().any(|w| w.contains(what));
     let now = c.now();
-    std::fs::write(&mark, format!("{seq} {}", now - 60)).unwrap();
-    c.flush().unwrap();
-    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} {}", now - 60));
+    // protected and nothing new: no commit, nothing to say
+    std::fs::write(&mark, format!("{seq} ok")).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // best effort a minute ago: not tried again yet, and still said
+    std::fs::write(&mark, format!("{seq} best-effort {}", now - 60)).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} best-effort {}", now - 60));
+    assert!(warned(&r, "BEST EFFORT"), "{:?}", r.warnings);
+    // failed a minute ago: the same, pending
+    std::fs::write(&mark, format!("{seq} failed {}", now - 60)).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} failed {}", now - 60));
+    assert!(warned(&r, "RECOVERY COMMIT PENDING"), "{:?}", r.warnings);
     // an hour ago: tried again
-    std::fs::write(&mark, format!("{seq} {}", now - 3601)).unwrap();
+    std::fs::write(&mark, format!("{seq} failed {}", now - 3601)).unwrap();
     c.flush().unwrap();
-    assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} {}", now - 3601));
+    assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} failed {}", now - 3601));
     // a version of its own: committed at once
     std::fs::write(&mark, format!("{seq} ok")).unwrap();
     c.put("notes/b", b"two").unwrap();
     c.flush().unwrap();
     assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
+    // the note cannot be kept: said, and the commit's own result still is
+    std::fs::remove_file(&mark).unwrap();
+    std::fs::create_dir(&mark).unwrap();
+    c.put("notes/c", b"three").unwrap();
+    let r = c.flush().unwrap();
+    assert!(warned(&r, "was not noted"), "{:?}", r.warnings);
+    assert!(warned(&r, "BEST EFFORT") || warned(&r, "RECOVERY COMMIT PENDING"), "{:?}", r.warnings);
 }

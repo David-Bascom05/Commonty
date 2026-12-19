@@ -101,7 +101,8 @@ pub struct FlushReport {
 }
 
 // the device's own version counter at its last recovery commit from a
-// flush, and "ok", or the time that commit failed
+// flush, and how it went: "ok" (protected), "best-effort <time>" or
+// "failed <time>"
 const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
@@ -3860,24 +3861,37 @@ impl Client {
         // as a failed verification is: each try re-admits every recovery
         // record in a new process (a minute for a device back after a week,
         // storage-speed-net), and its failure stays reported meanwhile.
-        let last = fs::read_to_string(self.dir.join(FLUSH_COMMITTED)).ok();
-        let last: Option<(u64, Option<u64>)> = last.as_deref().and_then(|s| {
-            let mut w = s.split_whitespace();
-            let seq = w.next()?.parse().ok()?;
-            Some((seq, match w.next() { Some("ok") => None, Some(at) => Some(at.parse().ok()?), None => None }))
-        });
+        // the note: "<seq> ok" only for a commit that left this device's
+        // state protected; "<seq> best-effort <time>" or "<seq> failed
+        // <time>" otherwise, tried again within the hour
+        let note = fs::read_to_string(self.dir.join(FLUSH_COMMITTED)).unwrap_or_default();
+        let note: Vec<&str> = note.split_whitespace().collect();
         let now = self.now();
-        let settled = match last {
-            Some((seq, None)) => seq == self.cat.seq,
-            Some((seq, Some(failed_at))) => seq == self.cat.seq && failed_at <= now && now - failed_at < 3600,
-            None => false,
-        };
-        if report.uploaded + report.migrated + report.strays == 0 && settled {
-            return Ok(report);
+        let same = note.first().and_then(|s| s.parse::<u64>().ok()) == Some(self.cat.seq);
+        let recent = |at: Option<&&str>| at.and_then(|t| t.parse::<u64>().ok()).is_some_and(|t| t <= now && now - t < 3600);
+        if report.uploaded + report.migrated + report.strays == 0 && same {
+            match note.get(1).copied() {
+                Some("ok") if note.len() == 2 => return Ok(report),
+                Some("best-effort") if recent(note.get(2)) => {
+                    report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into());
+                    return Ok(report);
+                }
+                Some("failed") if recent(note.get(2)) => {
+                    report.warnings.push("RECOVERY COMMIT PENDING: the last try failed; tried again within the hour".into());
+                    return Ok(report);
+                }
+                _ => {}
+            }
         }
         let commit = self.commit_recovery();
-        let mark = match &commit { Ok(_) => format!("{} ok", self.cat.seq), Err(_) => format!("{} {now}", self.cat.seq) };
-        atomic_write(&self.dir, FLUSH_COMMITTED, mark.as_bytes(), None)?;
+        let mark = match &commit {
+            Ok(p) if p.current_protected => format!("{} ok", self.cat.seq),
+            Ok(_) => format!("{} best-effort {now}", self.cat.seq),
+            Err(_) => format!("{} failed {now}", self.cat.seq),
+        };
+        if let Err(e) = atomic_write(&self.dir, FLUSH_COMMITTED, mark.as_bytes(), None) {
+            report.warnings.push(format!("the recovery commit's outcome was not noted ({e}): the next flush commits again"));
+        }
         match commit {
             Ok(protection) if protection.current_protected => {},
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
