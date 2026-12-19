@@ -595,9 +595,12 @@ the app's Settings, Account).
   decides what a device cannot (a disputed removal, a held ask), a thief
   with only a device has no way to it, and a wait on closing would be a
   second waiting protocol to prove where the lost-key one already is. The
-  close is mailed to the outside address at once ("Your account was
-  closed": until when it can be restored), so a closer with a stolen
-  recovery key is noticed, and any device restores the account.
+  close is mailed at once ("Your account was closed": until when it can be
+  restored) to every address that would hear of a removal (the current one,
+  those left within the week, the sign-up one), and again to the current
+  one a week before the deadline, so a closer with a stolen recovery key is
+  noticed, and any device restores the account (which takes the reminder
+  back).
 - The steps are records in the users log, each with the account's next
   closing number, so an old close is never taken again after a restore:
   - `close-account`, signed by the root in force. Not for the fleet's owner
@@ -609,25 +612,35 @@ the app's Settings, Account).
   - `expire-account`, signed by nobody: the rules take it only once the
     log's time is at or past the deadline, so it gives nobody any power. The
     users Worker writes it itself, at the first request or alarm after the
-    deadline. It is final: nothing restores the account after it.
+    deadline, and stores it before answering anything. It is final: nothing
+    restores the account after it. A closed account an admin removed
+    meanwhile still expires, and is erased then.
 - While closed the account reads and downloads what it has (Download
-  everything writes every file, its mail and photos included, to a folder
-  the person picks), keeps its ways in (approving a device to download on,
+  everything asks for the device again, as revoking does, then writes every
+  file, its mail and photos included, to a folder the person picks), keeps
+  its ways in (approving a device to download on,
   removing a stolen one) and restores itself; everything else is refused
   wherever the checked log is read: uploads and changes at the boxes, the
   names log, access records, shared content, jobs and computers, mail in or
   out. Its boxes leave the fleet at once, as at a ban; restored, it adds
-  them again. Signed in to a closed account, the app shows only "Your
+  them again. Its computers go to their boxes' Trash, each box noting by
+  signed time when it heard; restored, they come back, stopped. After the
+  expiry the control Worker orders them purged once its own clock is 90
+  days past when it first saw the close, and each box purges only once
+  signed time is 90 days past its note. Signed in to a closed account, the app shows only "Your
   account is closed", with Restore and Download everything.
 - At expiry the account leaves the members (its names stay held, as a
   removed account's) and its ways are dropped. The users Worker erases what
   it keeps about it: its outside addresses (after one last notice, "Your
-  account was erased", after which the mail side drops the address from
-  Cloudflare unless another account uses it), password file, mail key,
+  account was erased", to its current address, after which the mail side
+  drops that address from Cloudflare unless another account's current,
+  sign-up or still-hearing address is the same in any case, asked again
+  when it is sent), password file, mail key,
   guess and sequence counts, asks held from email, notices waiting, its
   ways' MLS key packages, its Git visibility rows and its own access record.
-  The tables the storage Worker and the mail side read say it is purged, so
-  they drop its account chain and its mail.
+  Its notices still waiting go, found by the account they are about, never
+  by an address. The tables the storage Worker and the mail side read say
+  it is purged, so they drop its account chain and its mail.
 - Boxes erase its space (every piece, record and catalog: its files, their
   history and deleted versions, its mail, its public Git copies) and what
   other boxes sent for it, on every disk, only when both hold: the log they
@@ -906,10 +919,8 @@ Not yet:
 - The mail side that sends the invite and new-way emails (email.md).
 - Account fields: display name, photo, email.
 - Closing an account: told to those it shared with, and their copies;
-  the control Worker's records of its computers and game servers, and those
-  computers' disks on compute boxes (they stop at the close, as at a ban;
-  nothing orders their purge at the expiry yet); the Git box's kept access
-  records (`<state>/kept/`).
+  the control Worker's records of its game servers' placements and quota
+  counts; the Git box's kept access records (`<state>/kept/`).
 - Organisations in the app: on since 2026-12-07 (`ORGANISATIONS` in
   app/tauri/src/org.rs; the users Worker's access, content and /v1/mls
   routes, `orgs::ROUTES`, `mls::ROUTES`), once boxes stopped learning who

@@ -143,7 +143,10 @@ impl State {
     // as a removed account's) and its ways are dropped.
     fn apply_closing(&mut self, e: &crate::closing::Entry, by: &Key, index: u64) -> Result<(), Failure> {
         use crate::closing::Change;
-        if !log::is_member(&self.names, &e.account) {
+        // an expiry still applies to a closed account an admin removed since:
+        // its data is erased all the same (the removal itself erases nothing)
+        let removed = log::is_removed(&self.names, &e.account);
+        if !log::is_member(&self.names, &e.account) && !(removed && e.change == Change::Expire) {
             return Err(Failure::Refused(Refused::NoAccount));
         }
         if e.account == self.names.owner {
@@ -177,7 +180,9 @@ impl State {
             .map_err(|r| Failure::Access(format!("closing: {r:?}")))?;
         crate::closing::set(&mut self.closing, next);
         if e.change == Change::Expire {
-            self.names.removed.push(e.account);
+            if !removed {
+                self.names.removed.push(e.account);
+            }
             signin::drop_ways(&mut self.signin, &e.account);
         }
         Ok(())
@@ -579,6 +584,9 @@ pub struct Service {
     pub(crate) guestbook: crate::guestbook::Book,
     // sign-in attempts per account and source, in memory only (limits.rs)
     limits: crate::limits::Limits,
+    // closed accounts whose expiry the rules refused (never expected): not
+    // asked again until a restart, so the alarm does not ring for them
+    stuck: std::collections::BTreeSet<Key>,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -636,6 +644,7 @@ impl Service {
             visibility: crate::visibility::Visibility::default(),
             guestbook: crate::guestbook::Book::default(),
             limits: Default::default(),
+            stuck: Default::default(),
         }
     }
 
@@ -1115,7 +1124,7 @@ impl Service {
             // invite's is, before its invite is sent
             let invited_here = acts.iter().any(|a| matches!(a, Act::Names(e) if matches!(e.action, Action::Invite(_))));
             if !invited_here && on_file.get(&target) != Some(&email) {
-                fresh_address = Some(email.clone());
+                fresh_address = Some((target, email.clone()));
             }
             // remembered for good: set at sign-up, by no way
             w.put.insert(format!("f:{}", hex::encode(target)), email.clone());
@@ -1129,59 +1138,115 @@ impl Service {
             self.pending_cid.remove(&account);
             self.passwords.insert(account, (cid, file));
         }
-        let mut evs = Vec::new();
-        if let Some(to) = fresh_address {
-            evs.push((made[0].index, ("verify", to, None, None, None, None)));
+        // each notice with the account it is about, so an erased account's
+        // waiting notices are found by that and never by an address
+        struct Ev {
+            index: u64,
+            event: &'static str,
+            to: String,
+            username: Option<String>,
+            by: Option<String>,
+            code: Option<String>,
+            way: Option<String>,
+            account: Key,
+            next_at: u64,
+        }
+        let ev = |index: u64, event: &'static str, to: String, username: Option<String>, account: Key| Ev {
+            index, event, to, username, by: None, code: None, way: None, account, next_at: at,
+        };
+        let mut evs: Vec<Ev> = Vec::new();
+        if let Some((target, to)) = fresh_address {
+            evs.push(ev(made[0].index, "verify", to, None, target));
         }
         for (r, act) in made.iter().zip(&acts) {
-            let ev = match act {
-                Act::Policy(_) => None,
-                // closed: the outside address is told, as of a new device
-                Act::Closing(e) => match e.change {
-                    crate::closing::Change::Close => on_file.get(&e.account).map(|to| {
-                        ("account-closed", to.clone(), state.username(&e.account), None, None, None)
-                    }),
-                    _ => None,
-                },
-                Act::Names(e) => match e.action {
-                    Action::Invite(k) => self.emails.get(&k).map(|to| {
-                        ("invite-created", to.clone(), None, state.username(&e.signer), b.code.clone(), None)
-                    }),
-                    _ => None,
-                },
-                Act::SignIn(st) => match st.change {
-                    Change::Add(way) => on_file.get(&st.account).map(|to| {
-                        ("device-added", to.clone(), state.username(&st.account), None, None, Some(way_name(way.kind).to_string()))
-                    }),
-                    _ => None,
-                },
-            };
-            if let Some(ev) = ev {
-                evs.push((r.index, ev));
+            match act {
+                Act::Policy(_) => {}
+                // closed: told to every address that would hear of a removal
+                // (the current one, those left this week, the sign-up one),
+                // and reminded a week before the deadline
+                Act::Closing(e) => {
+                    if e.change == crate::closing::Change::Close {
+                        let name = state.username(&e.account);
+                        let mut tos: Vec<String> = on_file.get(&e.account).cloned().into_iter().collect();
+                        for pv in self.prev_emails.get(&e.account).map(|v| v.as_slice()).unwrap_or(&[]) {
+                            if at < pv.until {
+                                tos.push(pv.address.clone());
+                            }
+                        }
+                        tos.extend(self.signup_email.get(&e.account).cloned());
+                        let mut seen: Vec<String> = Vec::new();
+                        for to in tos {
+                            if seen.iter().any(|x| same_address(x, &to)) {
+                                continue;
+                            }
+                            seen.push(to.clone());
+                            evs.push(ev(r.index, "account-closed", to, name.clone(), e.account));
+                        }
+                        if let Some(to) = on_file.get(&e.account).or_else(|| self.signup_email.get(&e.account)) {
+                            let mut remind = ev(r.index, "account-closing", to.clone(), name.clone(), e.account);
+                            remind.next_at = at.saturating_add(crate::closing::CLOSE_SECONDS).saturating_sub(crate::closing::REMIND_BEFORE);
+                            evs.push(remind);
+                        }
+                    }
+                }
+                Act::Names(e) => {
+                    if let Action::Invite(k) = e.action {
+                        if let Some(to) = self.emails.get(&k) {
+                            let mut v = ev(r.index, "invite-created", to.clone(), None, k);
+                            v.by = state.username(&e.signer);
+                            v.code = b.code.clone();
+                            evs.push(v);
+                        }
+                    }
+                }
+                Act::SignIn(st) => {
+                    if let Change::Add(way) = st.change {
+                        if let Some(to) = on_file.get(&st.account) {
+                            let mut v = ev(r.index, "device-added", to.clone(), state.username(&st.account), st.account);
+                            v.way = Some(way_name(way.kind).to_string());
+                            evs.push(v);
+                        }
+                    }
+                }
             }
         }
-        for (index, (event, to, username, by, code, way)) in evs {
-            {
-                let e = Event {
-                    n: self.next_event,
-                    event: event.into(),
-                    to,
-                    username,
-                    by,
-                    step: 0,
-                    next_at: at,
-                    code,
-                    way,
-                    index,
-                    at,
-                    removal: None,
-                    account: None,
-                    forget: false,
-                };
-                self.next_event += 1;
-                w.put.insert(event_key(e.n), serde_json::to_string(&e).unwrap_or_default());
-                self.outbox.insert(e.n, e.clone());
-                events.push(e);
+        for v in evs {
+            let e = Event {
+                n: self.next_event,
+                event: v.event.into(),
+                to: v.to,
+                username: v.username,
+                by: v.by,
+                step: 0,
+                next_at: v.next_at,
+                code: v.code,
+                way: v.way,
+                index: v.index,
+                // a reminder is dated when it is due, so it is not given up before
+                at: v.next_at,
+                removal: None,
+                account: Some(hex::encode(v.account)),
+                forget: false,
+            };
+            self.next_event += 1;
+            w.put.insert(event_key(e.n), serde_json::to_string(&e).unwrap_or_default());
+            self.outbox.insert(e.n, e.clone());
+            events.push(e);
+        }
+        // a restore takes the closed account's reminder back
+        for act in &acts {
+            if let Act::Closing(e) = act {
+                if e.change == crate::closing::Change::Restore {
+                    let hexed = hex::encode(e.account);
+                    let gone: Vec<u64> = self.outbox.values()
+                        .filter(|x| x.event == "account-closing" && x.account.as_deref() == Some(hexed.as_str()))
+                        .map(|x| x.n).collect();
+                    for n in gone {
+                        self.outbox.remove(&n);
+                        w.put.remove(&event_key(n));
+                        w.delete.push(event_key(n));
+                    }
+                }
             }
         }
         // a removal of a vouched way asked: told to the address on file ("Is
@@ -1681,6 +1746,7 @@ impl Service {
             .state
             .closing
             .iter()
+            .filter(|c| !self.stuck.contains(&c.account))
             .filter(|c| matches!(c.status, crate::closing::Status::Closed { since, .. } if at >= since.saturating_add(crate::closing::CLOSE_SECONDS)))
             .map(|c| (c.account, c.revision.saturating_add(1)))
             .collect();
@@ -1689,7 +1755,11 @@ impl Service {
             let sig = Sig::Ed([0; 64]);
             let index = self.len();
             let mut state = self.state.clone();
-            if state.apply_at(&act, &account, index).is_err() {
+            if let Err(f) = state.apply_at(&act, &account, index) {
+                #[cfg(not(target_arch = "wasm32"))]
+                eprintln!("closing: {} does not expire: {}", hex::encode(account), f.message());
+                let _ = f;
+                self.stuck.insert(account);
                 continue;
             }
             let head = chain(&self.head, index, at, &signed_bytes(&self.owner, &act, &account), &sig.bytes());
@@ -1710,9 +1780,20 @@ impl Service {
         w
     }
 
+    // Whether any account still uses this outside address: as its current
+    // one, its sign-up one or one it left that still hears (unexpired), in
+    // any case. Asked again when the last notice is sent: an address the
+    // mail side forgets must be nobody's
+    pub(crate) fn address_in_use(&self, to: &str, now: u64) -> bool {
+        let same = |x: &str| x.eq_ignore_ascii_case(to);
+        self.emails.values().any(|x| same(x))
+            || self.signup_email.values().any(|x| same(x))
+            || self.prev_emails.values().flatten().any(|p| now < p.until && same(&p.address))
+    }
+
     // when the next closed account expires, for the alarm
     pub fn next_expiry_at(&self) -> Option<u64> {
-        self.state.closing.iter().filter_map(|c| match c.status {
+        self.state.closing.iter().filter(|c| !self.stuck.contains(&c.account)).filter_map(|c| match c.status {
             crate::closing::Status::Closed { since, .. } => Some(since.saturating_add(crate::closing::CLOSE_SECONDS)),
             _ => None,
         }).min()
@@ -1726,7 +1807,8 @@ impl Service {
     fn forget_account(&mut self, account: &Key, ways: &[Key], username: Option<String>, index: u64, at: u64, w: &mut Writes) {
         let hexed = hex::encode(account);
         let mut addresses: Vec<String> = Vec::new();
-        addresses.extend(self.emails.remove(account));
+        let current = self.emails.remove(account);
+        addresses.extend(current.clone());
         addresses.extend(self.signup_email.remove(account));
         addresses.extend(self.prev_emails.remove(account).unwrap_or_default().into_iter().map(|p| p.address));
         self.email_seq.remove(account);
@@ -1746,8 +1828,7 @@ impl Service {
         let gone: Vec<u64> = self
             .outbox
             .values()
-            .filter(|e| addresses.contains(&e.to) || e.account.as_deref() == Some(hexed.as_str())
-                || e.removal.as_ref().is_some_and(|r| r.account == hexed))
+            .filter(|e| e.account.as_deref() == Some(hexed.as_str()) || e.removal.as_ref().is_some_and(|r| r.account == hexed))
             .map(|e| e.n)
             .collect();
         for n in gone {
@@ -1776,10 +1857,8 @@ impl Service {
         w.delete_prefix.push(format!("{}{hexed}:", crate::orgs::MARK));
         // one last notice to the address it had, and the mail side forgets
         // that address unless another account still uses it
-        addresses.sort();
-        addresses.dedup();
-        if let Some(to) = addresses.first().cloned() {
-            let shared = self.emails.values().chain(self.signup_email.values()).any(|x| same_address(x, &to));
+        if let Some(to) = current.or_else(|| addresses.first().cloned()) {
+            let shared = self.address_in_use(&to, at);
             let e = Event {
                 n: self.next_event,
                 event: "account-erased".into(),
@@ -1793,7 +1872,7 @@ impl Service {
                 index,
                 at,
                 removal: None,
-                account: None,
+                account: Some(hexed.clone()),
                 forget: !shared,
             };
             self.next_event += 1;
@@ -2124,33 +2203,12 @@ impl Service {
         self.handle(method, path, query, body, now, rng)
     }
 
-    // every request first expires the closed accounts whose time is up, so
-    // nothing answers by a log that should have moved on
+    // The answer to one request. Closed accounts whose time is up are not
+    // expired here: the object calls `expire_due` first and stores its
+    // writes on their own, so an answer asked again (a cold read, `need`)
+    // never drops them
     #[allow(clippy::too_many_arguments)]
     pub fn handle<R: RngCore + CryptoRng>(
-        &mut self,
-        method: &str,
-        path: &str,
-        query: Option<&str>,
-        body: &[u8],
-        now: u64,
-        rng: &mut R,
-    ) -> Reply {
-        let expired = self.expire_due(now);
-        let mut r = self.answer(method, path, query, body, now, rng);
-        // the answer's own writes are newer: they win over the expiry's
-        for (k, v) in expired.put {
-            r.writes.put.entry(k).or_insert(v);
-        }
-        let mut delete = expired.delete;
-        delete.retain(|k| !r.writes.put.contains_key(k));
-        r.writes.delete.extend(delete);
-        r.writes.delete_prefix.extend(expired.delete_prefix);
-        r
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn answer<R: RngCore + CryptoRng>(
         &mut self,
         method: &str,
         path: &str,

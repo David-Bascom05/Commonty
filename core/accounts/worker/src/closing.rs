@@ -26,6 +26,8 @@ use commonty_accounts_core::policy::Purpose;
 
 // 90 days of log time (David, 2026-12-19)
 pub const CLOSE_SECONDS: u64 = 90 * 24 * 60 * 60;
+// the reminder goes this long before the deadline
+pub const REMIND_BEFORE: u64 = 7 * 24 * 60 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {

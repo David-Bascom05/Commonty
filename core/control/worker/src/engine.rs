@@ -1325,15 +1325,19 @@ impl Engine {
             for b in e.fleet.drop_banned(accounts, now, &tagger(signer)) {
                 e.apply_registry(&b)?;
             }
-            // an account erased (its close expired, or a ban purged): its
-            // computers' disks are freed on their boxes
-            let erased: Vec<[u8; 32]> = accounts.closing.iter()
-                .filter(|c| matches!(c.status, commonty_accounts_worker::closing::Status::Expired { .. }))
-                .map(|c| c.account)
-                .chain(accounts.policies.iter().filter(|p| matches!(p.status, commonty_accounts_core::policy::Status::Purged { .. })).map(|p| p.account))
-                .collect();
-            for a in erased {
-                e.compute.purge_owner(&a, now);
+            // a closed account's computers go to Trash; restored, back;
+            // expired, purged after 90 days of this controller's clock and
+            // the boxes' signed time (accounts.md, Closing an account)
+            for c in &accounts.closing {
+                use commonty_accounts_worker::closing::Status;
+                match c.status {
+                    Status::Open => e.compute.reopen_owner(&c.account, now),
+                    Status::Closed { index, .. } => e.compute.close_owner(&c.account, index, now),
+                    Status::Expired { index, .. } => {
+                        e.compute.close_owner(&c.account, index, now);
+                        e.compute.purge_owner(&c.account, now);
+                    }
+                }
             }
             e.state.authority_until = e.state.authority_until.max(until);
             let canceled: Vec<_> = e.state.jobs.iter()

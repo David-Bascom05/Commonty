@@ -208,6 +208,9 @@ impl World {
     }
 
     fn call(&mut self, method: &str, path: &str, _auth: Option<&str>, body: &[u8]) -> Reply {
+        // as the object does: expiries first, stored on their own
+        let e = self.s.expire_due(self.now);
+        self.keep(&e);
         let r = self.s.handle(method, path, None, body, self.now, &mut OsRng);
         for (k, v) in &r.writes.put {
             self.store.0.insert(k.clone(), v.clone());
@@ -219,6 +222,18 @@ impl World {
             self.store.0.retain(|k, _| !k.starts_with(p.as_str()));
         }
         r
+    }
+
+    fn keep(&mut self, w: &commonty_accounts_worker::service::Writes) {
+        for (k, v) in &w.put {
+            self.store.0.insert(k.clone(), v.clone());
+        }
+        for k in &w.delete {
+            self.store.0.remove(k);
+        }
+        for p in &w.delete_prefix {
+            self.store.0.retain(|k, _| !k.starts_with(p.as_str()));
+        }
     }
 
     fn post(&mut self, path: &str, body: Value) -> Result<Value, (u16, String)> {
@@ -2734,8 +2749,14 @@ fn after_ninety_days_a_closed_account_expires_its_rows_go_and_its_name_stays_hel
     w.now = since + CLOSE_SECONDS - 1;
     assert!(w.s.expire_due(w.now).put.is_empty());
     assert_eq!(w.s.next_expiry_at(), Some(since + CLOSE_SECONDS));
-    // at the deadline the next request expires it first: restoring is refused
+    // at the deadline: an answer alone never expires anything (the object
+    // may ask it again after a cold read), the expiry's own writes carry it
     w.now = since + CLOSE_SECONDS;
+    let r = w.s.handle("GET", "/v1/info", None, b"", w.now, &mut OsRng);
+    assert!(!r.writes.put.keys().any(|k| k.starts_with("e:")));
+    let e = w.s.expire_due(w.now);
+    assert!(e.put.keys().any(|k| k.starts_with("e:")) && e.delete.iter().any(|k| k.starts_with("m:")));
+    w.keep(&e);
     refused(w.one(closing(C::Restore, 4, 2)), "NoAccount");
     let last = w.records().pop().unwrap();
     assert_eq!(last.signed.action, "expire-account");
@@ -2749,7 +2770,7 @@ fn after_ninety_days_a_closed_account_expires_its_rows_go_and_its_name_stays_hel
     refused(w.one(add_way(2, 4, 3, 5, DEVICE)), "Removed");
     assert_eq!(st.account_named("ann"), Some(public(2)));
     assert_eq!(st.member_named("ann"), None);
-    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(6))), 50)).unwrap();
+    w.one(signed(&names_act(OWNER, 3, Action::Invite(public(6))), 50)).unwrap();
     refused(w.one(signed(&names_act(6, 1, Action::Claim(name("ann"))), 6)), "NameHeld");
     // what this Worker kept about it is gone: addresses, password, counts
     let a = hex::encode(public(2));
@@ -2791,4 +2812,54 @@ fn an_early_expiry_breaks_the_log() {
     log[n].at = since + CLOSE_SECONDS - 1;
     log[n].hash = hex::encode(chain(&prev, n as u64, log[n].at, &signed_bytes(&fleet(), &act, &public(2)), &[0; 64]));
     assert!(format!("{:?}", check_log(fleet(), &admins(), &log).unwrap_err()).contains("NotDue"));
+}
+
+// The notices of a close: every address that hears of a removal, a reminder
+// a week before, taken back by a restore; an erased account's notices are
+// found by the account, never by an address another account shares, and an
+// address is forgotten only while nobody uses it, in any case
+#[test]
+fn closing_notices_go_to_every_address_and_erasing_touches_no_one_elses() {
+    use commonty_accounts_worker::closing::{Change as C, CLOSE_SECONDS, REMIND_BEFORE};
+    let mut w = World::new();
+    closer_in(&mut w);
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide { names: signing(77), users: signing(78), link_origin: "https://commonty.org".into() }));
+    // ann moves to a new address: the sign-up one still hears this week
+    email_change(&mut w, 2, 4, 1, "ann@new.example").unwrap();
+    w.one(closing(C::Close, 3, 1)).unwrap();
+    let since = w.now;
+    let closed: Vec<String> = w.s.outbox().into_iter().filter(|e| e.event == "account-closed").map(|e| e.to).collect();
+    assert_eq!(closed, vec!["ann@new.example".to_string(), "ann@example.org".to_string()]);
+    let remind = w.s.outbox().into_iter().find(|e| e.event == "account-closing").unwrap();
+    assert_eq!(remind.next_at, since + CLOSE_SECONDS - REMIND_BEFORE);
+    // restored: the reminder goes; closed again: a new one
+    w.one(closing(C::Restore, 4, 2)).unwrap();
+    assert!(!w.s.outbox().iter().any(|e| e.event == "account-closing"));
+    w.one(closing(C::Close, 3, 3)).unwrap();
+    let since = w.now;
+    // another member signs up with ann's old address, in capitals
+    w.one(signed(&names_act(OWNER, 3, Action::Invite(public(6))), 50)).unwrap();
+    w.batch(vec![signed(&names_act(6, 1, Action::Claim(name("bea"))), 6)], json!({ "email": "ANN@Example.org" })).unwrap();
+    w.one(register(6, 1, 7, 8)).unwrap();
+    w.one(add_way(6, 8, 2, 9, DEVICE)).unwrap();
+    let beas = |w: &World| w.s.outbox().into_iter().filter(|e| e.account.as_deref() == Some(hex::encode(public(6)).as_str())).count();
+    let before = beas(&w);
+    assert!(before > 0);
+    // an admin removes ann meanwhile: the expiry comes all the same
+    w.one(signed(&names_act(OWNER, 4, Action::Remove(public(2))), 50)).unwrap();
+    w.now = since + CLOSE_SECONDS;
+    w.call("GET", "/v1/info", None, b"");
+    assert!(matches!(w.s.state().closed(&public(2)), commonty_accounts_worker::closing::Status::Expired { .. }));
+    assert_eq!(w.s.next_expiry_at(), None);
+    // bea's notices are hers still; ann's last notices drop no address in use
+    assert_eq!(beas(&w), before);
+    let last: Vec<_> = w.s.outbox().into_iter().filter(|e| e.event == "account-erased").collect();
+    assert_eq!(last.len(), 1);
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let erased = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "account-erased").unwrap();
+    // the current address ann@new.example: nobody else's, so forgotten
+    assert_eq!(erased["email"], "ann@new.example");
+    assert_eq!(erased["forget"], true);
 }
