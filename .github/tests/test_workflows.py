@@ -35,7 +35,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", vm)
         self.assertIn("fail-fast: false", vm)
         self.assertNotIn("max-parallel", vm)
-        self.assertRegex(vm, r"\n    timeout-minutes: \d+\n")
+        self.assertRegex(vm, r"\n    timeout-minutes: (\d+|\$\{\{ .* \d+ \|\| \d+ \}\})\n")
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.checks) }}", vm)
         # KVM opened to the Nix build users, and Nix told it is there
         self.assertIn('KERNEL=="kvm"', vm)
