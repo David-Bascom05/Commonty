@@ -75,7 +75,7 @@ jobs:
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK.config.containers" --apply 'c: c != { }')" >> "$GITHUB_OUTPUT"
+          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
       - name: The host of a box container
         if: steps.kind.outputs.container == 'true'
         run: |

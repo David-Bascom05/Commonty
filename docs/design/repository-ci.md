@@ -84,6 +84,53 @@ most of the CPU (`ci-vm`'s job VM: 4 minutes 45 seconds of CPU in 5 minutes,
 still booting). The test machine's clock source (`acpi_pm` as NixOS tests
 set it, or `kvm-clock`) does not change that.
 
+So the tests whose box starts VMs keep those VMs at the second level
+(David, 2026-12-19): their box is a systemd-nspawn container on the
+runner, not a VM ([tests/lib/box-container.nix](../../tests/lib/box-container.nix)),
+and the VMs it starts run on the runner's own KVM beside it. These are
+`ci-vm`, `ci-vm-thin`, `ci-vm-commonty`, `ci-vm-ubuntu`,
+`ci-vm-ubuntu-full`, `ci-vm-windows`, `ci-vm-windows-disks`,
+`private-ci-vm`, `public-ci-vm`, `compute-boot` and `compute-storage`;
+their other machines (`compute-boot`'s home network, router, internet and
+laptop) stay VMs. vm.yml runs such a test's driver itself, as root, in a
+systemd scope that delegates its cgroup (`Delegate=yes`), after loading the
+runner's ZFS module and installing machined (`systemd-container`); nspawn
+registers the container with machined, which delegates the container's
+cgroup in turn. The container gets the host's `/dev/kvm`, `/dev/net/tun`,
+`/dev/zfs`, `/sys/module` (libzfs reads the module's version there) and
+`/var/lib/commonty-test-zfs`, where the CI spool's pool is a sparse file
+the host's kernel opens at the same path
+([tests/ci/zfs-spool.nix](../../tests/ci/zfs-spool.nix)).
+
+What each still proves, unchanged: the executor and the compute service as
+installed (their NixOS modules, units and users) start real KVM guests with
+encrypted disks; a job's isolation (no host paths, no network device, the
+artifact only through the result channel, the attempt's ZFS dataset with
+its quota, the attempt unit's `MemoryMax` and `CPUQuota`, everything of the
+job gone afterwards); the box's nftables rules for the CI and compute
+users; a computer's disk, its NIC on the owner's private network and its
+egress rules; storage access from a computer.
+
+What changes in coverage:
+
+- The box's kernel is the runner's (Ubuntu's, 7.0 in December 2026), not
+  the box's NixOS kernel, and its ZFS module is Ubuntu's (2.4.1 under the
+  box's 2.4.3 tools). The box's own kernel, initrd, boot and kernel
+  modules are not exercised by these tests; `install`, `whole`,
+  `enrolled` and the other box tests still boot it as a VM.
+- The container shares the runner's kernel, so `boot.kernel.sysctl`,
+  kernel module loading and udev in the box's configuration do nothing
+  there; the box's memory is the runner's (16 GB), not a VM's.
+- Its network is veth pairs on host bridges rather than QEMU NICs, and
+  the runner's bridges carry the vlans' host addresses.
+- These tests need a host with the `zfs` module, `/dev/kvm` and root:
+  `nix build .#checks.x86_64-linux.<name>` (the Nix sandbox) no longer
+  runs them; build `.driver` and run it as vm.yml does.
+- `ci-vm-windows` builds its image in the job (`core/ci/images/windows`,
+  `evaluation`: Microsoft's evaluation media and its published generic key
+  for the edition), instead of one added to the store by hand; the job
+  takes up to 330 minutes. `tests/ci/windows-image.json` is no longer used.
+
 ## Storage verification strategy
 
 Agreed 2026-12-12: start with the storage requirements; other subsystems can
