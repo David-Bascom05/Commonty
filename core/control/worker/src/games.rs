@@ -11,7 +11,7 @@
 //! fleet's `gamesElsewhere` there at once. A stopped server takes no
 //! allowance; one its box put to sleep (auto-stop when empty) stays running
 //! here, keeping its place and room, so a wake needs no admission.
-use crate::compute::{Candidate, Computers, Kept, Policy, Res, GAMES_OS, KIND_GAME, MOST, MOST_PER_MEMBER, OVERHEAD};
+use crate::compute::{Before, Candidate, Computers, Kept, Policy, Res, GAMES_OS, KIND_GAME, MOST, MOST_PER_MEMBER, OVERHEAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -177,9 +177,9 @@ pub fn charge(k: &Kept) -> Res {
     if k.ours || k.trashed != 0 {
         Res::default()
     } else if k.kind == KIND_GAME {
-        if k.running { k.res.less(chipped(k)) } else { Res::default() }
+        if k.running { k.held().less(chipped(k)) } else { Res::default() }
     } else {
-        k.res
+        k.held()
     }
 }
 
@@ -220,7 +220,7 @@ impl Computers {
         self.kept
             .iter()
             .filter(|(id, k)| k.box_id == b && k.mine_only && k.trashed == 0 && Some(id.as_str()) != except)
-            .fold(Res::default(), |r, (_, k)| r.add(k.res))
+            .fold(Res::default(), |r, (_, k)| r.add(k.held()))
     }
 
     fn pin_ok(&self, b: &Candidate, cap: Res, res: Res, except: Option<&str>, policy: &Policy) -> bool {
@@ -352,6 +352,8 @@ impl Computers {
             game: ask.game.clone(),
             chips: BTreeMap::new(),
             invites_seen: 0,
+            resizing: None,
+            resize_failed: false,
         };
         let settings = Self::game_settings(&ask.id, &k, &me);
         self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": LOGIN, "ssh_keys": ask.ssh_keys }), now)?;
@@ -397,11 +399,15 @@ impl Computers {
                 if k.trashed != 0 || k.purging {
                     return Err("that server is in Trash".into());
                 }
+                if k.resizing.is_some() {
+                    return Err("a resize of it is under way".into());
+                }
                 let (root_bytes, home_bytes) = disks(disk);
                 if root_bytes < k.root_bytes || home_bytes < k.home_bytes {
                     return Err("a disk only grows".into());
                 }
-                let to = Kept { res: Res { cpu_millis, memory }, root_bytes, home_bytes, ..k.clone() };
+                let before = Before { res: k.res, root_bytes: k.root_bytes, home_bytes: k.home_bytes };
+                let to = Kept { res: Res { cpu_millis, memory }, root_bytes, home_bytes, resizing: Some(before), ..k.clone() };
                 if to.running {
                     self.admit_game(id, &to, boxes, policy)?;
                 }
@@ -490,27 +496,29 @@ impl Computers {
             k.chips.insert(giver.to_string(), amount);
         }
         self.kept.insert(id.clone(), k);
-        let stop = self.stop_if_short(&id, policy, now)?;
+        let stop = self.stop_if_short(&id, policy, now);
         Ok((id.clone(), self.kept[&id].clone(), stop))
     }
 
     /// Stops game server `id` if it runs on other people's boxes and its
     /// pool no longer covers it (its box backs its world up as it stops)
-    fn stop_if_short(&mut self, id: &str, policy: &Policy, now: u64) -> Result<bool, String> {
-        let Some(k) = self.kept.get(id).cloned() else { return Ok(false) };
+    /// The stop goes whatever waits for the box already: taking back and
+    /// revoking never wait on room for orders.
+    fn stop_if_short(&mut self, id: &str, policy: &Policy, now: u64) -> bool {
+        let Some(k) = self.kept.get(id).cloned() else { return false };
         if !k.running || k.ours || k.trashed != 0 || charge(&k).within(self.free_elsewhere(&k.owner, policy, Some(id))) {
-            return Ok(false);
+            return false;
         }
-        self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "stop", "id": id }), now)?;
+        self.push_anyway(k.box_id, &k.box_key, serde_json::json!({ "do": "stop", "id": id }), now);
         self.kept.insert(id.to_string(), Kept { running: false, ..k });
-        Ok(true)
+        true
     }
 
     /// Chip-ins of givers `member` no longer holds (banned, removed: a
     /// member's access to run work) go, and a server that then falls short
     /// stops. Returns whether anything changed (only then is anything
     /// written).
-    pub fn drop_chips(&mut self, member: impl Fn(&str) -> bool, policy: &Policy, now: u64) -> Result<bool, String> {
+    pub fn drop_chips(&mut self, member: impl Fn(&str) -> bool, policy: &Policy, now: u64) -> bool {
         let gone: Vec<(String, String)> = self
             .kept
             .iter()
@@ -522,9 +530,9 @@ impl Computers {
             }
         }
         for (id, _) in &gone {
-            self.stop_if_short(id, policy, now)?;
+            self.stop_if_short(id, policy, now);
         }
-        Ok(!gone.is_empty())
+        !gone.is_empty()
     }
 
     /// The servers `giver` chipped in to: id and what they gave
@@ -579,6 +587,14 @@ mod tests {
                 after = e.sequence;
                 out.push((e.sequence, serde_json::from_str(&e.payload).unwrap()));
             }
+        }
+    }
+
+    // the box takes every order waiting
+    fn ack(c: &mut Computers, box_id: u64) {
+        let all = orders(c, box_id, 0);
+        for chunk in all.chunks(crate::compute::MOST_DONE) {
+            c.outcomes(box_id, &chunk.iter().map(|(s, _)| crate::compute::Done { seq: *s, error: None, unknown: false }).collect::<Vec<_>>()).unwrap();
         }
     }
 
@@ -715,6 +731,8 @@ mod tests {
         assert_eq!(all[all.len() - 2..].iter().map(|(_, v)| v["do"].as_str().unwrap()).collect::<Vec<_>>(), ["stop", "start"]);
         let last = all[all.len() - 3].1.clone();
         assert_eq!((last["do"].as_str(), last["settings"]["os"].as_str(), last["settings"]["homeBytes"].as_u64()), (Some("resize"), Some("games"), Some(30 * GIB)));
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 48 * GIB)), &[fleet.clone()], &p, 107).unwrap_err().contains("under way"));
+        ack(&mut c, 5);
         assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 16 * GIB)), &[fleet.clone()], &p, 107).unwrap_err().contains("only grows"));
     }
 
@@ -748,6 +766,7 @@ mod tests {
         c.create_game(&A, "alice", &ask("0123456789abcdef", "craft"), &fleet, 100).unwrap();
         c.change_game(&A, "alice", "0123456789abcdef", "stop", None, &[fleet.clone()], &p, 101).unwrap();
         c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((4000, 8 * GIB, 16 * GIB)), &[fleet.clone()], &p, 102).unwrap();
+        ack(&mut c, 5);
         assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, &[fleet.clone()], &p, 103).unwrap_err().contains("allowance"));
         let half = Res { cpu_millis: 1000, memory: 2 * GIB };
         // the owner, an uninvited member, and more than one's allowance: refused
@@ -790,12 +809,50 @@ mod tests {
         let got: Vec<serde_json::Value> = orders(&c, 5, 0).into_iter().skip(before).map(|(_, v)| v["do"].clone()).collect();
         assert_eq!(got, ["resize", "stop", "start"]);
         // a giver who is a member no more: their chip-in goes, and the server, short, stops
-        assert!(c.drop_chips(|g| g != cc, &p, 110).unwrap());
+        // its box took the resize; then carol is banned with the box's
+        // orders full: her chip-in goes and the stop is ordered all the same
+        ack(&mut c, 5);
+        while c.push(5, &fleet.key, serde_json::json!({ "do": "start", "id": "1123456789abcdef" }), 110).is_ok() {}
+        assert!(c.drop_chips(|g| g != cc, &p, 110));
         assert!(!c.kept["0123456789abcdef"].running && !c.kept["0123456789abcdef"].chips.contains_key(&cc));
-        assert!(!c.drop_chips(|g| g != cc, &p, 111).unwrap(), "nothing more to drop, nothing written");
-        // deleting it gives every chip-in back
+        assert_eq!(orders(&c, 5, 0).last().unwrap().1, serde_json::json!({ "do": "stop", "id": "0123456789abcdef" }));
+        assert!(!c.drop_chips(|g| g != cc, &p, 111), "nothing more to drop, nothing written");
+        // deleting it (once its box took what waited) gives every chip-in back
+        ack(&mut c, 5);
         c.change_game(&A, "alice", "0123456789abcdef", "delete", None, &[fleet.clone()], &p, 110).unwrap();
         assert_eq!(c.given(&b), Res::default());
+    }
+
+    // a resize its box has not taken is charged the larger of both sizes;
+    // refused, the old sizes are back and the failure stays told until a
+    // resize succeeds
+    #[test]
+    fn a_resize_its_box_refused() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let fleet = cand(5, false, true);
+        let id = "0123456789abcdef";
+        let done = |seq, error: Option<&str>| crate::compute::Done { seq, error: error.map(String::from), unknown: false };
+        c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 2 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
+        let made = orders(&c, 5, 0);
+        c.outcomes(5, &made.iter().map(|(s, _)| done(*s, None)).collect::<Vec<_>>()).unwrap();
+        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), &[fleet.clone()], &p, 101).unwrap();
+        // while it waits: two cores (before) and 4 GB (after) are held
+        assert_eq!(c.free_elsewhere(&hex::encode(A), &p, None), Res::default());
+        assert!(c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 24 * GIB)), &[fleet.clone()], &p, 101).unwrap_err().contains("under way"));
+        let got: Vec<(u64, serde_json::Value)> = orders(&c, 5, made.last().unwrap().0);
+        assert_eq!(got.iter().map(|(_, v)| v["do"].as_str().unwrap()).collect::<Vec<_>>(), ["resize", "stop", "start"]);
+        c.outcomes(5, &[done(got[0].0, Some("a disk only grows")), done(got[1].0, None), done(got[2].0, None)]).unwrap();
+        let k = &c.kept[id];
+        assert_eq!((k.res, k.root_bytes, k.home_bytes, k.resizing), (Res { cpu_millis: 2000, memory: 2 * GIB }, 8 * GIB, 8 * GIB, None));
+        assert!(k.running && k.resize_failed && k.failed.contains("only grows"), "a later start does not clear it: {k:?}");
+        assert_eq!(c.free_elsewhere(&hex::encode(A), &p, None), Res { cpu_millis: 0, memory: 2 * GIB });
+        // a resize that succeeds clears it
+        c.change_game(&A, "alice", id, "resize", Some((2000, 2 * GIB, 20 * GIB)), &[fleet.clone()], &p, 102).unwrap();
+        let again = orders(&c, 5, got[2].0);
+        c.outcomes(5, &again.iter().map(|(s, _)| done(*s, None)).collect::<Vec<_>>()).unwrap();
+        let k = &c.kept[id];
+        assert!(!k.resize_failed && k.failed.is_empty() && k.resizing.is_none() && k.home_bytes == 12 * GIB);
     }
 
     #[test]

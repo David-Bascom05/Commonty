@@ -167,6 +167,35 @@ pub struct Kept {
     /// chip-in: an older one is refused
     #[serde(default, skip_serializing_if = "is_zero")]
     pub invites_seen: u64,
+    /// a game server's sizes before a resize its box has not answered yet:
+    /// it is charged the larger of each until then, and put back if the
+    /// box refuses
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resizing: Option<Before>,
+    /// its box refused the last resize (kept until one succeeds, whatever
+    /// else succeeds meanwhile)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub resize_failed: bool,
+}
+
+/// What a resize replaced
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Before {
+    pub res: Res,
+    pub root_bytes: u64,
+    pub home_bytes: u64,
+}
+
+impl Kept {
+    /// What it may take on its box: its size, and while a resize waits the
+    /// larger of that and the size before
+    pub fn held(&self) -> Res {
+        match self.resizing {
+            Some(b) => Res { cpu_millis: self.res.cpu_millis.max(b.res.cpu_millis), memory: self.res.memory.max(b.res.memory) },
+            None => self.res,
+        }
+    }
 }
 
 pub const KIND_COMPUTER: &str = "computer";
@@ -384,7 +413,7 @@ impl Computers {
         self.kept
             .values()
             .filter(|k| k.box_id == box_id && k.running && k.trashed == 0)
-            .fold(Res::default(), |r, k| r.add(Res { cpu_millis: k.res.cpu_millis, memory: k.res.memory + OVERHEAD }))
+            .fold(Res::default(), |r, k| r.add(Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD }))
     }
 
     /// Where a member's new computer goes: a box that hosts computers, has
@@ -489,12 +518,21 @@ impl Computers {
         if orders.waiting.len() >= MOST_WAITING {
             return Err("that box has as many orders waiting as it takes; try again later".into());
         }
+        self.push_anyway(box_id, box_key, order, now);
+        Ok(())
+    }
+
+    /// An order that goes whatever waits already: a stop a revocation or a
+    /// chip-in taken back makes (one for each server that was running, so
+    /// still bounded)
+    pub(crate) fn push_anyway(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) {
+        let orders = self.boxes.entry(box_id.to_string()).or_default();
+        orders.waiting.retain(|w| w.at.saturating_add(WAIT) > now);
         // never below a thousand a second of the clock: a state that went
         // back (a lost update) never gives a count out twice
         orders.seq = orders.seq.saturating_add(1).max(now.saturating_mul(1000));
         orders.waiting.push(Waiting { seq: orders.seq, at: now, order: order.to_string() });
         self.changed.insert(box_key.to_string());
-        Ok(())
     }
 
     /// A member's new computer on `on`, on the member's own network as
@@ -552,6 +590,8 @@ impl Computers {
                 game: String::new(),
                 chips: BTreeMap::new(),
                 invites_seen: 0,
+                resizing: None,
+                resize_failed: false,
             },
         );
         Ok(())
@@ -592,7 +632,14 @@ impl Computers {
                     self.kept.remove(id);
                 }
                 None => {
-                    k.failed.clear();
+                    if what == "resize" {
+                        k.resizing = None;
+                        k.resize_failed = false;
+                    }
+                    // a refused resize stays told until one succeeds
+                    if !k.resize_failed {
+                        k.failed.clear();
+                    }
                     k.unmade = false;
                     // its box runs it now, unless a later order is on its way
                     let later = orders.waiting.iter().any(|w| w.order.contains(&format!("\"{id}\"")));
@@ -619,6 +666,17 @@ impl Computers {
                         // whether it runs is not known: never said to
                         "create" | "start" => k.running = false,
                         "purge" => k.purging = false,
+                        // the sizes before are what its box keeps: put back
+                        // (never more than was charged meanwhile, the larger
+                        // of both, so nothing needs admitting again)
+                        "resize" => {
+                            if let Some(b) = k.resizing.take() {
+                                k.res = b.res;
+                                k.root_bytes = b.root_bytes;
+                                k.home_bytes = b.home_bytes;
+                            }
+                            k.resize_failed = true;
+                        }
                         _ => {}
                     }
                 }

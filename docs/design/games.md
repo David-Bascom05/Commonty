@@ -417,7 +417,9 @@ Built:
   `<name>.<owner>` on both, and orders its box to make and start it.
   `game-change` starts, stops, restarts, resizes (a running one is
   restarted at its new size at once, so it never runs larger than it is
-  charged; the disk only grows), deletes, restores and purges, and
+  charged; the disk only grows; until its box answers, it is charged the
+  larger of the old and new sizes, and if the box refuses, the old sizes
+  come back and the refusal stays shown until a resize succeeds), deletes, restores and purges, and
   `games` lists the member's servers with their address, state, box,
   pending order, failure and chip-ins, and what they chipped in to
   others'. Computers' requests never see a game server, nor Games' a
@@ -440,7 +442,9 @@ Built:
   that no longer fits is stopped (its box backs its world up as it
   stops). A giver the names log no longer lets run work (banned,
   removed) loses their chip-ins at the next renewal of the log, or at the
-  next game request, and a server then short stops. Someone not invited
+  next game request, and a server then short stops; such a stop, and one
+  for a chip-in taken back, is ordered even when the box's orders are
+  full. Someone not invited
   hears of a server they name no more than of one that is not there.
   Deleting a server gives every chip-in back. The owner sees each
   giver, the giver what they gave and the total.
