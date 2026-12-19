@@ -14,16 +14,32 @@ const API = `https://api.github.com/repos/${REPO}`;
 export const INDEX = `https://github.com/${REPO}/releases/download/index/app.json`;
 export const SUMS = "SHA256SUMS";
 
-// what the page offers, by kind, and how each file is named in a release
+// what the page offers, by kind: each file's exact name in release 0.N
 export const KINDS = {
-  appimage: /^Commonty_\d+\.\d+\.0_amd64\.AppImage$/,
-  deb: /^Commonty_\d+\.\d+\.0_amd64\.deb$/,
-  exe: /^Commonty_\d+\.\d+\.0_x64-setup\.exe$/,
-  msi: /^Commonty_\d+\.\d+\.0_x64_en-US\.msi$/,
-  dmgArm: /^Commonty_\d+\.\d+\.0_aarch64\.dmg$/,
-  dmgIntel: /^Commonty_\d+\.\d+\.0_x64\.dmg$/,
-  apk: /^commonty-\d+\.\d+\.apk$/,
+  appimage: (v) => `Commonty_${v}.0_amd64.AppImage`,
+  deb: (v) => `Commonty_${v}.0_amd64.deb`,
+  exe: (v) => `Commonty_${v}.0_x64-setup.exe`,
+  msi: (v) => `Commonty_${v}.0_x64_en-US.msi`,
+  dmgArm: (v) => `Commonty_${v}.0_aarch64.dmg`,
+  dmgIntel: (v) => `Commonty_${v}.0_x64.dmg`,
+  apk: (v) => `commonty-${v}.apk`,
 };
+// Offered without a fingerprint when the release has no SHA256SUMS: the Mac
+// disk images, because the updater takes the .app.tar.gz on a Mac and so
+// nothing signs a .dmg itself. Every other file must be signed
+export const MAY_BE_UNSIGNED = ["dmgArm", "dmgIntel"];
+// The first app release whose SHA256SUMS is signed (docs/internal/releases.md,
+// step 6): from it on the file is required and must name every file offered.
+// Set it when that release is made; none has been yet
+export const SUMS_SINCE = null;
+// No older release is ever shown: the deploy passes the live site's version
+// too, and the newer of the two is the floor
+export const FLOOR = "0.12";
+
+export function compareVersions(a, b) {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  return x[0] - y[0] || x[1] - y[1];
+}
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
   "September", "October", "November", "December"];
@@ -99,7 +115,9 @@ function parseSums(text) {
 }
 
 // the newest app release, every check passed
-export async function latest({ key, fetcher = fetch, log = () => {} }) {
+export async function latest({ key, minimum = FLOOR, fetcher = fetch, log = () => {} }) {
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(minimum)) throw new Error(`not a version: ${minimum}`);
+  if (compareVersions(minimum, FLOOR) < 0) minimum = FLOOR;
   const pk = publicKey(key);
   const index = await bytes(fetcher, INDEX);
   // any trusted comment, as the app takes it
@@ -107,6 +125,7 @@ export async function latest({ key, fetcher = fetch, log = () => {} }) {
   const named = JSON.parse(index.toString("utf8"));
   const version = named.version;
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version ?? "")) throw new Error("the index names no version");
+  if (compareVersions(version, minimum) < 0) throw new Error(`the index names ${version}, older than ${minimum}`);
   const tag = `app-v${version}`;
   const base = `https://github.com/${REPO}/releases/download/${tag}`;
   const want = { kind: "app", version, tag, base };
@@ -120,8 +139,10 @@ export async function latest({ key, fetcher = fetch, log = () => {} }) {
   if (rel.draft || rel.prerelease) throw new Error(`${tag} is not published`);
   const assets = new Map((rel.assets ?? []).map((a) => [a.name, a]));
 
+  const needSums = SUMS_SINCE !== null && compareVersions(version, SUMS_SINCE) >= 0;
   let sums = null;
-  if (assets.has(SUMS) && assets.has(`${SUMS}.sig`)) {
+  if (needSums || assets.has(SUMS) || assets.has(`${SUMS}.sig`)) {
+    if (!assets.has(SUMS) || !assets.has(`${SUMS}.sig`)) throw new Error(`${tag} has no signed ${SUMS}`);
     const text = await bytes(fetcher, `${base}/${SUMS}`);
     const f = checkSigned((await bytes(fetcher, `${base}/${SUMS}.sig`)).toString("utf8"), pk, { data: text });
     if (f.file !== SUMS || f.version !== `${version}.0`) throw new Error(`${SUMS}'s signature names ${f.file} ${f.version}`);
@@ -129,23 +150,28 @@ export async function latest({ key, fetcher = fetch, log = () => {} }) {
   }
 
   const files = {};
-  for (const [kind, re] of Object.entries(KINDS)) {
-    const a = [...assets.values()].find((x) => re.test(x.name));
-    if (!a) throw new Error(`${tag} has no ${kind} file`);
+  for (const [kind, nameOf] of Object.entries(KINDS)) {
+    const name = nameOf(version);
+    const a = assets.get(name);
+    if (!a) throw new Error(`${tag} has no ${name}`);
     let sha256 = null;
-    if (sums?.has(a.name)) {
-      sha256 = sums.get(a.name);
-    } else if (assets.has(`${a.name}.sig`)) {
-      const d = await digests(fetcher, `${base}/${a.name}`);
-      const f = checkSigned((await bytes(fetcher, `${base}/${a.name}.sig`)).toString("utf8"), pk, { blake: d.blake });
-      if (f.file !== a.name || f.version !== `${version}.0`) throw new Error(`${a.name}'s signature names ${f.file} ${f.version}`);
-      if (d.size !== a.size) throw new Error(`${a.name}: ${d.size} bytes, GitHub says ${a.size}`);
+    if (sums) {
+      // a signed manifest names every file offered
+      if (!sums.has(name)) throw new Error(`${SUMS} does not name ${name}`);
+      sha256 = sums.get(name);
+    } else if (assets.has(`${name}.sig`)) {
+      const d = await digests(fetcher, `${base}/${name}`);
+      const f = checkSigned((await bytes(fetcher, `${base}/${name}.sig`)).toString("utf8"), pk, { blake: d.blake });
+      if (f.file !== name || f.version !== `${version}.0`) throw new Error(`${name}'s signature names ${f.file} ${f.version}`);
+      if (d.size !== a.size) throw new Error(`${name}: ${d.size} bytes, GitHub says ${a.size}`);
       sha256 = d.sha256;
+    } else if (!MAY_BE_UNSIGNED.includes(kind)) {
+      throw new Error(`${name} has no signature`);
     }
     const github = /^sha256:([0-9a-f]{64})$/.exec(a.digest ?? "")?.[1];
-    if (sha256 && github && github !== sha256) throw new Error(`${a.name}: GitHub's SHA-256 is not the signed file's`);
-    log(`${a.name}: ${sha256 ? "signed" : "not signed, no fingerprint shown"}`);
-    files[kind] = { name: a.name, size: a.size, sha256, url: `${base}/${a.name}` };
+    if (sha256 && github && github !== sha256) throw new Error(`${name}: GitHub's SHA-256 is not the signed file's`);
+    log(`${name}: ${sha256 ? "signed" : "not signed, no fingerprint shown"}`);
+    files[kind] = { name, size: a.size, sha256, url: `${base}/${name}` };
   }
   return { version, tag, date: rel.published_at, notes: `https://github.com/${REPO}/releases/tag/${tag}`, files };
 }

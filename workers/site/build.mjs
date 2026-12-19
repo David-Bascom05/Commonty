@@ -9,7 +9,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { headersFile } from "./headers.mjs";
-import { KINDS, REPO, longDate, megabytes } from "./release.mjs";
+import { KINDS, MAY_BE_UNSIGNED, REPO, longDate, megabytes } from "./release.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
@@ -158,6 +158,7 @@ export function releaseValues(rel) {
   for (const kind of Object.keys(KINDS)) {
     const f = rel.files[kind];
     if (!f) throw new Error(`release has no ${kind}`);
+    if (!f.sha256 && !MAY_BE_UNSIGNED.includes(kind)) throw new Error(`${f.name} is not signed`);
     v[`${kind}_url`] = f.url;
     v[`${kind}_mb`] = megabytes(f.size);
     v[`${kind}_name`] = f.name;
@@ -260,6 +261,8 @@ export function build(out, rel, { root = ROOT } = {}) {
   writeFileSync(join(out, "docs", "search.json"), JSON.stringify(index));
     writeFileSync(join(out, "_headers"), headersFile());
   writeFileSync(join(out, "_redirects"), `/docs/ /docs/${ordered[0].slug}/ 302\n/docs /docs/${ordered[0].slug}/ 302\n`);
+  // what the next deploy reads as its floor: never an older release
+  writeFileSync(join(out, "version.json"), JSON.stringify({ version: rel.version }));
   writeFileSync(join(out, "robots.txt"), "User-agent: *\nAllow: /\n");
   return { files: Object.keys(files), docs: ordered.map((d) => d.slug) };
 }

@@ -93,7 +93,26 @@ test("refused: another key, a tampered app.json, a bad signature, a tag or versi
     w.release.assets = [...w.files].map(([name, body]) => ({ name, size: body.length,
       digest: `sha256:${"0".repeat(64)}`, browser_download_url: `${BASE}/${name}` }));
   }, /GitHub's SHA-256 is not the signed file's/);
-  await refused((w) => { w.files.delete("Commonty_0.12.0_x64_en-US.msi"); }, /no msi/);
+  await refused((w) => { w.files.delete("Commonty_0.12.0_x64_en-US.msi"); }, /has no Commonty_0.12.0_x64_en-US.msi/);
+});
+
+test("refused: a stripped signature, a replayed older index, a file not named for the version", async () => {
+  const refused = (change, re, opts = {}) => assert.rejects(latest({ key: key.tauri, fetcher: github(key, change), ...opts }), re);
+  for (const name of ["Commonty_0.12.0_amd64.AppImage", "Commonty_0.12.0_amd64.deb", "Commonty_0.12.0_x64-setup.exe",
+    "Commonty_0.12.0_x64_en-US.msi", "commonty-0.12.apk"]) {
+    await refused((w) => { w.files.delete(`${name}.sig`); }, new RegExp(`${name.replace(/\./g, "\\.")} has no signature`));
+  }
+  // an index older than the live site, compared as numbers (0.9 < 0.12)
+  await refused(() => {}, /names 0.12, older than 0.13/, { minimum: "0.13" });
+  assert.equal((await latest({ key: key.tauri, fetcher: github(key), minimum: "0.9" })).version, "0.12");
+  // a file not named for 0.12 is not offered, whatever matches loosely
+  await refused((w) => {
+    const body = w.files.get("commonty-0.12.apk");
+    w.files.delete("commonty-0.12.apk");
+    w.files.delete("commonty-0.12.apk.sig");
+    w.files.set("commonty-0.11.apk", body);
+    w.files.set("commonty-0.11.apk.sig", Buffer.from(signed(key, body, "timestamp:1\tfile:commonty-0.11.apk\tversion:0.12.0")));
+  }, /has no commonty-0.12.apk/);
 });
 
 test("a signed SHA256SUMS gives the fingerprints, the disk images' too; a forged one is refused", async () => {
@@ -106,12 +125,24 @@ test("a signed SHA256SUMS gives the fingerprints, the disk images' too; a forged
   assert.equal(r.files.dmgArm.sha256, createHash("sha256").update("the bytes of Commonty_0.12.0_aarch64.dmg").digest("hex"));
   await assert.rejects(latest({ key: key.tauri, fetcher: github(key, withSums(keyPair(), "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")) }), /another key/);
   await assert.rejects(latest({ key: key.tauri, fetcher: github(key, withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.11.0")) }), /SHA256SUMS's signature/);
+  // every file offered is in it; a signature alone is not enough once it exists
+  const partial = (w) => {
+    withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")(w);
+    const text = w.files.get("SHA256SUMS").toString().split("\n").filter((l) => !l.endsWith("x64_en-US.msi")).join("\n");
+    w.files.set("SHA256SUMS", Buffer.from(text));
+    w.files.set("SHA256SUMS.sig", Buffer.from(signed(key, w.files.get("SHA256SUMS"), "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")));
+  };
+  await assert.rejects(latest({ key: key.tauri, fetcher: github(key, partial) }), /does not name Commonty_0.12.0_x64_en-US.msi/);
+  const halfway = (w) => { withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")(w); w.files.delete("SHA256SUMS.sig"); };
+  await assert.rejects(latest({ key: key.tauri, fetcher: github(key, halfway) }), /no signed SHA256SUMS/);
 });
 
 test("the update key in the app is the one deploy checks with", () => {
   const conf = JSON.parse(readFileSync(new URL("../../app/tauri/tauri.conf.json", import.meta.url), "utf8"));
   assert.match(Buffer.from(conf.plugins.updater.pubkey, "base64").toString(), /minisign public key/);
-  assert.match(readFileSync(new URL("./deploy.sh", import.meta.url), "utf8"), /plugins\.updater\.pubkey/);
+  const deploy = readFileSync(new URL("./deploy.sh", import.meta.url), "utf8");
+  assert.match(deploy, /plugins\.updater\.pubkey/);
+  assert.match(deploy, /minimum: process\.env\.MINIMUM/);
 });
 
 test("a path no file matches gets the 404 page with status 404", async () => {
@@ -194,5 +225,8 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   assert.doesNotMatch(box, /The app can write it|no setup screens/i);
   const install = readFileSync(join(out, "docs", "install", "index.html"), "utf8");
   assert.ok(install.includes("chmod +x Commonty_0.12.0_amd64.AppImage"));
+  assert.deepEqual(JSON.parse(readFileSync(join(out, "version.json"), "utf8")), { version: "0.12" });
+  const stripped = { ...rel, files: { ...rel.files, deb: { ...rel.files.deb, sha256: null } } };
+  assert.throws(() => build(join(out, "..", "again"), stripped), /Commonty_0.12.0_amd64.deb is not signed/);
   assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/install\/ 302$/m);
 });

@@ -17,13 +17,23 @@ ok() { python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get(
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# the release the live site shows: nothing older is deployed over it. Only
+# the very first deploy, with no site to ask, says SITE_FIRST_DEPLOY=1
+if live=$(curl --silent --fail --max-time 30 "https://$host/version.json"); then
+  minimum=$(printf '%s' "$live" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+elif [ "${SITE_FIRST_DEPLOY:-}" = 1 ]; then
+  minimum=0.0
+else
+  echo "https://$host/version.json did not answer: the live site's release is the floor (SITE_FIRST_DEPLOY=1 for the first deploy only)" >&2
+  exit 1
+fi
 # the newest app release, checked against the app's update key; the files'
 # fingerprints are read from what that key signed (release.mjs)
-node --input-type=module -e "
+MINIMUM=$minimum node --input-type=module -e "
 import { latest } from '$here/release.mjs';
 import { readFileSync } from 'node:fs';
 const key = JSON.parse(readFileSync('$here/../../app/tauri/tauri.conf.json', 'utf8')).plugins.updater.pubkey;
-console.log(JSON.stringify(await latest({ key, log: (m) => console.error(m) })));" > "$work/release.json"
+console.log(JSON.stringify(await latest({ key, minimum: process.env.MINIMUM, log: (m) => console.error(m) })));" > "$work/release.json"
 node "$here/build.mjs" "$work/out" "$work/release.json"
 node "$here/upload.mjs" "$work/out" "$account" "$name" "$token"
 
