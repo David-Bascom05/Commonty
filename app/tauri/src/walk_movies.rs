@@ -43,6 +43,10 @@ static TV: AtomicBool = AtomicBool::new(false);
 static CONVERT_DIES: AtomicBool = AtomicBool::new(false);
 // a conversion's answer held back until a step lets it go
 static CONVERT_HOLD: AtomicBool = AtomicBool::new(false);
+// a conversion's pieces as they come from a box over a home's Wi-Fi: each
+// after its bytes at the link's rate (9.5 MB/s measured, 2026-12-19)
+static BOX_LINK: AtomicBool = AtomicBool::new(false);
+const BOX_LINK_BYTES_PER_S: u64 = 9_500_000;
 // where each video stopped, and the player's sound, as the app keeps them
 static PLACES: Mutex<BTreeMap<String, Place>> = Mutex::new(BTreeMap::new());
 static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
@@ -56,6 +60,7 @@ pub fn set(v: &Value) {
     if let Some(on) = v["tv"].as_bool() { TV.store(on, Ordering::SeqCst); }
     if let Some(on) = v["convertDies"].as_bool() { CONVERT_DIES.store(on, Ordering::SeqCst); }
     if let Some(on) = v["convertHold"].as_bool() { CONVERT_HOLD.store(on, Ordering::SeqCst); }
+    if let Some(on) = v["boxLink"].as_bool() { BOX_LINK.store(on, Ordering::SeqCst); }
     if v["moviesForget"].as_bool() == Some(true) { PLACES.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
 }
 
@@ -242,6 +247,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
             Ok(json!({ "session": session, "mime": mime, "from": from, "offset": offset, "on": "here", "copied": copied.is_some() }))
         }
+        "walkFrame" => frame_psnr(action),
         "convertStop" => {
             if let Some(s) = action["session"].as_str() { crate::movies_convert::end_session(s); }
             Ok(json!({ "ok": true }))
@@ -258,5 +264,35 @@ pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     let mut parts = path.trim_start_matches('/').split('/');
     let (token, kind, session, n) = (parts.next(), parts.next(), parts.next().unwrap_or_default(), parts.next().and_then(|n| n.parse::<usize>().ok()).ok_or("no such piece")?);
     if token != Some("walk") || kind != Some("mc") { return Err("no such piece".into()); }
-    crate::movies_convert::piece(session, n)
+    let p = crate::movies_convert::piece(session, n)?;
+    if BOX_LINK.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_micros(p.len() as u64 * 1_000_000 / BOX_LINK_BYTES_PER_S)); }
+    Ok(p)
+}
+
+/// How far the picture the window shows (`gray`, its luma at `width` x
+/// `height`, from the canvas's colours) is from the film's own frame at `at` seconds, decoded whole by
+/// ffmpeg: the best PSNR of the frames around it, in dB (a picture decoded
+/// without its keyframe is blocks and smears, well under 25 dB).
+pub fn frame_psnr(action: &Value) -> Result<Value, String> {
+    use base64::Engine;
+    let f = film().ok_or("no film")?;
+    let gray = base64::engine::general_purpose::STANDARD.decode(action["gray"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
+    let (w, h) = (action["width"].as_u64().ok_or("width")? as usize, action["height"].as_u64().ok_or("height")? as usize);
+    let at = action["at"].as_f64().ok_or("at")?;
+    if gray.len() != w * h { return Err("not a picture of that size".into()); }
+    let mut best = 0f64;
+    let mut times = Vec::new();
+    for k in -3i32..=3 {
+        let t = (at + f64::from(k) / 24.0).max(0.0);
+        let out = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{t:.4}")]).arg("-i").arg(&f.path)
+            .args(["-frames:v", "1", "-vf", &format!("scale={w}:{h}"), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]).output().map_err(|e| e.to_string())?;
+        if out.stdout.len() != gray.len() * 3 { continue; }
+        // its luma as the page takes it from the canvas's colours
+        let luma: Vec<u8> = out.stdout.as_chunks::<3>().0.iter().map(|p| (0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2])).round() as u8).collect();
+        let mse = luma.iter().zip(&gray).map(|(a, b)| { let d = f64::from(*a) - f64::from(*b); d * d }).sum::<f64>() / gray.len() as f64;
+        let psnr = if mse == 0.0 { 99.0 } else { 10.0 * (255.0 * 255.0 / mse).log10() };
+        times.push(format!("{t:.3}:{psnr:.1}"));
+        best = best.max(psnr);
+    }
+    Ok(json!({ "psnr": best, "tried": times.join(" ") }))
 }

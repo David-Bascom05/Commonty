@@ -2756,6 +2756,75 @@ fn a_box_converts_its_owners_video_from_the_stripes() {
     assert!(conv.serve_order(&signed(&long), t, &tx).unwrap_err().contains("longer"));
 }
 
+// A conversion's ranges come back to the same chunks (ffmpeg's probe reads
+// the head twice, and each range is answered in parts): each chunk is read
+// from the stripes and opened once, and a range again costs no read
+#[cfg(unix)]
+#[test]
+fn a_box_opens_each_chunk_of_a_conversion_once() {
+    use commonty_movies_convert::order::{self, Kind, Order};
+    use commonty_storage_net::convert::{Convert, Stores};
+    use std::sync::atomic::{AtomicU64, Ordering as O};
+    struct Counted(Arc<dyn PieceStore>, Arc<AtomicU64>);
+    impl PieceStore for Counted {
+        fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+        fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.1.fetch_add(1, O::SeqCst); self.0.get(n) }
+        fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.1.fetch_add(1, O::SeqCst); self.0.get_range(n, o, l) }
+        fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+        fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+        fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+        fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    }
+    let w = World::new(3);
+    let mut c = w.device("phone");
+    let body = data(3_000_000, 22);
+    c.put("movies/o/film", &body).unwrap();
+    c.sync().unwrap();
+    let file = commonty_storage::shared::encode(&c.keyed_file("movies/o/film").unwrap());
+    let sock_dir = TempDir::new().unwrap();
+    let sock = sock_dir.path().join("convert.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let reads = Arc::new(AtomicU64::new(0));
+    let (want, r2) = (body.clone(), reads.clone());
+    // the converter: a range, then it again and inside it, each checked;
+    // the store reads after the first are counted
+    let converter = std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+        let mut w = s;
+        let Some((Kind::Start, _)) = order::read_frame(&mut r).unwrap() else { panic!("start first") };
+        let mut after_first = 0;
+        for (id, at, len) in [(1u32, 0u64, 1000u64), (2, 0, 1000), (3, 500, 300), (4, 10, 900)] {
+            order::write_frame(&mut w, Kind::Range, &order::range_body(id, at, len)).unwrap();
+            let Some((Kind::Bytes, b)) = order::read_frame(&mut r).unwrap() else { panic!("bytes") };
+            let (got, bytes) = order::split_id(&b).unwrap();
+            assert_eq!((got, bytes), (id, &want[at as usize..(at + len) as usize]));
+            if id == 1 { after_first = r2.load(O::SeqCst); }
+        }
+        let again = r2.load(O::SeqCst) - after_first;
+        order::write_frame(&mut w, Kind::End, b"").unwrap();
+        (after_first, again)
+    });
+    let fleet = w.fleet(0);
+    let r3 = reads.clone();
+    let stores: Stores = Arc::new(move |_owner: &[u8; 32]| {
+        fleet.places.iter().zip(&fleet.stores).filter_map(|(p, s)| s.clone().map(|s| (p.id, Arc::new(Counted(s, r3.clone())) as Arc<dyn PieceStore>))).collect()
+    });
+    let me = w.boxes[0].key.verifying_key().to_bytes();
+    let conv = Convert::new(me, sock.clone(), vec![w.boxes[0].server.clone()], stores);
+    let dk = c.device_key();
+    let o = Order { to: me, owner: c.owner(), device: dk.public(), at: now(), nonce: [1; 16], container: "mkv".into(),
+        from_ms: 0, height: 720, kbps: 2500, copy: 0, burn: 255, skip: 0, total: body.len() as u64, file };
+    let wire = o.encode(&dk.sign(&o.signed_bytes()));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let work = std::thread::spawn(move || conv.serve_order(&wire, now(), &tx));
+    assert_eq!(rx.blocking_recv(), Some((Kind::End, vec![])));
+    work.join().unwrap().unwrap();
+    let (first, again) = converter.join().unwrap();
+    assert!(first > 0, "the first range read the stripes");
+    assert_eq!(again, 0, "a range again, or inside one, read the stripes again");
+}
+
 // A device that is no owner's opens many streams at once, each an order's
 // head naming itself, then a large body: the box takes at most a few at
 // once, checks each head before reading on, answers none of them and reads
