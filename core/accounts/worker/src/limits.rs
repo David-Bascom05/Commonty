@@ -18,6 +18,12 @@ pub const SOURCE_WINDOW: u64 = 60 * 60;
 /// with every count such a one, new sources share OVERFLOW_TRIES a window
 pub const MOST_KEPT: usize = 10_000;
 pub const OVERFLOW_TRIES: u32 = 30;
+/// Guest sign-ups (a guest's claim of its name) one inviter's links take in
+/// a window, and one source takes: a pace against scripted squatting of
+/// names, never a cap on how many guests a member has (games.md, Guests)
+pub const INVITER_SIGNUPS: u32 = 10;
+pub const SOURCE_SIGNUPS: u32 = 5;
+pub const SIGNUP_WINDOW: u64 = 60 * 60;
 
 #[derive(Default)]
 pub struct Limits {
@@ -26,6 +32,11 @@ pub struct Limits {
     sources: HashMap<String, (u64, u32)>,
     // what new sources share while every kept count is a live, limited one
     overflow: (u64, u32),
+    // guest sign-ups per inviting member (as many as there are members) and
+    // per source, the same way; the source's count goes with its window
+    inviters: HashMap<[u8; 32], (u64, u32)>,
+    signup_sources: HashMap<String, (u64, u32)>,
+    signup_overflow: (u64, u32),
 }
 
 // one try in a fixed window that began at the first try
@@ -74,6 +85,35 @@ impl Limits {
         take(self.accounts.entry(name).or_insert((now, 0)), now, ACCOUNT_WINDOW, ACCOUNT_TRIES)
     }
 
+    /// Whether a guest's sign-up through `inviter`'s link from `source` goes
+    /// ahead now. A refused one is not counted
+    pub fn guest_sign_up(&mut self, inviter: &[u8; 32], source: Option<&str>, now: u64) -> bool {
+        if self.inviters.get(inviter).is_some_and(|e| limited(e, now, SIGNUP_WINDOW, INVITER_SIGNUPS)) {
+            return false;
+        }
+        if let Some(src) = source {
+            let key = source_key(src);
+            if let Some(e) = self.signup_sources.get_mut(&key) {
+                if !take(e, now, SIGNUP_WINDOW, SOURCE_SIGNUPS) {
+                    return false;
+                }
+            } else {
+                if self.signup_sources.len() >= MOST_KEPT {
+                    self.signup_sources.retain(|_, e| now < e.0.saturating_add(SIGNUP_WINDOW));
+                }
+                let ok = if self.signup_sources.len() >= MOST_KEPT {
+                    take(&mut self.signup_overflow, now, SIGNUP_WINDOW, SOURCE_SIGNUPS)
+                } else {
+                    take(self.signup_sources.entry(key).or_insert((now, 0)), now, SIGNUP_WINDOW, SOURCE_SIGNUPS)
+                };
+                if !ok {
+                    return false;
+                }
+            }
+        }
+        take(self.inviters.entry(*inviter).or_insert((now, 0)), now, SIGNUP_WINDOW, INVITER_SIGNUPS)
+    }
+
     fn source_try(&mut self, key: String, now: u64) -> bool {
         if let Some(e) = self.sources.get_mut(&key) {
             return take(e, now, SOURCE_WINDOW, SOURCE_TRIES);
@@ -92,6 +132,28 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_burst_of_guest_sign_ups_is_paced_per_inviter_and_per_source() {
+        let mut l = Limits::default();
+        let (ann, bob) = ([1; 32], [2; 32]);
+        // one inviter's links, from many sources
+        for i in 0..INVITER_SIGNUPS {
+            assert!(l.guest_sign_up(&ann, Some(&format!("10.1.0.{i}")), 100));
+        }
+        assert!(!l.guest_sign_up(&ann, Some("10.1.9.9"), 100));
+        // a window on, again: a pace, not a cap
+        assert!(l.guest_sign_up(&ann, Some("10.1.9.9"), 100 + SIGNUP_WINDOW));
+        // one source, through many inviters' links
+        for i in 0..SOURCE_SIGNUPS {
+            assert!(l.guest_sign_up(&[10 + i as u8; 32], Some("2001:db8:5:6::1"), 100));
+        }
+        assert!(!l.guest_sign_up(&bob, Some("2001:db8:5:6:ffff::2"), 100));
+        // a refused one spent nothing of bob's
+        for i in 0..INVITER_SIGNUPS {
+            assert!(l.guest_sign_up(&bob, Some(&format!("10.2.0.{i}")), 100));
+        }
+    }
 
     #[test]
     fn an_account_takes_so_many_tries_a_window() {

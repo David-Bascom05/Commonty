@@ -93,7 +93,11 @@ Decided with David 2026-12-06; not implemented yet.
   makes, open 7 days and only while the member is one), then the guest's
   own claim. A guest's names are linked to no email: the names table marks
   them, and the mail Worker refuses mail to and from them. There is no cap
-  on a member's guests or guest invites (decided 2026-12-19, David). `close` is the
+  on a member's guests or guest invites (decided 2026-12-19, David). A
+  guest invite holds no name: the name is taken only by the guest's claim,
+  when sign-up completes, and is held for good from then. Guest claims are
+  paced per inviting member and per source address in the users Worker's
+  memory only (like password sign-in tries), never stored. `close` is the
   guest's own end of its account; an admin's remove works as for anyone.
   Either way the names stay held. A Worker that lies can
   refuse or delay a claim, never give a name to another key.

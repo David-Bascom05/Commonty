@@ -390,6 +390,7 @@ import Network
 #print axioms Accounts.Guests.accept_needs_secret
 #print axioms Accounts.Guests.record_alone_not_enough
 #print axioms Accounts.Guests.revoke_is_immediate
+#print axioms Accounts.Guests.invite_takes_no_name
 #print axioms Accounts.Guests.revoked_stays_out
 #print axioms Accounts.Guests.granted_kept
 #print axioms Accounts.Guests.names_unique_kept

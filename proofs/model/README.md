@@ -640,7 +640,8 @@ every message carrying an honest key was signed by it.
   new link (`revoke_is_immediate`, `revoked_stays_out`); every grant was made by a member to a
   non-member (`granted_kept`). Guests take usernames from the members' namespace: no two
   holders of a name, a name held stays held, so a member never takes a guest's name after
-  (`names_unique_kept`, `name_kept`, `name_stays_its_holders`, `claim_of_held_refused`); every
+  (`names_unique_kept`, `name_kept`, `name_stays_its_holders`, `claim_of_held_refused`), and an
+  invite holds no name, only the guest's accept takes one (`invite_takes_no_name`); every
   guest holds one (`guests_named_kept`); the member's invite is enough, no admin
   (`accept_needs_no_admin`); and no step closes a guest but its own close or an admin's remove
   (`guest_stays`). There is no cap on a member's guests (decided 2026-12-19, David); a

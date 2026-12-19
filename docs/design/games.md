@@ -99,6 +99,12 @@ hack: Git's guests use it later (git.md, Who may post).
   guests as they like, with no limit on live guests, open invites or guest
   accounts made over time. A removed member's open guest invites go with
   them.
+- An invite holds no name: a username is taken only when someone completes
+  guest sign-up (the guest's claim in the names log), and from then on it
+  is held for good (decided 2026-12-19, David). Sign-ups are paced against
+  scripted squatting: so many an hour through one member's links and from
+  one source, counted in the users Worker's memory only and gone with the
+  hour; no address is stored, on disk or anywhere else.
 - A guest has no storage, no mail, no Files, Photos or Git, and creates
   nothing: no servers, organisations, repositories or sites. A guest cannot
   invite anyone or chip in (Chip in).
@@ -132,7 +138,8 @@ hack: Git's guests use it later (git.md, Who may post).
   revoke the guest does not reach the thing, and stays out until they take
   a new link to it; every grant was made by a member, to a non-member;
   usernames are one namespace whose names stay with their holder, so a
-  member never takes a guest's name; every guest holds one; no admin is
+  member never takes a guest's name; an invite holds no name; every guest
+  holds one; no admin is
   asked; a removed member's links grant nothing; and only the guest's own close or an admin's remove
   ends a guest account. The names log's code is proved too
   (`proofs/code/README.md`, log).
@@ -361,7 +368,7 @@ Decided 2026-12-08 (David).
 David decided the questions this page left open:
 
 1. No caps on guest accounts: the names log's 20 live guests and 20 in 30
-   days go, and so does the relay's 20 guest keys per inviter (Guests).
+   days go (Guests).
 2. No limit on how many guests one member invites (Guests).
 3. Auto-stop is set per game (a default in the catalogue) and per server:
    on or off, and the delay. The game's own autosave stays in its config;
@@ -440,8 +447,11 @@ Built:
   secret, revoking by the inviter or a manager, guests refused anything a
   member does, tidying grants whose inviter left, closing unused guest
   accounts; property tests hold the model's theorems on the code.
-- No caps on guests (2026-12-19): the names log, the guest rules and the
-  relay take any number of guests and guest invites from one member; a
+- No caps on guests (2026-12-19): the names log and the guest rules take
+  any number of guests and guest invites from one member; guest sign-ups
+  are paced in the users Worker's memory; each open guest invite is kept
+  in a row of its own in the users Worker, out of the shared ledger record,
+  so invites never crowd out a revoke, cancel or leave; a
   unit test pins an organisation's Read to joining and its Manage to
   settings, console and start and stop.
 - The Games screen (`app/web/screens/games`): the library of name tiles

@@ -845,3 +845,21 @@ fn a_member_invites_any_number_of_guests() {
     assert!((50..70u8).all(|i| is_guest(&s, &key(i))));
     assert_eq!(s.guest_invites.len(), 20);
 }
+
+// An invite nobody took holds no name: only the guest's own claim takes one,
+// and that one stays held for good
+#[test]
+fn a_guest_invite_reserves_no_name() {
+    let (david, ann, cat) = (key(1), key(2), key(3));
+    let mut s = new_names(david);
+    apply(&mut s, &entry(david, 1, Action::Claim(name("david")))).unwrap();
+    apply(&mut s, &entry(david, 2, Action::Invite(ann))).unwrap();
+    apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))).unwrap();
+    apply(&mut s, &entry(ann, 2, Action::InviteGuest(key(10)))).unwrap();
+    apply(&mut s, &entry(david, 3, Action::Invite(cat))).unwrap();
+    apply(&mut s, &entry(cat, 1, Action::Claim(name("sam")))).unwrap();
+    assert_eq!(apply(&mut s, &entry(key(10), 1, Action::Claim(name("sam")))), Err(Refused::NameHeld));
+    apply(&mut s, &entry(key(10), 1, Action::Claim(name("gus")))).unwrap();
+    apply(&mut s, &entry(key(10), 2, Action::Close)).unwrap();
+    assert!(holder(&s.accounts, b"gus").is_some());
+}
