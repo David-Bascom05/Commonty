@@ -1095,11 +1095,13 @@ fn desktop() -> Vec<Step> {
         s("PlayerResume", r#"__w.world({ tv: true }).then(() => { [...document.querySelectorAll('.mv-shelf')].find((x) => x.querySelector('h2')?.textContent === 'Continue watching').querySelector('.mv-card[data-id="00000000000000000000000000000009"]').click(); setTimeout(() => document.querySelector('.mv-t-actions .mv-btn.white').click(), 800); })"#,
             r#"=!__mv.v().paused && __mv.v().currentTime >= 39 && Math.abs(__mv.v().volume - 0.4) < 0.01 && !__mv.b('Play on a TV').hidden"#),
         // paused with every control showing, the TV's too, and a long film's
-        // time: at a phone's width the row still fits the window (the
-        // Whole screen button was pushed past its edge, 2026-12-17)
-        s("PlayerControlsFit", r#"(() => { __mv.b('Pause').click(); const p = __mv.p(); p.style.right = 'auto'; p.style.width = '390px'; setTimeout(() => document.querySelector('.mv-player .mv-volume').focus(), 300); })()"#,
-            r#"=(() => { const p = __mv.p(); document.querySelector('.mv-player .mv-time').textContent = '1:14:48 / 1:58:02'; const row = document.querySelector('.mv-c-row').getBoundingClientRect(), out = [...document.querySelectorAll('.mv-c-row > *')].filter((e) => !e.hidden && e.getBoundingClientRect().right > p.getBoundingClientRect().right + 1).map((e) => e.ariaLabel || e.className); window.__note = `${Math.round(row.width)} px row, past the edge: ${out.join(', ') || 'nothing'}`; const ok = document.activeElement?.classList.contains('mv-volume') && __mv.v().paused && !__mv.b('Play on a TV').hidden && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1' && !out.length; if (ok) { p.style.right = ''; p.style.width = ''; } return ok; })()"#),
-        s("PlayerControlsFitPlay", "__mv.b('Play').click()", "=!__mv.v().paused"),
+        // time held in place: the row fits the window here, and the layout
+        // check after the step finds it fits at each size down to a phone's
+        // (the Whole screen button was pushed past its edge, 2026-12-17). A
+        // real window: the player's phone rules follow the window's width
+        s("PlayerControlsFit", r#"(() => { __mv.b('Pause').click(); const t = document.querySelector('.mv-player .mv-time'), long = '1:14:48 / 1:58:02'; const hold = () => { if (t.textContent !== long) { t.textContent = long; t.title = long; } }; window.__mvHold = new MutationObserver(hold); window.__mvHold.observe(t, { childList: true, characterData: true, subtree: true }); hold(); setTimeout(() => document.querySelector('.mv-player .mv-volume').focus(), 300); })()"#,
+            r#"=(() => { const p = __mv.p(), row = document.querySelector('.mv-c-row').getBoundingClientRect(), out = [...document.querySelectorAll('.mv-c-row > *')].filter((e) => !e.hidden && e.getBoundingClientRect().right > p.getBoundingClientRect().right + 1).map((e) => e.ariaLabel || e.className); window.__note = `${Math.round(row.width)} px row, past the edge: ${out.join(', ') || 'nothing'}`; return document.querySelector('.mv-player .mv-time').textContent === '1:14:48 / 1:58:02' && document.activeElement?.classList.contains('mv-volume') && __mv.v().paused && !__mv.b('Play on a TV').hidden && getComputedStyle(document.querySelector('.mv-controls')).opacity === '1' && !out.length; })()"#),
+        s("PlayerControlsFitPlay", "window.__mvHold.disconnect(); __mv.b('Play').click()", "=!__mv.v().paused"),
         // past 95%: watched, and no longer to continue
         s("PlayerWatched", r#"(() => { const v = __mv.v(); v.currentTime = v.duration * 0.97; window.__mvAt = performance.now(); })()"#,
             r#"=performance.now() - window.__mvAt > 1500 && __mv.v().currentTime > __mv.v().duration * 0.965"#),
@@ -1120,22 +1122,24 @@ fn desktop() -> Vec<Step> {
         // canvas (over white) against the device's export of the saved recipe
         // (photos-render's `edited`, on a white picture of the same size).
         // Both are the device's renderer, so only the export's JPEG differs
-        // The device draws the words within 2 ms (its own time, reported
-        // with them), and they are on the page within 100 ms of asking, as
-        // every interaction here: the trip there and back waits on the
-        // page's painting, which a runner with no GPU does in software
+        // The device draws the words within 2 ms (its own time on a CPU,
+        // reported with them), and they are on the page within 100 ms of
+        // asking, as every interaction here: the trip there and back waits
+        // on the page's painting, which a runner with no GPU does in
+        // software. The steps between wait on what they need (the words
+        // drawn, the save made), never on a set time
         s("PhotoEditText", "(async () => { window.__textDiff = null;\
             document.querySelector('.ph-edit-panel .ph-input').value = 'Lake house, AVA 2025';\
             __w.click('.ph-tools .ph-btn', 'Text');\
             const mark = document.querySelector('.ph-mark'); const r = mark.getBoundingClientRect();\
             mark.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.08, clientY: r.top + r.height * 0.55, pointerId: 1, bubbles: true }));\
-            for (let i = 0; i < 200 && (window.__wordsDrawn ?? 0) < (window.__wordsAsked ?? 0); i++) await new Promise((done) => setTimeout(done, 10));\
+            while ((window.__wordsDrawn ?? 0) < (window.__wordsAsked ?? 0)) await new Promise((done) => setTimeout(done, 10));\
             const [W, H] = [mark.width, mark.height];\
             const over = (draw) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); draw(g); return c; };\
             const png = (c) => c.toDataURL('image/png').split(',')[1];\
             const reference = over((g) => g.drawImage(mark, 0, 0));\
             __w.click('.ph-edit-panel .ph-btn', 'Save');\
-            await new Promise((done) => setTimeout(done, 400));\
+            while (document.querySelector('.ph-edit-panel')) await new Promise((done) => setTimeout(done, 10));\
             const got = await window.__TAURI__.core.invoke('photos', { action: { do: 'walkTextExport', original: png(over(() => {})), reference: png(reference) } });\
             const bytes = Uint8Array.from(atob(got.export), (c) => c.charCodeAt(0));\
             const made = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));\

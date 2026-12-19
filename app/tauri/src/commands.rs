@@ -379,6 +379,41 @@ pub fn agent(
     }
 }
 
+// The time this thread has spent on a CPU (CLOCK_THREAD_CPUTIME_ID), which
+// a busy machine does not stretch: the wall clock counted every moment the
+// thread waited for a CPU, and the walk's 0.3 ms drawing read 2.45 and
+// 7.22 ms with builds running beside it (2026-12-17). Not
+// /proc/thread-self/schedstat: it moves only at the scheduler's tick, a
+// millisecond or more apart
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn drawing_time() -> std::time::Duration {
+    use std::ffi::{c_int, c_long};
+    // time_t and long are one size on Linux and Android, 32-bit or 64
+    #[repr(C)]
+    struct Timespec {
+        sec: c_long,
+        nsec: c_long,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: c_int, at: *mut Timespec) -> c_int;
+    }
+    const CLOCK_THREAD_CPUTIME_ID: c_int = 3;
+    let mut at = Timespec { sec: 0, nsec: 0 };
+    // fills `at` and nothing else; a clock every Linux has since 2.6.12
+    if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut at) } != 0 {
+        return std::time::Duration::ZERO;
+    }
+    std::time::Duration::new(at.sec as u64, at.nsec as u32)
+}
+
+// elsewhere the wall clock, since the app started (the walk times only
+// Linux's and Android's)
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn drawing_time() -> std::time::Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
 // the editor's words drawn by this device's renderer, as an export draws
 // them (photos-render layer): the same on every window engine. Only the
 // words the window gives; nothing of the library is read
@@ -393,10 +428,11 @@ pub(crate) fn text_layer(action: &serde_json::Value) -> Result<serde_json::Value
     if !(1.0..=2000.0).contains(&px) {
         return Err("no such size".into());
     }
-    let began = std::time::Instant::now();
+    let began = drawing_time();
     let l = commonty_photos_render::layer(text, n("x")?, n("y")?, px)?;
-    // the device's own drawing time, apart from the trip to the window and back
-    let render_us = began.elapsed().as_micros() as u64;
+    // the device's own drawing time, apart from the trip to the window and
+    // back, and apart from time it waited for a CPU other programs had
+    let render_us = drawing_time().saturating_sub(began).as_micros() as u64;
     Ok(serde_json::json!({ "left": l.left, "top": l.top, "width": l.width, "height": l.height,
         "cover": base64::engine::general_purpose::STANDARD.encode(&l.cover), "renderUs": render_us }))
 }
