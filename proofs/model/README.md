@@ -610,9 +610,7 @@ every message carrying an honest key was signed by it.
   (`names_unique_kept`, `name_kept`, `name_stays_its_holders`, `claim_of_held_refused`); every
   guest holds one (`guests_named_kept`); the member's invite is enough, no admin
   (`accept_needs_no_admin`); and no step closes a guest but its own close or an admin's remove
-  (`guest_stays`). A member brings in at most `cap` live guests (`guests_capped_kept`), and a
-  member makes at most `cap` guests in a `window`, and a guest's close or removal frees no
-  place in it (`accept_rate_limited`, `close_frees_no_slot`, `remove_frees_no_slot`); a
+  (`guest_stays`). There is no cap on a member's guests (decided 2026-12-19, David); a
   removed member's open links go with them and grant nothing (`removed_members_invites_gone`,
   `accept_by_members_invite`). `commonty-accounts-guests`'s property test holds the same on the code, and
   `commonty-accounts-core`'s log tests the names.

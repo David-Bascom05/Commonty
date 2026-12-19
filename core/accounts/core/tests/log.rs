@@ -1,7 +1,7 @@
 use commonty_accounts_core::log::{
     admit, apply, check, fresh_at, holder, last_seq, new_names, open_requests, replay, Action, Entry, Key, Names,
     Refused, HEARTBEAT_GAP, MAX_OLD_NAMES, MAX_OPEN_REQUESTS, RENAME_GAP, is_admin, is_member, Kind, MAX_FOUNDED,
-    is_guest, open_guest_invites, guests_of, recent_guests, GUEST_INVITE_LIFE, GUEST_WINDOW, MAX_GUESTS,
+    is_guest, GUEST_INVITE_LIFE,
 };
 use commonty_accounts_core::username::{valid, Name};
 use proptest::prelude::*;
@@ -494,12 +494,10 @@ proptest! {
                     }
                 }
             }
-            // bounded: at most 6 names per account, 5 open requests and 20 guests per member
+            // bounded: at most 6 names per account and 5 open requests
             for a in &s.accounts {
                 prop_assert!(a.old.len() <= MAX_OLD_NAMES);
                 prop_assert!(open_requests(&s.requests, &a.key) <= MAX_OPEN_REQUESTS);
-                prop_assert!(guests_of(&s, &a.key) + open_guest_invites(&s.guest_invites, &a.key, s.now) <= MAX_GUESTS);
-                prop_assert!(recent_guests(&s, &a.key, s.now) + open_guest_invites(&s.guest_invites, &a.key, s.now) <= MAX_GUESTS);
             }
             // every open guest invite is a member's, and its key is invited
             for g in &s.guest_invites {
@@ -773,7 +771,7 @@ fn guests_take_usernames_from_the_same_space() {
 }
 
 #[test]
-fn guest_invites_lapse_are_capped_and_an_admin_removes_guests() {
+fn guest_invites_lapse_and_an_admin_removes_guests() {
     let (david, ann) = (key(1), key(2));
     let mut s = new_names(david);
     apply(&mut s, &entry(david, 1, Action::Claim(name("david")))).unwrap();
@@ -785,40 +783,21 @@ fn guest_invites_lapse_are_capped_and_an_admin_removes_guests() {
         apply(&mut s, &entry_at(key(10), 1, Action::Claim(name("late")), 100 + GUEST_INVITE_LIFE)),
         Err(Refused::Expired)
     );
-    // at most MAX_GUESTS guests and open invites at once; lapsed invites no longer count
     let t = 100 + GUEST_INVITE_LIFE;
-    for i in 0..MAX_GUESTS as u8 {
-        apply(&mut s, &entry_at(ann, 3 + i as u64, Action::InviteGuest(key(20 + i)), t)).unwrap();
-    }
-    let seq = 3 + MAX_GUESTS as u64;
-    assert_eq!(
-        apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(99)), t)),
-        Err(Refused::TooManyGuests)
-    );
+    apply(&mut s, &entry_at(ann, 3, Action::InviteGuest(key(20)), t)).unwrap();
+    apply(&mut s, &entry_at(ann, 4, Action::InviteGuest(key(21)), t)).unwrap();
+    apply(&mut s, &entry_at(ann, 5, Action::InviteGuest(key(22)), t)).unwrap();
     // an admin cancels an open guest invite like any other
     apply(&mut s, &entry_at(david, 3, Action::CancelInvite(key(20)), t)).unwrap();
     assert_eq!(apply(&mut s, &entry_at(key(20), 1, Action::Claim(name("gone")), t)), Err(Refused::NotInvited));
-    apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(99)), t)).unwrap();
-    // claimed guests count as invites did: still full
-    for i in 1..MAX_GUESTS as u8 {
-        apply(&mut s, &entry_at(key(20 + i), 1, Action::Claim(name(&format!("g{i}"))), t)).unwrap();
-    }
-    assert_eq!(guests_of(&s, &ann), MAX_GUESTS - 1);
-    assert_eq!(
-        apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), t)),
-        Err(Refused::TooManyGuests)
-    );
-    // a guest gone frees no place within the window, and never its name
+    apply(&mut s, &entry_at(key(21), 1, Action::Claim(name("g1")), t)).unwrap();
+    apply(&mut s, &entry_at(key(22), 1, Action::Claim(name("g2")), t)).unwrap();
+    // a guest gone never frees its name
     apply(&mut s, &entry_at(key(21), 2, Action::Close, t)).unwrap();
-    assert_eq!(
-        apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), t)),
-        Err(Refused::TooManyGuests)
-    );
-    let later = t + GUEST_WINDOW;
-    apply(&mut s, &entry_at(ann, seq + 1, Action::InviteGuest(key(120)), later)).unwrap();
-    assert_eq!(apply(&mut s, &entry_at(key(120), 1, Action::Claim(name("g1")), later)), Err(Refused::NameHeld));
+    apply(&mut s, &entry_at(ann, 6, Action::InviteGuest(key(120)), t)).unwrap();
+    assert_eq!(apply(&mut s, &entry_at(key(120), 1, Action::Claim(name("g1")), t)), Err(Refused::NameHeld));
     // an admin removes a guest; its name stays held
-    apply(&mut s, &entry_at(david, 4, Action::Remove(key(22)), later)).unwrap();
+    apply(&mut s, &entry_at(david, 4, Action::Remove(key(22)), t)).unwrap();
     assert!(!is_guest(&s, &key(22)));
     assert!(holder(&s.accounts, b"g2").is_some());
 }
@@ -841,9 +820,10 @@ fn a_removed_members_guest_invites_go_with_them() {
     assert!(is_guest(&s, &key(11)));
 }
 
-// Churn squats nothing: closing a guest frees no place within GUEST_WINDOW
+// No cap on guests (decided 2026-12-19, David): a member brings in as many
+// as they invite, live, closed or open invites alike
 #[test]
-fn closed_guests_count_for_a_month() {
+fn a_member_invites_any_number_of_guests() {
     let (david, ann) = (key(1), key(2));
     let mut s = new_names(david);
     apply(&mut s, &entry(david, 1, Action::Claim(name("david")))).unwrap();
@@ -851,19 +831,17 @@ fn closed_guests_count_for_a_month() {
     apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))).unwrap();
     let t = 100;
     let mut seq = 2;
-    for i in 0..MAX_GUESTS as u8 {
+    for i in 0..60u8 {
         apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(30 + i)), t)).unwrap();
         seq += 1;
-        apply(&mut s, &entry_at(key(30 + i), 1, Action::Claim(name(&format!("c{i}"))), t)).unwrap();
-        apply(&mut s, &entry_at(key(30 + i), 2, Action::Close, t)).unwrap();
+        if i < 40 {
+            apply(&mut s, &entry_at(key(30 + i), 1, Action::Claim(name(&format!("c{i}"))), t)).unwrap();
+        }
+        if i < 20 {
+            apply(&mut s, &entry_at(key(30 + i), 2, Action::Close, t)).unwrap();
+        }
     }
-    // none live, yet the month's guests are spent
-    assert_eq!(guests_of(&s, &ann), 0);
-    assert_eq!(recent_guests(&s, &ann, t), MAX_GUESTS);
-    assert_eq!(
-        apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(99)), t + GUEST_WINDOW - 1)),
-        Err(Refused::TooManyGuests)
-    );
-    // a month on, the window has passed
-    apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(99)), t + GUEST_WINDOW)).unwrap();
+    assert!((30..50u8).all(|i| !is_guest(&s, &key(i))));
+    assert!((50..70u8).all(|i| is_guest(&s, &key(i))));
+    assert_eq!(s.guest_invites.len(), 20);
 }

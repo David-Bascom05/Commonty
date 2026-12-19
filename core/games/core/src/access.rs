@@ -111,6 +111,25 @@ mod tests {
         assert!(ALL.iter().all(|&a| may(Place::Owner, a)));
     }
 
+    // An organisation's server (decided 2026-12-19, David): its Read is a
+    // place to join, as an invited member's (core/network's records); its
+    // Manage is a manager's: settings, console, start and stop
+    #[test]
+    fn org_read_joins_and_org_manage_runs_the_server() {
+        let read = place(AccountKind::Person, false, false, true);
+        assert_eq!(read, Place::Player);
+        assert!(may(read, Action::Join) && may(read, Action::Wake));
+        for a in [Action::StartStop, Action::Settings, Action::Console, Action::Logs, Action::Invite, Action::Delete, Action::Secrets] {
+            assert!(!may(read, a), "{a:?}");
+        }
+        let manage = place(AccountKind::Person, false, true, true);
+        assert_eq!(manage, Place::Manager);
+        for a in [Action::Join, Action::StartStop, Action::Settings, Action::Console] {
+            assert!(may(manage, a), "{a:?}");
+        }
+        assert!(!may(manage, Action::Delete) && !may(manage, Action::Secrets));
+    }
+
     proptest! {
         #[test]
         fn a_guest_account_is_never_more_than_a_guest(owner: bool, manages: bool, invited: bool) {
