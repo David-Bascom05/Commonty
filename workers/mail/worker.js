@@ -716,6 +716,24 @@ export async function confirmed(env, email) {
   return false;
 }
 
+// an erased account's address taken off Cloudflare's destinations: true
+// once it is not there (any more)
+export async function forget(env, email) {
+  const want = email.toLowerCase();
+  for (let page = 1; page <= 10; page += 1) {
+    const { ok, body } = await cloudflare(env, `?page=${page}&per_page=50`);
+    if (!ok) return false;
+    const list = body.result ?? [];
+    const found = list.find((a) => String(a.email).toLowerCase() === want);
+    if (found) {
+      if (!/^[A-Za-z0-9]{1,64}$/.test(String(found.id ?? ''))) return false;
+      return (await cloudflare(env, `/${found.id}`, { method: 'DELETE' })).ok;
+    }
+    if (list.length < 50) return true;
+  }
+  return false;
+}
+
 // A notice as HTML, in the app's look (the design's EmailInvite and
 // EmailSignin): inline styles only, as mail readers want. Paragraphs are
 // lists of text and { b: text }; every value is escaped
@@ -839,8 +857,44 @@ export async function sendNotice(env, msg) {
       [`The new key takes over at ${at(msg.until)} UTC.`],
       ["If this wasn't you, open Commonty on any of your devices and call it off before then."],
     ]);
+  } else if (msg.op === 'account-closed') {
+    // closed with the recovery key (docs/design/accounts.md, Closing an
+    // account): restorable and downloadable until `until`, then erased
+    if (!oneLine(msg.username, 39) || !Number.isSafeInteger(msg.when) || !Number.isSafeInteger(msg.until)) {
+      return text(400, 'account-closed: username, when and until');
+    }
+    subject = 'Your Commonty account was closed';
+    lines = [
+      `The account ${msg.username} was closed with its recovery key, at ${at(msg.when)} UTC.`,
+      `Until ${at(msg.until)} UTC you can still restore it or download everything in it, from any of your devices. Then everything in it is erased for good. Its username stays reserved.`,
+      '',
+      "If it wasn't you, someone has your recovery key: open Commonty on one of your devices, restore the account and replace the key.",
+    ];
+    page = noticePage('Your account was closed', [
+      [{ b: msg.username }, ` was closed with its recovery key at ${at(msg.when)} UTC.`],
+      [`Until ${at(msg.until)} UTC you can still restore it or download everything in it. Then everything in it is erased for good. Its username stays reserved.`],
+      ["If this wasn't you, someone has your recovery key: open Commonty on a device you trust, restore the account and replace the key."],
+    ]);
+  } else if (msg.op === 'account-erased') {
+    // the last notice, after which this address is forgotten too (`forget`:
+    // no other account uses it)
+    if (!oneLine(msg.username, 39) || typeof msg.forget !== 'boolean') return text(400, 'account-erased: username and forget');
+    subject = 'Your Commonty account was erased';
+    lines = [
+      `The account ${msg.username} was closed 90 days ago and everything in it is now erased. Its username stays reserved.`,
+      '',
+      'This is the last email Commonty sends to this address for it.',
+    ];
+    page = noticePage('Your account was erased', [
+      [{ b: msg.username }, ' was closed 90 days ago and everything in it is now erased. Its username stays reserved.'],
+      ['This is the last email Commonty sends to this address for it.'],
+    ]);
+    const sent = await confirmed(env, to);
+    if (sent) await env.NOTICE.send({ from: env.NOTICE_FROM, to, subject, text: `${lines.join('\n')}\n`, html: page });
+    if (msg.forget && !(await forget(env, to))) return text(502, 'Cloudflare did not forget the address');
+    return json({ sent, forgotten: msg.forget });
   } else {
-    return text(400, 'only invites, new devices, address changes, removals and recovery key replacements are sent');
+    return text(400, 'only invites, new devices, address changes, removals, recovery key replacements and closed accounts are sent');
   }
   if (!(await confirmed(env, to))) return text(409, 'that address is not confirmed yet');
   await env.NOTICE.send({ from: env.NOTICE_FROM, to, subject, text: `${lines.join('\n')}\n`, html: page });

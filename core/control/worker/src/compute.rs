@@ -650,6 +650,31 @@ impl Computers {
         Ok(k)
     }
 
+    /// An erased account's computers (accounts.md, Closing an account): each
+    /// put in its box's Trash if it is not there, then purged (its disks,
+    /// key and user freed on its box) and forgotten once the box says so.
+    /// One a box cannot take an order for yet is tried again at the next
+    /// call. Returns how many were sent off.
+    pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize {
+        let owner_hex = hex::encode(owner);
+        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && !k.purging).map(|(id, _)| id.clone()).collect();
+        let mut sent = 0;
+        for id in ids {
+            let k = self.kept[&id].clone();
+            if k.trashed == 0 && !k.unmade && self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "delete", "id": id }), now).is_err() {
+                continue;
+            }
+            let trashed = if k.trashed == 0 { now.max(1) } else { k.trashed };
+            if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "purge", "id": id }), now).is_err() {
+                self.kept.insert(id, Kept { running: false, trashed, ..k });
+                continue;
+            }
+            self.kept.insert(id, Kept { running: false, trashed, purging: true, ..k });
+            sent += 1;
+        }
+        sent
+    }
+
     /// The orders waiting for box `box_id` past `after`, oldest first,
     /// signed afresh for it
     pub fn answer(&self, box_id: u64, after: u64, fleet: &str, epoch: u64, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<Vec<Envelope>, String> {
@@ -874,6 +899,37 @@ mod tests {
         assert!(c.kept[three].unmade);
         c.outcomes(4, &[done(got[1].sequence, None, false)]).unwrap();
         assert!(!c.kept[three].unmade && c.kept[three].running);
+    }
+
+    // an erased account's computers: running or in Trash, each goes to
+    // Trash first if it is not there and is purged; nobody else's
+    #[test]
+    fn an_erased_accounts_computers_are_purged_on_their_boxes() {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let fleet = hex::encode([6u8; 32]);
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let (me, other) = ([1u8; 32], [2u8; 32]);
+        c.create(&me, "Alice", &ask("0123456789abcdef", "dev"), &on, 100).unwrap();
+        c.create(&me, "Alice", &ask("1123456789abcdef", "old"), &on, 100).unwrap();
+        c.create(&other, "Bob", &ask("2123456789abcdef", "bobs"), &on, 100).unwrap();
+        c.change(&me, "1123456789abcdef", "delete", 150).unwrap();
+        let before = c.boxes["4"].waiting.len();
+        assert_eq!(c.purge_owner(&me, 200), 2);
+        assert!(c.kept["0123456789abcdef"].purging && c.kept["0123456789abcdef"].trashed > 0);
+        assert!(c.kept["1123456789abcdef"].purging);
+        assert!(!c.kept["2123456789abcdef"].purging);
+        let orders: Vec<serde_json::Value> = c.boxes["4"].waiting[before..]
+            .iter().map(|w| serde_json::from_str(&w.order).unwrap()).collect();
+        // and the box is told them, signed, past what it took before
+        assert!(!c.answer(4, c.boxes["4"].waiting[before].seq - 1, &fleet, 1, 200, &signer).unwrap().is_empty());
+        assert_eq!(orders, vec![
+            serde_json::json!({ "do": "delete", "id": "0123456789abcdef" }),
+            serde_json::json!({ "do": "purge", "id": "0123456789abcdef" }),
+            serde_json::json!({ "do": "purge", "id": "1123456789abcdef" }),
+        ]);
+        // asked again (the next names-log advance): nothing more is sent
+        assert_eq!(c.purge_owner(&me, 201), 0);
     }
 
     #[test]

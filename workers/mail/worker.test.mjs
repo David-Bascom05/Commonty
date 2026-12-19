@@ -580,7 +580,7 @@ test('notices: invites, new devices and address changes only, to addresses Cloud
   assert.equal((await notice(env, users, 'device', { email, username: 'ann', device: 'Pixel 9', when: now() }))[0], 200);
   assert.equal((await notice(env, users, 'address-changed', { email, username: 'ann', when: now() }))[0], 200);
   assert.equal((await notice(env, users, 'address-changed', { email, username: 'ann' }))[0], 400);
-  assert.deepEqual(await notice(env, users, 'newsletter', { email }), [400, 'only invites, new devices, address changes, removals and recovery key replacements are sent']);
+  assert.deepEqual(await notice(env, users, 'newsletter', { email }), [400, 'only invites, new devices, address changes, removals, recovery key replacements and closed accounts are sent']);
   assert.equal((await notice(env, users, 'device', { email: 'not an address', username: 'ann', device: 'x', when: 1 }))[0], 400);
   assert.equal(sent.length, 3);
   // a device asked to replace the recovery key: when it takes over, and how to stop it
@@ -1320,4 +1320,24 @@ test('a fetcher no longer named, a purged account, or a socket a day old gets no
   const three = hold.sockets[0].ws;
   await hold.fetch('https://mail/internal/policy', { method: 'POST', headers: { 'x-account': JSON.stringify({ id: ANN }) } });
   assert.ok(three.closed);
+});
+
+test('a closed account: told when and until; erased: one last notice, then the address is forgotten', async () => {
+  const { env, sent } = service();
+  const addresses = [{ id: 'abc123', email: 'gone@example.org', verified: '2026-12-04T12:01:00Z' }];
+  const calls = cloudflare(addresses);
+  const email = 'gone@example.org';
+  assert.equal((await notice(env, users, 'account-closed', { email, username: 'ann', when: now() }))[0], 400);
+  assert.equal((await notice(env, stranger, 'account-closed', { email, username: 'ann', when: now(), until: now() + 7776000 }))[0], 403);
+  assert.equal((await notice(env, users, 'account-closed', { email, username: 'ann', when: now(), until: now() + 7776000 }))[0], 200);
+  assert.equal(sent[0].subject, 'Your Commonty account was closed');
+  assert.match(sent[0].text, /you can still restore it or download everything in it/);
+  assert.match(sent[0].text, /username stays reserved/);
+  assert.equal((await notice(env, users, 'account-erased', { email, username: 'ann' }))[0], 400);
+  // another account still uses the address: kept at Cloudflare
+  assert.equal((await notice(env, users, 'account-erased', { email, username: 'ann', forget: false }))[0], 200);
+  assert.ok(!calls.some(([, method]) => method === 'DELETE'));
+  assert.equal((await notice(env, users, 'account-erased', { email, username: 'ann', forget: true }))[0], 200);
+  assert.equal(sent.at(-1).subject, 'Your Commonty account was erased');
+  assert.deepEqual(calls.filter(([, method]) => method === 'DELETE').map(([url]) => url), ['https://cf.invalid/accounts/acct/email/routing/addresses/abc123']);
 });
