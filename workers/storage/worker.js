@@ -1167,6 +1167,9 @@ export class Storage {
   constructor(ctx, env) {
     this.storage = ctx.storage;
     this.env = env;
+    // new "this box is mine" slots today, by keyed address: in memory only,
+    // never written, and gone when the object is evicted
+    this.mineRates = new Map();
   }
 
   async fetch(request) {
@@ -1752,7 +1755,7 @@ export class Storage {
       const ration = await this.mineRation(from);
       if (room === false || ration.left <= 0) return text(403, 'no room for a new slot');
       if (room !== true) await this.storage.delete(room);
-      await this.storage.put(`minerate:${from}`, { day: ration.day, n: ration.n + 1 });
+      this.mineRates.set(from, { day: ration.day, n: ration.n + 1 });
     }
     if (msg.sealed === '') {
       await this.storage.delete(`mine:${msg.id}`);
@@ -1784,10 +1787,15 @@ export class Storage {
 
   // this address's ration today, MINE_PER_ADDRESS new slots (an IPv4
   // address, or an IPv6 /56, one place as for homes); nothing counts everyone together, so one
-  // sender cannot spend the others'
+  // sender cannot spend the others'. Counted in memory only: no address,
+  // keyed or not, is written, so an evicted object starts the day again
   async mineRation(from) {
     const day = Math.floor(now() / 86400);
-    const r = (await this.storage.get(`minerate:${from}`)) ?? { day, n: 0 };
+    if (this.mineDay !== day) {
+      this.mineRates.clear();
+      this.mineDay = day;
+    }
+    const r = this.mineRates.get(from) ?? { day, n: 0 };
     const n = r.day === day ? r.n : 0;
     return { day, n, left: Number(this.env.MINE_PER_ADDRESS ?? MINE_PER_ADDRESS) - n };
   }
@@ -1961,10 +1969,8 @@ export class Storage {
     for (const [k, v] of await this.storage.list({ prefix: 'hw:' })) {
       if (now() - v.at > SKEW) await this.storage.delete(k);
     }
-    const day = Math.floor(now() / 86400);
-    for (const [k, v] of await this.storage.list({ prefix: 'minerate:' })) {
-      if (v.day !== day) await this.storage.delete(k);
-    }
+    // rows from when rations were written: none is written now
+    for (const [k] of await this.storage.list({ prefix: 'minerate:' })) await this.storage.delete(k);
     await this.live();
   }
 

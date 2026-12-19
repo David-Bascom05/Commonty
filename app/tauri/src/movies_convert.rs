@@ -236,10 +236,10 @@ impl Device {
     }
 
     // one of the person's boxes converts it: the order signed here, the
-    // pieces read from the stream as they come (race() waits for the first)
+    // pieces read from the stream as they come (race() waits for the first).
+    // The box is dialled while the storage Worker says it is still the
+    // account's; the order (the chunk keys) goes only once it has said so
     fn movie_convert_on_box(&self, place: u64, video: &str, from: f64, target: Target, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String> {
-        // the chunk keys go only to a box that is the account's now
-        still_mine(place, self.fresh_box_places())?;
         let (name, skip, total, container) = self.movie_stored(video)?;
         let (wire, addr, t, rt) = self.with_client(|c| {
             let (addr, box_key, t, rt) = self.net.box_dial(c, place).ok_or("that box is not on the network")?;
@@ -256,12 +256,15 @@ impl Device {
         })?;
         let pieces: Shared = Arc::default();
         let p2 = pieces.clone();
+        let (go, gone) = tokio::sync::oneshot::channel::<()>();
         let task = rt.spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             let got = async {
                 let conn = tokio::time::timeout(Duration::from_secs(10), t.dial(&addr, order::ALPN)).await
                     .map_err(|_| std::io::Error::other("the box did not answer"))??;
                 let mut s = conn.open().await?;
+                // the keys wait for the Worker's word on the box
+                gone.await.map_err(|_| std::io::Error::other("that box is not one of yours now"))?;
                 s.send.write_all(&wire).await?;
                 s.send.shutdown().await?;
                 loop {
@@ -280,6 +283,12 @@ impl Device {
             }.await;
             push(&p2, got.map(|()| None));
         });
+        // the chunk keys go only to a box that is the account's now
+        if let Err(e) = still_mine(place, self.fresh_box_places()) {
+            task.abort();
+            return Err(e);
+        }
+        let _ = go.send(());
         Ok((pieces, Stop::Box(task.abort_handle())))
     }
 

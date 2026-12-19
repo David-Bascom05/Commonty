@@ -23,6 +23,9 @@ print(json.dumps({
   "compatibility_date": s.get("compatibility_date") or "2026-11-01",
   "bindings": bindings,
   "keep_bindings": ["secret_text"],
+  # no request logs kept: Workers Logs and Logpush off
+  "observability": {"enabled": False},
+  "logpush": False,
 }))')
 form=(--form "metadata=$metadata;type=application/json")
 for f in "$build"/*; do
