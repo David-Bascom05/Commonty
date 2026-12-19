@@ -51,7 +51,7 @@ jobs:
     steps:
       - name: The machine
         run: |
-          grep -m1 'model name' /proc/cpuinfo
+          grep -m1 '^model name' /proc/cpuinfo
           nproc; free -g; df -h / /mnt
           ls -l /dev/kvm
           cat /sys/module/kvm_*/parameters/nested || true
@@ -68,14 +68,35 @@ jobs:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
             http-connections = 32
+      # a test whose box is a container (tests/lib/box-container.nix) runs
+      # its driver as root here, so the box's VMs are two levels deep
+      - id: kind
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK.config.containers" --apply 'c: c != { }')" >> "$GITHUB_OUTPUT"
+      - name: The host of a box container
+        if: steps.kind.outputs.container == 'true'
+        run: |
+          sudo modprobe zfs
+          cat /sys/module/zfs/version
+          sudo mkdir -p /var/lib/commonty-test-zfs
+          sudo apt-get install -y -qq systemd-container
       - name: The test's machines
         env:
           CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L --no-link
+        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
       - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
+        if: steps.kind.outputs.container != 'true'
         env:
           CHECK: ${{ matrix.check }}
         run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
+      - name: ${{ matrix.check }}, the box a container
+        if: steps.kind.outputs.container == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
+          time sudo systemd-run --scope --quiet -p Delegate=yes --setenv=LOGFILE=/dev/null \
+            --setenv=TMPDIR="$RUNNER_TEMP" "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
       - if: always()
         run: df -h /
 
