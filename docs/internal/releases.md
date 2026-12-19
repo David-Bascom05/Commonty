@@ -369,6 +369,17 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    Upload it, the file first and its signature second:
    `gh release upload index app.json --clobber`, then the same for
    `app.json.sig`.
+6. Write `SHA256SUMS` for every file people download from the release
+   (`sha256sum Commonty_0.N.0_* commonty-0.N.apk > SHA256SUMS`, the
+   `<sha256>  <file>` lines), sign it the same way with
+   `file:SHA256SUMS	version:0.N.0` in the trusted comment, and upload both
+   to `app-v0.N`. commonty.org's download page shows only fingerprints the
+   update key signed: this file's, else a package's own updater signature's
+   (`workers/site/release.mjs`). The disk images (`.dmg`) have no updater
+   signature, so without this file they are offered with no fingerprint.
+7. Deploy commonty.org (`workers/site/deploy.sh <account id> <zone id>
+   <workers token file>`): the download page is built from the release
+   `app.json` names, checked as the app checks it, at deploy time.
 
 The app accepts `app.json` only if it names exactly that tag and address for a
 version newer than its own. It builds `update.json`'s address itself.

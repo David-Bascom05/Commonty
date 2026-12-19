@@ -1,5 +1,5 @@
 // commonty.org's only script: the visitor's platform for the download
-// buttons, the newest release on the download page, and the docs' search
+// buttons and the download page's card, and the docs' search
 // and "On this page". Every page works without it
 "use strict";
 
@@ -31,30 +31,14 @@ function home() {
   for (const a of document.querySelectorAll("a.outline[data-os]")) if (a.dataset.os === os) a.hidden = true;
 }
 
-const mb = (n) => `${Math.round(n / 1e6)} MB`;
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const longDate = (iso) => { const d = new Date(iso); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
-
-// download page: a release newer than the one built in, then the card for
-// this platform
-function applyRelease(rel) {
-  for (const el of document.querySelectorAll('[data-r="version"]')) el.textContent = rel.version;
-  for (const el of document.querySelectorAll('[data-r="date"]')) { el.textContent = longDate(rel.date); el.setAttribute("datetime", rel.date.slice(0, 10)); }
-  for (const el of document.querySelectorAll('[data-r="notes"]')) el.href = rel.notes;
-  for (const [kind, f] of Object.entries(rel.files)) {
-    for (const a of document.querySelectorAll(`a[data-f="${kind}"]`)) a.href = f.url;
-    for (const s of document.querySelectorAll(`[data-s="${kind}"]`)) s.textContent = `${mb(f.size)} ↓`;
-  }
-  current = rel;
-  sums(Object.keys(rel.files));
-}
-
-// the fingerprints shown: this platform's files, or every file
+// the fingerprints shown: this platform's files, or every signed file
 let current = null;
 function sums(kinds) {
   const pre = document.querySelector("[data-sums]");
   if (!pre || !current) return;
-  pre.textContent = kinds.map((k) => current.files[k]).filter(Boolean).map((f) => `${f.name}\n${f.sha256}`).join("\n\n");
+  const files = kinds.map((k) => current.files[k]).filter((f) => f && f.sha256);
+  if (!files.length) return;
+  pre.textContent = files.map((f) => `${f.name}\n${f.sha256}`).join("\n\n");
 }
 
 function recommend() {
@@ -83,23 +67,11 @@ function recommend() {
   sums([plat.dataset.file, plat.dataset.alt].filter(Boolean));
 }
 
-async function download() {
+function download() {
   if (!document.querySelector("[data-rec]")) return;
   const baked = document.querySelector("[data-release]");
   if (baked) current = JSON.parse(baked.textContent);
   recommend();
-  try {
-    const res = await fetch("/release.json", { headers: { accept: "application/json" } });
-    if (!res.ok) return;
-    const rel = await res.json();
-    const shown = document.querySelector('[data-r="version"]')?.textContent;
-    if (rel && rel.version && rel.files && rel.version !== shown) {
-      applyRelease(rel);
-      recommend();
-    }
-  } catch {
-    // the release built into the page stands
-  }
 }
 
 // docs: search the articles' titles, headings and text

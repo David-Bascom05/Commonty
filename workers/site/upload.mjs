@@ -72,7 +72,7 @@ const metadata = {
 };
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
-for (const m of ["worker.js", "release.mjs", "headers.mjs"]) {
+for (const m of ["worker.js", "headers.mjs"]) {
   form.append(m, new File([readFileSync(join(HERE, m))], m, { type: "application/javascript+module" }), m);
 }
 await call(`${API}/scripts/${name}`, { method: "PUT", body: form });

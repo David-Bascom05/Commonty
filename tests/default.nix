@@ -543,6 +543,8 @@ in
         cp -r ${../docs/guide} site/docs/guide
         cp -r ${../docs/policies} site/docs/policies
         cp -r ${../app/web/fonts} site/app/web/fonts
+        mkdir -p site/app/tauri
+        cp ${../app/tauri/tauri.conf.json} site/app/tauri/tauri.conf.json
         chmod -R u+w site
         HOME=$TMPDIR node --test site/workers/site/worker.test.mjs
         touch $out

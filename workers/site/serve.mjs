@@ -1,6 +1,6 @@
 // commonty.org on this machine, as Cloudflare serves it: the built files
-// with _headers and _redirects, /x to /x/, the 404 page, and the Worker for
-// what no file matches (/release.json answers the built-in release)
+// with _headers and _redirects, /x to /x/, and the 404 page for what no
+// file matches
 //   node serve.mjs <built folder> [port]
 import { createServer } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -20,7 +20,6 @@ createServer((req, res) => {
   };
   const r = redirects.find(([from]) => from === url.pathname);
   if (r) return send(Number(r[2]), "", "text/plain", { location: r[1] });
-  if (url.pathname === "/release.json") return send(200, readFileSync(join(dir, "release.baked.json")), TYPES[".json"]);
   const path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
   let file = join(dir, path);
   if (existsSync(file) && statSync(file).isDirectory()) {

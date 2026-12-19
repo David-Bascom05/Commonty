@@ -162,7 +162,11 @@ export function releaseValues(rel) {
     v[`${kind}_mb`] = megabytes(f.size);
     v[`${kind}_name`] = f.name;
   }
-  v.sums = Object.keys(KINDS).map((k) => `${rel.files[k].name}\n${rel.files[k].sha256}`).join("\n\n");
+  // only fingerprints the update key signed (release.mjs)
+  v.sums = Object.keys(KINDS).filter((k) => rel.files[k].sha256).map((k) => `${rel.files[k].name}\n${rel.files[k].sha256}`).join("\n\n");
+  if (!v.sums) throw new Error("no file of the release is signed");
+  const unsigned = Object.keys(KINDS).filter((k) => !rel.files[k].sha256).map((k) => rel.files[k].name);
+  v.unsigned = unsigned.length ? `Not signed for checking yet, so no fingerprint is shown: ${unsigned.join(", ")}.` : "";
   return v;
 }
 
@@ -254,8 +258,7 @@ export function build(out, rel, { root = ROOT } = {}) {
     writeFileSync(join(out, file), html);
   }
   writeFileSync(join(out, "docs", "search.json"), JSON.stringify(index));
-  writeFileSync(join(out, "release.baked.json"), JSON.stringify(rel));
-  writeFileSync(join(out, "_headers"), headersFile());
+    writeFileSync(join(out, "_headers"), headersFile());
   writeFileSync(join(out, "_redirects"), `/docs/ /docs/${ordered[0].slug}/ 302\n/docs /docs/${ordered[0].slug}/ 302\n`);
   writeFileSync(join(out, "robots.txt"), "User-agent: *\nAllow: /\n");
   return { files: Object.keys(files), docs: ordered.map((d) => d.slug) };

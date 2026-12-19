@@ -17,7 +17,13 @@ ok() { python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get(
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-node --input-type=module -e "import { latest } from '$here/release.mjs'; console.log(JSON.stringify(await latest()));" > "$work/release.json"
+# the newest app release, checked against the app's update key; the files'
+# fingerprints are read from what that key signed (release.mjs)
+node --input-type=module -e "
+import { latest } from '$here/release.mjs';
+import { readFileSync } from 'node:fs';
+const key = JSON.parse(readFileSync('$here/../../app/tauri/tauri.conf.json', 'utf8')).plugins.updater.pubkey;
+console.log(JSON.stringify(await latest({ key, log: (m) => console.error(m) })));" > "$work/release.json"
 node "$here/build.mjs" "$work/out" "$work/release.json"
 node "$here/upload.mjs" "$work/out" "$account" "$name" "$token"
 

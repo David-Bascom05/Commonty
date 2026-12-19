@@ -3,57 +3,115 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import worker, { release } from "./worker.js";
-import { fromGitHub, latest, INDEX } from "./release.mjs";
+import worker from "./worker.js";
+import { latest, INDEX, KINDS } from "./release.mjs";
 import { build, markdown, render } from "./build.mjs";
 import { CSP } from "./headers.mjs";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 
+// the GitHub release's file names; contents made here
 const fixture = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.url), "utf8"));
-const rel = fromGitHub(fixture);
 
-// GitHub as the fixture: the updater's pointer, then the release by tag
-const github = (over = {}) => async (url) => {
-  if (url === INDEX) return over.index ?? Response.json({ kind: "app", version: "0.12", tag: "app-v0.12" });
-  if (url.endsWith("/releases/tags/app-v0.12")) return over.release ?? Response.json(fixture);
-  return new Response("no", { status: 404 });
-};
+// a minisign key and signatures as Tauri writes them (the files in base64)
+function keyPair() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const id = randomBytes(8);
+  const raw = Buffer.from(publicKey.export({ format: "jwk" }).x, "base64url");
+  const pub = `untrusted comment: minisign public key\n${Buffer.concat([Buffer.from("Ed"), id, raw]).toString("base64")}\n`;
+  return { id, privateKey, tauri: Buffer.from(pub).toString("base64") };
+}
+function signed(k, data, comment) {
+  const sig = sign(null, createHash("blake2b512").update(data).digest(), k.privateKey);
+  const global = sign(null, Buffer.concat([sig, Buffer.from(comment)]), k.privateKey);
+  const text = `untrusted comment: signature\n${Buffer.concat([Buffer.from("ED"), k.id, sig]).toString("base64")}\ntrusted comment: ${comment}\n${global.toString("base64")}\n`;
+  return Buffer.from(text).toString("base64");
+}
 
-test("a release's files by kind, with their sizes and fingerprints", () => {
+const BASE = "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.12";
+const API = "https://api.github.com/repos/David-Bascom05/Commonty/releases/tags/";
+
+// GitHub as a release of 0.12 signed with `k`; `change` alters it before serving
+function github(k, change = (x) => x) {
+  const w = {
+    index: Buffer.from(JSON.stringify({ kind: "app", version: "0.12", tag: "app-v0.12", base: BASE })),
+    files: new Map(),
+    release: { tag_name: "app-v0.12", draft: false, prerelease: false, published_at: "2026-12-10T23:46:04Z" },
+  };
+  for (const a of fixture.assets) {
+    if (a.name.endsWith(".sig")) continue;
+    const body = Buffer.from(`the bytes of ${a.name}`);
+    w.files.set(a.name, body);
+    if (!a.name.endsWith(".dmg") && a.name !== "update.json") {
+      w.files.set(`${a.name}.sig`, Buffer.from(signed(k, body, `timestamp:1\tfile:${a.name}\tversion:0.12.0`)));
+    }
+  }
+  w.indexSig = Buffer.from(signed(k, w.index, "timestamp:1\tfile:app.json\tversion:0.12"));
+  change(w);
+  w.release.assets ??= [...w.files].map(([name, body]) => ({ name, size: body.length,
+    digest: `sha256:${createHash("sha256").update(body).digest("hex")}`, browser_download_url: `${BASE}/${name}` }));
+  return async (url) => {
+    if (url === INDEX) return new Response(w.index);
+    if (url === `${INDEX}.sig`) return new Response(w.indexSig);
+    if (url.startsWith(API)) return Response.json(w.release);
+    const name = url.startsWith(`${BASE}/`) && url.slice(BASE.length + 1);
+    if (name && w.files.has(name)) return new Response(w.files.get(name));
+    return new Response("no", { status: 404 });
+  };
+}
+
+const key = keyPair();
+const rel = await latest({ key: key.tauri, fetcher: github(key) });
+
+test("the release app.json names, each file's fingerprint from its signed bytes", () => {
   assert.equal(rel.version, "0.12");
+  assert.equal(rel.tag, "app-v0.12");
   assert.equal(rel.files.apk.name, "commonty-0.12.apk");
-  assert.equal(rel.files.appimage.name, "Commonty_0.12.0_amd64.AppImage");
-  assert.equal(rel.files.dmgArm.name, "Commonty_0.12.0_aarch64.dmg");
-  assert.equal(rel.files.dmgIntel.name, "Commonty_0.12.0_x64.dmg");
-  assert.match(rel.files.msi.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(rel.notes, "https://github.com/David-Bascom05/Commonty/releases/tag/app-v0.12");
+  assert.equal(rel.files.appimage.url, `${BASE}/Commonty_0.12.0_amd64.AppImage`);
+  assert.equal(rel.files.msi.sha256, createHash("sha256").update("the bytes of Commonty_0.12.0_x64_en-US.msi").digest("hex"));
+  assert.equal(rel.files.dmgArm.sha256, null, "nothing signed the disk image");
+  assert.deepEqual(Object.keys(rel.files).sort(), Object.keys(KINDS).sort());
 });
 
-test("a release missing a file, a fingerprint, or not an app release is refused", () => {
-  assert.throws(() => fromGitHub({ ...fixture, assets: fixture.assets.filter((a) => !a.name.endsWith(".msi")) }), /no msi/);
-  assert.throws(() => fromGitHub({ ...fixture, assets: fixture.assets.map((a) => ({ ...a, digest: null })) }), /SHA-256/);
-  assert.throws(() => fromGitHub({ ...fixture, tag_name: "v0.44" }), /not an app release/);
-  assert.throws(() => fromGitHub({ ...fixture, prerelease: true }), /not published/);
-  const elsewhere = fixture.assets.map((a) => ({ ...a, browser_download_url: `https://example.com/${a.name}` }));
-  assert.throws(() => fromGitHub({ ...fixture, assets: elsewhere }), /not on the release/);
+test("refused: another key, a tampered app.json, a bad signature, a tag or version mismatch, a digest mismatch", async () => {
+  const other = keyPair();
+  const refused = (change, re) => assert.rejects(latest({ key: key.tauri, fetcher: github(key, change) }), re);
+  await assert.rejects(latest({ key: other.tauri, fetcher: github(key) }), /another key/);
+  await refused((w) => { w.index = Buffer.from(w.index.toString().replace("0.12", "0.13")); }, /not signed with the update key/);
+  await refused((w) => { w.indexSig = Buffer.from(signed(other, w.index, "x")); }, /another key/);
+  await refused((w) => {
+    w.index = Buffer.from(JSON.stringify({ kind: "app", version: "0.12", tag: "app-v0.12", base: "https://example.com/x" }));
+    w.indexSig = Buffer.from(signed(key, w.index, "x"));
+  }, /does not name an app release/);
+  await refused((w) => { w.release.tag_name = "app-v0.11"; }, /GitHub answered app-v0.11/);
+  await refused((w) => { w.release.prerelease = true; }, /not published/);
+  await refused((w) => { w.files.set("commonty-0.12.apk", Buffer.from("something else")); }, /not signed with the update key/);
+  await refused((w) => {
+    const body = w.files.get("commonty-0.12.apk");
+    w.files.set("commonty-0.12.apk.sig", Buffer.from(signed(key, body, "timestamp:1\tfile:commonty-0.12.apk\tversion:0.11.0")));
+  }, /names commonty-0.12.apk 0.11.0/);
+  await refused((w) => {
+    w.release.assets = [...w.files].map(([name, body]) => ({ name, size: body.length,
+      digest: `sha256:${"0".repeat(64)}`, browser_download_url: `${BASE}/${name}` }));
+  }, /GitHub's SHA-256 is not the signed file's/);
+  await refused((w) => { w.files.delete("Commonty_0.12.0_x64_en-US.msi"); }, /no msi/);
 });
 
-test("the newest release is the one the updater's pointer names", async () => {
-  assert.deepEqual(await latest(github()), rel);
-  await assert.rejects(latest(github({ index: Response.json({ tag: "v0.44" }) })), /names v0.44/);
+test("a signed SHA256SUMS gives the fingerprints, the disk images' too; a forged one is refused", async () => {
+  const withSums = (k, comment) => (w) => {
+    const lines = [...w.files].filter(([n]) => !n.endsWith(".sig")).map(([n, b]) => `${createHash("sha256").update(b).digest("hex")}  ${n}`);
+    w.files.set("SHA256SUMS", Buffer.from(lines.join("\n") + "\n"));
+    w.files.set("SHA256SUMS.sig", Buffer.from(signed(k, w.files.get("SHA256SUMS"), comment)));
+  };
+  const r = await latest({ key: key.tauri, fetcher: github(key, withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")) });
+  assert.equal(r.files.dmgArm.sha256, createHash("sha256").update("the bytes of Commonty_0.12.0_aarch64.dmg").digest("hex"));
+  await assert.rejects(latest({ key: key.tauri, fetcher: github(key, withSums(keyPair(), "timestamp:1\tfile:SHA256SUMS\tversion:0.12.0")) }), /another key/);
+  await assert.rejects(latest({ key: key.tauri, fetcher: github(key, withSums(key, "timestamp:1\tfile:SHA256SUMS\tversion:0.11.0")) }), /SHA256SUMS's signature/);
 });
 
-test("/release.json: from GitHub, cached, and a 502 the page ignores when GitHub fails", async () => {
-  const store = new Map();
-  const cache = { match: async (k) => store.get(k.url)?.clone(), put: async (k, r) => { store.set(k.url, r); } };
-  const req = new Request("https://commonty.org/release.json");
-  const r = await release(req, github(), cache);
-  assert.equal(r.status, 200);
-  assert.equal(r.headers.get("content-security-policy"), CSP);
-  assert.deepEqual(await r.json(), rel);
-  const again = await release(req, async () => { throw new Error("not asked"); }, cache);
-  assert.deepEqual(await again.json(), rel);
-  const down = await release(req, github({ release: new Response("", { status: 403 }) }), null);
-  assert.equal(down.status, 502);
+test("the update key in the app is the one deploy checks with", () => {
+  const conf = JSON.parse(readFileSync(new URL("../../app/tauri/tauri.conf.json", import.meta.url), "utf8"));
+  assert.match(Buffer.from(conf.plugins.updater.pubkey, "base64").toString(), /minisign public key/);
+  assert.match(readFileSync(new URL("./deploy.sh", import.meta.url), "utf8"), /plugins\.updater\.pubkey/);
 });
 
 test("a path no file matches gets the 404 page with status 404", async () => {
@@ -64,6 +122,8 @@ test("a path no file matches gets the 404 page with status 404", async () => {
   assert.equal(r.status, 404);
   assert.match(await r.text(), /Nothing here/);
   assert.equal(r.headers.get("content-security-policy"), CSP);
+  const found = { ASSETS: { fetch: async () => new Response("page") } };
+  assert.equal((await worker.fetch(new Request("https://commonty.org/"), found)).status, 200);
 });
 
 test("markdown: headings with ids, lists, code, notes and links, escaped", () => {
@@ -115,7 +175,7 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
     for (const m of html.matchAll(/(?:href|src)="(\/[^"#?]*)/g)) {
       const p = m[1];
       const ok = existsSync(join(out, p)) && statSync(join(out, p)).isFile()
-        || existsSync(join(out, p, "index.html")) || p === "/docs/" || p === "/release.json";
+        || existsSync(join(out, p, "index.html")) || p === "/docs/";
       assert.ok(ok, `${f}: ${p} goes nowhere`);
     }
     assert.match(html, /<html lang="en">/);
@@ -124,8 +184,9 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   const dl = readFileSync(join(out, "download", "index.html"), "utf8");
   for (const k of Object.values(rel.files)) {
     assert.ok(dl.includes(`href="${k.url}"`), `download page links ${k.name}`);
-    assert.ok(dl.includes(k.sha256), `download page shows ${k.name}'s fingerprint`);
+    if (k.sha256) assert.ok(dl.includes(k.sha256), `download page shows ${k.name}'s fingerprint`);
   }
+  assert.match(dl, /no fingerprint is shown: Commonty_0\.12\.0_aarch64\.dmg, Commonty_0\.12\.0_x64\.dmg\./);
   assert.doesNotMatch(dl, /\.rpm|Fedora/);
   const home = readFileSync(join(out, "index.html"), "utf8");
   assert.doesNotMatch(home, /Passwords|Game servers<\/h3>|Status</);
