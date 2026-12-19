@@ -49,7 +49,12 @@ if nix.get("keepDisks"):
                 " && stat -c %s /data/ci-disks/*/output.raw > /tmp/disks/output.size && cp -r /tmp/owner /tmp/disks/owner")
     box.copy_from_vm("/tmp/disks", "")
 else:
-    box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=2400)
+    import time as _t
+    for _i in range(40):
+        if box.execute("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'")[0] == 0: break
+        print("MEMDBG", _i, box.execute("for d in /sys/fs/cgroup/system.slice/commonty-ci-*.service; do echo $d; cat $d/memory.events $d/memory.current $d/cpu.stat 2>&1 | tr '\\n' ' '; grep -E '^(file|anon|pgmajfault|workingset_refault_file) ' $d/memory.stat | tr '\\n' ' '; done")[1])
+        _t.sleep(60)
+    box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'", timeout=60)
     box.succeed("commonty-ci-fixture verify /tmp/owner")
     # nothing of the job is left on the host: its disks, its TPM, its keys
     # the attempt unit ends (and its dataset goes) just after its result

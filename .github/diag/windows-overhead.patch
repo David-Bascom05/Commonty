@@ -1,0 +1,11 @@
+--- a/core/ci/executor/src/vm.rs
++++ b/core/ci/executor/src/vm.rs
+@@ -263,7 +263,7 @@
+         command
+             .arg(input.requirements.cpu_millis.div_ceil(1000).to_string())
+             .arg("-m")
+-            .arg(format!("{}M", input.requirements.memory_bytes / (1024 * 1024) - 256))
++            .arg(format!("{}M", input.requirements.memory_bytes / (1024 * 1024) - 768))
+             .arg("-drive")
+             .arg(format!("if=pflash,format=raw,unit=0,readonly=on,file={}", firmware.code.display()))
+             .arg("-drive")

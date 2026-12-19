@@ -1,0 +1,73 @@
+# Diagnostic only (branch diag-nested, never merged): ci-vm-windows, its job unit's memory, and a larger QEMU overhead
+name: diag-nested
+on:
+  push:
+    branches: [diag-nested]
+permissions:
+  contents: read
+jobs:
+  vm:
+    runs-on: ubuntu-24.04
+    # the Windows tests first build their image: Setup in a VM
+    timeout-minutes: ${{ startsWith(matrix.check, 'ci-vm-windows') && 330 || 150 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [ci-vm-windows]
+        variant: [as-is, overhead-768]
+    steps:
+      - name: The machine
+        run: |
+          grep -m1 '^model name' /proc/cpuinfo
+          nproc; free -g; df -h / /mnt
+          ls -l /dev/kvm
+          cat /sys/module/kvm_*/parameters/nested || true
+      - name: KVM for the build users
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: matrix.variant == 'overhead-768'
+        run: git apply .github/diag/windows-overhead.patch && git diff --stat
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+            http-connections = 32
+      # a test whose box is a container (tests/lib/box-container.nix) runs
+      # its driver as root here, so the box's VMs are two levels deep; the
+      # driver keeps the machines' state (a container's root) under
+      # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
+      - id: kind
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
+      - name: The host of a box container
+        if: steps.kind.outputs.container == 'true'
+        run: |
+          sudo modprobe zfs
+          cat /sys/module/zfs/version
+          sudo mkdir -p /var/lib/commonty-test-zfs
+          sudo apt-get install -y -qq systemd-container
+      - name: The test's machines
+        env:
+          CHECK: ${{ matrix.check }}
+        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
+      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
+        if: steps.kind.outputs.container != 'true'
+        env:
+          CHECK: ${{ matrix.check }}
+        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
+      - name: ${{ matrix.check }}, the box a container
+        if: steps.kind.outputs.container == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
+          time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
+            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
+      - if: always()
+        run: df -h /
+
