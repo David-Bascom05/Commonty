@@ -31,10 +31,17 @@ fn seeded() -> std::sync::MutexGuard<'static, Vec<Made>> {
     w
 }
 
+/// the next change is refused, as a controller with its box's orders full
+pub(crate) static REFUSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn raw(m: &Made) -> Value {
     let mut c = m.c.clone();
-    // an order is with its box for a moment
-    if c["pending"].is_string() && m.since.elapsed().as_millis() > 1500 {
+    let ms = m.since.elapsed().as_millis();
+    // an order is with its box for a moment; a restart is two, a stop and
+    // a start, as the controller sends it
+    if c["pending"] == "restart" {
+        c["pending"] = if ms < 1500 { json!("stop") } else if ms < 3000 { json!("start") } else { Value::Null };
+    } else if c["pending"].is_string() && ms > 1500 {
         c["pending"] = Value::Null;
     }
     c
@@ -77,6 +84,8 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             });
             Ok(crate::computers::now_shown(&v, &[t - 7200]))
         }
+        "terminal" if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) =>
+            Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into()),
         "terminal" => Ok(json!({ "opened": true })),
         "create" => {
             let a = crate::computers::ask(&format!("{:016x}", w.len() + 0xa0), "david", "ssh-ed25519 AAAA", action)?;
@@ -90,6 +99,9 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             Ok(view(w.last().unwrap()))
         }
         what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
+            if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err("that box has as many orders waiting as it takes; try again later".into());
+            }
             let at = w.iter().position(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
             if what == "purge" {
                 w.remove(at);
