@@ -11,6 +11,7 @@ mod commands;
 mod control;
 mod device;
 mod devkey;
+mod games;
 mod git;
 mod gitworld;
 mod mail;
@@ -304,8 +305,10 @@ pub fn run() {
                     if let Ok(a) = answer { responder.respond(a); }
                     return;
                 }
-                // Movies' pictures (movies.rs): posters, backdrops, stills
-                let found = if walk::on() { walk::photo(&path) }
+                // Movies' pictures (movies.rs): posters, backdrops, stills;
+                // Games' covers, fetched from Steam here (games.rs)
+                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games::cover(&device, &path) } }
+                    else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page

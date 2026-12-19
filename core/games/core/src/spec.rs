@@ -74,8 +74,8 @@ pub struct Kept {
 }
 
 /// A game's own auto-stop and backup interval, when its server sets neither.
-pub fn defaults(_game: &Game) -> (AutoStop, u64) {
-    (AutoStop::default(), BACKUP_EVERY)
+pub fn defaults(game: &Game) -> (AutoStop, u64) {
+    (game.auto_stop, game.backup_secs)
 }
 
 fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String> {

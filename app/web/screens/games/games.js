@@ -1,7 +1,8 @@
 // Games (docs/design/games.md, The Games screen): the old Games page's look,
-// in the app and instant. The library and its covers are part of the app
-// (library.json, covers/), so the grid never waits on the network; the
-// servers list is drawn from the last answer and refreshed behind it
+// in the app and instant. The library is part of the app (library.json), so
+// the grid never waits on the network: each game is its name on a coloured
+// tile until its cover, fetched from Steam by the app (games.rs), fades in
+// over it. The servers list is drawn from the last answer and refreshed behind it
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
@@ -26,10 +27,36 @@ export function loadLibrary() {
 
 const ask = (action) => invoke("games", { action });
 
+// where the app answers `photo:` on this system (photo://localhost/ on Linux)
+const pictures = (() => {
+  try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
+})();
+// covers that came this session, and when the screen was last drawn: a
+// cover there within a moment of it (kept on the device) is shown at once,
+// one that comes later fades in
+const came = new Set();
+let drawnAt = 0;
+const HUES = 8;
+function hue(id) {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return (h >>> 0) % HUES;
+}
+
 function cover(g, cls = "") {
-  return g?.cover
-    ? el("img", { className: `cover ${cls}`, src: `screens/games/covers/${g.cover}.jpg`, alt: "", decoding: "async", loading: "lazy" })
-    : el("div", { className: `cover blank ${cls}`, text: g?.name ?? "" });
+  // the name drawn by the style sheet, so the tile's text stays the caption's
+  const box = el("div", { className: `cover ${cls}`, dataset: { hue: hue(g?.id ?? ""), name: g?.name ?? "" } });
+  if (!g?.cover) return box;
+  const img = el("img", { alt: "", decoding: "async", loading: "lazy", src: `${pictures}games/gc/${g.cover}` });
+  if (came.has(g.cover)) img.classList.add("now");
+  img.addEventListener("load", () => {
+    if (performance.now() - drawnAt < 100) img.classList.add("now");
+    came.add(g.cover);
+    img.classList.add("in");
+  }, { once: true });
+  img.addEventListener("error", () => img.remove(), { once: true });
+  box.append(img);
+  return box;
 }
 
 const gb = (n) => `${Math.round(n / 1024 * 10) / 10} GB`;
@@ -124,6 +151,7 @@ export const games = {
   service: "Games",
   search: false,
   render(p) {
+    drawnAt = performance.now();
     const page = el("div", { className: "games-page" });
     const q = el("input", { type: "search", className: "gsearch", placeholder: "Search games", ariaLabel: "Search games", autocomplete: "off", autofocus: true });
     const grid = el("ul", { className: "ggrid" });
@@ -205,16 +233,40 @@ function playersSection(s, again) {
     } }) : null, link);
 }
 
+const MINUTE = 60;
+const span = (secs) => secs % 3600 === 0 ? `${secs / 3600} hour${secs === 3600 ? "" : "s"}` : `${Math.round(secs / 60)} minutes`;
+
+// a choice of periods, the game's own marked, the server's picked
+function periods(id, label, list, game, now) {
+  const all = [...new Set([...list, game, now])].sort((a, b) => a - b);
+  return el("label", { className: "gfield", htmlFor: id }, el("span", { className: "lab", text: label }),
+    el("select", { id }, ...all.map((v) => el("option", { value: v, text: v === game ? `${span(v)} (the game's)` : span(v), selected: v === now }))));
+}
+
 function settingsSection(s, again) {
   const g = byId.get(s.game);
   if (!g || !s.can.settings) return el("p", { className: "spec", text: "Only the server's owner changes its settings." });
   const box = el("div", { className: "fields" }, ...settingsFields(g, s.settings));
-  const auto = el("input", { type: "checkbox", checked: s.autoStop });
+  const gameStop = g.auto_stop ?? { enabled: true, after_secs: 15 * MINUTE };
+  const stop = s.autoStop ?? { enabled: gameStop.enabled, afterSecs: gameStop.after_secs };
+  const auto = el("input", { type: "checkbox", id: "auto-stop", checked: stop.enabled });
+  const after = periods("auto-stop-after", "Stop after nobody has played for", [5, 10, 15, 30, 60, 120].map((m) => m * MINUTE), gameStop.after_secs, stop.afterSecs);
+  const backup = periods("backup-every", "Back up the world every", [5, 10, 15, 30, 60, 120, 360].map((m) => m * MINUTE), g.backup_secs ?? 15 * MINUTE, s.backupSecs ?? g.backup_secs ?? 15 * MINUTE);
+  const delay = after.querySelector("select");
+  const follow = () => { delay.disabled = !auto.checked; };
+  auto.addEventListener("change", follow);
+  follow();
   return el("form", { className: "panel-form", onsubmit: async (e) => {
     e.preventDefault();
-    try { await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked }); toast(s.state.state === "running" ? "Saved: the server restarts, world kept" : "Saved"); again(); } catch (err) { fail(err); }
+    try {
+      await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: { enabled: auto.checked, afterSecs: Number(delay.value) }, backupSecs: Number(backup.querySelector("select").value) });
+      toast(s.state.state === "running" ? "Saved: the server restarts, world kept" : "Saved");
+      again();
+    } catch (err) { fail(err); }
   } }, box,
-  el("label", { className: "check" }, auto, el("span", { text: "Stop when nobody has played for 15 minutes" })),
+  el("div", { className: "fields running-rules" },
+    el("label", { className: "check", htmlFor: "auto-stop" }, auto, el("span", { text: `Stop when nobody is on${gameStop.enabled ? "" : " (the game's default is off)"}` })),
+    after, backup),
   el("button", { type: "submit", text: s.state.state === "running" ? "Save and restart" : "Save" }));
 }
 
@@ -232,9 +284,10 @@ function chipSection(s, again) {
 
 function worldsSection(s, again) {
   return el("div", {},
-    s.can.worlds ? el("div", { className: "row" }, el("button", { type: "button", text: "Save now", onclick: () => ask({ do: "save", id: s.id }).then(again, fail) })) : null,
+    s.can.worlds ? el("div", { className: "row" }, el("button", { type: "button", text: "Back up now", onclick: () => ask({ do: "backUp", id: s.id }).then(again, fail) })) : null,
+    el("h3", { text: "Backups" }),
     el("ul", { className: "plist" }, ...s.worlds.map((w) => el("li", {}, el("span", { text: w.label }), el("span", { className: "kind", text: w.when }),
-      s.can.worlds ? el("button", { type: "button", className: "quiet", text: "Roll back to this", onclick: () => ask({ do: "rollBack", id: s.id, save: w.id }).then(again, fail) }) : null))));
+      s.can.worlds ? el("button", { type: "button", className: "quiet", text: "Roll back to this", onclick: () => ask({ do: "rollBack", id: s.id, backup: w.id }).then(again, fail) }) : null))));
 }
 
 function modsSection(s, again) {
@@ -318,6 +371,7 @@ export const gameServer = {
   service: "Games",
   search: false,
   render(p) {
+    drawnAt = performance.now();
     const root = el("div", { className: "games-page" });
     let tab = p.tab ?? "players";
     const pick = (t) => { tab = t; };
