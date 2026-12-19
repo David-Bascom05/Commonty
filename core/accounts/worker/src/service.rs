@@ -695,6 +695,10 @@ impl Service {
 
     // the keys under a prefix an answer asked to list
     pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
+        if prefix == crate::guestbook::INVITES {
+            self.guestbook.supply_list(prefix, keys);
+            return;
+        }
         self.access.listed = Some((prefix.to_string(), keys));
     }
 
@@ -1881,6 +1885,29 @@ impl Service {
     }
 
 
+    // the member whose open guest invite a batch's signed claim takes: a
+    // guest's sign-up
+    fn guest_sign_up_of(&self, body: &[u8], now: u64) -> Option<Key> {
+        let raws: Vec<Vec<u8>> = match serde_json::from_slice::<Batch>(body) {
+            Ok(b) => b.entries.iter().take(16).filter_map(|e| serde_json::to_vec(e).ok()).collect(),
+            Err(_) => vec![body.to_vec()],
+        };
+        let at = now.max(self.state.names.now).max(self.access.latest_at);
+        raws.iter().find_map(|raw| {
+            let (_, p) = parse(&self.owner, raw, at).ok()?;
+            if !verify(&self.owner, &self.admins, &p) {
+                return None;
+            }
+            match &p.act {
+                Act::Names(e) if matches!(e.action, Action::Claim(_)) => {
+                    let i = log::guest_invite_of(&self.state.names.guest_invites, &e.signer)?;
+                    Some(self.state.names.guest_invites[i].by)
+                }
+                _ => None,
+            }
+        })
+    }
+
     /// `handle`, for a request from `source` (the Worker's CF-Connecting-IP):
     /// password logins are counted per account and per source first
     #[allow(clippy::too_many_arguments)]
@@ -1903,6 +1930,15 @@ impl Service {
             // by the log, and no such account is answered as before
             if self.state.member_named(&name).is_some() && !self.limits.sign_in(&name, source, now) {
                 return Reply::error(429, "too many sign-in tries: wait a while and try again");
+            }
+        }
+        // a guest's sign-up, paced per inviter and per source in memory only
+        // (limits.rs); the source is never stored
+        if method == "POST" && (path == "/v1/batch" || path == "/v1/claim") {
+            if let Some(inviter) = self.guest_sign_up_of(body, now) {
+                if !self.limits.guest_sign_up(&inviter, source, now) {
+                    return Reply::error(429, "too many guest sign-ups: wait a while and try again");
+                }
             }
         }
         self.handle(method, path, query, body, now, rng)

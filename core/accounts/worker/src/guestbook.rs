@@ -11,7 +11,9 @@
 // `kept::Keeper`), and still lets a grant count only where the inviter may
 // invite to that server by the records it holds itself.
 //
-// Kept under one key, `~guests`, read when first asked for. A step is
+// Kept under one key, `~guests`, read when first asked for; each open
+// invite under its own key (`~guests/i/<token>`), so invites, which have
+// no cap (games.md, Guests), never grow the shared record. A step is
 // signed by a device of the account taking it, over fixed bytes
 // (`step_bytes`), never the JSON.
 
@@ -27,6 +29,8 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 pub const KEY: &str = "~guests";
+/// each open invite's key: this and its token in hex
+pub const INVITES: &str = "~guests/i/";
 /// what the names key signs: commonty-network's `kept` guests ledger
 pub const LEDGER_DOMAIN: &[u8] = b"commonty network guests v1\0";
 pub const STEP_DOMAIN: &[u8] = b"commonty guests step v1\0";
@@ -37,8 +41,6 @@ pub const READ_EVERY: u64 = 21600;
 pub const SKEW: u64 = 300;
 // steps one account may take an hour
 pub const RATE: u32 = 120;
-// guests and grants in the ledger, at most: past them no invite is taken
-pub const MOST: usize = 20_000;
 
 type Key = [u8; 32];
 
@@ -83,6 +85,8 @@ struct Stored {
     now: u64,
     guests: Vec<LedgerGuest>,
     grants: Vec<LedgerGrant>,
+    // open invites as kept before each had its own key: read, never written
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     invites: Vec<StoredInvite>,
     // the signed ledger as it travels: {"k":"guests","body":..,"sig":..}
     record: String,
@@ -93,10 +97,30 @@ pub struct Book {
     // None: not read yet; Some(None): nothing stored
     held: Option<Option<(u64, Guests, String)>>,
     rate: BTreeMap<Key, (u64, u32)>,
+    // while reading: KEY's value, the invite keys listed, the invites read
+    base: Option<Option<(u64, Guests, String)>>,
+    listed: Option<Vec<String>>,
+    read: BTreeMap<String, Option<Invite>>,
+    // invites read from KEY as kept before rows: written to rows at the next
+    // settle, and KEY then without them
+    unrowed: Vec<Key>,
+}
+
+fn invite_of(v: &str) -> Option<Invite> {
+    let x: StoredInvite = serde_json::from_str(v).ok()?;
+    Some(Invite { token: hex32(&x.token).ok()?, thing: x.thing, by: hex32(&x.by).ok()?, expires: x.expires })
+}
+
+fn stored_invite(i: &Invite) -> StoredInvite {
+    StoredInvite { token: hex::encode(i.token), thing: i.thing.clone(), by: hex::encode(i.by), expires: i.expires }
 }
 
 impl Book {
     pub fn supply(&mut self, key: &str, value: Option<String>) {
+        if key.starts_with(INVITES) {
+            self.read.insert(key.to_string(), value.as_deref().and_then(invite_of));
+            return;
+        }
         if key != KEY {
             return;
         }
@@ -117,7 +141,46 @@ impl Book {
             };
             Some((s.version, g, s.record))
         });
-        self.held = Some(parsed);
+        self.base = Some(parsed);
+    }
+
+    pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
+        if prefix == INVITES {
+            self.listed = Some(keys);
+        }
+    }
+
+    // the ledger once KEY and every invite are read; else what to read:
+    // keys, and whether to list the invites
+    fn ready(&mut self) -> Result<Option<(u64, Guests, String)>, (Vec<String>, bool)> {
+        if let Some(h) = &self.held {
+            return Ok(h.clone());
+        }
+        let mut need = vec![];
+        if self.base.is_none() {
+            need.push(KEY.to_string());
+        }
+        let Some(keys) = &self.listed else {
+            return Err((need, true));
+        };
+        need.extend(keys.iter().filter(|k| !self.read.contains_key(*k)).cloned());
+        if !need.is_empty() {
+            return Err((need, false));
+        }
+        let mut held = self.base.take().flatten();
+        self.unrowed = held.iter().flat_map(|h| h.1.invites.iter().map(|i| i.token)).collect();
+        let rows: Vec<Invite> = std::mem::take(&mut self.read).into_values().flatten().collect();
+        if !rows.is_empty() {
+            let h = held.get_or_insert_with(|| (0, Guests::default(), String::new()));
+            for i in rows {
+                if !h.1.invites.iter().any(|x| x.token == i.token) {
+                    h.1.invites.push(i);
+                }
+            }
+        }
+        self.listed = None;
+        self.held = Some(held.clone());
+        Ok(held)
     }
 }
 
@@ -262,12 +325,13 @@ impl Service {
     }
 
     // the ledger held, or what to read first
-    fn guests_held(&self) -> Result<Option<(u64, Guests, String)>, Box<Reply>> {
-        match &self.guestbook.held {
-            Some(h) => Ok(h.clone()),
-            None => {
+    fn guests_held(&mut self) -> Result<Option<(u64, Guests, String)>, Box<Reply>> {
+        match self.guestbook.ready() {
+            Ok(h) => Ok(h),
+            Err((need, list)) => {
                 let mut r = Reply::error(503, "reading");
-                r.need = vec![KEY.into()];
+                r.need = need;
+                r.list = list.then(|| INVITES.to_string());
                 Err(Box::new(r))
             }
         }
@@ -279,9 +343,11 @@ impl Service {
         let before = ledger(version, &g);
         let st = self.state().clone();
         rules::tidy(&mut g, &Facts { st: &st, orgs }, now);
-        let changed = force || ledger(version, &g) != before || record.is_empty();
+        let unrowed = std::mem::take(&mut self.guestbook.unrowed);
+        let changed = force || ledger(version, &g) != before || record.is_empty() || !unrowed.is_empty();
         let (version, record) = if changed {
             let Some(names) = self.guest_names_signer() else {
+                self.guestbook.unrowed = unrowed;
                 return Ok(Reply::error(503, "no names key"));
             };
             let next = version + 1;
@@ -294,6 +360,14 @@ impl Service {
             (version, record)
         };
         let mut r = Reply::json(serde_json::from_str(&record).unwrap_or_default());
+        // each open invite in its own row: put the new, delete the gone
+        let was: Vec<Invite> = self.guestbook.held.clone().flatten().map(|h| h.1.invites).unwrap_or_default();
+        let key = |i: &Invite| format!("{INVITES}{}", hex::encode(i.token));
+        for i in g.invites.iter().filter(|i| !was.contains(i) || unrowed.contains(&i.token)) {
+            r.writes.put.insert(key(i), serde_json::to_string(&stored_invite(i)).map_err(|_| Failure::Malformed(Malformed::Json))?);
+        }
+        r.writes.delete.extend(was.iter().filter(|i| !g.invites.iter().any(|x| x.token == i.token)).map(key));
+        let moved = changed || was != g.invites;
         if changed {
             let l = ledger(version, &g);
             let stored = Stored {
@@ -301,14 +375,12 @@ impl Service {
                 now: g.now,
                 guests: l.guests,
                 grants: l.grants,
-                invites: g
-                    .invites
-                    .iter()
-                    .map(|i| StoredInvite { token: hex::encode(i.token), thing: i.thing.clone(), by: hex::encode(i.by), expires: i.expires })
-                    .collect(),
+                invites: vec![],
                 record: record.clone(),
             };
             r.writes.put.insert(KEY.into(), serde_json::to_string(&stored).map_err(|_| Failure::Malformed(Malformed::Json))?);
+        }
+        if moved {
             self.guestbook.held = Some(Some((version, g, record)));
         }
         Ok(r)
@@ -406,9 +478,6 @@ impl Service {
                 return Ok(r);
             }
         };
-        if matches!(act, Action::Invite { .. }) && g.guests.len() + g.grants.len() >= MOST {
-            return Ok(Reply::error(429, "the guests ledger is full"));
-        }
         let hour = now / 3600;
         let (h, used) = self.guestbook.rate.get(&account).copied().unwrap_or((hour, 0));
         let used = if h == hour { used } else { 0 };
@@ -436,5 +505,35 @@ mod tests {
         assert_ne!(step_bytes(&[1; 32], &[2; 32], &[3; 32], &a, 5), step_bytes(&[9; 32], &[2; 32], &[3; 32], &a, 5));
         let j: Act = serde_json::from_str(r#"{"do":"leave","thing":null}"#).unwrap();
         assert_eq!(j, Act::Leave { thing: None });
+    }
+
+    // invites, with no cap, each in a row of their own: the shared record
+    // keeps none, and a cold read finds them again
+    #[test]
+    fn invites_live_in_rows_of_their_own() {
+        let mut b = Book::default();
+        let (need, list) = b.ready().unwrap_err();
+        assert_eq!((need, list), (vec![KEY.to_string()], true));
+        let old = Stored {
+            version: 3,
+            now: 5,
+            guests: vec![],
+            grants: vec![],
+            invites: vec![StoredInvite { token: "11".repeat(32), thing: "game:x".into(), by: "01".repeat(32), expires: 9 }],
+            record: String::new(),
+        };
+        b.supply(KEY, Some(serde_json::to_string(&old).unwrap()));
+        let row = format!("{INVITES}{}", "22".repeat(32));
+        b.supply_list(INVITES, vec![row.clone()]);
+        assert_eq!(b.ready().unwrap_err(), (vec![row.clone()], false));
+        let i = Invite { token: [0x22; 32], thing: "game:x".into(), by: [1; 32], expires: 9 };
+        b.supply(&row, Some(serde_json::to_string(&stored_invite(&i)).unwrap()));
+        let (v, g, _) = b.ready().unwrap().unwrap();
+        assert_eq!(v, 3);
+        assert_eq!(g.invites.len(), 2);
+        assert!(g.invites.contains(&i));
+        // what is written under KEY carries no invites
+        let st = Stored { invites: vec![], ..old };
+        assert!(!serde_json::to_string(&st).unwrap().contains("invites"));
     }
 }

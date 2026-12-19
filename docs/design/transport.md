@@ -107,8 +107,9 @@ record names is closed with code 403 before it is handed on.
   day), and the link key's signature over the guest's own key. Served
   while the inviter is a member, the signing device is in the newest chain
   held for the inviter's account, and the pass has not run out; one key per
-  invite, no cap on how many one inviter brings in (decided 2026-12-19,
-  David), and the per-client byte rate as for everyone. The inviter's device signs the pass again
+  invite, at most 20 guest keys per inviter at once until the relay reads
+  the guests ledger (games.md has no cap on guests), and the per-client
+  byte rate as for everyone. The inviter's device signs the pass again
   while the grant holds, so a guest taken off or a link withdrawn stops
   being served within the day; where the guests ledger is read
   (`GuestLedger`), its word counts at once and the sweep closes the guest. The relay cannot hold a guest to the box it

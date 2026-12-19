@@ -2587,6 +2587,57 @@ fn a_guest_takes_a_username_with_no_mail_and_stays_until_closed() {
     assert!(commonty_accounts_core::log::holder(&st.names.accounts, b"sam").is_some());
 }
 
+// Guests have no cap (decided 2026-12-19, David), and an invite nobody took
+// holds no name; a sign-up holds its name for good; scripted sign-ups are
+// paced per inviter and per source, in memory only
+#[test]
+fn guest_sign_ups_hold_names_only_once_made_and_are_paced() {
+    use commonty_accounts_worker::limits::{INVITER_SIGNUPS, SOURCE_SIGNUPS, SIGNUP_WINDOW};
+    use rand_core::OsRng;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    let claim = |w: &mut World, guest: u8, n: &str, source: &str| -> u16 {
+        let s = signed(&names_act(guest, 1, Action::Claim(name(n))), guest);
+        let r = w.s.handle_from(Some(source), "POST", "/v1/claim", None, serde_json::to_string(&s).unwrap().as_bytes(), w.now, &mut OsRng);
+        for (k, v) in &r.writes.put {
+            w.store.0.insert(k.clone(), v.clone());
+        }
+        r.status
+    };
+    // an open invite reserves nothing: a member takes any name meanwhile
+    w.one(signed(&names_act(2, 2, Action::InviteGuest(public(100))), 61)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 3, Action::Invite(public(3))), 50)], json!({ "email": "cat@example.com" }))
+        .unwrap();
+    w.one(signed(&names_act(3, 1, Action::Claim(name("gus"))), 3)).unwrap();
+    assert_eq!(claim(&mut w, 100, "gus", "198.51.100.1"), 409);
+    // ann's links, taken from many places: paced per inviter
+    let mut seq = 3;
+    for g in 101..=101 + INVITER_SIGNUPS as u8 {
+        w.one(signed(&names_act(2, seq, Action::InviteGuest(public(g))), 61)).unwrap();
+        seq += 1;
+    }
+    for (i, g) in (101..101 + INVITER_SIGNUPS as u8).enumerate() {
+        assert_eq!(claim(&mut w, g, &format!("guest{g}"), &format!("198.51.100.{}", 10 + i)), 200);
+    }
+    let last = 101 + INVITER_SIGNUPS as u8;
+    assert_eq!(claim(&mut w, last, "late", "198.51.100.99"), 429);
+    w.now += SIGNUP_WINDOW;
+    assert_eq!(claim(&mut w, last, "late", "198.51.100.99"), 200);
+    // one place taking many links: paced per source
+    for g in 130..130 + SOURCE_SIGNUPS as u8 + 1 {
+        w.one(signed(&names_act(2, seq, Action::InviteGuest(public(g))), 61)).unwrap();
+        seq += 1;
+    }
+    for g in 130..130 + SOURCE_SIGNUPS as u8 {
+        assert_eq!(claim(&mut w, g, &format!("bot{g}"), "203.0.113.50"), 200);
+    }
+    assert_eq!(claim(&mut w, 130 + SOURCE_SIGNUPS as u8, "bot-last", "203.0.113.50"), 429);
+    // a completed sign-up holds its name for good, closed or not
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert!(commonty_accounts_core::log::holder(&st.names.accounts, b"guest101").is_some());
+}
+
 // App 0.12's client side of OPAQUE, as it shipped (v0.12's password.rs): the
 // crate's default Argon2id, never on the wire. The Worker it talks to now
 // limits sign-in tries; neither the files it registered nor its logins change

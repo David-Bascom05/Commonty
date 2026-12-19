@@ -29,6 +29,7 @@ in (decided 2026-12-19, David). A removed member's open invites go with them.
   accept of an open invite to that thing, with its secret.
 * `granted_kept`: every grant was made by a member who managed the thing, to a non-member.
 * `names_unique_kept`: no two holders of one name, through every step.
+* `invite_takes_no_name`: an invite holds no name; only the guest's accept takes one.
 * `name_kept`: a name held stays held by its holder through every step.
 * `name_stays_its_holders`: so once a guest holds a name, nobody else (a member's claim
   included) ever holds it.
@@ -445,6 +446,11 @@ theorem name_stays_its_holders (s : St K T L N) (h : namesUnique s) (st : Step K
   intro k hk
   have := names_unique_kept lockOf s h st (n, k) hk (n, g) (name_kept lockOf s st _ hg) rfl
   simpa using this
+
+/-- An invite holds no name: only an accept (the guest's sign-up) takes one. -/
+theorem invite_takes_no_name (s : St K T L N) (b : K) (t : T) (l : L) :
+    (apply lockOf s (.invite b t l)).names = s.names := by
+  simp only [apply]; split_ifs <;> rfl
 
 /-- A member's claim of a name a guest holds changes nothing. -/
 theorem claim_of_held_refused (s : St K T L N) (k g : K) (n : N) (hg : (n, g) ∈ s.names) :

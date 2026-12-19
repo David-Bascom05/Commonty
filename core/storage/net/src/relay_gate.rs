@@ -24,7 +24,9 @@
 // signature over the guest's own key (commonty_accounts_guests::prove). A
 // guest is served while the inviter is a member, the signing device is in
 // the newest chain held for the inviter's account, and the pass has not run
-// out; one key per invite, with no cap on how many one inviter brings in.
+// out; one key per invite, and at most MOST_GUESTS keys per inviter at once
+// until the guests ledger is wired here (games.md has no cap on guests: this
+// bounds only what one inviter's passes hold of the relay meanwhile).
 // A pass lives a day at most (MOST_PASS): the inviter's device signs it
 // again while the guest still reaches the thing, so a guest taken off, or a
 // link withdrawn, stops being served within the day without any word to the
@@ -55,6 +57,8 @@ enum Who {
     Guest { inviter: Key, device: Key, link: Key, until: u64 },
 }
 
+// guest keys one member's invites bring in at once
+pub const MOST_GUESTS: usize = 20;
 // the longest a pass may run: a day, signed again while the grant holds
 pub const MOST_PASS: u64 = 24 * 60 * 60;
 
@@ -147,8 +151,9 @@ struct State {
     unreadable: HashSet<Key>,
     // each key let in, as what, and how many of its connections are open
     live: HashMap<NodeKey, (Who, usize)>,
-    // each invite's guest key: the first one let in with it
-    links: HashMap<Key, NodeKey>,
+    // each invite's guest key, the first one let in with it, and until when:
+    // dropped once its last pass ran out and the key is gone
+    links: HashMap<Key, (NodeKey, u64)>,
     kick: Option<Kick>,
     // kicks asked for before the relay was there
     queued: Vec<NodeKey>,
@@ -260,7 +265,7 @@ impl RelayGate {
                 !s.unreadable.contains(&inviter)
                     && now() < until
                     && s.chains.get(&inviter).is_some_and(|a| names(a, &NodeKey(device)) && self.member_now(a))
-                    && s.links.get(&link).is_none_or(|k| k == key)
+                    && s.links.get(&link).is_none_or(|(k, _)| k == key)
                     && self.guests.as_ref().is_none_or(|l| l.holds(&key.0, &link) == Some(true))
             }
         }
@@ -269,6 +274,9 @@ impl RelayGate {
     // every live key the state refuses now, closed; how many
     pub fn sweep(&self) -> usize {
         let mut s = self.state();
+        let t = now();
+        let State { links, live, .. } = &mut *s;
+        links.retain(|_, (k, until)| *until > t || live.contains_key(k));
         let refused: Vec<NodeKey> = s
             .live
             .iter()
@@ -414,9 +422,15 @@ impl RelayGate {
         }
         let who = Who::Guest { inviter, device: pass.device, link: pass.link, until: pass.until };
         let mut s = self.state();
-        let ok = self.allowed(&s, key, who);
+        let others = s
+            .live
+            .iter()
+            .filter(|(k, (w, _))| *k != key && matches!(w, Who::Guest { inviter: i, .. } if *i == inviter))
+            .count();
+        let ok = others < MOST_GUESTS && self.allowed(&s, key, who);
         if ok {
-            s.links.entry(pass.link).or_insert(*key);
+            let l = s.links.entry(pass.link).or_insert((*key, pass.until));
+            l.1 = l.1.max(pass.until);
             s.live.entry(*key).or_insert((who, 0)).1 += 1;
         }
         ok
@@ -482,5 +496,30 @@ impl Admit for RelayGate {
                 s.live.remove(key);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // an invite's binding to its key goes once its passes ran out and the
+    // key left, and not before
+    #[test]
+    fn spent_links_are_dropped() {
+        let gate = RelayGate::new(Roster::new(), None);
+        let (live, gone, fresh) = (NodeKey([1; 32]), NodeKey([2; 32]), NodeKey([3; 32]));
+        let t = now();
+        {
+            let mut s = gate.state();
+            s.live.insert(live, (Who::Guest { inviter: [9; 32], device: [8; 32], link: [1; 32], until: t - 1 }, 1));
+            s.links.insert([1; 32], (live, t - 1));
+            s.links.insert([2; 32], (gone, t - 1));
+            s.links.insert([3; 32], (fresh, t + 3600));
+        }
+        gate.sweep();
+        let s = gate.state();
+        assert!(s.links.contains_key(&[1; 32]) && s.links.contains_key(&[3; 32]));
+        assert!(!s.links.contains_key(&[2; 32]));
     }
 }
