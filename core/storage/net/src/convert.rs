@@ -13,7 +13,7 @@ use crate::server::PieceServer;
 use crate::wire::Key;
 use commonty_movies_convert::order::{self, Kind, Order, Start};
 use commonty_storage::boxes::PieceStore;
-use commonty_storage::shared::{self, RefReader, SharedFile};
+use commonty_storage::shared::{self, RefReader};
 use commonty_transport::{Conn, Kind as PeerKind};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufReader, BufWriter, Write};
@@ -182,7 +182,9 @@ impl Convert {
         if o.total == 0 || o.skip.checked_add(o.total).is_none_or(|end| end > stored) {
             return Err("a video longer than its file".into());
         }
-        let film = Film::new(Arc::new(file), Arc::new(RefReader::new(o.owner, (self.stores)(&o.owner))));
+        let lens = file.chunks.iter().map(|c| c.len).collect();
+        let reader = RefReader::new(o.owner, (self.stores)(&o.owner));
+        let film = Film::new(lens, Arc::new(move |i| reader.chunk_keyed(&file, i).map_err(|e| e.to_string())));
         let sock = std::os::unix::net::UnixStream::connect(&self.socket).map_err(|e| format!("the converter: {e}"))?;
         let mut w = BufWriter::new(sock.try_clone().map_err(|e| e.to_string())?);
         let mut r = BufReader::new(sock);
@@ -228,11 +230,17 @@ const READERS: usize = 4;
 // range opened every chunk it touched again, one after another: from a
 // resume point 15 chunk reads for 7 chunks before the first picture, 0.5
 // to 1.4 s on a box (2026-12-19).
+// The film's readers are joined when it goes, so the conversion's place
+// (Admitted, dropped after run) is held until no read of it is left
 struct Film {
     starts: Vec<u64>,
     total: u64,
     held: Arc<(Mutex<Held>, Condvar)>,
+    readers: Vec<std::thread::JoinHandle<()>>,
 }
+
+// chunk i of the film, opened
+type ChunkRead = Arc<dyn Fn(usize) -> Result<Vec<u8>, String> + Send + Sync>;
 
 #[derive(Default)]
 struct Held {
@@ -258,6 +266,11 @@ impl Held {
         self.asked.insert(i);
         if first { self.queue.push_front(i) } else { self.queue.push_back(i) }
     }
+    fn drop_queue(&mut self) {
+        for i in std::mem::take(&mut self.queue) {
+            self.asked.remove(&i);
+        }
+    }
     fn touch(&mut self, i: usize) {
         if let Some(p) = self.used.iter().position(|x| *x == i) {
             self.used.remove(p);
@@ -267,17 +280,18 @@ impl Held {
 }
 
 impl Film {
-    fn new(file: Arc<SharedFile>, reader: Arc<RefReader>) -> Film {
-        let mut starts = Vec::with_capacity(file.chunks.len());
+    fn new(lens: Vec<u64>, read: ChunkRead) -> Film {
+        let mut starts = Vec::with_capacity(lens.len());
         let mut total = 0u64;
-        for c in &file.chunks {
+        for len in &lens {
             starts.push(total);
-            total += c.len;
+            total += len;
         }
         let held: Arc<(Mutex<Held>, Condvar)> = Arc::default();
-        for _ in 0..READERS.min(file.chunks.len()) {
-            let (held, file, reader) = (held.clone(), file.clone(), reader.clone());
-            std::thread::spawn(move || {
+        let mut readers = Vec::new();
+        for _ in 0..READERS.min(lens.len()) {
+            let (held, read) = (held.clone(), read.clone());
+            readers.push(std::thread::spawn(move || {
                 let (lock, cv) = &*held;
                 loop {
                     let mut h = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -286,7 +300,7 @@ impl Film {
                     }
                     let Some(i) = h.queue.pop_front().filter(|_| !h.closed) else { return };
                     drop(h);
-                    let got = reader.chunk_keyed(&file, i);
+                    let got = read(i);
                     let mut h = lock.lock().unwrap_or_else(|e| e.into_inner());
                     h.asked.remove(&i);
                     match got {
@@ -296,14 +310,14 @@ impl Film {
                             h.touch(i);
                         }
                         Err(e) => {
-                            h.failed.insert(i, e.to_string());
+                            h.failed.insert(i, e);
                         }
                     }
                     cv.notify_all();
                 }
-            });
+            }));
         }
-        Film { starts, total, held }
+        Film { starts, total, held, readers }
     }
 
     fn index(&self, at: u64) -> usize {
@@ -341,6 +355,8 @@ impl Film {
                     break b.clone();
                 }
                 if let Some(e) = h.failed.remove(&i) {
+                    // nothing more is read for a range that failed
+                    h.drop_queue();
                     return Err(e);
                 }
                 h = cv.wait(h).unwrap_or_else(|e| e.into_inner());
@@ -365,8 +381,16 @@ impl Film {
 impl Drop for Film {
     fn drop(&mut self) {
         let (lock, cv) = &*self.held;
-        lock.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        {
+            let mut h = lock.lock().unwrap_or_else(|e| e.into_inner());
+            h.closed = true;
+            h.drop_queue();
+        }
         cv.notify_all();
+        // a read under way ends before the conversion's place is given back
+        for r in self.readers.drain(..) {
+            let _ = r.join();
+        }
     }
 }
 
@@ -384,5 +408,53 @@ impl Drop for Admitted {
                 r.remove(&self.owner);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // films opened and dropped one after another, each with reads queued
+    // and under way: no read of a dropped film is left, so the reads at
+    // once never pass one film's readers
+    #[test]
+    fn a_dropped_films_reads_are_over() {
+        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        for _ in 0..20 {
+            let (n, m) = (now.clone(), most.clone());
+            let read: ChunkRead = Arc::new(move |i| {
+                let at = n.fetch_add(1, Ordering::SeqCst) + 1;
+                m.fetch_max(at, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                n.fetch_sub(1, Ordering::SeqCst);
+                Ok(vec![i as u8; 1 << 20])
+            });
+            let film = Film::new(vec![1 << 20; 64], read);
+            // a run of reads: the chunks ahead are asked for too
+            film.range(0, 1 << 20).unwrap();
+            film.range(1 << 20, 4 << 20).unwrap();
+            drop(film);
+            assert_eq!(now.load(Ordering::SeqCst), 0, "a read of a dropped film was still under way");
+        }
+        assert!(most.load(Ordering::SeqCst) <= READERS, "{} reads at once", most.load(Ordering::SeqCst));
+    }
+
+    // a chunk that cannot be read fails its range, and nothing queued
+    // behind it is read after
+    #[test]
+    fn a_failed_range_reads_no_more() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let r2 = reads.clone();
+        let read: ChunkRead = Arc::new(move |i| {
+            r2.fetch_add(1, Ordering::SeqCst);
+            if i == 2 { Err("unreadable".into()) } else { std::thread::sleep(std::time::Duration::from_millis(5)); Ok(vec![0; 100]) }
+        });
+        let film = Film::new(vec![100; 40], read);
+        film.range(0, 200).unwrap();
+        assert!(film.range(200, 300).is_err());
+        let h = film.held.0.lock().unwrap();
+        assert!(h.queue.is_empty(), "reads left queued after a failure");
     }
 }
