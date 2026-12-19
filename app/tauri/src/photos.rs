@@ -718,20 +718,11 @@ pub(crate) const DECODER_RANKS: &str = "vah264dec:MAX,vah265dec:MAX,vaav1dec:MAX
 vaapih264dec:300,vaapih265dec:300,nvh264dec:290,nvh265dec:290,nvh264sldec:290,nvh265sldec:290,\
 avdec_h264:MARGINAL,avdec_h265:MARGINAL";
 
-/// Set before the window starts GStreamer. A person's own setting comes
-/// after ours and GStreamer keeps the last rank given for a name, so theirs
-/// wins where they differ (the walk's null audio sink keeps our order).
+/// Set before the window starts GStreamer; a person's own setting wins.
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) fn decoders_first() {
-    let ranks = with_decoder_ranks(std::env::var("GST_PLUGIN_FEATURE_RANK").ok());
-    std::env::set_var("GST_PLUGIN_FEATURE_RANK", ranks);
-}
-
-#[cfg(all(target_os = "linux", not(target_os = "android")))]
-fn with_decoder_ranks(own: Option<String>) -> String {
-    match own.filter(|s| !s.trim().is_empty()) {
-        Some(own) => format!("{DECODER_RANKS},{own}"),
-        None => DECODER_RANKS.into(),
+    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() {
+        std::env::set_var("GST_PLUGIN_FEATURE_RANK", DECODER_RANKS);
     }
 }
 
@@ -783,18 +774,8 @@ mod tests {
                 format!("nv{codec}sldec"), format!("avdec_{codec}"),
             ].map(|n| r[n.as_str()]);
             assert!(va > vaapi && vaapi > nv && nv == nvsl, "{codec}: {r:?}");
-            // above every decoder's own rank (PRIMARY + 1), and FFmpeg's below libde265's SECONDARY
-            assert!(nv > 257 && sw < 128, "{codec}: {r:?}");
+            // above every decoder's own rank (PRIMARY + 1); FFmpeg's MARGINAL
+            assert!(nv > 257 && sw == 64, "{codec}: {r:?}");
         }
-    }
-
-    #[test]
-    fn a_persons_own_ranks_come_after_ours() {
-        assert_eq!(with_decoder_ranks(None), DECODER_RANKS);
-        assert_eq!(with_decoder_ranks(Some(" ".into())), DECODER_RANKS);
-        let both = with_decoder_ranks(Some("fakeaudiosink:MAX,nvh265dec:MAX".into()));
-        let r = ranks(&both);
-        assert_eq!((r["fakeaudiosink"], r["nvh265dec"], r["vah265dec"]), (i32::MAX as u32, i32::MAX as u32, i32::MAX as u32));
-        assert_eq!(r["vaapih265dec"], 300);
     }
 }
