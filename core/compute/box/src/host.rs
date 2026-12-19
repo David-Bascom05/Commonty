@@ -137,7 +137,11 @@ pub fn create_file(path: &Path, bytes: &[u8], uid: u32, mode: u32) -> Result<(),
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
-    fchown(&f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+    // the service's own files are its own already: a chown to its uid as a
+    // group is refused where its group is another (a build sandbox's)
+    if uid != own_uid() {
+        fchown(&f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+    }
     f.set_permissions(fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())
 }
 
