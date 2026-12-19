@@ -72,8 +72,26 @@ own since its last flush commit, commits nothing now. Only a commit that
 left the state protected settles it; a best-effort or failed one is tried
 again within the hour and its warning is said on every flush meanwhile
 (`a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection`).
-Why the phone's best-effort commit finds no reachable pinned bootstrap
-authority in that test is still open.
+The commit failed because no device but the one that ran `protect-home`
+held the owner's home pins: every other device of the owner (the test's
+phone, recovered from the key in a fleet with a Worker) had none, so each
+of its recovery commits was refused ("needs a reachable pinned bootstrap
+authority") and nothing it saved was protected. Pins are now numbered,
+signed by a device of the account, put on the boxes and taken by the
+owner's other devices at their sync
+(`another_device_takes_the_owners_pinned_homes_and_commits_recovery`).
+Only pins a current device of the account signed count; after a revoke,
+hand-over or resync the remaining device signs them again; pinning first
+takes the other devices' pins; once protected, no pins move or drop a
+pinned home (the `pins::` tests). The phone in storage-speed-net now has
+the pins; recovered from the key, it needs protected admission, which the
+test's one home cannot give, so its saves wait, by design.
+
+Still open, for David: the app has no step that pins homes. Only
+`commonty-storage protect-home` does, so an app-only owner in a fleet has
+no pins and no recovery commit is admitted on any of their devices.
+Pinning is an owner enrollment fact (never the Worker's claim), so it
+needs an app step: the owner confirms each box's home.
 
 macOS `e2e_mail` (the last macOS failure): the device's list of its box's
 `mail/` over the retention socket failed with EINVAL. A diagnostic run

@@ -1131,3 +1131,116 @@ fn another_device_takes_the_owners_pinned_homes_and_commits_recovery() {
     tablet.sync().unwrap();
     assert!(tablet.pinned_recovery_locations().unwrap().is_empty());
 }
+
+mod pins {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use commonty_storage::client::Client;
+    use std::sync::Arc;
+
+    fn stores() -> Vec<Arc<MemStore>> {
+        (0..3).map(|_| Arc::new(MemStore::retaining(256 << 20))).collect()
+    }
+    fn attach(c: &mut Client, stores: &[Arc<MemStore>]) {
+        for (i, s) in stores.iter().enumerate() {
+            c.attach(100 + i as u64, "eu", &format!("home{i}"), &format!("box{i}"), s.clone());
+        }
+        c.set_worker_key([5; 32]).unwrap();
+    }
+    fn pin_all(c: &mut Client) {
+        for i in 0..3 {
+            c.pin_recovery_home(&format!("box{i}"), "eu", &format!("home{i}")).unwrap();
+        }
+    }
+
+    // pins signed by `c`'s device key, numbered `seq`, as the device writes them
+    fn signed(c: &Client, homes: &std::collections::BTreeMap<u64, (String, String)>, seq: u64) -> Vec<u8> {
+        let key = c.device_key();
+        let signer = hex::encode(key.public());
+        let body = |sig: &str| format!(r#"{{"homes":{},"signer":"{signer}","signature":"{sig}","seq":{seq}}}"#, serde_json::to_string(homes).unwrap());
+        let mut message = b"commonty recovery home pins v1\0".to_vec();
+        message.extend(body("").into_bytes());
+        body(&hex::encode(key.sign(&message))).into_bytes()
+    }
+
+    // A revoked device's pins neither count nor set the bar: the device that
+    // revoked it signs the pins again and puts them on the boxes, so a new
+    // device takes them
+    #[test]
+    fn pins_outlive_the_device_that_made_them_being_revoked() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        pin_all(&mut laptop);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        let pinned = laptop.pinned_recovery_locations().unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap(), pinned);
+        phone.revoke("laptop").unwrap();
+        phone.sync().unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap(), pinned);
+        let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+        attach(&mut tablet, &s);
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap(), pinned);
+        // and the phone can pin again
+        phone.pin_recovery_home("box0", "eu", "home0").unwrap();
+    }
+
+    // A device pinning a box first takes the pins another device made, so
+    // none of theirs is lost
+    #[test]
+    fn pinning_keeps_the_other_devices_pins() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        laptop.pin_recovery_home("box0", "eu", "home0").unwrap();
+        phone.pin_recovery_home("box1", "eu", "home1").unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap().len(), 2);
+    }
+
+    // Once protected, newer pins that move or drop a pinned home are not
+    // taken, however they are numbered and whoever of the account signed them
+    #[test]
+    fn protected_homes_are_never_moved_or_dropped_by_newer_pins() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        pin_all(&mut laptop);
+        laptop.put("notes/a", b"one").unwrap();
+        laptop.flush().unwrap();
+        assert!(laptop.protection_status().established);
+        let before = laptop.pinned_recovery_locations().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        let homes = |n: usize, moved: bool| -> std::collections::BTreeMap<u64, (String, String)> {
+            (0..n).map(|i| (100 + i as u64, ("eu".to_string(), if moved && i == 0 { "elsewhere".into() } else { format!("home{i}") }))).collect()
+        };
+        for (bad, seq) in [(homes(2, false), 50), (homes(3, true), 60)] {
+            let bytes = signed(&phone, &bad, seq);
+            for st in &s {
+                st.put("recovery/homes", &bytes).unwrap();
+            }
+            laptop.sync().unwrap();
+            assert_eq!(laptop.pinned_recovery_locations().unwrap(), before);
+        }
+        // nor pinned by hand
+        assert!(laptop.pin_recovery_home("box0", "eu", "elsewhere").is_err());
+        // a jump past any plausible pinning is not taken either
+        let far = signed(&phone, &homes(3, false), u64::MAX - 1);
+        for st in &s {
+            st.put("recovery/homes", &far).unwrap();
+        }
+        laptop.sync().unwrap();
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+    }
+}

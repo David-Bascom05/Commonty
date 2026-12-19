@@ -1945,6 +1945,11 @@ impl Client {
             }
         }
         self.sign_keeps();
+        // the owner's home pins too: their signer may be the device just
+        // revoked or handed over from
+        if let Err(e) = self.resign_home_pins() {
+            eprintln!("storage: home pins not signed again: {e}");
+        }
         n
     }
 

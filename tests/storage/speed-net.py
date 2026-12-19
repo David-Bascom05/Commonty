@@ -156,11 +156,12 @@ with subtest("a movie starting through the relay, from boxes in the other home")
 with subtest("a device back after a week away catches up within seconds, files aside"):
     phone = device("/tmp/phone", ["a1", "a2"])
     laptop.succeed(f"{phone} commonty-storage sync")
-    # the phone took the owner's home pins from the boxes: its recovery
-    # commit is admitted (best effort, one home), not refused for want of a
-    # pinned bootstrap authority
+    # the phone took the owner's home pins from the boxes, and the house's
+    # recovery commits are admitted (best effort: one home). The phone,
+    # recovered from the key, needs protected admission, which one home
+    # cannot give: its saves wait, by design (storage-retention-protocol.md)
     laptop.succeed("test -e /tmp/phone/recovery-homes")
-    laptop.fail("grep -q failed /tmp/phone/recovery-flush-seq")
+    laptop.succeed("grep -q best-effort /tmp/house/recovery-flush-seq")
     for week in range(3):
         # a week of the house device's changes: new files, new versions, deletions
         laptop.succeed(

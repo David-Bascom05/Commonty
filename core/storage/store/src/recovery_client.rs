@@ -55,6 +55,9 @@ fn is_zero(n: &u64) -> bool {
 // where the owner's signed home pins are kept on each box, for the owner's
 // other devices
 const HOMES_NAME: &str = "recovery/homes";
+// pins numbered further past a device's own than this are not taken: one
+// pinning a box, a few hundred boxes over a fleet's life
+const MOST_PIN_JUMP: u64 = 1 << 16;
 
 fn home_message(h: &Homes) -> Result<Vec<u8>, Error> {
     let mut h = h.clone(); h.signature.clear();
@@ -349,14 +352,26 @@ impl Client {
         if region.is_empty() || home.is_empty() || region == locate::UNKNOWN || home == locate::UNKNOWN {
             return Err(Error::Refused("a protected home needs explicit region and home names".into()));
         }
-        let b = self.cat.boxes.iter().find(|b| b.name == box_name).ok_or_else(|| Error::NotFound(box_name.into()))?;
-        let mut pins = self.home_pins()?;
-        if self.protection_established() && pins.homes.get(&b.place).is_some_and(|old| old != &(region.into(), home.into())) {
-            return Err(Error::Refused("a protected home assignment cannot be silently changed; migrate its commitments first".into()));
-        }
-        pins.homes.insert(b.place, (region.into(), home.into()));
-        pins.seq = self.pinned_seq().max(pins.seq) + 1;
+        let place = self.cat.boxes.iter().find(|b| b.name == box_name).ok_or_else(|| Error::NotFound(box_name.into()))?.place;
+        // the newest pins another device of the owner made first, so none of
+        // theirs is lost
+        self.adopt_home_pins();
+        // pins whose signer was revoked are replaced, not built on
+        let mut pins = match fs::read(self.dir.join("recovery-homes")) {
+            Ok(bytes) => self.checked_pins(&bytes).unwrap_or_default(),
+            Err(_) => self.home_pins().unwrap_or_default(),
+        };
+        pins.homes.insert(place, (region.into(), home.into()));
+        self.keeps_protected_homes(&pins)?;
+        self.sign_and_share_pins(pins)
+    }
+
+    // the pins, numbered one past any this device has, signed by this
+    // device, kept here and put on every box
+    fn sign_and_share_pins(&mut self, mut pins: Homes) -> Result<(), Error> {
+        pins.seq = self.pinned_seq().max(pins.seq).checked_add(1).ok_or(Error::Corrupt("home pin number exhausted"))?;
         pins.signer = hex(&self.device.public());
+        pins.signature.clear();
         pins.signature = hex(&self.device.sign(&home_message(&pins)?));
         let bytes = serde_json::to_vec(&pins).map_err(|_| Error::Corrupt("home pins"))?;
         atomic_write(&self.dir, "recovery-homes", &bytes, self.faults.as_deref())?;
@@ -367,10 +382,66 @@ impl Client {
         Ok(())
     }
 
-    // the seq of the pins this device holds; 0 for none
+    /// After a revoke, hand-over or resync: the pins this device holds,
+    /// verified when they were taken, signed again by this device (their
+    /// signer may be the device just revoked) and put on the boxes.
+    pub(crate) fn resign_home_pins(&mut self) -> Result<(), Error> {
+        let Ok(bytes) = fs::read(self.dir.join("recovery-homes")) else { return Ok(()) };
+        let pins: Homes = serde_json::from_slice(&bytes).map_err(|_| Error::Corrupt("home pins"))?;
+        let signer: [u8; 32] = hex::decode(&pins.signer).ok().and_then(|b| b.try_into().ok()).ok_or(Error::Corrupt("home signer"))?;
+        let sig: [u8; 64] = hex::decode(&pins.signature).ok().and_then(|b| b.try_into().ok()).ok_or(Error::Corrupt("home signature"))?;
+        if !crate::keys::verify(&signer, &home_message(&pins)?, &sig) {
+            return Err(Error::Tampered("home assignments"));
+        }
+        if signer == self.device.public() && self.checked_pins(&bytes).is_some() {
+            return Ok(());
+        }
+        self.sign_and_share_pins(pins)
+    }
+
+    // Once protection is established, no pins may move or drop a pinned
+    // home: every place pinned now keeps its value. What is pinned now is
+    // this device's pins as verified when taken, or the signed recovery
+    // assignment; either there but unreadable refuses, neither there (a
+    // device just recovered, nothing pinned yet) keeps nothing
+    fn keeps_protected_homes(&self, new: &Homes) -> Result<(), Error> {
+        if !self.protection_established() {
+            return Ok(());
+        }
+        let refused = || Error::Refused("a protected home assignment cannot be silently changed; migrate its commitments first".into());
+        match fs::read(self.dir.join("recovery-homes")) {
+            Ok(bytes) => {
+                let old: Homes = serde_json::from_slice(&bytes).map_err(|_| refused())?;
+                if old.homes.iter().any(|(p, v)| new.homes.get(p) != Some(v)) {
+                    return Err(refused());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // nothing pinned here yet (a device just recovered): nothing to keep
+                let bytes = match fs::read(self.dir.join("recovery-assignment")) {
+                    Ok(b) => b,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(_) => return Err(refused()),
+                };
+                let assignment: Assignment = serde_json::from_slice(&bytes).map_err(|_| refused())?;
+                assignment.verify(self.owner()).map_err(|_| refused())?;
+                for b in &assignment.bindings {
+                    match new.homes.get(&b.place) {
+                        Some((region, home)) if hash64(region) == b.region && hash64(home) == b.home => {}
+                        _ => return Err(refused()),
+                    }
+                }
+            }
+            Err(_) => return Err(refused()),
+        }
+        Ok(())
+    }
+
+    // the seq of the pins this device holds that a device of the account
+    // signed; 0 for none (a revoked signer's pins set no bar)
     fn pinned_seq(&self) -> u64 {
         fs::read(self.dir.join("recovery-homes")).ok()
-            .and_then(|b| serde_json::from_slice::<Homes>(&b).ok())
+            .and_then(|b| self.checked_pins(&b))
             .map_or(0, |h| h.seq)
     }
 
@@ -385,14 +456,16 @@ impl Client {
     /// The owner's home pins, as another of their devices signed them: taken
     /// from the boxes when newer than this device's, and this device's put
     /// back where a box lacks them. A box can withhold newer pins, never make
-    /// up any: only pins a device of the account signed count.
+    /// up any: only pins a device of the account signed count, numbered at
+    /// most MOST_PIN_JUMP past this device's, never moving or dropping a
+    /// protected home.
     pub(crate) fn adopt_home_pins(&mut self) {
         let mine = self.pinned_seq();
         let mut newest: Option<(Homes, Vec<u8>)> = None;
         let mut behind = Vec::new();
         for (place, store) in &self.stores {
             match store.get(HOMES_NAME).ok().and_then(|b| self.checked_pins(&b).map(|h| (h, b))) {
-                Some((h, b)) => {
+                Some((h, b)) if h.seq <= mine.saturating_add(MOST_PIN_JUMP) => {
                     if h.seq < mine {
                         behind.push(*place);
                     }
@@ -400,12 +473,12 @@ impl Client {
                         newest = Some((h, b));
                     }
                 }
-                None => behind.push(*place),
+                _ => behind.push(*place),
             }
         }
         if let Some((h, bytes)) = newest.filter(|(h, _)| h.seq > mine) {
-            if self.protection_established() && self.home_pins().is_ok_and(|old| old.homes.iter().any(|(p, v)| h.homes.get(p).is_some_and(|n| n != v))) {
-                eprintln!("storage: newer home pins move a protected home; kept this device's (migrate its commitments first)");
+            if let Err(e) = self.keeps_protected_homes(&h) {
+                eprintln!("storage: newer home pins not taken: {e}");
                 return;
             }
             let _ = atomic_write(&self.dir, "recovery-homes", &bytes, self.faults.as_deref());
