@@ -596,9 +596,12 @@ box and a place together. Current admins have deliberate access to ownership
 for moderation, as specified below; this is an exception to the original
 owner-only privacy goal.
 
-- No box's internet address is shown to anyone. Boxes are reached through
-  Cloudflare tunnels and the relay; boxes only connect directly inside one
-  house.
+- No box's internet address is stored by any Worker, and none is shown to
+  anyone outside the fleet. Members' devices, the fleet's boxes and guests
+  with a pass learn the addresses boxes sign for themselves, from the boxes
+  ([addresses.md](addresses.md)). Cloudflare sees a box's address while it
+  is connected, like any network provider; it is never told which boxes
+  share a home or hold copies of the same thing.
 - A box's region is coarse ("US East"), never a city. A home's name is an
   opaque label.
 - Public pages never say which box served them or whose it is.
