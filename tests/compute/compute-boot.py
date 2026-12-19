@@ -49,6 +49,7 @@ for m in (lan, internet):
 internet.wait_for_open_port(25)
 internet.wait_for_open_port(3333)
 box.wait_for_unit("commonty-compute.service")
+print("DFDBG", box.succeed("df -h / /var/lib /var/lib/commonty-compute /tmp /run 2>&1; findmnt -T /var/lib/commonty-compute; ls -la /var/lib/commonty-compute; du -sh $(readlink -f /etc/commonty-compute/config.json) ; jq -r .images /etc/commonty-compute/config.json | xargs ls -laL"))
 box.wait_for_open_port(8080)
 
 # the private network: a relay on the internet, the box's network service and
