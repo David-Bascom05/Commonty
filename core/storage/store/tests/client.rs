@@ -1310,4 +1310,67 @@ mod pins {
         tablet.sync().unwrap();
         assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
     }
+
+    // A box copy numbered far past any plausible pinning neither exhausts
+    // the numbers nor holds back new pins: it is out of range and replaced
+    #[test]
+    fn far_future_pins_are_out_of_range_and_replaced() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let far = signed(&laptop, &[(100u64, ("eu".to_string(), "home0".to_string()))].into_iter().collect(), u64::MAX);
+        for st in &s {
+            st.put("recovery/homes", &far).unwrap();
+        }
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+        let mine: serde_json::Value = serde_json::from_slice(&std::fs::read(t.path().join("laptop/recovery-homes")).unwrap()).unwrap();
+        assert!(mine["seq"].as_u64().unwrap() < 1 << 20, "{mine}");
+        for st in &s {
+            assert_eq!(st.get("recovery/homes").unwrap(), std::fs::read(t.path().join("laptop/recovery-homes")).unwrap());
+        }
+    }
+
+    // A device whose pins' signer was revoked elsewhere never puts them on
+    // a box, and takes the owner's pins signed again even when numbered at
+    // or below the highest it held, as long as they keep every home it held
+    #[test]
+    fn unaccepted_pins_are_never_shared_and_have_a_way_back() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        for i in 0..3 {
+            laptop.pin_recovery_home(&format!("box{i}"), "eu", &format!("home{i}")).unwrap();
+        }
+        let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+        attach(&mut tablet, &s);
+        tablet.sync().unwrap();
+        // the phone revokes the laptop while the boxes hold nothing: the
+        // tablet's laptop-signed pins are not put back
+        for st in &s {
+            let _ = st.delete("recovery/homes");
+        }
+        phone.revoke("laptop").unwrap();
+        for st in &s {
+            let _ = st.delete("recovery/homes");
+        }
+        tablet.sync().unwrap();
+        for st in &s {
+            assert!(st.get("recovery/homes").is_err());
+        }
+        // the owner's pins signed again, numbered low, keeping every home
+        let homes = (0..3).map(|i| (100 + i as u64, ("eu".to_string(), format!("home{i}")))).collect();
+        let back = signed(&phone, &homes, 1);
+        for st in &s {
+            st.put("recovery/homes", &back).unwrap();
+        }
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
+    }
 }

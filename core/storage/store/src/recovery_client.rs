@@ -372,10 +372,15 @@ impl Client {
     // signed by this device, kept here and put on every box that does not
     // hold newer accepted ones
     fn sign_and_share_pins(&mut self, mut pins: Homes) -> Result<(), Error> {
+        // above any accepted pins a box holds, within the bound adopt_home_pins
+        // keeps (a copy numbered far ahead is out of range, and replaced)
+        let base = self.pinned_seq().max(self.pin_floor());
+        let in_range = |h: &Homes| h.seq <= base.saturating_add(MOST_PIN_JUMP);
         let seen = self.stores.values()
             .filter_map(|s| s.get(HOMES_NAME).ok().and_then(|b| self.checked_pins(&b)))
+            .filter(|h| in_range(h))
             .map(|h| h.seq).max().unwrap_or(0);
-        pins.seq = self.pinned_seq().max(self.pin_floor()).max(seen).max(pins.seq)
+        pins.seq = base.max(seen).max(pins.seq.min(base.saturating_add(MOST_PIN_JUMP)))
             .checked_add(1).ok_or(Error::Corrupt("home pin number exhausted"))?;
         pins.signer = hex(&self.device.public());
         pins.signature.clear();
@@ -385,7 +390,7 @@ impl Client {
         self.raise_pin_floor(pins.seq)?;
         // the owner's other devices take them from the boxes (adopt_home_pins)
         for store in self.stores.values() {
-            if store.get(HOMES_NAME).ok().and_then(|b| self.checked_pins(&b)).is_some_and(|h| h.seq >= pins.seq) {
+            if store.get(HOMES_NAME).ok().and_then(|b| self.checked_pins(&b)).is_some_and(|h| h.seq >= pins.seq && in_range(&h)) {
                 continue;
             }
             let _ = store.put(HOMES_NAME, &bytes);
@@ -492,23 +497,34 @@ impl Client {
     /// most MOST_PIN_JUMP past this device's, never moving or dropping a
     /// protected home.
     pub(crate) fn adopt_home_pins(&mut self) {
-        let mine = self.pinned_seq().max(self.pin_floor());
+        // pins below the floor are a replay; the floor never takes part in
+        // choosing which boxes are behind (only pins this device holds and
+        // the account accepts are ever put)
+        let held = self.pinned_seq();
+        let floor = held.max(self.pin_floor());
+        let local = fs::read(self.dir.join("recovery-homes")).ok();
+        // held pins the account no longer accepts (their signer was revoked
+        // elsewhere): accepted pins keeping every home they name are a way
+        // back, whatever their number
+        let unaccepted: Option<Homes> = local.as_ref().filter(|_| held == 0).and_then(|b| serde_json::from_slice(b).ok());
+        let keeps_all = |h: &Homes| unaccepted.as_ref().is_some_and(|u| u.homes.iter().all(|(p, v)| h.homes.get(p) == Some(v)));
         let mut newest: Option<(Homes, Vec<u8>)> = None;
         let mut behind = Vec::new();
         for (place, store) in &self.stores {
             match store.get(HOMES_NAME).ok().and_then(|b| self.checked_pins(&b).map(|h| (h, b))) {
-                Some((h, b)) if h.seq <= mine.saturating_add(MOST_PIN_JUMP) => {
-                    if h.seq < mine {
+                Some((h, b)) if h.seq <= floor.saturating_add(MOST_PIN_JUMP) => {
+                    if h.seq < held {
                         behind.push(*place);
                     }
-                    if newest.as_ref().is_none_or(|(n, _)| h.seq > n.seq) {
+                    if (h.seq > floor || keeps_all(&h)) && newest.as_ref().is_none_or(|(n, _)| h.seq > n.seq) {
                         newest = Some((h, b));
                     }
                 }
+                // none, made up, or numbered past any plausible pinning
                 _ => behind.push(*place),
             }
         }
-        if let Some((h, bytes)) = newest.filter(|(h, _)| h.seq > mine) {
+        if let Some((h, bytes)) = newest {
             if let Err(e) = self.keeps_protected_homes(&h) {
                 eprintln!("storage: newer home pins not taken: {e}");
                 return;
@@ -516,12 +532,10 @@ impl Client {
             if atomic_write(&self.dir, "recovery-homes", &bytes, self.faults.as_deref()).is_ok() {
                 let _ = self.raise_pin_floor(h.seq);
             }
-        } else if mine > 0 {
-            if let Ok(bytes) = fs::read(self.dir.join("recovery-homes")) {
-                for place in behind {
-                    if let Some(store) = self.stores.get(&place) {
-                        let _ = store.put(HOMES_NAME, &bytes);
-                    }
+        } else if let Some(bytes) = local.filter(|b| self.checked_pins(b).is_some()) {
+            for place in behind {
+                if let Some(store) = self.stores.get(&place) {
+                    let _ = store.put(HOMES_NAME, &bytes);
                 }
             }
         }

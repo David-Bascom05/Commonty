@@ -1270,14 +1270,22 @@ impl Client {
         // this device's, and its first link off it is the recovery key's
         if !before.links.is_empty() && !self.account.extends(&before) {
             self.resync = true;
-            // kept until a sync has done it, across restarts
-            atomic_write(&self.dir, "resync", b"take-back", None)?;
+            // kept until a sync has done it, across restarts; with the
+            // devices the chain dropped (taken out as hostile: their pins
+            // are never signed again, resign_home_pins)
+            let dropped: Vec<String> = before.devices().iter()
+                .filter(|d| self.account.member(&d.sign).is_none())
+                .map(|d| hex(&d.sign)).collect();
+            atomic_write(&self.dir, "resync", format!("take-back {}", dropped.join(" ")).as_bytes(), None)?;
         }
         // a hand-over this device had not seen: records the old root signed
         // count no more, so they are signed again
         if !before.links.is_empty() && self.account.pinned() > before.pinned() {
             self.resync = true;
-            atomic_write(&self.dir, "resync", b"hand-over", None)?;
+            // a take-back's marker (with the devices it dropped) stays
+            if !fs::read_to_string(self.dir.join("resync")).is_ok_and(|m| m.starts_with("take-back")) {
+                atomic_write(&self.dir, "resync", b"hand-over", None)?;
+            }
         }
         if self.account != before || !self.ring.gens.contains_key(&self.account.gen()) {
             let dev = self.device.clone();
@@ -4320,7 +4328,13 @@ impl Client {
                 .clear();
             self.refresh_stripes();
             self.resign_records();
-            if let Err(e) = self.resign_home_pins(&[]) {
+            // after a take-back, the devices it dropped are hostile
+            let marker = fs::read_to_string(self.dir.join("resync")).unwrap_or_default();
+            let hostile: Vec<Key> = match marker.strip_prefix("take-back") {
+                Some(rest) => rest.split_whitespace().filter_map(|k| hex::decode(k).ok()?.try_into().ok()).collect(),
+                None => Vec::new(),
+            };
+            if let Err(e) = self.resign_home_pins(&hostile) {
                 eprintln!("storage: home pins not signed again: {e}");
             }
             for b in self.cat.bundles.values_mut() {

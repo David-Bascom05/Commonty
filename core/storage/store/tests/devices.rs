@@ -1079,3 +1079,51 @@ fn a_condemnation_taken_in_counts_only_once_saved_and_told() {
     a.sync().unwrap();
     assert_eq!(a.gc().unwrap().deleted, 1, "saved, then told");
 }
+
+// The security review's case: a device taken out by a take-back had pinned
+// the boxes' homes. A third device the take-back kept syncs after it: it
+// does not sign those pins again (that would launder a hostile signer's
+// pins); it sets them aside for the owner to pin again.
+#[test]
+fn a_kept_device_never_signs_a_taken_out_devices_pins_again() {
+    use commonty_storage::account::ACCOUNT;
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(20_000, 81)).unwrap();
+    a.sync().unwrap();
+    let mut phone = join(&dir, &mut a, &bs, "phone");
+    let mut tablet = join(&dir, &mut a, &bs, "tablet");
+    a.sync().unwrap();
+    phone.sync().unwrap();
+    for c in [&mut a, &mut phone, &mut tablet] {
+        c.set_worker_key([5; 32]).unwrap();
+    }
+    // the phone pins the homes; the tablet takes them
+    phone.pin_recovery_home("b0", "r0", "h0").unwrap();
+    tablet.sync().unwrap();
+    assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 1);
+    // the phone forks the account on a box; the laptop takes it back
+    let mut fork = phone.account().clone();
+    let keep = vec![fork.member(&phone.device_key().public()).unwrap().clone()];
+    let (g, keys) = phone.ring().current();
+    let made_up = commonty_storage::keys::GenKeys::from_secret(keys.naming, &[9; 32]);
+    let recovery = fork.last().unwrap().recovery;
+    fork.append(phone.device_key().as_ref(), g + 1, recovery, keep, &made_up, Some(keys), &[]).unwrap();
+    bs[2].put(ACCOUNT, &fork.encode()).unwrap();
+    let plan = a.plan_take_back().unwrap();
+    a.take_back(&root(&a), &plan).unwrap();
+    // the tablet, kept, syncs after it: the phone's pins are set aside, and
+    // no box holds them signed by the tablet
+    let _ = tablet.sync();
+    let tdir = dir.path().join("tablet");
+    assert!(!tdir.join("recovery-homes").exists());
+    assert!(tdir.join("recovery-homes.unconfirmed").exists());
+    let tablet_key = hex::encode(tablet.device_key().public());
+    for b in &bs {
+        if let Ok(bytes) = b.get("recovery/homes") {
+            let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_ne!(v["signer"], serde_json::json!(tablet_key));
+        }
+    }
+}
