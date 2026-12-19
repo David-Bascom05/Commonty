@@ -4,11 +4,14 @@
 //!   serve CONFIG        the computers: orders on CONFIG's run/orders.sock
 //!   order CONFIG        one request from stdin to that socket, its answer out
 //!   now CONFIG          one ask from stdin to run/now.sock, its answer out
+//!   wake CONFIG         the same to run/wake.sock (games.rs)
+//!   game CONFIG         the same to run/game.sock (games.rs)
 //!   pipe SOCKET         stdin and stdout to a VM's socket, as its user (the
 //!                       service runs it for QMP and the guest agent)
 //!   start SOCKET MAC... the waiting VM's NICs, their links at 3, 4..., then
 //!                       the guest let run, as its user
-use commonty_compute_box::host::{Config, Host, Job};
+use commonty_compute_box::host::{lock, work_as, Config, Host, Job};
+use commonty_compute_box::games::{self, Games};
 use commonty_compute_box::now;
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp::{pipe_main, start_main};
@@ -42,23 +45,8 @@ fn config(path: &str) -> Result<Config, String> {
 // a request is one line, an envelope at most
 const LINE_MAX: u64 = 1 << 17;
 
-fn lock(host: &Mutex<Host>) -> std::sync::MutexGuard<'_, Host> {
-    host.lock().unwrap_or_else(|p| p.into_inner())
-}
-
-/// One order, start to end: checked and reserved under the lock, worked
-/// outside it, written down under it again
 fn work(host: &Mutex<Host>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<serde_json::Value, String> {
     work_as(host, None, begin)
-}
-
-/// The same, with what to call it when it worked, if not the order's own
-fn work_as(host: &Mutex<Host>, what: Option<&'static str>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<serde_json::Value, String> {
-    let job = begin(&mut lock(host))?;
-    let id = job.order.id().to_string();
-    let what = what.or_else(|| now::event_of(job.order.verb()));
-    let done = job.run();
-    lock(host).finish(&id, what, done)
 }
 
 /// One request: a signed order (an envelope), or `{"ask":"status"}`
@@ -179,17 +167,33 @@ fn serve(path: &str) -> Result<String, String> {
     }
     let mode = if gid.is_some() { 0o660 } else { 0o600 };
     std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
-    // what a computer is doing now, for the network service to pass on
+    // what a computer is doing now, and game servers woken and asked, for
+    // the network service to pass on: its group's only
     let now_gid = lock(&host).config.now_gid;
+    let games = Arc::new(Games::default());
     if let Some(gid) = now_gid {
-        let sock = lock(&host).config.run.join("now.sock");
-        let _ = std::fs::remove_file(&sock);
-        let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
-        std::os::unix::fs::chown(&sock, None, Some(gid)).map_err(|e| format!("{}: {e}", sock.display()))?;
-        std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o660)).map_err(|e| e.to_string())?;
-        let host = host.clone();
-        std::thread::spawn(move || serve_now(listener, host));
+        let run = lock(&host).config.run.clone();
+        let listen = |name: &str| -> Result<UnixListener, String> {
+            let sock = run.join(name);
+            let _ = std::fs::remove_file(&sock);
+            let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;
+            std::os::unix::fs::chown(&sock, None, Some(gid)).map_err(|e| format!("{}: {e}", sock.display()))?;
+            std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o660)).map_err(|e| e.to_string())?;
+            Ok(listener)
+        };
+        let now_listener = listen("now.sock")?;
+        let h = host.clone();
+        std::thread::spawn(move || serve_now(now_listener, h));
+        let wake = listen("wake.sock")?;
+        let (h, g) = (host.clone(), games.clone());
+        std::thread::spawn(move || serve_lines(wake, WAKE_AT_ONCE, 1024, move |line| games::wake(&h, &g, line)));
+        let game = listen("game.sock")?;
+        let (h, g) = (host.clone(), games.clone());
+        std::thread::spawn(move || serve_lines(game, GAME_AT_ONCE, games::LINE_MAX, move |line| games::game(&h, &g, line)));
     }
+    // each running game server's runner: its spec, and sleep when empty
+    let (h, g) = (host.clone(), games.clone());
+    std::thread::spawn(move || games::watch(h, g));
     for conn in listener.incoming() {
         let Ok(conn) = conn else { continue };
         let host = host.clone();
@@ -236,10 +240,45 @@ fn serve_now(listener: UnixListener, host: Arc<Mutex<Host>>) {
     }
 }
 
-/// One ask of now.sock, from stdin, its answer out (for the box's own checks)
-fn now_ask(path: &str) -> Result<String, String> {
+/// asks on wake.sock and game.sock answered at once, at most
+const WAKE_AT_ONCE: usize = 8;
+const GAME_AT_ONCE: usize = 8;
+
+/// One line asked on each connection to `listener`, at most `cap` bytes,
+/// answered by `answer`; at most `at_once` at a time, the rest told busy
+fn serve_lines(listener: UnixListener, at_once: usize, cap: u64, answer: impl Fn(&str) -> serde_json::Value + Send + Sync + 'static) {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let answer = Arc::new(answer);
+    let busy = Arc::new(AtomicUsize::new(0));
+    for conn in listener.incoming() {
+        let Ok(conn) = conn else { continue };
+        if busy.fetch_add(1, SeqCst) >= at_once {
+            busy.fetch_sub(1, SeqCst);
+            let mut out = conn;
+            let _ = writeln!(out, "{}", serde_json::json!({"error": "busy"}));
+            continue;
+        }
+        let (answer, busy) = (answer.clone(), busy.clone());
+        std::thread::spawn(move || {
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(30)));
+            if let Ok(mut out) = conn.try_clone() {
+                let mut line = String::new();
+                let read = BufReader::new(conn.take(cap + 1)).read_line(&mut line);
+                if read.is_ok_and(|n| n > 0) {
+                    let a = if line.len() as u64 > cap { serde_json::json!({"error": "too long"}) } else { answer(&line) };
+                    let _ = writeln!(out, "{a}");
+                }
+            }
+            busy.fetch_sub(1, SeqCst);
+        });
+    }
+}
+
+/// One ask of a socket in the run directory, from stdin, its answer out
+/// (for the box's own checks)
+fn sock_ask(path: &str, name: &str) -> Result<String, String> {
     let c = config(path)?;
-    let mut s = UnixStream::connect(c.run.join("now.sock")).map_err(|e| e.to_string())?;
+    let mut s = UnixStream::connect(c.run.join(name)).map_err(|e| e.to_string())?;
     let mut req = String::new();
     std::io::stdin().read_to_string(&mut req).map_err(|e| e.to_string())?;
     writeln!(s, "{}", req.trim()).map_err(|e| e.to_string())?;
@@ -282,10 +321,12 @@ fn run() -> Result<String, String> {
         }
         ["serve", path] => serve(path),
         ["order", path] => order(path),
-        ["now", path] => now_ask(path),
+        ["now", path] => sock_ask(path, "now.sock"),
+        ["wake", path] => sock_ask(path, "wake.sock"),
+        ["game", path] => sock_ask(path, "game.sock"),
         ["pipe", socket] => pipe_main(Path::new(socket)).map(|_| String::new()),
         ["start", socket, macs @ ..] => start_main(Path::new(socket), macs).map(|_| String::new()),
-        _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan | serve CONFIG | order CONFIG | now CONFIG".into()),
+        _ => Err("usage: commonty-compute-box firewall --uids FIRST-LAST | lan | serve CONFIG | order CONFIG | now CONFIG | wake CONFIG | game CONFIG".into()),
     }
 }
 

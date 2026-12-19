@@ -85,6 +85,10 @@ pub struct Record {
     /// what happened to it lately, newest last (now.rs)
     #[serde(default)]
     pub events: Vec<crate::now::Event>,
+    /// a game server its runner stopped when nobody played (games.rs): the
+    /// VM is off, the owner's word still running, and a join wakes it
+    #[serde(default)]
+    pub asleep: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -161,7 +165,7 @@ pub fn root_dir(path: &Path, mode: u32) -> Result<(), String> {
 }
 
 /// The service's own user: root on a box (a test runs as itself)
-fn own_uid() -> u32 {
+pub fn own_uid() -> u32 {
     fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0)
 }
 
@@ -200,6 +204,8 @@ pub struct Job {
     pub record: Option<Record>,
     /// for a new computer: its user, reserved
     pub uid: Option<u32>,
+    /// a stop that puts a game server to sleep, not its owner's
+    pub sleep: bool,
 }
 
 /// What a finished job does to the record
@@ -311,7 +317,7 @@ impl Host {
             _ => {}
         }
         self.busy.insert(id, (uid, room.0, room.1));
-        Ok(Job { config: self.config.clone(), order, record, uid })
+        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false })
     }
 
     /// What the job did, written down with what happened (`what`, the
@@ -357,8 +363,9 @@ impl Host {
             .collect()
     }
 
+    /// asleep game servers wait for a player to wake them
     pub fn wanted(&self) -> Vec<String> {
-        self.state.computers.values().filter(|r| r.running && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
+        self.state.computers.values().filter(|r| r.running && !r.asleep && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
     }
 
     /// Whether an order is working on the computer now
@@ -400,6 +407,7 @@ impl Host {
                     "os": r.settings.os,
                     "running": r.trashed.is_none() && running(&self.config, &r.settings.id),
                     "wanted": r.running,
+                    "asleep": r.asleep,
                     "trashed": r.trashed,
                     "generation": r.generation,
                     "saves": r.saves,
@@ -439,6 +447,21 @@ pub const BEHIND: &str = "behind.json";
 pub fn notice(r: &Record) -> Value {
     json!({ "image": format!("commonty/{}", r.settings.os.label()), "newer": true,
         "how": "Reset system, keep my files, in the app's Computers page" })
+}
+
+pub fn lock(host: &std::sync::Mutex<Host>) -> std::sync::MutexGuard<'_, Host> {
+    host.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// One order, start to end: checked and reserved under the lock, worked
+/// outside it, written down under it again, called `what` when it worked
+/// if not the order's own event
+pub fn work_as(host: &std::sync::Mutex<Host>, what: Option<&'static str>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<Value, String> {
+    let job = begin(&mut lock(host))?;
+    let id = job.order.id().to_string();
+    let what = what.or_else(|| crate::now::event_of(job.order.verb()));
+    let done = job.run();
+    lock(host).finish(&id, what, done)
 }
 
 pub fn dirs(c: &Config, id: &str) -> Dirs {
@@ -497,8 +520,10 @@ impl Job {
             Order::Stop { .. } => {
                 let mut r = self.known()?;
                 self.shut_down(&r, 90);
-                r.running = false;
-                Ok((Change::Set(r), json!({"stopped": self.id()})))
+                // asleep, it still counts as running for the box's room
+                r.running = self.sleep;
+                r.asleep = self.sleep;
+                Ok((Change::Set(r), json!({"stopped": self.id(), "asleep": self.sleep})))
             }
             Order::SaveNow { .. } => self.save_now(self.known()?),
             Order::Resize { settings } => self.resize(self.known()?, settings),
@@ -508,6 +533,7 @@ impl Job {
                 self.shut_down(&r, 90);
                 fs::rename(self.dirs().disks, self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
                 r.running = false;
+                r.asleep = false;
                 r.trashed = Some(now());
                 Ok((Change::Set(r), json!({"trashed": self.id()})))
             }
@@ -625,6 +651,7 @@ impl Job {
             saves: 0,
             trashed: None,
             events: vec![],
+            asleep: false,
         };
         Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
     }
@@ -681,6 +708,7 @@ impl Job {
             return Err(e);
         }
         r.running = true;
+        r.asleep = false;
         Ok((Change::Set(r), json!({"running": self.id()})))
     }
 
@@ -746,7 +774,8 @@ impl Job {
     }
 
     fn rebuild(&self, mut r: Record, os: Option<Os>, wipe: bool) -> Result<(Change, Value), String> {
-        let was = r.running;
+        // an asleep game server stays asleep, on its new system disk
+        let was = r.running && !r.asleep;
         if let Some(os) = os {
             r.settings.os = os;
         }
@@ -773,7 +802,7 @@ impl Job {
         made?;
         r.generation += 1;
         r.backing = backing;
-        r.running = false;
+        r.running = r.asleep;
         let answer = json!({"rebuilt": self.id(), "kept_home": !wipe});
         if was {
             return self.start(r).map(|(c, _)| (c, answer));

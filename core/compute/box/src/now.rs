@@ -30,7 +30,7 @@ const SAMPLE: Duration = Duration::from_millis(300);
 pub struct Event {
     pub at: u64,
     /// created, started, stopped, rebuilt, resized, trashed, restored,
-    /// box-restarted, box-updated, or failed (with why)
+    /// box-restarted, box-updated, asleep, woke, or failed (with why)
     pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
@@ -141,6 +141,7 @@ impl Now {
         let mut v = json!({
             "running": running,
             "wanted": record.running,
+            "asleep": record.asleep,
             "cpuMillis": record.settings.cpu_millis,
             "memory": { "used": null, "total": record.settings.memory },
             "root": null,
@@ -260,7 +261,7 @@ mod tests {
         let c: crate::computer::Computer = serde_json::from_value(json!({ "id": "0123456789abcdef", "name": "dev", "os": "nixos",
             "cpuMillis": 1000, "memory": 1u64 << 30, "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "any" })).unwrap();
         let mut r = Record { settings: c, user: "dana".into(), ssh_keys: vec![], uid: 1, generation: 1, backing: "/x".into(), running: true,
-            saves: 0, trashed: None, events: vec![] };
+            saves: 0, trashed: None, events: vec![], asleep: false };
         for i in 0..EVENTS + 5 {
             push(&mut r, "started", Some(format!("{i}\nnext")));
         }

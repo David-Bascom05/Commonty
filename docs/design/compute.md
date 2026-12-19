@@ -734,6 +734,22 @@ Built:
   8 asks at once. The page adds this device's own connections
   (`computers.connect`, the last 10 per computer, in the device's folder).
 
+- Game servers on a box (built 2026-12-19, games.md): a computer whose OS
+  is `games`, its image `games.qcow2` built by boxes like NixOS's
+  (`compute-image-games`: the game guest on what every computer's image has,
+  `core/compute/images/computer.nix`; no login, no sshd; the runner's state
+  and the server's folder on /home, so a rebuild keeps them). Its QEMU has a
+  second virtio-serial port, the game channel, and nothing else differs. The
+  owner's settings for it are kept root-only beside its disks (`game.json`);
+  its spec is made from them and the bundled catalogue and given to its
+  runner whenever the runner says it has none, which is after each start.
+  The box reads each running server's status every 5 seconds; when its
+  runner says auto-stop stopped the game, the box copies the newest backup
+  out beside the disks (at most 2 GiB), shuts the VM down and marks it
+  asleep (event `asleep`): the owner's word stays running, so it keeps its
+  room, but a box restart does not start it. A wake starts it (`woke`); an
+  owner's stop or start clears asleep.
+
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
 another box, a computer that stops on its own (a crash, the guest's own
@@ -786,6 +802,40 @@ stable, and changes are noted here.
 - `commonty_compute_box::now` and `now.sock` (`{"node":"name.owner"}`,
   one line each way), and `commonty_storage_net::compute_now::ALPN`: what
   a computer is doing now, for its owner's devices.
+- The game channel (`qemu::Dirs::game`, `qemu::GAME_PORT`): a game
+  server's QEMU gets `-chardev socket,id=game,path=<vm dir>/game.sock,server=on,wait=off`
+  and `-device virtserialport,chardev=game,name=commonty.game.0`; in the
+  guest the runner serves `/dev/virtio-ports/commonty.game.0` with the
+  JSON lines of its control socket (`commonty_games_runner::control::Request`),
+  one request a line, its answer a line carrying the request's `id`. The box
+  is the only client, through a pipe running as the computer's user, one
+  request at a time per server, each with a deadline (30 s, 180 s for stop,
+  save, rollback and backups) and its answer at most 8 MiB. The box sends
+  `{"do":"spec","spec":<commonty_games_core::spec::Spec>}`; `status`
+  answers `spec` (false until one came), `status`, `want_running` and
+  `asleep`; `backups`, `backup-read {save, offset}` and `backup-write
+  {offset, bytes_b64, end}` move a backup as a zip archive 4 MiB at a time;
+  `rollback {save}` keeps the world as it is, puts the save back and starts
+  the game again.
+- `wake.sock` beside now.sock (the same group): `{"node":"name.owner"}`
+  starts the game server carrying that node if, and only if, it is asleep
+  on this box, never one its owner stopped; asks while a wake is under way
+  are the same wake. Answers `{"ok":{"waking":true}}` at once (the start
+  runs on) or `{"error":...}`. `commonty-compute-box wake CONFIG` asks it.
+- `game.sock` beside now.sock (the same group): one line each way,
+  `{"node":"name.owner","req":<runner request>}`, passed to that server's
+  runner (any request but `spec`; `status` of a server whose VM is off is
+  the box's: `vm`, `asleep`, `want_running`; a running one's says `vm` and,
+  without settings, `waiting: "no settings yet"`), or
+  `{"node":"name.owner","box":<verb>}` with `{"do":"configure","settings":<commonty_games_core::spec::Settings>}`
+  (checked, kept; answers what `settings` does), `{"do":"settings"}` (the
+  form's values, the server's credentials apart in `secrets` for its owner
+  only, update on start, auto-stop and the backup interval),
+  `{"do":"backups"}`, `{"do":"backup-get","save":N,"offset":O}` and
+  `{"do":"backup-put","offset":O,"bytes_b64":...,"end":B}`. An asleep
+  server's backups are the copy the box took out. At most 8 asks at once, a
+  line at most 8 MiB. Who may ask what is the caller's to decide
+  (commonty-games-core's access); the socket is its group's only.
 - The app's image picker (`imagePicker(list, value, onchange)` in
   `app/web/screens/computers/computers.js`): a list of `{id, name, base}`,
   the chosen `id` as the element's `value`; the window's `computers` list

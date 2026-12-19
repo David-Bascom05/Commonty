@@ -1,8 +1,9 @@
 //! What the host asks of the runner, one JSON request a line on its control
-//! socket, and the server's life between asks: install, configure, start,
-//! retry, save on a period, stop when empty. Who may ask what is decided by
-//! the host from the server's record (commonty-games-core's access); the
-//! socket is the host's alone.
+//! socket or the VM's game channel (serve.rs), and the server's life between
+//! asks: install, configure, start, retry, back the world up on a period,
+//! stop when empty (asleep, for the box to stop the VM). Who may ask what is
+//! decided by the host from the server's record (commonty-games-core's
+//! access); the socket and the channel are the host's alone.
 use crate::confined::Folder;
 use crate::game::Server;
 use crate::rcon::Rcon;
@@ -11,13 +12,16 @@ use commonty_games_core::idle::{AutoStop, Decision, Watch};
 use commonty_games_core::state::Status;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io::{Read, Seek, Write};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "kebab-case")]
 pub enum Request {
+    // the box's, once a boot: taken by serve.rs before anything else
+    Spec { spec: Box<crate::game::Spec> },
     Status,
     Console { after: u64 },
     Command { line: String },
@@ -36,7 +40,18 @@ pub enum Request {
     ModSwitch { name: String, on: bool },
     ModRemove { name: String },
     AutoStop { enabled: bool, after_secs: u64 },
+    // the saves kept here, read out and put in a piece at a time, and one
+    // put back over the world with the server stopped and started again
+    Backups,
+    BackupRead { save: u64, offset: u64 },
+    BackupWrite { offset: u64, bytes_b64: String, end: bool },
+    Rollback { save: u64 },
 }
+
+/// A piece of a backup's archive, either way
+pub const PIECE: u64 = 4 << 20;
+const OUT: &str = "out.zip";
+const IN: &str = "in.zip";
 
 pub struct Control {
     pub server: Arc<Server>,
@@ -46,7 +61,12 @@ pub struct Control {
     watch: Mutex<Watch>,
     // the owner's word: run, or stay stopped
     pub want: Mutex<bool>,
+    // auto-stop stopped the game: the box stops the VM, and a join wakes it
+    pub asleep: AtomicBool,
     lock: Mutex<()>,
+    // the backup archives on their way out and in, beside the saves
+    transfer: Folder,
+    outbox: Mutex<Option<u64>>,
 }
 
 fn now() -> u64 {
@@ -54,17 +74,24 @@ fn now() -> u64 {
 }
 
 impl Control {
-    pub fn new(server: Arc<Server>, saves: Folder) -> Control {
+    pub fn new(server: Arc<Server>, saves: Folder) -> std::io::Result<Control> {
         let last = saves.top().unwrap_or_default().iter().filter_map(|d| d.parse::<u64>().ok()).max().unwrap_or(0);
-        Control {
+        let transfer = Folder::open(&server.layout.state.join("transfer"))?;
+        let _ = transfer.remove(OUT);
+        let _ = transfer.remove(IN);
+        let auto = server.spec.auto_stop;
+        Ok(Control {
             server,
             saves,
             next_save: AtomicU64::new(last + 1),
-            auto: Mutex::new(AutoStop::default()),
+            auto: Mutex::new(AutoStop { after_secs: auto.after_secs.max(60), ..auto }),
             watch: Mutex::new(Watch::started(now())),
             want: Mutex::new(true),
+            asleep: AtomicBool::new(false),
             lock: Mutex::new(()),
-        }
+            transfer,
+            outbox: Mutex::new(None),
+        })
     }
 
     fn rcon(&self) -> Option<Rcon> {
@@ -119,6 +146,89 @@ impl Control {
         }
         let n = self.next_save.fetch_add(1, Ordering::SeqCst);
         let (n, files) = world::save(&self.server.spec.game, &self.server.folder, &self.saves, n).map_err(|e| e.to_string())?;
+        world::prune(&self.saves, world::KEEP_LOCAL).map_err(|e| e.to_string())?;
+        Ok(json!({"save": n, "files": files}))
+    }
+
+    /// The world copied out as it is, the game stopped, save n put back and
+    /// the game started again. The copy made first keeps save n here.
+    fn rollback(&self, n: u64) -> Result<Value, String> {
+        let game = &self.server.spec.game;
+        if !self.saves.exists(&format!("{n:012}/.complete")) {
+            return Err("no complete save by that number".into());
+        }
+        *self.want.lock().unwrap() = false;
+        let before = {
+            let _one = self.lock.lock().unwrap();
+            self.server.stop();
+            let b = self.next_save.fetch_add(1, Ordering::SeqCst);
+            world::save(game, &self.server.folder, &self.saves, b).map_err(|e| e.to_string())?;
+            let files = world::restore(game, &self.server.folder, &self.saves, n).map_err(|e| e.to_string())?;
+            world::prune(&self.saves, world::KEEP_LOCAL + 1).map_err(|e| e.to_string())?;
+            json!({"before": b, "files": files})
+        };
+        self.asleep.store(false, Ordering::SeqCst);
+        *self.want.lock().unwrap() = true;
+        Ok(before)
+    }
+
+    /// A piece of save n's archive from `offset`; the archive is made when
+    /// the first piece is asked for.
+    fn backup_read(&self, n: u64, offset: u64) -> Result<Value, String> {
+        let io = |e: std::io::Error| e.to_string();
+        let mut out = self.outbox.lock().unwrap();
+        if offset == 0 || *out != Some(n) {
+            if offset != 0 {
+                return Err("read a backup from its start".into());
+            }
+            *out = None;
+            let f = self.transfer.create(OUT).map_err(io)?;
+            world::archive(&self.saves, n, f).map_err(io)?;
+            *out = Some(n);
+        }
+        let mut f = self.transfer.open_file(OUT, false).map_err(io)?;
+        let total = f.seek(std::io::SeekFrom::End(0)).map_err(io)?;
+        if offset > total {
+            return Err("past the backup's end".into());
+        }
+        f.seek(std::io::SeekFrom::Start(offset)).map_err(io)?;
+        let mut piece = Vec::new();
+        f.take(PIECE).read_to_end(&mut piece).map_err(io)?;
+        let end = offset + piece.len() as u64 >= total;
+        if end {
+            *out = None;
+            let _ = self.transfer.remove(OUT);
+        }
+        Ok(json!({"save": n, "offset": offset, "total": total, "bytes_b64": base64_encode(&piece), "end": end}))
+    }
+
+    /// A piece of an archive coming in at `offset`; the last one makes it a
+    /// new save, to roll back to.
+    fn backup_write(&self, offset: u64, bytes_b64: &str, end: bool) -> Result<Value, String> {
+        let io = |e: std::io::Error| e.to_string();
+        let bytes = base64_decode(bytes_b64).ok_or("not base64")?;
+        if bytes.len() as u64 > PIECE {
+            return Err("a piece is at most 4 MiB".into());
+        }
+        let mut f = if offset == 0 { self.transfer.create(IN) } else { self.transfer.open_file(IN, true) }.map_err(|_| "put a backup from its start".to_string())?;
+        let have = f.seek(std::io::SeekFrom::End(0)).map_err(io)?;
+        if have != offset {
+            return Err(format!("the backup so far is {have} bytes, not {offset}"));
+        }
+        if have + bytes.len() as u64 > world::ARCHIVE_MAX {
+            let _ = self.transfer.remove(IN);
+            return Err("a backup too large to put back".into());
+        }
+        f.write_all(&bytes).map_err(io)?;
+        if !end {
+            return Ok(json!({"offset": have + bytes.len() as u64}));
+        }
+        f.rewind().map_err(io)?;
+        let _one = self.lock.lock().unwrap();
+        let n = self.next_save.fetch_add(1, Ordering::SeqCst);
+        let put = world::put(&self.saves, n, f);
+        let _ = self.transfer.remove(IN);
+        let files = put.map_err(io)?;
         Ok(json!({"save": n, "files": files}))
     }
 
@@ -131,7 +241,9 @@ impl Control {
         let game = &s.spec.game;
         let io = |e: std::io::Error| e.to_string();
         Ok(match req {
-            Request::Status => json!({"status": s.status(), "want_running": *self.want.lock().unwrap()}),
+            Request::Spec { .. } => json!({"held": true}),
+            Request::Status => json!({"spec": true, "status": s.status(), "want_running": *self.want.lock().unwrap(),
+                "asleep": self.asleep.load(Ordering::SeqCst)}),
             Request::Console { after } => {
                 let (lines, next) = s.console.since(after);
                 json!({"lines": lines, "next": next})
@@ -151,6 +263,10 @@ impl Control {
             }
             Request::Save => self.save()?,
             Request::Saves => json!({"saves": self.saves.top().map_err(io)?}),
+            Request::Backups => json!({"backups": world::backups(&self.saves).map_err(io)?}),
+            Request::BackupRead { save, offset } => self.backup_read(save, offset)?,
+            Request::BackupWrite { offset, bytes_b64, end } => self.backup_write(offset, &bytes_b64, end)?,
+            Request::Rollback { save } => self.rollback(save)?,
             Request::Restore { save } => {
                 if s.status() != Status::Stopped {
                     return Err("stop the server before putting a save back".into());
@@ -159,12 +275,14 @@ impl Control {
             }
             Request::Stop => {
                 *self.want.lock().unwrap() = false;
+                self.asleep.store(false, Ordering::SeqCst);
                 let _ = self.save();
                 s.stop();
                 json!({"status": s.status()})
             }
             Request::Start => {
                 *self.want.lock().unwrap() = true;
+                self.asleep.store(false, Ordering::SeqCst);
                 json!({"status": s.status()})
             }
             Request::Mods => json!({"mods": mods::list(&s.folder, self.mods_of()?).map_err(io)?}),
@@ -241,9 +359,22 @@ impl Control {
                 self.server.console.push("== nobody on: saving and stopping");
                 let _ = self.handle(Request::Stop);
                 self.server.mark(Status::Stopped);
+                self.asleep.store(true, Ordering::SeqCst);
             }
         }
     }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            out.push(if i <= c.len() { A[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
 }
 
 fn base64_decode(s: &str) -> Option<Vec<u8>> {
@@ -277,9 +408,13 @@ mod tests {
     use commonty_games_core::catalogue::bundled;
 
     fn control(dir: &std::path::Path, rcon_port: Option<u16>) -> Arc<Control> {
+        control_with(dir, rcon_port, "There are 1 of a max of 20 players online: sam")
+    }
+
+    fn control_with(dir: &std::path::Path, rcon_port: Option<u16>, list: &str) -> Arc<Control> {
         let mut game = bundled().game("minecraft").unwrap().clone();
         game.recipe.install = "mkdir -p world; echo v1 > world/level.dat".into();
-        game.recipe.startup = "echo Done; while read l; do case \"$l\" in 'save-all flush') echo 'Saved the game';; list) echo 'There are 1 of a max of 20 players online: sam';; stop) exit 0;; *) echo \"? $l\";; esac; done".into();
+        game.recipe.startup = format!("echo Done; while read l; do case \"$l\" in 'save-all flush') echo 'Saved the game';; list) echo '{list}';; stop) exit 0;; *) echo \"? $l\";; esac; done");
         game.recipe.ready = Some("Done".into());
         game.recipe.files = json!({});
         game.ports.insert("SERVER_PORT".into(), 0);
@@ -293,10 +428,10 @@ mod tests {
             }
             None => game.rcon = None,
         }
-        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024 };
+        let spec = Spec { game, env, update_on_start: false, memory_mib: 1024, auto_stop: Default::default(), backup_every_secs: 3600 };
         let layout = Layout { state: dir.join("state"), server: dir.join("server"), wrap: vec![], xvfb: None };
         let server = Arc::new(Server::new(spec, layout).unwrap());
-        Arc::new(Control::new(server, Folder::open(&dir.join("saves")).unwrap()))
+        Arc::new(Control::new(server, Folder::open(&dir.join("saves")).unwrap()).unwrap())
     }
 
     #[test]
@@ -339,8 +474,75 @@ mod tests {
     }
 
     #[test]
+    fn backups_out_and_in_by_pieces_and_a_rollback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control(tmp.path(), None);
+        let runner = c.clone();
+        std::thread::spawn(move || runner.run(Duration::from_secs(3600)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.server.status() != Status::Running {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let first = c.handle(Request::Save).unwrap()["save"].as_u64().unwrap();
+        let list = c.handle(Request::Backups).unwrap();
+        assert_eq!(list["backups"][0]["save"], first);
+        // out, a piece at a time, from the start only
+        assert!(c.handle(Request::BackupRead { save: first, offset: 10 }).is_err());
+        let mut zip = Vec::new();
+        loop {
+            let p = c.handle(Request::BackupRead { save: first, offset: zip.len() as u64 }).unwrap();
+            zip.extend(base64_decode(p["bytes_b64"].as_str().unwrap()).unwrap());
+            if p["end"] == true {
+                assert_eq!(p["total"], zip.len());
+                break;
+            }
+        }
+        // in, a piece at a time, each where the last ended
+        let (a, b) = zip.split_at(zip.len() / 2);
+        assert!(c.handle(Request::BackupWrite { offset: 5, bytes_b64: base64_encode(a), end: false }).is_err());
+        c.handle(Request::BackupWrite { offset: 0, bytes_b64: base64_encode(a), end: false }).unwrap();
+        assert!(c.handle(Request::BackupWrite { offset: 1, bytes_b64: base64_encode(b), end: true }).is_err());
+        let put = c.handle(Request::BackupWrite { offset: a.len() as u64, bytes_b64: base64_encode(b), end: true }).unwrap();
+        let back = put["save"].as_u64().unwrap();
+        assert!(back > first);
+        std::fs::write(tmp.path().join("server/world/level.dat"), "v2").unwrap();
+        let r = c.handle(Request::Rollback { save: back }).unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.path().join("server/world/level.dat")).unwrap(), "v1\n");
+        // the world before the rollback was kept, and the game runs again
+        assert!(c.handle(Request::Backups).unwrap()["backups"].as_array().unwrap().iter().any(|b| b["save"] == r["before"]));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while c.server.status() != Status::Running {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(c.handle(Request::Rollback { save: 999 }).is_err());
+    }
+
+    #[test]
+    fn auto_stop_says_asleep() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = control_with(tmp.path(), None, "There are 0 of a max of 20 players online:");
+        assert_eq!(*c.auto.lock().unwrap(), AutoStop::default(), "the spec's rule");
+        *c.auto.lock().unwrap() = AutoStop { enabled: true, after_secs: 0 };
+        let runner = c.clone();
+        std::thread::spawn(move || runner.run(Duration::from_secs(3600)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(40);
+        while c.handle(Request::Status).unwrap()["asleep"] != true {
+            assert!(std::time::Instant::now() < deadline, "{:?}", c.server.status());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert_eq!(c.server.status(), Status::Stopped);
+        c.handle(Request::Start).unwrap();
+        assert_eq!(c.handle(Request::Status).unwrap()["asleep"], false);
+    }
+
+    #[test]
     fn base64() {
         assert_eq!(base64_decode("aGVsbG8=").unwrap(), b"hello");
+        for raw in [&b""[..], b"a", b"ab", b"abc", b"\xff\x00\x10\x80"] {
+            assert_eq!(base64_decode(&base64_encode(raw)).unwrap(), raw);
+        }
         assert_eq!(base64_decode("aGk").unwrap(), b"hi");
         assert!(base64_decode("a$").is_none());
     }

@@ -5705,6 +5705,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-games-core";
+            packageId = "commonty-games-core";
+          }
+          {
             name = "hex";
             packageId = "hex";
           }
