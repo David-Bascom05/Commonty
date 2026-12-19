@@ -1339,6 +1339,12 @@ impl Engine {
                     }
                 }
             }
+            // a ban's terminal purge: its computers purged at once
+            for p in &accounts.policies {
+                if matches!(p.status, commonty_accounts_core::policy::Status::Purged { .. }) {
+                    e.compute.purge_banned(&p.account, now);
+                }
+            }
             e.state.authority_until = e.state.authority_until.max(until);
             let canceled: Vec<_> = e.state.jobs.iter()
                 .filter(|(_, j)| !matches!(j.status, JobStatus::Accepted | JobStatus::Canceled))

@@ -132,6 +132,9 @@ pub struct Kept {
     pub closing: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub trashed_by_close: bool,
+    /// its box said it took the closing delete (noted its start)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub closing_confirmed: bool,
     /// what its box said when the last order failed, until one succeeds
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub failed: String,
@@ -530,6 +533,7 @@ impl Computers {
                 purging: false,
                 closing: false,
                 trashed_by_close: false,
+                closing_confirmed: false,
                 failed: String::new(),
                 root_bytes: ask.root_bytes,
                 home_bytes: ask.home_bytes,
@@ -576,6 +580,9 @@ impl Computers {
                 None => {
                     k.failed.clear();
                     k.unmade = false;
+                    if what == "delete" && v["closing"] == true && k.closing {
+                        k.closing_confirmed = true;
+                    }
                     // its box runs it now, unless a later order is on its way
                     let later = orders.waiting.iter().any(|w| w.order.contains(&format!("\"{id}\"")));
                     if what == "start" && !later {
@@ -600,14 +607,18 @@ impl Computers {
                         }
                         // whether it runs is not known: never said to
                         "create" | "start" => k.running = false,
-                        "purge" => k.purging = false,
+                        "purge" => {
+                            k.purging = false;
+                            // a closed purge the box cannot do as things are
+                            // (it never noted the close, or it is not in
+                            // Trash): the closing delete goes again first
+                            if v["closed"] == true && !k.failed.contains("not 90 days") {
+                                k.closing_confirmed = false;
+                            }
+                        }
                         // a close's Trash refused: sent again at the next call
                         "delete" if v["closing"] == true => {
-                            if k.trashed_by_close {
-                                k.trashed = 0;
-                            }
-                            k.closing = false;
-                            k.trashed_by_close = false;
+                            k.closing_confirmed = false;
                         }
                         _ => {}
                     }
@@ -651,6 +662,8 @@ impl Computers {
                 return Ok(k);
             }
             "restore" | "purge" if !in_trash => return Err("that computer is not in Trash".into()),
+            // only a restore of the account takes a close's Trash back
+            "restore" if k.closing => return Err("its account is closed: restore the account".into()),
             "start" if k.unmade => return Err("its box could not make it: delete it and make another".into()),
             "restore" if k.unmade => return Err("its box could not make it: purge it".into()),
             "start" => (true, 0, false),
@@ -671,11 +684,22 @@ impl Computers {
         Ok(k)
     }
 
+    // whether an order for computer `id` with `what` (and `flag`, if any)
+    // still waits for its box: one lost on the way goes after WAIT, and is
+    // sent again then
+    fn waiting(&self, k: &Kept, id: &str, what: &str, flag: Option<&str>) -> bool {
+        self.boxes.get(&k.box_id.to_string()).is_some_and(|o| o.waiting.iter().any(|w| {
+            serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
+                v["id"] == id && v["do"] == what && flag.is_none_or(|f| v[f] == true)
+            })
+        }))
+    }
+
     /// A closed account's computers (accounts.md, Closing an account): each
     /// put in its box's Trash (one there already stays), the box noting by
-    /// signed time when it first heard. Sent once per computer; a box that
-    /// refused it is asked again at the next call. The close's first sight
-    /// here is kept, for the purge.
+    /// signed time when it first heard. Sent again until its box says it took
+    /// it, whenever none waits. The close's first sight here is kept, for
+    /// the purge.
     pub fn close_owner(&mut self, owner: &[u8; 32], index: u64, now: u64) {
         let owner_hex = hex::encode(owner);
         match self.closed_seen.get(&owner_hex) {
@@ -684,14 +708,17 @@ impl Computers {
                 self.closed_seen.insert(owner_hex.clone(), (index, now));
             }
         }
-        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && !k.closing && !k.purging).map(|(id, _)| id.clone()).collect();
+        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && !k.closing_confirmed && !k.purging).map(|(id, _)| id.clone()).collect();
         for id in ids {
             let k = self.kept[&id].clone();
+            if self.waiting(&k, &id, "delete", Some("closing")) {
+                continue;
+            }
             if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "delete", "id": id, "closing": true }), now).is_err() {
                 continue;
             }
-            let by_close = k.trashed == 0;
-            let trashed = if by_close { now.max(1) } else { k.trashed };
+            let by_close = k.trashed_by_close || k.trashed == 0;
+            let trashed = if k.trashed == 0 { now.max(1) } else { k.trashed };
             self.kept.insert(id, Kept { running: false, trashed, closing: true, trashed_by_close: by_close, ..k });
         }
     }
@@ -705,33 +732,65 @@ impl Computers {
         let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && k.closing && !k.purging).map(|(id, _)| id.clone()).collect();
         for id in ids {
             let k = self.kept[&id].clone();
+            let cleared = Kept { closing: false, trashed_by_close: false, closing_confirmed: false, ..k.clone() };
             if k.trashed_by_close && self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "restore", "id": id }), now).is_ok() {
-                self.kept.insert(id, Kept { trashed: 0, closing: false, trashed_by_close: false, ..k });
+                self.kept.insert(id, Kept { trashed: 0, ..cleared });
             } else {
-                self.kept.insert(id, Kept { closing: false, trashed_by_close: false, ..k });
+                self.kept.insert(id, cleared);
             }
         }
     }
 
     /// An expired account's computers purged on their boxes (disks, key and
     /// user freed), once this controller saw the close CLOSE_SECONDS ago by
-    /// its own clock; each box purges only once signed time agrees with it
-    /// too, else it refuses and is asked again at the next call. Returns how
-    /// many were sent off.
+    /// its own clock and the box took the closing delete; each box purges
+    /// only once signed time agrees too, else it refuses and is asked again.
+    /// Sent again whenever none waits. Returns how many were sent off.
     pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize {
         let owner_hex = hex::encode(owner);
         let Some((_, seen)) = self.closed_seen.get(&owner_hex).copied() else { return 0 };
         if now < seen.saturating_add(commonty_accounts_worker::closing::CLOSE_SECONDS) {
             return 0;
         }
-        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && k.closing && !k.purging).map(|(id, _)| id.clone()).collect();
+        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && k.closing_confirmed).map(|(id, _)| id.clone()).collect();
         let mut sent = 0;
         for id in ids {
             let k = self.kept[&id].clone();
+            if self.waiting(&k, &id, "purge", None) {
+                continue;
+            }
             if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "purge", "id": id, "closed": true }), now).is_err() {
                 continue;
             }
             self.kept.insert(id, Kept { purging: true, ..k });
+            sent += 1;
+        }
+        sent
+    }
+
+    /// A ban's terminal purge (an admin's signed decision, accounts.md,
+    /// Bans): every computer of the account put in Trash and purged at once.
+    /// Sent again whenever none waits. Returns how many were sent off.
+    pub fn purge_banned(&mut self, owner: &[u8; 32], now: u64) -> usize {
+        let owner_hex = hex::encode(owner);
+        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex).map(|(id, _)| id.clone()).collect();
+        let mut sent = 0;
+        for id in ids {
+            let k = self.kept[&id].clone();
+            if self.waiting(&k, &id, "purge", None) {
+                continue;
+            }
+            if k.trashed == 0 && !k.unmade && !self.waiting(&k, &id, "delete", None)
+                && self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "delete", "id": id }), now).is_err()
+            {
+                continue;
+            }
+            let trashed = if k.trashed == 0 { now.max(1) } else { k.trashed };
+            if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "purge", "id": id }), now).is_err() {
+                self.kept.insert(id, Kept { running: false, trashed, ..k });
+                continue;
+            }
+            self.kept.insert(id, Kept { running: false, trashed, purging: true, ..k });
             sent += 1;
         }
         sent
@@ -963,13 +1022,86 @@ mod tests {
         assert!(!c.kept[three].unmade && c.kept[three].running);
     }
 
+    // what box 4 is asked from `from` on, and its answers to them all
+    fn sent(c: &Computers, from: usize) -> Vec<serde_json::Value> {
+        c.boxes["4"].waiting[from..].iter().map(|w| serde_json::from_str(&w.order).unwrap()).collect()
+    }
+    fn answer_all(c: &mut Computers, error: Option<&str>) {
+        let done: Vec<Done> = c.boxes["4"].waiting.iter().map(|w| Done { seq: w.seq, error: error.map(String::from), unknown: false }).collect();
+        for chunk in done.chunks(MOST_DONE) {
+            c.outcomes(4, chunk).unwrap();
+        }
+    }
+
     // a closed account's computers: each to Trash with the box noting when
-    // (one in Trash stays); restored, back out; closed again and expired,
-    // purged only once the controller saw the close 90 days ago, and the
-    // purge says it is a closed account's, for the box's own signed time
+    // (one in Trash stays), sent again until the box says it took it; not
+    // restored by hand meanwhile; restored with the account, back out;
+    // closed again and expired, purged only once the controller saw the
+    // close 90 days ago and the box took the delete, and a closed purge the
+    // box cannot do sends the delete again
     #[test]
     fn a_closed_accounts_computers_go_to_trash_and_are_purged_after_its_days() {
         use commonty_accounts_worker::closing::CLOSE_SECONDS;
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let (me, other) = ([1u8; 32], [2u8; 32]);
+        let (dev, old) = ("0123456789abcdef", "1123456789abcdef");
+        c.create(&me, "Alice", &ask(dev, "dev"), &on, 100).unwrap();
+        c.create(&me, "Alice", &ask(old, "old"), &on, 100).unwrap();
+        c.create(&other, "Bob", &ask("2123456789abcdef", "bobs"), &on, 100).unwrap();
+        c.change(&me, old, "delete", 150).unwrap();
+        answer_all(&mut c, None);
+        let n = c.boxes["4"].waiting.len();
+        c.close_owner(&me, 7, 200);
+        c.close_owner(&me, 7, 201);
+        assert_eq!(sent(&c, n), vec![
+            serde_json::json!({ "do": "delete", "id": dev, "closing": true }),
+            serde_json::json!({ "do": "delete", "id": old, "closing": true }),
+        ], "once while waiting");
+        assert!(!c.kept["2123456789abcdef"].closing);
+        assert!(c.change(&me, dev, "restore", 202).is_err(), "only restoring the account undoes it");
+        // the orders lost on the way: sent again once they lapse
+        c.forget(201 + WAIT);
+        let n = c.boxes["4"].waiting.len();
+        c.close_owner(&me, 7, 201 + WAIT);
+        assert_eq!(sent(&c, n).len(), 2);
+        answer_all(&mut c, None);
+        assert!(c.kept[dev].closing_confirmed && c.kept[old].closing_confirmed);
+        // restored: only what the close put in Trash comes back
+        let n = c.boxes["4"].waiting.len();
+        c.reopen_owner(&me, 300);
+        assert_eq!(sent(&c, n), vec![serde_json::json!({ "do": "restore", "id": dev })]);
+        assert!(c.kept[old].trashed > 0 && !c.kept[old].closing);
+        answer_all(&mut c, None);
+        // closed again at 1000 and expired
+        c.close_owner(&me, 9, 1000);
+        assert_eq!(c.purge_owner(&me, 1000 + CLOSE_SECONDS), 0, "not before the box took the delete");
+        answer_all(&mut c, None);
+        assert_eq!(c.purge_owner(&me, 1000 + CLOSE_SECONDS - 1), 0, "nor before 90 days of this clock");
+        let n = c.boxes["4"].waiting.len();
+        assert_eq!(c.purge_owner(&me, 1000 + CLOSE_SECONDS), 2);
+        assert_eq!(sent(&c, n), vec![
+            serde_json::json!({ "do": "purge", "id": dev, "closed": true }),
+            serde_json::json!({ "do": "purge", "id": old, "closed": true }),
+        ]);
+        assert_eq!(c.purge_owner(&me, 2000 + CLOSE_SECONDS), 0, "once while waiting");
+        // signed time not there yet on the box: asked again later
+        answer_all(&mut c, Some("signed time is not 90 days past the close yet"));
+        assert!(c.kept[dev].closing_confirmed && !c.kept[dev].purging);
+        assert_eq!(c.purge_owner(&me, 2000 + CLOSE_SECONDS), 2);
+        // the box never noted the close: the delete goes again first
+        answer_all(&mut c, Some("this box never heard of the close: it purges nothing"));
+        assert!(!c.kept[dev].closing_confirmed);
+        let n = c.boxes["4"].waiting.len();
+        c.close_owner(&me, 9, 3000 + CLOSE_SECONDS);
+        assert_eq!(sent(&c, n).len(), 2);
+        assert_eq!(c.purge_owner(&other, u64::MAX), 0, "nobody else's");
+    }
+
+    // a ban's terminal purge: every computer to Trash and purged at once,
+    // nothing waiting for a close
+    #[test]
+    fn a_ban_purged_accounts_computers_are_purged_at_once() {
         let mut c = Computers::default();
         let on = cand(4, false, true);
         let (me, other) = ([1u8; 32], [2u8; 32]);
@@ -977,33 +1109,18 @@ mod tests {
         c.create(&me, "Alice", &ask("1123456789abcdef", "old"), &on, 100).unwrap();
         c.create(&other, "Bob", &ask("2123456789abcdef", "bobs"), &on, 100).unwrap();
         c.change(&me, "1123456789abcdef", "delete", 150).unwrap();
-        let orders = |c: &Computers, from: usize| -> Vec<serde_json::Value> {
-            c.boxes["4"].waiting[from..].iter().map(|w| serde_json::from_str(&w.order).unwrap()).collect()
-        };
+        answer_all(&mut c, None);
         let n = c.boxes["4"].waiting.len();
-        c.close_owner(&me, 7, 200);
-        c.close_owner(&me, 7, 201);
-        assert_eq!(orders(&c, n), vec![
-            serde_json::json!({ "do": "delete", "id": "0123456789abcdef", "closing": true }),
-            serde_json::json!({ "do": "delete", "id": "1123456789abcdef", "closing": true }),
+        assert_eq!(c.purge_banned(&me, 200), 2);
+        assert_eq!(sent(&c, n), vec![
+            serde_json::json!({ "do": "delete", "id": "0123456789abcdef" }),
+            serde_json::json!({ "do": "purge", "id": "0123456789abcdef" }),
+            serde_json::json!({ "do": "purge", "id": "1123456789abcdef" }),
         ]);
-        assert!(!c.kept["2123456789abcdef"].closing);
-        // restored: only what the close put in Trash comes back
-        let n = c.boxes["4"].waiting.len();
-        c.reopen_owner(&me, 300);
-        assert_eq!(orders(&c, n), vec![serde_json::json!({ "do": "restore", "id": "0123456789abcdef" })]);
-        assert!(c.kept["1123456789abcdef"].trashed > 0);
-        // closed again at 1000 and expired: no purge before 90 days of this clock
-        c.close_owner(&me, 9, 1000);
-        assert_eq!(c.purge_owner(&me, 1000 + CLOSE_SECONDS - 1), 0);
-        let n = c.boxes["4"].waiting.len();
-        assert_eq!(c.purge_owner(&me, 1000 + CLOSE_SECONDS), 2);
-        assert_eq!(orders(&c, n), vec![
-            serde_json::json!({ "do": "purge", "id": "0123456789abcdef", "closed": true }),
-            serde_json::json!({ "do": "purge", "id": "1123456789abcdef", "closed": true }),
-        ]);
-        assert_eq!(c.purge_owner(&me, 2000 + CLOSE_SECONDS), 0, "sent once");
-        assert_eq!(c.purge_owner(&other, u64::MAX), 0, "nobody else's");
+        assert_eq!(c.purge_banned(&me, 201), 0, "once while waiting");
+        answer_all(&mut c, None);
+        assert!(!c.kept.contains_key("0123456789abcdef") && !c.kept.contains_key("1123456789abcdef"));
+        assert!(c.kept.contains_key("2123456789abcdef"));
     }
 
     #[test]
