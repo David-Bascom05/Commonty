@@ -138,9 +138,8 @@ impl Closures {
         let mut changed = notes.len() != before;
         // written down before any challenge is made for it
         for c in closed {
-            let k = id(&c.storage, c.index);
-            if !notes.contains_key(&k) {
-                notes.insert(k, Note {
+            if let std::collections::btree_map::Entry::Vacant(v) = notes.entry(id(&c.storage, c.index)) {
+                v.insert(Note {
                     storage: hex(&c.storage),
                     index: c.index,
                     nonce: hex(&nonce()?),
