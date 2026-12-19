@@ -74,6 +74,14 @@ pub fn place_hash(fleet: &Key, account: &Key, repo: &Key, h: &Head) -> Key {
 }
 
 impl Visibility {
+    // an expired account's rows, from memory (closing.rs; the caller deletes
+    // them from storage)
+    pub fn forget(&mut self, account: &Key) {
+        self.heads.retain(|(a, _), _| a != account);
+        self.migrated.remove(account);
+        self.rate.remove(account);
+    }
+
     pub fn supply(&mut self, key: &str, value: Option<String>) {
         if let Some(rest) = key.strip_prefix(PREFIX) {
             let Some((a, r)) = rest.split_once(':') else { return };
