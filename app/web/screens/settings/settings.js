@@ -1079,7 +1079,7 @@ export const closedAccount = {
       el("c-button", { label: "Download everything", variant: "secondary", full: true, onclick: async (e) => {
         e.preventDefault();
         try {
-          const r = await invoke("manage", { action: { do: "exportAll" } });
+          const r = await invoke("manage", { action: { do: "exportAll", pin: status.needsPin ? take("again") : null } });
           if (r.pending) toast(r.pending);
         } catch (err) { fail(err); }
       } }),

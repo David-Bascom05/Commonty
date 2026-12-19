@@ -1725,7 +1725,7 @@ impl Device {
                     ..Step::default()
                 }
             }
-            Manage::ExportAll => return Err("pick where to save everything in the app's dialog".into()),
+            Manage::ExportAll { .. } => return Err("pick where to save everything in the app's dialog".into()),
             Manage::RestoreAccount { pin } => {
                 self.ask_again(pin)?;
                 raced(|| users.restore_account(&account, &Speak(me.as_ref())))?;

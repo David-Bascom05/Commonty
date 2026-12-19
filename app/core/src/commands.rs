@@ -368,8 +368,8 @@ pub enum Manage {
     /// a closed account opened again, within its 90 days, from this device
     RestoreAccount { pin: Option<Zeroizing<String>> },
     /// everything in the account downloaded, into a folder the person picks
-    /// in the system's dialog (never named by the window)
-    ExportAll,
+    /// in the system's dialog (never named by the window); asks again first
+    ExportAll { pin: Option<Zeroizing<String>> },
 }
 
 /// The inbox (docs/design/email.md, Reading): one list with filters, a
