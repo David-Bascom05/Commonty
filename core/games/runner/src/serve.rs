@@ -125,19 +125,22 @@ impl Runner {
         }
     }
 
-    /// The game channel, served for good: a read of nothing means the box
-    /// is not on the other end (it closed its line), so it is opened again
-    /// a moment later.
+    /// The game channel, served for good, from one open of the port: what
+    /// the box sends while the guest has the port closed is dropped by the
+    /// guest's driver, so it is never closed. A read of nothing means the
+    /// box is not on the other end (it closed its line); it is read again a
+    /// moment later.
     pub fn serve_channel(self: &Arc<Self>, port: PathBuf) {
-        loop {
+        let f = loop {
             match std::fs::OpenOptions::new().read(true).write(true).open(&port) {
-                Ok(f) => match f.try_clone() {
-                    Ok(w) => self.serve_lines(f, w),
-                    Err(e) => eprintln!("{}: {e}", port.display()),
-                },
+                Ok(f) => break f,
                 Err(e) => eprintln!("{}: {e}", port.display()),
             }
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_secs(1));
+        };
+        loop {
+            self.serve_lines(&f, &f);
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
