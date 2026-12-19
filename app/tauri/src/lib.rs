@@ -62,11 +62,13 @@ mod updater;
 #[cfg(target_os = "android")]
 mod android;
 mod walk;
+mod crash;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
 mod walk_games;
 mod walk_computers;
+mod walk_crash;
 mod computers;
 mod images;
 mod walk_movies;
@@ -118,6 +120,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::crash,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -342,6 +345,11 @@ pub fn run() {
             let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // crash reports: caught only while the setting is on, never in
+            // the walk or the tests' made-up devices
+            if !walk::on() && !agenttest::on() && !frametest::on() {
+                crash::start(&dir, &settings);
+            }
             app.manage(device);
             app.manage(agent::Agent::default());
             agent::start(app.handle());

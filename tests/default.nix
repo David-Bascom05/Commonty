@@ -552,6 +552,16 @@ in
         cp ${../app/tauri/tauri.conf.json} site/app/tauri/tauri.conf.json
         chmod -R u+w site
         HOME=$TMPDIR REQUIRE_MINISIGN=1 node --test site/workers/site/worker.test.mjs
+        # crash reports (docs/design/app.md, Crash reports): the shape the app
+        # holds them to, never an IP address kept, gone before 90 days
+        mkdir -p crash/workers/crash crash/workers/unlock crash/app/core/src
+        cp ${../workers/crash/worker.js} crash/workers/crash/worker.js
+        cp ${../workers/crash/local.mjs} crash/workers/crash/local.mjs
+        cp ${../workers/crash/worker.test.mjs} crash/workers/crash/worker.test.mjs
+        cp ${../workers/crash/deploy.sh} crash/workers/crash/deploy.sh
+        cp ${../workers/unlock/worker.js} crash/workers/unlock/worker.js
+        cp ${../app/core/src/crash_fixture.json} crash/app/core/src/crash_fixture.json
+        HOME=$TMPDIR node --test crash/workers/crash/worker.test.mjs
         touch $out
       '';
 

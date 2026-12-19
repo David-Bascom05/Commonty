@@ -1,0 +1,498 @@
+{
+ "good": [
+  {
+   "v": 1,
+   "app": "0.13.0",
+   "commit": "b2c5825ac",
+   "platform": "linux",
+   "arch": "x86_64",
+   "os": "Ubuntu 24.04.3 LTS 6.8.0",
+   "kind": "panic",
+   "message": "index out of bounds: the len is 3 but the index is 5",
+   "at": "app/tauri/src/device.rs:120:9",
+   "frames": [
+    "+0x1a2b3c",
+    "+0x44"
+   ]
+  },
+  {
+   "v": 1,
+   "app": "0.13.0",
+   "commit": "b2c5825ac",
+   "platform": "linux",
+   "arch": "x86_64",
+   "os": "Ubuntu 24.04.3 LTS 6.8.0",
+   "kind": "crash",
+   "message": "SIGSEGV",
+   "at": "",
+   "frames": []
+  },
+  {
+   "v": 1,
+   "app": "0.13.0",
+   "commit": "b2c5825ac",
+   "platform": "android",
+   "arch": "aarch64",
+   "os": "Android 15",
+   "kind": "java",
+   "message": "java.lang.IllegalStateException",
+   "at": "",
+   "frames": [
+    "org.commonty.app.Phone.save:42"
+   ]
+  },
+  {
+   "v": 1,
+   "app": "0.13.0",
+   "commit": "unknown",
+   "platform": "windows",
+   "arch": "x86_64",
+   "os": "Windows 10.0.22631",
+   "kind": "crash",
+   "message": "EXCEPTION_ACCESS_VIOLATION",
+   "at": "",
+   "frames": [
+    "+0x1a2b3c",
+    "+0x44"
+   ]
+  },
+  {
+   "v": 1,
+   "app": "0.13.0",
+   "commit": "b2c5825ac",
+   "platform": "linux",
+   "arch": "x86_64",
+   "os": "Ubuntu 24.04.3 LTS 6.8.0",
+   "kind": "panic",
+   "message": "called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: … }",
+   "at": "tokio-1.48.0/src/runtime/park.rs:12",
+   "frames": [
+    "+0x1a2b3c",
+    "+0x44"
+   ]
+  }
+ ],
+ "bad": [
+  {
+   "why": "another format",
+   "report": {
+    "v": 2,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a version",
+   "report": {
+    "v": 1,
+    "app": "0.13",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a commit",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "main",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a platform",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "ios",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a kind",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "usage",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a machine's name",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu\nann-laptop",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a path",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "could not open /home/ann/Films/x.mkv",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a Windows path",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "could not open C:\\Users\\Ann\\x.txt",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "an address",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "could not mail ann@example.org",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a link",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "could not fetch https://example.org",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "quoted text",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "could not open \"Holiday.jpg\"",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a long message",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a folder of the builder",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "/home/ann/src/x.rs:1",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a place outside",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "../x.rs:1",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a place with no line",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "src/x.rs",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  },
+  {
+   "why": "a frame by name",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "main"
+    ]
+   }
+  },
+  {
+   "why": "a frame not ours",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "android.app.Activity.onCreate:1"
+    ]
+   }
+  },
+  {
+   "why": "too many frames",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1",
+     "+0x1"
+    ]
+   }
+  },
+  {
+   "why": "a field more",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "os": "Ubuntu 24.04.3 LTS 6.8.0",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ],
+    "device": "ann-laptop"
+   }
+  },
+  {
+   "why": "a field less",
+   "report": {
+    "v": 1,
+    "app": "0.13.0",
+    "commit": "b2c5825ac",
+    "platform": "linux",
+    "arch": "x86_64",
+    "kind": "panic",
+    "message": "index out of bounds: the len is 3 but the index is 5",
+    "at": "app/tauri/src/device.rs:120:9",
+    "frames": [
+     "+0x1a2b3c",
+     "+0x44"
+    ]
+   }
+  }
+ ]
+}

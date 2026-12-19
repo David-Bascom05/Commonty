@@ -268,6 +268,7 @@ impl Device {
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
         let (holding, joining) = self.pending_view();
+        let crash_waiting = crate::crash::waiting(&settings);
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -292,6 +293,7 @@ impl Device {
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
+            crash_waiting,
         }
     }
 
@@ -1327,7 +1329,7 @@ impl Device {
         self.change_settings(|s| s.services = on)
     }
 
-    fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    pub(crate) fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         change(&mut next);
