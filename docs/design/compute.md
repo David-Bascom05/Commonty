@@ -119,9 +119,12 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Unlike CI and storage, nothing forces own hardware here; the member
   decides. Secrets have their own rules (Secrets).
 - For an organisation, My hardware only means the organisation's boxes.
-- Always-on sites and databases use the control plane's existing placement:
-  at least two copies on different homes, replaced on loss (control-plane.md,
-  Agreed behavior). No separate failover.
+- Always-on sites and databases use the control plane's placement: at
+  least two copies on different homes, replaced on loss (control-plane.md,
+  Agreed behavior). No separate failover. The member's device places them
+  from the boxes' free capacity and its own homes, signs the choice, and
+  the copies take over from each other box to box; Cloudflare never learns
+  where copies are ([addresses.md](addresses.md), Copies across homes).
 - An always-on computer is one VM: when its box is lost, the controller
   places it again on another eligible box (the same placement choice, My
   hardware only included), which starts it from the disk's last streamed
@@ -140,7 +143,8 @@ accounts (accounts.md) for grants, organisations and moderation.
 - On other people's boxes, each member picks one of two modes, for now:
   - Always on, best for web hosting: a reserved 2 cores and 4 GB, and "we
     promise this will not go down" (copies in different homes, automatic
-    failover).
+    failover). Paid on others' boxes with anonymous one-time tokens, so no
+    Worker sees which boxes hold one member's copies.
   - Metered: the same value as vCPU-minutes and memory per month, to spend
     flexibly, with a cap on how much runs at once.
 - No open fair share: one member could swallow it whole.
@@ -274,7 +278,9 @@ says plainly what each protects.
 - Per site: minimum, maximum and size of copies.
 - Autoscaling can be turned off per site, for a fixed number of copies.
 - Priority when room is short: always-on, then metered, then previews.
-- Copies spread across homes by spare upload.
+- Copies spread across homes by spare upload, placed by the boxes and the
+  member's device, never the controller. Every box's tunnel is a front door
+  for every site and forwards to a copy over the transport.
 - Sites are stateless, with optional sticky sessions. Managed databases get
   a pooler.
 - Remote computers only resize; they do not scale out.
