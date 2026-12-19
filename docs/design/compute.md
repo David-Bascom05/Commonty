@@ -715,6 +715,10 @@ Built:
   placed there, and one a quarter core or a MiB larger is not (tested).
   `computer-change` also takes `restart` (a stop and a start) and
   `rebuild` (a new system disk, /home kept).
+- Game servers (built 2026-12-19, games.md, Built and not yet): placed by
+  the same controller on the `games` image, from the same allowance; what
+  a member chipped in to another's server leaves their own allowance, for
+  computers too.
 - What a computer is doing now (built 2026-12-15): the device dials the
   box its computer runs on with ALPN `commonty/compute-now/1`
   (`commonty-storage-net` `compute_now.rs`) and names its node. The box
@@ -815,6 +819,34 @@ stable, and changes are noted here.
   `site`, `database` or `game-server`; `box_key` the box's key at the
   controller) when it starts or moves, `remove(owner, name, now)` when it
   stops for good. The box hears at once (`net-v2`).
+- The controller's game servers (`core/control/worker`, games.rs), each a
+  device-signed client request, paced and checked against the names log as
+  the computers' are:
+  - `game-create`: `{"id": 16 hex, "name": a label, "game": the catalogue
+    id, "cpuMillis", "memory", "disk": bytes (whole GiB, from 9; a quarter,
+    8 to 32 GiB, the system's), "where": "any" | "myHardwareOnly",
+    "sshKeys": the creating device's}`, answered with the server as
+    `games` lists it.
+  - `game-change`: `{"id", "do": "start" | "stop" | "restart" | "delete" |
+    "restore" | "purge" | "resize"}`, a resize with `"cpuMillis",
+    "memory", "disk"`; answered with the server.
+  - `game-chip-in`: `{"server": "game:<owner hex>:<name>", "cpuMillis",
+    "memory", "invites": {"body", "by", "sig"}}`, the amount the asker
+    gives it from now (0 and 0 takes it all back). Giving more needs the
+    server's invite list as `commonty_network::kept::sign_invites` made it
+    (a device of its owner, naming the asker as invited or managing);
+    taking back needs nothing. Answered `{"server", "name", "running",
+    "stopped", "mine", "chipped"}`: the total only.
+  - `games`: `{"games": [{"id", "name", "game", "cpuMillis", "memory",
+    "disk", "rootBytes", "homeBytes", "where", "running", "trashed", "box",
+    "boxKey", "ours", "unmade", "purging", "failed", "pending", "address":
+    "<name>.<member>.internal", "thing", "chipIns": [{"account",
+    "cpuMillis", "memory"}], "chipped"}], "chippedIn": [{"server", "name",
+    "owner", "running", "mine", "chipped"}], "room": {"any", "mine"},
+    "elsewhere": {"running", "most", "free"}}`.
+  Computers' requests never list or change a game server, nor Games' a
+  computer. The box's order for one is a computer's, with OS `games`, the
+  login `owner` and two networks.
 - The users Worker's `POST /v1/guests` and `/v1/guests/read`
   (`commonty_accounts_worker::guestbook`; the client's `Users::guest_step`
   and `guests_ledger`, both signed by a device): guest invites to a game

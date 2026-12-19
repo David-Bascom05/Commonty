@@ -408,6 +408,39 @@ Built:
   server's page from My servers within 100 ms. The app's `games` command
   has no servers until remote computers run on the fleet; the walk's are
   made up (`app/tauri/src/walk_games.rs`).
+- The controller places game servers (`core/control/worker`, games.rs;
+  the requests in compute.md, Interfaces for other services): a member's
+  device asks `game-create` with the catalogue's figures, and the
+  controller picks a box as for a computer, one with the `games` image
+  ready. It places the server on its owner's network and on its own game
+  network (`NetId::of("game", "game:<owner>:<name>")`), node
+  `<name>.<owner>` on both, and orders its box to make and start it.
+  `game-change` starts, stops, restarts, resizes (cores and memory at the
+  next start, the disk only grows), deletes, restores and purges, and
+  `games` lists the member's servers with their address, state, box,
+  pending order, failure and chip-ins, and what they chipped in to
+  others'. Computers' requests never see a game server, nor Games' a
+  computer.
+- The allowance on other people's boxes: a running server takes from its
+  owner's free allowance (fleet.json's `alwaysOn`, less what their other
+  things there take and what they gave away), and what members chipped in
+  to it adds to that; a stopped one takes nothing. One running server per
+  member there, fleet.json's `gamesElsewhere`. Starting one there again is
+  admitted again. A server the box put to sleep stays running in the
+  controller's record, holding its place and room, so a wake needs no
+  admission.
+- Chip in (`game-chip-in`): a member (never a guest: the names log's
+  members only) gives a server cores and memory from their own allowance,
+  never past it (`placement::chip_in_allowed`), and takes it back at any
+  time. Giving needs the server's invite list as a device of its owner
+  signed it, naming the giver; the controller checks the signature, that
+  the device is the owner's, and that the list is no older than one it
+  has seen with a chip-in. Taking back needs nothing; a running server
+  that no longer fits is stopped (its box backs its world up as it
+  stops). Deleting a server gives every chip-in back. The owner sees each
+  giver, the giver what they gave and the total.
+- Rows written: `ROWS_PER_GAME_CREATE` (6) and `ROWS_PER_CHIP_IN` (4: 3
+  measured, and a stop order besides), measured in `controller_rows_written_a_day`.
 
 - A game server is a computer on a box (`core/compute/box` games.rs;
   compute.md, Built and not yet and Interfaces for other services): the
@@ -435,5 +468,9 @@ Built:
 
 Not yet: the backups taken into the owner's storage with history (the app
 takes them over `commonty/game/1`), the app's server pages on real
-servers, the controller's game servers, mods larger than a request line (8 MiB on
-`game.sock`), and everything else.
+servers, mods larger than a request line (8 MiB on `game.sock`),
+organisations' servers at the controller (it holds no organisations'
+grants, so it makes servers for members only, and a manager's signed list
+is not taken for a chip-in), the warning to players before a server stops
+for a chip-in taken back, an invite list carried with a chip-in held to
+the request's size (about 200 accounts), and everything else.

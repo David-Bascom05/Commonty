@@ -125,15 +125,18 @@ fn setup() -> (Engine, Config) {
     )
 }
 fn request(config: &Config, nonce: &str, op: &str, payload: String, now: u64) -> ClientRequest {
+    request_by(3, config, nonce, op, payload, now)
+}
+fn request_by(k: u8, config: &Config, nonce: &str, op: &str, payload: String, now: u64) -> ClientRequest {
     let mut r = ClientRequest {
-        subject: public(3),
+        subject: public(k),
         nonce: nonce.into(),
         expires: now + 30,
         operation: op.into(),
         payload,
         signature: String::new(),
     };
-    r.signature = hex::encode(key(3).sign(&r.bytes(&config.fleet).unwrap()).to_bytes());
+    r.signature = hex::encode(key(k).sign(&r.bytes(&config.fleet).unwrap()).to_bytes());
     r
 }
 // A names log in which key(3) is a device of the account "david": every
@@ -155,6 +158,9 @@ fn acc() -> &'static (commonty_accounts_worker::service::State, u64, String) {
         let sig = ssh_key::SshSig::sign(&admin, SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
         u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], serde_json::json!({})).unwrap();
         let david = u.sign_up(&key(200), "david", &key(201), &key(3), None).unwrap();
+        // erin, another member (device key 204), whose game servers david chips in to
+        u.invite(&david, &key(3), &Speaker::public(&key(202)), None, None).unwrap();
+        u.sign_up(&key(202), "erin", &key(203), &key(204), None).unwrap();
         let st = u.state().unwrap();
         (st, u.records().len() as u64, hex::encode(david))
     })
@@ -2275,6 +2281,37 @@ impl Day {
         let after = self.by.get_mut("compute-report").unwrap();
         after.0 = before.0;
     }
+    // erin makes a game server (a call that changes state, as a computer's),
+    // and david chips in to it with her signed invite list
+    fn game(&mut self, n: u64, t: u64) {
+        let erin = hex::encode(key(202).verifying_key().to_bytes());
+        self.load();
+        let r = request_by(204, &self.c, &hash((self.e.challenges.counter + 100) as u8), "challenge", "null".into(), t);
+        let nonce = serde_json::from_str::<Challenge>(&self.e.client(&self.c, &r, accounts(), "home", t, &key(1)).unwrap().payload).unwrap().nonce;
+        self.save("game", false, None);
+        let before = self.by["game"];
+        let ask = serde_json::json!({ "id": format!("{:016x}", n + 1_000_000), "name": format!("g-{n}"), "game": "terraria-vanilla", "cpuMillis": 250,
+            "memory": 512u64 << 20, "disk": 9u64 << 30, "where": "any",
+            "sshKeys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri"] });
+        let r = request_by(204, &self.c, &nonce, "game-create", ask.to_string(), t);
+        self.e.client(&self.c, &r, accounts(), "home", t, &key(1)).unwrap();
+        self.save("game", false, None);
+        self.by.get_mut("game").unwrap().0 = before.0;
+        self.load();
+        let nonce = challenge(&mut self.e, &self.c, t);
+        self.save("chip-in", false, None);
+        let before = self.by["chip-in"];
+        let thing = format!("game:{erin}:g-{n}");
+        let body = serde_json::json!({ "thing": thing, "version": n, "managers": [], "invited": [acc().2] }).to_string();
+        let mut m = b"commonty network invites v1\0".to_vec();
+        m.extend_from_slice(body.as_bytes());
+        let invites = serde_json::json!({ "body": body, "by": public(204), "sig": hex::encode(key(204).sign(&m).to_bytes()) });
+        let chip = serde_json::json!({ "server": thing, "cpuMillis": 250, "memory": 512u64 << 20, "invites": invites });
+        let r = request(&self.c, &nonce, "game-chip-in", chip.to_string(), t);
+        self.e.client(&self.c, &r, accounts(), "home", t, &key(1)).unwrap();
+        self.save("chip-in", false, None);
+        self.by.get_mut("chip-in").unwrap().0 = before.0;
+    }
 }
 
 #[test]
@@ -2303,9 +2340,15 @@ fn controller_rows_written_a_day() {
             n.capabilities.extend(["compute".to_string(), "compute-cpu:1000000".into(), "compute-memory:1048576".into()]);
             n.capabilities.sort();
             n.observed.kvm = true;
-            n.observed.compute_images = vec!["nixos".into()];
+            n.observed.compute_images = vec!["games".into(), "nixos".into()];
             e.pinned.insert(n.key.clone());
         }
+        // room on others' boxes for an hour's computers, game servers and chip-ins
+        e.compute_policy = commonty_control_worker::compute::Policy {
+            always_on: commonty_control_worker::compute::Res { cpu_millis: 64_000, memory: 256 << 30 },
+            games_elsewhere: 100,
+            ..Default::default()
+        };
         for a in e.state.assignments.values_mut() {
             a.applied = a.desired;
         }
@@ -2359,6 +2402,10 @@ fn controller_rows_written_a_day() {
             if s > hour && s % 600 == 300 {
                 d.computer(s / 600, t);
             }
+            // game servers made and chipped in to, six an hour
+            if s > hour && s % 600 == 100 {
+                d.game(s / 600, t);
+            }
             // members' CI jobs submitted (a call that changes state)
             if s > hour && s % 360 == 0 {
                 d.load();
@@ -2381,7 +2428,7 @@ fn controller_rows_written_a_day() {
     eprintln!("rows written an hour at 100 members, 40 boxes: legacy {old} {old_by:?}; now {new} {by:?}");
     // the old code alone took the whole account's day (2026-12-09)
     assert!(old * 24 > 100_000, "legacy {old} an hour");
-    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL), ("net", ROWS_PER_NET_ASK), ("computer", ROWS_PER_COMPUTER_CALL), ("compute-ask", ROWS_PER_COMPUTE_ASK), ("compute-report", ROWS_PER_COMPUTE_REPORT)] {
+    for (what, most) in [("alarm", ROWS_PER_ALARM), ("report", ROWS_PER_REPORT), ("client", ROWS_PER_CLIENT), ("renewal", ROWS_PER_RENEWAL), ("close", ROWS_PER_CLOSE), ("job", ROWS_PER_JOB_CALL), ("net", ROWS_PER_NET_ASK), ("computer", ROWS_PER_COMPUTER_CALL), ("compute-ask", ROWS_PER_COMPUTE_ASK), ("compute-report", ROWS_PER_COMPUTE_REPORT), ("game", ROWS_PER_GAME_CREATE), ("chip-in", ROWS_PER_CHIP_IN)] {
         let (n, rows) = by.get(what).copied().unwrap_or_default();
         assert!(n > 0, "{what}: never ran");
         // the alarm's clock is written hourly: one alarm in an hour pays it
