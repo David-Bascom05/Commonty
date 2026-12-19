@@ -92,9 +92,8 @@ Decided with David 2026-12-06; not implemented yet.
   David): `invite-guest` (a member's, no admin, for the key a link's secret
   makes, open 7 days and only while the member is one), then the guest's
   own claim. A guest's names are linked to no email: the names table marks
-  them, and the mail Worker refuses mail to and from them. A member has at
-  most 20 live guests and open guest invites together, and at most 20 guest
-  accounts made in any 30 days, closed and removed ones counted. `close` is the
+  them, and the mail Worker refuses mail to and from them. There is no cap
+  on a member's guests or guest invites (decided 2026-12-19, David). `close` is the
   guest's own end of its account; an admin's remove works as for anyone.
   Either way the names stay held. A Worker that lies can
   refuse or delay a claim, never give a name to another key.

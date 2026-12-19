@@ -399,10 +399,6 @@ import Network
 #print axioms Accounts.Guests.guests_named_kept
 #print axioms Accounts.Guests.guest_stays
 #print axioms Accounts.Guests.accept_needs_no_admin
-#print axioms Accounts.Guests.guests_capped_kept
-#print axioms Accounts.Guests.accept_rate_limited
-#print axioms Accounts.Guests.close_frees_no_slot
-#print axioms Accounts.Guests.remove_frees_no_slot
 #print axioms Accounts.Guests.removed_members_invites_gone
 #print axioms Accounts.Guests.accept_by_members_invite
 #print axioms Accounts.Removals.gone_only_by_completion

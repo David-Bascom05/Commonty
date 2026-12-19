@@ -24,7 +24,7 @@
 // signature over the guest's own key (commonty_accounts_guests::prove). A
 // guest is served while the inviter is a member, the signing device is in
 // the newest chain held for the inviter's account, and the pass has not run
-// out; one key per invite, and at most MOST_GUESTS keys per inviter at once.
+// out; one key per invite, with no cap on how many one inviter brings in.
 // A pass lives a day at most (MOST_PASS): the inviter's device signs it
 // again while the guest still reaches the thing, so a guest taken off, or a
 // link withdrawn, stops being served within the day without any word to the
@@ -55,8 +55,6 @@ enum Who {
     Guest { inviter: Key, device: Key, link: Key, until: u64 },
 }
 
-// guest keys one member's invites bring in at once
-pub const MOST_GUESTS: usize = 20;
 // the longest a pass may run: a day, signed again while the grant holds
 pub const MOST_PASS: u64 = 24 * 60 * 60;
 
@@ -416,12 +414,7 @@ impl RelayGate {
         }
         let who = Who::Guest { inviter, device: pass.device, link: pass.link, until: pass.until };
         let mut s = self.state();
-        let others = s
-            .live
-            .iter()
-            .filter(|(k, (w, _))| *k != key && matches!(w, Who::Guest { inviter: i, .. } if *i == inviter))
-            .count();
-        let ok = others < MOST_GUESTS && self.allowed(&s, key, who);
+        let ok = self.allowed(&s, key, who);
         if ok {
             s.links.entry(pass.link).or_insert(*key);
             s.live.entry(*key).or_insert((who, 0)).1 += 1;
