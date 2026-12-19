@@ -16,11 +16,20 @@ struct Server {
     mods: Vec<Value>,
     worlds: Vec<Value>,
     console: Vec<String>,
-    auto_stop: bool,
+    auto_stop: (bool, u64),
+    backup_secs: u64,
     memory_mib: u64,
 }
 
 static WORLD: Mutex<Vec<Server>> = Mutex::new(Vec::new());
+
+/// The walk's covers, made here so the walk never reaches Steam: a picture
+/// for every store id, so the covers fade in over the games' name tiles.
+pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
+    let id = crate::games::store_id(path).ok_or("no such cover")?;
+    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='900'><rect width='600' height='900' fill='#{:06x}'/><text x='40' y='860' font-size='60' fill='#fff'>{id}</text></svg>", id.wrapping_mul(2654435761) & 0x7f7f7f);
+    Ok((svg.into_bytes(), "image/svg+xml", true))
+}
 static INVITES: Mutex<u32> = Mutex::new(0);
 
 fn server(id: &str, name: &str, game: &str, owner: Option<&str>, memory_mib: u64) -> Server {
@@ -35,9 +44,10 @@ fn server(id: &str, name: &str, game: &str, owner: Option<&str>, memory_mib: u64
         invited: vec![json!({ "id": "g-sam", "name": "Sam", "guest": true }), json!({ "id": "ana", "name": "ana", "guest": false })],
         chips: vec![("ana".into(), 2048)],
         mods: vec![json!({ "name": "Jotunn", "on": true, "version": "2.20.1" })],
-        worlds: vec![json!({ "id": 3, "label": "Save 3", "when": "today 18:05" }), json!({ "id": 2, "label": "Save 2", "when": "today 17:50" })],
+        worlds: vec![json!({ "id": 3, "label": "Backup 3", "when": "today 18:05" }), json!({ "id": 2, "label": "Backup 2", "when": "today 17:50" })],
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
-        auto_stop: true,
+        auto_stop: (true, 15 * 60),
+        backup_secs: 15 * 60,
         memory_mib,
     }
 }
@@ -77,7 +87,7 @@ fn full(s: &Server) -> Value {
         "id": s.id, "name": s.name, "game": s.game, "owner": s.owner, "state": state(s),
         "address": format!("{}.{}.internal", s.id, s.owner.as_deref().unwrap_or("david")),
         "port": if s.game == "minecraft" { 25565 } else { 2456 },
-        "settings": s.settings, "autoStop": s.auto_stop,
+        "settings": s.settings, "autoStop": { "enabled": s.auto_stop.0, "afterSecs": s.auto_stop.1 }, "backupSecs": s.backup_secs,
         "online": if state(s)["state"] == "running" { json!(["ana"]) } else { json!([]) },
         "invited": s.invited, "worlds": s.worlds, "mods": s.mods,
         "needs": { "memory_mib": s.memory_mib }, "fits": total + 4096 >= s.memory_mib,
@@ -128,7 +138,9 @@ pub fn games(action: &Value) -> Result<Value, String> {
                     w[i].settings[k] = v.clone();
                 }
             }
-            w[i].auto_stop = action["autoStop"].as_bool().unwrap_or(true);
+            let stop = &action["autoStop"];
+            w[i].auto_stop = (stop["enabled"].as_bool().unwrap_or(true), stop["afterSecs"].as_u64().unwrap_or(15 * 60));
+            w[i].backup_secs = action["backupSecs"].as_u64().unwrap_or(15 * 60);
             Ok(json!({}))
         }
         "invite" => {
@@ -152,10 +164,10 @@ pub fn games(action: &Value) -> Result<Value, String> {
             w[i].chips.retain(|c| c.0 != "david");
             Ok(json!({}))
         }
-        "save" => {
+        "backUp" => {
             let i = find(&mut w)?;
             let n = w[i].worlds.len() + 1;
-            w[i].worlds.insert(0, json!({ "id": n, "label": format!("Save {n}"), "when": "just now" }));
+            w[i].worlds.insert(0, json!({ "id": n, "label": format!("Backup {n}"), "when": "just now" }));
             Ok(json!({}))
         }
         "rollBack" => Ok(json!({})),

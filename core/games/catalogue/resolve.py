@@ -10,9 +10,10 @@ result is committed, and names the commit of each checkout it came from.
   core/games/catalogue/resolve.py eggs core/games/core/src app/web/screens/games
 
 Writes catalogue.json (every recipe: what a server's runner reads), and in
-the app's folder library.json (what the Games screen draws) and covers/,
-each game's Steam library cover. A cover already there is not fetched
-again; a store id already in the catalogue is not looked up again.
+the app's folder library.json (what the Games screen draws). Covers are not
+carried: the app fetches each game's Steam library cover when it is shown
+(games.md, The Games screen); here only whether Steam has one is asked. A
+store id or cover already in the catalogue is not looked up again.
 """
 
 import glob
@@ -28,8 +29,6 @@ import urllib.request
 eggs_root, out_dir, app_dir = sys.argv[1:4]
 here = os.path.dirname(os.path.abspath(__file__))
 curated = json.load(open(os.path.join(here, "curated.json")))
-covers_dir = os.path.join(app_dir, "covers")
-os.makedirs(covers_dir, exist_ok=True)
 catalogue_path = os.path.join(out_dir, "catalogue.json")
 UA = {"User-Agent": "commonty-games-catalogue/1 (+https://commonty.org)"}
 
@@ -86,10 +85,10 @@ def git(repo, *args):
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
-def fetch(url, binary=False):
+def fetch(url, binary=False, method="GET"):
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=20) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA, method=method), timeout=20) as r:
                 return r.read() if binary else json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -107,16 +106,12 @@ def store_id(term):
     return items[0]["id"] if items else None
 
 
+# the host the app fetches covers from (app/tauri/src/games.rs)
+COVER = "https://cdn.cloudflare.steamstatic.com/steam/apps/{}/library_600x900.jpg"
+
+
 def cover(game):
-    path = os.path.join(covers_dir, f"{game}.jpg")
-    if os.path.exists(path):
-        return True
-    data = fetch(f"https://cdn.cloudflare.steamstatic.com/steam/apps/{game}/library_600x900.jpg", binary=True)
-    if not data:
-        return False
-    with open(path, "wb") as f:
-        f.write(data)
-    return True
+    return fetch(COVER.format(game), binary=True, method="HEAD") is not None
 
 
 def disk_bytes(app, wine):
@@ -272,7 +267,7 @@ for repo, folder in folders:
     if game is None and "game" not in steam and repo == "games-steamcmd":
         term = re.sub(r"\b(dedicated|server|srcds|hlds)\b", "", name, flags=re.I).strip(" :-")
         game = store_id(term) or store_id(name)
-    has_cover = bool(game) and cover(game)
+    has_cover = bool(game) and (prev.get("cover") if "cover" in prev and prev.get("steam", {}).get("game") == game else cover(game))
     cfg = d.get("config") or {}
     ready = jsonish(cfg.get("startup"), {})
     ready = ready.get("done") if isinstance(ready, dict) else None
@@ -328,6 +323,9 @@ for repo, folder in folders:
         "settings": settings,
         "ports": ports,
     }
+    # most servers stop after 15 minutes empty and back up every 15 minutes
+    entry["auto_stop"] = {"enabled": True, "after_secs": 15 * 60, **extra.get("auto_stop", {})}
+    entry["backup_secs"] = extra.get("backup_secs", 15 * 60)
     for k in ("join", "world", "mods", "rcon", "commands", "whitelist", "implicit_ports"):
         if k in extra:
             entry[k] = extra[k]
@@ -367,14 +365,12 @@ def library(g):
         "free": g["memory_mib"] <= FREE_MIB and g["cores"] <= 2,
         "mods": (g.get("mods") or {}).get("source"),
         "settings": [s for s in g["settings"] if s["editable"]],
+        "auto_stop": g["auto_stop"],
+        "backup_secs": g["backup_secs"],
     }
 
 
 with open(os.path.join(app_dir, "library.json"), "w") as f:
     json.dump([library(g) for g in games], f, separators=(",", ":"), sort_keys=True)
     f.write("\n")
-covered = {f"{g['steam']['game']}.jpg" for g in games if g["cover"]}
-stray = sorted(set(os.listdir(covers_dir)) - covered)
-print(len(games), "games,", len(covered), "with covers,", sum(g["wine"] for g in games), "under Wine")
-if stray:
-    print("covers no game uses (remove them):", " ".join(stray))
+print(len(games), "games,", sum(g["cover"] for g in games), "with covers,", sum(g["wine"] for g in games), "under Wine")

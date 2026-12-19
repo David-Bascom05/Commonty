@@ -10,7 +10,9 @@ pub enum Status {
     // SteamCMD or the egg's install script
     Installing,
     Running,
-    Saving,
+    // the world backed up: the game asked to save, then its folders copied
+    #[serde(rename = "backing-up", alias = "saving")]
+    BackingUp,
     Stopping,
     Stopped,
     Retrying { why: String, tries: u32 },
@@ -69,7 +71,7 @@ pub fn word(want_running: bool, vm_up: bool, status: Option<&Status>, asleep: bo
         (false, _) if want_running => Word::Starting,
         (false, _) if asleep => Word::Asleep,
         (false, _) => Word::Stopped,
-        (true, Some(Status::Running | Status::Saving)) => Word::Running,
+        (true, Some(Status::Running | Status::BackingUp)) => Word::Running,
         (true, Some(Status::Installing)) => Word::Installing,
         (true, Some(Status::Stopping)) => Word::Stopping,
         (true, Some(Status::Stopped)) if !want_running => Word::Stopping,
@@ -84,7 +86,7 @@ mod tests {
     #[test]
     fn words() {
         assert_eq!(word(true, true, Some(&Status::Running), false), Word::Running);
-        assert_eq!(word(true, true, Some(&Status::Saving), false), Word::Running);
+        assert_eq!(word(true, true, Some(&Status::BackingUp), false), Word::Running);
         assert_eq!(word(true, true, Some(&Status::Installing), false), Word::Installing);
         assert_eq!(word(true, false, None, false), Word::Starting);
         assert_eq!(word(false, false, None, true), Word::Asleep);
@@ -92,6 +94,7 @@ mod tests {
         assert_eq!(word(true, true, Some(&Status::Retrying { why: "x".into(), tries: 1 }), false), Word::Starting);
         assert_eq!(word(true, true, Some(&Status::Failed { why: "x".into() }), false), Word::Failed);
         assert_eq!(Word::Asleep.tone(), Tone::Off);
+        assert_eq!(serde_json::to_value(Status::BackingUp).unwrap()["status"], "backing-up");
         let s: Status = serde_json::from_str(r#"{"status":"retrying","why":"exit 1","tries":2}"#).unwrap();
         assert_eq!(s, Status::Retrying { why: "exit 1".into(), tries: 2 });
     }

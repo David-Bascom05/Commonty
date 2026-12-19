@@ -134,7 +134,7 @@ impl Control {
         if running {
             let c = &self.server.spec.game.commands;
             if let Some(cmd) = &c.save {
-                self.server.mark(Status::Saving);
+                self.server.mark(Status::BackingUp);
                 let at = self.server.console.next();
                 let r = self.game_command(cmd);
                 if let (Ok(_), Some(done)) = (&r, &c.saved) {
@@ -312,7 +312,7 @@ impl Control {
         }
         let n = self.players().map(|p| p.len() as u32);
         let rule = *self.auto.lock().unwrap();
-        self.watch.lock().unwrap().look(now(), n, rule) == Decision::SaveAndStop
+        self.watch.lock().unwrap().look(now(), n, rule) == Decision::BackUpAndStop
     }
 
     /// The server's life: run while wanted, retry a few times, save on a period.

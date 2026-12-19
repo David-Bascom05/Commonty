@@ -138,8 +138,8 @@ pub fn set_setting(
     crate::frametest::verdict(&name, &value);
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
-    // one budget for Photos' and Movies' recent pictures, the map's tiles and Git's copies
-    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); }
+    // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
+    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); crate::games::recap(&device); }
     Ok(settings)
 }
 
@@ -337,7 +337,7 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
 }
 
 /// Game servers (docs/design/games.md). The library is part of the page
-/// (screens/games); servers run on remote computers, which this fleet does
+/// (screens/games), its covers fetched by games.rs; servers run on remote computers, which this fleet does
 /// not run yet: until then a device has none, and starting one says so
 #[tauri::command(async)]
 pub fn games(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {

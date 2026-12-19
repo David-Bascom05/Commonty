@@ -139,7 +139,8 @@ Decided 2026-12-08 (David).
   script, startup line, stop command, ready line, settings and the config
   files it rewrites. The catalogue is made from a pinned commit of the
   eggs by a script run by hand, with the result committed: which games,
-  their recipes, their settings, their Steam ids and covers.
+  their recipes, their settings, their Steam ids and whether Steam has a
+  cover for each.
 - Steam games install and update through SteamCMD, signed in anonymously.
   Each server has an "update on start" toggle, off by default.
 - Games whose server needs an owned copy: the member signs in to Steam for
@@ -149,8 +150,8 @@ Decided 2026-12-08 (David).
   hardware only (compute.md, Where things run).
 - The library shows each game by its Steam store id: the game's own id
   (not the dedicated server's), its name and its 600x900 library cover.
-  Games not on Steam (Minecraft, Terraria's own server, Factorio's
-  headless) come from their eggs with covers of their own.
+  Games with no store id (Minecraft and its loaders, Veloren, Xonotic) show
+  their name on a coloured tile.
 - Windows-only servers run under Wine, with a `proton` stand-in for eggs
   that ask for Proton, and a virtual display where they want one. The
   library marks them ("Windows server, via Wine").
@@ -163,6 +164,10 @@ Decided 2026-12-08 (David).
   (pasted or dropped onto the library) or from a Dockerfile, built as a
   site's is (compute.md, Sites). They run in the same VM, with the same
   console, worlds and access.
+- Each game carries a new server's auto-stop and backup period: on, after
+  15 minutes empty, and a backup every 15 minutes, for every game but ARK's
+  two, which stop after 30 minutes as they take many minutes to start. The
+  owner changes both per server.
 - The settings form is made from the egg's variables: the four every game
   has first (server name, password, players, world), then "More settings".
   A choice list where the egg has one, a number where it wants one, yes and
@@ -176,9 +181,10 @@ Decided 2026-12-08 (David).
   sign-in) are never made up and start empty. All of them show as
   passwords, to the owner only. Settings change from the server page; a running
   server restarts for them, its world kept.
-- The catalogue and every cover are bundled in the app, so the library
-  never waits on the network (The Games screen). A new catalogue arrives
-  with an app update.
+- The catalogue is bundled in the app, so the library never waits on the
+  network (The Games screen). A new catalogue arrives with an app update.
+  Covers are not bundled (decided 2026-12-19, David): the app fetches them
+  from Steam when they are shown.
 
 ## Worlds
 
@@ -249,8 +255,16 @@ fast it ran. The look is kept, in the app (a Games tile on Home), and it
 stays instant.
 
 - The library: a grid of covers with the game's name under each, a search
-  that filters as you type, and a Wine tag where it applies. A game without
-  a cover shows its name on a wash.
+  that filters as you type, and a Wine tag where it applies. Until its cover
+  arrives, and for a game Steam has none for, a game is its name on a tile
+  coloured from the app's palette by its id: never a blank grid.
+- Covers come from Steam on demand: the game's own store id's 600x900
+  library art from `cdn.cloudflare.steamstatic.com`, fetched by the app
+  itself, never the page (the page's CSP names no outside host), and kept
+  on the device within Keep recently viewed (Settings, 200 MB unless
+  changed), the budget Photos, Movies, the map and Git share, least
+  recently used first. A cover fades in over its tile when it arrives; one
+  kept on the device shows at once. The ribbon's cover is the same.
 - Opening a game opens the ribbon over the dimmed library: a 460 px ribbon
   the full width of the window, the 450 px rounded cover standing proud of
   it on the left, the name, a description capped at three lines, the
@@ -260,10 +274,12 @@ stays instant.
   (running, starting, stopped, failed), and the servers one is invited to.
 - A server's page: its address and how to join, state and Start/Stop, then
   sections: Settings, Players (and inviting guests), Chip in, Worlds, Mods,
-  Console, Logs.
-- Instant: the catalogue and covers are bundled in the app, the servers
-  list is drawn from the device's last copy and refreshed behind it, and
-  nothing on the screen waits on the network. Failing targets in the app's
+  Console, Logs. Settings ends with the server's auto-stop (on or off, and
+  after how long empty) and how often its world is backed up, the game's
+  defaults marked. Worlds has Back up now and the backups.
+- Instant: the catalogue is bundled in the app and covers draw over tiles
+  already there, the servers list is drawn from the device's last copy and
+  refreshed behind it, and nothing on the screen waits on the network. Failing targets in the app's
   walk: the library's first paint under 100 ms, a search keystroke filtering
   the grid within one frame (16 ms), a game's ribbon open under 50 ms, a
   server's page from My servers under 100 ms.
@@ -340,7 +356,7 @@ Inferred while writing this page, not yet decided with David:
 
 ## Order of building
 
-1. The catalogue resolver and the bundled covers.
+1. The catalogue resolver.
 2. The runner in the VM image: eggs, SteamCMD, Wine.
 3. The settings form, and the Games screen with its timing targets.
 4. Console and RCON; worlds in storage; mods.
@@ -354,18 +370,19 @@ Built:
 
 - The catalogue (`core/games/catalogue`): `resolve.py` reads Pelican's
   games-steamcmd, games-standalone and minecraft eggs at pinned commits and
-  `curated.json`, and writes `core/games/core/src/catalogue.json` (147 games, 117 with covers,
-  40 under Wine) and the app's `library.json` and covers. `curated.json`
-  holds what eggs do not say: default ports, memory and cores, world
-  folders, mods, RCON and the game's own commands, how to join, and the
-  Steam ids of games whose names Steam's search does not find.
+  `curated.json`, and writes `core/games/core/src/catalogue.json` (147
+  games, 128 with a Steam cover, 40 under Wine) and the app's
+  `library.json`; no cover is carried. `curated.json` holds what eggs do
+  not say: default ports, memory and cores, world folders, mods, RCON and
+  the game's own commands, how to join, auto-stop where a game's differs,
+  and the Steam ids of games whose names Steam's search does not find.
 - The rules (`core/games/core`): the catalogue's checks (paths stay inside
   the server's folder, names are names, commands are one line), the
   settings form and the environment made from it (public default passwords
   replaced, RCON passwords always made), the egg's placeholders (startup
   lines name variables, never values), who may do what at a server (a
-  guest joins and nothing more), chipping in and the allowance, auto-stop,
-  and the state words.
+  guest joins and nothing more), chipping in and the allowance, auto-stop
+  and the backup period with each game's defaults, and the state words.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
@@ -384,30 +401,36 @@ Built:
   then terminate; whatever the game left running goes with it. The live console (numbered lines, the log turned over at
   8 MiB), commands down the console or over RCON on the VM's loopback,
   players read from the game's list, kick, ban, say and the whitelist with
-  checked names, saves after the game's own save command (every 15 minutes,
-  and on asking), rolling back to a save, mods put in, switched and
-  removed, auto-stop when empty. Every file the runner touches in the
+  checked names, backups after the game's own save command (on the
+  server's period, the game's unless the owner set one, and on asking),
+  rolling back to a backup, mods put in, switched and removed, auto-stop
+  when empty. Every file the runner touches in the
   server's folder goes through a confined directory handle (cap-std): no
   write or read escapes it by `..`, an absolute path or a planted link, and
   archives are checked entry by entry before anything is written. The host
   speaks to it on a socket, one JSON request a line.
 - Checks `games-guest` (the image evaluates) and `games-vm` (the runner in
-  a NixOS VM installs, configures, runs, saves and stops a stand-in game).
+  a NixOS VM installs, configures, runs, backs up and stops a stand-in
+  game, on the spec's backup period).
 - The guest rules (`core/accounts/guests`, `commonty-accounts-guests`):
   invites by members who manage the thing, accepting with the link's
   secret, revoking by the inviter or a manager, guests refused anything a
   member does, tidying grants whose inviter left, closing unused guest
   accounts; property tests hold the model's theorems on the code.
-- The Games screen (`app/web/screens/games`): the library of covers with
-  search, the ribbon (460 px, the 450 px cover standing proud, the fields
-  scrolling with a fade, Start at the far right), My servers, and a
-  server's page (address and how to join, Start and Stop, then Players
-  with guest invites, Settings, Chip in, Worlds, Mods, Console). The walk
-  holds David's targets, failing: the library painted within 100 ms of
-  the tap, a search keystroke within a frame, a ribbon within 50 ms, a
-  server's page from My servers within 100 ms. The app's `games` command
-  has no servers until remote computers run on the fleet; the walk's are
-  made up (`app/tauri/src/walk_games.rs`).
+- The Games screen (`app/web/screens/games`): the library of name tiles
+  and covers with search, the ribbon (460 px, the 450 px cover standing
+  proud, the fields scrolling with a fade, Start at the far right), My
+  servers, and a server's page (address and how to join, Start and Stop,
+  then Players with guest invites, Settings with auto-stop and the backup
+  period, Chip in, Worlds with Back up now, Mods, Console). Covers are
+  fetched and kept by `app/tauri/src/games.rs`, served to the page as
+  `photo:` `games/gc/<store id>`. The walk holds David's targets, failing:
+  the library painted within 100 ms of the tap with every tile named, a
+  search keystroke within a frame, a ribbon within 50 ms, a server's page
+  from My servers within 100 ms; its covers are made by the app, never
+  fetched, so it stays the same run to run. The app's `games` command has
+  no servers until remote computers run on the fleet; the walk's are made
+  up (`app/tauri/src/walk_games.rs`).
 
 - A game server is a computer on a box (`core/compute/box` games.rs;
   compute.md, Built and not yet and Interfaces for other services): the
