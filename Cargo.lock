@@ -1983,6 +1983,7 @@ dependencies = [
 name = "commonty-storage"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "chacha20poly1305",
  "clap",
@@ -1998,6 +1999,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "ssh-key",
  "tempfile",
  "windows-sys 0.61.2",
