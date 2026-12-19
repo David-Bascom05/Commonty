@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [ci-vm-windows, ci-vm-windows-disks, compute-boot]
+        check: [whole]
+        n: [1, 2, 3, 4, 5]
     steps:
       - name: The machine
         run: |

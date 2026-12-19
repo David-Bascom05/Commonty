@@ -26,7 +26,12 @@ with subtest("the command finds the installer by itself, installs and restarts i
 with subtest("it then enrols the box, restarts it, proves it and commits"):
     carry(installer, box)
     box.start(allow_reboot=True)
-    laptop.wait_until_succeeds("test -s /tmp/install.done", timeout=900)
+    import time as _t
+    for _i in range(70):
+        if laptop.execute("test -s /tmp/install.done")[0] == 0: break
+        print("INSTALLLOG", _i, laptop.execute("tail -c 600 /tmp/install.log")[1].replace("\n", " | "))
+        _t.sleep(10)
+    laptop.wait_until_succeeds("test -s /tmp/install.done", timeout=60)
     said = laptop.succeed("cat /tmp/install.log")
     assert laptop.succeed("cat /tmp/install.done").strip() == "0", said
     assert "found it at" in said and "restarted and opened by itself" in said, said
