@@ -414,7 +414,18 @@ impl Computers {
                 }
                 let me = crate::compute::label(member);
                 let settings = Self::game_settings(id, &to, &me);
+                // a running one is restarted to its new size at once: it
+                // never runs at one size while charged for another
+                let orders = if to.running { 3 } else { 1 };
+                let waiting = self.boxes.get(&to.box_id.to_string()).map_or(0, |o| o.waiting.iter().filter(|w| w.at.saturating_add(crate::compute::WAIT) > now).count());
+                if waiting + orders > crate::compute::MOST_WAITING {
+                    return Err("that box has as many orders waiting as it takes; try again later".into());
+                }
                 self.push(to.box_id, &to.box_key, serde_json::json!({ "do": "resize", "settings": settings }), now)?;
+                if to.running {
+                    self.push(to.box_id, &to.box_key, serde_json::json!({ "do": "stop", "id": id }), now)?;
+                    self.push(to.box_id, &to.box_key, serde_json::json!({ "do": "start", "id": id }), now)?;
+                }
                 self.kept.insert(id.to_string(), to.clone());
                 return Ok(to);
             }
@@ -442,30 +453,30 @@ impl Computers {
         if !amount.cpu_millis.is_multiple_of(250) || !amount.memory.is_multiple_of(1 << 20) {
             return Err("cores in quarters, memory in whole MiB".into());
         }
-        let (id, k) = self
-            .games_of(owner)
-            .find(|(_, k)| k.name == name)
-            .map(|(id, k)| (id.clone(), k.clone()))
-            .ok_or("no such game server")?;
         if owner == giver {
             return Err("your own server draws on your allowance already".into());
         }
-        let now_given = k.chips.get(giver).copied().unwrap_or_default();
-        let mut k = k;
-        if amount.within(now_given) {
+        // one answer for a server that is not there and one the asker may
+        // not reach: nobody learns of a server they were not invited to
+        let unknown = || "no such game server you are invited to".to_string();
+        let (id, mut k) = self.games_of(owner).find(|(_, k)| k.name == name).map(|(id, k)| (id.clone(), k.clone())).ok_or_else(unknown)?;
+        let now_given = k.chips.get(giver).copied();
+        if now_given.is_some_and(|g| amount.within(g)) {
+            // taking back what one gave needs nothing more
             if amount == Res::default() {
                 k.chips.remove(giver);
             } else {
                 k.chips.insert(giver.to_string(), amount);
             }
         } else {
+            let version = access(&k).map_err(|_| unknown())?;
+            let now_given = now_given.unwrap_or_default();
             if k.trashed != 0 || k.purging {
                 return Err("that server is in Trash".into());
             }
             if !k.chips.contains_key(giver) && k.chips.len() >= MOST_CHIPS {
                 return Err(format!("{MOST_CHIPS} members have chipped in to it already"));
             }
-            let version = access(&k)?;
             if version < k.invites_seen {
                 return Err("an older invite list than one already seen".into());
             }
@@ -478,13 +489,42 @@ impl Computers {
             }
             k.chips.insert(giver.to_string(), amount);
         }
-        let stop = k.running && !k.ours && k.trashed == 0 && !charge(&k).within(self.free_elsewhere(owner, policy, Some(&id)));
-        if stop {
-            self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "stop", "id": id }), now)?;
-            k.running = false;
+        self.kept.insert(id.clone(), k);
+        let stop = self.stop_if_short(&id, policy, now)?;
+        Ok((id.clone(), self.kept[&id].clone(), stop))
+    }
+
+    /// Stops game server `id` if it runs on other people's boxes and its
+    /// pool no longer covers it (its box backs its world up as it stops)
+    fn stop_if_short(&mut self, id: &str, policy: &Policy, now: u64) -> Result<bool, String> {
+        let Some(k) = self.kept.get(id).cloned() else { return Ok(false) };
+        if !k.running || k.ours || k.trashed != 0 || charge(&k).within(self.free_elsewhere(&k.owner, policy, Some(id))) {
+            return Ok(false);
         }
-        self.kept.insert(id.clone(), k.clone());
-        Ok((id, k, stop))
+        self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "stop", "id": id }), now)?;
+        self.kept.insert(id.to_string(), Kept { running: false, ..k });
+        Ok(true)
+    }
+
+    /// Chip-ins of givers `member` no longer holds (banned, removed: a
+    /// member's access to run work) go, and a server that then falls short
+    /// stops. Returns whether anything changed (only then is anything
+    /// written).
+    pub fn drop_chips(&mut self, member: impl Fn(&str) -> bool, policy: &Policy, now: u64) -> Result<bool, String> {
+        let gone: Vec<(String, String)> = self
+            .kept
+            .iter()
+            .flat_map(|(id, k)| k.chips.keys().filter(|g| !member(g)).map(move |g| (id.clone(), g.clone())))
+            .collect();
+        for (id, g) in &gone {
+            if let Some(k) = self.kept.get_mut(id) {
+                k.chips.remove(g);
+            }
+        }
+        for (id, _) in &gone {
+            self.stop_if_short(id, policy, now)?;
+        }
+        Ok(!gone.is_empty())
     }
 
     /// The servers `giver` chipped in to: id and what they gave
@@ -670,7 +710,10 @@ mod tests {
         assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((1000, 2 * GIB, 8 * GIB)), &[fleet.clone()], &p, 106).unwrap_err().contains("9 GiB"));
         let k = c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 40 * GIB)), &[fleet.clone()], &p, 106).unwrap();
         assert_eq!((k.res.memory, k.root_bytes, k.home_bytes), (4 * GIB, 10 * GIB, 30 * GIB));
-        let last = orders(&c, 5, 0).pop().unwrap().1;
+        // running, it is restarted to the new size: resize, stop, start
+        let all = orders(&c, 5, 0);
+        assert_eq!(all[all.len() - 2..].iter().map(|(_, v)| v["do"].as_str().unwrap()).collect::<Vec<_>>(), ["stop", "start"]);
+        let last = all[all.len() - 3].1.clone();
         assert_eq!((last["do"].as_str(), last["settings"]["os"].as_str(), last["settings"]["homeBytes"].as_u64()), (Some("resize"), Some("games"), Some(30 * GIB)));
         assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 16 * GIB)), &[fleet.clone()], &p, 107).unwrap_err().contains("only grows"));
     }
@@ -724,6 +767,11 @@ mod tests {
         assert!(c.chip_in(&b, &thing, Res { cpu_millis: 2250, memory: 4 * GIB }, yes, &p, 107).is_err());
         // an older invite list than one seen is refused
         assert!(c.chip_in(&cc, &thing, Res { cpu_millis: 1250, memory: 2 * GIB }, |_| Ok(0), &p, 107).unwrap_err().contains("older"));
+        // one who gave nothing asks to "take back": access is asked, and a
+        // refusal reads as a server that is not there
+        let dan = hex::encode([4u8; 32]);
+        let refused = c.chip_in(&dan, &thing, Res::default(), |_| Err("not invited".into()), &p, 107).unwrap_err();
+        assert_eq!(refused, c.chip_in(&dan, &crate::network::game_thing(&a, "nothing"), Res::default(), yes, &p, 107).unwrap_err());
         // taken back: bob back to a quarter is fine (the pool still covers it)
         let before = orders(&c, 5, 0).len();
         let (_, k, stopped) = c.chip_in(&b, &thing, half, |_| Err("never asked".into()), &p, 108).unwrap();
@@ -734,6 +782,17 @@ mod tests {
         let after = orders(&c, 5, 0);
         assert_eq!(after.len(), before + 1);
         assert_eq!(after.last().unwrap().1, serde_json::json!({ "do": "stop", "id": "0123456789abcdef" }));
+        // a running resize restarts it at its new size at once
+        c.chip_in(&cc, &thing, half, yes, &p, 109).unwrap();
+        c.change_game(&A, "alice", "0123456789abcdef", "start", None, &[fleet.clone()], &p, 109).unwrap();
+        let before = orders(&c, 5, 0).len();
+        c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((4000, 8 * GIB, 20 * GIB)), &[fleet.clone()], &p, 109).unwrap();
+        let got: Vec<serde_json::Value> = orders(&c, 5, 0).into_iter().skip(before).map(|(_, v)| v["do"].clone()).collect();
+        assert_eq!(got, ["resize", "stop", "start"]);
+        // a giver who is a member no more: their chip-in goes, and the server, short, stops
+        assert!(c.drop_chips(|g| g != cc, &p, 110).unwrap());
+        assert!(!c.kept["0123456789abcdef"].running && !c.kept["0123456789abcdef"].chips.contains_key(&cc));
+        assert!(!c.drop_chips(|g| g != cc, &p, 111).unwrap(), "nothing more to drop, nothing written");
         // deleting it gives every chip-in back
         c.change_game(&A, "alice", "0123456789abcdef", "delete", None, &[fleet.clone()], &p, 110).unwrap();
         assert_eq!(c.given(&b), Res::default());

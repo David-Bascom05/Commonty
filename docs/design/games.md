@@ -415,8 +415,9 @@ Built:
   ready. It places the server on its owner's network and on its own game
   network (`NetId::of("game", "game:<owner>:<name>")`), node
   `<name>.<owner>` on both, and orders its box to make and start it.
-  `game-change` starts, stops, restarts, resizes (cores and memory at the
-  next start, the disk only grows), deletes, restores and purges, and
+  `game-change` starts, stops, restarts, resizes (a running one is
+  restarted at its new size at once, so it never runs larger than it is
+  charged; the disk only grows), deletes, restores and purges, and
   `games` lists the member's servers with their address, state, box,
   pending order, failure and chip-ins, and what they chipped in to
   others'. Computers' requests never see a game server, nor Games' a
@@ -437,7 +438,11 @@ Built:
   the device is the owner's, and that the list is no older than one it
   has seen with a chip-in. Taking back needs nothing; a running server
   that no longer fits is stopped (its box backs its world up as it
-  stops). Deleting a server gives every chip-in back. The owner sees each
+  stops). A giver the names log no longer lets run work (banned,
+  removed) loses their chip-ins at the next renewal of the log, or at the
+  next game request, and a server then short stops. Someone not invited
+  hears of a server they name no more than of one that is not there.
+  Deleting a server gives every chip-in back. The owner sees each
   giver, the giver what they gave and the total.
 - Rows written: `ROWS_PER_GAME_CREATE` (6) and `ROWS_PER_CHIP_IN` (4: 3
   measured, and a stop order besides), measured in `controller_rows_written_a_day`.

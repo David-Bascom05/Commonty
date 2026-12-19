@@ -1292,9 +1292,9 @@ fn a_members_game_server_and_its_chip_ins() {
         }
         ask_from(&format!("home-{by}"), e, &signer, &key(by), "game-chip-in", c.to_string(), acc, &w.fleet)
     };
-    assert!(chip(&mut engine, 4, 1000, 2 << 30, None).unwrap_err().contains("invite list"));
-    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(4), std::slice::from_ref(&ravi)))).unwrap_err().contains("owner's device"), "his own list");
-    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(2), &[]))).unwrap_err().contains("not invited"));
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, None).unwrap_err().contains("invited to"), "no list");
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(4), std::slice::from_ref(&ravi)))).unwrap_err().contains("invited to"), "his own list");
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(2), &[]))).unwrap_err().contains("invited to"), "not on it");
     let e = chip(&mut engine, 9, 1000, 2 << 30, Some(list(&key(2), &[hex::encode(Speaker::public(&key(7)))]))).unwrap_err();
     assert!(e.contains("not-member"), "a guest gives nothing: {e}");
     assert!(chip(&mut engine, 77, 1000, 2 << 30, Some(list(&key(2), std::slice::from_ref(&ravi)))).is_err(), "no member at all");
