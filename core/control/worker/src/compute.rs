@@ -36,8 +36,11 @@ pub const MOST: usize = 10_000;
 /// computer.rs OVERHEAD)
 pub const OVERHEAD: u64 = 256 << 20;
 const GIB: u64 = 1 << 30;
-/// OS images a computer may start from (commonty-compute-box `Os`)
-pub const OSES: &[&str] = &["ubuntu", "debian", "fedora", "nixos"];
+/// OS images a box may be asked for (commonty-compute-box `Os`): a
+/// computer's, and `games`, the one image of every game server (games.md)
+pub const OSES: &[&str] = &["ubuntu", "debian", "fedora", "nixos", GAMES_OS];
+/// the game servers' image word
+pub const GAMES_OS: &str = "games";
 
 /// The fleet's numbers for computers (fleet.json `compute`, in the
 /// deployment): the share of a box an owner may pin, and the always-on
@@ -47,10 +50,17 @@ pub const OSES: &[&str] = &["ubuntu", "debian", "fedora", "nixos"];
 pub struct Policy {
     pub pin_percent: u64,
     pub always_on: Res,
+    /// game servers one member runs at once on other people's boxes
+    /// (games.md, Where they run)
+    #[serde(default = "one")]
+    pub games_elsewhere: u64,
+}
+fn one() -> u64 {
+    1
 }
 impl Default for Policy {
     fn default() -> Self {
-        Policy { pin_percent: 60, always_on: Res { cpu_millis: 2000, memory: 4 * GIB } }
+        Policy { pin_percent: 60, always_on: Res { cpu_millis: 2000, memory: 4 * GIB }, games_elsewhere: 1 }
     }
 }
 
@@ -61,11 +71,20 @@ pub struct Res {
     pub memory: u64,
 }
 impl Res {
-    fn add(self, o: Res) -> Res {
+    pub(crate) fn add(self, o: Res) -> Res {
         Res { cpu_millis: self.cpu_millis.saturating_add(o.cpu_millis), memory: self.memory.saturating_add(o.memory) }
     }
-    fn within(self, limit: Res) -> bool {
+    pub(crate) fn within(self, limit: Res) -> bool {
         self.cpu_millis <= limit.cpu_millis && self.memory <= limit.memory
+    }
+    pub(crate) fn less(self, o: Res) -> Res {
+        Res { cpu_millis: self.cpu_millis.saturating_sub(o.cpu_millis), memory: self.memory.saturating_sub(o.memory) }
+    }
+    pub(crate) fn core(self) -> commonty_compute_core::placement::Res {
+        commonty_compute_core::placement::Res { cpu_millis: self.cpu_millis, memory: self.memory }
+    }
+    pub(crate) fn of(r: commonty_compute_core::placement::Res) -> Res {
+        Res { cpu_millis: r.cpu_millis, memory: r.memory }
     }
 }
 
@@ -147,9 +166,24 @@ pub struct Kept {
     /// the Games service shows and the Computers page never does
     #[serde(default = "computer_kind")]
     pub kind: String,
+    /// a game server's catalogue id
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub game: String,
+    /// a game server's chip-ins, by giver (account hex): part of their
+    /// allowance on other people's boxes, given to it (games.md, Chip in)
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chips: BTreeMap<String, Res>,
+    /// the newest version of its owner's signed invite list seen with a
+    /// chip-in: an older one is refused
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub invites_seen: u64,
 }
 
 pub const KIND_COMPUTER: &str = "computer";
+pub const KIND_GAME: &str = "game-server";
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
 fn computer_kind() -> String {
     KIND_COMPUTER.into()
 }
@@ -237,12 +271,12 @@ impl Candidate {
     }
 }
 
-fn hex(s: &str, n: usize) -> bool {
+pub(crate) fn hex(s: &str, n: usize) -> bool {
     s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// A name on the private networks: one label (commonty-network's `label`)
-fn label_ok(s: &str) -> bool {
+pub(crate) fn label_ok(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 40
         && !s.starts_with('-')
@@ -317,7 +351,7 @@ impl Ask {
                 Some(_) => return Err("the image and the OS disagree".into()),
                 None => return Err(format!("{id}: not an image boxes build for computers yet")),
             }
-        } else if !OSES.contains(&self.os.as_str()) {
+        } else if !OSES.contains(&self.os.as_str()) || self.os == GAMES_OS {
             return Err("an OS image: ubuntu, debian, fedora or nixos".into());
         }
         if self.cpu_millis < 250 || !self.cpu_millis.is_multiple_of(250) || self.cpu_millis > 64_000 {
@@ -360,7 +394,7 @@ impl Computers {
     }
 
     /// What runs on a box now (the member's word), the QEMU's own included
-    fn running_on(&self, box_id: u64) -> Res {
+    pub(crate) fn running_on(&self, box_id: u64) -> Res {
         self.kept
             .values()
             .filter(|k| k.box_id == box_id && k.running && k.trashed == 0)
@@ -375,10 +409,7 @@ impl Computers {
     pub fn choose<'a>(&self, owner: &str, ask: &Ask, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
         let mine_only = ask.place == "myHardwareOnly";
         let need = Res { cpu_millis: ask.cpu_millis, memory: ask.memory + OVERHEAD };
-        let elsewhere = self
-            .of(owner)
-            .filter(|(_, k)| !k.ours && k.trashed == 0)
-            .fold(Res::default(), |r, (_, k)| r.add(k.res));
+        let free = self.free_elsewhere(owner, policy, None);
         let mut best: Option<(&Candidate, bool, u64)> = None;
         let mut why = "no box hosts computers yet";
         for b in boxes {
@@ -413,13 +444,13 @@ impl Computers {
                     continue;
                 }
             }
-            if !b.ours && !elsewhere.add(ask.res()).within(policy.always_on) {
+            if !b.ours && !ask.res().within(free) {
                 why = "past your allowance on other people's boxes";
                 continue;
             }
-            let free = cap.memory.saturating_sub(used.memory);
-            if best.is_none_or(|(_, ours, f)| (b.ours, free) > (ours, f)) {
-                best = Some((b, b.ours, free));
+            let room = cap.memory.saturating_sub(used.memory);
+            if best.is_none_or(|(_, ours, f)| (b.ours, room) > (ours, f)) {
+                best = Some((b, b.ours, room));
             }
         }
         best.map(|(b, _, _)| b).ok_or_else(|| why.to_string())
@@ -431,11 +462,8 @@ impl Computers {
     /// hardware only, the always-on allowance on others'), and that box.
     /// None when no box may take even the smallest.
     pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)> {
-        let elsewhere = self
-            .of(owner)
-            .filter(|(_, k)| !k.ours && k.trashed == 0)
-            .fold(Res::default(), |r, (_, k)| r.add(k.res));
-        let less = |a: Res, b: Res| Res { cpu_millis: a.cpu_millis.saturating_sub(b.cpu_millis), memory: a.memory.saturating_sub(b.memory) };
+        let allowance = self.free_elsewhere(owner, policy, None);
+        let less = |a: Res, b: Res| a.less(b);
         let min = |a: Res, b: Res| Res { cpu_millis: a.cpu_millis.min(b.cpu_millis), memory: a.memory.min(b.memory) };
         let mut best: Option<(Res, &Candidate)> = None;
         for b in boxes {
@@ -455,7 +483,7 @@ impl Computers {
                 free = min(free, less(limit, pinned));
             }
             if !b.ours {
-                free = min(free, less(policy.always_on, elsewhere));
+                free = min(free, allowance);
             }
             // what a computer may be: quarters of a core, whole MiB
             free = Res { cpu_millis: free.cpu_millis / 250 * 250, memory: free.memory >> 20 << 20 };
@@ -469,7 +497,7 @@ impl Computers {
         best
     }
 
-    fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
+    pub(crate) fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
         let orders = self.boxes.entry(box_id.to_string()).or_default();
         orders.waiting.retain(|w| w.at.saturating_add(WAIT) > now);
         if orders.waiting.len() >= MOST_WAITING {
@@ -538,6 +566,9 @@ impl Computers {
                 root_bytes: ask.root_bytes,
                 home_bytes: ask.home_bytes,
                 kind: KIND_COMPUTER.into(),
+                game: String::new(),
+                chips: BTreeMap::new(),
+                invites_seen: 0,
             },
         );
         Ok(())
@@ -637,8 +668,14 @@ impl Computers {
     /// (its disks, key and user freed on its box, then forgotten once the
     /// box says so). Returns it as kept now.
     pub fn change(&mut self, owner: &[u8; 32], id: &str, what: &str, now: u64) -> Result<Kept, String> {
+        self.change_kind(owner, id, what, KIND_COMPUTER, now)
+    }
+
+    /// `change` of a thing of `kind`: computers' asks never reach a game
+    /// server, nor game servers' a computer
+    pub(crate) fn change_kind(&mut self, owner: &[u8; 32], id: &str, what: &str, kind: &str, now: u64) -> Result<Kept, String> {
         let owner_hex = hex::encode(owner);
-        let k = self.kept.get(id).filter(|k| k.owner == owner_hex).cloned().ok_or("no computer of yours by that id")?;
+        let k = self.kept.get(id).filter(|k| k.owner == owner_hex && k.kind == kind).cloned().ok_or("no computer of yours by that id")?;
         if k.purging {
             return Err("that computer is being purged".into());
         }
@@ -1177,7 +1214,7 @@ pub(crate) mod tests {
     // exactly that size is placed, one a quarter core or a MiB more is not
     #[test]
     fn the_room_shown_is_what_placement_takes() {
-        let p = Policy { pin_percent: 60, always_on: Res { cpu_millis: 8000, memory: 16 * GIB } };
+        let p = Policy { pin_percent: 60, always_on: Res { cpu_millis: 8000, memory: 16 * GIB }, games_elsewhere: 1 };
         let owner = hex::encode([1u8; 32]);
         let mut big = cand(4, false, true);
         big.capabilities = vec!["compute".into(), "compute-cpu:6000".into(), "compute-memory:16384".into()];

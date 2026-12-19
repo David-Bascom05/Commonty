@@ -5915,6 +5915,10 @@ rec {
             packageId = "commonty-ci-core";
           }
           {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
+          }
+          {
             name = "commonty-control-core";
             packageId = "commonty-control-core";
           }

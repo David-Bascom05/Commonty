@@ -1624,6 +1624,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-ci-core",
  "commonty-ci-workflow",
+ "commonty-compute-core",
  "commonty-control-core",
  "commonty-provenance",
  "crypto_box",
