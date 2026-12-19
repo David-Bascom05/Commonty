@@ -323,6 +323,18 @@ impl Device {
                 by_me: Some(r.by) == me,
                 until: r.since.saturating_add(rules::WAIT),
             }),
+            closed: {
+                use commonty_accounts_worker::closing::Status;
+                let c = st.closed(&account);
+                match c {
+                    Status::Open => None,
+                    Status::Closed { since, .. } | Status::Expired { since, .. } => Some(commonty_app_core::commands::ClosedView {
+                        since,
+                        until: c.until().unwrap_or(since),
+                        expired: matches!(c, Status::Expired { .. }),
+                    }),
+                }
+            },
         })
     }
 
@@ -1693,6 +1705,31 @@ impl Device {
                 self.ask_again(pin)?;
                 let root = Keys::from_recovery(recovery).map_err(|_| "that is not a recovery key: check it was typed as written")?;
                 self.with_client_mut(|c| c.renew_with_root(&root).map_err(|e| e.to_string()))?;
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::CloseAccount { recovery, pin } => {
+                self.ask_again(pin)?;
+                let root = Keys::from_recovery(recovery).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                let st = self.fresh_state()?;
+                let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+                if st.signin.accounts[i].root != root.owner() {
+                    return Err("that is not this account's recovery key".into());
+                }
+                raced(|| users.close_account(&account, &Speak(root.signer())))?;
+                self.fresh_state()?;
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::ExportAll => return Err("pick where to save everything in the app's dialog".into()),
+            Manage::RestoreAccount { pin } => {
+                self.ask_again(pin)?;
+                raced(|| users.restore_account(&account, &Speak(me.as_ref())))?;
+                self.fresh_state()?;
                 Step {
                     done: true,
                     ..Step::default()

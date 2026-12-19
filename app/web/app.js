@@ -54,6 +54,7 @@ const screens = {
   files: files.files, file: files.file,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
+  closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
   games: games.games, gameServer: games.gameServer,
@@ -141,7 +142,10 @@ function settle() {
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
     if (current?.name !== "locked") go("locked");
-  } else if (at !== "app") {
+  } else if (s.account?.closed) {
+    // a closed account restores or downloads, nothing else
+    if (current?.name !== "closedAccount") go("closedAccount");
+  } else if (at !== "app" || current?.name === "closedAccount") {
     go("home");
   }
 }

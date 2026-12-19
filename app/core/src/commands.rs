@@ -144,6 +144,19 @@ pub struct AccountView {
     /// a device asked to replace the recovery key (a lost one): shown on
     /// every device, called off from any
     pub root_ask: Option<RootAskView>,
+    /// closed with the recovery key (accounts.md, Closing an account): it
+    /// only restores or downloads now, until `until`
+    pub closed: Option<ClosedView>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosedView {
+    /// when it was closed, and until when it can be restored, seconds
+    pub since: u64,
+    pub until: u64,
+    /// past it: everything in it is being erased, and nothing restores it
+    pub expired: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -349,6 +362,14 @@ pub enum Manage {
     RenewWithRecovery { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> },
     /// "Not me": a removal another device asked, left to the recovery key
     DisputeRemoval { key: String, pin: Option<Zeroizing<String>> },
+    /// closing the account: its recovery key typed, as only it closes one
+    /// (accounts.md, Closing an account); restorable for 90 days
+    CloseAccount { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// a closed account opened again, within its 90 days, from this device
+    RestoreAccount { pin: Option<Zeroizing<String>> },
+    /// everything in the account downloaded, into a folder the person picks
+    /// in the system's dialog (never named by the window)
+    ExportAll,
 }
 
 /// The inbox (docs/design/email.md, Reading): one list with filters, a
