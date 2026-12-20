@@ -133,15 +133,27 @@ pub struct RemoteStore {
 // a pull of the book wants (2026-12-20: a box that could not read its
 // peers' addresses after an update sent 144k an hour through it and took
 // the fleet's Workers down until the daily reset); past that, and while
-// the relay answers 429 or 5xx (backing off from 30 s to 30 min), the route
-// fails here without a request, as a box that is away. Devices are not
-// limited (`per_hour` 0) unless set.
+// the relay itself fails (429, the Worker's or Cloudflare's 5xx, no answer:
+// backing off from 30 s to 30 min), the route fails here without a request,
+// as a box that is away. A box the relay says is away (`x-commonty-away`,
+// or 502 and 504) is left alone on its own, never the relay for the others.
+// Devices are not limited (`per_hour` 0) unless set.
 pub struct RelayBudget {
     per_hour: std::sync::atomic::AtomicU64,
     window: Mutex<(u64, u64)>,
     backoff: crate::backoff::Backoff,
     refused: std::sync::atomic::AtomicU64,
+    // each away box, by the URL frames for it go to: failures, until when
+    away: Mutex<Option<HashMap<String, (u32, u64)>>>,
 }
+
+// the most away boxes kept at once
+const MOST_AWAY: usize = 4096;
+// an away box is left alone 10 s after the first answer that says so,
+// doubling to 5 minutes: one frame now and then is cheap, and a box back
+// from a restart is reached again soon
+const AWAY_BASE: u64 = 10;
+const AWAY_CAP: u64 = 5 * 60;
 
 // what a box sends through the Cloudflare relay in an hour at most: about
 // what the whole fleet sent before the incident
@@ -152,6 +164,7 @@ pub static RELAY: RelayBudget = RelayBudget {
     window: Mutex::new((0, 0)),
     backoff: crate::backoff::Backoff::new_const(),
     refused: std::sync::atomic::AtomicU64::new(0),
+    away: Mutex::new(None),
 };
 
 impl RelayBudget {
@@ -159,11 +172,17 @@ impl RelayBudget {
         self.per_hour.store(n, Ordering::Relaxed);
     }
 
-    // one frame may go at `t`: within the hour's budget and not backing off
-    pub fn take(&self, t: u64) -> Result<(), String> {
+    // one frame may go to `to` at `t`: within the hour's budget, the relay
+    // not backing off, and `to` not left alone
+    pub fn take(&self, to: &str, t: u64) -> Result<(), String> {
         let most = self.per_hour.load(Ordering::Relaxed);
         if most == 0 {
             return Ok(());
+        }
+        let away_until = self.away.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(to)).map_or(0, |a| a.1);
+        if t < away_until {
+            self.refused.fetch_add(1, Ordering::Relaxed);
+            return Err(format!("that box is away for {} s more", away_until - t));
         }
         if let Some(wait) = self.backoff.waiting(t) {
             self.refused.fetch_add(1, Ordering::Relaxed);
@@ -181,10 +200,26 @@ impl RelayBudget {
         Ok(())
     }
 
-    pub fn answered(&self, status: u16, retry_after: Option<u64>, t: u64) {
+    // what the relay answered for a frame to `to`: `away` when it said the
+    // box is away, which backs off that box alone
+    pub fn answered(&self, to: &str, status: u16, away: bool, retry_after: Option<u64>, t: u64) {
         if self.per_hour.load(Ordering::Relaxed) == 0 {
             return;
         }
+        let mut m = self.away.lock().unwrap_or_else(|e| e.into_inner());
+        let m = m.get_or_insert_with(HashMap::new);
+        if away || status == 502 || status == 504 {
+            m.retain(|_, (_, until)| *until > t);
+            if m.len() >= MOST_AWAY && !m.contains_key(to) {
+                return;
+            }
+            let e = m.entry(to.to_string()).or_insert((0, 0));
+            e.0 = e.0.saturating_add(1);
+            let wait = AWAY_BASE.saturating_mul(1u64 << (e.0 - 1).min(20)).min(AWAY_CAP);
+            e.1 = t.saturating_add(wait);
+            return;
+        }
+        m.remove(to);
         if crate::backoff::backs_off(status) {
             self.backoff.failed(t, retry_after);
         } else {
@@ -196,6 +231,7 @@ impl RelayBudget {
     pub fn reset(&self) {
         *self.window.lock().unwrap_or_else(|e| e.into_inner()) = (0, 0);
         self.backoff.ok();
+        *self.away.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     // frames sent this hour, and refused here since start
@@ -308,21 +344,24 @@ impl RemoteStore {
     }
 
     fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
-        RELAY.take(now()).map_err(|e| io::Error::new(io::ErrorKind::WouldBlock, e))?;
+        let to = route.url(&self.key);
+        RELAY.take(&to, now()).map_err(|e| io::Error::new(io::ErrorKind::WouldBlock, e))?;
         let sent = self
             .agent
-            .post(&route.url(&self.key))
+            .post(&to)
             .header("content-type", "application/octet-stream")
             .send(frame);
         let mut resp = match sent {
             Ok(r) => r,
             Err(e) => {
-                RELAY.answered(503, None, now());
+                // the relay itself did not answer
+                RELAY.answered(&to, 503, false, None, now());
                 return Err(other(e));
             }
         };
         let status = resp.status().as_u16();
-        RELAY.answered(status, crate::backoff::retry_after(&resp), now());
+        let away = resp.headers().get("x-commonty-away").is_some();
+        RELAY.answered(&to, status, away, crate::backoff::retry_after(&resp), now());
         let body = resp
             .body_mut()
             .with_config()

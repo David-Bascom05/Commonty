@@ -724,8 +724,20 @@ impl Copies {
         if let Some(p) = self.payment.get() {
             let refused = p.refused();
             if !refused.is_empty() {
-                let owners: Vec<([u8; 32], Option<Key>)> = refused.iter().map(|id| (*id, self.held().get(id).map(|p| p.owner))).collect();
-                for id in &refused {
+                // a refused id is a copy id; one taken before copies were
+                // keyed by member is the raw service id: either way the copy
+                // goes, and the refusal stands (fail closed)
+                let owners: Vec<([u8; 32], Option<Key>)> = refused
+                    .iter()
+                    .flat_map(|id| {
+                        let held = self.held();
+                        match held.get(id) {
+                            Some(p) => vec![(*id, Some(p.owner))],
+                            None => held.values().filter(|p| &p.service == id).map(|p| (p.copy(), Some(p.owner))).collect(),
+                        }
+                    })
+                    .collect();
+                for (id, _) in &owners {
                     self.drop_copy(id);
                 }
                 self.keep_held();
@@ -1272,6 +1284,17 @@ mod tests {
         let same_id = Placement::signed(&other, others.owner, &ask, 1, vec![pk(2)], t);
         assert_eq!(theirs.take(same_id, vec![], &others), Answer::Tokens(2, None));
         assert_ne!(copy_id(&others.owner, &[7; 32]), seven);
+        // a refusal under the raw service id (a copy taken before copies were
+        // keyed by member) still drops the copy and stands
+        let old = engine(8, vec![], (4000, 8 << 30));
+        let pay8 = Arc::new(Pay(Mutex::new(vec![])));
+        let _ = old.payment.set(pay8.clone());
+        let p8 = Placement::signed(&dev, signers.owner, &ask, 1, vec![pk(8)], t);
+        assert_eq!(old.take(p8.clone(), vec!["a".into(), "b".into()], &signers), Answer::Runs);
+        *pay8.0.lock().unwrap() = vec![[7; 32]];
+        old.round();
+        assert!(old.placement(&seven).is_none(), "a refusal by the raw id left the copy");
+        assert!(matches!(old.take(p8, vec!["a".into(), "b".into()], &signers), Answer::Declined(_)));
         // one member pays for at most PAID_PER_OWNER copies on another's box
         let many = engine(7, vec![], (1_000_000, 1 << 50));
         let _ = many.payment.set(Arc::new(Pay(Mutex::new(vec![]))));

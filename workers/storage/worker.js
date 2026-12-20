@@ -94,6 +94,10 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const now = () => Math.floor(Date.now() / 1000);
 const text = (status, body = '') => new Response(body, { status });
+// the box a frame was for is away (not connected, gone, no answer): said
+// apart from the relay's own failures, so a box backs off that box alone
+// and not the whole relay (core/storage/net/src/remote.rs, RELAY)
+const away = (status, body) => new Response(body, { status, headers: { 'x-commonty-away': '1' } });
 const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 const fresh = (at) => Number.isInteger(at) && Math.abs(now() - at) <= SKEW;
 
@@ -1113,7 +1117,7 @@ export class Mailbox {
 
   async send(frame) {
     const [socket] = this.ctx.getWebSockets();
-    if (!socket) return text(502, 'that box is not connected');
+    if (!socket) return away(502, 'that box is not connected');
     const id = this.next;
     this.next = (this.next % 0xffffffff) + 1;
     const head = new Uint8Array(4);
@@ -1132,10 +1136,10 @@ export class Mailbox {
       socket.send(join(head, frame));
     } catch {
       this.waiting.delete(id);
-      return text(502, 'that box went away');
+      return away(502, 'that box went away');
     }
     const bytes = await answer;
-    return bytes ? new Response(bytes) : text(504, 'that box did not answer');
+    return bytes ? new Response(bytes) : away(504, 'that box did not answer');
   }
 
   webSocketMessage(socket, message) {

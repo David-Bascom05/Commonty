@@ -16,20 +16,31 @@ use std::sync::Arc;
 // the storage Worker's relay as an old peer leaves it: every frame counted,
 // answered with `status`
 fn relay(status: u16) -> (String, Arc<AtomicUsize>) {
+    relay_for(move |_| (status, false))
+}
+
+// the same, each frame's answer chosen by the path it was sent to (which
+// names the box it is for): a status, and whether it says the box is away
+fn relay_for(answer: impl Fn(&str) -> (u16, bool) + Send + Sync + 'static) -> (String, Arc<AtomicUsize>) {
+    let answer = Arc::new(answer);
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let seen = Arc::new(AtomicUsize::new(0));
     let count = seen.clone();
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
-            let count = count.clone();
+            let (count, answer) = (count.clone(), answer.clone());
             std::thread::spawn(move || {
                 let mut s = s;
                 let mut buf = vec![0u8; 1 << 16];
-                let _ = s.read(&mut buf);
+                let n = s.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
                 count.fetch_add(1, Ordering::SeqCst);
+                let (status, away) = answer(&path);
                 let body = b"not a box's answer";
-                let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                let extra = if away { "x-commonty-away: 1\r\n" } else { "" };
+                let _ = write!(s, "HTTP/1.1 {status} X\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n", body.len());
                 let _ = s.write_all(body);
             });
         }
@@ -38,8 +49,12 @@ fn relay(status: u16) -> (String, Arc<AtomicUsize>) {
 }
 
 fn store(url: &str) -> RemoteStore {
+    store_to(url, [2; 32])
+}
+
+fn store_to(url: &str, to: [u8; 32]) -> RemoteStore {
     let me: Arc<dyn KeySigner> = Arc::new(SigningKey::from_bytes(&[1; 32]));
-    RemoteStore::new([2; 32], me, vec![Route::Relay(url.to_string())])
+    RemoteStore::new(to, me, vec![Route::Relay(url.to_string())])
 }
 
 #[test]
@@ -64,6 +79,21 @@ fn a_new_box_among_old_ones_keeps_the_cloudflare_relay_within_its_budget() {
     assert!(seen.load(Ordering::SeqCst) <= 50, "{} frames through the relay", seen.load(Ordering::SeqCst));
     let (sent, refused) = RELAY.used();
     assert!(sent <= 50 && refused >= 900, "{sent} sent, {refused} refused");
+    // one box away (the relay says so): that box is left alone, and frames
+    // for the others still go
+    RELAY.reset();
+    let away_box = hex::encode([2u8; 32]);
+    let (url, seen) = relay_for(move |path| if path.ends_with(&away_box) { (502, true) } else { (200, false) });
+    let gone = store_to(&url, [2; 32]);
+    for _ in 0..100 {
+        assert!(gone.call(Op::Free, "", 0, 0, vec![]).is_err());
+    }
+    assert_eq!(seen.load(Ordering::SeqCst), 1, "an away box asked again");
+    let there = store_to(&url, [4; 32]);
+    for _ in 0..10 {
+        let _ = there.call(Op::Free, "", 0, 0, vec![]);
+    }
+    assert_eq!(seen.load(Ordering::SeqCst), 11, "one away box held up the relay for the others");
 }
 
 // what an old box hands out as its book: records with addresses and a
