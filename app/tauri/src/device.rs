@@ -1615,6 +1615,24 @@ mod tests {
 
     #[test]
     fn idle_expiry_refuses_queued_reads_and_writes() {
+        // a read queues behind nothing (reads.rs): once the state holder has
+        // crossed the idle deadline and let go, the read is refused and the
+        // client is gone
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            old_device(tmp.path());
+            let d = Arc::new(device(tmp.path()));
+            d.unlock(Some("654321")).unwrap();
+            assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
+            let mut held = d.inner();
+            held.lock.set_idle_minutes(1);
+            let ticket = held.lock.begin_unlock();
+            assert!(held.lock.finish_unlock(ticket, now() - 61));
+            drop(held);
+            assert_eq!(d.with_client(|_| Ok("ran")), Err("locked".into()));
+            assert_eq!(d.get_file("notes.txt"), Err("locked".into()));
+            assert!(d.inner().client.is_none());
+        }
         for write in [false, true] {
             let tmp = tempfile::tempdir().unwrap();
             old_device(tmp.path());
@@ -1628,7 +1646,7 @@ mod tests {
                 if write {
                     queued.with_client_mut(|_| Ok("ran"))
                 } else {
-                    queued.with_client(|_| Ok("ran"))
+                    queued.with_client_home(|_| Ok("ran"))
                 }
             });
             pause.wait();
@@ -2010,15 +2028,18 @@ mod tests {
         let next_step = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));
             back.wait();
-            // the sync's next step at once: the change waiting goes first
-            syncing.with_client_away(|_| std::thread::sleep(std::time::Duration::from_secs(2)))
+            // the step back, then the sync's next step at once: the change
+            // waiting goes first
+            sync.join().unwrap();
+            assert!(syncing.with_client_away(|_| std::thread::sleep(std::time::Duration::from_secs(2))).is_some());
         });
         let began = std::time::Instant::now();
         d.with_client_mut(|c| c.put("between.txt", b"x").map(|_| ()).map_err(|e| e.to_string())).unwrap();
         assert!(began.elapsed() < crate::reads::WRITE_WAIT, "waited {:?}", began.elapsed());
-        sync.join().unwrap();
         // now out for 2 s: a change gives up with a clear error, reads go on
+        let out = std::time::Instant::now();
         while d.inner().client.is_some() {
+            assert!(out.elapsed() < std::time::Duration::from_secs(10), "the next step never took the client");
             std::thread::yield_now();
         }
         assert_eq!(d.client_inner(Some(std::time::Duration::from_millis(100))).map(|_| ()), Err(BUSY.into()));
