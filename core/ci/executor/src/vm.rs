@@ -56,6 +56,12 @@ pub struct WindowsFirmware {
 /// memory, beyond the guest's own RAM
 pub const WINDOWS_OVERHEAD_MIB: u64 = 768;
 
+/// A Windows guest's CPU: no VMX or SVM, so Windows starts no hypervisor of
+/// its own for VBS (one more level of virtualization, which crawled on
+/// GitHub's AMD runners), and Hyper-V's enlightenments, so its timers,
+/// interrupts and TLB flushes take far fewer exits. Also images/windows/build.sh
+pub const WINDOWS_CPU: &str = "host,-vmx,-svm,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-time,hv-synic,hv-stimer,hv-frequencies,hv-tlbflush,hv-ipi";
+
 /// The disks a Windows guest is given instead of fw_cfg and virtio-serial,
 /// which Windows has no driver for: each starts with a 512-byte sector
 /// naming it, so the guest finds them among its disks
@@ -263,7 +269,7 @@ impl Installed {
         let mut command = Command::new(&self.qemu);
         command.env_clear().args([
             "-no-user-config", "-nodefaults", "-display", "none", "-monitor", "none", "-no-reboot",
-            "-machine", "q35,smm=on,accel=kvm", "-cpu", "host",
+            "-machine", "q35,smm=on,accel=kvm", "-cpu", WINDOWS_CPU,
             "-global", "driver=cfi.pflash01,property=secure,value=on",
             "-smp",
         ]);
