@@ -107,6 +107,9 @@ let worker = null;
 // refuses its reads), the window decodes them as before
 let noWorker = typeof Worker === "undefined" || typeof createImageBitmap === "undefined";
 function tileWorker() {
+  // the walk's way back to decoding on the page's thread, which
+  // PhotosScrollLoad must tell apart (walk.rs)
+  if (window.__walkTilesByWindow) return null;
   if (worker || noWorker) return worker;
   try {
     worker = new Worker(new URL("./tiles.js", import.meta.url));
@@ -127,7 +130,11 @@ function canvasOf(bitmap, px) {
   else { c.getContext("2d").drawImage(bitmap, 0, 0); bitmap.close(); }
   return c;
 }
+// what the grid did, for the walk's PhotosScrollLoad: tiles the page's own
+// thread decoded, the most decodes at once, draws, and videos read ahead
+export const tileStats = { byPage: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
 function byWindow(r) {
+  tileStats.byPage++;
   const img = el("img", { decoding: "async", src: r.url });
   img.decode().then(() => img, () => null).then((got) => done(r, got));
 }
@@ -171,6 +178,7 @@ function pumpTiles() {
     const r = waiting.shift();
     r.waiting = false;
     decodingTiles++;
+    tileStats.inFlightMost = Math.max(tileStats.inFlightMost, decodingTiles);
     if (!tileWorker()) { byWindow(r); continue; }
     const job = ++jobs;
     asked.set(job, r);
@@ -502,7 +510,7 @@ export const photos = {
           if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; drawSoon(); setTimeout(onScreen, 0); }
           // a video's opening read ahead only while the grid moves slowly
           // enough to look at (a megabyte each, for tiles a fling passes)
-          if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) videoAhead(videoUrl(e.id)); }
+          if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         });
       }
@@ -510,6 +518,7 @@ export const photos = {
 
     function draw() {
       if (!layout.length) return;
+      tileStats.draws++;
       const t0 = performance.now();
       try { drawn(); } finally { window.__photos.drawMax = Math.max(window.__photos.drawMax, performance.now() - t0); }
       // a tile on screen without its picture: counted, the walk fails on
