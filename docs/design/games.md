@@ -450,6 +450,9 @@ Built:
   hears of a server they name no more than of one that is not there.
   Deleting a server gives every chip-in back. The owner sees each
   giver, the giver what they gave and the total.
+- The box takes these orders as they are (`commonty-compute-box`,
+  `the_controllers_game_server_orders_are_taken`: the games image, both
+  networks, a resize while running).
 - Rows written: `ROWS_PER_GAME_CREATE` (6) and `ROWS_PER_CHIP_IN` (4: 3
   measured, and a stop order besides), measured in `controller_rows_written_a_day`.
 
