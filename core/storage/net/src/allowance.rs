@@ -28,6 +28,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 pub const FILE: &str = "allowance.json";
+// what `version` says once entries name copy ids
+pub const VERSION: u32 = 2;
 // a check at most this often (seconds)
 pub const EVERY: u64 = 60 * 60;
 // a token not checked by then refuses its copy: three hourly tries
@@ -78,6 +80,10 @@ struct State {
     refused_on_error: u64,
     // the month's key as the Worker gave it to this box, by month
     keys: BTreeMap<u32, [u8; 32]>,
+    // VERSION once the entries name copies by member and service
+    // (copies::copy_id); below it, a file from before that, its entries
+    // named by the service's id alone, until Copies::migrate_payment
+    version: u32,
 }
 
 fn key_of(s: &str) -> Option<Key> {
@@ -96,6 +102,7 @@ impl State {
             "held": self.held,
             "refused": self.refused.iter().map(|c| hex(c)).collect::<Vec<_>>(),
             "last": self.last,
+            "version": self.version,
         })
     }
 
@@ -119,6 +126,8 @@ impl State {
                 .flatten()
                 .filter_map(|p| Some((p[0].as_u64()? as u32, key_of(p[1].as_str()?)?)))
                 .collect(),
+            // a file written before there was a version is from before
+            version: v["version"].as_u64().unwrap_or(1) as u32,
         }
     }
 }
@@ -152,7 +161,7 @@ impl Allowance {
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .map(|v| State::from_json(&v))
-            .unwrap_or_default();
+            .unwrap_or(State { version: VERSION, ..State::default() });
         Allowance { path, state: Mutex::new(state) }
     }
 
@@ -200,22 +209,34 @@ impl Allowance {
         Ok(())
     }
 
-    // a copy's tokens moved under another id (copies keyed by member,
-    // copies.rs): pending and refused entries of `from` become `to`
-    pub fn rename(&self, from: &Key, to: &Key) {
+    // the ids of a file from before copies were keyed by member, pending
+    // and refused alike; none once migrated
+    pub fn legacy_ids(&self) -> Vec<Key> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.version >= VERSION {
+            return Vec::new();
+        }
+        let mut ids: BTreeSet<Key> = s.pending.iter().map(|(c, _, _)| *c).collect();
+        ids.extend(s.refused.iter().copied());
+        ids.into_iter().collect()
+    }
+
+    // the migration done, once: each (raw, copy) moved, and the file says so
+    pub fn migrated(&self, renames: &[(Key, Key)]) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let mut changed = false;
-        for (c, _, _) in s.pending.iter_mut().filter(|(c, _, _)| c == from) {
-            *c = *to;
-            changed = true;
+        if s.version >= VERSION {
+            return;
         }
-        if s.refused.remove(from) {
-            s.refused.insert(*to);
-            changed = true;
+        for (from, to) in renames {
+            for (c, _, _) in s.pending.iter_mut().filter(|(c, _, _)| c == from) {
+                *c = *to;
+            }
+            if s.refused.remove(from) {
+                s.refused.insert(*to);
+            }
         }
-        if changed {
-            self.save(&s);
-        }
+        s.version = VERSION;
+        self.save(&s);
     }
 
     pub fn pending(&self) -> usize {
@@ -428,6 +449,36 @@ impl Allowance {
             self.save(&s);
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+
+    // a file from before copy ids: its entries move once, the file says so,
+    // and a restart moves nothing again
+    #[test]
+    fn a_legacy_file_is_migrated_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let old = json!({ "pending": [[hex(&[1; 32]), "t1", 5], [hex(&[2; 32]), "t2", 5]], "refused": [hex(&[3; 32])], "held": [], "keys": [] });
+        std::fs::write(dir.path().join(FILE), old.to_string()).unwrap();
+        let a = Allowance::at(dir.path());
+        assert_eq!(a.legacy_ids(), vec![[1; 32], [2; 32], [3; 32]]);
+        a.migrated(&[([1; 32], [11; 32]), ([3; 32], [13; 32])]);
+        assert!(a.legacy_ids().is_empty());
+        let s = a.state.lock().unwrap().clone();
+        assert_eq!(s.pending.iter().map(|p| p.0).collect::<Vec<_>>(), vec![[11; 32], [2; 32]]);
+        assert!(s.refused.contains(&[13; 32]));
+        drop(s);
+        // a restart: nothing moves again, whatever is asked
+        let b = Allowance::at(dir.path());
+        assert!(b.legacy_ids().is_empty());
+        b.migrated(&[([11; 32], [99; 32])]);
+        assert_eq!(b.state.lock().unwrap().pending[0].0, [11; 32]);
+        // a new box's file is current from the start
+        let fresh = tempfile::TempDir::new().unwrap();
+        assert!(Allowance::at(fresh.path()).legacy_ids().is_empty());
     }
 }
 

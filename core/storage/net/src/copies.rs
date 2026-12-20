@@ -31,6 +31,8 @@ pub const MOST_DECLINES: usize = 64;
 // the declines of members' services a box signs for one owner in an hour:
 // beyond that it still declines, but says nothing more in the book
 pub const DECLINES_PER_OWNER: usize = 8;
+// the member of a refusal whose copy was no longer here
+const UNKNOWN_OWNER: Key = [0; 32];
 // the most copies one member pays for on a box that is not theirs: each
 // waits on the hourly allowance check
 pub const PAID_PER_OWNER: usize = 16;
@@ -400,8 +402,12 @@ pub trait Payment: Send + Sync {
     fn refused(&self) -> Vec<[u8; 32]>;
     // this month's key, as this box read it, for the device's tokens
     fn key(&self) -> Option<[u8; 32]>;
-    // tokens held under one copy id moved to another (Copies::migrate)
-    fn rename(&self, _from: &[u8; 32], _to: &[u8; 32]) {}
+    // entries from before copies were keyed by member (raw service ids),
+    // until `migrated` says the migration is done (Copies::migrate_payment)
+    fn legacy_ids(&self) -> Vec<[u8; 32]> {
+        Vec::new()
+    }
+    fn migrated(&self, _renames: &[([u8; 32], [u8; 32])]) {}
 }
 
 impl Payment for crate::allowance::Allowance {
@@ -417,8 +423,11 @@ impl Payment for crate::allowance::Allowance {
     fn key(&self) -> Option<[u8; 32]> {
         self.month_key(commonty_accounts_worker::allowance::month_of(now()))
     }
-    fn rename(&self, from: &[u8; 32], to: &[u8; 32]) {
-        crate::allowance::Allowance::rename(self, from, to)
+    fn legacy_ids(&self) -> Vec<[u8; 32]> {
+        crate::allowance::Allowance::legacy_ids(self)
+    }
+    fn migrated(&self, renames: &[([u8; 32], [u8; 32])]) {
+        crate::allowance::Allowance::migrated(self, renames)
     }
 }
 
@@ -733,13 +742,16 @@ impl Copies {
                 for (id, _) in &owners {
                     self.drop_copy(id);
                 }
-                self.keep_held();
-                let mut r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
-                for (id, owner) in owners {
-                    if let Some(owner) = owner {
-                        r.insert(id, (owner, t, 0));
+                // every refusal stands, whether its copy is still here or not
+                // (a copy id names its member: a placement of it is refused
+                // again); one whose member is not known counts for no member
+                {
+                    let mut r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
+                    for (id, owner) in owners {
+                        r.insert(id, (owner.unwrap_or(UNKNOWN_OWNER), t, 0));
                     }
                 }
+                self.keep_held();
             }
         }
         // this box's own refusals: signed when new and again only as the last
@@ -786,24 +798,41 @@ impl Copies {
         run
     }
 
-    // Once, when payment is set up: tokens taken before copies were keyed by
-    // member are held under the raw service id. Each is moved to its copy
-    // id when exactly one held copy has that service id (then, before the
-    // change, it was that copy's); with two members on one id it is left,
-    // and is refused at its deadline like any token never checked.
+    // Once, when payment is set up, and recorded by the payment as done:
+    // entries from before copies were keyed by member name the raw service
+    // id. Before then a box held one copy a raw id, so the copy that has it
+    // now is that entry's (its owner the token's): the entry moves to its
+    // copy id, and a refusal then drops that copy alone. An id that is a
+    // held copy's own id stays as it is. With no copy holding it there is
+    // nothing left to drop. Should two members' copies share it (which the
+    // old keying could not make), it is not guessed: each of those members
+    // is refused new paid copies here for the day (fail closed), and no
+    // copy is touched.
     pub fn migrate_payment(&self) {
         let Some(pay) = self.payment.get() else { return };
-        let mut by_raw: BTreeMap<[u8; 32], Vec<[u8; 32]>> = BTreeMap::new();
-        for p in self.held().values() {
-            by_raw.entry(p.service).or_default().push(p.copy());
-        }
-        for (raw, copies) in by_raw {
-            if let [copy] = copies.as_slice() {
-                if raw != *copy {
-                    pay.rename(&raw, copy);
+        let ids = pay.legacy_ids();
+        let mut renames = Vec::new();
+        let t = now();
+        for id in ids {
+            let held = self.held();
+            if held.contains_key(&id) {
+                continue;
+            }
+            let found: Vec<(Key, [u8; 32])> = held.values().filter(|p| p.service == id).map(|p| (p.owner, p.copy())).collect();
+            drop(held);
+            match found.as_slice() {
+                [] => {}
+                [(_, copy)] => renames.push((id, *copy)),
+                many => {
+                    let mut r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
+                    for (owner, _) in many {
+                        r.insert(copy_id(owner, &id), (*owner, t, t));
+                    }
                 }
             }
         }
+        pay.migrated(&renames);
+        self.keep_held();
     }
 
     // whether this is the owner's own box
@@ -1297,10 +1326,13 @@ mod tests {
         let same_id = Placement::signed(&other, others.owner, &ask, 1, vec![pk(2)], t);
         assert_eq!(theirs.take(same_id, vec![], &others), Answer::Tokens(2, None));
         assert_ne!(copy_id(&others.owner, &[7; 32]), seven);
-        // tokens taken before copies were keyed by member move to the copy
-        // id when one copy has that service id, never another member's
-        struct Moves(Mutex<Vec<([u8; 32], [u8; 32])>>);
-        impl Payment for Moves {
+        // entries from before copies were keyed by member: moved once to
+        // the copy that holds the raw id, never another member's; an id that
+        // is a held copy's own stays; two members on one raw id are guessed
+        // at for neither and both are refused new paid copies
+        type Renames = Vec<([u8; 32], [u8; 32])>;
+        struct Legacy(Mutex<(Vec<[u8; 32]>, Option<Renames>)>);
+        impl Payment for Legacy {
             fn units(&self, _: u64, _: u64) -> u32 {
                 1
             }
@@ -1313,21 +1345,52 @@ mod tests {
             fn key(&self) -> Option<[u8; 32]> {
                 None
             }
-            fn rename(&self, from: &[u8; 32], to: &[u8; 32]) {
-                self.0.lock().unwrap().push((*from, *to));
+            fn legacy_ids(&self) -> Vec<[u8; 32]> {
+                let s = self.0.lock().unwrap();
+                if s.1.is_some() { Vec::new() } else { s.0.clone() }
+            }
+            fn migrated(&self, renames: &[([u8; 32], [u8; 32])]) {
+                let mut s = self.0.lock().unwrap();
+                if s.1.is_none() {
+                    s.1 = Some(renames.to_vec());
+                }
             }
         }
         let mig = engine(8, vec![], (4000, 8 << 30));
-        let moves = Arc::new(Moves(Mutex::new(vec![])));
-        let _ = mig.payment.set(moves.clone());
-        let mine8 = Placement::signed(&dev, signers.owner, &Ask { service: [21; 32], ..ask.clone() }, 1, vec![pk(8)], t);
-        assert_eq!(mig.take(mine8, vec!["a".into()], &signers), Answer::Runs);
-        let a8 = Placement::signed(&dev, signers.owner, &Ask { service: [22; 32], ..ask.clone() }, 1, vec![pk(8)], t);
-        let b8 = Placement::signed(&other, others.owner, &Ask { service: [22; 32], ..ask.clone() }, 1, vec![pk(8)], t);
-        assert_eq!(mig.take(a8, vec!["a".into()], &signers), Answer::Runs);
-        assert_eq!(mig.take(b8, vec!["a".into()], &others), Answer::Runs);
+        let p21 = Placement::signed(&dev, signers.owner, &Ask { service: [21; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        let a22 = Placement::signed(&dev, signers.owner, &Ask { service: [22; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        let b22 = Placement::signed(&other, others.owner, &Ask { service: [22; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        let p23 = Placement::signed(&dev, signers.owner, &Ask { service: [23; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        let own23 = copy_id(&signers.owner, &[23; 32]);
+        let _ = mig.payment.set(Arc::new(Pay(Mutex::new(vec![]))));
+        for (p, s) in [(&p21, &signers), (&a22, &signers), (&b22, &others), (&p23, &signers)] {
+            assert_eq!(mig.take(p.clone(), vec!["a".into(), "b".into()], s), Answer::Runs);
+        }
+        let legacy = Arc::new(Legacy(Mutex::new((vec![[21; 32], [22; 32], own23, [24; 32]], None))));
+        let mig = Copies::new(Arc::new(k(8)), mig.listed.clone(), mig.cfg.clone(), vec![], None);
+        for (p, s) in [(&p21, &signers), (&a22, &signers), (&b22, &others), (&p23, &signers)] {
+            mig.held().insert(p.copy(), p.clone());
+            let _ = s;
+        }
+        let _ = mig.payment.set(legacy.clone());
         mig.migrate_payment();
-        assert_eq!(*moves.0.lock().unwrap(), vec![([21; 32], copy_id(&signers.owner, &[21; 32]))], "a shared id moved, or one alone not");
+        assert_eq!(legacy.0.lock().unwrap().1, Some(vec![([21; 32], copy_id(&signers.owner, &[21; 32]))]));
+        // no copy touched; both members of the shared id refused new paid copies
+        assert_eq!(mig.held().len(), 4);
+        let new_a = Placement::signed(&dev, signers.owner, &Ask { service: [30; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        let new_b = Placement::signed(&other, others.owner, &Ask { service: [30; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        assert!(matches!(mig.take(new_a, vec!["a".into(), "b".into()], &signers), Answer::Declined(_)));
+        assert!(matches!(mig.take(new_b, vec!["a".into(), "b".into()], &others), Answer::Declined(_)));
+        // done once: a restart asks nothing again
+        mig.migrate_payment();
+        assert_eq!(legacy.0.lock().unwrap().1.as_ref().unwrap().len(), 1);
+        // a refusal whose copy is gone still stands for that copy
+        let gone = engine(9, vec![], (4000, 8 << 30));
+        let pay9 = Arc::new(Pay(Mutex::new(vec![copy_id(&signers.owner, &[40; 32])])));
+        let _ = gone.payment.set(pay9);
+        gone.round();
+        let p40 = Placement::signed(&dev, signers.owner, &Ask { service: [40; 32], ..ask.clone() }, 1, vec![pk(9)], t);
+        assert!(matches!(gone.take(p40, vec!["a".into(), "b".into()], &signers), Answer::Declined(_)));
         // one member pays for at most PAID_PER_OWNER copies on another's box
         let many = engine(7, vec![], (1_000_000, 1 << 50));
         let _ = many.payment.set(Arc::new(Pay(Mutex::new(vec![]))));
