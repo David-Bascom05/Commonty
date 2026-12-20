@@ -51,3 +51,4 @@ body.frame-app #view { overflow: auto; }
 .ask-albums { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow: auto; padding: 4px 2px; }
 .ask-albums[hidden] { display: none; }
 .ask-albums label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+/* CI measurement: a web-only change (not to merge) */
