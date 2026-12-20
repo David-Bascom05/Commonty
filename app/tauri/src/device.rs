@@ -1212,6 +1212,8 @@ impl Device {
     /// (accounts.md, Closing an account): every file as it is now, its mail
     /// and photos included, each under its own path. Only while closed
     /// (require_closed): reading is all it does. Returns the folder and how many files.
+    // Android has no folder picker for it yet (commands.rs)
+    #[cfg(not(target_os = "android"))]
     pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String> {
         self.require_closed()?;
         let username = self.bound().map(|b| b.username).unwrap_or_else(|| "account".into());
