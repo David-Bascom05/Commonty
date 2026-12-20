@@ -23,6 +23,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Key = [u8; 32];
 
+// what an owner's device gives the boxes for its own name of a home: a
+// keyed hash of the name under the owner's key, the same on all its devices,
+// telling nobody else the name
+pub fn label(owner: &Key, name: &str) -> String {
+    let k = blake3::derive_key("commonty home label v1", owner);
+    hex(&blake3::keyed_hash(&k, name.as_bytes()).as_bytes()[..16])
+}
+
 // statements count this long: a box that moved leaves its old home after it
 pub const HOMES_FOR: u64 = 14 * 24 * 60 * 60;
 // a statement from further ahead of this node's clock is refused

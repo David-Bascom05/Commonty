@@ -149,21 +149,32 @@ with subtest("files go from the laptop to the boxes at 2+1, and read back"):
     assert sum(1 for p in held.values() if p) >= 3, held
     fresh_read()
 
-with subtest("where a box is, the Worker says, never the box"):
+with subtest("regions are the Worker's, homes are what the boxes saw of each other"):
     key_of = {n: boxes[n]["key"] for n in named}
     out = fleet("where")
     at = {s["box"]: s for s in out["statements"]}
     assert all(key_of[n] in at for n in named), out
     assert at[key_of["a1"]]["region"] == at[key_of["a2"]]["region"] == "NA-US-northeast", out
     assert at[key_of["b1"]]["region"] == at[key_of["b2"]]["region"] == "EU-DE", out
-    # one address, one home: an opaque id, not the address
-    assert at[key_of["a1"]]["home"] == at[key_of["a2"]]["home"], out
-    assert at[key_of["b1"]]["home"] == at[key_of["b2"]]["home"], out
-    assert at[key_of["a1"]]["home"] != at[key_of["b1"]]["home"], out
+    # the Worker names no home, and holds no name for one
+    assert all(s["home"] == "unknown" for s in out["statements"]), out
+    assert out["named"] == [], out
     said = json.dumps(out)
     assert "198.51.100" not in said and "203.0.113" not in said and "York" not in said, said
-    # every box said it was in "claimed": the laptop places by what was signed
-    listing = laptop.succeed("commonty-storage boxes")
+    # the boxes of each home saw each other on their house network: two
+    # homes, every box in one, as the laptop reads them from the boxes' book
+    def homes_listed():
+        listing = laptop.succeed("commonty-storage boxes")
+        ids = {}
+        for n in named:
+            line = next(l for l in listing.splitlines() if key_of[n][:16] in l or n in l)
+            ids[n] = next(w for w in line.split() if w.startswith(("obs:", "owner:", "unknown")))
+        return listing, ids
+    def two_homes():
+        _, ids = homes_listed()
+        return ids["a1"] == ids["a2"] != ids["b1"] == ids["b2"] and ids["a1"].startswith("obs:")
+    until("two observed homes", two_homes, 300)
+    listing, ids = homes_listed()
     assert "claimed" not in listing and "NA-US-northeast" in listing and "EU-DE" in listing, listing
     # and the files went to both regions, every stripe of them
     stripes: dict[str, set[int]] = {}
@@ -171,13 +182,14 @@ with subtest("where a box is, the Worker says, never the box"):
         for p in held[n]:
             stripes.setdefault(p.rsplit(".", 1)[0], set()).add(boxes[n]["home"])
     assert stripes and all(h == {1, 2} for h in stripes.values()), stripes
-    # the owner names a home itself, and that wins; an empty name gives it back
+    # the owner's own name overrides, told to the boxes as an opaque label;
+    # an empty name gives the box back to the home the boxes saw
     fleet("home", f"--box {key_of['b2']} --home garage")
-    listing = laptop.succeed("commonty-storage boxes")
-    assert "owner:garage" in listing, listing
+    until("the owner's name", lambda: homes_listed()[1]["b2"].startswith("owner:"), 120)
+    listing, ids = homes_listed()
+    assert "garage" not in listing, listing
     fleet("home", f"--box {key_of['b2']} --home ''")
-    listing = laptop.succeed("commonty-storage boxes")
-    assert "owner:garage" not in listing, listing
+    until("the name handed back", lambda: homes_listed()[1]["b2"] == ids["b1"], 120)
 
 with subtest("a second owner's files live apart on the same boxes"):
     def space(name, who):

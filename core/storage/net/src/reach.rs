@@ -197,10 +197,21 @@ pub fn named_from(v: &Value) -> Option<Named> {
     Some(Named { box_key: key(&v["box"])?, home, at: v["at"].as_u64()?, signer: key(&v["signer"])?, sig: sig64(&v["sig"])? })
 }
 
-// the newest name of each box by each signer, at most MOST_STATEMENTS
+// a name as its signer signed it (home_message), not dated ahead of `t`
+// (names are dated in milliseconds), its home one opaque label
+pub fn named_ok(n: &Named, t: u64) -> bool {
+    // an empty home hands the box back to the home the boxes saw
+    n.home.len() <= 64
+        && n.home.bytes().all(|b| b.is_ascii_hexdigit())
+        && n.at <= t.saturating_add(AHEAD).saturating_mul(1000)
+        && verify(&n.signer, &commonty_storage::locate::home_message(&n.box_key, &n.home, n.at), &n.sig)
+}
+
+// the newest checked name of each box by each signer, at most MOST_STATEMENTS
 fn newest_named(all: impl IntoIterator<Item = Named>) -> Vec<Named> {
+    let t = now();
     let mut by: BTreeMap<(Key, Key), Named> = BTreeMap::new();
-    for n in all {
+    for n in all.into_iter().filter(|n| named_ok(n, t)) {
         if by.get(&(n.box_key, n.signer)).is_none_or(|o| n.at > o.at) {
             by.insert((n.box_key, n.signer), n);
         }
@@ -596,5 +607,51 @@ mod expiry_tests {
         let own = rec(&boxk, &worker, t, t, 0, "");
         book.put(own.clone());
         assert_eq!(book.records[&own.key], own);
+    }
+}
+
+#[cfg(test)]
+mod named_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn name(by: &SigningKey, box_key: Key, home: &str, at: u64) -> Named {
+        Named {
+            box_key,
+            home: home.into(),
+            at,
+            signer: by.verifying_key().to_bytes(),
+            sig: by.sign(commonty_storage::locate::home_message(&box_key, home, at).as_bytes()).to_bytes(),
+        }
+    }
+
+    // a name counts only as its signer signed it, not dated ahead, and only as
+    // an opaque label; a forged or relabelled one is dropped wherever it comes
+    // from (read, merged), so it can neither be invented nor override another
+    #[test]
+    fn names_are_checked_before_they_are_compared() {
+        let dev = SigningKey::from_bytes(&[3; 32]);
+        let t = now();
+        let label = commonty_storage::homes::label(&[7; 32], "garage");
+        assert!(!label.contains("garage") && label.len() == 32);
+        let good = name(&dev, [1; 32], &label, t * 1000);
+        assert!(named_ok(&good, t));
+        let mut forged = good.clone();
+        forged.home = commonty_storage::homes::label(&[7; 32], "attic");
+        let ahead = name(&dev, [1; 32], &label, (t + AHEAD + 60) * 1000);
+        let plain = name(&dev, [1; 32], "garage", t * 1000);
+        for bad in [&forged, &ahead, &plain] {
+            assert!(!named_ok(bad, t));
+        }
+        // a forged, newer name read from a book does not replace the good one
+        let mut later = good.clone();
+        later.at += 5;
+        let v = json!({ "records": [], "homes": [], "named": [named_json(&good), named_json(&later), named_json(&ahead)] });
+        let book = Book::from_json(&v, &[0; 32], t);
+        assert_eq!(book.named, vec![good.clone()]);
+        // nor merged in from another box
+        let mut held = book.clone();
+        held.merge(Book { records: BTreeMap::new(), homes: vec![], named: vec![later, ahead] });
+        assert_eq!(held.named, vec![good]);
     }
 }

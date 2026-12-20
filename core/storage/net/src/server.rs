@@ -377,6 +377,13 @@ impl PieceServer {
     }
 
     // `from` is a device (or the root) of an owner this box serves
+    // A name for a box's home counts only signed by a device of the fleet's
+    // owner (the owners this box's own sealed settings list): homes are
+    // automatic, and one member's word never moves everyone's pieces
+    pub fn fleet_named_ok(&self, n: &commonty_storage::locate::Named) -> bool {
+        self.owners.iter().any(|o| n.valid(&self.signers_now(o)))
+    }
+
     fn signs_for_any(&self, from: &Key) -> bool {
         self.served().iter().any(|o| self.serves(o) && self.owner_signs(o, from))
     }
@@ -657,7 +664,12 @@ impl PieceServer {
         // asker's one-time key: to the boxes of the list and members'
         // devices, never the Worker (docs/design/addresses.md, Reach records)
         if req.op == Op::Reach {
-            let book = self.listed.as_ref().map(|l| l.book()).unwrap_or_default();
+            let mut book = self.listed.as_ref().map(|l| l.book()).unwrap_or_default();
+            // a device hears only names its own owner's devices signed
+            if role == Role::Owner {
+                let mine: Vec<Signers> = self.served().iter().filter(|o| self.owner_signs(o, &req.from)).map(|o| self.signers_now(o)).collect();
+                book.named.retain(|n| mine.iter().any(|s| n.valid(s)));
+            }
             return match crate::reach::sealed_answer(&book, &req.body) {
                 Some(sealed) => Answer::ok(sealed),
                 None => Answer::status(Status::Bad, "the body is the asker's one-time key"),
@@ -670,9 +682,11 @@ impl PieceServer {
             let Some(n) = named.filter(|n| n.signer == req.from) else {
                 return Answer::status(Status::Bad, "the body is a home name this device signed");
             };
-            let ok = self.served().iter().any(|o| self.serves(o) && n.valid(&self.signers_now(o)));
-            if !ok {
-                return Answer::status(Status::Refused, "not signed by a device of an owner this box serves");
+            if !crate::reach::named_ok(&n, now()) {
+                return Answer::status(Status::Bad, "a name dated ahead, not one opaque label, or not signed");
+            }
+            if !self.fleet_named_ok(&n) {
+                return Answer::status(Status::Refused, "only the fleet owner's devices name homes");
             }
             if let Some(l) = &self.listed {
                 l.take_statements(Vec::new(), vec![n]);

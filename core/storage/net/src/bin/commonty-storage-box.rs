@@ -5,7 +5,7 @@ use commonty_storage_net::config::{load_or_make_key, BoxConfig};
 use commonty_storage_net::disks::{DiskServers, Handle, Watched};
 use commonty_storage_net::removed::Removed;
 use commonty_storage_net::server::PieceServer;
-use commonty_storage_net::service::{describe, direct, relay, Repairer};
+use commonty_storage_net::service::{describe, relay, Repairer};
 use commonty_storage_net::status;
 use commonty_storage_net::wire::{hex, unhex32};
 use std::path::PathBuf;
@@ -261,6 +261,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                 .collect();
             let boxed = DiskServers::new(key.clone(), servers, states);
             let disk_servers: Vec<Arc<PieceServer>> = boxed.servers();
+            // the reach book keeps only names the fleet owner's devices signed
+            if let Some(first) = disk_servers.first().cloned() {
+                listed.set_names_ok(Arc::new(move |n| first.fleet_named_ok(n)));
+            }
             let server: Arc<dyn Handle> = Arc::new(boxed);
             // the fleet's boxes, as the settings and the signed boxes list name
             // them: whom the transport and the relay take as boxes
@@ -674,7 +678,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                     });
                 }
-                direct(listener, server, key).await
+                commonty_storage_net::service::direct_observed(listener, server, key, observer, listed).await
             })?;
         }
     }

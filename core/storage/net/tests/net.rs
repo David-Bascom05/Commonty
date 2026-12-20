@@ -3123,3 +3123,45 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
     // the list now carries where box 1 answers, from the book
     assert_eq!(own.boxes().iter().find(|b| b.key == k1).unwrap().addrs, addrs);
 }
+
+// An owner's name for a box's home goes to the boxes (Op::Home), never the
+// Worker: taken only from a device of the fleet's owner, as an opaque label,
+// not dated ahead; a device then hears only its own owner's names
+#[test]
+fn only_the_fleet_owners_devices_name_homes_on_the_boxes() {
+    use commonty_storage::locate::{home_message, Named};
+    use commonty_storage_net::reach;
+    let (w, listed) = World::listed(2);
+    let owner = owner_signer(&w.keys);
+    let b1 = w.boxes[1].key.verifying_key().to_bytes();
+    let label = commonty_storage::homes::label(&w.keys.owner(), "garage");
+    let name = |by: &SigningKey, home: &str, at: u64| Named {
+        box_key: b1,
+        home: home.into(),
+        at,
+        signer: by.verifying_key().to_bytes(),
+        sig: KeySigner::sign(by, home_message(&b1, home, at).as_bytes()),
+    };
+    let tell = |by: &SigningKey, n: &Named| {
+        let body = serde_json::to_vec(&reach::named_json(n)).unwrap();
+        w.remote(0, by).call(Op::Home, "", 0, 0, body).unwrap().status
+    };
+    let at = now() * 1000;
+    // the box keeps names only once it knows whose count (the box binary sets it)
+    let server = w.boxes[0].server.clone();
+    listed.set_names_ok(Arc::new(move |n| server.fleet_named_ok(n)));
+    assert_eq!(tell(&owner, &name(&owner, &label, at)), Status::Ok);
+    assert_eq!(listed.homes().1.len(), 1);
+    // a stranger, another box, a name signed by someone else, dated ahead, or
+    // the name itself rather than its label: refused
+    assert_eq!(tell(&key(77), &name(&key(77), &label, at)), Status::Refused);
+    assert_eq!(tell(&w.boxes[1].key, &name(&w.boxes[1].key, &label, at)), Status::Refused);
+    assert_eq!(tell(&owner, &name(&key(77), &label, at)), Status::Bad);
+    assert_eq!(tell(&owner, &name(&owner, &label, (now() + 3600) * 1000)), Status::Bad);
+    assert_eq!(tell(&owner, &name(&owner, "garage", at + 1)), Status::Bad);
+    assert_eq!(listed.homes().1.len(), 1);
+    // the owner's device hears it; what crosses carries no name, only the label
+    let book = reach::ask(&w.remote(0, &owner), &key(99).verifying_key().to_bytes()).unwrap();
+    assert_eq!(book.named.len(), 1);
+    assert!(!serde_json::to_string(&book.to_json()).unwrap().contains("garage"));
+}

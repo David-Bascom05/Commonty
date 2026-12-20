@@ -38,6 +38,35 @@ pub async fn direct(
     .await
 }
 
+// The same, and noting for homes (observe.rs) where each box of the list
+// that made a request it answered came from: the request's signature proves
+// the box, the answer that it was taken. The address stays in memory.
+pub async fn direct_observed(
+    listener: tokio::net::TcpListener,
+    server: Arc<dyn crate::disks::Handle>,
+    key: SigningKey,
+    observer: Arc<crate::observe::Observer>,
+    listed: Arc<crate::listed::Listed>,
+) -> std::io::Result<()> {
+    let me = key.verifying_key().to_bytes();
+    crate::noise::serve_from(
+        listener,
+        key,
+        Arc::new(move |frame: &[u8], from: std::net::SocketAddr| {
+            let answer = server.handle(frame);
+            if let Ok((req, id)) = crate::wire::Request::open(frame) {
+                let taken = crate::wire::Answer::open(&answer, &me, &id)
+                    .is_ok_and(|a| !matches!(a.status, crate::wire::Status::Refused | crate::wire::Status::Bad | crate::wire::Status::Stale));
+                if taken && listed.has(&req.from) {
+                    observer.note(req.from, from, now());
+                }
+            }
+            answer
+        }),
+    )
+    .await
+}
+
 // The relay leg: the box dials out (it is behind a home router), proves its
 // key, and answers what comes down the socket. A frame is a 4-byte id and the
 // request; the answer goes back under the same id.
@@ -587,13 +616,16 @@ impl Repairer {
             }
         };
         let (homes, named) = self.listed.as_ref().map(|l| l.homes()).unwrap_or_default();
+        // a name counts only from the fleet owner's devices (the owners the
+        // box's sealed settings list), never another member's
         let signers: Vec<Signers> = self
-            .serving()
+            .owners
             .iter()
             .map(|o| signers_in(&Scoped::new(self.stores[0].clone(), o), o))
             .collect();
+        let t = now();
         let located = locate_with(&seen, &named, &worker_key, &|n| {
-            signers.iter().any(|s| n.valid(s))
+            crate::reach::named_ok(n, t) && signers.iter().any(|s| n.valid(s))
         }, &homes);
         *self.located.lock().unwrap_or_else(|e| e.into_inner()) = located.into_iter().collect();
     }

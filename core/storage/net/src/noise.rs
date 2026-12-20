@@ -198,14 +198,26 @@ pub async fn serve(
     key: SigningKey,
     handle: Handler,
 ) -> io::Result<()> {
+    serve_from(listener, key, std::sync::Arc::new(move |frame: &[u8], _| handle(frame))).await
+}
+
+// what answers each frame, told where the connection came from
+pub type FromHandler = std::sync::Arc<dyn Fn(&[u8], std::net::SocketAddr) -> Vec<u8> + Send + Sync>;
+
+// The same, the handler told the peer's address with each frame
+pub async fn serve_from(
+    listener: tokio::net::TcpListener,
+    key: SigningKey,
+    handle: FromHandler,
+) -> io::Result<()> {
     let s = std::sync::Arc::new(Static::of(&key));
     loop {
-        let (conn, _) = listener.accept().await?;
+        let (conn, from) = listener.accept().await?;
         let conn = conn.into_std()?;
         conn.set_nonblocking(false)?;
         let (s, handle) = (s.clone(), handle.clone());
         tokio::task::spawn_blocking(move || {
-            let _ = serve_connection(conn, &s, handle.as_ref());
+            let _ = serve_connection(conn, &s, &|frame: &[u8]| handle(frame, from));
         });
     }
 }

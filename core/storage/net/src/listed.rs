@@ -35,11 +35,16 @@ pub struct Listed {
     book: RwLock<Book>,
     // this box's own key, whose record the book keeps before the list names it
     own: RwLock<Option<Key>>,
+    // which owners' names for homes count: those a device of the fleet's
+    // owner signed (server.rs, PieceServer::fleet_named_ok); none without it
+    names_ok: RwLock<Option<NameCheck>>,
 }
+
+pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> bool + Send + Sync>;
 
 impl Listed {
     pub fn new(boxes: Vec<FleetBox>) -> Listed {
-        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default() }
+        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default(), names_ok: RwLock::default() }
     }
 
     // the list kept at `path`, when it is there and still checks out against
@@ -49,7 +54,19 @@ impl Listed {
         let book = std::fs::read(path.with_file_name(crate::reach::FILE))
             .map(|b| Book::parse(&b, worker_key))
             .unwrap_or_default();
-        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default() }
+        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default(), names_ok: RwLock::default() }
+    }
+
+    // which names for homes the book keeps (NameCheck)
+    pub fn set_names_ok(&self, check: NameCheck) {
+        *self.names_ok.write().unwrap_or_else(|e| e.into_inner()) = Some(check);
+    }
+
+    fn names_allowed(&self, named: &mut Vec<commonty_storage::locate::Named>) {
+        match self.names_ok.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(ok) => named.retain(|n| ok(n)),
+            None => named.clear(),
+        }
     }
 
     // the keys a record may be kept for: the boxes the list names now, and
@@ -67,6 +84,8 @@ impl Listed {
     pub fn take_book(&self, mut other: Book) -> usize {
         let known = self.known();
         other.keep_only(&known);
+        // names only of the fleet owner's devices: an invented signer fills nothing
+        self.names_allowed(&mut other.named);
         let taken = {
             let mut book = self.book.write().unwrap_or_else(|e| e.into_inner());
             let n = book.merge(other);
@@ -283,5 +302,37 @@ mod book_tests {
         let file = std::fs::read_to_string(path.with_file_name(crate::reach::FILE)).unwrap();
         assert!(!file.contains(&crate::wire::hex(&b.verifying_key().to_bytes())));
         assert!(file.contains(&crate::wire::hex(&me.verifying_key().to_bytes())));
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use commonty_storage::locate::{home_message, Named};
+    use ed25519_dalek::{Signer, SigningKey};
+
+    // names in the book only as the check allows (the fleet owner's devices):
+    // none without a check, and an invented signer's never, so they cannot
+    // fill the book's room
+    #[test]
+    fn only_allowed_signers_names_are_kept() {
+        let (fleet_dev, invented) = (SigningKey::from_bytes(&[5; 32]), SigningKey::from_bytes(&[6; 32]));
+        let b = SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
+        let n = |k: &SigningKey| Named {
+            box_key: b,
+            home: "ab".repeat(16),
+            at: now() * 1000,
+            signer: k.verifying_key().to_bytes(),
+            sig: k.sign(home_message(&b, &"ab".repeat(16), now() * 1000).as_bytes()).to_bytes(),
+        };
+        let l = Listed::new(vec![FleetBox { name: "b".into(), key: b, at: 1, tpm_sig: None, addrs: vec![], relay: None }]);
+        l.take_statements(vec![], vec![n(&fleet_dev)]);
+        assert!(l.homes().1.is_empty(), "taken with no check set");
+        let allowed = fleet_dev.verifying_key().to_bytes();
+        l.set_names_ok(std::sync::Arc::new(move |x| x.signer == allowed));
+        l.take_statements(vec![], vec![n(&invented), n(&fleet_dev)]);
+        let names = l.homes().1;
+        assert_eq!(names.len(), 1);
+        assert_eq!(names[0].signer, allowed);
     }
 }
