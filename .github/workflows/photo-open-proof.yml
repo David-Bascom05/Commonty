@@ -56,6 +56,6 @@ jobs:
         run: |
           for i in $(seq 1 18); do
             WALK_UNTIL=PhotoOpen ./check-native-ui.sh "" "$RUNNER_TEMP/ui-$i" > /dev/null 2>&1 || true
-            line=$(grep -B1 '^walk: PhotoOpen' "$RUNNER_TEMP/ui-$i/walk.log" | head -1; grep -c 'did not hold' "$RUNNER_TEMP/ui-$i/walk.log")
+            line=$(grep -B1 '^walk: PhotoOpen' "$RUNNER_TEMP/ui-$i/walk.log" | head -1; grep -c 'did not hold' "$RUNNER_TEMP/ui-$i/walk.log" || true)
             echo "SAMPLE $i: $line"
           done
