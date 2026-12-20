@@ -924,3 +924,89 @@ fn a_keep_record_keeps_each_piece_on_a_box_of_its_own() {
     let at: Vec<u64> = kp.kept.iter().filter(|h| h.piece == lo.piece).map(|h| h.place).collect();
     assert_eq!(at, vec![lo.place], "piece {} kept at {at:?}", lo.piece);
 }
+
+// A box that counts the keep records asked of it
+struct Counting {
+    inner: MemStore,
+    keeps: std::sync::atomic::AtomicUsize,
+}
+
+impl PieceStore for Counting {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        if name.starts_with("keep/") {
+            self.keeps.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        if self.inner.offline.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("away"));
+        }
+        self.inner.free()
+    }
+}
+
+// Every sync worked out every stripe's keep record, a dozen requests a
+// stripe: a device back after a week spent its catch-up on them
+// (storage-speed-net). A sync works out only stripes new or changed since,
+// and all of them again when a box goes away or comes back, or an hour on
+#[test]
+fn a_sync_works_out_keep_records_only_for_what_changed() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<Counting>> =
+        (0..4).map(|_| Arc::new(Counting { inner: MemStore::new(1 << 40), keeps: Default::default() })).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(100 + i as u64, &format!("region{}", i % 3), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+    c.set_ratio("/", 2, 1).unwrap();
+    for i in 0..6 {
+        c.put(&format!("f{i}"), &data(200_000, 200 + i)).unwrap();
+        c.flush().unwrap();
+    }
+    c.sync().unwrap();
+    let asked = |boxes: &[Arc<Counting>]| -> usize { boxes.iter().map(|b| b.keeps.swap(0, Ordering::SeqCst)).sum() };
+    asked(&boxes);
+    c.clock = Some(1_000_060);
+    c.sync().unwrap();
+    assert_eq!(asked(&boxes), 0, "nothing changed: no keep record asked");
+    // a new stripe: at most its record
+    c.put("new", &data(200_000, 299)).unwrap();
+    c.flush().unwrap();
+    asked(&boxes);
+    c.clock = Some(1_000_120);
+    c.sync().unwrap();
+    let one = asked(&boxes);
+    assert!(one <= 2 * 4, "{one} keep records asked for one new stripe");
+    let all = 7 * 2 * 3;
+    // a box away: every stripe again
+    boxes[0].inner.offline.store(true, Ordering::SeqCst);
+    c.clock = Some(1_000_180);
+    c.sync().unwrap();
+    assert!(asked(&boxes) >= 7 * 2, "a box away: every stripe's record worked out again");
+    boxes[0].inner.offline.store(false, Ordering::SeqCst);
+    c.clock = Some(1_000_240);
+    c.sync().unwrap();
+    asked(&boxes);
+    // an hour on: every stripe again
+    c.clock = Some(1_000_240 + 3600);
+    c.sync().unwrap();
+    let again = asked(&boxes);
+    assert!(again >= 7 * 2 && again <= all * 2, "an hour on: every stripe's record worked out again ({again})");
+}
