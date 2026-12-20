@@ -98,6 +98,7 @@ impl Users {
             .map_err(|f| Error::RustError(f.message()))?;
         s.set_mail(mail_side(&self.env));
         s.set_tmdb(self.env.secret("TMDB_TOKEN").ok().map(|t| t.to_string()));
+        s.set_allowance(hex32_of(self.env.secret("ALLOWANCE_SEED").ok().map(|v| v.to_string())), hex32_of(self.env.var("STORAGE_WORKER_KEY").ok().map(|v| v.to_string())));
         s.set_root_ask(self.env.var("ROOT_ASK").map(|v| v.to_string() == "open").unwrap_or(false));
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
@@ -190,6 +191,13 @@ impl Users {
         }
         Ok(())
     }
+}
+
+// 64 hex digits, or nothing
+fn hex32_of(v: Option<String>) -> Option<[u8; 32]> {
+    let mut k = [0u8; 32];
+    hex::decode_to_slice(v?.trim(), &mut k).ok()?;
+    Some(k)
 }
 
 fn seed(env: &Env, name: &str) -> Option<ed25519_dalek::SigningKey> {

@@ -513,6 +513,8 @@ pub struct Service {
     pub(crate) guestbook: crate::guestbook::Book,
     // sign-in attempts per account and source, in memory only (limits.rs)
     limits: crate::limits::Limits,
+    // allowance tokens (allowance.rs)
+    pub(crate) allowance: crate::allowance::Allowance,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -570,6 +572,7 @@ impl Service {
             visibility: crate::visibility::Visibility::default(),
             guestbook: crate::guestbook::Book::default(),
             limits: Default::default(),
+            allowance: Default::default(),
         }
     }
 
@@ -690,11 +693,16 @@ impl Service {
         self.numbers.supply(key, value.clone());
         self.visibility.supply(key, value.clone());
         self.guestbook.supply(key, value.clone());
+        self.allowance.supply(key, value.clone());
         self.access.supply(key, value);
     }
 
     // the keys under a prefix an answer asked to list
     pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
+        if prefix == crate::allowance::SPENT {
+            self.allowance.supply_list(prefix, keys);
+            return;
+        }
         self.access.listed = Some((prefix.to_string(), keys));
     }
 
@@ -1964,6 +1972,9 @@ impl Service {
             "password/finish" if post => got(self.password_finish(body, now)),
             "mail-key" if post => got(self.set_mail_key(body)),
             "git/number" if post => self.git_number(body, now),
+            "allowance/key" if method == "GET" => self.allowance_key(query, now),
+            "allowance/issue" if post => self.allowance_issue(body, now, rng),
+            "allowance/check" if post => self.allowance_check(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),

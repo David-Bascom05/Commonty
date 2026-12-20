@@ -14,10 +14,15 @@ cf() { printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '[:space:]' < "$t
 ok() { python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("success") else "Cloudflare refused: %s" % d.get("errors"))'; }
 
 settings=$(cf "$api/settings")
-metadata=$(printf '%s' "$settings" | python3 -c '
-import json, sys
+# the storage Worker's key (allowance checks: a box shows its boxes-list
+# entry), from fleet.json, whatever the Worker had
+storage_key=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["storageWorkerKey"])' "$(dirname "$0")/../../../fleet/fleet.json")
+metadata=$(printf '%s' "$settings" | STORAGE_KEY=$storage_key python3 -c '
+import json, os, sys
 s = json.load(sys.stdin)["result"]
 bindings = [b for b in s["bindings"] if b["type"] != "secret_text"]
+bindings = [b for b in bindings if b.get("name") != "STORAGE_WORKER_KEY"]
+bindings.append({"type": "plain_text", "name": "STORAGE_WORKER_KEY", "text": os.environ["STORAGE_KEY"]})
 print(json.dumps({
   "main_module": "index.js",
   "compatibility_date": s.get("compatibility_date") or "2026-11-01",
