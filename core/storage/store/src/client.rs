@@ -314,6 +314,9 @@ pub struct Client {
     // (locate.rs), kept beside the catalog
     seen: Vec<locate::Seen>,
     named: Vec<locate::Named>,
+    // each box's home as the boxes worked it out from what they saw of each
+    // other (homes.rs), by box key; kept beside the catalog
+    observed: std::collections::BTreeMap<[u8; 32], String>,
     // the storage Worker's copy of the account (the relay's): read with the
     // boxes', and told of a newer one at once
     pub account_service: Option<Arc<dyn AccountService>>,
@@ -750,6 +753,7 @@ impl Client {
             worker_key: None,
             seen: Vec::new(),
             named: Vec::new(),
+            observed: Default::default(),
             own_home: None,
             drained: BTreeMap::new(),
             account_service: None,
@@ -964,6 +968,9 @@ impl Client {
             .and_then(|b| locate::decode(&b).ok())
         {
             (c.seen, c.named) = (seen, named);
+        }
+        if let Some(observed) = fs::read(dir.join("homes")).ok().and_then(|b| decode_homes(&b)) {
+            c.observed = observed;
         }
         // the saves since the catalog was last written whole
         let log = fs::read(dir.join("log")).unwrap_or_default();
@@ -2331,6 +2338,22 @@ impl Client {
         Ok(())
     }
 
+    // Each box's home as homes::compute made it from the observer statements
+    // the boxes hand out (the app reads them in the reach book): the one
+    // source of homes for placement, repair and protection; the owner's own
+    // names override it. Kept beside the catalog.
+    pub fn set_observed_homes(&mut self, homes: std::collections::BTreeMap<[u8; 32], String>) -> Result<(), Error> {
+        if homes != self.observed {
+            atomic_write(&self.dir, "homes", &encode_homes(&homes), None)?;
+            self.observed = homes;
+        }
+        Ok(())
+    }
+
+    pub fn observed_homes(&self) -> &std::collections::BTreeMap<[u8; 32], String> {
+        &self.observed
+    }
+
     // Each box's region and home for placement. With the Worker's key, only
     // what it signed (and the owner's names for homes): a box no statement
     // places is in the unknown region and home, never one it claims. The
@@ -2345,7 +2368,7 @@ impl Client {
                 .map(|b| (b.place, (b.region.clone(), b.home.clone())))
                 .collect();
         };
-        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers());
+        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers(), &self.observed);
         self.cat
             .boxes
             .iter()
@@ -5576,4 +5599,23 @@ pub fn stripe_names_on(store: &dyn PieceStore) -> Vec<(Hash, u32, u32)> {
         .iter()
         .filter_map(|n| parse_stripe_name(n))
         .collect()
+}
+
+// the observed homes file: a line a box, its key and its home
+fn encode_homes(homes: &std::collections::BTreeMap<[u8; 32], String>) -> Vec<u8> {
+    homes.iter().map(|(k, h)| format!("{} {h}\n", hex(k))).collect::<String>().into_bytes()
+}
+
+fn decode_homes(bytes: &[u8]) -> Option<std::collections::BTreeMap<[u8; 32], String>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut out = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let (k, h) = line.split_once(' ')?;
+        let key: [u8; 32] = (0..32).map(|i| u8::from_str_radix(k.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?.try_into().ok()?;
+        if h.is_empty() || h.len() > 64 || !h.bytes().all(|b| (0x21..0x7f).contains(&b)) {
+            return None;
+        }
+        out.insert(key, h.to_string());
+    }
+    Some(out)
 }

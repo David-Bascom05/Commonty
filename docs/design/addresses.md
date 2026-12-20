@@ -103,10 +103,13 @@ about homes reaches Cloudflare.
   - `commonty home with v1`: box A reached the observer from the
     observer's own house network (a private address). It only makes the
     observer itself less independent.
-  - `commonty home owner v1`: the fleet's owner's device puts a box in a
-    home of its own naming, by an opaque id; the name stays on its devices.
+  - `commonty home saw v1`: the observer saw box A connect.
+  - The owner's own name for a box's home (`commonty storage home v1`,
+    signed by one of its devices) goes to the boxes (Op::Home), never the
+    Worker, and travels in the reach book; it overrides the observed home.
+    The storage Worker signs regions only, every home as unknown.
 - No statement ever says two boxes are apart. Homes are the linked groups of
-  statements of the last 14 days (`core/storage/core`, homes); a box
+  statements of the last 14 days (`core/storage/store/src/homes.rs`); a box
   observed with no housemate is a home of its own, a box nobody observed is
   in the shared unknown home. So a lying observer can only merge homes,
   which spreads pieces less, never further than is true; a box cannot place
@@ -115,6 +118,11 @@ about homes reaches Cloudflare.
 - Statements travel in the reach book, box to box and box to device, and
   are sealed whenever they pass through Cloudflare. Every box and device
   computes the same homes from the same statements, offline too.
+- Homes are fully automatic (David, 2026-12-19): these observed homes are
+  what placement, repair and storage's protection use; an owner's pin only
+  overrides them. A home's id is a hash of the smallest box key in it, so it
+  stays while the group does; a merge or a split renames a side, which
+  protection takes as a migration.
 - Regions stay the storage Worker's word: the country, or the US Census
   region, read from what Cloudflare says of a box's connection. Regions say
   nothing about which boxes share a home.

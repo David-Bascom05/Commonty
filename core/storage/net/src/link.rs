@@ -99,7 +99,7 @@ pub async fn serve_with(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
 ) {
-    serve_all(transport, server, role, feed, None, None, None).await
+    serve_all(transport, server, role, feed, None, None, None, None).await
 }
 
 // What answers another protocol on a connection (convert.rs: a device's
@@ -115,6 +115,7 @@ pub async fn serve_all(
     convert: Option<Other>,
     network: Option<Arc<commonty_network::Router>>,
     compute_now: Option<Other>,
+    observer: Option<Arc<crate::observe::Observer>>,
 ) {
     while let Some(conn) = transport.accept().await {
         // a key let in only because a private network carries it takes that
@@ -172,8 +173,14 @@ pub async fn serve_all(
             continue;
         }
         let server = server.clone();
+        let observer = observer.clone().filter(|_| conn.peer().kind == Kind::Box);
         tokio::spawn(async move {
             while let Ok(mut s) = conn.accept().await {
+                // where another box's requests come from, for homes: kept in
+                // memory only (observe.rs); a relayed path says nothing
+                if let (Some(o), commonty_transport::Path::Direct(a)) = (&observer, conn.path()) {
+                    o.note(conn.key().0, a, crate::wire::now());
+                }
                 let server = server.clone();
                 tokio::spawn(async move {
                     let Ok(frame) = read_frame(&mut s.recv).await else {

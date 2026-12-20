@@ -19,6 +19,7 @@ pub mod relay_gate;
 pub mod mine;
 pub mod network;
 pub mod noise;
+pub mod observe;
 pub mod public;
 pub mod public_fetch;
 pub mod reach;

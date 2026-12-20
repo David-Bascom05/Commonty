@@ -79,6 +79,22 @@ impl Listed {
         taken
     }
 
+    // what this box saw of others (observe.rs), or a name an owner's device
+    // gave it: into the book, of listed boxes only
+    pub fn take_statements(&self, statements: Vec<commonty_storage::homes::Statement>, named: Vec<commonty_storage::locate::Named>) -> usize {
+        let mut b = Book::default();
+        b.take_statements(statements, named);
+        self.take_book(b)
+    }
+
+    // each listed box's home, as every node works it out from the book's
+    // statements (commonty_storage::homes); and the owners' names for homes
+    pub fn homes(&self) -> (std::collections::BTreeMap<Key, String>, Vec<commonty_storage::locate::Named>) {
+        let keys = self.known();
+        let book = self.book();
+        (book.homes_of(&keys, now()), book.named)
+    }
+
     // this box's own record, as it signed it now: it replaces whatever was
     // held for it, and is kept whether the list names it yet or not
     pub fn take_own(&self, own: crate::reach::Record) {

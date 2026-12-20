@@ -577,13 +577,16 @@ impl Repairer {
         let Some(worker_key) = w.receipts else {
             return;
         };
-        let (seen, named) = match w.where_now() {
-            Ok(found) => found,
+        // regions from the Worker; homes from what the boxes saw of each
+        // other and the owners' names, both in the reach book
+        let seen = match w.where_now() {
+            Ok((seen, _)) => seen,
             Err(e) => {
                 eprintln!("where: not heard: {e}");
                 return;
             }
         };
+        let (homes, named) = self.listed.as_ref().map(|l| l.homes()).unwrap_or_default();
         let signers: Vec<Signers> = self
             .serving()
             .iter()
@@ -591,7 +594,7 @@ impl Repairer {
             .collect();
         let located = locate_with(&seen, &named, &worker_key, &|n| {
             signers.iter().any(|s| n.valid(s))
-        });
+        }, &homes);
         *self.located.lock().unwrap_or_else(|e| e.into_inner()) = located.into_iter().collect();
     }
 

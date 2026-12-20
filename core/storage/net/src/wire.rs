@@ -43,6 +43,9 @@ pub enum Op {
     // the reach book (reach.rs): body the asker's one-time X25519 key, the
     // answer sealed to it, so a relay carrying it reads nothing
     Reach = 11,
+    // an owner's own name for a box's home (locate::Named), from one of its
+    // devices: body its JSON; kept in the reach book (docs/design/addresses.md)
+    Home = 12,
 }
 
 impl Op {
@@ -59,6 +62,7 @@ impl Op {
             9 => Op::Binding,
             10 => Op::Disks,
             11 => Op::Reach,
+            12 => Op::Home,
             _ => return None,
         })
     }

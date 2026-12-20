@@ -141,7 +141,7 @@ pub fn prefix_ok(prefix: &str) -> bool {
 
 fn shape_ok(req: &Request) -> bool {
     match req.op {
-        Op::Free | Op::Binding | Op::Disks | Op::Reach => req.name.is_empty(),
+        Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => req.name.is_empty(),
         Op::List => prefix_ok(&req.name),
         _ => name_ok(&req.name),
     }
@@ -614,7 +614,7 @@ impl PieceServer {
                     Op::Get | Op::Range | Op::Exists | Op::List | Op::Spot => Purpose::ReadExisting,
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
-                    Op::Free | Op::Binding | Op::Disks | Op::Reach => Purpose::CredentialMaintenance,
+                    Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => Purpose::CredentialMaintenance,
                     Op::Put => Purpose::ContentWrite,
                 }
             };
@@ -628,7 +628,7 @@ impl PieceServer {
         }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
-        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::Reach) && !join;
+        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home) && !join;
         if outside && owner.is_none_or(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
@@ -662,6 +662,22 @@ impl PieceServer {
                 Some(sealed) => Answer::ok(sealed),
                 None => Answer::status(Status::Bad, "the body is the asker's one-time key"),
             };
+        }
+        // an owner's device names a box's home: signed by that device, which
+        // an owner this box serves lists; into the book the boxes hand out
+        if req.op == Op::Home {
+            let named = serde_json::from_slice::<serde_json::Value>(&req.body).ok().and_then(|v| crate::reach::named_from(&v));
+            let Some(n) = named.filter(|n| n.signer == req.from) else {
+                return Answer::status(Status::Bad, "the body is a home name this device signed");
+            };
+            let ok = self.served().iter().any(|o| self.serves(o) && n.valid(&self.signers_now(o)));
+            if !ok {
+                return Answer::status(Status::Refused, "not signed by a device of an owner this box serves");
+            }
+            if let Some(l) = &self.listed {
+                l.take_statements(Vec::new(), vec![n]);
+            }
+            return Answer::ok(Vec::new());
         }
         if req.op == Op::Binding {
             return match &self.binding {
@@ -698,7 +714,7 @@ impl PieceServer {
             Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
             Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding | Op::Reach => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach | Op::Home => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -1147,7 +1163,7 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
         (Role::Owner, _) => true,
         // the reach book: boxes of the list; never the Worker, never a stranger
         (Role::Peer, Op::Reach) => true,
-        (_, Op::Reach) => false,
+        (_, Op::Reach | Op::Home) => false,
         (_, Op::Free | Op::Binding | Op::Disks) => true,
         (_, Op::Spot) => under("stripes"),
         // a box reads its siblings' keep records, to refuse an older one of its own

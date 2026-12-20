@@ -22,7 +22,7 @@
 // BOXES (JSON: box name
 // to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts, spot checks and where boxes are), HOME_SECRET
-// (keys the hash that tells a box's address again without keeping it; WORKER_SEED's
+// (keys the slot ration's in-memory count of a sender's address; WORKER_SEED's
 // hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests),
 // MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS (new slots
 // a day from one IPv4 address or IPv6 /56), MINE_NEW and MINE_IDLE
@@ -43,10 +43,10 @@
 // slots by random id. Anyone may list them; nothing here says whose they are
 // or which box each names.
 //
-// Where boxes are (docs/design/storage.md, Placement): a box's region is where
-// Cloudflare sees its address, and boxes seen at one address are one home.
-// Neither is the box's to say: the service signs both, and devices and boxes
-// place pieces by what it signed.
+// Where boxes are (docs/design/storage.md, Placement): a box's region is
+// where Cloudflare sees its connection, signed here; homes are the boxes'
+// own to work out from what they see of each other, and nothing here keeps
+// an address or knows which boxes share a home (docs/design/addresses.md).
 
 import { signedByBox } from '../unlock/worker.js';
 
@@ -1233,7 +1233,8 @@ export class Storage {
     // adds itself to this one, not to an older one a box in another home holds
     if (path === 'account-now') return json(await this.accountsFor(key));
     if (path === 'status') return json(await this.status(key));
-    if (path === 'home') return this.nameHome(key, msg);
+    // owners name homes on the boxes now (Op::Home), never here
+    if (path === 'home') return text(410, 'homes are named on the boxes');
     if (path === 'mine-clear') return this.mineClear(key, msg);
     // fleet-wide spot checks: the fleet's owner's alone, as clearing slots
     // and naming homes are; a member asks only about their own storage
@@ -1905,10 +1906,14 @@ export class Storage {
     }
     // rows from when rations were written: none is written now
     for (const [k] of await this.storage.list({ prefix: 'minerate:' })) await this.storage.delete(k);
-    // boxes' addresses and relays, kept before boxes told them themselves
-    // (docs/design/addresses.md, Migration)
-    for (const prefix of ['addrs:', 'relay:']) {
+    // boxes' addresses and relays, kept before boxes told them themselves,
+    // and the owners' names for homes, now named on the boxes; a box's
+    // keyed address beside its region goes (docs/design/addresses.md, Migration)
+    for (const prefix of ['addrs:', 'relay:', 'named:']) {
       for (const [k] of await this.storage.list({ prefix })) await this.storage.delete(k);
+    }
+    for (const [k, r] of await this.storage.list({ prefix: 'where:' })) {
+      if (Object.hasOwn(r, 'addr') || Object.hasOwn(r, 'home')) await this.storage.put(k, { region: r.region, at: r.at ?? r.seen ?? 0 });
     }
     await this.live();
   }
@@ -2205,56 +2210,35 @@ export class Storage {
     return results;
   }
 
-  // a box connected: where it is now (seeBox), written for the boxes that changed
-  async seen({ box, region, addr }) {
+  // a box connected: its region now, written when it changed or once a
+  // day. Nothing about its address or its home is kept: homes are the
+  // boxes' to work out (docs/design/addresses.md, Homes)
+  async seen({ box, region }) {
     if (!HEX64.test(box ?? '') || !(await this.knows(box))) return text(403, 'not a box this service knows');
-    const all = {};
-    for (const [k, r] of await this.storage.list({ prefix: 'where:' })) all[k.slice(6)] = r;
-    const changed = seeBox(all, box, String(region), typeof addr === 'string' ? addr : null, now());
-    for (const [k, r] of Object.entries(changed)) await this.storage.put(`where:${k}`, r);
-    return json({ ok: true });
-  }
-
-  // The fleet's owner names a box's home itself: signed by one of its devices
-  // over homeMessage, kept for devices to check against the account. The
-  // newest wins (label_at: the device's clock, in milliseconds); an empty
-  // name hands the box back to its address.
-  async nameHome(key, msg) {
-    if (!(await this.signers()).has(key)) return text(403, 'only the fleet\'s owner names homes');
-    const { box, home, sig } = msg;
-    const at = msg.label_at;
-    if (!HEX64.test(box ?? '') || !(await this.knows(box))) return text(400, 'not a box this service knows');
-    if (typeof home !== 'string' || (home !== '' && !LABEL.test(home)) || !Number.isSafeInteger(at) || typeof sig !== 'string') {
-      return text(400, 'a home is up to 63 printable characters');
+    const r = String(region);
+    const old = await this.storage.get(`where:${box}`);
+    const t = now();
+    if (!old || old.region !== r || Object.hasOwn(old, 'addr') || t - (old.at ?? 0) >= REFRESH) {
+      await this.storage.put(`where:${box}`, { region: r, at: t });
     }
-    if (!(await verify(unhex(key), encoder.encode(homeMessage(box, home, at)), unhex(sig)))) return text(403, 'not signed by that key');
-    const old = await this.storage.get(`named:${box}`);
-    if (old && old.at >= at) return text(409, 'not newer than the name here');
-    await this.storage.put(`named:${box}`, { box, home, at, signer: key, sig });
     return json({ ok: true });
   }
 
-  // Where each box is, signed: the region and home this service saw, and the
-  // owner's own names for homes as its device signed them. A box's own word
-  // is in none of it. `full` is for the fleet's owner and boxes. Another
-  // owner the boxes serve places its own pieces on them, so it gets the
-  // signed regions and homes (opaque ids) it spreads by, but not the fleet
-  // owner's names for homes nor which of its devices signed them.
-  async where(full) {
+  // Where each box is, signed: the region this service saw. The home it
+  // signs is always the unknown one: the boxes' own statements say homes,
+  // never this service, which is never told which boxes share one.
+  async where() {
     const sign = await signer(this.env);
     const known = await this.boxes();
     const statements = [];
     for (const [k, r] of await this.storage.list({ prefix: 'where:' })) {
       const box = k.slice(6);
       if (!Object.hasOwn(known, box)) continue;
-      // as of its last change: a home changed by a housemate's connect is newer too
       const at = r.at ?? r.seen;
-      const sig = await sign(encoder.encode(whereMessage(box, r.region, r.home, at)));
-      statements.push({ box, region: r.region, home: r.home, at, sig: hex(sig) });
+      const sig = await sign(encoder.encode(whereMessage(box, r.region, UNKNOWN_HOME, at)));
+      statements.push({ box, region: r.region, home: UNKNOWN_HOME, at, sig: hex(sig) });
     }
-    const named = [];
-    if (full) for (const [, n] of await this.storage.list({ prefix: 'named:' })) if (Object.hasOwn(known, n.box)) named.push(n);
-    return { statements, named };
+    return { statements, named: [] };
   }
 
   // What the caller may see: its own owner's leases and account; the boxes'
@@ -2449,70 +2433,18 @@ export function sameIp(a, b) {
 }
 export const boxMessage = (name, key, at) => `commonty storage box v1\n${name}\n${key}\n${at}`;
 // what an owner's device signs to name a box's home itself
-export const homeMessage = (box, home, at) => `commonty storage home v1\n${box}\n${home}\n${at}`;
-const LABEL = /^[\x21-\x7e][\x20-\x7e]{0,62}$/;
-
-// A box that proved its key is seen: its region and address go to the fleet's
-// object. The address itself is dropped here.
-export async function locate(box, cf, ip, env) {
+// A box that proved its key is seen: its region goes to the fleet's object.
+// Its address is not passed on in any form.
+export async function locate(box, cf, env) {
   const region = regionOf(cf);
-  const addr = await addressTag(env, ip);
   await env.STORAGE.get(env.STORAGE.idFromName('fleet')).fetch('https://storage/internal/seen', {
     method: 'POST',
-    body: JSON.stringify({ box, region, addr }),
+    body: JSON.stringify({ box, region }),
   });
 }
 
-// The home most of `recs` are in, leaving out `not`; ties to the smaller id
-function mostHome(recs, not) {
-  const n = new Map();
-  for (const r of recs) if (r.home && r.home !== not && r.home !== UNKNOWN_HOME) n.set(r.home, (n.get(r.home) ?? 0) + 1);
-  let best = null;
-  for (const [h, c] of n) if (best === null || c > n.get(best) || (c === n.get(best) && h < best)) best = h;
-  return best;
-}
-const freshHome = () => hex(crypto.getRandomValues(new Uint8Array(16)));
-// no address heard: the one home shared by every box not known to be apart
-// (as devices count a box with nothing signed), never a home of its own
+// the home every box's statement names: homes are the boxes' to say
 export const UNKNOWN_HOME = 'unknown';
-
-// Homes from addresses. A box joins the home of the boxes at its address. A
-// box that comes from a new address keeps its home (its housemates may move
-// with it, and reconnect later); it leaves only when a housemate that stayed
-// is seen at the old address after the move. So homes only ever merge too
-// much, never split wrongly: carrier-grade NAT can make two houses one
-// home, which spreads less, never more than is true.
-export function seeBox(all, box, region, addr, t) {
-  const changed = {};
-  const others = Object.entries(all).filter(([k]) => k !== box).map(([k, r]) => ({ key: k, ...r }));
-  const me = all[box];
-  if (!addr) {
-    // no address heard: the region, and the unknown home until one is
-    changed[box] = { region, addr: null, since: t, seen: t, at: t, home: UNKNOWN_HOME };
-    return changed;
-  }
-  const atAddr = others.filter((r) => r.addr === addr);
-  if (!me) {
-    changed[box] = { region, addr, since: t, seen: t, at: t, home: mostHome(atAddr) ?? freshHome() };
-    return changed;
-  }
-  if (me.addr === addr && me.home !== UNKNOWN_HOME) {
-    changed[box] = { ...me, region, seen: t, at: t };
-    // housemates that moved off this address since: they left this home
-    const moved = others.filter((r) => r.home === me.home && r.addr && r.addr !== addr && r.since > me.since);
-    for (const a of new Set(moved.map((r) => r.addr))) {
-      const there = others.filter((r) => r.addr === a);
-      const home = mostHome(there, me.home) ?? freshHome();
-      for (const r of there) if (r.home === me.home) changed[r.key] = { ...all[r.key], home, at: t };
-    }
-    return changed;
-  }
-  // a new address: the home of the boxes there, or its own (a new one when
-  // it had none)
-  const own = me.home === UNKNOWN_HOME ? freshHome() : me.home;
-  changed[box] = { region, addr, since: t, seen: t, at: t, home: mostHome(atAddr) ?? own };
-  return changed;
-}
 
 // a box proves its key to open its own end of the relay
 export async function connecting(url, env) {
@@ -2866,7 +2798,7 @@ export default {
         const box = await connecting(url, env);
         if (!box) return text(403, 'not a box this service knows');
         try {
-          await locate(box, request.cf, request.headers.get('cf-connecting-ip'), env);
+          await locate(box, request.cf, env);
         } catch (error) {
           console.error(error.stack ?? String(error));
         }

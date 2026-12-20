@@ -141,7 +141,7 @@ server.on('upgrade', async (incoming, conn) => {
     return;
   }
   const seenAs = FAKE_CF[String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '')] ?? {};
-  await locate(box, seenAs.cf, seenAs.address, env).catch((e) => console.error(String(e)));
+  await locate(box, seenAs.cf, env).catch((e) => console.error(String(e)));
   const socket = socketOn(conn);
   if (!(await env.MAILBOX.get(box).accept(socket, Number(url.searchParams.get('at'))))) return;
   socket.upgraded = true;

@@ -619,13 +619,27 @@ impl Net {
             return;
         }
         let Some(base) = relay(c) else { return };
-        match Worker::new(&base, c.device_key()).where_now() {
-            Ok((seen, named)) => {
-                if let Err(e) = c.take_where(seen, named) {
-                    eprintln!("where the boxes are: {e}");
-                }
+        // regions from the Worker; homes and the owners' names from the
+        // boxes' reach book (docs/design/addresses.md, Homes)
+        let book = {
+            let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+            held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
+        };
+        let keys: Vec<Key> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(k, _)| k).collect();
+        let seen = match Worker::new(&base, c.device_key()).where_now() {
+            Ok((seen, _)) => seen,
+            Err(e) => {
+                eprintln!("where the boxes are, not heard: {e}");
+                Vec::new()
             }
-            Err(e) => eprintln!("where the boxes are, not heard: {e}"),
+        };
+        if let Err(e) = c.take_where(seen, book.named.clone()) {
+            eprintln!("where the boxes are: {e}");
+        }
+        if !book.homes.is_empty() {
+            if let Err(e) = c.set_observed_homes(book.homes_of(&keys, commonty_storage_net::wire::now())) {
+                eprintln!("the boxes' homes: {e}");
+            }
         }
     }
 }

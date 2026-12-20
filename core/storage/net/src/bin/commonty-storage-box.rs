@@ -176,6 +176,8 @@ fn run(cli: Cli) -> Result<(), Error> {
             let link = cfg.transport.then(|| commonty_storage_net::link::Link::new(rt.handle().clone()));
             let mut servers = Vec::new();
             let mut repairers = Vec::new();
+            // what this box sees of the others, for homes: in memory only
+            let observer = Arc::new(commonty_storage_net::observe::Observer::new(key.verifying_key().to_bytes()));
             // the boxes the storage Worker signs for, filled by the refresh below
             let listed = Arc::new(match (cfg.worker_key()?, cfg.key_file.parent()) {
                 (Some(wk), Some(dir)) => commonty_storage_net::listed::Listed::kept_at(dir.join(commonty_storage_net::listed::FILE), &wk),
@@ -342,6 +344,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
             if let (Some(base), Some(wk)) = (cfg.worker.clone(), cfg.worker_key()?) {
                 let (boxes, named, relay_gate, listed) = (boxes.clone(), named.clone(), relay_gate.clone(), listed.clone());
+                let (observer, signing) = (observer.clone(), key.clone());
                 let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
                 let asker = commonty_storage_net::arbiter::Worker::new(&base, Arc::new(key.clone()));
                 let every = Duration::from_secs(cfg.relay_check_every.max(60));
@@ -356,6 +359,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                     match heard {
                         Ok((text, list)) => {
                             listed.heard(&text, list.clone());
+                            // what this box saw of the others, signed, then the
+                            // book from two others (statements and records)
+                            let signing = signing.clone();
+                            listed.take_statements(observer.statements(commonty_storage_net::wire::now(), &|m| ed25519_dalek::Signer::sign(&signing, m).to_bytes()), vec![]);
                             if let Some(f) = first.as_ref() {
                                 f.pull_book();
                             }
@@ -601,7 +608,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                     _ => None,
                 };
-                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now));
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, Some(observer.clone())));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

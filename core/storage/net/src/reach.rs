@@ -9,6 +9,8 @@
 //! withhold it or pass an older one: the newest that checks out wins.
 use crate::arbiter::{addr_ok, addrs_message, relay_message, relay_ok, FleetBox, RelayRecord, RELAY_FRESH};
 use crate::wire::{hex, now, Key};
+use commonty_storage::homes::{self, Statement};
+use commonty_storage::locate::Named;
 use commonty_transport::RelaySpec;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::{json, Value};
@@ -173,6 +175,41 @@ impl Record {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Book {
     pub records: BTreeMap<Key, Record>,
+    // what boxes saw of each other, for homes (commonty_storage::homes),
+    // each signed by its observer
+    pub homes: Vec<Statement>,
+    // the owners' own names for boxes' homes, each signed by an owner's
+    // device; checked against the owner's account where it is used
+    pub named: Vec<Named>,
+}
+
+// the most observer statements, and owners' names, a book holds
+pub const MOST_STATEMENTS: usize = 16384;
+
+pub fn named_json(n: &Named) -> Value {
+    json!({ "box": hex(&n.box_key), "home": n.home, "at": n.at, "signer": hex(&n.signer), "sig": hex(&n.sig) })
+}
+
+pub fn named_from(v: &Value) -> Option<Named> {
+    let key = |x: &Value| -> Option<Key> { unhex(x.as_str()?)?.try_into().ok() };
+    let home = v["home"].as_str()?.to_string();
+    (home.len() <= 64 && home.bytes().all(|b| (0x20..0x7f).contains(&b))).then_some(())?;
+    Some(Named { box_key: key(&v["box"])?, home, at: v["at"].as_u64()?, signer: key(&v["signer"])?, sig: sig64(&v["sig"])? })
+}
+
+// the newest name of each box by each signer, at most MOST_STATEMENTS
+fn newest_named(all: impl IntoIterator<Item = Named>) -> Vec<Named> {
+    let mut by: BTreeMap<(Key, Key), Named> = BTreeMap::new();
+    for n in all {
+        if by.get(&(n.box_key, n.signer)).is_none_or(|o| n.at > o.at) {
+            by.insert((n.box_key, n.signer), n);
+        }
+    }
+    let mut out: Vec<Named> = by.into_values().collect();
+    out.sort_by(|x, y| y.at.cmp(&x.at));
+    out.truncate(MOST_STATEMENTS);
+    out.sort_by_key(|n| (n.box_key, n.signer));
+    out
 }
 
 impl Book {
@@ -212,23 +249,52 @@ impl Book {
 
     // only what still counts at `t` (Record::current)
     pub fn current(&self, t: u64) -> Book {
-        Book { records: self.records.values().filter_map(|r| r.current(t)).map(|r| (r.key, r)).collect() }
+        Book {
+            records: self.records.values().filter_map(|r| r.current(t)).map(|r| (r.key, r)).collect(),
+            homes: self.homes.iter().filter(|s| s.valid(t)).cloned().collect(),
+            named: self.named.clone(),
+        }
     }
 
-    // every record of `other` that is newer here; how many were
+    // every record, statement and name of `other` that is newer here; how
+    // many were
     pub fn merge(&mut self, other: Book) -> usize {
-        other.records.into_values().filter(|r| self.take(r.clone())).count()
+        let records = other.records.into_values().filter(|r| self.take(r.clone())).count();
+        let before: std::collections::BTreeSet<Statement> = self.homes.iter().cloned().collect();
+        self.homes = homes::newest(self.homes.drain(..).chain(other.homes), now(), MOST_STATEMENTS);
+        let statements = self.homes.iter().filter(|s| !before.contains(*s)).count();
+        let named_before: std::collections::BTreeSet<(Key, Key, u64)> = self.named.iter().map(|n| (n.box_key, n.signer, n.at)).collect();
+        self.named = newest_named(self.named.drain(..).chain(other.named));
+        let names = self.named.iter().filter(|n| !named_before.contains(&(n.box_key, n.signer, n.at))).count();
+        records + statements + names
+    }
+
+    // a statement this box made of what it saw, or a name an owner's device
+    // gave it, into the book
+    pub fn take_statements(&mut self, statements: Vec<Statement>, named: Vec<Named>) -> usize {
+        self.merge(Book { records: BTreeMap::new(), homes: statements, named })
     }
 
     // only the boxes the signed boxes list names: a box gone from it is
-    // nobody's to reach
+    // nobody's to reach, and no statement of it counts
     pub fn keep_only(&mut self, keys: &[Key]) {
         self.records.retain(|k, _| keys.contains(k));
+        let set: std::collections::BTreeSet<Key> = keys.iter().copied().collect();
+        self.homes.retain(|s| s.names_only(&set));
+        self.named.retain(|n| set.contains(&n.box_key));
+    }
+
+    // each listed box's home (commonty_storage::homes::compute)
+    pub fn homes_of(&self, keys: &[Key], t: u64) -> BTreeMap<Key, String> {
+        homes::compute(&self.homes, &keys.iter().copied().collect(), t)
     }
 
     // what a guest is told: the relays alone, never a house address
     pub fn for_guest(&self) -> Book {
         let mut out = self.current(now());
+        // nor what boxes saw of each other, nor the owners' names
+        out.homes.clear();
+        out.named.clear();
         out.records.retain(|_, r| r.relay.as_ref().is_some_and(|x| !x.spec.is_empty()));
         for r in out.records.values_mut() {
             r.addrs.clear();
@@ -240,7 +306,12 @@ impl Book {
 
     // what still counts, as it is written and handed out
     pub fn to_json(&self) -> Value {
-        json!({ "records": self.current(now()).records.values().map(Record::to_json).collect::<Vec<_>>() })
+        let now = self.current(now());
+        json!({
+            "records": now.records.values().map(Record::to_json).collect::<Vec<_>>(),
+            "homes": now.homes.iter().map(Statement::to_json).collect::<Vec<_>>(),
+            "named": now.named.iter().map(named_json).collect::<Vec<_>>(),
+        })
     }
 
     // what checks out of a book read from anywhere: a box, the disk
@@ -251,6 +322,9 @@ impl Book {
                 out.take(r);
             }
         }
+        let statements = v["homes"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(Statement::from_json);
+        out.homes = homes::newest(statements, t, MOST_STATEMENTS);
+        out.named = newest_named(v["named"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(named_from));
         out
     }
 

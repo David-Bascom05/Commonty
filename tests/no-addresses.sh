@@ -9,7 +9,7 @@ cd "$1"
 # file, and how many code lines there read Cloudflare's CF-Connecting-IP
 allowed='
 workers/unlock/worker.js 1 tags under the box'"'"'s place, never kept
-workers/storage/worker.js 3 region and homes (until homes leave it), the slot ration in memory, the relay voucher (none kept)
+workers/storage/worker.js 2 the slot ration in memory, the relay voucher (none kept)
 core/accounts/worker/src/glue.rs 1 password logins counted per source, in memory
 core/control/worker/src/glue.rs 2 homes and join-code sources (until placement leaves it)
 core/git/box/src/http.rs 1 a box behind its tunnel, rate limits in memory; not a Worker

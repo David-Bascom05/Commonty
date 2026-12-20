@@ -26,7 +26,10 @@ pub type Opener =
 // the storage Worker's account copy, for a client opened by the command
 pub type AccountHook = dyn Fn(&Client) -> Option<Arc<dyn crate::client::AccountService>>;
 
-pub type Locator = dyn Fn(&Client) -> Option<(Vec<crate::locate::Seen>, Vec<crate::locate::Named>)>;
+// The regions the Worker signed, the owners' names for homes and the homes
+// the boxes worked out (homes.rs), as the network layer heard them
+pub type Located = (Vec<crate::locate::Seen>, Vec<crate::locate::Named>, std::collections::BTreeMap<[u8; 32], String>);
+pub type Locator = dyn Fn(&Client) -> Option<Located>;
 
 #[derive(Parser)]
 #[command(
@@ -454,8 +457,11 @@ pub fn run(
     }
     // where the boxes are, as the Worker last signed it: kept when it does not answer
     if let Some(locate) = locator.filter(|_| c.worker_key.is_some()) {
-        if let Some((seen, named)) = locate(&c) {
+        if let Some((seen, named, homes)) = locate(&c) {
             c.take_where(seen, named)?;
+            if !homes.is_empty() {
+                c.set_observed_homes(homes)?;
+            }
         }
     }
     match cli.command {

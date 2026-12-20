@@ -178,20 +178,6 @@ impl Worker {
         Ok(parse_where(&v))
     }
 
-    // The owner's own name for a box's home, signed by this device; empty
-    // to hand the box back to the home the Worker sees
-    pub fn name_home(&self, box_key: &Key, home: &str) -> Result<Value, String> {
-        // in milliseconds: a name corrected at once is still newer
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let sig = self.key.sign(home_message(box_key, home, at).as_bytes());
-        self.call(
-            "home",
-            json!({ "box": hex(box_key), "home": home, "label_at": at, "sig": hex(&sig) }),
-        )
-    }
-
     // this box's network key, vouched for by its TPM key (tpm.rs), and the
     // relay it offers, for the Worker's voucher that it names this box's own
     // address. The Worker keeps neither: what comes back is this box's own

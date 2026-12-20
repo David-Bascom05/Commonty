@@ -1,6 +1,7 @@
 use commonty_storage::boxes::{PieceStore, Scoped};
 use commonty_storage::cli::main_with;
 use commonty_storage::client::{Access, Client};
+use commonty_storage::keys::KeySigner;
 use commonty_storage::Error;
 use commonty_storage_net::arbiter::Worker;
 use commonty_storage_net::config::place_id;
@@ -63,12 +64,38 @@ fn fleet(args: &[String]) -> Result<(), String> {
             "mine-clear",
             serde_json::json!({ "since": since.ok_or("--since <seconds since 1970>")? }),
         )?,
+        // the owner names a box's home itself: signed by this device, given
+        // to the boxes (they keep it in the reach book), never the Worker
         "home" => {
-            let k = box_key
+            let k: [u8; 32] = box_key
                 .as_deref()
                 .and_then(commonty_storage::stripe::unhex)
+                .and_then(|v| v.try_into().ok())
                 .ok_or("--box <the box's key, 64 hex digits>")?;
-            w.name_home(&k, &home.ok_or("--home <name>")?)?
+            let home = home.ok_or("--home <name>")?;
+            let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let signer = c.device_key();
+            let named = commonty_storage::locate::Named {
+                box_key: k,
+                home: home.clone(),
+                at,
+                signer: signer.public(),
+                sig: signer.sign(commonty_storage::locate::home_message(&k, &home, at).as_bytes()),
+            };
+            let body = serde_json::to_vec(&commonty_storage_net::reach::named_json(&named)).unwrap_or_default();
+            let mut told = 0;
+            for (key, routes) in c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)) {
+                let store = commonty_storage_net::remote::RemoteStore::new(key, signer.clone(), routes);
+                match store.call(commonty_storage_net::wire::Op::Home, "", 0, 0, body.clone()) {
+                    Ok(a) if a.status == commonty_storage_net::wire::Status::Ok => told += 1,
+                    Ok(a) => eprintln!("a box refused the name: {:?}", a.status),
+                    Err(e) => eprintln!("a box not reached: {e}"),
+                }
+            }
+            if told == 0 {
+                return Err("no box took the name".into());
+            }
+            serde_json::json!({ "told": told })
         }
         _ => return Err("fleet owner | fleet status|check|where|home|mine-clear --worker <url>".into()),
     };
@@ -554,13 +581,33 @@ fn main() -> ExitCode {
                     Route::Relay(base) => Some(base),
                     _ => None,
                 })?;
-            match Worker::new(&base, c.device_key()).where_now() {
-                Ok(found) => Some(found),
+            let seen = match Worker::new(&base, c.device_key()).where_now() {
+                Ok((seen, _)) => seen,
                 Err(e) => {
                     eprintln!("commonty-storage: where the boxes are, not heard: {e}");
-                    None
+                    Vec::new()
                 }
-            }
+            };
+            // homes and the owners' names from the boxes' reach book, asked of
+            // the first box that answers (docs/design/addresses.md, Homes)
+            let worker = c.worker_key?;
+            let boxes: Vec<_> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).collect();
+            let keys: Vec<[u8; 32]> = boxes.iter().map(|(k, _)| *k).collect();
+            let book = boxes.iter().find_map(|(k, routes)| {
+                let store = commonty_storage_net::remote::RemoteStore::new(*k, c.device_key(), routes.clone());
+                commonty_storage_net::reach::ask(&store, &worker).ok()
+            });
+            let (homes, named) = match book {
+                Some(mut b) => {
+                    b.keep_only(&keys);
+                    (b.homes_of(&keys, commonty_storage_net::wire::now()), b.named)
+                }
+                None => {
+                    eprintln!("commonty-storage: the reach book, not heard from any box");
+                    (Default::default(), Vec::new())
+                }
+            };
+            Some((seen, named, homes))
         }),
         Some(&|c: &Client| {
             // the relay's account, asked as this device asks boxes (with the
