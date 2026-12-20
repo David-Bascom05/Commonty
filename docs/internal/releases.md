@@ -22,7 +22,8 @@ Since 2026-12-20 releases run by themselves on GitHub
 [repository-ci.md](../design/repository-ci.md)): Workers after each commit's
 checks pass, the box OS nightly, a nightly Linux AppImage for David's laptop.
 Published app versions and the download page stay manual (App releases,
-below). A dispatch of the workflow is a dry run.
+below). A dispatch of the workflow is a dry run, unless `urgent` is ticked: then the
+Workers deploy for real, past a budget hold.
 
 What David sets once, in the repository's settings (Environments → `release`,
 deployment branches: `main` only), never an agent:
@@ -39,6 +40,16 @@ reads the day's free limits (`.github/release/budget.py`): no Worker is
 deployed, and no box OS release goes out, while any limit is past half or on
 pace to run out before midnight UTC; the alerts Worker holds rollouts back
 for the rest of such a day (urgent releases aside).
+
+Anyone who can burn the budget could hold releases for ever, security fixes
+included, so a hold is never silent and never lasts: each one is said in an
+open issue (`Release train: workers|os held by Cloudflare's budget`), which
+mails the admins, and after two held UTC days in a row the train goes ahead
+anyway and says so there (`.github/release/holds.py`). A day with room closes
+the issue. To deploy the Workers now, past a hold, dispatch the release
+workflow with `urgent` ticked (Actions → release → Run workflow; only people
+who may write to the repository can). A box OS fix that cannot wait is
+released from the laptop with the spare key (`commonty release --urgent`).
 
 Before the first nightly release, boxes must trust the CD key: one release
 signed with the spare key from a commit whose fleet.json names it

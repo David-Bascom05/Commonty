@@ -161,6 +161,48 @@ class Budget(unittest.TestCase):
         self.assertEqual((t["workerRequests"], t["objectRequests"], t["kvReads"], t["kvWrites"]), (12, 2, 9, 4))
 
 
+class Holds(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("holds", os.path.join(os.path.dirname(os.path.abspath(__file__)), "holds.py"))
+        self.h = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.h)
+
+    def comment(self, date, login="github-actions[bot]", body="Held, day 1 of 2"):
+        return {"created_at": f"{date}T05:00:00Z", "user": {"login": login}, "body": body}
+
+    def test_held_days_count_only_consecutive_days_and_only_the_train(self):
+        c = self.comment
+        self.assertEqual(self.h.held_days([], "2026-12-21"), 1)
+        self.assertEqual(self.h.held_days([c("2026-12-20")], "2026-12-21"), 2)
+        self.assertEqual(self.h.held_days([c("2026-12-18")], "2026-12-21"), 1)
+        # someone else's comments, or the train's other words, never count
+        self.assertEqual(self.h.held_days([c("2026-12-20", login="attacker")], "2026-12-21"), 1)
+        self.assertEqual(self.h.held_days([c("2026-12-20", body="Room again")], "2026-12-21"), 1)
+        # many holds in one day are one day
+        self.assertEqual(self.h.held_days([c("2026-12-21"), c("2026-12-21")], "2026-12-21"), 1)
+
+    def test_a_hold_is_capped(self):
+        self.assertFalse(self.h.decide(1)[0])
+        go, said = self.h.decide(self.h.CAP)
+        self.assertTrue(go)
+        self.assertIn("goes ahead", said)
+        self.assertTrue(self.h.decide(self.h.CAP + 5)[0])
+
+    def test_past_the_hold_the_budget_is_not_asked(self):
+        class Never:
+            account = "a"
+
+            def ask_graphql(self, *_):
+                raise AssertionError("asked Cloudflare's usage past the hold")
+
+        for override in ("urgent", "cap"):
+            self.assertEqual(workers.budget_hold(Never(), "users", override), [])
+        with self.assertRaises(AssertionError):
+            workers.budget_hold(Never(), "users", "")
+
+
 class Declaration(unittest.TestCase):
     def setUp(self):
         self.declared, self.fleet = workers.load(REPO)
@@ -316,6 +358,14 @@ class Workflow(unittest.TestCase):
             with open(os.path.join(REPO, path)) as f:
                 name = next(l.split(":", 1)[1].strip() for l in f if l.startswith("name:"))
             self.assertIn(name, self.text[: self.text.index("types: [completed]")], path)
+
+    def test_only_an_urgent_dispatch_deploys_past_the_budget_and_a_plain_one_stays_dry(self):
+        self.assertIn("urgent:\n        description:", self.text)
+        self.assertIn("type: boolean\n        default: false", self.text)
+        self.assertIn("(github.event_name == 'workflow_dispatch' && !inputs.urgent) && '--dry-run'", self.text)
+        self.assertIn("if: steps.budget.outputs.override != 'hold'", self.text)
+        # every hold is said, by both jobs
+        self.assertEqual(self.text.count("holds.py held --what"), 2)
 
     def test_boxes_check_what_the_workflow_attests(self):
         """fleet.json's provenance rule names this very workflow, trigger and environment"""
