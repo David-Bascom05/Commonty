@@ -617,7 +617,8 @@ the app's Settings, Account).
     meanwhile still expires, and is erased then.
 - While closed the account reads and downloads what it has (Download
   everything asks for the device again, as revoking does, then writes every
-  file, its mail and photos included, to a folder the person picks), keeps
+  file, its mail and photos included, to a folder the person picks; the app
+  offers it, and its backend allows it, only while the account is closed), keeps
   its ways in (approving a device to download on,
   removing a stolen one) and restores itself; everything else is refused
   wherever the checked log is read: uploads and changes at the boxes, the

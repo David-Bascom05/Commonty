@@ -197,6 +197,13 @@ fn closed_restored_closed_again_then_erased_everywhere_with_the_name_kept() {
     assert_eq!(before.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
     drop(before);
 
+    // downloading everything is the closed account's alone, and asks for
+    // the device again
+    let out = tempfile::tempdir().unwrap();
+    let e = phone.export_to(out.path()).unwrap_err();
+    assert!(e.contains("closed account"), "{e}");
+    assert!(phone.may_export_all(&z(PIN)).is_err());
+
     // -- a stolen device alone never closes it: only the recovery key does --
     let other = Keys::generate().unwrap().recovery_key();
     let e = tablet.manage(&Manage::CloseAccount { recovery: Zeroizing::new(other), pin: z(PIN) }).unwrap_err();
@@ -221,7 +228,8 @@ fn closed_restored_closed_again_then_erased_everywhere_with_the_name_kept() {
     assert_eq!(phone.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
     phone.save_locked("after-close.txt", b"local only").unwrap();
     assert!(phone.view("after-close.txt").is_err(), "nothing new reaches the boxes");
-    let out = tempfile::tempdir().unwrap();
+    assert!(phone.may_export_all(&z("000000")).is_err(), "the wrong PIN");
+    phone.may_export_all(&z(PIN)).unwrap();
     let (folder, files) = phone.export_to(out.path()).unwrap();
     assert_eq!(files, 2);
     assert_eq!(std::fs::read(folder.join("notes.txt")).unwrap(), b"ann's notes");

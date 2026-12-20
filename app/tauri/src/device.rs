@@ -992,9 +992,10 @@ impl Device {
 
     /// Everything in the account, downloaded into a new folder in `dir`
     /// (accounts.md, Closing an account): every file as it is now, its mail
-    /// and photos included, each under its own path. Allowed while closed:
-    /// reading is all it does. Returns the folder and how many files.
+    /// and photos included, each under its own path. Only while closed
+    /// (require_closed): reading is all it does. Returns the folder and how many files.
     pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String> {
+        self.require_closed()?;
         let username = self.bound().map(|b| b.username).unwrap_or_else(|| "account".into());
         let mut to = dir.join(format!("commonty-{username}"));
         let mut n = 1;

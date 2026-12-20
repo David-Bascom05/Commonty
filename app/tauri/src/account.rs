@@ -175,6 +175,24 @@ impl Device {
         Ok(())
     }
 
+    /// Download everything is the closed account's alone (accounts.md,
+    /// Closing an account): the device asked for again first, then the
+    /// checked log must say closed and not yet expired
+    pub(crate) fn may_export_all(&self, pin: &Option<Zeroizing<String>>) -> Result<(), String> {
+        self.ask_again(pin)?;
+        self.require_closed()
+    }
+
+    pub(crate) fn require_closed(&self) -> Result<(), String> {
+        use commonty_accounts_worker::closing::Status;
+        let account = self.account_key()?;
+        match self.fresh_state()?.closed(&account) {
+            Status::Closed { .. } => Ok(()),
+            Status::Expired { .. } => Err("this account is erased: nothing in it can be downloaded".into()),
+            Status::Open => Err("downloading everything is for a closed account".into()),
+        }
+    }
+
     /// the users log, fetched and checked, kept for what status shows
     pub(crate) fn fresh_state(&self) -> Result<State, String> {
         let st = self.users()?.state()?;

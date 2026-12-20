@@ -102,8 +102,9 @@ pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) 
     // in the system's dialog (accounts.md, Closing an account): the window
     // never names where
     if let Manage::ExportAll { pin } = &action {
-        // everything at once asks again, as revoking does
-        device.ask_again(pin)?;
+        // everything at once asks again, as revoking does, and only a
+        // closed account downloads everything; both before the dialog
+        device.may_export_all(pin)?;
         #[cfg(not(target_os = "android"))]
         {
             use tauri_plugin_dialog::DialogExt;
