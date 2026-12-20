@@ -1305,6 +1305,8 @@ impl Device {
         }
         self.net.connect(&mut client);
         self.net.locate(&mut client);
+        // a closed or banned account only reads: the others' catalogs come in all the same
+        client.set_reading_only(!st.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()));
         client.sync().map_err(|e| e.to_string())?;
         if client.account().member(&device.public()).is_none() {
             return Err("no box was reached: the files come back once one is".into());

@@ -290,6 +290,11 @@ pub struct Client {
     // (`sync_take`, before `sync_finish`): the next commit saves the whole
     // catalog, flushed, not a log record on the older one
     unsaved_intake: bool,
+    // the account may only read (closed, or banned with downloads left):
+    // the boxes refuse this device's catalog, so a sync takes the others' in
+    // without it (nothing is cleaned up for such an account, so nothing
+    // waits on knowing this device)
+    reading_only: bool,
     // with a held key, the catalog and its log are sealed under this at
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
@@ -734,6 +739,7 @@ impl Client {
             health_told: Mutex::new(None),
             saved: None,
             unsaved_intake: false,
+            reading_only: false,
             local: None,
             cat,
             stores: HashMap::new(),
@@ -4077,6 +4083,13 @@ impl Client {
 
     // Devices
 
+    /// Syncs for an account that may only read: others' catalogs are taken
+    /// in though no place takes this device's (accounts.md, Closing an
+    /// account; Bans and download access)
+    pub fn set_reading_only(&mut self, on: bool) {
+        self.reading_only = on;
+    }
+
     pub fn sync(&mut self) -> Result<SyncReport, Error> {
         let taken = self.sync_take()?;
         self.sync_finish(taken)
@@ -4138,7 +4151,7 @@ impl Client {
         // others before it can reuse their chunks, or cleanup would not wait
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
-        if self.tell(&key, &listed)? == 0 {
+        if self.tell(&key, &listed)? == 0 && !self.reading_only {
             return Ok(Taken { report, listed, done: true });
         }
         // Only a catalog whose mark is not the one taken in last is read; a

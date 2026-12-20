@@ -556,6 +556,9 @@ impl Device {
     /// error, being dropped from the account is
     fn sync_client(&self, client: &mut Client) -> Result<(), String> {
         self.net.probe();
+        if self.bound().is_some() {
+            client.set_reading_only(self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err());
+        }
         if let Err(e) = client.sync() {
             eprintln!("sync: {e}");
         }
