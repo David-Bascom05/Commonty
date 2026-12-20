@@ -79,6 +79,9 @@ pub(super) struct RecoveryFacts {
     key_state:Option<Hash>,
 }
 const FACT_LIMIT:usize=4096;
+// how long a sync spends on a ciphertext verification batch before it
+// leaves the rest for the next
+const VERIFY_SLICE:std::time::Duration=std::time::Duration::from_secs(1);
 type PieceFact=(Vec<Holder>,Vec<(u64,String,Hash)>);
 const AUX_MANIFEST_SUFFIX:&str=".manifest";
 const AUX_MANIFEST_DOMAIN:&[u8]=b"commonty recovery auxiliary manifest v1\0";
@@ -794,8 +797,13 @@ impl Client {
             let proofs=self.stores.values().filter_map(|s|s.retirement_proof(name).ok()).collect();
             if recovery::expired_commit_mode(name,self.owner(),proofs,&policy,bootstrap,&|reference| {
                 let relative=reference.strip_prefix(&format!("o/{}/",hex(&self.owner()))).unwrap_or(reference);
-                let mut found=all.get(relative).and_then(|p|fs::read(p).ok()).into_iter().collect::<Vec<_>>();
-                found.extend(self.stores.values().filter_map(|s|s.get(relative).ok()));found
+                // the journal's copy is the commit itself (named by its hash):
+                // the boxes are asked only for what it does not hold. Asking
+                // every box for every commit, every pass, was most of a
+                // device's catch-up (storage-speed-net)
+                let found=all.get(relative).and_then(|p|fs::read(p).ok()).into_iter().collect::<Vec<_>>();
+                if !found.is_empty() {return found;}
+                self.stores.values().filter_map(|s|s.get(relative).ok()).collect()
             }) {expired_paths.push(path.clone());continue;}
             let summary=match self.load_summary(name) {Some(summary)=>summary,None=>self.make_summary(name,&recovery::read_envelope(path)?)?};
             summary_bytes=summary_bytes.saturating_add(serde_json::to_vec(&summary).map_err(|_|Error::Corrupt("recovery summary"))?.len());
@@ -1504,7 +1512,11 @@ impl Client {
         }
         let first=cursor.item;
         let mut spent=0u64;let mut objects=0usize;let mut failure=None;
-        while cursor.item<total && objects<max_objects && BATCH_BYTES.saturating_sub(spent)>=MAX_OBJECT+(30<<20) {
+        // a slice of a sync's time, the rest at the next (a sync is the
+        // owner's catch-up first: storage-speed-net)
+        let until=std::time::Instant::now()+VERIFY_SLICE;
+        while cursor.item<total && objects<max_objects && BATCH_BYTES.saturating_sub(spent)>=MAX_OBJECT+(30<<20)
+            && (objects==0 || std::time::Instant::now()<until) {
             let Some((name,(expected,local)))=items.get(cursor.item-first) else {break};
             if local.is_none() && cursor.store>=stores.len() {failure=Some(Error::Refused("no holder supplied the expected ciphertext".into()));cursor.store=0;break;}
             let mut hash=blake3::Hasher::new();let mut offset=0u64;let mut valid=false;
@@ -1706,6 +1718,25 @@ mod let_go_tests {
 mod resource_tests {
     use super::*;
     use crate::boxes::MemStore;
+    // a commit in the journal is never asked of the boxes again: every pass
+    // asked every box for every commit, most of a device's catch-up
+    // (storage-speed-net)
+    #[test]
+    fn journaled_commits_are_not_read_from_the_boxes_again() {
+        let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"journal").unwrap();
+        let boxes:Vec<Arc<MemStore>>=(0..3).map(|_|Arc::new(MemStore::retaining(256<<20))).collect();
+        // one home: best effort, whose commits are read as bootstrap ones
+        for (i,b) in boxes.iter().enumerate() {client.attach(100+i as u64,"r","h0",&format!("b{i}"),b.clone());}
+        for i in 0..3 {client.put(&format!("file{i}"),b"retained").unwrap();client.flush().unwrap();}
+        assert!(!client.protection_established());
+        let records=client.recovery_records().unwrap();
+        assert!(!records.is_empty());
+        for b in &boxes {b.reads.store(0,std::sync::atomic::Ordering::SeqCst);}
+        client.recovery_records().unwrap();
+        let reads:u64=boxes.iter().map(|b|b.reads.load(std::sync::atomic::Ordering::SeqCst)).sum();
+        assert_eq!(reads,0,"journaled commits read from the boxes again");
+    }
+
     #[test]
     fn signed_history_index_is_rebuilt_after_tampering_and_never_masks_scrub_corruption() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"index").unwrap();
