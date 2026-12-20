@@ -86,7 +86,7 @@ fn git() -> ServiceContract {
 }
 use commonty_control_worker::protocol::EffectClass;
 
-// three boxes in three homes, public Git on two of them
+// three boxes, public Git installed on each (placed by the boxes)
 fn engine(t: u64) -> Engine {
     let mut e = Engine::new(1, t).unwrap();
     e.state.recovery_until = t;
@@ -157,28 +157,42 @@ fn send(e: &mut Engine, w: &World, device: &SigningKey, o: &Order) -> Result<Str
     ask(e, w, device, serde_json::to_string(o).unwrap(), Some((&st, count)))
 }
 
+// the controller places what runs on every box (public Git and the mail
+// fetchers are placed by the boxes themselves, docs/design/addresses.md):
+// public Git as a per-box service here, to show a pause and a resume
+fn per_box(e: &mut Engine, t: u64) {
+    e.state.services.get_mut(&1).unwrap().contract.mode = Mode::PerBox;
+    e.reconcile(t).unwrap();
+}
+
 #[test]
 fn a_current_admin_pauses_and_resumes_a_rollout_and_placement_follows() {
     let w = world();
     let mut e = engine(now());
-    assert_eq!(placed(&e), 2);
+    // replicated, the controller places none of it
+    assert_eq!(placed(&e), 0);
+    per_box(&mut e, now());
+    assert_eq!(placed(&e), 3);
     let (_, count) = state(&w);
     send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::PauseRollout { counter: 3 }, 1, count)).unwrap();
     assert!(e.state.services[&1].paused);
-    // a paused release places nothing new: a lost box's instance is not replaced
-    let lost = e.state.assignments.values().find(|a| a.desired).unwrap().box_id;
-    let later = now() + 200;
+    // a paused release places nothing new: a box that comes is given none
+    let mut fourth = e.state.nodes[&3].clone();
+    fourth.id = 4;
+    fourth.key = hexkey(104);
+    e.state.nodes.insert(4, fourth);
+    let later = now() + 60;
     for n in e.state.nodes.values_mut() {
-        n.seen = if n.id == lost { 1 } else { later };
+        n.seen = later;
     }
     e.reconcile(later).unwrap();
-    assert_eq!(placed(&e), 1);
-    // resumed, the lost instance is placed again on the box left
+    assert_eq!(placed(&e), 3);
+    // resumed, the new box gets its instance
     let (_, count) = state(&w);
     send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::ResumeRollout { counter: 3 }, 2, count)).unwrap();
     assert!(!e.state.services[&1].paused);
     e.reconcile(later).unwrap();
-    assert_eq!(placed(&e), 2);
+    assert_eq!(placed(&e), 4);
     // the log reads the two orders back
     let log: serde_json::Value = serde_json::from_str(&send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Log, 3, count)).unwrap()).unwrap();
     assert_eq!(log.as_array().unwrap().len(), 2);
@@ -245,22 +259,21 @@ fn withdraw_exclude_and_scale_take_effect_and_stay_inside_the_contract() {
     let w = world();
     let mut e = engine(now());
     let (_, count) = state(&w);
+    // bounds for a replicated service: inside the contract's 1..4, 0 or 9
+    // refused (the boxes place it; the bounds are the admin's word kept)
+    assert!(send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Scale { service: 1, minimum: 0, maximum: 1 }, 1, count)).is_err());
+    assert!(send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Scale { service: 1, minimum: 1, maximum: 9 }, 2, count)).is_err());
+    send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Scale { service: 1, minimum: 1, maximum: 1 }, 3, count)).unwrap();
+    assert_eq!(e.state.services[&1].bounds(), (1, 1));
+    assert_eq!(placed(&e), 0, "the controller places no replicated service");
+    // a box taken out loses what the controller placed on it
+    per_box(&mut e, now());
     let on: Vec<u64> = e.state.assignments.values().filter(|a| a.desired).map(|a| a.box_id).collect();
-    // a box taken out loses its instance, which goes elsewhere at once
-    send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Exclude { box_key: hexkey(100 + on[0] as u8) }, 1, count)).unwrap();
+    send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Exclude { box_key: hexkey(100 + on[0] as u8) }, 4, count)).unwrap();
     assert_eq!(e.state.nodes[&on[0]].lifecycle, Lifecycle::Revoked);
     assert!(e.state.assignments.values().filter(|a| a.desired).all(|a| a.box_id != on[0]));
     assert_eq!(placed(&e), 2);
     assert!(e.was_excluded(on[0], &hexkey(100 + on[0] as u8)));
-    // one instance, inside the contract's 1..4; 0 or 9 are refused
-    assert!(send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Scale { service: 1, minimum: 0, maximum: 1 }, 2, count)).is_err());
-    assert!(send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Scale { service: 1, minimum: 1, maximum: 9 }, 3, count)).is_err());
-    send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Scale { service: 1, minimum: 1, maximum: 1 }, 4, count)).unwrap();
-    e.state.demand(1, 0, now()).unwrap();
-    e.reconcile(now() + 400).unwrap();
-    e.state.demand(1, 0, now() + 400).unwrap();
-    e.reconcile(now() + 400).unwrap();
-    assert_eq!(placed(&e), 1);
     // a withdrawn release: its boxes get nothing, and it is never admitted again
     send(&mut e, &w, &key(2), &order(&w, &key(2), w.david, Action::Withdraw { counter: 3 }, 5, count)).unwrap();
     assert_eq!(placed(&e), 0);

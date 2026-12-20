@@ -56,6 +56,7 @@ fn config() -> Config {
         service_origin: String::new(),
         service_domain: String::new(),
         storage_dir: Default::default(),
+        copies_file: Default::default(),
         capacity: ResourceRequest { cpu_millis: 4000, memory_bytes: 8 << 30, scratch_bytes: 0, named: vec![] },
         headroom: resources(),
     }
@@ -131,4 +132,43 @@ fn a_new_releases_configuration_is_taken_at_start_and_moved_pins_are_not() {
     let mut moved = next.clone();
     moved.controller_key = public(2);
     assert!(v2::migrate_if_changed(&moved, &mut j).is_err());
+}
+
+// Replicated services are placed by the boxes (docs/design/addresses.md,
+// Copies across homes): storage's decision starts and stops them, a stale or
+// unreadable decision changes nothing, and a plan never starts them
+#[test]
+fn the_boxes_decision_runs_replicated_services_and_a_plan_does_not() {
+    let c = config();
+    let now = 10_000;
+    let run = serde_json::json!({ "run": ["git"], "at": now - 5 }).to_string();
+    assert_eq!(v2::copies_wanted(&c.contracts, run.as_bytes(), now), Some(vec![(Adapter::PublicGit, true)]));
+    let none = serde_json::json!({ "run": [], "at": now }).to_string();
+    assert_eq!(v2::copies_wanted(&c.contracts, none.as_bytes(), now), Some(vec![(Adapter::PublicGit, false)]));
+    let stale = serde_json::json!({ "run": ["git"], "at": now - 601 }).to_string();
+    assert_eq!(v2::copies_wanted(&c.contracts, stale.as_bytes(), now), None);
+    let ahead = serde_json::json!({ "run": ["git"], "at": now + 400 }).to_string();
+    assert_eq!(v2::copies_wanted(&c.contracts, ahead.as_bytes(), now), None);
+    assert_eq!(v2::copies_wanted(&c.contracts, b"not json", now), None);
+
+    struct Seen(Vec<(Adapter, bool)>);
+    impl v2::Driver for Seen {
+        fn service(&mut self, adapter: Adapter, running: bool) -> Result<(), String> {
+            self.0.push((adapter, running));
+            Ok(())
+        }
+        fn job(&mut self, _: &commonty_control_worker::protocol::JobAssignment, _: &str) -> Result<v2::Observation, String> {
+            Err("no jobs here".into())
+        }
+    }
+    let mut j = c.initialize().unwrap();
+    let a: commonty_control_worker::scheduler::Assignment = serde_json::from_value(serde_json::json!({
+        "id": 5, "service": 1, "box_id": 7, "box_epoch": 1, "generation": 1, "contract": "x", "release": "r",
+        "resources": resources(), "desired": true, "applied": false, "ready": false, "reservation": "Allocated", "job": null
+    }))
+    .unwrap();
+    j.desired = Some(BoxPlan { release_descriptor: String::new(), report_sequence: 1, epoch: 1, assignments: vec![a], stops: vec![5], events: vec![], slow_until: 0 });
+    let mut d = Seen(Vec::new());
+    v2::apply(&c, &mut j, &mut d).unwrap();
+    assert!(d.0.is_empty(), "a plan started or stopped a replicated service: {:?}", d.0);
 }

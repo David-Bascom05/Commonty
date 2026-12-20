@@ -3085,6 +3085,7 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
         addrs_at: at,
         addrs_sig: Some(KeySigner::sign(&b1.key, addrs_message(&k1, at, &addrs).as_bytes())),
         relay: None,
+        room: None,
     });
     assert_eq!(listed.take_book(book.clone()), 1);
     // a member's device and another box of the list hear it

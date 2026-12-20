@@ -25,6 +25,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+// the most standing declines a box's word counts for: a member's device that
+// asks a box for many services cannot fill the book with its declines
+pub const MOST_DECLINES: usize = 64;
 // a box signs its room every round, and the boxes pull each other's books
 // every few minutes while they hold copies: a room older than this is not
 // placed on, so a box that is gone is placed around within the hour
@@ -169,6 +172,12 @@ pub fn newest_declines(all: impl IntoIterator<Item = Decline>, t: u64) -> Vec<De
     }
     let mut out: Vec<Decline> = by.into_values().collect();
     out.sort_by_key(|d| std::cmp::Reverse(d.at));
+    let mut per: BTreeMap<Key, usize> = BTreeMap::new();
+    out.retain(|d| {
+        let n = per.entry(d.box_key).or_insert(0);
+        *n += 1;
+        *n <= MOST_DECLINES
+    });
     out.truncate(crate::reach::MOST_STATEMENTS);
     out.sort();
     out
@@ -444,6 +453,8 @@ pub struct Copies {
     // no tokens, and only theirs are My hardware only
     owners: Vec<Key>,
     held: Mutex<BTreeMap<[u8; 32], Placement>>,
+    // the allowance units already paid for each member copy held here
+    paid: Mutex<BTreeMap<[u8; 32], u32>>,
     held_at: Option<PathBuf>,
     decisions_at: Option<PathBuf>,
     // the fleet services this box runs now
@@ -469,14 +480,21 @@ impl Copies {
     // `state`: the directory the boxes list is kept in, None in tests
     pub fn new(key: Arc<SigningKey>, listed: Arc<Listed>, cfg: CopiesConfig, owners: Vec<Key>, state: Option<PathBuf>) -> Arc<Copies> {
         let held_at = state.as_ref().map(|d| d.join(HELD));
-        let held: BTreeMap<[u8; 32], Placement> = held_at
+        let kept: Vec<(Placement, u32)> = held_at
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
             .map(|v| {
-                v.as_array().into_iter().flatten().filter_map(Placement::from_json).filter(|p| p.sig_ok()).map(|p| (p.service, p)).collect()
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| Some((Placement::from_json(e)?, u32::try_from(e["paid"].as_u64().unwrap_or(0)).unwrap_or(0))))
+                    .filter(|(p, _)| p.sig_ok())
+                    .collect()
             })
             .unwrap_or_default();
+        let paid = kept.iter().map(|(p, n)| (p.service, *n)).collect();
+        let held = kept.into_iter().map(|(p, _)| (p.service, p)).collect();
         Arc::new(Copies {
             me: key.verifying_key().to_bytes(),
             key,
@@ -484,6 +502,7 @@ impl Copies {
             cfg,
             owners,
             held: Mutex::new(held),
+            paid: Mutex::new(paid),
             held_at,
             decisions_at: state.map(|d| d.join(DECISIONS)),
             running: Mutex::new(BTreeSet::new()),
@@ -495,9 +514,28 @@ impl Copies {
         self.held.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn paid_for(&self, service: &[u8; 32]) -> u32 {
+        self.paid.lock().unwrap_or_else(|e| e.into_inner()).get(service).copied().unwrap_or(0)
+    }
+
+    // a copy let go: its placement and what was paid for it
+    fn drop_copy(&self, service: &[u8; 32]) {
+        self.held().remove(service);
+        self.paid.lock().unwrap_or_else(|e| e.into_inner()).remove(service);
+    }
+
     fn keep_held(&self) {
         let Some(path) = &self.held_at else { return };
-        let all: Vec<Value> = self.held().values().map(Placement::to_json).collect();
+        let paid = self.paid.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let all: Vec<Value> = self
+            .held()
+            .values()
+            .map(|p| {
+                let mut v = p.to_json();
+                v["paid"] = json!(paid.get(&p.service).copied().unwrap_or(0));
+                v
+            })
+            .collect();
         let tmp = path.with_extension("tmp");
         if let Err(e) = std::fs::write(&tmp, serde_json::to_vec(&all).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, path)) {
             eprintln!("copies: not kept: {e}");
@@ -607,11 +645,9 @@ impl Copies {
         if let Some(p) = self.payment.get() {
             let refused = p.refused();
             if !refused.is_empty() {
-                let mut held = self.held();
                 for id in &refused {
-                    held.remove(id);
+                    self.drop_copy(id);
                 }
-                drop(held);
                 self.keep_held();
                 for id in refused {
                     self.decline(id, "its allowance tokens did not check out");
@@ -658,10 +694,9 @@ impl Copies {
         }
         if !placement.boxes.contains(&self.me) {
             // a newer placement that leaves this box out: its copy goes
-            let mut held = self.held();
-            if held.get(&placement.service).is_some_and(|h| h.owner == placement.owner && h.gen < placement.gen) {
-                held.remove(&placement.service);
-                drop(held);
+            let older = self.held().get(&placement.service).is_some_and(|h| h.owner == placement.owner && h.gen < placement.gen);
+            if older {
+                self.drop_copy(&placement.service);
                 self.keep_held();
                 return Answer::Declined("no longer named: let go".into());
             }
@@ -713,16 +748,19 @@ impl Copies {
             let Some(pay) = self.payment.get() else {
                 return refuse("this box takes no allowance tokens");
             };
+            // what is paid for already counts until the month turns; only
+            // the units this placement needs beyond it are asked for
             let units = pay.units(placement.cpu_millis, placement.memory);
-            // a copy already paid for keeps its tokens until the month turns
-            let paid = held.is_some() && tokens.is_empty();
-            if !paid {
+            let before = if held.is_some() { self.paid_for(&placement.service) } else { 0 };
+            let extra = units.saturating_sub(before);
+            if extra > 0 {
                 if tokens.is_empty() {
-                    return Answer::Tokens(units);
+                    return Answer::Tokens(extra);
                 }
-                if let Err(e) = pay.take(placement.service, tokens, units) {
+                if let Err(e) = pay.take(placement.service, tokens, extra) {
                     return Answer::Declined(format!("tokens: {e}"));
                 }
+                self.paid.lock().unwrap_or_else(|e| e.into_inner()).insert(placement.service, before + extra);
             }
         }
         self.held().insert(placement.service, placement);
@@ -736,23 +774,25 @@ impl Copies {
     }
 
     // a newer placement of a held service from another copy (replica.rs):
-    // taken when the owner's device signed it; this box gone from it drops
-    // its copy
+    // taken when the owner's device signed it and it asks no more of this
+    // box (no more cores or memory, the same choice): anything more is the
+    // device's to hand this box itself (`take`: room, the choice, payment).
+    // This box gone from it drops its copy.
     pub fn newer(&self, p: Placement, signers: &Signers) {
         if !p.sig_ok() || !signers.accepts(&p.signer) || p.owner != signers.owner {
             return;
         }
-        let mut held = self.held();
-        let Some(h) = held.get(&p.service) else { return };
+        let Some(h) = self.held().get(&p.service).cloned() else { return };
         if h.owner != p.owner || p.gen <= h.gen {
             return;
         }
-        if p.boxes.contains(&self.me) {
-            held.insert(p.service, p);
+        if !p.boxes.contains(&self.me) {
+            self.drop_copy(&p.service);
+        } else if p.cpu_millis <= h.cpu_millis && p.memory <= h.memory && p.mine_only == h.mine_only {
+            self.held().insert(p.service, p);
         } else {
-            held.remove(&p.service);
+            return;
         }
-        drop(held);
         self.keep_held();
     }
 
@@ -960,6 +1000,11 @@ mod tests {
         assert_eq!(fleet_copies("git", 2, &b2, &keys, t), again);
         // a box that does not offer the service never runs it
         assert!(fleet_copies("mail", 2, &book, &keys, t).is_empty());
+        // a box's declines count for its newest MOST_DECLINES only
+        let many: Vec<Decline> = (0..MOST_DECLINES as u64 + 10).map(|i| Decline::signed(&k(3), [i as u8; 32], t - i)).collect();
+        let kept = newest_declines(many, t);
+        assert_eq!(kept.len(), MOST_DECLINES);
+        assert!(kept.iter().all(|d| d.at > t - MOST_DECLINES as u64));
     }
 
     #[test]
@@ -1039,6 +1084,39 @@ mod tests {
         assert!(matches!(theirs.take(p.clone(), vec!["a".into()], &signers), Answer::Declined(_)));
         assert_eq!(theirs.take(p.clone(), vec!["a".into(), "b".into()], &signers), Answer::Runs);
         assert!(theirs.placement(&[7; 32]).is_some());
+        // a re-placement needing no more units rides on what was paid; one
+        // needing more asks for the difference first
+        let again = Placement::signed(&dev, signers.owner, &ask, 2, vec![pk(1), pk(2)], t);
+        assert_eq!(theirs.take(again, vec![], &signers), Answer::Runs);
+        struct More(Arc<Pay>);
+        impl Payment for More {
+            fn units(&self, _: u64, memory: u64) -> u32 {
+                if memory > 1 << 30 { 5 } else { 2 }
+            }
+            fn take(&self, copy: [u8; 32], tokens: Vec<String>, units: u32) -> Result<(), String> {
+                self.0.take(copy, tokens, units)
+            }
+            fn refused(&self) -> Vec<[u8; 32]> {
+                Vec::new()
+            }
+        }
+        let costly = engine(5, vec![], (4000, 8 << 30));
+        let _ = costly.payment.set(Arc::new(More(Arc::new(Pay(Mutex::new(vec![]))))));
+        let p5 = Placement::signed(&dev, signers.owner, &ask, 1, vec![pk(5)], t);
+        assert_eq!(costly.take(p5.clone(), vec![], &signers), Answer::Tokens(2));
+        assert_eq!(costly.take(p5, vec!["a".into(), "b".into()], &signers), Answer::Runs);
+        let bigger = Placement::signed(&dev, signers.owner, &Ask { memory: 2 << 30, ..ask.clone() }, 2, vec![pk(5)], t);
+        assert_eq!(costly.take(bigger.clone(), vec![], &signers), Answer::Tokens(3), "only the difference, and never free");
+        // nor through another copy: a larger placement passed on is not taken
+        costly.newer(bigger.clone(), &signers);
+        assert_eq!(costly.placement(&[7; 32]).unwrap().memory, 1 << 30);
+        let fewer = Placement::signed(&dev, signers.owner, &Ask { memory: 1 << 29, ..ask.clone() }, 3, vec![pk(5)], t);
+        costly.newer(fewer, &signers);
+        assert_eq!(costly.placement(&[7; 32]).unwrap().memory, 1 << 29);
+        let mine_now = Placement::signed(&dev, signers.owner, &Ask { memory: 1 << 29, mine_only: true, ..ask.clone() }, 4, vec![pk(5)], t);
+        costly.newer(mine_now, &signers);
+        assert!(!costly.placement(&[7; 32]).unwrap().mine_only, "a changed choice passed on is not taken");
+        assert_eq!(costly.take(bigger, vec!["c".into(), "d".into(), "e".into()], &signers), Answer::Declined("an older placement".into()));
         // tokens refused at the check: the copy goes, and the box declines
         theirs.round();
         assert!(theirs.placement(&[7; 32]).is_none());

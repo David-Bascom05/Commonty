@@ -18,6 +18,7 @@ let
     ];
   };
   router = home: {
+    virtualisation.memorySize = 384;
     virtualisation.vlans = [
       1
       (home + 1)
@@ -45,6 +46,7 @@ let
   };
   box = home: n: {
     imports = [ (on (home + 1) "192.168.${toString home}.${toString (n + 1)}") ];
+    virtualisation.memorySize = 512;
     # no QEMU user network: its address is the same in every VM and would
     # read as a network every box shares
     virtualisation.qemu.networkingOptions = lib.mkForce [ ];
@@ -63,11 +65,13 @@ in
 {
   nodes = {
     relay = {
+      virtualisation.memorySize = 384;
       imports = [ (on 1 "20.0.0.1") ];
       networking.firewall.enable = false;
       environment.systemPackages = [ nat ];
     };
     cloud = {
+      virtualisation.memorySize = 384;
       imports = [ (on 1 "20.0.0.2") ];
       networking.firewall.enable = false;
       environment.systemPackages = [ nat ];

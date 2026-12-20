@@ -7652,6 +7652,10 @@ rec {
             features = [ "ring" "std" ];
           }
           {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
             name = "tempfile";
             packageId = "tempfile";
           }

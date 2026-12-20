@@ -1899,6 +1899,11 @@ test('a box\'s addresses and relay are never kept nor listed; a relay at its own
   for (const spelled of ['81.2.69.142', '81.2.69.', '9.9.9.9', '192.168.1.21', '2a02:1234:5678:9abc', '2a02:1234:5678:9abc:0000:0000:0000:0021', '5102458e']) {
     assert.ok(!all.includes(spelled), `${spelled} kept`);
   }
+  // nor anything of copies across homes: no room, decline, placement or
+  // home statement (docs/design/addresses.md, Copies across homes)
+  for (const word of ['room', 'declin', 'placement', 'commonty copies', 'commonty home', 'fleet-copies']) {
+    assert.ok(!all.includes(word), `${word} kept`);
+  }
 });
 
 // Rows from before boxes told their own addresses go at the next sweep

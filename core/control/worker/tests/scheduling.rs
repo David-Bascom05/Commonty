@@ -35,7 +35,9 @@ fn contract(id: u64) -> ServiceContract {
         } else {
             Adapter::Ci
         },
-        mode: if id == 1 { Mode::Replicated } else { Mode::Job },
+        // what the controller still places: a service on every box, and
+        // jobs (replicated services are the boxes' own to place)
+        mode: if id == 1 { Mode::PerBox } else { Mode::Job },
         resources: resources(100),
         architectures: vec!["x86_64".into()],
         capabilities: vec![],
@@ -251,11 +253,10 @@ fn stable_placement_and_routine_scaling_never_interrupt_jobs() {
     e.reconcile(402).unwrap();
     assert!(e.state.assignments[&assignment].desired);
     assert_eq!(e.state.jobs[&hash(30)].status, JobStatus::Running);
-    // a quiet replicated service still keeps two instances, on two boxes
-    assert_eq!(e.state.services[&1].desired, 2);
+    // a quiet per-box service still runs on every box
     let git: std::collections::BTreeSet<_> = e.state.assignments.values()
         .filter(|a| a.service == 1 && a.desired).map(|a| a.box_id).collect();
-    assert_eq!(git.len(), 2, "{git:?}");
+    assert_eq!(git.len(), 3, "{git:?}");
 }
 #[test]
 fn lost_attempt_requires_fresh_scope_and_charges_once() {
@@ -1477,13 +1478,13 @@ fn naming_another_members_phone_gets_no_placement() {
     assert!(e.state.assignments.values().all(|a| a.resources.named.iter().all(|u| u.id != device)));
 }
 
-// Mail is placed (David, 2026-12-07): two fetchers on different homes where
-// it can, one when there is one box, reported honestly, and it moves when a
-// box is lost.
+// The mail fetchers: a replicated service, two copies on different homes,
+// placed by the boxes since docs/design/addresses.md
 fn with_mail(e: &mut Engine) {
     let mut c = contract(1);
     c.id = 3;
     c.adapter = Adapter::SealedMail;
+    c.mode = Mode::Replicated;
     c.data = DataClass::Sealed;
     c.verifier = OutputVerifier::DurableMailReceipt;
     c.scaling = Scaling { minimum: 1, maximum: 4, demand_per_instance: 0, trusted_ingress: false };
@@ -1512,10 +1513,14 @@ fn replicated_services_are_placed_by_the_boxes_never_the_controller() {
     with_mail(&mut e);
     e.reconcile(100).unwrap();
     assert!(mail_on(&e).is_empty());
-    assert!(e.state.assignments.values().all(|a| !a.desired || (a.service != 1 && a.service != 3)));
+    assert!(e.state.assignments.values().all(|a| !a.desired || a.service != 3));
     assert!(!e.state.queued.contains_key(&3));
-    // one placed before (an older controller) is let go
-    e.state.nodes.retain(|id, _| *id == 1);
+    // one placed before (by an older controller) is let go
+    let mut old = e.state.assignments.values().find(|a| a.desired).unwrap().clone();
+    old.id = 999;
+    old.service = 3;
+    e.state.assignments.insert(999, old);
+    assert_eq!(mail_on(&e).len(), 1);
     e.reconcile(101).unwrap();
     assert!(mail_on(&e).is_empty());
     let saved = serde_json::to_string(&e.state).unwrap();
@@ -1624,13 +1629,14 @@ fn fleet_wide_silence_replaces_nothing_and_one_silent_box_is_replaced() {
     let (mut e, _) = setup();
     e.reconcile(100).unwrap();
     let before: Vec<u64> = e.state.assignments.values().filter(|a| a.desired && a.service == 1).map(|a| a.box_id).collect();
-    assert_eq!(before.len(), 2);
+    assert_eq!(before.len(), 3);
     // every box silent (a controller outage, a partition from Cloudflare):
     // nothing is replaced, nothing is stopped
     e.reconcile(1000).unwrap();
     let during: Vec<u64> = e.state.assignments.values().filter(|a| a.desired && a.service == 1).map(|a| a.box_id).collect();
     assert_eq!(during, before);
-    // they come back; then one alone goes silent past the window: replaced
+    // they come back; then one alone goes silent past the window: its
+    // instance stops, and the others run on
     for n in e.state.nodes.values_mut() {
         n.seen = 1200;
     }
@@ -1673,10 +1679,14 @@ fn with_the_names_log_away_running_work_stays_and_nothing_new_is_placed() {
     let running = e.state.jobs[&hash(1)].assignment.unwrap();
     // the authority window lapses (the users Worker unreachable)
     e.state.authority_until = 150;
-    e.state.services.get_mut(&1).unwrap().desired = 3;
+    // a box that comes meanwhile is given nothing
+    let mut fourth = e.state.nodes[&3].clone();
+    fourth.id = 4;
+    fourth.key = public(40);
+    e.state.nodes.insert(4, fourth);
     e.reconcile(200).unwrap();
     assert!(e.state.assignments[&running].desired);
-    assert_eq!(e.state.assignments.values().filter(|a| a.desired && a.service == 1).count(), 2);
+    assert_eq!(e.state.assignments.values().filter(|a| a.desired && a.service == 1).count(), 3);
 }
 
 #[test]

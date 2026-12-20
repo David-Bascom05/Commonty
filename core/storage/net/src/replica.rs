@@ -72,13 +72,15 @@ fn path_word(p: &Path) -> &'static str {
     }
 }
 
+// (service, box): when last heard, and by which kind of path
+type Heard = BTreeMap<(String, Key), (u64, &'static str)>;
+
 pub type SignersOf = Arc<dyn Fn(&Key) -> Option<Signers> + Send + Sync>;
 
 pub struct Replicas {
     pub copies: Arc<Copies>,
     transport: Arc<dyn Transport>,
-    // (service, box): when last heard, and by which kind of path
-    heard: Mutex<BTreeMap<(String, Key), (u64, &'static str)>>,
+    heard: Mutex<Heard>,
     // each service's state as this box holds it: its number and bytes
     state: Mutex<BTreeMap<String, (u64, Vec<u8>)>>,
     signers: SignersOf,
@@ -97,7 +99,7 @@ impl Replicas {
         })
     }
 
-    fn heard(&self) -> std::sync::MutexGuard<'_, BTreeMap<(String, Key), (u64, &'static str)>> {
+    fn heard(&self) -> std::sync::MutexGuard<'_, Heard> {
         self.heard.lock().unwrap_or_else(|e| e.into_inner())
     }
 
