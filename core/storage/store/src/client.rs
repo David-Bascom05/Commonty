@@ -3259,10 +3259,11 @@ impl Client {
         let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
         let mut opened = sealed.clone();
         crypto::open_chunk(key, self.ring.naming(), &r.id, &mut opened, out)?;
-        if keep && !self.dir.join("cache").join(hex(&loc.bundle)).exists() {
-            if atomic_write(&self.dir, &format!("{KEEP}/{}", hex(&r.id)), &sealed, None).is_ok() {
-                self.trim_kept();
-            }
+        if keep
+            && !self.dir.join("cache").join(hex(&loc.bundle)).exists()
+            && atomic_write(&self.dir, &format!("{KEEP}/{}", hex(&r.id)), &sealed, None).is_ok()
+        {
+            self.trim_kept();
         }
         Ok(())
     }
