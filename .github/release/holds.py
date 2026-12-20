@@ -10,7 +10,8 @@ in the issue. A run with room closes the issue.
   holds.py held  --what workers|os --why TEXT   prints go=true|false
   holds.py clear --what workers|os
 
-Only this workflow's own comments count (github-actions[bot]); GITHUB_TOKEN
+The count reads only comments from CAP days back (since=), and at most one
+comment is written a UTC day, so it holds however long the issue is. Only this workflow's own comments count (github-actions[bot]); GITHUB_TOKEN
 needs issues: write.
 """
 import argparse
@@ -40,6 +41,19 @@ def held_days(comments, today):
         n += 1
         day -= datetime.timedelta(days=1)
     return n
+
+
+def since(today):
+    """Where the comments that can matter begin: CAP days before today, so the
+    count never depends on how long the issue has been open"""
+    start = datetime.date.fromisoformat(today) - datetime.timedelta(days=CAP)
+    return f"{start.isoformat()}T00:00:00Z"
+
+
+def said_today(comments, today):
+    """Whether this workflow already said today's hold: one comment a day"""
+    return any((c.get("user") or {}).get("login") == BOT and c.get("body", "").startswith("Held")
+               and c["created_at"][:10] == today for c in comments)
 
 
 def decide(days):
@@ -98,10 +112,18 @@ def main():
         })
         comments = []
     else:
-        comments = gh.call("GET", f"repos/{REPO}/issues/{found['number']}/comments?per_page=100")
+        comments, page = [], 1
+        while True:
+            got = gh.call("GET", f"repos/{REPO}/issues/{found['number']}/comments?since={since(today)}&per_page=100&page={page}")
+            comments += got
+            if len(got) < 100:
+                break
+            page += 1
     days = held_days(comments, today)
     go, said = decide(days)
-    gh.call("POST", f"repos/{REPO}/issues/{found['number']}/comments", {"body": f"{said}\n\n{args.why}\n\n{run}"})
+    # one comment a UTC day: the day's first hold says it, cap included
+    if not said_today(comments, today):
+        gh.call("POST", f"repos/{REPO}/issues/{found['number']}/comments", {"body": f"{said}\n\n{args.why}\n\n{run}"})
     print(f"::warning title=release train::{said} {args.why}")
     print(f"go={'true' if go else 'false'}")
     out = os.environ.get("GITHUB_OUTPUT")

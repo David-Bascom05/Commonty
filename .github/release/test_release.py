@@ -183,6 +183,21 @@ class Holds(unittest.TestCase):
         # many holds in one day are one day
         self.assertEqual(self.h.held_days([c("2026-12-21"), c("2026-12-21")], "2026-12-21"), 1)
 
+    def test_the_cap_fires_however_many_comments_the_issue_has(self):
+        old = [self.comment(f"2026-11-{d:02d}") for d in range(1, 29) for _ in range(6)]
+        recent = [self.comment("2026-12-20")]
+        self.assertGreater(len(old), 100)
+        # only comments from CAP days back are asked for, so the count holds
+        self.assertEqual(self.h.since("2026-12-21"), "2026-12-19T00:00:00Z")
+        asked = [c for c in old + recent if c["created_at"] >= self.h.since("2026-12-21")]
+        self.assertEqual(self.h.held_days(asked, "2026-12-21"), 2)
+        self.assertTrue(self.h.decide(self.h.held_days(asked, "2026-12-21"))[0])
+
+    def test_one_hold_comment_a_day(self):
+        self.assertFalse(self.h.said_today([self.comment("2026-12-20")], "2026-12-21"))
+        self.assertTrue(self.h.said_today([self.comment("2026-12-21")], "2026-12-21"))
+        self.assertFalse(self.h.said_today([self.comment("2026-12-21", login="someone")], "2026-12-21"))
+
     def test_a_hold_is_capped(self):
         self.assertFalse(self.h.decide(1)[0])
         go, said = self.h.decide(self.h.CAP)
