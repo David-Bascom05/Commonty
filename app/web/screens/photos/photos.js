@@ -435,7 +435,11 @@ export const photos = {
     let summary = [];
     const rows = new Map(); // index -> element
     const began = performance.now();
-    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0 };
+    // readying: screen pictures still to decode; aheadAt and scrolledAt say
+    // whether the grid has asked for them since it last moved (the walk's
+    // PhotoOpen taps once the grid has made ready what it shows)
+    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0,
+      aheadAt: -1, scrolledAt: -1, readying: () => decoding + wanted.length };
     // the longest the page went without a frame before the first paint: the
     // window busy elsewhere, as against pictures slow to come
     let frame = began;
@@ -596,9 +600,10 @@ export const photos = {
     }
     const onScreen = () => {
       if (window.__photos.ahead < 0) window.__photos.ahead = performance.now() - began;
-      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); });
+      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); window.__photos.aheadAt = performance.now(); });
     };
     scroller.addEventListener("scroll", () => {
+      window.__photos.scrolledAt = performance.now();
       drawSoon();
       // the viewer's pictures fitted ahead only while the grid moves slowly
       // enough to look at: in a fling they would be gone before they came
