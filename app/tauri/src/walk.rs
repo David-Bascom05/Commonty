@@ -949,15 +949,43 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
   new MutationObserver(() => { const p = pill(); if (p && p !== window.__cp.said.at(-1)) window.__cp.said.push(p); }).observe(document.querySelector('.cp-page'), { childList: true, subtree: true, characterData: true });\
   __w.click('.cp-acts button', 'Restart'); window.__cp.clicked = pill(); window.__cp.busy = document.querySelector('.cp-acts button[aria-busy=true]')?.textContent; }, 1600)";
 
-// the scroll's frames, the first half at a wheel's pace, then a fling (px a frame)
-const SCROLL_LOAD: &str = "(() => { window.__sl = null; const sc = document.querySelector('.ph-scroll'); sc.scrollTop = 0; const N = 300; const inv = (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } });\
-  setTimeout(() => inv('walkCpu').then((c0) => { const gaps = []; let y = 0, n = 0, last = 0; const t0 = performance.now();\
-    const step = (t) => { if (n) gaps.push(t - last); last = t; n++; y += n <= N / 2 ? 40 : 120; sc.scrollTop = y; if (n < N) requestAnimationFrame(step); else inv('walkCpu').then((c1) => { window.__sl = { c0, c1, gaps, n, ms: performance.now() - t0, end: sc.scrollTop }; }); };\
-    requestAnimationFrame(step); }), 600); })()";
-const SCROLL_LOAD_OK: &str = "=(() => { const r = window.__sl; if (!r) return false; const g = [...r.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
-  const cpu = r.c0 && r.c1 ? (r.c1.main - r.c0.main) / 1e6 / r.n : null; const all = r.c0 && r.c1 ? (r.c1.all - r.c0.all) / 1e6 / r.n : null;\
-  window.__note = `${r.n} frames to ${Math.round(r.end)} px in ${Math.round(r.ms)} ms; main thread ${cpu === null ? 'not read' : cpu.toFixed(2) + ' ms'} CPU a frame (web process ${all === null ? '-' : all.toFixed(2)} ms); frame gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms, ${g.filter((x) => x > 50).length} over 50 ms`;\
-  return r.end > 20000 && (cpu === null || cpu < 6.5); })()";
+// The Photos scroll (PhotosScrollLoad): `run` scrolls the grid N frames
+// from `from`, the first half at a wheel's pace and the rest a fling (a
+// set distance each frame, so the work is the same however fast the
+// machine), and gives back what the grid did meanwhile (photos.js,
+// tileStats), how often anything asked the page where an element of Photos
+// is (each such read lays the page out again if it changed), the web
+// process's main-thread CPU time a frame (walkCpu) and the frames' gaps
+const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } }),\
+  reads() { let n = 0; const undo = []; const ours = (e) => e instanceof Element && (e.closest('.ph-page') || e.matches?.('.ph-scroll'));\
+    const wrap = (proto, k) => { const d = Object.getOwnPropertyDescriptor(proto, k); if (!d) return; undo.push(() => Object.defineProperty(proto, k, d));\
+      if (d.get) Object.defineProperty(proto, k, { ...d, get() { if (ours(this)) n++; return d.get.call(this); } });\
+      else if (typeof d.value === 'function') Object.defineProperty(proto, k, { ...d, value(...a) { if (ours(this)) n++; return d.value.apply(this, a); } }); };\
+    for (const k of ['clientWidth', 'clientHeight', 'clientTop', 'clientLeft', 'scrollTop', 'scrollLeft', 'scrollHeight', 'scrollWidth', 'getBoundingClientRect', 'getClientRects']) wrap(Element.prototype, k);\
+    for (const k of ['offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'offsetParent', 'innerText']) wrap(HTMLElement.prototype, k);\
+    return { count: () => n, stop: () => undo.forEach((f) => f()) }; },\
+  async run(from, N) { const m = await import('./screens/photos/photos.js'); const sc = document.querySelector('.ph-scroll'); sc.scrollTop = from; await new Promise((r) => setTimeout(r, 600));\
+    const s0 = { ...m.tileStats }; const c0 = await this.inv('walkCpu'); const reads = this.reads(); const gaps = []; let y = from, n = 0, last = 0;\
+    await new Promise((done) => { const step = (t) => { if (n) gaps.push(t - last); last = t; n++; y += n <= N / 2 ? 40 : 120; sc.scrollTop = y; if (n < N) requestAnimationFrame(step); else done(); }; requestAnimationFrame(step); });\
+    const read = reads.count(); reads.stop(); const c1 = await this.inv('walkCpu'); const d = Object.fromEntries(Object.keys(s0).map((k) => [k, m.tileStats[k] - s0[k]])); d.inFlightMost = m.tileStats.inFlightMost;\
+    const imgs = [...sc.querySelectorAll('.ph-tile img')].length;\
+    return { n, end: sc.scrollTop - from, gaps, read, imgs, ...d, cpu: c0 && c1 ? (c1.main - c0.main) / 1e6 / N : null }; },\
+};";
+// the long scroll, then a short one with the grid made to decode on the
+// page's thread (the old way), which must show in the counts: the step
+// proves each time that it would catch that
+const SCROLL_LOAD: &str = "(async () => { window.__sl = null; const r = await window.__scroll.run(0, 300); window.__walkTilesByWindow = true;\
+  let back; try { back = await window.__scroll.run(40000, 60); } finally { window.__walkTilesByWindow = false; } window.__sl = { r, back }; })()";
+// Judged on counts, which are the same on every machine: no tile decoded on
+// the page's thread (the worker does them all), no <img> in the grid, at
+// most one draw a frame, the page asked where its elements are no more
+// than the three reads of each draw, at most 6 decodes at once, no video
+// read ahead in a fling; and the old way caught. CPU time and frame gaps
+// are said, not judged: they are the machine's (2026-12-19: 5.32 and
+// 6.73 ms on two runners at once, against a 6.5 ms limit)
+const SCROLL_LOAD_OK: &str = "=(() => { const x = window.__sl; if (!x) return false; const { r, back } = x; const g = [...r.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
+  window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.byPage} tiles decoded on the page's thread, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; the old way: ${back.byPage} on the page's thread, ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
+  return r.end > 20000 && r.byPage === 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.byPage > 0 && back.imgs > 0; })()";
 
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
@@ -999,12 +1027,8 @@ fn desktop() -> Vec<Step> {
         // a fling at 50 photos a second for two seconds: no tile on screen
         // without its picture, and drawing never takes a frame
         s("PhotosFling", "(() => { window.__flung = false; window.__photos.blank = 0; window.__photos.drawMax = 0; const sc = document.querySelector('.ph-scroll'); const per = 50 / (sc.querySelectorAll('.ph-row')[0].children.length || 6) * sc.querySelector('.ph-tile').offsetHeight; const t0 = performance.now(); const step = () => { const t = performance.now() - t0; sc.scrollTop = t * per / 1000; if (t < 2000) requestAnimationFrame(step); else window.__flung = true; }; requestAnimationFrame(step); })()", "=(window.__note = `${window.__photos.blank} blank, longest draw ${window.__photos.drawMax.toFixed(1)} ms`) && window.__flung && window.__photos.blank === 0 && window.__photos.drawMax < 16"),
-        // a long scroll through thousands of photos, a steady wheel's pace
-        // then a fast fling, a set distance each frame: the web process's
-        // main thread works under 6.5 ms of its own CPU time a frame on
-        // average (its schedstat, walkCpu: the same on an idle runner as on
-        // a laptop busy with builds, whose share of a core shrinks). The
-        // frames' wall times are said, not judged: they are the machine's
+        // a long scroll through thousands of photos, judged on what the
+        // grid did, the same on every machine (SCROLL_LOAD_OK)
         s("PhotosScrollLoad", SCROLL_LOAD, SCROLL_LOAD_OK),
         // a plain click on the photo on screen farthest from its middle, the
         // last the grid gets ready: no hover, as on a phone
@@ -1618,7 +1642,7 @@ pub fn run(app: tauri::AppHandle) {
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
-             {HELPERS}{LAYOUT}"
+             {HELPERS}{SCROLL_KIT}{LAYOUT}"
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
@@ -1868,8 +1892,8 @@ fn walk_import(on: bool) {
 
 // The CPU time the window's web process has had, in ns: its main thread
 // (the page's scripts, style, layout and paint) and all its threads. Read
-// by PhotosScrollLoad around a scroll, so its budget is the thread's own
-// work, the same on an idle machine as on one busy with builds. Null where
+// by PhotosScrollLoad around a scroll and said beside its counts: the
+// thread's own work, not judged (it varies by machine). Null where
 // it cannot be read (not Linux, or no such process seen). The busiest,
 // should there be more than one
 fn web_cpu() -> Value {
