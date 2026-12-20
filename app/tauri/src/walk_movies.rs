@@ -281,6 +281,7 @@ pub fn frame_psnr(action: &Value) -> Result<Value, String> {
     let at = action["at"].as_f64().ok_or("at")?;
     if gray.len() != w * h { return Err("not a picture of that size".into()); }
     let mut best = 0f64;
+    let mut best_k = 0i32;
     let mut times = Vec::new();
     for k in -3i32..=3 {
         let t = (at + f64::from(k) / 24.0).max(0.0);
@@ -292,7 +293,9 @@ pub fn frame_psnr(action: &Value) -> Result<Value, String> {
         let mse = luma.iter().zip(&gray).map(|(a, b)| { let d = f64::from(*a) - f64::from(*b); d * d }).sum::<f64>() / gray.len() as f64;
         let psnr = if mse == 0.0 { 99.0 } else { 10.0 * (255.0 * 255.0 / mse).log10() };
         times.push(format!("{t:.3}:{psnr:.1}"));
-        best = best.max(psnr);
+        if psnr > best { best = psnr; best_k = k; }
     }
-    Ok(json!({ "psnr": best, "tried": times.join(" ") }))
+    // `frame`: which of them matched best, in frames from `at` (0 is the
+    // picture that belongs at that time)
+    Ok(json!({ "psnr": best, "frame": best_k, "tried": times.join(" ") }))
 }
