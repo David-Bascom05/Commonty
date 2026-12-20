@@ -3067,3 +3067,60 @@ fn a_device_joins_through_a_box_kept_mailbox() {
     let (phone, _) = finish_join_in(&phone_dir, phone_key, as_phone.as_ref(), &connect).unwrap();
     assert!(phone.account().member(&phone.device_key().public()).is_some());
 }
+
+// The reach book (docs/design/addresses.md, Reach records): a box answers it
+// to the boxes of the list and to members' devices, sealed to the asker's
+// one-time key, never to a stranger or the Worker; a box's repair pulls it
+// from another box and keeps what is newer
+#[test]
+fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
+    use commonty_storage_net::arbiter::addrs_message;
+    use commonty_storage_net::reach::{self, Book, Record};
+    let (w, listed) = World::listed(3);
+    let worker = key(99).verifying_key().to_bytes();
+    // box 1's own record, as its bind makes it
+    let b1 = &w.boxes[1];
+    let k1 = b1.key.verifying_key().to_bytes();
+    // a house address as a box signs it (one on this machine is no box's)
+    let addrs = vec!["http://192.168.1.21:7480".to_string()];
+    let at = now();
+    let mut book = Book::default();
+    book.take(Record {
+        key: k1,
+        addrs: addrs.clone(),
+        addrs_at: at,
+        addrs_sig: Some(KeySigner::sign(&b1.key, addrs_message(&k1, at, &addrs).as_bytes())),
+        relay: None,
+    });
+    assert_eq!(listed.take_book(book.clone()), 1);
+    // a member's device and another box of the list hear it
+    let owner = owner_signer(&w.keys);
+    assert_eq!(reach::ask(&w.remote(0, &owner), &worker).unwrap(), book);
+    assert_eq!(reach::ask(&w.remote(0, &w.boxes[2].key), &worker).unwrap(), book);
+    // a stranger and the Worker (the spot checker) do not
+    assert!(reach::ask(&w.remote(0, &key(77)), &worker).is_err());
+    assert!(reach::ask(&w.remote(0, &key(99)), &worker).is_err());
+    // the answer is sealed: what crosses the network names no address
+    let a = w.remote(0, &owner).call(Op::Reach, "", 0, 0, reach::asking().1).unwrap();
+    assert_eq!(a.status, Status::Ok);
+    assert!(!String::from_utf8_lossy(&a.body).contains("192.168"));
+    // box 2, knowing nothing yet, pulls the book from the others
+    let own = Arc::new(Listed::new(listed.boxes()));
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:0",
+        "data": w.boxes[2].disk.root(),
+        "key_file": w.dir.path().join("box2.key"),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())],
+        "name": "box2",
+        "worker_key": commonty_storage_net::wire::hex(&worker),
+    }))
+    .unwrap();
+    let r = Repairer::new(&cfg, &w.boxes[2].key, w.boxes[2].disk.clone()).unwrap().with_listed(own.clone());
+    assert!(own.book().records.is_empty());
+    // up to two boxes asked, each answering the same record: taken once
+    assert_eq!(r.pull_book(), 1);
+    assert_eq!(own.book(), book);
+    assert_eq!(r.pull_book(), 0, "nothing newer the second time");
+    // the list now carries where box 1 answers, from the book
+    assert_eq!(own.boxes().iter().find(|b| b.key == k1).unwrap().addrs, addrs);
+}

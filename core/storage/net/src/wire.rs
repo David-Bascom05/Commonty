@@ -40,6 +40,9 @@ pub enum Op {
     // its data disks: for each, its number, free and total bytes and whether
     // it is up. A box from before disks were places does not know it
     Disks = 10,
+    // the reach book (reach.rs): body the asker's one-time X25519 key, the
+    // answer sealed to it, so a relay carrying it reads nothing
+    Reach = 11,
 }
 
 impl Op {
@@ -55,6 +58,7 @@ impl Op {
             8 => Op::Spot,
             9 => Op::Binding,
             10 => Op::Disks,
+            11 => Op::Reach,
             _ => return None,
         })
     }

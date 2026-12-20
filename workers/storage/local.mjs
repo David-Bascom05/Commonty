@@ -69,7 +69,7 @@ export function local(settings, { timers = true, meter = null } = {}) {
       objects.set(name, object);
       return object;
     };
-    return { idFromName: (name) => name, get: (name) => objects.get(name) ?? make(name) };
+    return { idFromName: (name) => name, get: (name) => objects.get(name) ?? make(name), all: () => [...objects.values()] };
   };
   env.MAILBOX = space(Mailbox);
   env.STORAGE = space(Storage);

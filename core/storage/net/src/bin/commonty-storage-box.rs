@@ -345,8 +345,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
                 let asker = commonty_storage_net::arbiter::Worker::new(&base, Arc::new(key.clone()));
                 let every = Duration::from_secs(cfg.relay_check_every.max(60));
-                // one Worker request a round (an hour): asked signed, the list
-                // carries the boxes' relays
+                // one Worker request a round (an hour) for the list of keys;
+                // where boxes answer and their relays come from the boxes
+                // themselves, in the reach book (reach.rs)
                 std::thread::spawn(move || loop {
                     let heard = asker.boxes_signed_text(&wk).or_else(|e| {
                         eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
@@ -355,6 +356,11 @@ fn run(cli: Cli) -> Result<(), Error> {
                     match heard {
                         Ok((text, list)) => {
                             listed.heard(&text, list.clone());
+                            if let Some(f) = first.as_ref() {
+                                f.pull_book();
+                            }
+                            // the list with where each box answers, from the book
+                            let list = listed.boxes();
                             let mut all = named.clone();
                             all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
                             boxes.replace(commonty_storage_net::link::roster_of(&all));

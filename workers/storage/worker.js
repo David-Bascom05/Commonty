@@ -1200,7 +1200,7 @@ export class Storage {
     if (path === 'mine-list') return json(await this.mineList());
     // the fleet's boxes, each signed with this service's key: what a new
     // member's device starts from (docs/design/storage.md, Placement)
-    if (path === 'boxes') return json(await this.boxList(await this.member(body)));
+    if (path === 'boxes') return json(await this.boxList());
     if (path === 'mine-put') return this.minePut(body, request.headers.get('x-commonty-from') ?? 'unknown');
     // the owner's account proves itself: anyone may bring a newer one
     if (path === 'account') {
@@ -1832,44 +1832,10 @@ export class Storage {
   // Each bound box of the fleet: its name, network key and when its TPM key
   // bound it, with the TPM's signature where it was kept, and this service's
   // signature over the three. Anyone may ask: nothing here says whose a box is
-  // Whether a request is signed, fresh, by the owner, a member's device or
-  // a box of the fleet: what the addresses in the boxes list need. No row
-  // is written (asking again only reads the same list).
-  // A guest's device asks with its pass (storage/net/src/relay_gate.rs,
-  // GuestPass): then 'guest', which the relays alone are said to.
-  async member(body) {
-    const { key, message, sig } = body ?? {};
-    if (typeof key !== 'string' || !HEX64.test(key) || typeof message !== 'string' || typeof sig !== 'string') return false;
-    let msg;
-    try {
-      if (!(await verify(unhex(key), encoder.encode(`commonty storage worker v1\n${message}`), unhex(sig)))) return false;
-      msg = JSON.parse(message);
-      if (msg.op !== 'boxes' || !fresh(msg.at)) return false;
-    } catch {
-      return false;
-    }
-    if ((await this.allSigners()).has(key) || (await this.knows(key))) return 'member';
-    return (await this.guestPass(msg.pass, key)) ? 'guest' : false;
-  }
-
-  // A guest's pass, for the key that signed: the invite signed by a device
-  // of a member this service serves, the link key's signature over the
-  // guest's key, not run out. The inviter's chain in it is the relays' to
-  // check; here the device's key is checked against the members' signers.
-  async guestPass(pass, guest) {
-    const g = parseGuestPass(pass);
-    if (!g) return false;
-    const t = now();
-    if (g.until <= t || g.until > t + GUEST_PASS_MOST) return false;
-    if (!(await this.allSigners()).has(hex(g.device))) return false;
-    const invite = encoder.encode(guestInviteMessage(g.thing, hex(g.link), hex(g.host), g.until));
-    if (!(await verify(g.device, invite, g.sig))) return false;
-    return verify(g.link, join(encoder.encode('commonty guest accept v1\0'), unhex(guest), g.link), g.proof);
-  }
-
-  // `who`: 'member' (the owner, a member's device, a box of the fleet) is
-  // told where each box answers and its relay; 'guest' the relays alone
-  async boxList(who = false) {
+  // Names and keys only: where a box answers and its relay are its own to
+  // tell, from box to box and box to device (docs/design/addresses.md,
+  // Reach records); nothing here keeps an address
+  async boxList() {
     const sign = await signer(this.env);
     const names = tpmKeys(this.env);
     const boxes = [];
@@ -1877,13 +1843,7 @@ export class Storage {
       const name = k.slice(5);
       if (!Object.hasOwn(names, name)) continue;
       const sig = await sign(encoder.encode(boxMessage(name, b.key, b.at)));
-      const a = await this.storage.get(`addrs:${name}`);
-      // where a box answers directly is said only to the fleet's own
-      const addrs = who === 'member' && a && a.key === b.key ? { addrs: a.addrs, addrs_at: a.at, addrs_sig: a.sig } : {};
-      // its relay to them and to guests, never to anyone else
-      const r = who ? await this.storage.get(`relay:${name}`) : null;
-      const relay = r && r.key === b.key ? { relay: r.spec, relay_ok: r.ok, relay_at: r.at, relay_sig: r.sig } : {};
-      boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig), ...addrs, ...relay });
+      boxes.push({ name, key: b.key, at: b.at, tpm_sig: b.tpmSig ?? null, sig: hex(sig) });
     }
     return { boxes };
   }
@@ -1892,7 +1852,8 @@ export class Storage {
   // it) and by its TPM key, as the admin listed it. Written only when the
   // key changes; a stranger writes nothing.
   // `ip`: the address the bind came from, as Cloudflare saw it (the front
-  // sets it; nothing else reaches this object)
+  // sets it; nothing else reaches this object), used for the relay's
+  // voucher and never kept
   async bind(body, ip = null) {
     // the TPM's word first, then the same replay rule as every message
     const vouched = async (key, msg) => {
@@ -1911,57 +1872,30 @@ export class Storage {
     if (old.key === key && msg.tpm_at === old.at) {
       // a binding kept before the TPM's signature was: kept with it now
       if (old.tpmSig === undefined) await this.storage.put(`bind:${msg.name}`, { ...old, tpmSig: msg.tpm_sig });
-      await this.keepAddrs(msg.name, key, msg);
-      await this.keepRelay(msg.name, key, msg, ip);
-      return json({ bound: true, place: placeId(key) });
+      return json({ bound: true, place: placeId(key), ...(await this.vouch(key, msg, ip)) });
     }
     if (msg.tpm_at <= old.at) return text(403, 'an older binding than the one kept');
     const retired = old.key && old.key !== key ? [...old.retired, old.key].slice(-32) : old.retired;
     await this.storage.put(`bind:${msg.name}`, { key, place: placeId(key), at: msg.tpm_at, retired, tpmSig: msg.tpm_sig });
-    await this.keepAddrs(msg.name, key, msg);
-    await this.keepRelay(msg.name, key, msg, ip);
-    return json({ bound: true, place: placeId(key) });
+    return json({ bound: true, place: placeId(key), ...(await this.vouch(key, msg, ip)) });
   }
 
-  // Where a box answers directly, as it signed it (Worker::bind): kept as
-  // the box said, only when that changed, for devices and boxes to try before
-  // the relay. Checked here for shape only: readers check the box's
-  // signature, and the Noise handshake there checks its key again.
-  async keepAddrs(name, key, msg) {
-    const { addrs, addrs_at: at, addrs_sig: sig } = msg;
-    // only for the binding in force, after it is taken: never a replaced key
-    if ((await this.storage.get(`bind:${name}`))?.key !== key) return;
-    if (!Array.isArray(addrs) || addrs.length > 4 || !addrs.every(addrOk) || !Number.isSafeInteger(at) || !/^[0-9a-f]{128}$/.test(sig ?? '')) return;
-    const old = await this.storage.get(`addrs:${name}`);
-    if (old && old.key === key && old.at >= at) return;
-    if (old && old.key === key && JSON.stringify(old.addrs) === JSON.stringify(addrs) && at - old.at < ADDRS_REFRESH) return;
-    await this.storage.put(`addrs:${name}`, { key, addrs, at, sig });
-  }
-
-  // The relay a box offers, as it signed it (Worker::bind, relay_message):
-  // kept only when it changed, or once a day, and dropped when the box
-  // offers none. Checked here for shape, and its address must be the one the
-  // bind came from (`ip`): a box names a relay at its own address only,
-  // never sends members to someone else's; readers check the signature, and
-  // use it only once a box of another home reached that very relay (its
-  // pin, at those ports).
-  async keepRelay(name, key, msg, ip = null) {
+  // The relay a box offers, as it signed it (Worker::bind, relay_message),
+  // vouched for when it names the address the bind came from (`ip`), so a
+  // box names a relay at its own address only and never sends members to
+  // someone else's. Nothing is kept: the box carries the voucher in its own
+  // reach record (core/storage/net/src/reach.rs).
+  async vouch(key, msg, ip = null) {
     const { relay, relay_ok: ok, relay_at: at, relay_sig: sig } = msg;
-    if ((await this.storage.get(`bind:${name}`))?.key !== key) return;
-    if (typeof relay !== 'string' || typeof ok !== 'boolean' || !Number.isSafeInteger(at) || !/^[0-9a-f]{128}$/.test(sig ?? '')) return;
-    if (relay !== '' && !(relayOk(relay) && sameIp(relayIp(relay), ip))) {
-      // what it offers now cannot be taken: what it offered before goes too
-      if (await this.storage.get(`relay:${name}`)) await this.storage.delete(`relay:${name}`);
-      return;
-    }
-    const old = await this.storage.get(`relay:${name}`);
-    if (relay === '') {
-      if (old) await this.storage.delete(`relay:${name}`);
-      return;
-    }
-    if (old && old.key === key && old.at >= at) return;
-    if (old && old.key === key && old.spec === relay && old.ok === ok && at - old.at < ADDRS_REFRESH) return;
-    await this.storage.put(`relay:${name}`, { key, spec: relay, ok, at, sig });
+    if (typeof relay !== 'string' || relay === '' || typeof ok !== 'boolean' || !Number.isSafeInteger(at)) return {};
+    if (!/^[0-9a-f]{128}$/.test(sig ?? '') || !relayOk(relay) || !sameIp(relayIp(relay), ip)) return {};
+    // signed now, as every message here is: a voucher never covers a record
+    // dated ahead, which would stay newest wherever it is passed on
+    if (!fresh(at)) return {};
+    if (!(await verify(unhex(key), encoder.encode(relayMessage(key, at, relay, ok)), unhex(sig)))) return {};
+    const t = now();
+    const vouch = await (await signer(this.env))(encoder.encode(relayVouchMessage(key, relay, t)));
+    return { vouch_at: t, vouch_sig: hex(vouch) };
   }
 
   // rows for messages that are stale anyway
@@ -1971,6 +1905,11 @@ export class Storage {
     }
     // rows from when rations were written: none is written now
     for (const [k] of await this.storage.list({ prefix: 'minerate:' })) await this.storage.delete(k);
+    // boxes' addresses and relays, kept before boxes told them themselves
+    // (docs/design/addresses.md, Migration)
+    for (const prefix of ['addrs:', 'relay:']) {
+      for (const [k] of await this.storage.list({ prefix })) await this.storage.delete(k);
+    }
     await this.live();
   }
 
@@ -2470,8 +2409,6 @@ function expand6(text) {
   if (!all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
   return all.map((g) => parseInt(g, 16));
 }
-// unchanged addresses are written again at most this often
-const ADDRS_REFRESH = 24 * 60 * 60;
 // What a box signs of the relay it offers (storage/net/src/arbiter.rs,
 // relay_message), and the shape of one (relay_ok): https to a public
 // address (never RFC 1918, CGNAT 100.64/10 or unique-local fc00::/7, nor any
@@ -2481,6 +2418,9 @@ const ADDRS_REFRESH = 24 * 60 * 60;
 export const RELAY_TCP = 443;
 export const RELAY_UDP = 7842;
 export const relayMessage = (key, at, spec, ok) => `commonty storage relay v1\n${key}\n${at}\n${spec}\n${ok ? 1 : 0}`;
+// what this service signs of a relay that names its box's own address
+// (core/storage/net/src/reach.rs, vouch_message)
+export const relayVouchMessage = (key, spec, at) => `commonty storage relay vouch v1\n${key}\n${spec}\n${at}`;
 export function relayOk(spec) {
   if (typeof spec !== 'string' || spec.length > 200) return false;
   const m = /^https:\/\/(\d{1,3}(?:\.\d{1,3}){3}|\[[0-9a-f:]+\]):([1-9]\d{0,4}) ([1-9]\d{0,4}) [0-9a-f]{64}( mapped)?$/.exec(spec);
@@ -2506,45 +2446,6 @@ export function sameIp(a, b) {
   if (!a.includes(':') || !b.includes(':')) return a === b;
   const [x, y] = [expand6(a.toLowerCase()), expand6(b.toLowerCase())];
   return Boolean(x && y) && x.every((g, i) => g === y[i]);
-}
-// A guest's pass (storage/net/src/relay_gate.rs, GuestPass::token): "guest."
-// and base64url of the inviter's chain, the thing, the link key, the host
-// box, until when, the signing device, its signature and the link key's
-// a pass lives a day at most: the inviter's device signs it again while
-// the grant holds (relay_gate.rs, MOST_PASS)
-export const GUEST_PASS_MOST = 24 * 60 * 60;
-export const guestInviteMessage = (thing, link, host, until) => `commonty guest relay invite v1\n${thing}\n${link}\n${host}\n${until}`;
-export function parseGuestPass(pass) {
-  if (typeof pass !== 'string' || !pass.startsWith('guest.') || pass.length > 1 << 22 || /[^A-Za-z0-9_-]/.test(pass.slice(6))) return null;
-  let b;
-  try {
-    const text = atob(pass.slice(6).replace(/-/g, '+').replace(/_/g, '/'));
-    b = Uint8Array.from(text, (c) => c.charCodeAt(0));
-  } catch {
-    return null;
-  }
-  let at = 0;
-  const take = (n) => {
-    if (at + n > b.length) throw new Error('short');
-    at += n;
-    return b.slice(at - n, at);
-  };
-  const u32 = () => new DataView(take(4).buffer).getUint32(0, true);
-  try {
-    take(u32());
-    const thing = new TextDecoder('utf-8', { fatal: true }).decode(take(u32()));
-    const link = take(32);
-    const host = take(32);
-    const until = Number(new DataView(take(8).buffer).getBigUint64(0, true));
-    const device = take(32);
-    const sig = take(64);
-    const proof = take(64);
-    if (at !== b.length || !Number.isSafeInteger(until)) return null;
-    if (thing.length > 128 || !thing.includes(':') || !/^[a-z0-9\-._:]+$/.test(thing)) return null;
-    return { thing, link, host, until, device, sig, proof };
-  } catch {
-    return null;
-  }
 }
 export const boxMessage = (name, key, at) => `commonty storage box v1\n${name}\n${key}\n${at}`;
 // what an owner's device signs to name a box's home itself
