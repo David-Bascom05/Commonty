@@ -556,6 +556,9 @@ impl Device {
     /// error, being dropped from the account is
     fn sync_client(&self, client: &mut Client) -> Result<(), String> {
         self.net.probe();
+        if self.bound().is_some() {
+            client.set_reading_only(self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err());
+        }
         if let Err(e) = client.sync() {
             eprintln!("sync: {e}");
         }
@@ -985,6 +988,41 @@ impl Device {
                 })
                 .collect())
         })
+    }
+
+    /// Everything in the account, downloaded into a new folder in `dir`
+    /// (accounts.md, Closing an account): every file as it is now, its mail
+    /// and photos included, each under its own path. Only while closed
+    /// (require_closed): reading is all it does. Returns the folder and how many files.
+    pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String> {
+        self.require_closed()?;
+        let username = self.bound().map(|b| b.username).unwrap_or_else(|| "account".into());
+        let mut to = dir.join(format!("commonty-{username}"));
+        let mut n = 1;
+        while to.exists() {
+            n += 1;
+            to = dir.join(format!("commonty-{username}-{n}"));
+        }
+        std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        let count = self.with_client(|c| {
+            let mut count = 0;
+            for l in c.list() {
+                // a name is a path of plain parts: nothing climbs out of the folder
+                let parts: Vec<&str> = l.name.split('/').collect();
+                if parts.iter().any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains('\\') || p.contains(':')) {
+                    continue;
+                }
+                let bytes = c.get(&l.name).map_err(|e| format!("{}: {e}", l.name))?;
+                let file = parts.iter().fold(to.clone(), |p, part| p.join(part));
+                if let Some(parent) = file.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+                count += 1;
+            }
+            Ok(count)
+        })?;
+        Ok((to, count))
     }
 
     pub fn view(&self, name: &str) -> Result<View, String> {

@@ -682,6 +682,7 @@ mod tests {
             trashed: None,
             events: vec![],
             asleep: true,
+            closing_start: None,
         }
     }
 
