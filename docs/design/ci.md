@@ -1141,3 +1141,5 @@ Not yet:
   device those clients talk to, and its sign-in: undecided); a job reading
   its owner's private packages; packages not in a repository; runner images
   as packages (Runner images).
+
+<!-- CI measurement: a docs-only change (not to merge) -->
