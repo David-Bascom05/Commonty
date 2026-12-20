@@ -51,11 +51,11 @@ jobs:
           cargo build -p commonty-git-testing --bin commonty-test-agent
           cargo build -p commonty-app
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
-      - name: The walk up to PhotoOpen, 18 times
+      - name: The walk up to PhotoOpen, 18 times, once the grid is ready
         shell: bash
         run: |
           for i in $(seq 1 18); do
             WALK_UNTIL=PhotoOpen ./check-native-ui.sh "" "$RUNNER_TEMP/ui-$i" > /dev/null 2>&1 || true
-            line=$(grep -A1 '^walk: PhotosScrollLoad' "$RUNNER_TEMP/ui-$i/walk.log" | tail -1)
+            line=$(grep -B1 '^walk: PhotoOpen' "$RUNNER_TEMP/ui-$i/walk.log" | head -1; grep -c 'did not hold' "$RUNNER_TEMP/ui-$i/walk.log")
             echo "SAMPLE $i: $line"
           done
