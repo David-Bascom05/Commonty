@@ -5700,6 +5700,11 @@ rec {
             packageId = "chacha20poly1305";
           }
           {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+            features = [ "library" ];
+          }
+          {
             name = "commonty-compute-core";
             packageId = "commonty-compute-core";
           }
@@ -5711,6 +5716,10 @@ rec {
           {
             name = "commonty-games-core";
             packageId = "commonty-games-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
           }
           {
             name = "hex";
