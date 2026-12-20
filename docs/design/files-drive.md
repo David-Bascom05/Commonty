@@ -1,7 +1,8 @@
 # Files as a drive
 
-Status: designed 2026-12-20 from David's decisions below; nothing built.
-What is still open for David is listed near the end.
+Status: designed 2026-12-20 from David's decisions below, with his answers
+to the open questions from the same day; nothing built. What is still open
+for David (macOS signing) is listed near the end.
 
 This page covers a Commonty folder in the system's own file manager
 (Explorer, Finder, Nautilus and Dolphin, Android's Files), with files that
@@ -33,6 +34,30 @@ serves it.
   app follows.
 - Conflicts: storage already keeps the other version beside the file,
   marked as a conflict. The drive shows that and decides nothing itself.
+
+## David's answers (2026-12-20)
+
+- Locked: unlock to open anything, on every system. On Windows and macOS,
+  at the lock, every downloaded copy is dehydrated or evicted, pinned ones
+  too. Pinned files are also kept in Commonty's own sealed cache on the
+  device, so at the unlock they are put back into the folder at once, with
+  no download, offline too. Linux and Android keep only sealed chunks
+  anyway; opening while locked asks to unlock (Locked).
+- The drive is on by default, with a switch in Settings, This device.
+- Libraries approved: `fuser` on Linux (the .deb and .rpm depend on
+  `fuse3`), `objc2-file-provider` on macOS, and the `windows` crate's extra
+  features listed (Dependencies). Nothing else new without asking.
+- macOS: before it is built, find out whether a File Provider extension
+  truly needs a paid Apple developer account, or loads ad hoc or with free
+  signing; that answer goes to David, and macOS waits for his decision.
+- The rest as proposed: a photo another program rewrites gets a new
+  original on the same entry, the old one kept as its earlier version; the
+  cache's default is 5 GB or a tenth of the disk, whichever is smaller; the
+  Photos folder shows only the person's own library; on Linux no plain
+  thumbnails go to the shared cache, but the metadata exposed lets file
+  managers sort without downloading; same-named photos show as
+  "IMG_0001 (3fa2).JPG"; folders dropped into Photos are imported flat; an
+  own folder with a space's name shows as "<name> (mine)".
 
 ## Rules it keeps
 
@@ -71,7 +96,10 @@ Commonty
   with a bookmark added to the GTK and KDE places lists. Android, "Commonty"
   in the Files app's drawer and in every app's file picker.
 - A space folder carries the space's name and changes name when the space
-  does. It cannot be renamed, moved or deleted from the drive.
+  does. It cannot be renamed, moved or deleted from the drive. When one of
+  the person's own top-level folders has a space's name, the own one shows
+  as "<name> (mine)", in the drive only; in storage and the app it keeps
+  its name (David, 2026-12-20).
 - Hidden photos and Trash never appear. Shared albums are not in the drive
   in version one.
 - Status, where the system shows one: Explorer's and Finder's cloud marks
@@ -205,12 +233,16 @@ platform:
 ## The cache, eviction and pinning
 
 - What is kept: files opened lately, within the drive's budget ("Keep
-  recently opened files", Settings, This device; the default is open,
-  below), and what the person pinned, outside the budget.
+  recently opened files", Settings, This device; 5 GB or a tenth of the
+  disk, whichever is smaller, unless the person changes it), and what the
+  person pinned, outside the budget.
 - Where the bytes are:
   - Windows and macOS keep hydrated bytes in the placeholder itself, as
-    the systems require: plaintext on the disk, protected by the user's
-    account and the disk's encryption (Threats).
+    the systems require: plaintext on the disk while unlocked, protected by
+    the user's account and the disk's encryption (Threats). Every one is
+    dehydrated or evicted at the lock (Locked). Pinned files are kept a
+    second time as sealed chunks in the app's storage folder, as on Linux,
+    so the unlock puts them back without a download.
   - Linux and Android keep them as sealed chunks in the app's storage
     folder, encrypted at rest like storage's bundle cache, each chunk named
     by its hash so a kept copy can never be another version's. The only
@@ -219,9 +251,12 @@ platform:
   or the disk's free space falls under 10%. On Windows a file is
   dehydrated (`CfDehydratePlaceholder`), on macOS evicted through the File
   Provider manager, on Linux and Android its chunks leave the sealed cache.
-- Never evicted: a pinned file, a file with a change not yet committed and
-  Stored on the boxes (storage, Stored), a file open now (Windows refuses,
-  and it is tried again later; Linux and Android count open handles).
+- Never evicted by the budget: a pinned file, a file with a change not yet
+  committed and Stored on the boxes (storage, Stored), a file open now
+  (Windows refuses, and it is tried again later; Linux and Android count
+  open handles). The lock is not the budget: on Windows and macOS it
+  dehydrates pinned files too, which come back from their sealed copy at
+  the unlock (Locked).
 - Pinning, "Keep on this device":
   - Windows: Explorer's own "Always keep on this device" (the pinned
     attribute) is the pin; "Free up space" is the unpin. The app reads and
@@ -315,7 +350,7 @@ hidden and not in Trash, each as its original file.
   name).
 - Two entries with the same name: the later one shows with a short part of
   its id, "IMG_0001 (3fa2).JPG", so names never change when other photos
-  come or go. The scheme is open.
+  come or go (David, 2026-12-20).
 - Names a system does not allow are mapped (Names across systems, below).
 
 ### Metadata without downloading
@@ -345,12 +380,13 @@ drive exposes them without reading the original:
 - Linux: extended attributes, read only: `user.commonty.taken` (ISO 8601),
   `user.commonty.place` (latitude,longitude), `user.commonty.camera`,
   `user.commonty.width`, `user.commonty.height`, `user.commonty.kind`, and
-  the caption as `user.xdg.comment`, which Dolphin shows. Thumbnails are
-  put in the shared thumbnail cache (`~/.cache/thumbnails`, the
-  freedesktop spec, which Nautilus and Dolphin both read) from the grid's
-  tiles when the folder is listed, so a file manager does not download
-  every photo to make its own; whether to write them is open, since that
-  cache is plaintext.
+  the caption as `user.xdg.comment`, which Dolphin shows. The times, size
+  and name (above) are what Nautilus and Dolphin sort by, so sorting by
+  date taken, name, size or type reads no photo. No thumbnails are written
+  to the shared thumbnail cache, which is plaintext (David, 2026-12-20). A
+  file manager that makes thumbnails of its own reads each photo it draws;
+  that is its own setting (Nautilus and Dolphin both let it be limited),
+  and the Linux PR measures what each does on the mount by default.
 - Android: the document's last-modified time as above; a summary line
   (date, camera, dimensions); thumbnails (`openDocumentThumbnail`) from the
   grid's tiles; and from Android 10 the full set through
@@ -369,8 +405,9 @@ drive exposes them without reading the original:
 | Move from Photos into Files | "Save to Files" (a reference to the same chunks, no bytes copied), then the entry to Trash |
 | Move or copy from Files into Photos | an import from storage's copy, as "Add to Photos" |
 | Drop a new photo or video in | an import, as the app's: dates and places read from the file, the lossless forms and renditions made, deduplicated by Photos' rules (Duplicates), sent from the dropped file straight to the boxes with no second copy kept |
-| A program rewrites a photo's bytes (a tool that edits EXIF, rotates, retouches) | open: proposed, the same entry gets the new bytes as its original, the old original kept as the entry's earlier version (as storage's history), its albums, favourite and edits kept, and its date, place and camera read again from the new bytes |
-| A file that is not a photo or video, or a folder | refused where the system lets the drive refuse (macOS, Linux, Android); on Windows it stays on this device with an error mark ("Not a photo or video, kept on this computer only"). Folders: open |
+| A program rewrites a photo's bytes (a tool that edits EXIF, rotates, retouches) | the same entry gets the new bytes as its original, the old original kept as the entry's earlier version (as storage's history), its albums, favourite and edits kept, and its date, place and camera read again from the new bytes (David, 2026-12-20) |
+| A file that is not a photo or video | refused where the system lets the drive refuse (macOS, Linux, Android); on Windows it stays on this device with an error mark ("Not a photo or video, kept on this computer only") |
+| A folder dropped in | its photos and videos imported flat, from any depth; no folder is kept, and anything else in it is left where it was and listed in the app's notice (David, 2026-12-20) |
 
 - Every change is a library write on the drive's worker; the Photos window
   is told (`commonty-changed`) and redraws from the records.
@@ -414,32 +451,51 @@ drive exposes them without reading the original:
 
 ## Locked
 
-- The folder stays visible while the app is locked, and opening a file
-  asks to unlock:
-  - Windows: a file not on the device: its fetch shows the app's unlock
-    window and waits for the PIN for up to the callback's time (60 s), then
-    fails with the system's "authentication required" error.
-  - macOS: the extension answers "not authenticated"; Finder shows the
-    sign-in prompt, which opens the app's unlock; after the unlock the
-    extension tells the system the error is resolved and the open goes on.
+David (2026-12-20): unlock to open anything, on every system. Names stay
+listed while locked; no file's bytes are handed out until the unlock.
+
+- Opening any file while locked asks to unlock:
+  - Windows: every file is a dehydrated placeholder while locked (below),
+    so each open is a fetch: it shows the app's unlock window and waits for
+    the PIN for up to the callback's time (60 s), then fails with the
+    system's "authentication required" error.
+  - macOS: every item is evicted while locked; the extension answers "not
+    authenticated" to a fetch; Finder shows the sign-in prompt, which opens
+    the app's unlock; after the unlock the extension tells the system the
+    error is resolved and the open goes on.
   - Linux: the open waits up to 30 s while the app's unlock window shows,
-    then fails with "permission denied".
+    then fails with "permission denied". Kept chunks are sealed under the
+    unlocked session's key, so nothing is read before the unlock.
   - Android: the provider throws `AuthenticationRequiredException` with the
     unlock screen's intent; the Files app shows an Unlock button.
+- At the lock, on Windows and macOS, every downloaded copy leaves the disk,
+  pinned ones too: each hydrated placeholder is dehydrated
+  (`CfDehydratePlaceholder`), each item evicted (`evictItem`). Dehydrating
+  only rewrites the placeholder, so it is quick even for many files. A file
+  open in a program at the lock is dehydrated as soon as it is closed
+  (Windows refuses meanwhile; the app tries again every 10 seconds), and
+  the app's notice says which files are still open. A file with a change
+  not yet committed is sealed into the staging first (Saving while locked,
+  below), then dehydrated.
+- Pins survive the lock: each pinned file is also kept as sealed chunks in
+  the app's storage folder (the sealed cache Linux and Android use),
+  checked by hash like any chunk. At the unlock the app hydrates every
+  pinned placeholder from those chunks before anything else, with no
+  download, offline too. The pin itself stays on the placeholder
+  throughout, so Explorer and Finder keep showing the file as kept.
+- What is left on the disk while locked: names (placeholders, Windows and
+  macOS), sealed chunks and sealed staging. No file's bytes in plaintext.
 - Names while locked. Windows and macOS keep the placeholders, so names are
   on the disk whether locked or not (Threats). On Linux the tree is held in
   the app's memory only and stays listed while locked; after the app
   restarts it lists nothing until the first unlock. On Android, if the
   process was ended, the root shows "Unlock Commonty" and lists nothing
   until then. Nothing new is written to disk unsealed for this.
-- At the lock, files kept by the cache but not pinned are evicted on
-  Windows and macOS (dehydration only rewrites the placeholder, quick even
-  for many files), so the only plaintext left on the disk while locked is
-  what the person pinned. Whether pinned files stay readable while locked
-  is open (most important open question after signing).
 - Saving while locked: a file changed or dropped in while locked is staged
   and taken in at the next unlock, sealed to the account as saving while
-  locked already is (app.md); Photos imports wait for the unlock.
+  locked already is (app.md); Photos imports wait for the unlock. On
+  Windows and macOS such a file is moved into the sealed staging and its
+  placeholder dehydrated, so it does not stay in plaintext either.
 
 ## Offline
 
@@ -494,8 +550,9 @@ Each a test, against the slow fake network the walk uses.
 
 | Threat | Met by |
 | --- | --- |
-| Other programs of the same user read the folder | Inherent to a drive: what is in it is the person's files, as in any folder. Only that user: Windows ACLs on the sync root to the user alone; FUSE mounted without `allow_other` and 0700; macOS' per-program prompt for another program's File Provider folder where the system gives one; on Android only the system can call the provider and each app gets only what the person picks. Unlike Developer settings there is no per-program question: whether the drive is on by default is open |
-| Hydrated or pinned files read from a stolen laptop | Windows and macOS keep them in plaintext (the systems require it); the user account and BitLocker or FileVault protect them; the app's status warns when the disk is not encrypted. Unpinned files are evicted at each lock. Linux and Android keep only sealed chunks |
+| Other programs of the same user read the folder | Inherent to a drive: what is in it is the person's files, as in any folder. Only that user: Windows ACLs on the sync root to the user alone; FUSE mounted without `allow_other` and 0700; macOS' per-program prompt for another program's File Provider folder where the system gives one; on Android only the system can call the provider and each app gets only what the person picks. Unlike Developer settings there is no per-program question. The drive is on by default, with a switch in Settings, This device (David, 2026-12-20) |
+| Hydrated or pinned files read from a stolen laptop | Locked: on Windows and macOS every downloaded copy, pinned ones too, is dehydrated or evicted at the lock, and pins are kept as sealed chunks only. Unlocked: Windows and macOS hold opened and pinned files in plaintext (the systems require it), protected by the user account and BitLocker or FileVault; the app's status warns when the disk is not encrypted. Linux and Android keep only sealed chunks |
+| A file opened while the app is locked | Every system asks to unlock first; no system hands out a byte while locked (Locked) |
 | Names readable on disk | Windows and macOS placeholders hold names (never keys or content). Linux and Android write no names unsealed |
 | A box serves altered or old data | Every chunk checked against the signed manifest's hash and key commitment before a byte is served; heads and epochs never go back (storage, Anti-rollback); a bad box goes to the back and the next is tried; none good, the read fails |
 | A placeholder made from a lie | Placeholders come only from the signed catalog and the Photos records the device checked, never from what a box says outside them |
@@ -515,7 +572,7 @@ David's rule: libraries only where security-critical or unavoidable, and
 each new one goes to David before it is added. Each row lands in
 `docs/internal/dependencies.md` with its PR.
 
-- Windows: no new crate. The `windows` crate already in the tree (0.62)
+- Windows, approved (David, 2026-12-20): no new crate. The `windows` crate already in the tree (0.62)
   gains features: `Win32_Storage_CloudFilters`,
   `Win32_System_CorrelationVector` (the callbacks' types),
   `Win32_Storage_FileSystem`, `Win32_Security` (the sync root's ACL),
@@ -524,19 +581,18 @@ each new one goes to David before it is added. Each row lands in
   `Storage_Provider` (registering the sync root with Explorer) and
   `implement` (COM objects; `windows-implement` and `windows-interface`
   are already in `Cargo.lock`).
-- macOS, to approve:
+- macOS, approved (David, 2026-12-20):
   - `objc2-file-provider`, the File Provider bindings from the same objc2
     family the app uses already (block2, objc2-foundation), for the
     extension and the app's side. The alternative is writing the extension
     in Swift (no crate, a second language and toolchain in the Mac build).
-    Recommended: the crate.
   - Not a crate: a team-signed extension may be required (Open, 1).
-- Linux, to approve:
+- Linux, approved (David, 2026-12-20):
   - `fuser`, pure-Rust FUSE (MIT), mounting through the system's
     `fusermount3` without libfuse. The alternative is our own FUSE protocol
     code over `/dev/fuse` (about 25 operations of a stable kernel ABI, with
     `libc`, already in the tree): more code of ours on the path where a bug
-    loses writes. Recommended: `fuser`, its tree listed in the PR.
+    loses writes. Its tree is listed in the PR.
   - Not a crate: the `fuse3` package at run time (for `fusermount3`), added
     to the .deb and .rpm dependencies; the AppImage cannot carry a setuid
     helper, so it uses the system's and says so when it is missing.
@@ -586,9 +642,11 @@ Through the app, on each system:
   every box bad, the read fails and no wrong byte reaches the program.
 - Offline: kept and pinned files open; others fail at once with the
   system's offline error.
-- Locked: listing works; opening asks to unlock (each system's way), and
-  succeeds after it; at the lock unpinned kept files leave the disk
-  (Windows, macOS).
+- Locked: listing works; opening any file, kept or pinned, asks to unlock
+  (each system's way) and succeeds after it; at the lock every hydrated
+  file leaves the disk, pinned ones included (Windows, macOS), and at the
+  unlock the pinned ones are back with the network off and no chunk read
+  from the boxes.
 - A file changed on another device updates the placeholder (dehydrated, or
   downloaded again when pinned) within seconds of the signal; a file
   changed both here and there ends as two files, one marked as a conflict.
@@ -613,52 +671,36 @@ One PR each, in this order. Each updates this page's Built and not yet,
    Photos original, staging for big saves while the client is out.
 2. The drive core (`core/drive`): tree, names, differences, pins and
    eviction, staging, Photos mapping, mass-change guard, with its tests.
-   Settings, This device: the drive on or off, "Keep recently opened
-   files"; the Files screen's "Keep on this device" and what is kept.
+   Settings, This device: the drive on or off (on by default), "Keep
+   recently opened files"; the Files screen's "Keep on this device" and
+   what is kept.
 3. Linux (FUSE): first, since it runs in the VM tests and exercises the
    whole core with the fewest system rules.
-4. Windows (Cloud Files): sync root, placeholders, partial hydration, pins,
-   the watch for changes, read-only spaces, the thumbnail handler.
+4. Windows (Cloud Files): first, the proof that Explorer reads photo
+   properties from a placeholder never hydrated; then the sync root,
+   placeholders, partial hydration, pins and their sealed copies, the
+   lock's dehydration, the watch for changes, read-only spaces, the
+   thumbnail handler.
 5. Android (DocumentsProvider): proxy file descriptors, thumbnails,
    unlock by intent, notifications of changes.
-6. macOS (File Provider): after the signing check (Open, 1); the
-   extension, XPC to the app, thumbnails, Keep Downloaded.
-7. Photos folder on all four: names, metadata per system (Windows'
-   property store, Spotlight attributes, xattrs, document metadata), the
-   edits table, imports by drop.
+6. Photos folder on Linux, Windows and Android: names, metadata per system
+   (Windows' property store, xattrs, document metadata), the edits table,
+   imports by drop.
+7. macOS (File Provider), last, and only once David has decided on signing
+   (Open, 1): first, the proof that Spotlight takes photo attributes from
+   an item never downloaded; then the extension, XPC to the app,
+   thumbnails, Keep Downloaded, eviction at the lock, the Photos folder's
+   Spotlight attributes.
 
 ## Open
 
-For David, most important first:
+For David:
 
-1. macOS signing. File Provider extensions are loaded only when signed in
-   a way that may need a paid Apple developer account (the app is signed
-   ad hoc today). To check first; if it is needed: pay, the nonprofit
+1. macOS signing. File Provider extensions may load only when signed in a
+   way that needs a paid Apple developer account (the app is signed ad hoc
+   today). Checked before macOS is built (David, 2026-12-20); the answer
+   goes to David, and macOS waits for his decision: pay, the nonprofit
    waiver, or macOS without the drive in version one.
-2. Plaintext on disk on Windows and macOS: kept and pinned files are
-   plaintext in the folder, as those systems require. Proposed: unpinned
-   files evicted at each lock, a warning when the disk is not encrypted.
-   Do pinned files stay readable while the app is locked (the point of
-   pinning), or are they evicted too?
-3. On by default? The drive lets every program of the user read the
-   person's files, where Developer settings is off by default and asks per
-   program. Proposed: on, with the switch in Settings, This device.
-4. Dependencies: `objc2-file-provider` (or a Swift extension), `fuser` (or
-   our own FUSE code), and the `windows` features listed.
-5. A program rewriting a photo's bytes: the same entry with a new original
-   (old kept as a version), as proposed, or a new entry?
-6. The cache's default size ("Keep recently opened files"): proposed 5 GB
-   or a tenth of the disk, whichever is smaller.
-7. Photos folder: the person's own library only (proposed), or family
-   libraries too, mixed into the flat folder?
-8. Linux thumbnails written to the shared thumbnail cache (plaintext
-   pictures on disk), or left to file managers, which then download every
-   photo they draw?
-9. Same-named photos: "IMG_0001 (3fa2).JPG" with part of the id, as
-   proposed?
-10. Folders dropped into Photos: imported flat, or refused?
-11. An own top-level folder with the same name as a space: proposed, the
-    own one shows as "<name> (mine)" in the drive only.
 
 ## Built and not yet
 
