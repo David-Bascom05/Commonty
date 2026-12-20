@@ -786,10 +786,13 @@ build against most recent", and "an hour for an app build is insane".
   and each Mac), `android`, `bundle` (each system's packages). It holds the
   registry and the whole target folder, so the third-party crates come
   prebuilt and so do this repository's own. Main saves each after every
-  merge; pull requests, tags and dispatches restore main's newest and never
-  save. App.yml's `caches` job, on main only and the only job allowed to
-  delete caches, then deletes the ones they replace, and what no workflow
-  writes any more, so the 10 GB holds one cache a job and system.
+  merge; pull requests and dispatches restore main's newest and never save.
+  A tag restores none: what a release ships (and anything signed for boxes
+  or people) is built from its own commit alone, never from a cache, whose
+  contents nothing checks. App.yml's `caches` job, on main only and the only
+  job allowed to delete caches, then deletes the ones they replace, and
+  what no workflow writes any more, so the 10 GB holds one cache a job and
+  system.
 - Cargo decides what to rebuild of our own crates by file times, and a
   checkout makes every file new: that rebuilt all of them on every run, so
   the old caches held the dependencies alone. The restore now sets each
@@ -812,7 +815,8 @@ build against most recent", and "an hour for an app build is insane".
   never cached). Everything else, the packages of every pull request and
   every push to main and `nix build .#commonty-app` on our own computers,
   uses `profile.quick` (release optimisation, 16 codegen units, no
-  whole-program optimisation), from main's `bundle` cache. Main bundles
+  whole-program optimisation), from main's `bundle` cache. Nothing built
+  from a cache is signed for boxes or published to people. Main bundles
   every system on every push, so each system's cache is main's newest.
   Tauri's command is built once a version and system and kept
   (`TAURI_CLI`, `tauri-cli-<os>-<arch>-<version>`).

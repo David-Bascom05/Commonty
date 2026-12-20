@@ -14,6 +14,7 @@
 #       actions: write; at most LIMIT deletions a run)
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -36,16 +37,20 @@ def restore(target, matched):
     if matched and os.path.isfile(path):
         with open(path) as f:
             base = f.read().strip() or None
-    if base and git("cat-file", "-e", f"{base}^{{commit}}").returncode != 0:
+    # a commit's full name, nothing else, whatever the cache holds
+    if base and not re.fullmatch(r"[0-9a-f]{40}", base):
+        print("cache: what is beside the cache is not a commit, our crates rebuild", file=sys.stderr)
+        base = None
+    if base and git("cat-file", "-e", "--end-of-options", f"{base}^{{commit}}").returncode != 0:
         # a shallow clone: fetch the cache's commit, else rebuild ours
-        if git("fetch", "-q", "--no-tags", "--depth=1", "origin", base).returncode != 0:
+        if git("fetch", "-q", "--no-tags", "--depth=1", "--", "origin", base).returncode != 0:
             print(f"cache: commit {base} not found, our crates rebuild", file=sys.stderr)
             base = None
     if not base:
         print("cache: nothing of ours to reuse (no cache, or no commit beside it)", file=sys.stderr)
         return
     changed = set()
-    r = git("diff", "--name-only", "-z", "--no-renames", base, "HEAD")
+    r = git("diff", "--name-only", "-z", "--no-renames", "--end-of-options", base, "HEAD")
     if r.returncode != 0:
         print(f"cache: no diff from {base}, our crates rebuild", file=sys.stderr)
         return

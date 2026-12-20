@@ -65,5 +65,26 @@ class Times(unittest.TestCase):
             self.assertGreater(os.stat(os.path.join(d, "b.rs")).st_mtime, cache.OLD)
 
 
+class Hostile(unittest.TestCase):
+    def test_what_is_beside_the_cache_must_be_a_commit_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+            with open(os.path.join(d, "a.rs"), "w") as f:
+                f.write("x")
+            subprocess.run(["git", "add", "."], cwd=d, check=True)
+            os.makedirs(os.path.join(d, "target"))
+            for bad in ("--upload-pack=touch /tmp/x", "HEAD", "0" * 39, "../x"):
+                with open(os.path.join(d, "target", cache.COMMIT), "w") as f:
+                    f.write(bad + "\n")
+                old = os.getcwd()
+                os.chdir(d)
+                try:
+                    cache.restore("target", "cargo-key")
+                finally:
+                    os.chdir(old)
+                # nothing reused: the file keeps the checkout's time
+                self.assertGreater(os.stat(os.path.join(d, "a.rs")).st_mtime, cache.OLD, bad)
+
+
 if __name__ == "__main__":
     unittest.main()

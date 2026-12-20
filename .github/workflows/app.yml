@@ -559,13 +559,15 @@ jobs:
           toolchain: stable
       # main's packages' build of this system, written after every merge
       # (.github/actions/cargo-cache): a change rebuilds the crates it touches
-      # and links. A public release (app-v*) builds whole-program optimised
-      # (profile app) and takes only the dependencies' downloads from it
+      # and links. A tag restores none: a public release (app-v*) builds
+      # whole-program optimised (profile app) from its own commit alone
       - uses: ./.github/actions/cargo-cache
         with:
           job: bundle
-      # Tauri's command, built once a version and system
+      # Tauri's command, built once a version and system; a release (a tag)
+      # builds its own and trusts no cache
       - id: tauri-cli
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-tauri*
