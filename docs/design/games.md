@@ -453,10 +453,15 @@ Built:
   any number of guests and guest invites from one member; guest sign-ups
   are paced in the users Worker's memory; each open guest invite and each
   grant is kept in a row of its own in the users Worker, read with one
-  listing, out of the shared record, so a revoke, cancel or leave always
-  applies; a
-  unit test pins an organisation's Read to joining and its Manage to
-  settings, console and start and stop.
+  listing, out of the shared record, and deleted when it goes (a link run
+  out, a grant taken off), so a revoke, cancel or leave always applies and
+  only an accept waits for room; a unit test pins an organisation's Read to
+  joining and its Manage to settings, console and start and stop.
+- A box's relay serves a guest's key only while the guests ledger the box
+  holds grants the pass's thing to a guest whose newest chain lists the
+  key (`relay_gate.rs`, the box's network keeper as `GuestLedger`); a
+  relay with no ledger serves no guest, and a guest taken off is closed
+  at the next sweep (transport.md, Relays).
 - The Games screen (`app/web/screens/games`): the library of name tiles
   and covers with search, the ribbon (460 px, the 450 px cover standing proud, the fields
   scrolling with a fade, Start at the far right), My servers, and a
@@ -532,3 +537,9 @@ another host, a custom server from an egg or a Dockerfile, mods larger
 than a request line (8 MiB on `game.sock`, so 6 MB a file from the app),
 dropped or linked mod files, the players' modpack code, resizing from the
 page, scheduled restarts, logs kept in storage, and everything else.
+
+The signed guests ledger (guests and their grants) is still one record and
+grows with every accepted guest: past about 150 grants it outgrows the
+feed's 48 KiB record and needs pages (compute.md, Limits). The users Worker
+keeps it beside the guests' list and holds an accept back (never a revoke,
+cancel or leave) once that nears the storage's 2 MB value.

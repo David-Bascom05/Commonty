@@ -2496,9 +2496,11 @@ fn a_device_reaches_a_box_through_a_box_relay_with_its_chain() {
 // A guest (docs/design/games.md, Guests) is served by a box's relay on the
 // pass its invite made: its inviter's chain, the invite one of the
 // inviter's devices signed, and the link key's word for the guest's own key.
-// One key per invite; refused when run out, signed by a device the chain
-// does not list, or made for another key; and closed when the inviter
-// leaves the users log.
+// One key per invite; only while the guests ledger grants the pass's thing
+// to the key (a gate with no ledger serves no guest); refused when run out,
+// signed by a device the chain does not list, or made for another key; and
+// closed when the inviter leaves the users log or the ledger takes the
+// guest off.
 #[test]
 fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
     use commonty_storage_net::relay_gate::{invite_message, GuestPass, RelayGate};
@@ -2516,7 +2518,7 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
     let link = commonty_accounts_guests::link_key(&link_secret).verifying_key().to_bytes();
     let host = w.boxes[0].key.verifying_key().to_bytes();
     let thing = "games:valheim-1";
-    let pass = |until: u64, signer: &dyn KeySigner, guest: &SigningKey| {
+    let pass_for = |thing: &str, until: u64, signer: &dyn KeySigner, guest: &SigningKey| {
         GuestPass {
             inviter: chain.clone(),
             thing: thing.into(),
@@ -2529,19 +2531,32 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
         }
         .token()
     };
+    let pass = |until: u64, signer: &dyn KeySigner, guest: &SigningKey| pass_for(thing, until, signer, guest);
     let (guest, other) = (key(80), key(82));
     let (gk, ok) = (NodeKey(guest.verifying_key().to_bytes()), NodeKey(other.verifying_key().to_bytes()));
+    // the guests ledger's word: these keys reach this thing while it holds
+    struct Ledger(Arc<std::sync::Mutex<bool>>, Vec<[u8; 32]>, &'static str);
+    impl commonty_storage_net::relay_gate::GuestLedger for Ledger {
+        fn reaches(&self, guest: &[u8; 32], thing: &str) -> Option<bool> {
+            Some(*self.0.lock().unwrap() && self.1.contains(guest) && thing == self.2)
+        }
+    }
     let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
     table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
-    let members = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
-    let gate = RelayGate::new(Roster::new(), Some(members));
+    let members = || Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let good = pass(now() + 3600, device.as_ref(), &guest);
+    // no ledger, no guests: a pass alone is not enough
+    assert!(!RelayGate::new(Roster::new(), Some(members())).admit_guest(&gk, &good));
+    let always = Arc::new(std::sync::Mutex::new(true));
+    let gate = RelayGate::new(Roster::new(), Some(members())).with_guests(Arc::new(Ledger(always, vec![gk.0, ok.0], thing)));
     let kicked = Arc::new(std::sync::Mutex::new(Vec::new()));
     let k = kicked.clone();
     gate.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
 
-    let good = pass(now() + 3600, device.as_ref(), &guest);
     assert_eq!(GuestPass::parse(&good).unwrap().token(), good);
     assert!(gate.admit_guest(&gk, &good));
+    // a thing the ledger grants the guest not, though the pass names it
+    assert!(!gate.admit_guest(&gk, &pass_for("games:other-1", now() + 3600, device.as_ref(), &guest)));
     // the same pass from another key: the link key vouched for the guest's
     assert!(!gate.admit_guest(&ok, &good));
     // the invite's link taken by another key: one key per invite
@@ -2559,17 +2574,10 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
     // a pass lives a day at most
     assert!(!gate.admit_guest(&gk, &pass(now() + 25 * 3600, device.as_ref(), &guest)));
 
-    // where the guests ledger is read: a guest taken off (or its link
-    // withdrawn) is refused and swept out at once, pass or no pass
-    struct Ledger(Arc<std::sync::Mutex<bool>>);
-    impl commonty_storage_net::relay_gate::GuestLedger for Ledger {
-        fn holds(&self, _guest: &[u8; 32], _link: &[u8; 32]) -> Option<bool> {
-            Some(*self.0.lock().unwrap())
-        }
-    }
+    // a guest the ledger takes off is refused and swept out at once, pass
+    // or no pass
     let holds = Arc::new(std::sync::Mutex::new(true));
-    let members2 = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
-    let led = RelayGate::new(Roster::new(), Some(members2)).with_guests(Arc::new(Ledger(holds.clone())));
+    let led = RelayGate::new(Roster::new(), Some(members())).with_guests(Arc::new(Ledger(holds.clone(), vec![gk.0], thing)));
     let kicked2 = Arc::new(std::sync::Mutex::new(Vec::new()));
     let k2 = kicked2.clone();
     led.on_kick(Arc::new(move |key| k2.lock().unwrap().push(*key)));

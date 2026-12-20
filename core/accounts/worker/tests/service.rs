@@ -2651,11 +2651,10 @@ fn guest_sign_ups_hold_names_only_once_made_and_are_paced() {
     w.one(signed(&names_act(3, 1, Action::Claim(name("gus"))), 3)).unwrap();
     assert_eq!(claim(&mut w, 100, "gus", "198.51.100.1"), 409);
     // ann's links, taken from many places: paced per inviter
-    let mut seq = 3;
     for g in 101..=101 + INVITER_SIGNUPS as u8 {
-        w.one(signed(&names_act(2, seq, Action::InviteGuest(public(g))), 61)).unwrap();
-        seq += 1;
+        w.one(signed(&names_act(2, g as u64 - 98, Action::InviteGuest(public(g))), 61)).unwrap();
     }
+    let seq = 4 + INVITER_SIGNUPS as u64;
     for (i, g) in (101..101 + INVITER_SIGNUPS as u8).enumerate() {
         assert_eq!(claim(&mut w, g, &format!("guest{g}"), &format!("198.51.100.{}", 10 + i)), 200);
     }
@@ -2665,8 +2664,7 @@ fn guest_sign_ups_hold_names_only_once_made_and_are_paced() {
     assert_eq!(claim(&mut w, last, "late", "198.51.100.99"), 200);
     // one place taking many links: paced per source
     for g in 130..130 + SOURCE_SIGNUPS as u8 + 1 {
-        w.one(signed(&names_act(2, seq, Action::InviteGuest(public(g))), 61)).unwrap();
-        seq += 1;
+        w.one(signed(&names_act(2, seq + (g - 130) as u64, Action::InviteGuest(public(g))), 61)).unwrap();
     }
     for g in 130..130 + SOURCE_SIGNUPS as u8 {
         assert_eq!(claim(&mut w, g, &format!("bot{g}"), "203.0.113.50"), 200);
