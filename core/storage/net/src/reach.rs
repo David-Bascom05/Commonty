@@ -341,7 +341,9 @@ mod tests {
         // another box's signature over the addresses: nothing
         let mut forged = good.clone();
         forged["addrs"] = json!(["http://192.168.1.99:7480"]);
-        assert!(Record::from_json(&forged, &wk, t).is_none());
+        // the addresses no longer check out: dropped, the relay part kept
+        let r = Record::from_json(&forged, &wk, t).unwrap();
+        assert!(r.addrs.is_empty() && r.addrs_sig.is_none() && r.relay.is_some());
         // a relay the Worker did not vouch for, or vouched for long ago:
         // the addresses stay, the relay goes
         let stranger = SigningKey::from_bytes(&[3; 32]);
