@@ -22,6 +22,8 @@ tss-esapi = "7.7"
 secret-service = { version = "5", features = ["rt-async-io-crypto-rust"] }
 # object paths, to read back exactly the keyring item the app made
 zvariant = "5"
+# already secret-service's: the first call on a keyring session (secret.rs, connect)
+zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

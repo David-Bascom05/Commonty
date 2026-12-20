@@ -7,17 +7,16 @@
 #
 # Exactly one keyring daemon answers, the one started here, from the first
 # call to the last:
-# - the private bus can never start another. The system's service files for
-#   org.freedesktop.secrets and org.gnome.keyring each start a second
-#   gnome-keyring-daemon when a call finds the name unowned or its owner
-#   going; two daemons race for the name, and the loser leaves with calls in
-#   flight ("Message recipient disconnected from message bus without
-#   replying", secret::tests on CI, 2026-12-14 and 2026-12-20). This bus
-#   reads the system's service files but every one that starts
-#   gnome-keyring-daemon (the Secret portal's too).
+# - the private bus can never start another: it reads the system's service
+#   files but every one that starts gnome-keyring-daemon (secrets,
+#   org.gnome.keyring, the Secret portal), so a call that finds the name
+#   unowned fails instead of racing a second daemon for it
 # - the daemon runs in the foreground, so its PID is the one that must own
-#   the name; the tests start once it owns it and answers a call, and fail
-#   if it is gone when they end, with what it said
+#   the name; the tests start once it owns it and answers a call
+# - if it leaves during the tests the session fails and says how it left,
+#   what it printed and what the bus saw. That is how the CI disconnects of
+#   2026-12-14 to 20 were found to be the daemon aborting on a call that
+#   came before its caller's record (fixed in src/secret.rs, connect)
 set -eu
 work=$(mktemp -d)
 swtpm socket --tpm2 --tpmstate dir="$work" --flags not-need-init,startup-clear \
