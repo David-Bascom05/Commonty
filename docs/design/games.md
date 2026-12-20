@@ -439,10 +439,15 @@ Built:
   any number of guests and guest invites from one member; guest sign-ups
   are paced in the users Worker's memory; each open guest invite and each
   grant is kept in a row of its own in the users Worker, read with one
-  listing, out of the shared record, so a revoke, cancel or leave always
-  applies; a
-  unit test pins an organisation's Read to joining and its Manage to
-  settings, console and start and stop.
+  listing, out of the shared record, and deleted when it goes (a link run
+  out, a grant taken off), so a revoke, cancel or leave always applies and
+  only an accept waits for room; a unit test pins an organisation's Read to
+  joining and its Manage to settings, console and start and stop.
+- A box's relay serves a guest's key only while the guests ledger the box
+  holds grants the pass's thing to a guest whose newest chain lists the
+  key (`relay_gate.rs`, the box's network keeper as `GuestLedger`); a
+  relay with no ledger serves no guest, and a guest taken off is closed
+  at the next sweep (transport.md, Relays).
 - The Games screen (`app/web/screens/games`): the library of covers with
   search, the ribbon (460 px, the 450 px cover standing proud, the fields
   scrolling with a fade, Start at the far right), My servers, and a
@@ -479,10 +484,6 @@ Built:
   and mods list; its credentials to the owner only.
 
 Not yet:
-
-- The relay still serves at most 20 guest keys per inviter at once: that
-  bound stays until the relay reads the guests ledger (`GuestLedger`), so a
-  guest's key is served only while the ledger holds its grant.
 
 - Covers fetched from Steam and cached: the app still bundles them.
 - The backups taken into the owner's storage with history (the app takes

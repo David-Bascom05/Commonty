@@ -344,10 +344,16 @@ relay keeps the newest chain per account as for members; a guest is admitted
 only when the inviter is a member and the newest chain held lists the device
 that signed, and a newer chain that drops that device closes its guests.
 
+The guests ledger the box holds (`GuestLedger`) has the last word: a guest
+key is admitted only while the ledger grants it the pass's thing (`admitL`),
+and the sweep closes every live guest it no longer grants (`sweepL`).
+
 Proved here: every admitted guest's signing device is listed by the newest
 chain held for its inviter's account; a guest is admitted only for a member's
-invite, signed by a device that chain lists; and an invite signed by a device
-a held chain leaves out is refused under any chain no newer.
+invite, signed by a device that chain lists; an invite signed by a device
+a held chain leaves out is refused under any chain no newer; a guest is
+admitted only while the ledger grants it; and after a sweep every live guest
+is one the ledger grants.
 -/
 namespace Transport.RelayGuests
 
@@ -440,5 +446,43 @@ theorem revoked_refused (s : St) (k : Key) (c : Chain) (d : Key) (h : Chain)
   split
   · simp only [ht, hh, hd, ite_false]
   · rfl
+
+/-- The pass checked as `admit` does, and only for a key the ledger grants. -/
+def admitL (s : St) (granted : Key → Bool) (k : Key) (c : Chain) (d : Key) : St × Bool :=
+  if granted k then admit s k c d else (s, false)
+
+/-- The sweep: every live guest the ledger no longer grants closed. -/
+def sweepL (s : St) (granted : Key → Bool) : St :=
+  { s with guests := s.guests.filter (fun g => granted g.1) }
+
+theorem admitL_inv (s : St) (g : Key → Bool) (k : Key) (c : Chain) (d : Key) (hi : Inv s) :
+    Inv (admitL s g k c d).1 := by
+  unfold admitL
+  split
+  · exact admit_inv s k c d hi
+  · exact hi
+
+/-- A guest is admitted only while the ledger grants it, and only as `admit`
+    would: a member's invite, signed by a device the newest chain lists. -/
+theorem admitL_granted (s : St) (g : Key → Bool) (k : Key) (c : Chain) (d : Key)
+    (h : (admitL s g k c d).2 = true) :
+    g k = true ∧ c.owner ∈ s.members ∧ ∃ ch, heldFor (admitL s g k c d).1.held c.owner = some ch ∧ d ∈ ch.devices := by
+  unfold admitL at h ⊢
+  split at h
+  · next hg =>
+    rw [if_pos hg]
+    exact ⟨hg, admitted_listed s k c d h⟩
+  · simp at h
+
+theorem sweepL_inv (s : St) (g : Key → Bool) (hi : Inv s) : Inv (sweepL s g) := by
+  intro x hx
+  simp only [sweepL, List.mem_filter] at hx
+  exact hi x hx.1
+
+/-- After a sweep, every live guest is one the ledger grants. -/
+theorem sweepL_granted (s : St) (g : Key → Bool) : ∀ x ∈ (sweepL s g).guests, g x.1 = true := by
+  intro x hx
+  simp only [sweepL, List.mem_filter] at hx
+  exact hx.2
 
 end Transport.RelayGuests

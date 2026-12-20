@@ -404,6 +404,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                     // beside the key, outside the piece store
                     cfg.key_file.parent().map(|d| d.join("relay-chains")),
                 );
+                // guests by the signed guests ledger the keeper holds; with no
+                // keeper, no guests
+                let gate = match &keeper {
+                    Some(k) => gate.with_guests(k.clone()),
+                    None => gate,
+                };
                 let _ = relay_gate.set(gate.clone());
                 let kicked = servers.clone();
                 gate.on_kick(Arc::new(move |k| {

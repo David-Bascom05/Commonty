@@ -51,6 +51,8 @@ pub const SKEW: u64 = 300;
 pub const RATE: u32 = 120;
 
 type Key = [u8; 32];
+// the ledger as held: its version, the guests, the signed record
+type Held = (u64, Guests, String);
 
 // the ledger as the names key signs it (commonty-network's `kept::Ledger`)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,10 +106,10 @@ struct Stored {
 #[derive(Default, Debug)]
 pub struct Book {
     // None: not read yet; Some(None): nothing stored
-    held: Option<Option<(u64, Guests, String)>>,
+    held: Option<Option<Held>>,
     rate: BTreeMap<Key, (u64, u32)>,
     // while reading: KEY's value, and the rows with their values
-    base: Option<Option<(u64, Guests, String)>>,
+    base: Option<Option<Held>>,
     rows: Option<Vec<(String, String)>>,
     // grants or invites read from KEY as kept before rows: all written to
     // rows at the next settle, and KEY then without them
@@ -172,7 +174,7 @@ impl Book {
 
     // the ledger once KEY and the rows are read; else what to read: keys,
     // and whether to list the rows
-    fn ready(&mut self) -> Result<Option<(u64, Guests, String)>, (Vec<String>, bool)> {
+    fn ready(&mut self) -> Result<Option<Held>, (Vec<String>, bool)> {
         if let Some(h) = &self.held {
             return Ok(h.clone());
         }
@@ -210,6 +212,12 @@ fn json<T: Serialize>(v: &T) -> Result<String, Failure> {
 
 fn kept_bytes(g: &Guests) -> usize {
     serde_json::to_string(&ledger(0, g)).map_or(usize::MAX / 4, |s| s.len()) * 5 / 2
+}
+
+// only an accept grows what KEY keeps, and only an accept waits for room:
+// invites live in rows, and revoke, cancel and leave only take away
+fn waits_for_room(a: &Action, g: &Guests) -> bool {
+    matches!(a, Action::Accept { .. }) && kept_bytes(g) >= MOST_KEPT_BYTES
 }
 
 /// One step as a device sends it.
@@ -353,7 +361,7 @@ impl Service {
     }
 
     // the ledger held, or what to read first
-    fn guests_held(&mut self) -> Result<Option<(u64, Guests, String)>, Box<Reply>> {
+    fn guests_held(&mut self) -> Result<Option<Held>, Box<Reply>> {
         match self.guestbook.ready() {
             Ok(h) => Ok(h),
             Err((need, list)) => {
@@ -519,8 +527,7 @@ impl Service {
         }
         // the Worker's time, never going back
         let step = Step { signer: account, action: act, at: now.max(g.now) };
-        // only an accept grows what KEY keeps; revoke, cancel and leave never wait
-        if matches!(step.action, Action::Accept { .. }) && kept_bytes(&g) >= MOST_KEPT_BYTES {
+        if waits_for_room(&step.action, &g) {
             return Ok(Reply::error(503, "the guests ledger needs pages before it takes more guests"));
         }
         rules::apply(&mut g, &Facts { st: &st, orgs: orgs.clone() }, &step).map_err(|e| Failure::Access(format!("{e:?}")))?;
@@ -574,6 +581,49 @@ mod tests {
         let st = Stored { invites: vec![], grants: vec![], ..old };
         let kept = serde_json::to_string(&st).unwrap();
         assert!(!kept.contains("invites") && !kept.contains("grants"));
+    }
+
+    // invites and grants the ledger lets go (run out, or their inviter
+    // gone) leave their rows: nothing of them is kept
+    #[test]
+    fn invites_and_grants_that_go_leave_their_rows() {
+        let mut s = Service::new([7; 32], vec![]);
+        s.set_mail(Some(crate::mailside::MailSide {
+            names: ed25519_dalek::SigningKey::from_bytes(&[91; 32]),
+            users: ed25519_dalek::SigningKey::from_bytes(&[92; 32]),
+            link_origin: String::new(),
+        }));
+        let i = Invite { token: [0x22; 32], thing: "game:x".into(), by: [1; 32], expires: 50 };
+        let x = Grant { guest: [2; 32], thing: "game:x".into(), by: [1; 32], at: 1 };
+        let g = Guests { guests: vec![Guest { key: [2; 32], name: "gus".into(), joined: 1 }], grants: vec![x.clone()], invites: vec![i.clone()], now: 1 };
+        s.guestbook.held = Some(Some((1, g.clone(), String::new())));
+        let r = s.guests_settle(1, g, String::new(), BTreeMap::new(), 100, false).unwrap();
+        assert!(r.writes.delete.contains(&invite_row(&i)) && r.writes.delete.contains(&grant_row(&x)), "{:?}", r.writes.delete);
+        let (_, held, _) = s.guestbook.held.clone().flatten().unwrap();
+        assert!(held.invites.is_empty() && held.grants.is_empty());
+    }
+
+    // a ledger past its room: an accept waits, nothing else does
+    #[test]
+    fn only_an_accept_waits_for_room() {
+        let mut g = Guests::default();
+        for n in 0..4000u32 {
+            let mut k = [3; 32];
+            k[..4].copy_from_slice(&n.to_le_bytes());
+            g.guests.push(Guest { key: k, name: format!("guest number {n}"), joined: 1 });
+            g.grants.push(Grant { guest: k, thing: format!("game:{n:064x}:server"), by: [1; 32], at: 1 });
+        }
+        assert!(kept_bytes(&g) >= MOST_KEPT_BYTES);
+        assert!(waits_for_room(&Action::Accept { token: [9; 32], name: "x".into(), proof: [0; 64] }, &g));
+        for a in [
+            Action::Invite { thing: "game:x".into(), token: [9; 32] },
+            Action::Revoke { guest: [3; 32], thing: "game:x".into() },
+            Action::CancelInvite { token: [9; 32] },
+            Action::Leave { thing: None },
+        ] {
+            assert!(!waits_for_room(&a, &g), "{a:?}");
+        }
+        assert!(!waits_for_room(&Action::Accept { token: [9; 32], name: "x".into(), proof: [0; 64] }, &Guests::default()));
     }
 
     // with many grants, the steps that take away still apply, and none of

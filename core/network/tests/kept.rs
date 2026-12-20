@@ -451,6 +451,11 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     }
     let game = |k: &Keeper| k.networks(now()).into_iter().find(|n| n.kind == Kind::Game).unwrap();
     assert!(game(&k).carries(&nk(gus.device())), "gus reaches alice's server");
+    // what a box's relay asks of a guest's key: the ledger's grant to the
+    // account whose chain lists it, for that thing only
+    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &craft), Some(true));
+    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &commonty_accounts_guests::game_thing(&w.alice.id(), "other")), Some(false));
+    assert_eq!(k.guest_reaches(&nk(w.alice.device()).0, &craft), Some(false));
     // what the Worker serves a member's device is the same ledger, unchanged
     assert_eq!(w.u.guests_ledger(&w.alice.id(), w.alice.device()).unwrap(), ledger);
     // guests' names and grants go to no one else: not unsigned, not the old
@@ -469,9 +474,11 @@ fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
     assert!(w.u.guests_ledger(&w.alice.id(), w.bob.device()).is_err(), "only the account's own device");
     assert_eq!(k.take(&[rec], now()).1, vec![Refused::Stale]);
     // revoked: the next version, and gus is off at once
-    let after = w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Revoke { guest: hex::encode(gus.id()), thing: craft }).unwrap();
+    let after = w.u.guest_step(&w.alice.id(), w.alice.device(), &G::Revoke { guest: hex::encode(gus.id()), thing: craft.clone() }).unwrap();
     assert!(k.take(&[after.to_string().into_bytes()], now()).1.is_empty());
     assert!(!game(&k).carries(&nk(gus.device())));
+    assert_eq!(k.guest_reaches(&nk(gus.device()).0, &craft), Some(false));
+    assert_eq!(w.keeper().guest_reaches(&nk(gus.device()).0, &craft), None, "no ledger held, no answer");
 }
 
 // One member signing list after list fills only their own servers' room:

@@ -752,8 +752,12 @@ Built:
 - Guests' names in the names log (`InviteGuest`, a guest's claim, `Close`;
   the account's kind `Guest`, by its inviter), at the users Worker
   (`invite-guest`, `close`) with no address kept for a guest, guests
-  marked in the names table and refused by the mail Worker. The guests'
-  things ledger (`core/accounts/guests`) is not wired to the Worker yet.
+  marked in the names table and refused by the mail Worker; guest claims
+  paced in the Worker's memory (`limits.rs`, inside the batch that applies
+  them). The guests' things ledger (`core/accounts/guests`) at the users
+  Worker (`guestbook.rs`, `POST /v1/guests`, `POST /v1/guests/read`): each
+  open invite and each grant in a row of its own, gone rows deleted, the
+  ledger signed whole by the names key; only an accept waits for room.
 - Access records at the users Worker (`core/accounts/worker/src/orgs.rs`,
   `POST /v1/access`, `GET /v1/access/<id>`, `POST /v1/access/mine`):
   checked with the same rules, each change signed with the names log's place

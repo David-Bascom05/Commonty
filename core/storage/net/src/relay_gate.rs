@@ -24,14 +24,13 @@
 // signature over the guest's own key (commonty_accounts_guests::prove). A
 // guest is served while the inviter is a member, the signing device is in
 // the newest chain held for the inviter's account, and the pass has not run
-// out; one key per invite, and at most MOST_GUESTS keys per inviter at once
-// until the guests ledger is wired here (games.md has no cap on guests: this
-// bounds only what one inviter's passes hold of the relay meanwhile).
-// A pass lives a day at most (MOST_PASS): the inviter's device signs it
-// again while the guest still reaches the thing, so a guest taken off, or a
-// link withdrawn, stops being served within the day without any word to the
-// relay. Where the guests ledger is read (`GuestLedger`), its word counts
-// at once: a guest it does not hold is refused and swept out.
+// out; one key per invite; and the guests ledger the box holds (the names
+// key's signed record, kept by commonty-network's Keeper, `GuestLedger`)
+// grants the pass's thing to a guest whose newest chain lists the key. A
+// gate with no ledger serves no guest. The ledger's word counts at once: a
+// guest taken off is refused and swept out at the next pass. A pass lives a
+// day at most (MOST_PASS): the inviter's device signs it again while the
+// guest still reaches the thing.
 // The relay cannot hold a guest to its host box (iroh's relay forwards to
 // any key, with no hook per packet): the host box's own check of the guest
 // key, end to end, is what keeps a guest to what it was invited to.
@@ -48,26 +47,29 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Who {
     Box,
     Device(Key),
     // a guest: its inviter's account, the device that signed, the invite's
-    // link key, and until when
-    Guest { inviter: Key, device: Key, link: Key, until: u64 },
+    // link key and thing, and until when
+    Guest { inviter: Key, device: Key, link: Key, thing: Arc<str>, until: u64 },
 }
 
-// guest keys one member's invites bring in at once
-pub const MOST_GUESTS: usize = 20;
 // the longest a pass may run: a day, signed again while the grant holds
 pub const MOST_PASS: u64 = 24 * 60 * 60;
 
-// The guests ledger's word (commonty_accounts_guests, in the users Worker
-// once it orders guests' steps): whether `guest` still reaches what the
-// invite with link key `link` granted, the link not withdrawn and the guest
-// not taken off. None when it cannot be read: then the guest is not served.
+// The guests ledger's word: whether it grants `thing` to a guest whose
+// newest chain lists the device key `guest`. None when no ledger is held:
+// then the guest is not served.
 pub trait GuestLedger: Send + Sync {
-    fn holds(&self, guest: &Key, link: &Key) -> Option<bool>;
+    fn reaches(&self, guest: &Key, thing: &str) -> Option<bool>;
+}
+
+impl GuestLedger for commonty_network::kept::Keeper {
+    fn reaches(&self, guest: &Key, thing: &str) -> Option<bool> {
+        self.guest_reaches(guest, thing)
+    }
 }
 const GUEST_PREFIX: &str = "guest.";
 
@@ -162,7 +164,7 @@ struct State {
 pub struct RelayGate {
     pub boxes: Arc<Roster>,
     pub members: Option<Arc<RootGate>>,
-    // the guests ledger, where one is read
+    // the guests ledger: none, no guests
     guests: Option<Arc<dyn GuestLedger>>,
     // the owners' spaces on this box, where their accounts are kept
     pub store: Option<Arc<dyn PieceStore>>,
@@ -212,7 +214,7 @@ impl RelayGate {
         })
     }
 
-    // guests held to the ledger's word as well as their passes
+    // guests served, held to the ledger's word as well as their passes
     pub fn with_guests(self: Arc<Self>, ledger: Arc<dyn GuestLedger>) -> Arc<RelayGate> {
         let mut g = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("the gate is set up before it is shared"));
         g.guests = Some(ledger);
@@ -252,21 +254,21 @@ impl RelayGate {
         g.member(&a.owner, t) && !g.refuses(&a.owner, &a.root(), t)
     }
 
-    fn allowed(&self, s: &State, key: &NodeKey, who: Who) -> bool {
+    fn allowed(&self, s: &State, key: &NodeKey, who: &Who) -> bool {
         match who {
             Who::Box => self.boxes.get(key).is_some(),
             Who::Device(o) => {
-                !s.unreadable.contains(&o)
-                    && s.chains.get(&o).is_some_and(|a| names(a, key) && self.member_now(a))
+                !s.unreadable.contains(o)
+                    && s.chains.get(o).is_some_and(|a| names(a, key) && self.member_now(a))
             }
             // the signing device in the inviter's newest chain, the pass
-            // not run out, its invite on this key alone
-            Who::Guest { inviter, device, link, until } => {
-                !s.unreadable.contains(&inviter)
-                    && now() < until
-                    && s.chains.get(&inviter).is_some_and(|a| names(a, &NodeKey(device)) && self.member_now(a))
-                    && s.links.get(&link).is_none_or(|(k, _)| k == key)
-                    && self.guests.as_ref().is_none_or(|l| l.holds(&key.0, &link) == Some(true))
+            // not run out, its invite on this key alone, its thing granted
+            Who::Guest { inviter, device, link, thing, until } => {
+                !s.unreadable.contains(inviter)
+                    && now() < *until
+                    && s.chains.get(inviter).is_some_and(|a| names(a, &NodeKey(*device)) && self.member_now(a))
+                    && s.links.get(link).is_none_or(|(k, _)| k == key)
+                    && self.guests.as_ref().is_some_and(|l| l.reaches(&key.0, thing) == Some(true))
             }
         }
     }
@@ -280,7 +282,7 @@ impl RelayGate {
         let refused: Vec<NodeKey> = s
             .live
             .iter()
-            .filter(|(k, (who, _))| !self.allowed(&s, k, *who))
+            .filter(|(k, (who, _))| !self.allowed(&s, k, who))
             .map(|(k, _)| *k)
             .collect();
         let kick = s.kick.clone();
@@ -390,7 +392,7 @@ impl RelayGate {
         }
         let who = Who::Device(owner);
         let mut s = self.state();
-        let ok = self.allowed(&s, key, who);
+        let ok = self.allowed(&s, key, &who);
         if ok {
             s.live.entry(*key).or_insert((who, 0)).1 += 1;
         }
@@ -420,14 +422,9 @@ impl RelayGate {
         if self.take_in(&inviter, Some(shown)) {
             self.sweep();
         }
-        let who = Who::Guest { inviter, device: pass.device, link: pass.link, until: pass.until };
+        let who = Who::Guest { inviter, device: pass.device, link: pass.link, thing: pass.thing.as_str().into(), until: pass.until };
         let mut s = self.state();
-        let others = s
-            .live
-            .iter()
-            .filter(|(k, (w, _))| *k != key && matches!(w, Who::Guest { inviter: i, .. } if *i == inviter))
-            .count();
-        let ok = others < MOST_GUESTS && self.allowed(&s, key, who);
+        let ok = self.allowed(&s, key, &who);
         if ok {
             let l = s.links.entry(pass.link).or_insert((*key, pass.until));
             l.1 = l.1.max(pass.until);
@@ -466,7 +463,7 @@ impl Admit for RelayGate {
         Box::pin(async move {
             {
                 let mut s = self.state();
-                if self.allowed(&s, key, Who::Box) {
+                if self.allowed(&s, key, &Who::Box) {
                     s.live.entry(*key).or_insert((Who::Box, 0)).1 += 1;
                     return true;
                 }
@@ -512,7 +509,7 @@ mod tests {
         let t = now();
         {
             let mut s = gate.state();
-            s.live.insert(live, (Who::Guest { inviter: [9; 32], device: [8; 32], link: [1; 32], until: t - 1 }, 1));
+            s.live.insert(live, (Who::Guest { inviter: [9; 32], device: [8; 32], link: [1; 32], thing: "game:x".into(), until: t - 1 }, 1));
             s.links.insert([1; 32], (live, t - 1));
             s.links.insert([2; 32], (gone, t - 1));
             s.links.insert([3; 32], (fresh, t + 3600));

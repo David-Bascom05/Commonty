@@ -87,6 +87,9 @@ fn links_expire_and_are_not_capped() {
         invite(&mut s, 1, "game:a", 120 + t, 2).unwrap();
     }
     assert_eq!(invite(&mut s, 2, "game:b", 100, 2), Err(Refused::TokenInUse));
+    // a link run out is dropped, not kept
+    tidy(&mut s, &F, 1 + INVITE_LIFE);
+    assert!(!s.invites.iter().any(|i| i.token == lock(100)) && s.invites.len() == 60);
 }
 
 #[test]
