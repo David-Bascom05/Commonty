@@ -76,7 +76,7 @@ fn fleet(args: &[String]) -> Result<(), String> {
             // it, the same on every device of the owner's that names it
             let label = home.ok_or("--home <name>")?;
             // an empty name hands the box back to the home the boxes saw
-            let home = if label.is_empty() { String::new() } else { commonty_storage::homes::label(&c.owner(), &label) };
+            let home = if label.is_empty() { String::new() } else { c.home_label(&label) };
             let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
             let signer = c.device_key();
             let named = commonty_storage::locate::Named {

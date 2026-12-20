@@ -3165,3 +3165,52 @@ fn only_the_fleet_owners_devices_name_homes_on_the_boxes() {
     assert_eq!(book.named.len(), 1);
     assert!(!serde_json::to_string(&book.to_json()).unwrap().contains("garage"));
 }
+
+// A box counts as seen (for homes) only by a request it truly took: for
+// this box, fresh, answered Ok; never a replay, one meant for another box,
+// one it refused, or the users log anyone may read
+#[test]
+fn only_requests_a_box_took_count_as_seeing_their_sender() {
+    use commonty_storage_net::service::observed;
+    use commonty_storage_net::wire::Request;
+    let w = World::new(2);
+    let me = w.boxes[0].key.verifying_key().to_bytes();
+    let other = w.boxes[1].key.verifying_key().to_bytes();
+    let peer = &w.boxes[1].key;
+    let ask = |op: Op, name: &str, to: [u8; 32], by: &SigningKey| {
+        let mut r = Request::new(op, name, 0, 0, to, vec![]);
+        let frame = r.seal(by, now()).unwrap();
+        let (req, id) = Request::open(&frame).unwrap();
+        (frame, req, id)
+    };
+    let (frame, req, id) = ask(Op::Free, "", me, peer);
+    let answer = w.boxes[0].server.handle(&frame);
+    assert!(observed(&req, &answer, &me, &id), "a request taken");
+    // the same frame again: a replay, refused as stale
+    let again = w.boxes[0].server.handle(&frame);
+    assert!(!observed(&req, &again, &me, &id), "a replay counted");
+    // meant for another box
+    let (frame, req, id) = ask(Op::Free, "", other, peer);
+    assert!(!observed(&req, &w.boxes[0].server.handle(&frame), &me, &id));
+    // refused: a stranger's
+    let (frame, req, id) = ask(Op::Get, &o("x"), me, &key(77));
+    assert!(!observed(&req, &w.boxes[0].server.handle(&frame), &me, &id));
+    // the users log, served to anyone before the checks
+    let (frame, req, id) = ask(Op::Get, commonty_storage_net::server::USERS_LOG, me, peer);
+    assert!(!observed(&req, &w.boxes[0].server.handle(&frame), &me, &id));
+}
+
+// a name from an owner this box no longer serves counts for nothing
+#[test]
+fn a_removed_owners_names_count_for_nothing() {
+    use commonty_storage::locate::{home_message, Named};
+    let w = World::new(1);
+    let owner = owner_signer(&w.keys);
+    let b = w.boxes[0].key.verifying_key().to_bytes();
+    let at = now() * 1000;
+    let home = "ab".repeat(16);
+    let n = Named { box_key: b, home: home.clone(), at, signer: owner.verifying_key().to_bytes(), sig: KeySigner::sign(&owner, home_message(&b, &home, at).as_bytes()) };
+    assert!(w.boxes[0].server.fleet_named_ok(&n));
+    w.boxes[0].removed.note(&[w.keys.owner()], now()).unwrap();
+    assert!(!w.boxes[0].server.fleet_named_ok(&n));
+}

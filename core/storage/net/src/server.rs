@@ -381,7 +381,9 @@ impl PieceServer {
     // owner (the owners this box's own sealed settings list): homes are
     // automatic, and one member's word never moves everyone's pieces
     pub fn fleet_named_ok(&self, n: &commonty_storage::locate::Named) -> bool {
-        self.owners.iter().any(|o| n.valid(&self.signers_now(o)))
+        // an owner this box still serves (never one removed), by its signers
+        // now (a revoked device, or a root rotated away, signs nothing)
+        self.owners.iter().filter(|o| self.serves(o)).any(|o| n.valid(&self.signers_now(o)))
     }
 
     fn signs_for_any(&self, from: &Key) -> bool {

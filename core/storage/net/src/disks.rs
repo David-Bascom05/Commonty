@@ -184,6 +184,10 @@ impl Handle for DiskServers {
                 None => Answer::status(Status::Failed, "no disk is up").seal(&self.key, &id),
             };
         }
+        // a request for another box is answered as such, whatever its disk
+        if req.to != self.key.verifying_key().to_bytes() {
+            return Answer::status(Status::Refused, "meant for another box").seal(&self.key, &id);
+        }
         match self.disks.iter().find(|(d, _)| *d == req.disk) {
             Some((d, Some(s))) if self.up(*d) => s.answer_opened(&req, &id),
             Some(_) => Answer::status(Status::Failed, "that disk is down").seal(&self.key, &id),

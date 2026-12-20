@@ -24,10 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub type Key = [u8; 32];
 
 // what an owner's device gives the boxes for its own name of a home: a
-// keyed hash of the name under the owner's key, the same on all its devices,
-// telling nobody else the name
-pub fn label(owner: &Key, name: &str) -> String {
-    let k = blake3::derive_key("commonty home label v1", owner);
+// keyed hash of the name under a secret only the owner's devices hold (the
+// catalog's naming key, Client::home_label), the same on all of them, so
+// nobody else can tell the name or test a guess
+pub fn label(secret: &Key, name: &str) -> String {
+    let k = blake3::derive_key("commonty home label v1", secret);
     hex(&blake3::keyed_hash(&k, name.as_bytes()).as_bytes()[..16])
 }
 
@@ -307,6 +308,17 @@ mod tests {
         let lie = say(Kind::Same, 3, 1, Some(2), t);
         let h = compute(&[honest[0].clone(), honest[1].clone(), lie], &all(3), t);
         assert_eq!(h[&pk(1)], h[&pk(2)]);
+    }
+
+    // a label is keyed by the owner's secret: another key, a public key
+    // included, makes another, so a guess at the name cannot be tested
+    #[test]
+    fn a_label_tells_nothing_without_the_owners_secret() {
+        let (secret, public) = ([3; 32], pk(3));
+        assert_eq!(label(&secret, "garage"), label(&secret, "garage"));
+        assert_ne!(label(&secret, "garage"), label(&secret, "attic"));
+        assert_ne!(label(&secret, "garage"), label(&public, "garage"));
+        assert!(!label(&secret, "garage").contains("garage"));
     }
 
     // statements kept: the newest of each fact, listed boxes only, at most

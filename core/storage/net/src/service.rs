@@ -55,9 +55,7 @@ pub async fn direct_observed(
         Arc::new(move |frame: &[u8], from: std::net::SocketAddr| {
             let answer = server.handle(frame);
             if let Ok((req, id)) = crate::wire::Request::open(frame) {
-                let taken = crate::wire::Answer::open(&answer, &me, &id)
-                    .is_ok_and(|a| !matches!(a.status, crate::wire::Status::Refused | crate::wire::Status::Bad | crate::wire::Status::Stale));
-                if taken && listed.has(&req.from) {
+                if observed(&req, &answer, &me, &id) && listed.has(&req.from) {
                     observer.note(req.from, from, now());
                 }
             }
@@ -65,6 +63,16 @@ pub async fn direct_observed(
         }),
     )
     .await
+}
+
+// Whether an answered request counts as the box that signed it being seen:
+// for this box, answered Ok (so it passed the box's destination, freshness
+// and role checks, a replay never does), and not the users log, which is
+// served to anyone before those checks
+pub fn observed(req: &crate::wire::Request, answer: &[u8], me: &Key, id: &[u8; 32]) -> bool {
+    req.to == *me
+        && req.name != crate::server::USERS_LOG
+        && crate::wire::Answer::open(answer, me, id).is_ok_and(|a| a.status == crate::wire::Status::Ok)
 }
 
 // The relay leg: the box dials out (it is behind a home router), proves its
@@ -618,9 +626,12 @@ impl Repairer {
         let (homes, named) = self.listed.as_ref().map(|l| l.homes()).unwrap_or_default();
         // a name counts only from the fleet owner's devices (the owners the
         // box's sealed settings list), never another member's
+        // the book's names are checked already (Listed::homes, by the piece
+        // server's fleet_named_ok); again here, never an owner removed
         let signers: Vec<Signers> = self
             .owners
             .iter()
+            .filter(|o| !self.removed.has(o))
             .map(|o| signers_in(&Scoped::new(self.stores[0].clone(), o), o))
             .collect();
         let t = now();

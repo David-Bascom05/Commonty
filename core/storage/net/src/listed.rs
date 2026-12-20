@@ -139,6 +139,8 @@ impl Listed {
         let keys = self.known();
         let mut book = self.book.read().unwrap_or_else(|e| e.into_inner()).current(now());
         book.keep_only(&keys);
+        // names checked again: an owner removed or a device revoked since
+        self.names_allowed(&mut book.named);
         book
     }
 

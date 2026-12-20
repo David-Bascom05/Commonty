@@ -2350,6 +2350,12 @@ impl Client {
         Ok(())
     }
 
+    // the opaque label for this owner's own name of a home (homes::label),
+    // keyed by a secret only the owner's devices hold
+    pub fn home_label(&self, name: &str) -> String {
+        crate::homes::label(self.ring.naming(), name)
+    }
+
     pub fn observed_homes(&self) -> &std::collections::BTreeMap<[u8; 32], String> {
         &self.observed
     }
