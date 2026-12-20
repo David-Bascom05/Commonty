@@ -423,7 +423,7 @@ Built:
   servers, and a server's page (address and how to join, Start and Stop,
   then Players with guest invites, Settings with auto-stop and the backup
   period, Chip in, Worlds with Back up now, Mods, Console). Covers are
-  fetched and kept by `app/tauri/src/games.rs`, served to the page as
+  fetched and kept by `app/tauri/src/games_covers.rs`, served to the page as
   `photo:` `games/gc/<store id>`. The walk holds David's targets, failing:
   the library painted within 100 ms of the tap with every tile named, a
   search keystroke within a frame, a ribbon within 50 ms, a server's page
