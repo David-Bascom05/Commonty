@@ -224,6 +224,7 @@ impl Worker {
                     vouch_sig: [0; 64],
                 }),
             },
+            room: None,
         })
     }
 

@@ -67,8 +67,9 @@ pub struct Challenge {
     pub subject: String,
     pub nonce: String,
     pub expires: u64,
-    /// the network the request came from (glue.rs, observed_source)
-    #[serde(default)]
+    /// the network the request came from (glue.rs, observed_source): in
+    /// memory only, never saved
+    #[serde(skip)]
     pub source: String,
 }
 /// Challenges waiting at once, from one network source and in all: they are

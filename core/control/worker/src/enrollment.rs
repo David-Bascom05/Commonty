@@ -45,7 +45,6 @@ impl Engine {
         &mut self,
         deployment: &Deployment,
         request: &ClientRequest,
-        home: &str,
         now: u64,
         signer: &ed25519_dalek::SigningKey,
     ) -> Result<Envelope, String> {
@@ -69,7 +68,6 @@ impl Engine {
             || m.id == 0
             || m.epoch == 0
             || m.capabilities.len() > 64
-            || home.len() > 64
             || m.architecture.len() > 32
             || !m.capacity.named.is_empty()
             || !m.headroom.named.is_empty()
@@ -149,7 +147,7 @@ impl Engine {
                     name: m.box_name.clone(),
                     endpoint: Some(m.endpoint.clone()),
                     origins: BTreeMap::new(),
-                    home: home.into(),
+                    legacy_home: Default::default(),
                     architecture: m.architecture.clone(),
                     capabilities: m.capabilities.clone(),
                     capacity: m.capacity,
@@ -175,9 +173,16 @@ impl Engine {
                         .into(),
                 );
             }
+            // a joined box's tunnel is a front door for every public site,
+            // whether it holds a copy or not (docs/design/addresses.md)
+            let public: Vec<u64> = e.state.services.values()
+                .filter(|s| s.contract.mode != crate::contracts::Mode::Job && s.contract.data == crate::contracts::DataClass::PublicVerified)
+                .map(|s| s.contract.id)
+                .collect();
+            let node = e.state.nodes.get_mut(&m.id).ok_or("box missing")?;
             node.origins = match pin {
                 Some(p) => p.origins.clone(),
-                None => node.installed.keys().map(|id| (*id, m.endpoint.clone())).collect(),
+                None => node.installed.keys().chain(public.iter()).map(|id| (*id, m.endpoint.clone())).collect(),
             };
             e.reconcile(now)?;
             let reply = e.reply(

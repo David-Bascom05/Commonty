@@ -31,8 +31,11 @@ pub struct Node {
     pub endpoint: Option<String>,
     #[serde(default)]
     pub origins: BTreeMap<u64, String>,
-    /// Coarse observed home, never an owner/group identity or trust label.
-    pub home: String,
+    /// A home this box was once said to be in, read from older state and
+    /// dropped: the controller keeps no home for a box and places nothing
+    /// spread over homes (docs/design/addresses.md, Copies across homes)
+    #[serde(default, skip_serializing, rename = "home")]
+    pub legacy_home: serde::de::IgnoredAny,
     pub architecture: String,
     pub capabilities: Vec<String>,
     pub capacity: ResourceRequest,
@@ -1093,6 +1096,22 @@ impl State {
             if service.contract.mode == Mode::Job {
                 continue;
             }
+            // a service that runs more than once is placed by the boxes
+            // themselves, across homes, from what they see of each other
+            // (commonty_storage_net::copies): the controller holds no
+            // placement of it, and what it placed before is let go
+            if service.contract.mode == Mode::Replicated {
+                let placed: Vec<u64> = self
+                    .assignments
+                    .values()
+                    .filter(|a| a.service == id && a.desired)
+                    .map(|a| a.id)
+                    .collect();
+                for a in placed {
+                    self.retire(a, "placed by the boxes")?;
+                }
+                continue;
+            }
             let active: Vec<_> = self
                 .assignments
                 .values()
@@ -1120,10 +1139,6 @@ impl State {
                 if current.len() as u64 >= wanted {
                     break;
                 }
-                let homes: BTreeSet<_> = current
-                    .iter()
-                    .filter_map(|a| self.nodes.get(&a.box_id).map(|n| n.home.clone()))
-                    .collect();
                 let mut best: Option<&Node> = None;
                 let mut reason = "no eligible capacity".to_string();
                 for node in self.nodes.values() {
@@ -1145,16 +1160,7 @@ impl State {
                         reason = why;
                         continue;
                     }
-                    if best.is_none_or(|old| {
-                        core::prefer(
-                            false,
-                            !homes.contains(&node.home),
-                            node.id,
-                            false,
-                            !homes.contains(&old.home),
-                            old.id,
-                        )
-                    }) {
+                    if best.is_none_or(|old| core::prefer(false, false, node.id, false, false, old.id)) {
                         best = Some(node);
                     }
                 }
@@ -1167,29 +1173,6 @@ impl State {
                         self.queued.insert(id, reason);
                         break;
                     }
-                }
-            }
-            // a service that runs more than once says so when it runs on
-            // fewer boxes, or fewer homes, than it should (control-plane.md:
-            // two boxes in one home are not two homes' independence)
-            if service.contract.mode == Mode::Replicated && wanted >= 2 {
-                let on: Vec<&Assignment> = self
-                    .assignments
-                    .values()
-                    .filter(|a| a.service == id && a.desired)
-                    .collect();
-                let homes: BTreeSet<_> = on
-                    .iter()
-                    .filter_map(|a| self.nodes.get(&a.box_id).map(|n| n.home.clone()))
-                    .collect();
-                if (on.len() as u64) < wanted {
-                    let why = self.queued.get(&id).cloned().unwrap_or_default();
-                    self.queued.insert(
-                        id,
-                        format!("reduced redundancy: {} of {wanted} instances ({why})", on.len()),
-                    );
-                } else if homes.len() < 2 {
-                    self.queued.insert(id, "reduced redundancy: every instance in one home".into());
                 }
             }
         }

@@ -11,7 +11,7 @@ allowed='
 workers/unlock/worker.js 1 tags under the box'"'"'s place, never kept
 workers/storage/worker.js 2 the slot ration in memory, the relay voucher (none kept)
 core/accounts/worker/src/glue.rs 1 password logins counted per source, in memory
-core/control/worker/src/glue.rs 2 homes and join-code sources (until placement leaves it)
+core/control/worker/src/glue.rs 1 join-code and challenge sources, counted in memory only
 core/git/box/src/http.rs 1 a box behind its tunnel, rate limits in memory; not a Worker
 '
 failed=0

@@ -2081,6 +2081,7 @@ dependencies = [
  "iroh",
  "rcgen",
  "rustls",
+ "serde_json",
  "tempfile",
  "tokio",
  "tokio-tungstenite",

@@ -132,6 +132,10 @@ pub struct BoxConfig {
     pub compute_wake: Option<PathBuf>,
     #[serde(default)]
     pub compute_game: Option<PathBuf>,
+    // copies across homes (copies.rs): the fleet services this box can run,
+    // its room, its front door. None: it places and holds no copies
+    #[serde(default)]
+    pub copies: Option<crate::copies::CopiesConfig>,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]

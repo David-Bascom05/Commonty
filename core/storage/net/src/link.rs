@@ -99,7 +99,7 @@ pub async fn serve_with(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
 ) {
-    serve_all(transport, server, role, feed, None, None, None, None, None).await
+    serve_all(transport, server, role, feed, None, None, None, None, None, Vec::new()).await
 }
 
 // What answers another protocol on a connection (convert.rs: a device's
@@ -118,6 +118,8 @@ pub async fn serve_all(
     compute_now: Option<Other>,
     game: Option<Other>,
     observer: Option<Arc<crate::observe::Observer>>,
+    // other protocols, each answered by its own (copies: replica.rs, front.rs)
+    extra: Vec<(&'static [u8], Other)>,
 ) {
     while let Some(conn) = transport.accept().await {
         // a key let in only because a private network carries it takes that
@@ -172,6 +174,10 @@ pub async fn serve_all(
                 }
                 None => conn.close("no feed here"),
             }
+            continue;
+        }
+        if let Some((_, answer)) = extra.iter().find(|(a, _)| *a == conn.alpn()) {
+            tokio::spawn(answer(conn));
             continue;
         }
         if conn.alpn() == crate::relay_check::CHECK_ALPN && conn.peer().kind == Kind::Box {

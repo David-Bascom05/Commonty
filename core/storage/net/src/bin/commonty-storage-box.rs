@@ -266,6 +266,40 @@ fn run(cli: Cli) -> Result<(), Error> {
                 listed.set_names_ok(Arc::new(move |n| first.fleet_named_ok(n)));
             }
             let server: Arc<dyn Handle> = Arc::new(boxed);
+            // copies across homes (copies.rs): this box's room, the fleet
+            // services it runs where the book names it, members' copies
+            let copies = cfg.copies.clone().map(|c| {
+                let copies = commonty_storage_net::copies::Copies::new(
+                    Arc::new(key.clone()),
+                    listed.clone(),
+                    c,
+                    owners.clone(),
+                    cfg.key_file.parent().map(PathBuf::from),
+                );
+                for s in &disk_servers {
+                    let _ = s.copies.set(copies.clone());
+                }
+                let again = copies.clone();
+                let every = Duration::from_secs(again.cfg.every.clamp(5, 600));
+                let puller = repairers.iter().find(|r| r.0 == 0).map(|r| r.2.clone());
+                std::thread::spawn(move || {
+                    let mut last_pull = std::time::Instant::now();
+                    loop {
+                        let run = again.round();
+                        eprintln!("copies: running {run:?}");
+                        // rooms run out in an hour: the book is pulled every
+                        // five minutes while this box places copies
+                        if last_pull.elapsed() >= Duration::from_secs(300) {
+                            if let Some(p) = &puller {
+                                p.pull_book();
+                            }
+                            last_pull = std::time::Instant::now();
+                        }
+                        std::thread::sleep(every);
+                    }
+                });
+                copies
+            });
             // the fleet's boxes, as the settings and the signed boxes list name
             // them: whom the transport and the relay take as boxes
             let mut named: Vec<(String, [u8; 32])> = cfg
@@ -481,6 +515,10 @@ fn run(cli: Cli) -> Result<(), Error> {
                 if keeper.is_some() && cfg.compute_game.is_some() {
                     c.alpns.push(commonty_storage_net::game::ALPN.to_vec());
                 }
+                if copies.is_some() {
+                    c.alpns.push(commonty_storage_net::replica::ALPN.to_vec());
+                    c.alpns.push(commonty_storage_net::front::ALPN.to_vec());
+                }
                 c.relays = cfg.via.clone();
                 let port = commonty_storage_net::link::PORT;
                 c.bind = vec![([0, 0, 0, 0], port).into(), (std::net::Ipv6Addr::UNSPECIFIED, port).into()];
@@ -629,7 +667,31 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                     _ => None,
                 };
-                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game, Some(observer.clone())));
+                let mut extra: Vec<(&'static [u8], commonty_storage_net::link::Other)> = Vec::new();
+                if let Some(c) = &copies {
+                    // a newer placement passed on by another copy counts as
+                    // the owner's device signed it, by the owner's account here
+                    let first = disk_servers.first().cloned();
+                    let signers: commonty_storage_net::replica::SignersOf = Arc::new(move |o: &[u8; 32]| first.as_ref().map(|s| s.signers_now(o)));
+                    let replicas = commonty_storage_net::replica::Replicas::new(c.clone(), t.clone(), signers, cfg.key_file.parent().map(PathBuf::from));
+                    rt.spawn(replicas.clone().beat());
+                    extra.push((commonty_storage_net::replica::ALPN, Arc::new(move |conn| Box::pin(replicas.clone().answer(conn)))));
+                    let c2 = c.clone();
+                    extra.push((commonty_storage_net::front::ALPN, Arc::new(move |conn| Box::pin(commonty_storage_net::front::answer(c2.clone(), conn)))));
+                    if let Some(at) = c.cfg.front.clone() {
+                        let (c3, t3) = (c.clone(), t.clone() as Arc<dyn commonty_transport::Transport>);
+                        rt.spawn(async move {
+                            match tokio::net::TcpListener::bind(&at).await {
+                                Ok(l) => {
+                                    eprintln!("front door on {at}");
+                                    commonty_storage_net::front::listen(l, c3, Some(t3)).await
+                                }
+                                Err(e) => eprintln!("front door {at}: {e}"),
+                            }
+                        });
+                    }
+                }
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game, Some(observer.clone()), extra));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

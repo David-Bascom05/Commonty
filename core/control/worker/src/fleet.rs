@@ -91,9 +91,12 @@ pub struct Joined {
 pub struct Code {
     pub box_key: String,
     pub expires: u64,
-    #[serde(default)]
+    /// the network sources it was asked from (glue.rs observed_source):
+    /// counted in memory only, never saved, so the controller's state holds
+    /// no address-derived value (docs/design/addresses.md)
+    #[serde(skip)]
     pub home: String,
-    #[serde(default)]
+    #[serde(skip)]
     pub network: String,
 }
 

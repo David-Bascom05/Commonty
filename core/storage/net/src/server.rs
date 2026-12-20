@@ -68,6 +68,8 @@ pub struct PieceServer {
     roles: HashMap<Key, Role>,
     // the boxes the storage Worker signed: peers too, while it lists them
     listed: Option<Arc<crate::listed::Listed>>,
+    // the copies this box places and holds (copies.rs), once they run
+    pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
     nonces: Mutex<HashMap<(Key, [u8; 16]), u64>>,
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
@@ -204,6 +206,7 @@ impl PieceServer {
             checked: Mutex::new(HashMap::new()),
             roles,
             listed: None,
+            copies: std::sync::OnceLock::new(),
             nonces: Mutex::new(HashMap::new()),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
@@ -491,7 +494,7 @@ impl PieceServer {
 
     // who signs for `owner` now: its signers, the root left out once the
     // users log has moved on from it (records as requests)
-    fn signers_now(&self, owner: &Key) -> Signers {
+    pub fn signers_now(&self, owner: &Key) -> Signers {
         let mut s = self.signers(owner);
         if let (Some(root), Some(g)) = (s.root, &self.roots) {
             if !s.devices.contains(&root) {
@@ -650,7 +653,7 @@ impl PieceServer {
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
                     Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => Purpose::CredentialMaintenance,
-                    Op::Put => Purpose::ContentWrite,
+                    Op::Put | Op::Place => Purpose::ContentWrite,
                 }
             };
             if !gate.allows(owner, purpose, now()) {
@@ -721,6 +724,23 @@ impl PieceServer {
             }
             return Answer::ok(Vec::new());
         }
+        // a member's device places one of its services here (copies.rs):
+        // signed by a device of the owner whose space the request names
+        if req.op == Op::Place {
+            let (Some(o), Some(copies)) = (owner, self.copies.get()) else {
+                return Answer::status(Status::Refused, "this box holds no copies");
+            };
+            if inner != "copies" || !self.owner_signs(&o, &req.from) {
+                return Answer::status(Status::Refused, "only the owner's devices place its services");
+            }
+            let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let Some(p) = crate::copies::Placement::from_json(&v["placement"]) else {
+                return Answer::status(Status::Bad, "the body is a signed placement");
+            };
+            let tokens: Vec<String> = v["tokens"].as_array().into_iter().flatten().take(64).filter_map(|t| t.as_str().map(String::from)).collect();
+            let answer = copies.take(p, tokens, &self.signers_now(&o));
+            return Answer::ok(serde_json::to_vec(&answer.to_json()).unwrap_or_default());
+        }
         if req.op == Op::Binding {
             return match &self.binding {
                 Some((name, at, sig)) => Answer::ok(format!("{name}\n{at}\n{sig}").into_bytes()),
@@ -756,7 +776,7 @@ impl PieceServer {
             Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
             Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding | Op::Reach | Op::Home => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -1243,7 +1263,7 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
         (Role::Owner, _) => true,
         // the reach book: boxes of the list; never the Worker, never a stranger
         (Role::Peer, Op::Reach) => true,
-        (_, Op::Reach | Op::Home) => false,
+        (_, Op::Reach | Op::Home | Op::Place) => false,
         (_, Op::Free | Op::Binding | Op::Disks) => true,
         (_, Op::Spot) => under("stripes") || under("ids"),
         // a box reads its siblings' keep records, to refuse an older one of its own

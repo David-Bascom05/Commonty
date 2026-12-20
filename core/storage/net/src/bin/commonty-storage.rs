@@ -51,6 +51,12 @@ fn fleet(args: &[String]) -> Result<(), String> {
         println!("{key}");
         return Ok(());
     }
+    // a member's always-on service placed from this device (copies.rs):
+    // the book from a box, the choice signed here, handed to each box named
+    // off the Cloudflare relay; no Worker hears of it
+    if what == "place" {
+        return place(&c, args);
+    }
     let w = Worker::new(&worker.ok_or("--worker <url>")?, c.device_key());
     w.account(&c.account().encode())?;
     let out = match what.as_str() {
@@ -99,7 +105,7 @@ fn fleet(args: &[String]) -> Result<(), String> {
             }
             serde_json::json!({ "told": told })
         }
-        _ => return Err("fleet owner | fleet status|check|where|home|mine-clear --worker <url>".into()),
+        _ => return Err("fleet owner | fleet place --service <hex> [--want n] [--cpu m] [--memory b] [--mine] | fleet status|check|where|home|mine-clear --worker <url>".into()),
     };
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     Ok(())
@@ -132,6 +138,59 @@ fn fleet(args: &[String]) -> Result<(), String> {
 //       (public_fetch.rs): the planet's record, read straight from Protomaps
 //       and checked against its build list, the glyph pack and its record,
 //       and the index naming them, each signed with the admin key
+fn place(c: &Client, args: &[String]) -> Result<(), String> {
+    use commonty_storage_net::copies::{place_member, Ask, Reached};
+    let (mut service, mut want, mut cpu, mut memory, mut mine_only, mut gen) = (None, 2usize, 100u64, 64u64 << 20, false, None);
+    let mut it = args.iter().skip(2);
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--service" => service = Some(value()?),
+            "--want" => want = value()?.parse().map_err(|_| "--want is a number")?,
+            "--cpu" => cpu = value()?.parse().map_err(|_| "--cpu is millicores")?,
+            "--memory" => memory = value()?.parse().map_err(|_| "--memory is bytes")?,
+            "--mine" => mine_only = true,
+            "--gen" => gen = Some(value()?.parse::<u64>().map_err(|_| "--gen is a number")?),
+            "--dir" | "--worker" => {
+                value()?;
+            }
+            _ => return Err(format!("unknown argument {a}")),
+        }
+    }
+    let service: [u8; 32] = service
+        .as_deref()
+        .and_then(commonty_storage::stripe::unhex)
+        .ok_or("--service <the service's id, 64 hex digits>")?;
+    let worker_key = c.worker_key.ok_or("this device does not know the storage Worker's key yet")?;
+    let reached: Vec<Reached> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(key, routes)| Reached { key, routes }).collect();
+    let signer = c.device_key();
+    let mut book = None;
+    for r in &reached {
+        let store = RemoteStore::new(r.key, signer.clone(), r.routes.clone());
+        match commonty_storage_net::reach::ask(&store, &worker_key) {
+            Ok(b) => {
+                book = Some(b);
+                break;
+            }
+            Err(e) => eprintln!("the reach book, not from a box: {e}"),
+        }
+    }
+    let book = book.ok_or("no box handed this device the reach book")?;
+    let keys: Vec<[u8; 32]> = reached.iter().map(|r| r.key).collect();
+    let mine: std::collections::BTreeSet<[u8; 32]> = keys.iter().copied().collect();
+    let ask = Ask { service, want, cpu_millis: cpu, memory, mine_only };
+    let gen = gen.unwrap_or_else(commonty_storage_net::wire::now);
+    let p = place_member(signer, c.owner(), &ask, gen, &book, &reached, &keys, &mine, &[], None, &mut |_| Vec::new())?;
+    let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
+    let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
+    println!("{}", serde_json::json!({
+        "copies": p.boxes.iter().map(|k| commonty_storage_net::wire::hex(k)).collect::<Vec<_>>(),
+        "homes": used,
+        "reduced": (want >= 2 && used < 2).then_some("reduced redundancy: every copy in one home"),
+    }));
+    Ok(())
+}
+
 fn public(args: &[String]) -> Result<(), String> {
     use commonty_storage::public as p;
     let (mut name, mut version, mut key, mut fleet_file, mut into, mut full) = (None, None, None, None, None, false);

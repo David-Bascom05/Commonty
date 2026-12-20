@@ -123,9 +123,19 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                 Some(Ok(Message::Binary(data))) if data.len() > 4 => {
                     let s = server.clone();
                     let out = out.clone();
+                    let k = key.clone();
                     tokio::spawn(async move {
                         let id = data.slice(..4);
                         let frame = data.slice(4..);
+                        // a placement never comes through the Cloudflare relay
+                        if let Ok((req, rid)) = crate::wire::Request::open(&frame) {
+                            if req.op == crate::wire::Op::Place {
+                                let mut msg = id.to_vec();
+                                msg.extend_from_slice(&crate::wire::Answer::status(crate::wire::Status::Refused, "never through the relay").seal(&k, &rid));
+                                let _ = out.send(Message::Binary(msg.into())).await;
+                                return;
+                            }
+                        }
                         let answer = tokio::task::spawn_blocking(move || s.handle(&frame))
                             .await
                             .unwrap_or_default();

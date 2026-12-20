@@ -100,7 +100,7 @@ fn setup() -> (Engine, Config) {
                 name: format!("box{id}"),
                 endpoint: Some(format!("https://box{id}.example.test")),
                 origins: BTreeMap::new(),
-                home: format!("home{id}"),
+                legacy_home: Default::default(),
                 architecture: "x86_64".into(),
                 capabilities: vec![],
                 capacity: resources(1000),
@@ -834,7 +834,7 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
     };
     request.signature = hex::encode(key(11).sign(&request.bytes(&c.fleet).unwrap()).to_bytes());
     // a box that has not joined by its code is refused
-    assert!(e.register(&deployment, &request, "observed", 100, &key(1)).is_err());
+    assert!(e.register(&deployment, &request, 100, &key(1)).is_err());
     e.fleet.boxes.insert(public(11), commonty_control_worker::fleet::Joined {
         owner_key: public(60),
         record_digest: hash(61),
@@ -847,10 +847,15 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
         left_at: 0,
         to_box: None,
     });
-    let reply = e.register(&deployment, &request, "observed", 100, &key(1)).unwrap();
-    assert_eq!(e.state.nodes[&1].home, "observed");
+    let reply = e.register(&deployment, &request, 100, &key(1)).unwrap();
+    // the canary (docs/design/addresses.md, Tests): the controller's saved
+    // state holds no home, no network source and no address-derived value
+    let saved = serde_json::to_string(&e).unwrap();
+    for word in ["\"home\"", "\"source\"", "\"network\"", "observed", "198.51.100"] {
+        assert!(!saved.contains(word), "{word} in the controller's state");
+    }
     assert_eq!(e.state.nodes[&1].origins.len(), 2);
-    assert_eq!(reply, e.register(&deployment, &request, "observed", 100, &key(1)).unwrap());
+    assert_eq!(reply, e.register(&deployment, &request, 100, &key(1)).unwrap());
 }
 
 #[test]
@@ -977,7 +982,7 @@ fn pinned_boxes_join_from_a_later_deploy_and_send_their_own_release() {
             name: name.into(),
             endpoint: None,
             origins: BTreeMap::new(),
-            home: "house".into(),
+            legacy_home: Default::default(),
             architecture: "x86_64".into(),
             capabilities: vec![],
             capacity: resources(1000),
@@ -1099,7 +1104,7 @@ fn pinned_fleet() -> (
             name: name.into(),
             endpoint: None,
             origins: BTreeMap::new(),
-            home: "house".into(),
+            legacy_home: Default::default(),
             architecture: "x86_64".into(),
             capabilities: vec![],
             capacity: resources(1000),
@@ -1285,7 +1290,7 @@ fn a_pinned_box_added_to_an_account_keeps_its_pinned_origins_and_others_get_one_
             signature: String::new(),
         };
         r.signature = hex::encode(key(11).sign(&r.bytes(&c.fleet).unwrap()).to_bytes());
-        e.register(d, &r, "house", now, &key(1))
+        e.register(d, &r, now, &key(1))
     };
     register(&mut e, &d, String::new(), 101).unwrap();
     assert_eq!(e.state.nodes[&1].origins[&1], "https://git-one.example.test");
@@ -1497,40 +1502,24 @@ fn mail_on(e: &Engine) -> Vec<u64> {
     e.state.assignments.values().filter(|a| a.service == 3 && a.desired).map(|a| a.box_id).collect()
 }
 
+// a service that runs more than once is placed by the boxes, across homes
+// (docs/design/addresses.md, Copies across homes): the controller holds no
+// assignment of it, lets go of what it placed before, and keeps nothing that
+// says where its copies are
 #[test]
-fn mail_runs_twice_on_different_homes_and_moves_when_a_box_is_lost() {
+fn replicated_services_are_placed_by_the_boxes_never_the_controller() {
     let (mut e, _) = setup();
     with_mail(&mut e);
-    // boxes 1 and 2 share a home: the two fetchers go to two homes
-    e.state.nodes.get_mut(&2).unwrap().home = "home1".into();
     e.reconcile(100).unwrap();
-    let on = mail_on(&e);
-    assert_eq!(on.len(), 2);
-    let homes: std::collections::BTreeSet<_> = on.iter().map(|b| e.state.nodes[b].home.clone()).collect();
-    assert_eq!(homes.len(), 2);
+    assert!(mail_on(&e).is_empty());
+    assert!(e.state.assignments.values().all(|a| !a.desired || (a.service != 1 && a.service != 3)));
     assert!(!e.state.queued.contains_key(&3));
-    // the box on home3 is lost: its fetcher stops, another box takes over,
-    // and the service says it is down to one home
-    for n in e.state.nodes.values_mut() {
-        n.seen = if n.id == 3 { 1 } else { 400 };
-    }
-    e.reconcile(400).unwrap();
-    let on = mail_on(&e);
-    assert_eq!(on.len(), 2);
-    assert!(!on.contains(&3));
-    assert_eq!(e.state.queued[&3], "reduced redundancy: every instance in one home");
-    assert!(e.state.outbox.iter().any(|ev| matches!(ev.kind, commonty_control_worker::scheduler::EventKind::Stop { box_id: 3, .. })));
-}
-
-#[test]
-fn with_one_box_mail_runs_once_and_says_so() {
-    let (mut e, _) = setup();
-    with_mail(&mut e);
+    // one placed before (an older controller) is let go
     e.state.nodes.retain(|id, _| *id == 1);
-    e.state.assignments.clear();
-    e.reconcile(100).unwrap();
-    assert_eq!(mail_on(&e), vec![1]);
-    assert!(e.state.queued[&3].starts_with("reduced redundancy: 1 of 2 instances"), "{}", e.state.queued[&3]);
+    e.reconcile(101).unwrap();
+    assert!(mail_on(&e).is_empty());
+    let saved = serde_json::to_string(&e.state).unwrap();
+    assert!(!saved.contains("\"home\""), "a home in the controller's state");
 }
 
 // ---- Checks required before relying on it (control-plane.md): hostile
@@ -1697,7 +1686,6 @@ fn a_reconnect_storm_of_many_boxes_stays_inside_the_controllers_budget() {
         let mut n = e.state.nodes[&1].clone();
         n.id = id;
         n.key = public((id % 200) as u8 + 30);
-        n.home = format!("home{id}");
         e.state.nodes.insert(id, n);
     }
     e.reconcile(100).unwrap();

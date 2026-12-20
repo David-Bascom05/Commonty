@@ -893,14 +893,14 @@ impl Controller {
         self.oidc_put(&id, &row)?;
         Response::from_json(&request.operation)
     }
-    async fn register(&self, request: &ClientRequest, home: &str) -> Result<Envelope> {
+    async fn register(&self, request: &ClientRequest) -> Result<Envelope> {
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
         request.verify(&config.control.fleet, now).map_err(fault)?;
         let signer = self.signer()?;
         let mut engine = self.load(&config, now)?;
         let reply = engine
-            .register(&config, request, home, now, &signer)
+            .register(&config, request, now, &signer)
             .map_err(fault)?;
         self.save(&engine)?;
         Ok(reply)
@@ -919,7 +919,7 @@ impl Controller {
     }
     /// A joined box's own tunnel, made here and not by hand: one tunnel per
     /// box (`commonty-box-<20 hex>`), its one route `box-<20 hex>.<domain>`
-    /// to the box's public Git port, the name in DNS, and the tunnel's token
+    /// to the box's front door for public sites, the name in DNS, and the tunnel's token
     /// for the box alone (it runs cloudflared with it). Made again as it was
     /// when asked twice. Pinned boxes have the admin's tunnels.
     async fn box_tunnel(&self, request: &ClientRequest) -> Result<Response> {
@@ -954,7 +954,8 @@ impl Controller {
                 .to_string(),
         };
         cf(&token, Method::Put, &format!("{account}/{id}/configurations"), Some(serde_json::json!({ "config": { "ingress": [
-            { "hostname": host, "service": "http://127.0.0.1:7490" },
+            // the box's front door (commonty_storage_net::front)
+            { "hostname": host, "service": "http://127.0.0.1:7495" },
             { "service": "http_status:404" },
         ] } }))).await?;
         let target = format!("{id}.cfargotunnel.com");
@@ -1079,24 +1080,23 @@ impl Controller {
             let n = traffic.entry(service).or_insert(0);
             *n = n.saturating_add(served).min(100_000);
         }
-        // only boxes in placement now: one excluded, removed or banned is
-        // gone from the next answer, and so within a minute from the Worker
+        // every healthy box is a front door (docs/design/addresses.md, Copies
+        // across homes): it forwards to a box holding a copy over the
+        // transport, so the list says nothing of where copies are. A box
+        // excluded, removed, banned or quiet is gone from the next answer,
+        // and so within a minute from the Worker; those heard from lately
+        // come first
+        let now = Date::now().as_millis() / 1000;
         let mut list: Vec<(bool, String)> = engine
             .state
-            .assignments
+            .nodes
             .values()
-            .filter(|a| a.service == service && a.desired && a.applied)
-            .filter_map(|a| {
-                engine.state.nodes.get(&a.box_id)
-                    .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active && n.epoch == a.box_epoch)
-                    .and_then(|n| n.origins.get(&service))
-                    .map(|o| (a.ready, o.clone()))
-            })
+            .filter(|n| n.lifecycle == crate::scheduler::Lifecycle::Active && engine.fleet_takes(&n.key))
+            .filter_map(|n| n.origins.get(&service).map(|o| (now.saturating_sub(n.seen) < 360, o.clone())))
             .collect();
         list.sort_by_key(|c| !c.0);
         // they stand until the controller's next reconcile (its alarm, every
         // 30 seconds), read at this state epoch
-        let now = Date::now().as_millis() / 1000;
         Response::from_json(&serde_json::json!({
             "list": list,
             "readiness": s.contract.readiness,
@@ -1287,29 +1287,6 @@ async fn probe(origin: &str, readiness: &crate::contracts::Readiness) -> bool {
         None => !readiness.needs_data,
     }
 }
-fn observed_home(req: &Request, signer: &ed25519_dalek::SigningKey) -> Result<String> {
-    use ed25519_dalek::Signer;
-    let ip = req
-        .headers()
-        .get("CF-Connecting-IP")?
-        .and_then(|s| s.parse::<std::net::IpAddr>().ok());
-    let prefix = match ip {
-        Some(std::net::IpAddr::V4(ip)) => {
-            let a = ip.octets();
-            vec![4, a[0], a[1], a[2]]
-        }
-        Some(std::net::IpAddr::V6(ip)) => {
-            let a = ip.octets();
-            let mut b = vec![6];
-            b.extend_from_slice(&a[..6]);
-            b
-        }
-        None => return Ok("unknown-observed-home".into()),
-    };
-    let mut bytes = b"commonty observed coarse network home v1\0".to_vec();
-    bytes.extend(prefix);
-    Ok(crate::wire::digest(&signer.sign(&bytes).to_bytes()))
-}
 async fn bounded_fetch(request: Request, seconds: u64) -> Result<Response> {
     let controller = AbortController::default();
     let signal = controller.signal();
@@ -1458,10 +1435,9 @@ impl DurableObject for Controller {
         } else {
             let request: ClientRequest = serde_json::from_slice(&bytes).map_err(fault)?;
             if request.operation == "box-register" {
-                // Coarse observed network home is only a diversity hint, never
-                // owner identity. No client-chosen home earns independence.
-                let home = observed_home(&req, &self.signer()?)?;
-                let reply = self.register(&request, &home).await?;
+                // no home is kept for a box: the boxes work homes out among
+                // themselves (docs/design/addresses.md, Homes)
+                let reply = self.register(&request).await?;
                 self.arm().await?;
                 return Response::from_json(&reply);
             }

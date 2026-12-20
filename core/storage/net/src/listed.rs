@@ -119,10 +119,42 @@ impl Listed {
 
     // this box's own record, as it signed it now: it replaces whatever was
     // held for it, and is kept whether the list names it yet or not
-    pub fn take_own(&self, own: crate::reach::Record) {
+    pub fn take_own(&self, mut own: crate::reach::Record) {
         *self.own.write().unwrap_or_else(|e| e.into_inner()) = Some(own.key);
-        self.book.write().unwrap_or_else(|e| e.into_inner()).put(own);
+        {
+            let mut book = self.book.write().unwrap_or_else(|e| e.into_inner());
+            // the room is signed on its own (copies.rs): a new binding keeps it
+            if own.room.is_none() {
+                own.room = book.records.get(&own.key).and_then(|r| r.room.clone());
+            }
+            book.put(own);
+        }
         self.keep_book();
+    }
+
+    // this box's room for copies, as it signed it now (copies.rs): into its
+    // own record, whatever else that holds; kept on disk at most hourly
+    pub fn take_own_room(&self, key: Key, room: crate::copies::Room) {
+        *self.own.write().unwrap_or_else(|e| e.into_inner()) = Some(key);
+        let write = {
+            let mut book = self.book.write().unwrap_or_else(|e| e.into_inner());
+            let held = book.records.get(&key).cloned();
+            let last = held.as_ref().and_then(|r| r.room.as_ref()).map_or(0, |r| r.at);
+            let mut r = held.unwrap_or(crate::reach::Record {
+                key, addrs: Vec::new(), addrs_at: 0, addrs_sig: None, relay: None, room: None,
+            });
+            r.room = Some(room.clone());
+            book.put(r);
+            room.at.saturating_sub(last) >= 3600
+        };
+        if write {
+            self.keep_book();
+        }
+    }
+
+    // a box's own word that it will not run a copy (copies.rs), into the book
+    pub fn take_declines(&self, declines: Vec<crate::copies::Decline>) -> usize {
+        self.take_book(Book { declines, ..Book::default() })
     }
 
     fn keep_book(&self) {
@@ -273,7 +305,7 @@ mod book_tests {
     fn record(k: &SigningKey, at: u64) -> Record {
         let key = k.verifying_key().to_bytes();
         let addrs = vec!["http://192.168.1.21:7480".to_string()];
-        Record { key, addrs_sig: Some(k.sign(addrs_message(&key, at, &addrs).as_bytes()).to_bytes()), addrs, addrs_at: at, relay: None }
+        Record { key, addrs_sig: Some(k.sign(addrs_message(&key, at, &addrs).as_bytes()).to_bytes()), addrs, addrs_at: at, relay: None, room: None }
     }
 
     fn listed_box(k: &SigningKey) -> FleetBox {

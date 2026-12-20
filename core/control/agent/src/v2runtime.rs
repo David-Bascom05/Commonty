@@ -443,6 +443,33 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .trim(),
     )?;
     let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+    // the fleet services the boxes placed here, started and stopped as
+    // storage says, whatever the controller's link is doing
+    if !config.copies_file.is_empty() {
+        let (contracts, file) = (config.contracts.clone(), config.copies_file.clone());
+        std::thread::spawn(move || {
+            let mut applied: std::collections::BTreeMap<String, bool> = Default::default();
+            loop {
+                let text = fs::read(&file).unwrap_or_default();
+                if let Some(want) = super::now().ok().and_then(|t| v2::copies_wanted(&contracts, &text, t)) {
+                    for (adapter, running) in want {
+                        let k = format!("{adapter:?}");
+                        if applied.get(&k) == Some(&running) {
+                            continue;
+                        }
+                        match Installed.service(adapter, running) {
+                            Ok(()) => {
+                                eprintln!("copies: {k} {}", if running { "started" } else { "stopped" });
+                                applied.insert(k, running);
+                            }
+                            Err(e) => eprintln!("copies: {k}: {e}"),
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(15));
+            }
+        });
+    }
     let mut backoff = 1_u64;
     loop {
         let mut journal: Journal = serde_json::from_slice(&fs::read(path).map_err(|e| {

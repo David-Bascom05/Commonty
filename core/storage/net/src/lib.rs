@@ -9,6 +9,7 @@ pub mod backoff;
 pub mod compute_now;
 pub mod game;
 pub mod config;
+pub mod copies;
 #[cfg(unix)]
 pub mod convert;
 pub mod disks;
@@ -24,6 +25,8 @@ pub mod observe;
 pub mod public;
 pub mod public_fetch;
 pub mod reach;
+pub mod replica;
+pub mod front;
 pub mod removed;
 pub mod remote;
 pub mod server;

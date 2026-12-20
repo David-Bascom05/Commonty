@@ -35,6 +35,10 @@ pub struct Config {
     /// private jobs and this agent their results; empty: no private jobs
     #[serde(default)]
     pub storage_dir: String,
+    /// where storage writes the fleet services the boxes placed on this box
+    /// (commonty_storage_net::copies, DECISIONS); empty: none run here
+    #[serde(default)]
+    pub copies_file: String,
     pub capacity: ResourceRequest,
     pub headroom: ResourceRequest,
 }
@@ -308,6 +312,8 @@ pub fn apply(
                 .ok_or("installed adapter disappeared")?;
             if let Some(job) = &old.job {
                 driver.job(job, "cancel")?;
+            } else if contract.mode == commonty_control_worker::contracts::Mode::Replicated {
+                // placed by the boxes (copies_wanted), never by a plan
             } else {
                 driver.service(contract.adapter, false)?;
             }
@@ -351,7 +357,7 @@ pub fn apply(
                     journal.candidates.push(candidate);
                 }
             }
-        } else {
+        } else if contract.mode != commonty_control_worker::contracts::Mode::Replicated {
             driver.service(contract.adapter, true)?;
         }
         journal.applied.insert(assignment.id, assignment.clone());
@@ -466,5 +472,33 @@ fn local_pressure(headroom: &ResourceRequest) -> (bool, bool) {
     (
         available < threshold,
         available < threshold / 4 && full >= 10.0,
+    )
+}
+
+/// The fleet services the boxes placed here (docs/design/addresses.md,
+/// Copies across homes): storage works out where each runs from the reach
+/// book and writes what this box runs; each installed replicated service is
+/// started or stopped by it. None while the file is missing, unreadable or
+/// more than ten minutes old: what runs is left as it is.
+pub fn copies_wanted(contracts: &[ServiceContract], text: &[u8], now: u64) -> Option<Vec<(Adapter, bool)>> {
+    let v: serde_json::Value = serde_json::from_slice(text).ok()?;
+    let at = v["at"].as_u64()?;
+    if now.saturating_sub(at) > 600 || at > now.saturating_add(300) {
+        return None;
+    }
+    let run: Vec<&str> = v["run"].as_array()?.iter().filter_map(|x| x.as_str()).collect();
+    Some(
+        contracts
+            .iter()
+            .filter(|c| c.mode == commonty_control_worker::contracts::Mode::Replicated)
+            .filter_map(|c| {
+                let name = match c.adapter {
+                    Adapter::PublicGit => "git",
+                    Adapter::SealedMail => "mail",
+                    _ => return None,
+                };
+                Some((c.adapter, run.contains(&name)))
+            })
+            .collect(),
     )
 }

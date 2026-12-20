@@ -51,6 +51,8 @@ pub struct Record {
     // the relay it offers: spec, found reachable from outside, when, its
     // signature, and the Worker's voucher (when, signature)
     pub relay: Option<Relay>,
+    // the room it has for copies now, as it signed it (copies.rs)
+    pub room: Option<crate::copies::Room>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +101,9 @@ impl Record {
                 v["vouch_sig"] = json!(hex(&r.vouch_sig));
             }
         }
+        if let Some(room) = &self.room {
+            v["room"] = room.to_json();
+        }
         v
     }
 
@@ -115,7 +120,10 @@ impl Record {
         if r.relay.as_ref().is_some_and(|x| !timely(x.at, t, RELAY_FRESH) || (!x.spec.is_empty() && !timely(x.vouch_at, t, VOUCH_FOR))) {
             r.relay = None;
         }
-        (r.addrs_sig.is_some() || r.relay.is_some()).then_some(r)
+        if r.room.as_ref().is_some_and(|x| !timely(x.at, t, crate::copies::ROOM_FRESH)) {
+            r.room = None;
+        }
+        (r.addrs_sig.is_some() || r.relay.is_some() || r.room.is_some()).then_some(r)
     }
 
     // read and checked: the box's signatures over what it says, and the
@@ -153,14 +161,15 @@ impl Record {
                 && verify(worker, &vouch_message(&key, &spec, vouch_at), &vouch_sig))
             .then_some(Relay { spec, ok, at, sig, vouch_at, vouch_sig })
         })();
-        if direct.is_none() && relay.is_none() {
+        let room = crate::copies::Room::from_json(&v["room"]).filter(|r| r.valid(&key, t));
+        if direct.is_none() && relay.is_none() && room.is_none() {
             return None;
         }
         let (addrs, addrs_at, addrs_sig) = match direct {
             Some((a, at, sig)) => (a, at, Some(sig)),
             None => (Vec::new(), 0, None),
         };
-        Some(Record { key, addrs, addrs_at, addrs_sig, relay })
+        Some(Record { key, addrs, addrs_at, addrs_sig, relay, room })
     }
 
     // the relay as the boxes list used to carry it
@@ -181,6 +190,9 @@ pub struct Book {
     // the owners' own names for boxes' homes, each signed by an owner's
     // device; checked against the owner's account where it is used
     pub named: Vec<Named>,
+    // boxes that will not run a copy the placement names them for, each
+    // signed by its box (copies.rs): they are placed around
+    pub declines: Vec<crate::copies::Decline>,
 }
 
 // the most observer statements, and owners' names, a book holds
@@ -233,7 +245,7 @@ impl Book {
             return false;
         }
         let held = self.records.entry(r.key).or_insert_with(|| Record {
-            key: r.key, addrs: Vec::new(), addrs_at: 0, addrs_sig: None, relay: None,
+            key: r.key, addrs: Vec::new(), addrs_at: 0, addrs_sig: None, relay: None, room: None,
         });
         let mut newer = false;
         if r.addrs_sig.is_some() && (held.addrs_sig.is_none() || r.addrs_at > held.addrs_at) {
@@ -245,6 +257,12 @@ impl Book {
         if let Some(relay) = r.relay {
             if held.relay.as_ref().is_none_or(|h| relay.at > h.at) {
                 held.relay = Some(relay);
+                newer = true;
+            }
+        }
+        if let Some(room) = r.room {
+            if held.room.as_ref().is_none_or(|h| room.at > h.at) {
+                held.room = Some(room);
                 newer = true;
             }
         }
@@ -264,6 +282,7 @@ impl Book {
             records: self.records.values().filter_map(|r| r.current(t)).map(|r| (r.key, r)).collect(),
             homes: self.homes.iter().filter(|s| s.valid(t)).cloned().collect(),
             named: self.named.clone(),
+            declines: self.declines.iter().filter(|d| d.current(t)).cloned().collect(),
         }
     }
 
@@ -277,13 +296,16 @@ impl Book {
         let named_before: std::collections::BTreeSet<(Key, Key, u64)> = self.named.iter().map(|n| (n.box_key, n.signer, n.at)).collect();
         self.named = newest_named(self.named.drain(..).chain(other.named));
         let names = self.named.iter().filter(|n| !named_before.contains(&(n.box_key, n.signer, n.at))).count();
-        records + statements + names
+        let declines_before: std::collections::BTreeSet<crate::copies::Decline> = self.declines.iter().cloned().collect();
+        self.declines = crate::copies::newest_declines(self.declines.drain(..).chain(other.declines), now());
+        let declines = self.declines.iter().filter(|d| !declines_before.contains(*d)).count();
+        records + statements + names + declines
     }
 
     // a statement this box made of what it saw, or a name an owner's device
     // gave it, into the book
     pub fn take_statements(&mut self, statements: Vec<Statement>, named: Vec<Named>) -> usize {
-        self.merge(Book { records: BTreeMap::new(), homes: statements, named })
+        self.merge(Book { records: BTreeMap::new(), homes: statements, named, declines: Vec::new() })
     }
 
     // only the boxes the signed boxes list names: a box gone from it is
@@ -293,6 +315,7 @@ impl Book {
         let set: std::collections::BTreeSet<Key> = keys.iter().copied().collect();
         self.homes.retain(|s| s.names_only(&set));
         self.named.retain(|n| set.contains(&n.box_key));
+        self.declines.retain(|d| set.contains(&d.box_key));
     }
 
     // each listed box's home (commonty_storage::homes::compute), a group
@@ -307,11 +330,13 @@ impl Book {
         // nor what boxes saw of each other, nor the owners' names
         out.homes.clear();
         out.named.clear();
+        out.declines.clear();
         out.records.retain(|_, r| r.relay.as_ref().is_some_and(|x| !x.spec.is_empty()));
         for r in out.records.values_mut() {
             r.addrs.clear();
             r.addrs_at = 0;
             r.addrs_sig = None;
+            r.room = None;
         }
         out
     }
@@ -323,6 +348,7 @@ impl Book {
             "records": now.records.values().map(Record::to_json).collect::<Vec<_>>(),
             "homes": now.homes.iter().map(Statement::to_json).collect::<Vec<_>>(),
             "named": now.named.iter().map(named_json).collect::<Vec<_>>(),
+            "declines": now.declines.iter().map(crate::copies::Decline::to_json).collect::<Vec<_>>(),
         })
     }
 
@@ -337,6 +363,10 @@ impl Book {
         let statements = v["homes"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(Statement::from_json);
         out.homes = homes::newest(statements, t, MOST_STATEMENTS);
         out.named = newest_named(v["named"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(named_from));
+        out.declines = crate::copies::newest_declines(
+            v["declines"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(crate::copies::Decline::from_json),
+            t,
+        );
         out
     }
 
@@ -478,7 +508,7 @@ mod tests {
         for i in 0..MOST_RECORDS {
             let mut k = [0u8; 32];
             k[..8].copy_from_slice(&(i as u64).to_le_bytes());
-            full.records.insert(k, Record { key: k, addrs: vec![], addrs_at: 0, addrs_sig: None, relay: None });
+            full.records.insert(k, Record { key: k, addrs: vec![], addrs_at: 0, addrs_sig: None, relay: None, room: None });
         }
         assert!(!full.take(Record::from_json(&record(&b, &worker, t, &["http://192.168.1.30:7480"], None), &wk, t).unwrap()));
         assert_eq!(Book::parse(&text, &[9; 32]).records.len(), 2, "addresses need no voucher");
@@ -536,6 +566,7 @@ mod expiry_tests {
                 vouch_at,
                 vouch_sig: worker.sign(vouch_message(&key, spec, vouch_at).as_bytes()).to_bytes(),
             }),
+            room: None,
         }
     }
 
@@ -652,7 +683,7 @@ mod named_tests {
         assert_eq!(book.named, vec![good.clone()]);
         // nor merged in from another box
         let mut held = book.clone();
-        held.merge(Book { records: BTreeMap::new(), homes: vec![], named: vec![later, ahead] });
+        held.merge(Book { records: BTreeMap::new(), homes: vec![], named: vec![later, ahead], declines: vec![] });
         assert_eq!(held.named, vec![good]);
     }
 }

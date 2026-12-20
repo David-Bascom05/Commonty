@@ -99,7 +99,7 @@ fn engine(t: u64) -> Engine {
     for id in 1..=3u64 {
         e.state.nodes.insert(id, Node {
             id, epoch: 1, key: hexkey(100 + id as u8), name: format!("box{id}"), endpoint: None,
-            origins: BTreeMap::new(), home: format!("home{id}"), architecture: "x86_64".into(),
+            origins: BTreeMap::new(), legacy_home: Default::default(), architecture: "x86_64".into(),
             capabilities: vec![], capacity: resources(1000), headroom: resources(100),
             installed: BTreeMap::from([(1, hex::encode([1; 32]))]), release: hex::encode([9; 32]),
             release_counter: 3, lifecycle: Lifecycle::Active, sequence: 0, seen: t, admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,

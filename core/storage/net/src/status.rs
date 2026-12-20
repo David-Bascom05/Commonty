@@ -144,6 +144,25 @@ pub fn status(
     if cfg.peers.is_empty() && listed_others == 0 {
         alerts.push(ONE_COPY.into());
     }
+    // copies across homes (copies.rs): a service of this box's short of its
+    // copies or with every copy in one home, as the box itself works it out
+    if let Some(dir) = cfg.key_file.parent() {
+        let copies: Value = std::fs::read(dir.join(crate::replica::STATUS))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let placement = &copies["placement"];
+        for f in placement["fleet"].as_array().into_iter().flatten().filter(|f| f["runs"] == json!(true)) {
+            if let Some(why) = f["reduced"].as_str() {
+                alerts.push(format!("{}: {why}", f["name"].as_str().unwrap_or("a service")));
+            }
+        }
+        for m in placement["member"].as_array().into_iter().flatten() {
+            if let Some(why) = m["reduced"].as_str() {
+                alerts.push(format!("a member's service: {why}"));
+            }
+        }
+    }
     json!({
         "box": cfg.name,
         "at": t,

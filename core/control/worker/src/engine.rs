@@ -1252,6 +1252,12 @@ impl Engine {
     pub fn takes_public(&self, box_key: &str) -> bool {
         self.state.nodes.values().any(|n| n.key == box_key && n.lifecycle == crate::scheduler::Lifecycle::Active)
     }
+    /// A box takes part as a front door for public sites: active, never
+    /// taken out, and (a joined box) still taking part in the fleet
+    pub fn fleet_takes(&self, box_key: &str) -> bool {
+        self.state.nodes.values().any(|n| n.key == box_key && n.lifecycle == crate::scheduler::Lifecycle::Active && !self.was_excluded(n.id, &n.key))
+            && (!self.fleet.boxes.contains_key(box_key) || self.fleet.participating(box_key))
+    }
     /// Where a job is placed now: its assignment and the box's key
     pub fn placed(&self, job: &str) -> Option<(crate::protocol::JobAssignment, String)> {
         self.state.assignments.values().filter(|a| a.desired).find_map(|a| {

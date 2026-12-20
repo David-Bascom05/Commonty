@@ -79,6 +79,7 @@ let
     compute_now = cfg.computeNow;
     compute_wake = cfg.computeWake;
     compute_game = cfg.computeGame;
+    inherit (cfg) copies;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
   bind = pkgs.writeShellApplication {
@@ -315,6 +316,40 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "The compute service's wake.sock (os/services/compute): with it, a packet for an asleep game server on this box starts it. null: it does not.";
+    };
+    copies = lib.mkOption {
+      type = lib.types.nullOr lib.types.attrs;
+      default =
+        let
+          git = config.commonty.git or { enable = false; };
+          mail = config.commonty.mail or { enable = false; };
+          mib = 1024 * 1024;
+        in
+        {
+          # the fleet services this box can run, as their contracts ask
+          # (os/services/control): the boxes place them across homes
+          fleet =
+            lib.optional git.enable {
+              name = "git";
+              want = 2;
+              cpu_millis = 500;
+              memory = 512 * mib;
+              local = "${git.address}:${toString git.port}";
+            }
+            ++ lib.optional mail.enable {
+              name = "mail";
+              want = 2;
+              cpu_millis = 200;
+              memory = 256 * mib;
+            };
+          front = "127.0.0.1:7495";
+          sites = lib.optional git.enable {
+            hosts = [ "*" ];
+            service = "git";
+          };
+        };
+      defaultText = lib.literalMD "git and mail as this box runs them, the front door on 127.0.0.1:7495";
+      description = "Copies across homes (docs/design/addresses.md): the fleet services this box can run, its room, its front door. null: none.";
     };
     computeGame = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

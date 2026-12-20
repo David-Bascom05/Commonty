@@ -721,6 +721,10 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
   transport-nat = vm "transport" "nat" { timeout = 900; };
+  # four boxes in two NAT homes, no Worker and no controller: copies placed in
+  # different homes, a site kept up through any front door while a copy's box
+  # is stopped, copies beating with the Cloudflare relay blocked
+  transport-copies = vm "transport" "copies" { timeout = 900; };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };

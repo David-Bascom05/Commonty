@@ -188,6 +188,42 @@ anything else here, and the controller must not learn where copies are:
   homes), the registry and admin orders. It has no home for a box.
   "Reduced redundancy: every copy in one home" is the boxes' and the app's.
 
+### How it is built
+
+`core/storage/net/src/copies.rs`, `replica.rs`, `front.rs`.
+
+- Room: each box signs `commonty storage room v1` (cores and memory free
+  after its reserve and what its copies take, whether it hosts for others,
+  the fleet services it can run) every round into its own reach record. A
+  room older than an hour is not placed on; boxes that hold copies pull the
+  book from two others every five minutes, so a box that is gone is placed
+  around within the hour.
+- Placement is `homes::place` over the book: homes first, then any box.
+  Fleet services (public Git, the mail fetchers; `commonty.storage.copies`)
+  are worked out by every box from the book alone; a box that is named runs
+  the service (storage writes `fleet-copies.json`, the control agent starts
+  and stops the unit) or, short of room, signs `commonty copies decline v1`
+  into the book and is placed around. A member's device signs `commonty
+  copies place v1` and hands it to each box named (`Op::Place`), never
+  through the Cloudflare relay (the box refuses it there); a box that is not
+  the member's asks for allowance tokens first; the 60% rule and opt-outs
+  are the box's own. A newer placement reaches a box left out, which lets
+  go.
+- Copies beat to each other on `commonty/copies/1`, a connection per pair:
+  liveness, the first live copy in placement order as primary, the
+  primary's state (at most 32 KiB a beat) on to the standbys, and a newer
+  placement passed on. A path through a relay named by a host (a relay
+  behind a tunnel) is closed before anything is said on it.
+- Front doors: every box's tunnel carries every public site to
+  `127.0.0.1:7495`; a box that runs the site's service passes the bytes to
+  it, any other forwards the connection on `commonty/front/1` to a copy. The
+  controller routes `git.<domain>` to every healthy box with an origin, not
+  to where copies are, and no longer places replicated services: what it
+  placed before is let go.
+- The box's status says "reduced redundancy: every copy in one home" (or
+  short of copies) for what it runs; the device's `commonty-storage fleet
+  place` says it for what it placed.
+
 ## Migration
 
 - Unlock: boxes send their place first (an old Worker ignores it); then the
@@ -198,8 +234,12 @@ anything else here, and the controller must not learn where copies are:
   stops keeping addresses, and its sweep deletes `addrs:`, `relay:`,
   `where:` and `named:` rows. The fleet's owner's devices sign their homes
   again as statements.
-- Controller: nodes lose their `home` on load; join codes keep their
-  per-network counts in memory only.
+- Controller: nodes lose their `home` on load; join codes and challenges
+  keep their per-network counts in memory only. Replicated services move to
+  the boxes in one release: boxes and the app first (they start and stop
+  git and mail themselves, and ignore a plan that places them), then the
+  controller, which lets go of its old assignments and routes public sites
+  to every healthy box.
 - The Durable Objects are SQLite with 30 days of point-in-time recovery, so
   a deleted row is gone for good 30 days after the sweep.
 
