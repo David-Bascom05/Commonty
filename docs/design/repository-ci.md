@@ -130,6 +130,10 @@ What changes in coverage:
   `evaluation`: Microsoft's evaluation media and its published generic key
   for the edition), instead of one added to the store by hand; the job
   takes up to 330 minutes. `tests/ci/windows-image.json` is no longer used.
+  With Windows one level down it showed a real fault: the executor left
+  QEMU 256 MiB of the job's memory over Windows' RAM, its attempt unit sat
+  at `MemoryMax` and Windows barely ran (5 minutes of CPU in the job's 30);
+  a Windows guest's QEMU now has 768 MiB (`vm.rs`, `WINDOWS_OVERHEAD_MIB`).
 
 ## Storage verification strategy
 

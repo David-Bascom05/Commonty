@@ -52,6 +52,10 @@ pub struct WindowsFirmware {
     pub swtpm: PathBuf,
 }
 
+/// What a Windows guest's QEMU, swtpm and page cache take of the job's
+/// memory, beyond the guest's own RAM
+pub const WINDOWS_OVERHEAD_MIB: u64 = 768;
+
 /// The disks a Windows guest is given instead of fw_cfg and virtio-serial,
 /// which Windows has no driver for: each starts with a 512-byte sector
 /// naming it, so the guest finds them among its disks
@@ -250,6 +254,9 @@ impl Installed {
             return Err("not a Windows image".into());
         }
         let firmware = self.windows.as_ref().ok_or("this box runs no Windows guests")?;
+        if input.requirements.memory_bytes / (1024 * 1024) <= WINDOWS_OVERHEAD_MIB + 1024 {
+            return Err("a Windows job needs more than 1.75 GiB of memory".into());
+        }
         for path in [disk, key, request, source, output, vars, tpm, &firmware.code] {
             safe_option_path(path)?;
         }
@@ -263,7 +270,12 @@ impl Installed {
         command
             .arg(input.requirements.cpu_millis.div_ceil(1000).to_string())
             .arg("-m")
-            .arg(format!("{}M", input.requirements.memory_bytes / (1024 * 1024) - 256))
+            // the attempt unit's MemoryMax is the job's whole memory: Windows'
+            // QEMU (UEFI, a TPM, NVMe queues, the encrypted disk) takes more
+            // of it than a Linux guest's 256 MiB, and with only that left the
+            // unit sat at its limit and Windows crawled (ci-vm-windows: 5 min
+            // of CPU in the job's 30, never done; with 768 MiB, done in 2)
+            .arg(format!("{}M", input.requirements.memory_bytes / (1024 * 1024) - WINDOWS_OVERHEAD_MIB))
             .arg("-drive")
             .arg(format!("if=pflash,format=raw,unit=0,readonly=on,file={}", firmware.code.display()))
             .arg("-drive")
