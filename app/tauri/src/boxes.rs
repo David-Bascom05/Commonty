@@ -42,13 +42,13 @@ impl Device {
     /// It shows as away until this device reaches it
     pub fn add_box(&self, id: &str) -> Result<BoxView, String> {
         let id = id.trim().to_ascii_lowercase();
-        let b = self.with_client(|c| mine::add_box(c, &slots(c)?, &id, &id))?;
+        let b = self.with_client_home(|c| mine::add_box(c, &slots(c)?, &id, &id))?;
         crate::movies_convert::boxes_changed();
         Ok(self.shown(b))
     }
 
     pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String> {
-        let b = self.with_client(|c| mine::rename_box(c, &slots(c)?, id, name))?;
+        let b = self.with_client_home(|c| mine::rename_box(c, &slots(c)?, id, name))?;
         Ok(self.shown(b))
     }
 

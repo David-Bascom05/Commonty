@@ -926,6 +926,8 @@ impl Device {
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
         crate::photos::keep_keys(&self.dir, &client, inner.lock.epoch());
         crate::movies::keep_keys(&self.dir, &client, inner.lock.epoch());
+        client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         let epoch = inner.lock.epoch();
@@ -1469,13 +1471,31 @@ impl Device {
         Ok(())
     }
 
+    /// A change to the client: waited for at most WRITE_WAIT while a sync
+    /// has it (a sync hands it back between its steps), then BUSY. Reads
+    /// after it see it (reads.rs: a new copy)
     pub(crate) fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        let mut inner = self.client_inner()?;
+        self.client_change(Some(crate::reads::WRITE_WAIT), f)
+    }
+
+    /// The same for the device's own background work (the uploader, an
+    /// import), which waits as long as a sync takes
+    pub(crate) fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        self.client_change(None, f)
+    }
+
+    fn client_change<T>(&self, wait: Option<std::time::Duration>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let mut inner = self.client_inner(wait)?;
         let unlocked = inner.lock.is_unlocked();
-        match inner.client.as_mut() {
+        let epoch = inner.lock.epoch();
+        let out = match inner.client.as_mut() {
             Some(c) if unlocked => f(c),
-            _ => Err("locked".into()),
+            _ => return Err("locked".into()),
+        };
+        if let Some(c) = inner.client.as_ref() {
+            self.views.changed(c, epoch);
         }
+        out
     }
 
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {

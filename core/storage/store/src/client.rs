@@ -298,14 +298,16 @@ pub struct Client {
     // with a held key, the catalog and its log are sealed under this at
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
-    pub cat: Catalog,
+    pub cat: crate::catalog::Shared,
     stores: HashMap<u64, Arc<dyn PieceStore>>,
     // a box's other disks, each a place of its own beside the box's
     // (commonty_storage_core::disks): its place and the box's. Asked of the
     // box each time the client connects, so never kept in the catalog
     disk_places: Vec<(u64, u64)>,
     parents: BTreeSet<VersionId>,
-    headers: Mutex<HashMap<Hash, Arc<Header>>>,
+    // pieces' headers as read, shared with the read copies (by fingerprint,
+    // so one header never stands for another piece)
+    headers: Arc<Mutex<HashMap<Hash, Arc<Header>>>>,
     // fixed time for tests and the simulation; otherwise the clock
     pub clock: Option<u64>,
     // injected crashes for the device's own files
@@ -348,7 +350,20 @@ pub struct Client {
     pending: Vec<Entry>,
     // bytes in the log file
     log_len: u64,
+    // a read copy (`read_copy`): reads only; it writes nothing beside the
+    // catalog and tells the boxes nothing
+    copy: bool,
+    // folders whose small files' sealed chunks stay on this device once
+    // read (`keep/`, docs/design/storage.md, Reading on the device): none
+    // unless the app names them
+    pub keep_prefixes: Vec<String>,
 }
+
+/// The largest file whose chunks are kept on the device (`keep_prefixes`)
+pub const KEEP_FILE_MAX: u64 = 4 << 20;
+/// The most the kept chunks take on the device; the least recently read go first
+pub const KEEP_TOTAL_MAX: u64 = 32 << 20;
+const KEEP: &str = "keep";
 
 // How a device reaches a box: the key it signs requests with, and whose
 // records it asks for (boxes keep each owner's apart)
@@ -741,16 +756,18 @@ impl Client {
             unsaved_intake: false,
             reading_only: false,
             local: None,
-            cat,
+            cat: cat.into(),
             stores: HashMap::new(),
             disk_places: Vec::new(),
             parents: BTreeSet::new(),
-            headers: Mutex::new(HashMap::new()),
+            headers: Arc::new(Mutex::new(HashMap::new())),
             clock: None,
             faults: None,
             resync: false,
             pending: Vec::new(),
             log_len: 0,
+            copy: false,
+            keep_prefixes: Vec::new(),
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
             worker_key: None,
@@ -2086,6 +2103,61 @@ impl Client {
         Ok(id)
     }
 
+    /// A copy of this client for reads only, while the client itself is
+    /// away on a sync (docs/design/storage.md, Reading on the device): it
+    /// shares the catalog (copied only when the client first changes it) and
+    /// reaches the same boxes. It saves nothing and tells the boxes nothing;
+    /// it is as new as this client is now, and never newer state is lost by
+    /// it, since it is dropped when the client comes back
+    pub fn read_copy(&self) -> Client {
+        Client {
+            dir: self.dir.clone(),
+            device: self.device.clone(),
+            ring: self.ring.clone(),
+            account: self.account.clone(),
+            root: self.root.clone(),
+            held: self.held,
+            stripped: self.stripped,
+            root_anchor: self.root_anchor,
+            checkpoint_caps: self.checkpoint_caps.clone(),
+            told: self.told.clone(),
+            taken: self.taken.clone(),
+            health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
+            saved: self.saved,
+            unsaved_intake: self.unsaved_intake,
+            reading_only: true,
+            local: self.local,
+            cat: self.cat.clone(),
+            stores: self.stores.clone(),
+            disk_places: self.disk_places.clone(),
+            parents: self.parents.clone(),
+            headers: self.headers.clone(),
+            clock: self.clock,
+            faults: self.faults.clone(),
+            arbiter: self.arbiter.clone(),
+            worker_key: self.worker_key,
+            seen: self.seen.clone(),
+            named: self.named.clone(),
+            account_service: self.account_service.clone(),
+            flush_budget: self.flush_budget,
+            upload_elsewhere: true,
+            own_home: self.own_home.clone(),
+            drained: self.drained.clone(),
+            ranker: self.ranker.clone(),
+            throttle: self.throttle.clone(),
+            resync: false,
+            pending: self.pending.clone(),
+            log_len: self.log_len,
+            copy: true,
+            keep_prefixes: self.keep_prefixes.clone(),
+        }
+    }
+
+    /// Whether this is a read copy (`read_copy`)
+    pub fn is_copy(&self) -> bool {
+        self.copy
+    }
+
     pub fn now(&self) -> u64 {
         self.clock.unwrap_or_else(|| {
             std::time::SystemTime::now()
@@ -2102,6 +2174,9 @@ impl Client {
     // another snapshot), so opening saves again from the catalog, which
     // holds everything. Saves in between only append to the log (`commit_log`).
     pub fn save(&mut self) -> Result<(), Error> {
+        if self.copy {
+            return Err(Error::Refused("a read copy writes nothing".into()));
+        }
         self.pending.clear();
         self.unsaved_intake = false;
         self.cat.snapshot += 1;
@@ -2415,6 +2490,11 @@ impl Client {
     }
 
     pub fn set_mine_known(&self, known: &BTreeSet<Hash>) -> Result<(), Error> {
+        if self.copy {
+            // what boxes are known is the client's to keep: a copy's word
+            // could be older than the client's
+            return Ok(());
+        }
         let text: String = known.iter().map(|h| format!("{}\n", hex(h))).collect();
         Ok(atomic_write(
             &self.dir,
@@ -2431,6 +2511,11 @@ impl Client {
     }
 
     pub fn set_mine_kept(&self, text: &str) -> Result<(), Error> {
+        if self.copy {
+            // what boxes are known is the client's to keep: a copy's word
+            // could be older than the client's
+            return Ok(());
+        }
         Ok(atomic_write(&self.dir, "mine-kept", text.as_bytes(), None)?)
     }
 
@@ -2817,12 +2902,12 @@ impl Client {
             if let Some((_, f)) = file.as_mut() {
                 f.write_all(&sealed)?;
             }
-            let rec = self
-                .cat
+            let cat = &mut *self.cat;
+            let rec = cat
                 .bundles
                 .get_mut(&bundle)
                 .ok_or(Error::Corrupt("open bundle"))?;
-            self.cat.chunks.insert(
+            cat.chunks.insert(
                 p.id,
                 ChunkLoc {
                     bundle,
@@ -3038,6 +3123,7 @@ impl Client {
     }
 
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
+        let keep = self.kept_kind(&v.path, v.size);
         let refs = self
             .cat
             .manifests
@@ -3059,13 +3145,76 @@ impl Client {
         slots
             .into_par_iter()
             .zip(refs.par_iter())
-            .try_for_each(|(slot, r)| self.read_chunk_into(r, slot))?;
+            .try_for_each(|(slot, r)| self.read_chunk_as(r, slot, keep))?;
         Ok(out)
+    }
+
+    /// Whether a file's chunks stay on the device once read: small, and in
+    /// a folder the app named (`keep_prefixes`)
+    pub fn kept_kind(&self, path: &[u8], size: u64) -> bool {
+        size <= KEEP_FILE_MAX && self.keep_prefixes.iter().any(|p| path.starts_with(p.as_bytes()))
+    }
+
+    /// The files of the kept kind whose current version is not wholly on
+    /// this device: what a background refresh reads (and so keeps) after a
+    /// sync, so a screen never waits on a box for them
+    pub fn kept_missing(&self) -> Vec<String> {
+        self.list()
+            .into_iter()
+            .filter(|l| self.kept_kind(l.path.as_bytes(), l.size))
+            .filter(|l| {
+                let Some(v) = self.cat.index.versions.iter().rev().find(|v| v.id == l.version) else { return false };
+                let Some(refs) = self.cat.manifests.get(&v.content) else { return false };
+                refs.iter().any(|r| !self.chunk_here(r))
+            })
+            .map(|l| l.name)
+            .collect()
+    }
+
+    // a chunk readable here with no box: kept, or in its bundle's cache
+    fn chunk_here(&self, r: &ChunkRef) -> bool {
+        if self.dir.join(KEEP).join(hex(&r.id)).exists() {
+            return true;
+        }
+        let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
+        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset + loc.sealed as u64)
+    }
+
+    // the kept chunks over their bound: the least recently read go
+    fn trim_kept(&self) {
+        let Ok(dir) = fs::read_dir(self.dir.join(KEEP)) else { return };
+        let mut all: Vec<(std::time::SystemTime, u64, PathBuf)> = dir
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                Some((m.modified().ok()?, m.len(), e.path()))
+            })
+            .collect();
+        let mut total: u64 = all.iter().map(|a| a.1).sum();
+        if total <= KEEP_TOTAL_MAX {
+            return;
+        }
+        all.sort();
+        for (_, len, path) in all {
+            if total <= KEEP_TOTAL_MAX {
+                break;
+            }
+            if fs::remove_file(&path).is_ok() {
+                total -= len;
+            }
+        }
     }
 
     // a chunk into `out` (its exact length): from the device's cache, else
     // through the boxes
     pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut [u8]) -> Result<(), Error> {
+        self.read_chunk_as(r, out, false)
+    }
+
+    // the same, the sealed chunk kept on the device after a box sent it when
+    // `keep`; a kept chunk is opened with its key and id like any other, so
+    // a changed or another chunk's bytes are refused, and then read again
+    fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: bool) -> Result<(), Error> {
         let loc = self
             .cat
             .chunks
@@ -3096,8 +3245,26 @@ impl Client {
                 return crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
             }
         }
-        let mut sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-        crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out)
+        let kept = self.dir.join(KEEP).join(hex(&r.id));
+        if let Ok(mut sealed) = fs::read(&kept) {
+            if sealed.len() == loc.sealed as usize && crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out).is_ok() {
+                // read now: the last to go when the bound is passed
+                if let Ok(f) = File::options().append(true).open(&kept) {
+                    let _ = f.set_modified(std::time::SystemTime::now());
+                }
+                return Ok(());
+            }
+            let _ = fs::remove_file(&kept);
+        }
+        let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+        let mut opened = sealed.clone();
+        crypto::open_chunk(key, self.ring.naming(), &r.id, &mut opened, out)?;
+        if keep && !self.dir.join("cache").join(hex(&loc.bundle)).exists() {
+            if atomic_write(&self.dir, &format!("{KEEP}/{}", hex(&r.id)), &sealed, None).is_ok() {
+                self.trim_kept();
+            }
+        }
+        Ok(())
     }
 
     // A file's chunks as someone it is shared with reads them (an album
@@ -3204,14 +3371,68 @@ impl Client {
             return Ok(b);
         }
         // a data piece is missing or bad: rebuild the bundle from any k and keep it
-        let stripe = self.freshest_stripe(stripe);
-        let whole = self.fetch_bundle(&stripe)?;
+        let whole = self.fetch_bundle_one_by_one(stripe)?;
         let _ = atomic_write(&self.dir, &format!("cache/{}", hex(bundle)), &whole, None);
         let end = (offset + len) as usize;
         whole
             .get(offset as usize..end)
             .map(|s| s.to_vec())
             .ok_or(Error::Corrupt("chunk beyond its bundle"))
+    }
+
+    // A bundle rebuilt for a read whose pieces were not where the known list
+    // says (docs/design/storage.md, Reading on the device, rule 3): from the
+    // known holders first, then the holder lists asked of the boxes one at a
+    // time, nearest first, the bundle tried again after each box that adds
+    // a holder; the boxes past the first that works are never asked
+    fn fetch_bundle_one_by_one(&self, known: &Stripe) -> Result<Vec<u8>, Error> {
+        let mut last = match self.fetch_bundle(known) {
+            Ok(b) => return Ok(b),
+            Err(e) => e,
+        };
+        let mut best = known.clone();
+        for place in self.places_nearest_first() {
+            if !self.join_stripe_from(place, &mut best) {
+                continue;
+            }
+            match self.fetch_bundle(&best) {
+                Ok(b) => return Ok(b),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+
+    /// The places reachable now, nearest first by the ranker (the reach
+    /// book's guess, then measured round trips)
+    pub fn places_nearest_first(&self) -> Vec<u64> {
+        let mut places: Vec<u64> = self.stores.keys().copied().collect();
+        places.sort_by_key(|p| (self.ranker.distance(*p), *p));
+        places
+    }
+
+    // one box's word on a stripe's holders joined into `best`, as
+    // `freshest_stripe` joins all of them; true when it added a holder
+    fn join_stripe_from(&self, place: u64, best: &mut Stripe) -> bool {
+        let Some(s) = self.stores.get(&place) else { return false };
+        let Ok(bytes) = s.get(&stripe_name(&best.bundle, best.k, best.m)) else { return false };
+        let Ok(st) = Stripe::decode(&bytes) else { return false };
+        let same = (st.bundle, st.k, st.m) == (best.bundle, best.k, best.m)
+            && st.fingerprints == best.fingerprints
+            && st.piece_len == best.piece_len
+            && st.len == best.len;
+        if !same || !st.valid(&self.signers()) {
+            return false;
+        }
+        let mut added = false;
+        for &h in &st.holders {
+            if h.piece < st.n() as u64 && !best.holders.contains(&h) {
+                best.holders.push(h);
+                added = true;
+            }
+        }
+        best.rev = best.rev.max(st.rev);
+        added
     }
 
     // The stripe as all reachable boxes describe it. Only the owner-signed part
@@ -4212,14 +4433,15 @@ impl Client {
         self.attach_known_boxes();
         report.devices = theirs.len();
         let me = self.cat.device;
-        self.cat.devices.insert(me, self.cat.device_name.clone());
+        let name = self.cat.device_name.clone();
+        self.cat.devices.insert(me, name);
         for seen_by in self.cat.condemned.values_mut() {
             seen_by.insert(me);
         }
-        for (place, store) in &self.stores {
-            if store.free().is_ok() {
-                self.cat.seen.insert(*place, self.now());
-            }
+        let now = self.now();
+        let answered: Vec<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
+        for place in answered {
+            self.cat.seen.insert(place, now);
         }
         self.rebuild_parents();
         self.sign_keeps();
@@ -4360,6 +4582,9 @@ impl Client {
     // the health record on every reachable box, when what it says changed
     // or an hour after it was last put; how many took it
     pub fn publish_health(&self) -> usize {
+        if self.copy {
+            return 0;
+        }
         let h = self.health();
         let said = (h.history_bytes, h.current_bytes, h.under_target_files, h.missing_pieces);
         {
@@ -4379,6 +4604,9 @@ impl Client {
     // this device's catalog, sealed, on every reachable box, told or not;
     // how many took it
     pub fn publish(&self) -> Result<usize, Error> {
+        if self.copy {
+            return Err(Error::Refused("a read copy tells the boxes nothing".into()));
+        }
         let name = format!("index/{:016x}", self.cat.device);
         let sealed = seal(
             &self.ring.current().1.index,
@@ -4466,12 +4694,12 @@ impl Client {
             .open(self.cache_path(&bundle))?;
         f.write_all(&sealed)?;
         f.sync_all()?;
-        let rec = self
-            .cat
+        let cat = &mut *self.cat;
+        let rec = cat
             .bundles
             .get_mut(&bundle)
             .ok_or(Error::Corrupt("open bundle"))?;
-        self.cat.chunks.insert(
+        cat.chunks.insert(
             *id,
             ChunkLoc {
                 bundle,

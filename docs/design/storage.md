@@ -746,6 +746,68 @@ measured through the relay, not checked. Numbers: core/storage/BENCHMARKS.md.
 | Encrypting and splitting | Over 1 GB/s on a laptop: never the slow part |
 | A device back after a week away | Caught up within seconds, files aside |
 
+## Reading on the device
+
+Getting anything from storage is instant and never asks every box
+(2026-12-20, after Photos went blank while uploads ran, Movies waited on
+box answers, and Developer settings and Computers waited behind the startup
+sync). Three rules, each a test:
+
+1. Local first. Everything a screen needs to draw is on the device: the
+   catalog (lists, versions, settings files' places), and the bytes of small
+   state files (settings, kept allows and switches, catalogs of a service,
+   library indexes: files up to 4 MB in the folders the app names). Those
+   bytes are kept as the sealed chunks the boxes hold (`keep/` beside the
+   catalog, at most 32 MB, oldest read first out), so they are encrypted at
+   rest exactly as the bundle cache is, and a chunk is named by its hash, so
+   a kept copy can never be another version's. Library files (pictures,
+   videos, documents) are never kept beyond the existing bounded caches.
+   After each sync the small state files that changed are fetched in the
+   background and the window is told (`commonty-changed`); a screen reads
+   again from the device.
+2. The sync never holds reads. The client goes out for a sync as before,
+   but first leaves a read copy behind: the same client, its catalog shared
+   (copied only when the sync first changes it). Every read runs on the
+   client at home or on that copy, never while holding the device's state,
+   and never waits for the client to come back. A plain file saved while the
+   client is out goes into the device's inbox (as saving while locked does,
+   sealed to the account), is read back from memory at once, and is taken in
+   when the client is back. Other changes (account, boxes) wait at most 5 s
+   for the client, which the sync hands back between its steps, then say
+   "storage is busy syncing, try again". Every wait on the window's path has
+   a bound: a box read the window asked for gives up after 15 s with "the
+   boxes did not answer".
+3. One box. A piece is read from the nearest box that holds it, by the
+   reach book's guess and then measured round trips; a box that fails or
+   sends a bad piece goes to the back, and only then is the next tried. A
+   whole bundle is rebuilt from the k nearest pieces. The holder lists are
+   asked of the boxes nearest first, one at a time, stopping once a read
+   succeeds.
+
+What still asks every reachable box, and why: the sync (each device's
+catalog may be newest on any box, and this device's catalog is told to all
+of them so any one can be lost), uploads and repair (pieces go to distinct
+places by the placement rule), and the account chain (the longest valid
+chain wins, so it is read from all and checked). None of these is on a
+screen's path.
+
+### Threats and proof obligations
+
+| Threat | Met by | Proved / tested |
+| --- | --- | --- |
+| A long sync or upload blocks a screen | reads on the read copy, no wait on the client | `Storage.LocalRead.read_finishes`, `old_read_starves`; `reads_stay_instant_during_a_sync` and `_during_an_upload` (under 50 ms) |
+| A deadlock between reads, saves, the sync and uploads | the state lock held only for O(1) steps, never across a wait | `Storage.LocalRead.never_stuck`; `a_change_waits_one_sync_step_at_most` |
+| A screen shows older state than it showed before (rollback) | read copies only replace older ones; kept chunks named by hash; catalogs taken only by higher seq | `Storage.LocalRead.read_not_older`, `read_mono_reach`; `no_rollback_across_syncs`, `read_copy_is_the_client_as_it_was_and_writes_nothing` |
+| A box serves a stale or changed kept file | kept bytes checked against the catalog's chunk hash and key | `Storage.Integrity.read_correct`; `kept_chunk_tampered_is_refused` |
+| The background refresh never catches up | a finished sync's copy holds every version the boxes signed | `Storage.LocalRead.refresh_converges` |
+| Reading one box trusts it | every piece checked against the signed fingerprints, next box on failure | `Storage.OneBox.read_verified`; `one_box_bad_piece_falls_back`, `no_box_answers_is_an_error` |
+| Reading one box loses availability | the next holder is tried until one honest box answers | `Storage.OneBox.read_available`; `one_box_falls_back_to_the_next` |
+| A read asks every box | ranked holders, stop at the first success | `Storage.OneBox.asks_only_until_good`; `one_box_read_asks_one_box` (requests counted per box) |
+| Kept state is a library copy | 4 MB a file, named state folders only, 32 MB bound | `keep_is_small_state_only` |
+| A save while the client is out is lost or read stale | sealed into the inbox first, read back from memory, taken in after | `reads_and_saves_during_a_sync`, `a_save_during_a_sync_survives_a_quit` |
+| A screen waits on the network before drawing | screens read storage commands answered from the device | walk steps `DrawsFromDevice*` (every other command slowed 3 s, each screen drawn within 300 ms) |
+| The read copy outlives a lock | dropped at the lock with the client; work under way finishes as today | `lock_drops_the_read_copy` |
+
 ## What is proved
 
 Every change to these rules is proved safe before it is relied on. Proving
@@ -828,6 +890,18 @@ Removing a member:
     with a root in force, or the list names them, and the box never saw them
     removed. A retired root cannot confer membership again through a stale
     table or restart. A box with no list that has read nothing serves no one. The revised policy must split upload and export authority.
+
+Reading on the device:
+
+22. Reads never wait on the sync: a read finishes, with the answer or a
+    deadline error, within a bound whatever the sync, uploads and saves do,
+    and nothing gets stuck (`Storage.LocalRead.read_finishes`, `never_stuck`).
+23. No rollback: a read is never older than what the device confirmed, reads
+    only move forward, and after a whole sync every read holds the boxes'
+    signed state (`read_not_older`, `read_mono_reach`, `refresh_converges`).
+24. One box at a time costs nothing: it returns only data matching the signed
+    fingerprints, and reads whenever k pieces each have an honest holder
+    (`Storage.OneBox.read_verified`, `read_available`).
 
 Not proofs, and as important:
 

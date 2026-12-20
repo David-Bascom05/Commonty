@@ -330,12 +330,33 @@ pub(crate) fn signed_in() {
 }
 
 /// A command answered from the made-up account
+/// The commands the real app answers from the device alone, never waiting
+/// on a box, a service or a sync (docs/design/storage.md, Reading on the
+/// device): its own state, and storage read from the read copy and the
+/// kept small files (device.rs `with_client`, `get_file`). The walk slows
+/// every other command with `netSlow`, so a screen that waits on the
+/// network before drawing is caught (DrawsFrom* steps)
+fn from_device(command: &str, args: &Value) -> bool {
+    let what = args["action"]["do"].as_str().unwrap_or_default();
+    match command {
+        "status" | "unlock" | "lock" | "activity" | "set_setting" => true,
+        "list_things" | "open_thing" => true,
+        "mail" => matches!(what, "list" | "read"),
+        "photos" => matches!(what, "open" | "month"),
+        "movies" => what == "open",
+        "git" => what == "repos",
+        "agent" => what == "state",
+        "apps" => what == "read",
+        "control" => what == "adminBoxesKept",
+        _ => false,
+    }
+}
+
 pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
     let slow = world().net_slow_ms;
     // what the app answers from the device alone is not slowed
-    let local = command == "control" && args["action"]["do"] == "adminBoxesKept";
-    if slow > 0 && !local && !matches!(command, "status" | "unlock" | "lock" | "activity" | "set_setting") {
+    if slow > 0 && !from_device(command, args) {
         std::thread::sleep(Duration::from_millis(slow));
     }
     match command {
@@ -1494,6 +1515,16 @@ fn desktop() -> Vec<Step> {
         s("UnlockSlowNetwork", "__w.world({ netSlow: 800 })", ".locked c-pin#pin"),
         s("UnlockToHome", "(() => { window.__home = -1; const t = performance.now(); __w.type('#pin input', '123456'); __w.click('.locked c-button button'); const look = () => { if (document.querySelector('.home-page .apps')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; requestAnimationFrame(look); })()", "=window.__home >= 0 && window.__home < 300"),
         s("UnlockFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
+        // storage.md, Reading on the device: with every box and service slow,
+        // each screen that reads storage draws its content within 300 ms from
+        // what the device holds (`from_device`), never waiting on the network
+        s("DrawsFromDeviceSlow", "__w.world({ netSlow: 3000 })", ".home-page .apps"),
+        s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.files-page .fhead, .files-page .no-files')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceMail", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDevicePhotos", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('photos'); const look = () => { if (document.querySelector('.ph-sizer .ph-row .ph-tile, .ph-sizer .empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceMovies", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('movies'); const look = () => { if (document.querySelector('.mv-main .mv-hero, .mv-main .mv-shelf, .mv-main .mv-empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceGit", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('git'); const look = () => { if (document.querySelector('.git-home .main-col') && !document.querySelector('.git-home .main-col').textContent.includes('Loading')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceFast", "__w.world({ netSlow: 0 })", ".git-home"),
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
