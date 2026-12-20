@@ -2,7 +2,7 @@
 
 Status: design started 2026-12-20 (David, in conversation); exploration of
 Vaultwarden on a box, and of Vaultwarden on each member's device, done the
-same day (below). Nothing built.
+same day (below), and a survey of prior art (Prior art). Nothing built.
 
 A password manager for members: logins, cards, notes and passkeys, filled in
 automatically in browsers and on phones, shared within a family or an
@@ -849,6 +849,220 @@ These are for Vaultwarden on a box; the embedded version's are above.
   members never type it into a web page.
 - The admin page. `/admin` answers only on the box itself, to the
   provisioner, its token made on the box and kept in its secrets.
+
+## Prior art
+
+Surveyed 2026-12-20 from each project's releases, source and documentation,
+published audits, and the ETH Zurich study (Scarlata, Torrisi, Backendal,
+Paterson, USENIX Security 2026: Bitwarden, LastPass and Dashlane under a
+malicious server; 1Password answered for its own design). Sources are
+listed at the end.
+
+The bar is Commonty's: boxes, Cloudflare and every server are untrusted;
+devices are trusted. So for each: must its server, if it has one, be
+trusted, and could Commonty storage carry its data instead?
+
+### Comparison
+
+| | Trust model | Fits untrusted storage | Autofill | Passkeys | Sharing | Licence | Effort for us |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bitwarden apps, Vaultwarden on a box | server holds ciphertext but is trusted for keys, key stretching and membership (ETH: 12 attacks) | no: the running box is trusted | browsers on Windows, macOS, Linux; desktop app; Android autofill and credential provider; iOS | yes, incl. Android, iOS, Windows 11 system provider | organisations, collections, per-collection rights | GPL-3.0 apps, AGPL-3.0 server | about 6,000 lines plus a fenced append (Exploration) |
+| Bitwarden apps, Vaultwarden on each device | the server is on the trusted device | yes, by row replication | as above, no iPhone | as above | as above, keys from signed records | as above | about 9,000 lines (Vaultwarden on each device) |
+| KeePassXC with KeePassXC-Browser | a file, no server | yes: the file is the unit | Chrome, Firefox, Edge, Brave, Vivaldi on Windows, macOS, Linux; no Safari; no Flatpak or Snap browsers but Ubuntu's Firefox | yes, through the browser extension only | KeeShare (KeePassXC only) or a shared file | GPL-3.0 | about 4,000 lines for the family (below) |
+| KeePassDX (Android) | a file, no server | yes, through Android's document picker | autofill service and credential provider | yes (4.2, 2025) | a second open file | GPL-3.0 | in the row above |
+| Keepass2Android (Android) | a file; built-in WebDAV, SFTP and cloud sync with merge | yes | autofill service, its own keyboard | yes (1.16, 2026) | several open files | GPL-3.0 | in the row above |
+| KeePassium, Strongbox (iOS, macOS) | a file, through the iOS Files provider | yes, once a Commonty iPhone app has a File Provider | iOS AutoFill | yes | a second open file | GPL-3.0, AGPL-3.0; both freemium | iPhone later |
+| Proton Pass | Proton's server only | no: no self-hosting | browsers; Windows, macOS, Linux apps; Android; iOS | yes | shared vaults and items | GPL-3.0 clients, closed server | not possible |
+| 1Password | 1Password's server only; SRP and a Secret Key | no | every platform | yes, incl. Windows 11 provider | vaults | proprietary, paid | not possible |
+| LastPass, Dashlane | the vendor's server only (ETH: 7 and 6 attacks) | no | every platform | yes | yes | proprietary | not possible |
+| Passbolt | server; OpenPGP per user; server hands out public keys | no | browsers, Android, iOS; desktop app Windows only | as a second factor (5.17); as items "upcoming" | folders, groups, per-item rights | AGPL-3.0 (CE) | its own server on a box: the same trust problem |
+| Psono | server; NaCl client-side | no | browsers, Android, iOS | as a second factor | shares, groups | Apache-2.0 CE (per third parties) | as Passbolt |
+| Padloc | server; SRP, AES-GCM | no | browsers; Tauri desktop and phone apps (4.4.0, December 2026) | not listed | organisations, groups, vaults | AGPL-3.0 | as Passbolt |
+| AliasVault | server; Argon2id, AES-GCM | no | browsers, Android, iOS | yes (0.24) | basic | AGPL-3.0 | as Passbolt; young (0.32) |
+| pass, gopass | files (gpg or age) in git | yes: git over untrusted remotes | browserpass, gopassbridge; Android Password Store archived 2024; Pass for iOS | no | recipients per folder | GPL-2.0, MIT | small, but no phone autofill |
+| Enpass | a file, bring-your-own sync (WebDAV, folders, Wi-Fi) | yes for sync; sharing goes through Enpass Hub | every platform | yes | through Enpass's servers or shared drives | proprietary | not open source |
+| Buttercup | a file | yes | browsers, phones | no | no | GPL-3.0 | archived (2025) |
+| PearPass | peer to peer (Holepunch) | its own transport, not storage | desktop, browsers, Android, iOS | not yet (reviewers) | basic | open source (Apache-2.0 per one listing) | new; a second runtime |
+| Keyguard | client for Bitwarden servers and KDBX files | as KeePass | Android, Windows, macOS, Linux; extension through the desktop app | yes, CXP on Android | Bitwarden's | source-available, All Rights Reserved; premium features | not open source |
+| Apple Passwords, Google Password Manager | the vendor's cloud, end-to-end encrypted (iCloud Keychain; Google's PIN) | no | their own platforms; iCloud Passwords on Windows; Chrome everywhere, Linux included | yes | family groups | proprietary | not possible |
+
+### The serious candidates
+
+**Bitwarden apps with Vaultwarden.** The widest autofill and passkey
+coverage of anything open source: extensions in every desktop browser,
+Android autofill and credential provider, Windows 11's passkey manager API
+(November 2025, Bitwarden and 1Password first), and the FIDO Credential
+Exchange Protocol for moving passkeys in and out on Android and iOS. The
+richest sharing. The server is the weak point: ETH Zurich showed twelve
+attacks by a malicious server (key swaps, lowered key stretching,
+organisation takeover). Bitwarden says all are addressed: seven fixed or in
+remediation, three accepted as design. Its V2 encryption, with signing keys,
+is the first step to signed organisation membership. Vaultwarden 1.38.0
+(2026-12-20) brings V2 encryption, passkey login with PRF unlock and
+experimental custom roles, and is needed by clients 2026.12.0 and later:
+the monthly chase of Exploration, 9. Run on each device, the server is no
+longer anyone else's, which is why this doc recommends that way.
+
+**The KeePass family.** The only mature ecosystem built around a file on
+untrusted sync, with independent implementations of one open format
+(KDBX 4): KeePassXC on Windows, macOS and Linux with its browser extension,
+KeePassDX and Keepass2Android on Android, KeePassium and Strongbox on iOS.
+They store passkeys the same way: the `KPEX_PASSKEY_*` entry fields
+KeePassXC defined are in the source of KeePassDX, Keepass2Android,
+KeePassium and Keyguard, so a passkey made in one fills from the others.
+Merging is built in (by entry id, last-modified time, history and a list of
+deleted entries): KeePassXC offers to merge when the file changes under
+unsaved edits, Keepass2Android offers merge or overwrite, KeePassDX merges
+on reload. Audits: KeePassXC 2.7.4 (Molotnikov, 2023), ANSSI's CSPN
+certification of 2.7.9 on Windows (2025), EU-FOSSA on KeePass 1.x (2016).
+KeePassXC 2.8.0 (2026-10-21) fixed five vulnerabilities, two in browser
+integration.
+
+What it lacks:
+
+- Sharing is per file. A family or organisation gets a file of its own;
+  whoever has its key reads and writes all of it. View-only or narrower
+  access means another file. KeeShare (a group exported, imported or
+  synchronised through a separate file) is KeePassXC only, and its guide
+  says it cannot tell when a valid signer's older copy is put back.
+- KDBX authenticates with an HMAC under the file's key: it stops storage
+  forging or changing a file, not a key holder, and nothing in it stops a
+  rollback. Storage's device signatures, access record and anti-rollback
+  would supply both.
+- Passkeys on computers only through KeePassXC-Browser: no system passkey
+  provider on Windows 11 or macOS. No Safari; Flatpak and Snap browsers on
+  Linux are not supported (Ubuntu's Firefox Snap excepted).
+- A different app on each platform, each with its own look; the iOS apps
+  are freemium.
+
+Fit: the vault is a file, which storage already keeps encrypted, versioned,
+per space, with anti-rollback. No server runs anywhere and app.md's rules
+stand. Glue, rough and not measured: the Commonty app keeps the Passwords
+space as a local folder on computers for KeePassXC (about 800 lines) and a
+DocumentsProvider on Android for KeePassDX and Keepass2Android (about
+1,000); saves from two devices at once merged by `keepassxc-cli merge` on
+computers and by the apps on phones (keepass-rs, MIT, has merge only as an
+unstable feature); keys of family and organisation files kept in their
+namespaces, and a file re-keyed when someone leaves (about 1,200); tests
+(about 1,000). About 4,000 lines and 7 weeks. iPhone later, through a File
+Provider in a Commonty iPhone app, which KeePassium and Strongbox read; a
+server on an iPhone is not possible.
+
+**Proton Pass, 1Password.** Polished and audited (Proton Pass: Cure53 2024,
+Recurity Labs 2026; 1Password publishes its design white paper), but the
+vendor's server is the only one. 1Password's answer to ETH Zurich admits
+its server could hand out dishonest public keys and plans structural work.
+Members may keep using them; Commonty cannot build on them.
+
+**Passbolt, Psono, Padloc, AliasVault.** Open source, self-hostable, end to
+end encrypted, and each with a server that hands out other users' public
+keys and decides membership: the trust the ETH Zurich attacks use. Passbolt
+v5 encrypts names and URLs but keeps users, groups and permissions in the
+clear; passkeys as items are not out. Padloc revived in December 2026
+(Tauri 2 apps). AliasVault is young but already a passkey provider. On a
+box, each has Vaultwarden-on-a-box's problem with weaker autofill and fewer
+users.
+
+**pass and gopass.** The purest fit for untrusted storage (a file per
+secret encrypted to its recipients, git as transport), but no passkeys,
+file names show the sites, and Android autofill went with Android Password
+Store's archiving in 2024. Not for families.
+
+**New and different.** PearPass (Tether's Holepunch team, 2025) syncs peer
+to peer with no server and had a Secfault audit, but brings its own network
+runtime instead of storage, and lacks passkeys and TOTP per reviewers.
+Nothing CRDT-based is mature: secsync is a library for relaying end to end
+encrypted CRDTs, not a password manager. Keyguard is a good Android and
+desktop client for Bitwarden and KDBX but All Rights Reserved. Apple's and
+Google's managers are end to end encrypted and free but tie members to one
+vendor's cloud; Credential Exchange lets members bring passkeys from them.
+
+### Ranked recommendation
+
+1. Bitwarden apps with Vaultwarden on each device (as recommended above).
+   The best autofill and passkeys on every platform Commonty targets,
+   Windows 11's system passkey provider included; sharing that maps onto
+   Commonty organisations collection by collection; no box trusted. Costs:
+   about 9,000 lines, a loopback HTTPS server (an exception to app.md), a
+   trust-store step per device, the monthly Vaultwarden chase, no iPhone.
+2. The KeePass family over Commonty storage. The closest fit to the trust
+   model as it comes: no server anywhere, storage carries a file it already
+   protects, an open format with several implementations and one passkey
+   format, and a way onto iPhones. About half the glue and no exception to
+   app.md. It loses on sharing (per file, no view-only inside one), on
+   passkeys on computers (browser extension only), and on one look across
+   platforms. Worth trying in the same spike as 1, and the fallback if a
+   Bitwarden app cannot trust the device's authority.
+3. Bitwarden apps with Vaultwarden on a box. The same apps and less setup
+   per device, but the running box is trusted with login hashes and placed
+   to mount the ETH Zurich attacks, and it needs a fenced append storage
+   lacks.
+
+Not recommended: Proton Pass, 1Password, LastPass, Dashlane, Apple, Google
+(the vendor's server only); Passbolt, Psono, Padloc, AliasVault (a server to
+trust, weaker autofill); pass and gopass (no phone autofill, no passkeys);
+Enpass and Keyguard (not open source); Buttercup (archived); PearPass (too
+new, its own transport).
+
+### Sources
+
+- ETH Zurich study:
+  https://www.usenix.org/conference/usenixsecurity26/presentation/scarlata,
+  https://eprint.iacr.org/2026/058
+- Bitwarden's answer:
+  https://bitwarden.com/blog/security-through-transparency-eth-zurich-audits-bitwarden-cryptography/
+- 1Password's answer:
+  https://1password.com/blog/eth-zurich-zero-knowledge-malicious-server-review
+- Vaultwarden 1.38.0:
+  https://github.com/dani-garcia/vaultwarden/releases/tag/1.38.0
+- Windows 11 passkey managers:
+  https://techcommunity.microsoft.com/blog/windows-itpro-blog/windows-11-expands-passkey-manager-support/4467572
+- Credential Exchange:
+  https://bitwarden.com/blog/security-vendors-join-forces-to-make-passkeys-more-portable-for-everyone/,
+  https://fidoalliance.org/specs/cx/cxf-v1.0-ps-errata-20260309.pdf
+- KeePassXC 2.8.0: https://github.com/keepassxreboot/keepassxc/releases/tag/2.8.0;
+  user guide (KeeShare limits, remote sync, passkeys, browsers):
+  https://keepassxc.org/docs/KeePassXC_UserGuide; merging on external
+  change: https://github.com/keepassxreboot/keepassxc/pull/10612; audits:
+  https://keepassxc.org/assets/pdf/KeePassXC-Review-V1-Molotnikov.pdf,
+  https://www.privacyguides.org/news/2025/11/25/keepassxc-awarded-anssi-security-visa/
+- KeePass merge rules: https://keepass.info/help/v2/sync.html
+- KeePassDX: https://github.com/Kunzisoft/KeePassDX/releases,
+  https://discuss.privacyguides.net/t/keepassdx-on-android-now-supports-passkeys/32198
+- Keepass2Android: https://github.com/PhilippC/keepass2android/releases,
+  https://github.com/PhilippC/keepass2android/blob/master/docs/Documentation.md
+- The shared passkey fields, in source: KeePassDX
+  `database/src/main/java/com/kunzisoft/keepass/model/PasskeyEntryFields.kt`,
+  Keepass2Android `src/Kp2aPasskey.Core/PasskeyStorage.cs`, KeePassium
+  `KeePassiumLib/KeePassiumLib/db/passkey/EntryField+passkey.swift`,
+  Keyguard `KeePassPasskeyCodec.kt`
+- KeePassium: https://github.com/keepassium/KeePassium; Strongbox:
+  https://github.com/strongbox-password-safe/Strongbox
+- keepass-rs: https://github.com/sseemayer/keepass-rs
+- Proton Pass audits: https://proton.me/blog/proton-pass-audit-2026,
+  https://proton.me/blog/pass-open-source-security-audit
+- Passbolt: https://alternativeto.net/news/2026/10/passbolt-5-17-brings-passkeys-for-mfa-autofill-enhancements-and-pin-codes-in-quickaccess/,
+  https://www.passbolt.com/docs/admin/metadata-encryption/encrypted-metadata
+- Psono: https://psono.com/security,
+  https://doc.psono.com/admin/asvs/v07-cryptography.html
+- Padloc: https://github.com/padloc/padloc/releases/tag/v4.4.0,
+  https://padloc.app/assets/audit_reports/NCC_Group_OpenTechnologyFund_PadlocCryptoReview_Report_2019-08-23_v1.1.pdf,
+  https://public.opentech.fund/documents/report_padloc-2022.pdf
+- AliasVault: https://github.com/aliasvault/aliasvault,
+  https://aliasvault.net/blog/aliasvault-turns-two
+- gopass: https://github.com/gopasspw/gopass; Android Password Store
+  (archived): https://github.com/android-password-store/Android-Password-Store
+- Enpass: https://dl.enpass.io/docs/whitepaper/enpass-security-whitepaper.pdf
+- Buttercup (archived): https://github.com/buttercup/buttercup-desktop
+- PearPass: https://pass.pears.com/,
+  https://davescomputertips.com/pearpass-password-manager-introductory-review/
+- secsync: https://github.com/nikgraf/secsync
+- Keyguard: https://github.com/AChep/keyguard-app
+- Google Password Manager passkeys:
+  https://developer.chrome.com/blog/passkeys-gpm-desktop,
+  https://developers.google.com/identity/passkeys/supported-environments
+- iCloud Passwords on Windows:
+  https://support.apple.com/guide/icloud-windows/icw76039ec0f
 
 ## Open questions
 
