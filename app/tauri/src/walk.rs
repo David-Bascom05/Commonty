@@ -971,11 +971,13 @@ const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.
     const imgs = [...sc.querySelectorAll('.ph-tile img')].length;\
     return { n, end: sc.scrollTop - from, gaps, read, imgs, ...d, cpu: c0 && c1 ? (c1.main - c0.main) / 1e6 / N : null }; },\
 };";
-// the long scroll, then a short one with the grid made to decode on the
-// page's thread (the old way), which must show in the counts: the step
-// proves each time that it would catch that
-const SCROLL_LOAD: &str = "(async () => { window.__sl = null; const r = await window.__scroll.run(0, 300); window.__walkTilesByWindow = true;\
-  let back; try { back = await window.__scroll.run(40000, 60); } finally { window.__walkTilesByWindow = false; } window.__sl = { r, back }; })()";
+// a short scroll far down with the grid made to decode on the page's
+// thread (the old way), which must show in the counts: the step proves
+// each time that it would catch that. Then the long scroll from the top,
+// which leaves the grid as the steps after it expect (PhotoOpen timed 58
+// ms, not 23, with the old way's tiles on screen)
+const SCROLL_LOAD: &str = "(async () => { window.__sl = null; window.__walkTilesByWindow = true;\
+  let back; try { back = await window.__scroll.run(40000, 60); } finally { window.__walkTilesByWindow = false; } const r = await window.__scroll.run(0, 300); window.__sl = { r, back }; })()";
 // Judged on counts, which are the same on every machine: no tile decoded on
 // the page's thread (the worker does them all), no <img> in the grid, at
 // most one draw a frame, the page asked where its elements are no more
