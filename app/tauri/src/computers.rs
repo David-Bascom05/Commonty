@@ -583,7 +583,9 @@ static LIST: std::sync::Mutex<Option<Paced>> = std::sync::Mutex::new(None);
 /// it answers (2026-12-20: every look waited behind one slow ask); a failure
 /// said beside the last list given, an error only when there is none
 pub fn paced_list(list: &std::sync::Mutex<Option<Paced>>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String> {
-    let held = |l: &std::sync::Mutex<Option<Paced>>| l.lock().unwrap_or_else(|e| e.into_inner());
+    fn held(l: &std::sync::Mutex<Option<Paced>>) -> std::sync::MutexGuard<'_, Option<Paced>> {
+        l.lock().unwrap_or_else(|e| e.into_inner())
+    }
     let before = {
         let mut l = held(list);
         let p = l.get_or_insert_with(Paced::default);
