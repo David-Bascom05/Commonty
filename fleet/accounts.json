@@ -1,0 +1,12 @@
+{
+  "fleet": "d668028df366c90ff726dd9aa206490f41c34a5554b2f2da8b0d5a2a5b950441",
+  "serial": 1,
+  "accounts": [
+    {
+      "kind": "test",
+      "name": "test-account",
+      "account": "c3bb08973f5c96fe2624269841395689b722e05976dbf6fa1868065f61f18ada",
+      "storage": 10000000000
+    }
+  ]
+}

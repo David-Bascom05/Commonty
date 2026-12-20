@@ -517,7 +517,8 @@ builds with ([test account](../internal/test-account.md)); a resettable
 public demo account is meant to be another kind of the same mechanism.
 
 - `fleet/accounts.json`, committed beside fleet.json, lists them: the
-  fleet's key, a serial, and for each its kind, its username, its key and the
+  fleet's key, a serial, and for each its kind, its username, its key
+  (`account`) and the
   bytes of files it may keep. `fleet/accounts.json.sig` is the file's SSH
   signature by a release key under its own namespace,
   `commonty-declared-accounts` (`commonty account declare`, `undeclare`).

@@ -251,7 +251,7 @@ fn declaring_keys(f: &Fleet) -> Vec<String> {
 struct DeclaredJson {
     kind: String,
     name: String,
-    key: String,
+    account: String,
     storage: u64,
 }
 
@@ -312,7 +312,7 @@ fn declare(args: &Declare) -> Result<()> {
     let secret = new_secret().map_err(anyhow::Error::msg)?;
     let key = commonty_accounts::Speaker::public(&invite_key(&secret));
     file.serial += 1;
-    file.accounts.push(DeclaredJson { kind: args.kind.clone(), name: args.name.clone(), key: hex::encode(key), storage: args.storage });
+    file.accounts.push(DeclaredJson { kind: args.kind.clone(), name: args.name.clone(), account: hex::encode(key), storage: args.storage });
     // the code first, so a signed file never names a key whose code is lost
     {
         use std::io::Write;

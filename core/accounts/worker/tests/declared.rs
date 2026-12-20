@@ -60,7 +60,7 @@ fn register(account: u8, seq: u64, device: u8) -> Signed {
 fn file(serial: u64, accounts: &[(&str, u8)]) -> String {
     let list: Vec<Value> = accounts
         .iter()
-        .map(|(n, k)| json!({ "kind": "test", "name": n, "key": hex::encode(public(*k)), "storage": 1000 }))
+        .map(|(n, k)| json!({ "kind": "test", "name": n, "account": hex::encode(public(*k)), "storage": 1000 }))
         .collect();
     serde_json::to_string_pretty(&json!({ "fleet": hex::encode(fleet()), "serial": serial, "accounts": list })).unwrap() + "\n"
 }

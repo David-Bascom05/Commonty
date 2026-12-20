@@ -67,7 +67,8 @@ struct FileJson {
 struct EntryJson {
     kind: String,
     name: String,
-    key: String,
+    // the account's key, hex
+    account: String,
     storage: u64,
 }
 
@@ -93,7 +94,7 @@ impl File {
             // where it is taken in (`File::fresh`), so the log replays as
             // the rule grows
             let name = Name::stored(e.name.as_bytes()).ok_or_else(|| format!("{} is not a name an account may take", e.name))?;
-            let k = key(&e.key)?;
+            let k = key(&e.account)?;
             if accounts.iter().any(|a| a.key == k || a.name.bytes() == name.bytes()) {
                 return Err("a key or name is declared twice".into());
             }
