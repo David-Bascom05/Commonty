@@ -22,11 +22,7 @@ impl Drop for Running {
     }
 }
 
-fn start(args: &[&str], ready: &str) -> Running {
-    start_seeing(args, ready).0
-}
-
-// what it printed before its ready line, too
+// running, with what it printed before its ready line
 fn start_seeing(args: &[&str], ready: &str) -> (Running, Vec<String>) {
     let mut child = Command::new(NAT).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let out = child.stdout.take().unwrap();
