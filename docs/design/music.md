@@ -1,0 +1,898 @@
+# Music
+
+Status: designed 2026-12-20 from David's requirements and decisions of
+that day, with the prior-art survey below. Nothing built. Where the survey
+and the design differ, the design wins; the questions still David's are
+under Open.
+
+This page covers Music: a member's own songs, a family's shared library,
+personal playlists, podcasts, free catalogues and internet radio, played in
+the Commonty app, by the good Subsonic apps, on speakers in the house, in
+the car and in several rooms at once. It sits on storage (storage.md) for
+the bytes and keys, shared content (shared-content.md) and accounts
+(accounts.md) for the family library, Movies (movies.md) for most of its
+patterns (library objects, metadata from the device, casting, downloads),
+Passwords (passwords.md) for the in-app server, transport (transport.md)
+for device-to-device links, and the app (app.md) for the screens.
+
+## Decided
+
+By David, 2026-12-20:
+
+- Own files: upload from any device; CD ripping optional.
+- A family library shared in a family organisation's space, with each
+  person's playlists their own. Who may add, edit tags and delete in a
+  shared library is set per space by its admins.
+- Playlists imported from Spotify and Apple Music by matching them against
+  the member's own files.
+- Podcasts; free catalogues (Jamendo, the Internet Archive with the Live
+  Music Archive, Free Music Archive, Musopen); internet radio (Radio
+  Browser).
+- The Subsonic and OpenSubsonic API, so third-party apps (Symfonium,
+  Feishin, Amperfy, DSub, Tempo and others) play the Commonty library; and
+  other Subsonic and Navidrome servers as a source.
+- Offline downloads of albums and playlists, encrypted, within a size cap,
+  and a smart cache.
+- Android media controls, Android Auto and Bluetooth; Chromecast, Sonos and
+  DLNA; multi-room synced playback.
+- MusicBrainz, AcoustID and Cover Art Archive metadata, fetched by the
+  device.
+- Private listening history, sealed in the member's own space: recently and
+  most played, a yearly recap, more like this. No scrobbling to anyone.
+- Synced lyrics from LRCLIB, fetched by the device, and lyrics embedded in
+  files.
+- Original quality on Wi-Fi, a smaller copy on mobile data, with a toggle
+  for the original on data. Boxes do not convert music: the importing
+  device makes the smaller Opus copy at import and stores both, encrypted.
+- Sharing outside Commonty: playlists as lists only. No public streaming
+  of files.
+
+## Prior art
+
+Surveyed 2026-12-20 from each project's repository, releases and
+documentation (licences and dates from GitHub and crates.io that day).
+Sources are listed at the end of this section.
+
+The bar is Commonty's: boxes and every other server are untrusted and see
+only sealed pieces; devices decrypt. Commonty is AGPL-3.0, so GPL-3.0,
+GPL-2.0-or-later, MPL-2.0, Apache-2.0 and MIT code may come in;
+GPL-2.0-only and proprietary code may not. For each project: what it
+covers, whether it could run inside the app on each device (where the
+"server" is the trusted device itself, as Passwords does), and what we
+could reuse.
+
+### Servers
+
+| Project | Licence | Stack | State, Dec 2026 | Covers (of David's list) | Inside the app on each device? | Reuse |
+| --- | --- | --- | --- | --- | --- | --- |
+| Navidrome | GPL-3.0-or-later | Go, React, SQLite | 0.65.0 (2026-11-29), very active | own files, multi-user, personal playlists, full OpenSubsonic (all 10 extensions), Jellyfin API (experimental), transcoding, shares, jukebox, scrobbling. No podcasts, radio directory, catalogues, casting, tagging, import | desktop sidecar only (Go binary, ffmpeg); not Android; plaintext folder and SQLite | the reference OpenSubsonic implementation (`server/subsonic`), portable under our licence |
+| Jellyfin (music) | GPL-2.0 (no "or later" found) | C#/.NET | 12.4 (2026-10-26), very active | multi-user, playlists, transcoding, lyrics, DLNA plugin, Finamp's downloads. No Subsonic, podcasts or catalogues | no (.NET server, database) | none: licence. Its API is a second client protocol (Finamp) |
+| Funkwhale | AGPL-3.0 | Python/Django, Postgres, Redis | 2.0.13 (2026-11-01), active | multi-user, podcasts as channels, radios, Subsonic API, ActivityPub federation | no (full server stack) | ideas only |
+| Ampache | AGPL-3.0 | PHP, MySQL | 8.5.0 (2026-12-01), active | the broadest classic set: catalogues, Subsonic and own API, podcasts, radio, UPnP, localplay | no | its conformance approach (OpenAPI schema checks) |
+| Gonic | GPL-3.0 | Go, taglib (cgo), SQLite | 0.23.0 (2026-10-22), active | Subsonic-only server: multi-user, playlists, podcasts, jukebox, scrobbling, transcoding | desktop sidecar; cgo hurts Android | a compact Subsonic and podcast reference |
+| Polaris | MIT | Rust (axum), embedded key-value store | 0.16.1 (2026-05-08), commits to 2026-12 | multi-user, playlists, large libraries, search. Own API, no Subsonic, no podcasts, radio, transcoding or casting | yes in principle (pure Rust), but a binary, not a library | scanner, collation and index ideas and code (MIT) |
+| Koel | MIT | Laravel, Vue | 10.0.0 (2026-11-29), active | podcasts, radio, Subsonic-compatible API; multi-user is paid (Koel Plus) | no | none |
+| Lyrion (LMS) | GPL-2.0-only | Perl | 9.1.0 (2026-02), 9.2 in development | library, plugins, synced multi-room on Squeezebox and Squeezelite (SlimProto) | no | none: licence; SlimProto plaintext |
+| Mopidy | Apache-2.0 | Python, GStreamer | 4.0.5 (2026-10), active | MPD server; local, podcasts, radio, Subsonic and Jellyfin as sources via extensions | no | the extension model, as an idea |
+| Plex, Plexamp | proprietary | | Plexamp 4.75 (2026-12) | everything, with Plex's account and cloud | no | the UX, as a reference |
+| OwnTone | GPL-2.0-or-later | C, SQLite, libav | 29.4 (2026-11-22), active | AirPlay 1 and 2 and Chromecast output, AirPlay multi-room, radio, podcasts | desktop sidecar only | its AirPlay 2 sender (lives on as Music Assistant's `cliairplay`) |
+| Snapcast | GPL-3.0-or-later | C++ | 0.35.0 (2026-03), 0.36 pending | multi-room sync only: a server streams timestamped chunks, clients play them on a shared clock | the Rust port (`snapcast-server`, `snapcast-client` 0.19.1, GPL-3.0, pre-1.0) runs in-process and opens no ports of its own | the protocol, for third-party Snapcast clients |
+| Music Assistant | Apache-2.0 | Python 3.14 | 2.11.1 (2026-12-18), very active | 150+ providers: Sonos, Cast, AirPlay, Snapcast, DLNA, Squeezelite, Sendspin outputs; OpenSubsonic, Jellyfin, Radio Browser, Internet Archive, podcasts, MusicBrainz, AcoustID, Cover Art Archive sources. No Jamendo, FMA or Musopen | no (Python server) | the best map of how each speaker ecosystem behaves; its providers are portable under Apache-2.0 |
+| Sendspin (Music Assistant's sync protocol) | spec: Community Specification 1.0; code Apache-2.0 / MIT | spec plus SDKs (Rust client crate 0.4, Kotlin, JS, Python, C++) | 1.0.0-rc2, technical preview | multi-room sync with roles (player, source, controller, metadata, artwork); Noise KKpsk2 encryption with one-time pairing; Kalman-filtered clock sync, about ±1 ms | yes: the Rust and Kotlin SDKs | the clock-sync method and message design; the protocol itself for third-party speakers |
+
+All of them assume a plaintext folder and a database on the machine they
+run on; none encrypts. Only Polaris and the Snapcast and Sendspin crates
+could live inside the app as code; Navidrome and Gonic only as desktop
+sidecars reading a decrypted folder, which puts plaintext on disk and does
+nothing for Android.
+
+### Clients
+
+| App | Platforms | Licence | State, Dec 2026 | Speaks | Notable | 127.0.0.1 over plain HTTP |
+| --- | --- | --- | --- | --- | --- | --- |
+| Symfonium | Android, Android TV, Wear, Auto | proprietary, paid once | 16.0.0 (2026-12-16), monthly | OpenSubsonic (apiKey, playbackReport, songLyrics v2), Jellyfin, Plex, local | the best Android client: downloads, size-capped cache, Auto, Cast, UPnP, Sonos groups, mTLS; enumerates with `search3`; occasional licence check online | not verified (closed source): test on a device |
+| Tempus (fork of Tempo) | Android | GPL-3.0 | 4.34.0 (2026-12-10), very active | Subsonic | gapless, ReplayGain, podcasts, radio, Auto and rudimentary Cast (Play build only); offline mode in progress | yes (cleartext allowed, user CAs trusted) |
+| Tempo | Android | GPL-3.0 | 3.9.0 (2024-12), dead | | superseded by Tempus | |
+| DSub2000 (fork of DSub) | Android | GPL-3.0 | 5.8.2 (2026-12-04), active | Subsonic | offline cache with a size, gapless, jukebox, folder browsing | yes (cleartext; no user CAs) |
+| Ultrasonic | Android | GPL-3.0 | 4.9.0 (2026-03), slow | Subsonic | offline, several servers, jukebox | yes |
+| subtracks, Navic, Youamp, Castafiore | Android (Navic also iOS) | GPL-3.0, GPL-3.0, MIT, Unlicense | active, younger | Subsonic | lighter clients | yes (subtracks, Navic) |
+| Substreamer | Android, iOS, macOS | proprietary (a "GPL" label found, no source) | 8.1.5 (2026-10) | Subsonic | downloads, CarPlay, Cast | not verified |
+| Finamp | Android, iOS, desktop | MPL-2.0 | 1.0.2 (2026-10-29), active | Jellyfin only | downloads, Auto, CarPlay | yes |
+| Feishin (successor to Sonixd) | Windows, macOS, Linux, web | GPL-3.0 | 1.17.0 (2026-09), active | OpenSubsonic, Navidrome, Jellyfin | the strongest desktop UI (React/Electron, mpv); synced lyrics | yes |
+| Supersonic | Windows, macOS, Linux | GPL-3.0 | 0.22.1 (2026-08), active | Subsonic, Jellyfin | gapless (mpv), ReplayGain, EQ, downloads, DLNA casting | yes |
+| Strawberry | Windows, macOS, Linux | GPL-3.0 | 1.2.31 (2026-10) | local, Subsonic, Jellyfin, Plex, Tidal | library-centred desktop player | yes |
+| Amperfy | iOS, iPadOS, macOS | GPL-3.0 | 2.1.1 (2026-08) | Subsonic, Ampache | offline, CarPlay, podcasts, radio, gapless | macOS only for us (no Commonty iPhone app) |
+| play:Sub, Narjo, Arpeggi | iOS, macOS | proprietary | active | Subsonic (Narjo also Jellyfin, Plex) | | iPhone: none for us |
+
+No app in the 2026 directories runs a Subsonic server on the phone
+itself: a server inside the Commonty app on each device is new ground, but
+every client above speaks to it unchanged.
+
+### Encrypted and local-first music
+
+Nothing mature. Spoticy claims a zero-knowledge music server (a proof of
+concept, no licence or releases). Peergos streams encrypted video but has
+no music player. Cryptomator on Android downloads a whole file and hands
+it to another player. Diffuse (a browser player over S3, OpenSubsonic and
+AT Protocol, with its own local-first sync) is the closest design, but
+encrypts nothing. rclone crypt under Navidrome is common and fails our
+model: the server mounts the decrypted files. As with storage, we copy
+designs, not code.
+
+### Integrations
+
+- **OpenSubsonic** (spec Apache-2.0, OpenAPI per endpoint): 87 endpoints
+  in system, browsing, lists, search, playlists, media retrieval,
+  annotation, sharing, podcasts, jukebox, radio, chat, users, bookmarks
+  and play queue, scanning, sonic similarity; ten extensions
+  (`apiKeyAuthentication`, `formPost`, `songLyrics` v1 and v2,
+  `transcodeOffset`, `transcoding`, `getPodcastEpisode`,
+  `indexBasedQueue`, `playbackReport`, `sonicSimilarity`,
+  `topSongsByArtistId`). No conformance suite; Ampache checks its answers
+  against the spec's OpenAPI files. No server-side Rust crate; Nghe (Rust,
+  AGPL-3.0) is a full server to read.
+- **Free catalogues.** Jamendo API v3: a `client_id`, non-commercial, 35,000
+  calls a month, attribution per track, and its terms forbid apps built to
+  cache or play offline. Internet Archive: search and metadata APIs with no
+  key; the Live Music Archive is non-commercial and some shows are
+  stream-only by the artist's wish. Free Music Archive: the site runs, its
+  API closed years ago; nothing to call. Musopen: no API, five free
+  downloads a day.
+- **Radio Browser**: public-domain data, no key, servers found by DNS, a
+  required User-Agent, a click count per play.
+- **Podcasts**: RSS fetched directly; discovery through Apple's iTunes
+  Search (no key) or Podcast Index (key and secret, HMAC header). gPodder's
+  sync API is a plaintext server protocol: an import and export bridge at
+  most.
+- **Metadata**: MusicBrainz (one request a second per address, a real
+  User-Agent; core data CC0), Cover Art Archive (no key; 250, 500, 1200
+  px), AcoustID (an application key; from 2027-01-01 every lookup also
+  needs the user's own key; non-commercial), Chromaprint (MIT core; the
+  Rust port `rusty-chromaprint` is MIT and unfinished), LRCLIB (no key).
+- **Playlist import.** Spotify's API is closed to products: since 2026 a
+  developer app serves its owner (with Premium) and five others, and wider
+  access needs a registered business. Apple Music needs a paid developer
+  account and a user token. What works for everyone without keys: files.
+  Exportify and TuneMyMusic CSVs (with ISRCs), Spotify's "Download your
+  data" JSON, and the Music app's playlist export on Mac and Windows (XML
+  or text). SpotSonic and Spotter show the matching order that works:
+  ISRC, then exact names, then fuzzy, with a confidence and an unmatched
+  list.
+- **Casting.** Google Cast's default receiver plays MP3, AAC, FLAC (to
+  96 kHz/24-bit), Opus and Vorbis over HTTP(S), and verifies itself
+  (built for Movies). UPnP renderers take a URL by SOAP
+  (`SetAVTransportURI`, `SetNextAVTransportURI` for gapless where offered)
+  and prove nothing about themselves. Sonos: the same UPnP on port 1400,
+  plain HTTP, AAC, FLAC, MP3 and Vorbis to 48 kHz, no Opus; it groups its
+  own speakers and keeps them in sync; its official local API is for
+  certified partners. AirPlay 2 has no public spec.
+- **Multi-room.** Snapcast: binary over TCP 1704, client clock offset from
+  timed pings, a 1000 ms buffer by default, FLAC, Opus, Vorbis or PCM; no
+  encryption on the audio port. Sendspin: WebSocket, Noise-encrypted after
+  a one-time pairing, Kalman-filtered clock, about ±1 ms. Lyrion's
+  SlimProto: server-timed, plaintext. Cast groups, Sonos groups and
+  AirPlay 2: each vendor syncs its own speakers only; Music Assistant's
+  "universal groups" across ecosystems are explicitly not in sync.
+- **Android**: Media3's `MediaLibraryService` gives the notification, lock
+  screen, Bluetooth (AVRCP) and the browse tree Android Auto needs; a
+  Tauri plugin can host it (Kotlin, manifest merged). Auto apps pass Play's
+  car-quality review, which does not apply to our APK installed outside
+  the store, but Android Auto itself only lists apps from Play unless the
+  phone is in Auto's developer mode (see Open).
+- **Desktop controls**: MPRIS over D-Bus (Linux), SMTC (Windows), Now
+  Playing (macOS); `souvlaki` (MIT) wraps all three; the repository already
+  has `zbus`, `windows` and `objc2`.
+- **Decoding**: Symphonia (MPL-2.0, pure Rust): FLAC, MP3, Vorbis, ALAC,
+  WAV, AIFF gapless; AAC-LC without gapless; Opus and HE-AAC only through C
+  adapters. The WebView's own `<audio>` depends on the system: on Linux,
+  WebKitGTK's GStreamer plugins (AAC and Opus missing on some
+  distributions), and an `<audio>` element is never gapless.
+- **CD ripping**: `cd-da-reader` (MIT, pure Rust, TOC and sectors, no
+  paranoia checks); libcdio and cdparanoia are GPL; AccurateRip needs
+  Illustrate's written agreement.
+
+### Assessments
+
+**1. The OpenSubsonic API in an in-app server.** The Passwords pattern
+fits better here than there: Subsonic clients take plain HTTP, so no
+certificate setup is needed on loopback (Tempus, DSub2000, Ultrasonic,
+subtracks, Navic, Finamp allow cleartext; desktop clients take any URL;
+Symfonium must be tried). It is a translation layer over the library the
+app already holds, about 45 endpoints for what the clients use. What it
+gives each client:
+
+```
+Covered      browsing by artist, album, folder; search; album lists;
+             cover art; stream and download (original, or the stored
+             Opus copy when the client asks for a low bit rate);
+             playlists (the person's own); stars, ratings; play queue
+             and bookmarks; lyrics (songLyrics v2 from LRCLIB and tags);
+             podcasts (the person's subscriptions and episodes); internet
+             radio (saved stations); scrobble -> private history only;
+             getMusicFolders = the person's own library and each family
+             library; similar songs from history and tags
+Mapped       jukeboxControl -> Commonty's own outputs (a speaker, Sonos,
+             a Cast group, a multi-room group): the client becomes a
+             remote for the house
+Refused      shares (outside sharing is lists only), user management,
+             chat, startScan (nothing to scan), video
+Client-side  the client's own downloads and cache, its gapless and
+             ReplayGain, its Android Auto, its casting
+```
+
+Trust: the client runs on the trusted device but is third-party code that
+reads plaintext. Its cache and downloads are its own, unencrypted, outside
+the app's lock and size cap, and in Symfonium's case closed source with a
+licence check to its vendor. A client casting hands the receiver a
+`127.0.0.1` URL that cannot work, so casting from a client goes through
+jukebox mode instead. The server answers only this device, behind a
+per-device secret, and only while the app may read the library. So it is
+off by default, per device, with the cost said once when it is turned on.
+
+**2. Multi-room and speakers.** For Commonty devices (computers and phones
+playing together), our own protocol over the iroh connections the app
+already has: every device is already identified by the signed account
+records, everything is encrypted, and each device that can read the
+library fetches and decrypts the track itself, so only the clock and the
+position cross the network. Sendspin's clock method (timed bursts, a
+Kalman filter for offset and drift) and message roles are the design to
+copy. For speakers that are not Commonty devices: Sendspin itself, whose
+pairing and Noise encryption fit our model (preview today; its Rust and
+Kotlin SDKs are permissive); Snapcast as the fallback for the many existing
+Snapcast clients, accepting plaintext on the LAN; Cast groups and Sonos
+groups each synced by their vendor, as one output each. No sync across
+ecosystems: nobody has it, and faking it drifts audibly. Cast, Sonos and
+DLNA all fetch a URL, so the device serves the decrypted track on its LAN
+address under a random token, as Movies' casting does: the plaintext goes
+to the speaker and to anyone watching the home network, nowhere else.
+
+**3. Adopting a player UI.** Not worth it. Feishin is the only strong one
+in web tech, and its GPL-3.0 is compatible, but it is React, Electron and
+mpv with a large npm tree (against the dependency rule), shaped around a
+server API rather than our storage, and not in Commonty's look. Tempus is
+native Android, Finamp is Flutter. Our own Music screen, drawn on a canvas
+first as Movies' was, from the app's kit; third-party apps stay available
+through the in-app server for people who want them.
+
+### Recommendation
+
+Build Music as Commonty's own app on its own library format, with these
+reused:
+
+- the OpenSubsonic spec and its OpenAPI files (conformance tests),
+  Navidrome's and Gonic's implementations read as references, in an
+  in-app server like Passwords';
+- Polaris's scanner and index ideas (MIT) and Music Assistant's providers
+  (Apache-2.0) as the map of Sonos, UPnP, Radio Browser, the Internet
+  Archive and podcast behaviour;
+- Sendspin's clock-sync design for our device-to-device sync, and its
+  protocol for third-party speakers once out of preview;
+- Movies' library patterns, its LAN serving and its verified Cast;
+- Symphonia, libopus and cpal for decoding, the smaller copies and output
+  (Libraries, below).
+
+Runner-up: the in-app OpenSubsonic server with no Music screen of our own,
+leaving playing to Symfonium, Tempus and Feishin. About a third of the
+work and the best Android player on day one, but every plaintext cache is
+in someone else's app, the best Android client is closed source, there is
+nothing on Linux phones or in Commonty's look, and podcasts, catalogues,
+multi-room and the private history would all depend on what each client
+does. It is the build order's second milestone instead, so members can
+use those apps early.
+
+Not recommended: Navidrome or Gonic as a sidecar on a decrypted folder
+(plaintext on disk, no Android, a second runtime); any server on a box
+(sees plaintext); Jellyfin and Lyrion (licence); Funkwhale, Ampache, Koel,
+Mopidy, Music Assistant (server stacks); Plex (closed).
+
+Risks:
+
+- Sendspin is a preview; its spec may change. Our own device protocol does
+  not depend on it.
+- Android Auto lists only apps installed from Play, unless the member turns
+  on Auto's developer settings (Open).
+- Symfonium's behaviour on loopback is unverified until tried.
+- Spotify and Apple may close the file exports too; matching then works
+  only from a pasted list.
+- Symphonia's AAC has no gapless; MP4 gapless needs our own reading of the
+  encoder delay (`iTunSMPB`, edit lists).
+- Sonos is retiring UPnP control on S2 slowly; its local API is for
+  certified partners.
+
+### Sources
+
+- Servers: https://github.com/navidrome/navidrome,
+  https://www.navidrome.org/blog/2026/11/29/navidrome-v0-65-0/,
+  https://github.com/jellyfin/jellyfin,
+  https://dev.funkwhale.audio/funkwhale/funkwhale,
+  https://github.com/ampache/ampache, https://github.com/sentriz/gonic,
+  https://github.com/agersant/polaris, https://github.com/koel/koel,
+  https://github.com/LMS-Community/slimserver,
+  https://github.com/mopidy/mopidy,
+  https://github.com/owntone/owntone-server,
+  https://github.com/snapcast/snapcast,
+  https://github.com/metaneutrons/snapcast-rs,
+  https://github.com/music-assistant/server,
+  https://www.music-assistant.io/faq/groups/,
+  https://github.com/music-assistant/cliairplay
+- Sendspin: https://www.sendspin-audio.com/spec/1.0.0-rc2/,
+  https://github.com/Sendspin/spec,
+  https://www.home-assistant.io/blog/2025/12/17/music-assistant-2-7
+- Clients: https://symfonium.app/news/, https://github.com/eddyizm/tempus,
+  https://github.com/paroj/DSub2000, https://gitlab.com/ultrasonic/ultrasonic,
+  https://github.com/austinried/subtracks,
+  https://github.com/finamp-app/finamp, https://github.com/jeffvli/feishin,
+  https://github.com/dweymouth/supersonic,
+  https://github.com/strawberrymusicplayer/strawberry,
+  https://github.com/BLeeEZ/amperfy, https://www.navidrome.org/apps/
+- OpenSubsonic: https://opensubsonic.github.io/,
+  https://github.com/opensubsonic/opensubsonic.github.io,
+  https://ampache.org/api/subsonic/, https://github.com/vnghia/nghe
+- E2EE and local-first: https://github.com/tomaszs/Spoticy,
+  https://tangled.org/tokono.ma/diffuse, https://rclone.org/crypt/
+- Catalogues and radio: https://developer.jamendo.com/v3.0,
+  https://devportal.jamendo.com/api_terms_of_use,
+  https://help.archive.org/help/live-music-archive-etree-org/,
+  https://en.wikipedia.org/wiki/Free_Music_Archive,
+  https://en.wikipedia.org/wiki/Musopen, https://api.radio-browser.info/
+- Podcasts: https://github.com/Podcastindex-org/podcast-namespace,
+  https://performance-partners.apple.com/search-api,
+  https://gpoddernet.readthedocs.io/en/latest/api/index.html
+- Metadata: https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting,
+  https://musicbrainz.org/doc/About/Data_License,
+  https://musicbrainz.org/doc/Cover_Art_Archive/API,
+  https://acoustid.org/webservice, https://github.com/darksv/rusty-chromaprint,
+  https://lrclib.net/docs
+- Playlist import:
+  https://developer.spotify.com/blog/2026-02-06-update-on-developer-access-and-platform-security,
+  https://developer.spotify.com/documentation/web-api/references/changes/december-2026,
+  https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens,
+  https://github.com/watsonbox/exportify,
+  https://support.spotify.com/us/article/understanding-your-data/,
+  https://just5ky.github.io/SpotSonic/,
+  https://joestump.github.io/spotter/docs/features/playlist-management
+- Casting and speakers: https://developers.google.com/cast/docs/media,
+  https://docs.sonos.com/docs/supported-audio-formats,
+  https://docs.sonos.com/docs/security,
+  https://www.sonos.com/security-advisory-2025-0002,
+  https://github.com/snapcast/snapcast/blob/develop/doc/binary_protocol.md
+- Android and desktop: https://developer.android.com/media/media3/session/serve-content,
+  https://developer.android.com/training/cars/media,
+  https://v2.tauri.app/develop/plugins/develop-mobile/,
+  https://developer.android.com/develop/background-work/services/fgs/timeout,
+  https://github.com/Sinono3/souvlaki
+- Decoding and ripping: https://github.com/pdeljanov/Symphonia,
+  https://bugs.webkit.org/show_bug.cgi?id=297116,
+  https://github.com/Bloomca/rust-cd-da-reader,
+  https://www.accuraterip.com/3rdparty-access.htm
+
+## Shape
+
+- One Music app, its own tile on Home and switch in Settings, Apps, beside
+  Movies, on the same storage, keys, sharing and quota.
+- A library belongs to a space: the person's own, or a family's (or other
+  organisation's), chosen with the space switcher. Playlists, history,
+  stars, ratings, podcast subscriptions, downloads and settings are always
+  the person's own, whichever library their songs are in.
+- Everything is decrypted on the device. Boxes keep sealed, padded objects
+  and never convert, look up or play anything.
+
+```
+ one device
+ +---------------------------------------------------------------+
+ |  Subsonic apps (Symfonium, Tempus, Feishin, ...)  [optional]  |
+ |        | http://127.0.0.1:<port>/<secret>/rest/...            |
+ |        v                                                      |
+ |  Commonty app                                                 |
+ |    music server   -- OpenSubsonic over the same library       |
+ |    Music screen   -- the window                               |
+ |    player         -- decode (Symphonia, libopus), output      |
+ |        |              (cpal), queue, gapless, lock-time play  |
+ |        +-- media controls: Media3 / MPRIS / SMTC / Now Playing|
+ |        +-- outputs: this device, Cast, UPnP/Sonos (LAN URL),  |
+ |        |            other Commonty devices (iroh), Sendspin   |
+ |    library        -- core/music/store over the storage client |
+ |    look-ups       -- MusicBrainz, CAA, LRCLIB, AcoustID,      |
+ |                      Radio Browser, catalogues, podcast feeds |
+ +--------|------------------------------------------------------+
+          | the app's own encrypted connections (transport.md)
+          v
+   boxes: sealed pieces; users Worker: access records
+```
+
+Crates: `core/music/core` (pure rules: tags, grouping, rights, matching,
+history, the Subsonic answers' shapes), `core/music/store` (the library in
+storage), `core/music/play` (the player), `core/music/subsonic` (the
+server), with platform pieces (Media3 service, media keys, audio output
+quirks) in `app/`.
+
+## The library
+
+Under `music/` in its space's storage, every object sealed by storage
+(storage.md, Key hierarchy):
+
+- A track entry per file (`music/t/<id>`, a random id): the original's
+  content name and size, its codec, rate, depth, channels and length, its
+  tags as read (title, artists, album, album artists, track and disc,
+  year, genre, ISRC, MusicBrainz ids, ReplayGain, compilation), the tags
+  as edited, the small copy's content name if made, and when it was added.
+  One object per entry, written only when that entry changes, as Movies.
+- Albums and artists are not stored: they are the grouping of the entries
+  (by MusicBrainz release id when known, else album artist and album
+  name), computed on the device and kept in its index.
+- Looked-up details per release and artist (`music/m/<mbid>`): what
+  MusicBrainz said, when.
+- Pictures (`music/art/<name>`): cover art at the sizes drawn, from the
+  file's own embedded art first, then the Cover Art Archive.
+- Lyrics (`music/l/<id>`): synced (LRC) and plain, embedded or from
+  LRCLIB, kept with the track.
+- Originals (`music/o/<content>`): the file byte for byte. The same bytes
+  stored once (Movies' rule, after a byte-for-byte check).
+- Small copies (`music/c/<content>`): Opus, about 128 kbit/s, made at
+  import (Quality, below).
+- Trash: removing moves to Music's Trash for 30 days, freed by the same
+  pass as Photos and Movies.
+
+The person's own, in their own space whichever library a song is in
+(`music/p/...`):
+
+- playlists (`music/p/pl/<id>`): an ordered list of references (library
+  space, track id), a name, a picture, and when changed;
+- stars and ratings per track, album and artist;
+- the listening history (History, below);
+- podcast subscriptions and episode places;
+- saved radio stations and catalogue favourites;
+- settings (quality, downloads, lookups, the Subsonic server).
+
+Kept on the device, sealed under its own key as Photos and Movies do: the
+library's index, every cover at the sizes drawn, the opening seconds of
+the tracks most likely next, downloads and the smart cache.
+
+## Rights in a shared library
+
+- Three rights, each set per space by its admins in Settings,
+  Organisations (David, 2026-12-20): add songs, edit tags (and lyrics,
+  pictures, matches), delete (to Trash). Each is given to owners and
+  admins, to every member, or to named members. The default: every member
+  adds; owners and admins edit and delete.
+- The setting is part of the organisation's signed record, a change only
+  owners and admins may make, as `hide` is (app.md, Apps).
+- Every entry is signed by its writer's device (storage.md, Signed
+  entries). A device takes an added entry only from a writer with the add
+  right at the record's position the entry names, a changed one only from
+  one with edit, a trashed one only with delete; anything else is ignored
+  and the window says who tried. The rights are folded by the same rules
+  on every device.
+- Storage's Write is still needed for any of them (the box gate checks
+  that). A member who has Write but not the music right can write objects
+  no honest device will take; they cannot destroy anything, because
+  emptying Trash and freeing bytes need Owner, as all shared content.
+
+## Import
+
+- "Add music" picks files and folders in the system's dialog (from Rust).
+  Each file is read on the device: our own tag reader (ID3v1, ID3v2.3 and
+  2.4, FLAC and Ogg Vorbis comments, Opus tags, MP4 `ilst`, APE), bounded
+  and fuzzed, as Movies' probe. Embedded art and lyrics come with it.
+- The screen shows what was read, grouped into albums, with what
+  MusicBrainz suggests (Metadata); the person can change it before adding.
+- Add streams the original in, makes the small copy, keeps the pictures
+  and the entry. Progress per file; closing does not stop it; a stopped
+  import resumes.
+- A file already in the library is added as a second entry without
+  storing it again.
+- CD ripping (later, optional): the disc's TOC read on a computer, its
+  MusicBrainz disc id computed by us, the release looked up, the tracks
+  read and kept as FLAC. No AccurateRip (its access needs an agreement);
+  each sector read twice and compared instead.
+
+## Quality
+
+- Original quality on Wi-Fi and wired; on mobile data, the small copy. A
+  toggle in Settings, Music plays the original on data too. The player asks
+  the system whether the network is metered (Android's
+  `ConnectivityManager`, Windows' cost, NetworkManager's metered flag on
+  Linux, macOS' constrained path).
+- Boxes do not convert (David, 2026-12-20). The importing device makes an
+  Opus copy, about 128 kbit/s VBR, 48 kHz, stored beside the original,
+  both sealed. Not made when the original is already lossy at 160 kbit/s
+  or less: that plays as it is everywhere.
+- Songs added without one (an import stopped part-way, a device that could
+  not) get one later from any device with the add right and the library
+  open, on power and idle.
+- The cost: about a fifth more space for a lossless library, two fifths
+  for one of 320 kbit/s MP3s. Settings, Music says how much the copies
+  take, and a library-wide switch turns them off.
+
+## Playing
+
+- A player of our own in Rust (`core/music/play`), not the window's
+  `<audio>`: gapless, the same codecs on every system, and playing on with
+  the window closed or the phone locked. Symphonia decodes the originals
+  (FLAC, MP3, AAC, ALAC, Vorbis, WAV, AIFF), libopus the small copies and
+  Opus files, cpal writes to the system's output (AAudio on Android).
+- The next track is opened and its first second decoded before the
+  current one ends; MP3 and MP4 encoder delays are read from their tags
+  and cut, so albums play without gaps. ReplayGain by track or album.
+- Reads go by range from storage, the whole of each chunk, in parallel
+  ahead of the play head, decrypted in memory; nothing plaintext is
+  written to disk.
+- Instant: the library draws from the device's index and covers with no
+  network (first paint under 100 ms, as Movies); the first seconds of the
+  queue's next tracks, the most played and the newest are kept on the
+  device, so a play starts under 200 ms.
+- The queue, the shuffle, the repeat and the place are the person's,
+  synced, so another device can carry on.
+
+### Playing while locked
+
+The app locks with the phone (app.md), but music must play on in a pocket.
+A playing session keeps only what it needs: the file keys of the queue's
+tracks and the next few, in memory, not the space's key. Locked, the
+player plays and skips through that queue, the media controls work, and
+nothing can be browsed or added; ten minutes paused, or the app quitting,
+drops them. Unlocking returns to full use. (The design choice is David's;
+Open.)
+
+## Media controls, the car and Bluetooth
+
+- Android: a Media3 `MediaLibraryService` in the app (a Tauri plugin in
+  Kotlin, a `mediaPlayback` foreground service while playing), its player a
+  thin `SimpleBasePlayer` forwarding to the Rust player. The notification,
+  the lock screen and Bluetooth (AVRCP) controls come with the session.
+  Its browse tree (recent, playlists, albums, artists, podcasts, radio)
+  serves Android Auto; it reads only the device's sealed index, and
+  answers "Unlock Commonty on the phone" while locked beyond the queue.
+- Linux: MPRIS over D-Bus (`zbus`, already in the tree). Windows: SMTC
+  (`windows`). macOS: Now Playing (`objc2`). Written ourselves, each a
+  few hundred lines, rather than `souvlaki`.
+
+## Metadata and lyrics
+
+As Movies' TMDB, from the device only:
+
+- Tags first: files tagged with MusicBrainz ids (Picard, beets) are taken
+  as they are.
+- Otherwise MusicBrainz is asked with the album's artist, name and track
+  count, at most one request a second, with a User-Agent naming Commonty;
+  the Cover Art Archive for the front cover (500 and 1200 px).
+- AcoustID, optional, off by default: it needs the person's own user key
+  from 2027 (entered in Settings, sealed in their storage). The
+  fingerprint is made on the device (Libraries).
+- Lyrics: embedded (ID3 `USLT` and `SYLT`, Vorbis `LYRICS`) first, then
+  LRCLIB (`/api/get` with artist, title, album and length), synced lines
+  preferred. Kept with the track in the library by whoever looks them up
+  with the edit right; others keep theirs on the device.
+- Each look-up service learns, from the device's address, what it was
+  asked. Settings, Music turns each off; off, nothing is asked.
+
+## History
+
+- Every play longer than half the track or four minutes is a line in the
+  person's own storage (`music/p/h/<device>/<month>`): the track
+  reference, when, how long, on which device. Each device appends its own,
+  so nothing conflicts.
+- Recently played, most played (this month, this year, ever), the yearly
+  recap and "more like this" (by shared artists, genres, MusicBrainz tags
+  and what the person plays next to it) are computed on the device from
+  those lines and the library.
+- Never sent anywhere: no Last.fm, no ListenBrainz (David, 2026-12-20). A
+  Subsonic client's `scrobble` lands here.
+- Settings, Music can pause history and clear it.
+
+## Downloads and the smart cache
+
+- Download on an album, a playlist or a podcast: kept on the device, sealed
+  under its own cache key, in 4 MiB parts, as Movies. Original on a
+  computer; on a phone, the person's choice (the small copy by default).
+- A size cap per device (default a tenth of the free space); Settings,
+  Music shows what each download takes.
+- The smart cache, inside its own cap (default 2 GB on a phone): the
+  queue's next tracks, the most played of the last month, the newest
+  additions to playlists the person plays, and the next episodes of
+  podcasts they follow. Evicted least recently played first, never a
+  download.
+- Jamendo's terms forbid caching for offline play: its tracks stream only
+  and are never downloaded or cached past the queue.
+- Downloads and the cache go when the device is locked out or removed.
+
+## Sources beyond the library
+
+- **Podcasts.** Subscriptions by feed address, a search through Apple's
+  iTunes Search (no key) and, if the users Worker holds one, Podcast Index
+  (its key handed to signed-in devices as the TMDB token is). Feeds fetched
+  by the device when the app runs, every few hours; never by a box, which
+  would learn every subscription. RSS read with `quick-xml` (no DTDs, no
+  entities, size capped), Podcasting 2.0 chapters and transcripts kept.
+  Episode places synced in the person's storage; OPML import and export.
+- **Free catalogues.** Jamendo (stream only, credit and link per track;
+  the client id handed by the users Worker), the Internet Archive with the
+  Live Music Archive (search and metadata, honouring stream-only files),
+  Musopen and Free Music Archive by importing files the person downloaded
+  (neither has an API). A catalogue track can be starred and put in
+  playlists; "Add to library" stores it when its licence and the archive
+  allow downloading.
+- **Internet radio.** Radio Browser, its servers found by DNS, a User-Agent
+  naming Commonty, a click counted when a station starts. Streams played by
+  the player (MP3, AAC, Ogg, HLS), ICY titles shown. Saved stations are the
+  person's.
+- **Other Subsonic servers.** Added with an address and the person's
+  account there (sealed in their storage); browsed and played beside the
+  library, cached like the library, marked as from elsewhere. That server
+  sees what is played, as it always did; nothing from Commonty is sent to
+  it.
+
+## Playlist import
+
+- From files, no keys: Exportify and TuneMyMusic CSVs, Spotify's "Download
+  your data" JSON, the Music app's playlist export (XML or text) on Mac and
+  Windows, M3U and XSPF, and a pasted list of "artist - title" lines.
+- Optional, for a person with their own Spotify developer app: its client
+  id in Settings, PKCE sign-in, their playlists read. Not offered for
+  Apple Music (a paid developer account).
+- Matching, on the device, against every library the person can read:
+  ISRC, then MusicBrainz recording id, then normalised artist and title
+  with the length within three seconds, then fuzzy with a confidence. The
+  screen shows each line's match and how sure it is; unmatched lines stay
+  in the playlist as placeholders the person can fill, and can be searched
+  in the free catalogues.
+
+## Sharing outside Commonty
+
+- A playlist can be shared as a list (David, 2026-12-20): a link to a
+  public page showing its titles, artists, albums and lengths, nothing
+  else. The list is sealed under a key after `#` in the link, as other
+  links (storage.md), so the box holding it cannot read it. No audio, no
+  cover art from the library, no file of any kind.
+- Someone with Commonty can import a shared list, matched against their
+  own libraries as above.
+- No public streaming of files, ever.
+
+## Casting and speakers
+
+- One output picker in the player: this device, Commonty devices nearby,
+  Cast devices and groups, UPnP renderers, Sonos rooms and groups, and
+  (later) Sendspin and Snapcast speakers.
+- Cast: Movies' verified path (`movies_cast_auth.rs`), loading the
+  device's LAN URL; Cast plays Opus, FLAC, AAC and MP3, so the copy being
+  played is sent as it is. A Cast group is one output, synced by Google.
+- UPnP and Sonos: found by SSDP, controlled by SOAP (`SetAVTransportURI`,
+  `SetNextAVTransportURI` where the renderer offers it, for gapless), with
+  DIDL-Lite titles. Written ourselves (`quick-xml`). Sonos takes AAC,
+  FLAC, MP3 and Vorbis to 48 kHz: an Opus small copy or a higher rate is
+  decoded and served to it as FLAC or WAV by the device. A Sonos group is
+  one output, synced by Sonos.
+- The LAN URL, as Movies: a random port on the LAN address, a random
+  128-bit token, one session, ranges answered, only to the receiver's
+  address once it has fetched, until the cast stops, the app locks with
+  nothing playing, or ten minutes of nothing asked.
+- UPnP renderers prove nothing about themselves; Sonos's are remembered by
+  their id, and one whose address or id changes is shown as new.
+
+## Multi-room
+
+- A group is made in the output picker from Commonty devices, and later
+  Sendspin or Snapcast speakers. One device leads (the one whose queue it
+  is); the others follow.
+- Between Commonty devices: a protocol of ours over the iroh connections
+  the app already has (transport.md), each peer checked against the
+  signed account and organisation records. The leader sends the queue, the
+  track, its start time on the leader's clock and the position; each
+  follower that can read the library fetches and decrypts the track
+  itself, so no audio crosses the network. A follower that cannot (a
+  guest's device, a member without Read) is sent the decoded audio as FLAC
+  over the same connection, once the leader's person has added it.
+- Clocks: Sendspin's method, timed bursts on iroh datagrams and a Kalman
+  filter for offset and drift; each device's output latency measured from
+  its audio system and corrected. Target: within 2 ms between wired or
+  Wi-Fi devices; Bluetooth outputs are refused for groups, their delay
+  moving too much.
+- Speakers that are not Commonty devices (later): the leader serves
+  Sendspin, each speaker paired once by its code, then Noise-encrypted;
+  and, if David approves, Snapcast for existing Snapcast clients,
+  plaintext on the home network, accepted as casting is.
+- Cast groups and Sonos groups are not mixed with these: they sync only
+  their own speakers.
+
+## The in-app Subsonic server
+
+- Off by default, turned on per device in Settings, Music, with the PIN.
+  It says once: "Apps you connect can read your music and keep their own
+  copies, outside Commonty's encryption."
+- Listens on `127.0.0.1` (and `::1`) on a port picked once. Plain HTTP:
+  the traffic never leaves the device, and the clients take it (Symfonium
+  to be confirmed; if it insists on HTTPS, the Passwords local authority
+  is reused).
+- Every address under a per-device secret,
+  `http://127.0.0.1:<port>/<secret>/rest/...`, 130 bits, as Passwords;
+  the user name is the person's name and the password a second random
+  secret, both shown with copy buttons and replaced with one press (which
+  ends every client's access). Token auth (`t`, `s`: MD5 of the password
+  and salt), plain `p` and `enc:`, and `apiKeyAuthentication`. MD5's
+  weakness does not matter for a random secret on loopback.
+- As Passwords: the other end's owner checked on computers (connections
+  from another user closed); `Host` must be its own; CORS only for
+  extension and desktop-app origins, never a web page's; wrong secrets
+  slowed.
+- Answers while the app can read the library; while locked, only `stream`
+  for the playing session's queue (Playing while locked), else 401.
+- About 45 endpoints, XML and JSON, tested against the spec's OpenAPI
+  files; the mapping is in Assessments, 1. `jukeboxControl` drives the
+  output picker and multi-room groups.
+- On Android it lives in the Media3 service while playing and in the
+  app's foreground service otherwise (not `dataSync`, capped at six hours
+  a day).
+
+## The screens
+
+Drawn on a canvas for David first, in the app's style:
+
+- Home of Music: continue (the queue), recently played, recently added,
+  playlists, and the person's most played; tabs Library, Playlists,
+  Podcasts, Radio, Discover (catalogues); Import at the right.
+- Library: albums (a cover grid), artists, songs (a list), genres; search
+  over every library the person reads, each result saying which.
+- An album or artist opens in the ribbon, as Movies' titles.
+- Now playing: the cover, the bar, synced lyrics beside it, the queue,
+  outputs; a mini player at the foot of every Music screen.
+- Settings, Music: quality on data, downloads and cache caps, look-ups on
+  or off, history, the Subsonic server, the small copies; per space, for
+  admins, the rights.
+
+## Threats
+
+Each with its test.
+
+```
+T1  A box reads titles, artists, covers, lyrics or audio.
+    Met: every object sealed and padded by storage.
+    Test: import and play a library with known strings; scan every
+    object the boxes received; no string, no cover bytes, no audio frame
+    found.
+T2  A box learns what is played from reads.
+    Met: whole chunks read ahead, padded sizes; history only in the
+    person's storage. Accepted: a box can see the same object read again.
+    Test: a play reads only whole padded chunks; no request names a
+    track.
+T3  A family member reads another's playlists, history, stars or podcasts.
+    Met: all in the person's own space.
+    Test: proof (proofs/model/Music/Private) and a test that no read of a
+    family library returns them.
+T4  A member without the right adds, edits or deletes in a shared library.
+    Met: devices fold the space's rights and ignore entries against them;
+    freeing needs Owner.
+    Test: entries from a writer without each right are ignored on every
+    device; proof (Rights).
+T5  A removed member reads songs added after.
+    Met: a new epoch (storage.md).
+    Test: the shared-content removal test run on the music namespace.
+T6  Another program on the device uses the Subsonic server.
+    Met: off by default; the secret; owner check on computers; slowed
+    guesses; replaceable secret.
+    Test: wrong secret and other user refused; an old secret refused
+    after replacing it.
+T7  A web page reaches the loopback server (DNS rebinding, CSRF).
+    Met: Host check; no CORS for web origins; the secret.
+    Test: a request with a foreign Host or a web Origin is refused.
+T8  A Subsonic client keeps plaintext.
+    Accepted, said when turned on; server off by default, closed at lock
+    beyond the playing queue.
+    Test: off on a new device; after lock only the queue streams.
+T9  Someone on the home network fetches a cast stream.
+    Met: 128-bit token, one receiver address, session lifetime.
+    Accepted: traffic on the home network is plaintext.
+    Test: another address, an expired token and a stopped session are
+    refused.
+T10 A fake speaker on the network gets music.
+    Met: Cast verified (Movies); UPnP and Sonos remembered by id, a
+    changed one shown as new; only the current track's URL is ever sent.
+    Test: the Movies Cast refusals; a renderer whose id changed is not
+    used without the person.
+T11 A hostile file attacks the decoder or tag reader.
+    Met: Symphonia (Rust); our tag reader bounded; libopus only decodes
+    our own copies and Opus files after Ogg checks; the player in its own
+    thread with a memory cap.
+    Test: fuzzing and property tests (no panic, sizes checked) on tags
+    and containers; a corpus of broken files.
+T12 Look-up services learn the library.
+    Accepted per service, each switchable off; never a box or Worker.
+    Test: with look-ups off, an import and a play make no request outside
+    the boxes.
+T13 A shared playlist leaks music.
+    Met: lists only, sealed under the link's key.
+    Test: the shared object holds only the listed fields; no file key or
+    object reference.
+T14 A device on the network joins a group and hears it.
+    Met: iroh with signed records; Sendspin paired; Snapcast only if
+    turned on.
+    Test: an unknown key refused before any message; an unpaired
+    Sendspin client gets nothing.
+T15 Downloads read after the device is lost.
+    Met: sealed under the device key, gone at lock-out.
+    Test: after lock-out no part opens.
+T16 A box rolls back or forges library entries.
+    Met: signed heads, anti-rollback (storage.md).
+    Test: storage's rollback tests on the music namespace.
+T17 A podcast feed attacks the parser.
+    Met: no DTDs or entities, size and depth caps.
+    Test: billion laughs, external entity and a 1 GB feed refused.
+T18 Mobile data spent on originals against the setting.
+    Test: a metered network plays the small copy unless the toggle is on.
+T19 Lock-time playback widens what a stolen locked phone reveals.
+    Met: only the queue's file keys, dropped after ten minutes paused.
+    Test: locked, nothing outside the queue opens; keys gone after the
+    pause.
+```
+
+## Libraries
+
+For David's approval, one by one:
+
+- **Symphonia** (MPL-2.0, Rust): decoding originals. Security-critical:
+  it parses untrusted files, and a memory-safe decoder is the safe way;
+  writing our own decoders is not reasonable.
+- **libopus**, through a thin binding (`opus` or `audiopus` crate; libopus
+  BSD-3): the small copies and Opus playback. Unavoidable: the reference
+  Opus codec, no Rust encoder of its quality.
+- **cpal** (Apache-2.0): audio output on every system (ALSA/PipeWire,
+  WASAPI, CoreAudio, AAudio). Unavoidable short of four backends of our
+  own.
+- **androidx.media3** (Apache-2.0, Kotlin): media session, notification,
+  Bluetooth and Android Auto. Unavoidable on Android.
+- Later, each when its step comes: `sendspin` (MIT or Apache-2.0) or our
+  own implementation of the spec, with `snow` (Noise, Apache-2.0 or MIT,
+  security-critical); `snapcast-server` (GPL-3.0) only if Snapcast output
+  is wanted; `rusty-chromaprint` (MIT) for AcoustID; `cd-da-reader` (MIT)
+  and a FLAC encoder for CD ripping.
+
+Written ourselves: tag reading, the Subsonic server (on `axum`, already
+used), MusicBrainz, LRCLIB, Radio Browser, catalogue and feed clients,
+SSDP, UPnP and Sonos control, MPRIS, SMTC and Now Playing, playlist file
+parsing and matching, the multi-room protocol.
+
+## Build plan
+
+Each a reviewable pull request, in order:
+
+1. This page; the canvas.
+2. `core/music/core`: the tag reader, grouping, rights, history merge,
+   matching; property and fuzz tests; the proofs (Access, Private,
+   Rights).
+3. `core/music/store`: the library in storage, originals, small copies'
+   slot, playlists, history, Trash; the family library namespace "music",
+   started as Movies' is.
+4. `core/music/play`: Symphonia, libopus, cpal; gapless; reading by
+   range; the device cache.
+5. Import: the screen, tags, the Opus copies, pictures from files.
+6. The Music screen: library, ribbon, now playing, queue; the walk's
+   timing targets.
+7. The in-app Subsonic server, tested against the OpenAPI files and,
+   headless in CI, against Tempus, Feishin and Supersonic; Symfonium by
+   hand.
+8. Media controls: Media3 and Android Auto, MPRIS, SMTC, Now Playing;
+   playing while locked.
+9. Metadata and lyrics: MusicBrainz, Cover Art Archive, LRCLIB, embedded
+   lyrics; AcoustID optional.
+10. Quality on metered networks; downloads; the smart cache.
+11. Playlist import; sharing playlists as lists.
+12. Podcasts.
+13. Radio Browser and the free catalogues.
+14. Other Subsonic servers as sources.
+15. Casting: Cast, UPnP, Sonos.
+16. Multi-room between Commonty devices; then Sendspin speakers.
+17. CD ripping (optional).
+
+## Open
+
+For David, one at a time:
+
+- Playing while locked: keep the queue's file keys in memory while playing
+  (the design above), or stop when the phone locks.
+- Multi-room speakers beyond Commonty devices: Sendspin only, or also
+  Snapcast (plaintext on the home network).
+- Android Auto: Auto lists only Play-installed apps unless its developer
+  settings are on. Publish the app on Play, or document the developer
+  settings.
+- The libraries above.
+- The Subsonic server over plain HTTP on loopback, or HTTPS with the
+  Passwords authority from the start.
