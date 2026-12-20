@@ -34,12 +34,20 @@ mkdir -p "$home/reports"
 "$repo/tests/fixtures/test-library/make.sh" "$library" > /dev/null
 cp "$repo/tests/fixtures/test-library/recipe.json" "$library/recipe.json"
 
+# drawing in software: the hidden display has no GPU. A build from Nix
+# takes Mesa from the same nixpkgs as the checkout's
+gl=(LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WEBKIT_DISABLE_DMABUF_RENDERER=1)
+case $app in
+  /nix/store/*)
+    mesa=$(nix build --inputs-from "$repo" nixpkgs#mesa --no-link --print-out-paths | head -1)
+    gl+=("__EGL_VENDOR_LIBRARY_FILENAMES=$mesa/share/glvnd/egl_vendor.d/50_mesa.json" "LIBGL_DRIVERS_PATH=$mesa/lib/dri" "LD_LIBRARY_PATH=$mesa/lib") ;;
+esac
 report=$home/reports/$mode-$(date -u +%Y%m%dT%H%M%SZ).json
 started=$(date +%s)
 run() {
   # an AppImage unpacks itself: no FUSE needed
-  APPIMAGE_EXTRACT_AND_RUN=1 COMMONTY_LIVE_HOME=$home COMMONTY_LIVE_SECRETS=$secrets \
-    COMMONTY_LIVE_LIBRARY=$library COMMONTY_LIVE_REPORT=$report NO_AT_BRIDGE=1 \
+  env APPIMAGE_EXTRACT_AND_RUN=1 COMMONTY_LIVE_HOME="$home" COMMONTY_LIVE_SECRETS="$secrets" \
+    COMMONTY_LIVE_LIBRARY="$library" COMMONTY_LIVE_REPORT="$report" NO_AT_BRIDGE=1 "${gl[@]}" \
     ~/.local/bin/lapcap nix shell nixpkgs#xvfb-run nixpkgs#ffmpeg-headless nixpkgs#git -c \
     xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" "$app" "--live-check=$mode"
 }
