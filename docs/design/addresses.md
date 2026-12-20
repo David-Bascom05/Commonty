@@ -72,8 +72,20 @@ transport.md, Finding each other. The storage Worker keeps no `addrs:` or
   key. A box with nothing cached does the same with its own seal key.
   Devices and boxes keep the book on disk, so they find each other while
   Cloudflare is down.
-- Members' devices and the fleet's boxes get whole records; a guest with a
-  pass gets relays only, as the Worker did before.
+- A reader keeps records only of boxes the signed list names (and its own),
+  at most 4,096, and takes a record's addresses and relay each on its own,
+  the newer by when the box signed it. A time more than five minutes ahead
+  of the reader's clock is refused, as are addresses older than three days;
+  the Worker vouches only for a relay signed now. What runs out while held
+  is neither used nor handed out (addresses after three days, a relay after
+  three days or 30 days after its voucher). A box that offers no relay any
+  more signs that it offers none, which clears an older one wherever the
+  book is held; a box's own record replaces what was held for it.
+- Members' devices and the fleet's boxes get whole records (Op::Reach, sealed
+  to the asker's one-time X25519 key); never the Worker. A guest with a pass
+  is to get relays only, once guests' own app flow exists (transport.md, Not
+  yet): the box serves no guest today, and the Worker no longer tells guests
+  anything.
 
 ## Homes
 
