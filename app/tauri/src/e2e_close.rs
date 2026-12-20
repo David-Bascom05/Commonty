@@ -191,6 +191,13 @@ fn closed_restored_closed_again_then_erased_everywhere_with_the_name_kept() {
     let david = laptop.test_storage_root();
     assert_eq!(w.space_on_every_box(&david), vec![true, true]);
 
+    // before the close, a new device signing in with the recovery key reads them
+    let before = w.device("before");
+    before.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery.clone()), pin: z(PIN) }).unwrap();
+    eprintln!("before the close, a new device lists {:?}", before.things().map(|t| t.into_iter().map(|t| t.name).collect::<Vec<_>>()));
+    assert_eq!(before.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
+    drop(before);
+
     // -- a stolen device alone never closes it: only the recovery key does --
     let other = Keys::generate().unwrap().recovery_key();
     let e = tablet.manage(&Manage::CloseAccount { recovery: Zeroizing::new(other), pin: z(PIN) }).unwrap_err();
@@ -223,6 +230,7 @@ fn closed_restored_closed_again_then_erased_everywhere_with_the_name_kept() {
     // a new device still signs in to take it all out
     let cafe = w.device("cafe");
     cafe.sign_in(&SignIn::Recovery { name: "ann".into(), key: Zeroizing::new(recovery.clone()), pin: z(PIN) }).unwrap();
+    eprintln!("closed, a new device lists {:?}", cafe.things().map(|t| t.into_iter().map(|t| t.name).collect::<Vec<_>>()));
     assert_eq!(cafe.view("notes.txt").unwrap().text.as_deref(), Some("ann's notes"));
     // a day short of the 90 days, the tablet restores it
     w.later(CLOSE_SECONDS - DAY);
