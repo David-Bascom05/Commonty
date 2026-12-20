@@ -1,0 +1,68 @@
+# commonty-accounts-guests: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: BadName
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: BadProof
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: BadThing
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Expired
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: IsMember
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NoInvite
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NoName
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotForGuests
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotInvited
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotManager
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotMember
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Stale
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TokenInUse
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyInvites
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Guests
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Guests :: pub grants: Vec<Grant>
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Guests :: pub guests: Vec<Guest>
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Guests :: pub invites: Vec<Invite>
+crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Guests :: pub now: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Accept { token: Key, name: String, proof: [u8; 64] }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: CancelInvite { token: Key }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: ChipIn { thing: String }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Create { thing: String }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Invite { thing: String, token: Key }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Leave { thing: Option<String> }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Action :: Revoke { guest: Key, thing: String }
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub at: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub by: Key
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub guest: Key
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Grant :: pub thing: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Guest
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Guest :: pub joined: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Guest :: pub key: Key
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Guest :: pub name: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invite
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invite :: pub by: Key
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invite :: pub expires: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invite :: pub thing: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invite :: pub token: Key
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Step
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Step :: pub action: Action
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Step :: pub at: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Step :: pub signer: Key
+crate: pub const INVITE_LIFE: u64
+crate: pub const MAX_OPEN_INVITES: usize
+crate: pub const MAX_THING: usize
+crate: pub fn accept_message(guest: &Key, token: &Key) -> Vec<u8>
+crate: pub fn apply(s: &mut Guests, f: &dyn Facts, e: &Step) -> Result<(), Refused>
+crate: pub fn game_thing(owner: &Key, name: &str) -> String
+crate: pub fn is_guest(s: &Guests, k: &Key) -> bool
+crate: pub fn link_key(secret: &[u8; 32]) -> ed25519_dalek::SigningKey
+crate: pub fn prove(secret: &[u8; 32], guest: &Key) -> [u8; 64]
+crate: pub fn reach(s: &Guests, guest: &Key, thing: &str) -> bool
+crate: pub fn reaching(s: &Guests, thing: &str) -> Vec<Key>
+crate: pub fn thing_owner(thing: &str) -> Option<Key>
+crate: pub fn things_of(s: &Guests, guest: &Key) -> Vec<String>
+crate: pub fn tidy(s: &mut Guests, f: &dyn Facts, now: u64)
+crate: pub fn valid_name(n: &str) -> bool
+crate: pub fn valid_thing(t: &str) -> bool
+crate: pub trait Facts
+crate: pub trait Facts :: fn is_guest(&self, k: &Key) -> bool
+crate: pub trait Facts :: fn is_member(&self, k: &Key) -> bool
+crate: pub trait Facts :: fn manages(&self, k: &Key, thing: &str) -> bool
+crate: pub type Key = [u8; 32]

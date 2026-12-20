@@ -1,0 +1,252 @@
+# commonty-ci-executor: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(unix)] pub mod disks
+crate: #[cfg(unix)] pub mod host
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State :: Accepted
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State :: Cancelled
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State :: Candidate
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State :: Prepared
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State :: Running
+crate: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum State :: Unknown
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Journal
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Journal :: pub assignment: JobAssignment
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Journal :: pub grant_digest: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Journal :: pub image: Option<String>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Journal :: pub input_digest: String
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Journal :: pub output: Option<Output>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Journal :: pub state: State
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Journal :: pub version: u32
+crate: impl AttemptStore
+crate: impl AttemptStore :: pub fn accepted(&mut self, approval: &Signed, subject: &VerifyingKey) -> Result<(), String>
+crate: impl AttemptStore :: pub fn cancel_prepared(&mut self) -> Result<(), String>
+crate: impl AttemptStore :: pub fn candidate(&mut self, output: Output, input: &AuthorizedInput) -> Result<(), String>
+crate: impl AttemptStore :: pub fn journal(&self) -> &Journal
+crate: impl AttemptStore :: pub fn lost(&mut self) -> Result<(), String>
+crate: impl AttemptStore :: pub fn open(spool: &Path, authorized: &AuthorizedInput) -> Result<Self, String>
+crate: impl AttemptStore :: pub fn start(&mut self, input: &AuthorizedInput, image: &str, now: u64) -> Result<(), String>
+crate: impl AuthorizedInput
+crate: impl AuthorizedInput :: pub fn input(&self) -> &Input
+crate: impl AuthorizedInput :: pub fn owner_sequence(&self) -> Option<u64>
+crate: impl AuthorizedInput :: pub fn verify(evidence: &commonty_ci_client::start::Evidence, assignment: &JobAssignment, pins: &commonty_ci_client::start::Pins, owner: Option<String>, now: u64) -> Result<Self, String>
+crate: impl State
+crate: pub const GUEST_PROTOCOL: u32
+crate: pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String>
+crate: pub mod adapter
+crate: pub mod engine
+crate: pub mod guest
+crate: pub mod runas
+crate: pub mod transport
+crate: pub mod vm
+crate: pub struct AttemptStore
+crate: pub struct AuthorizedInput
+crate::adapter: #[derive(Clone, Copy, Debug, Serialize, Deserialize)] pub enum Action
+crate::adapter: #[derive(Clone, Copy, Debug, Serialize, Deserialize)] pub enum Action :: Cancel
+crate::adapter: #[derive(Clone, Copy, Debug, Serialize, Deserialize)] pub enum Action :: Ensure
+crate::adapter: #[derive(Clone, Copy, Debug, Serialize, Deserialize)] pub enum Action :: Status
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub disks: Option<PathBuf>
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub executable: PathBuf
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub installed: crate::vm::Installed
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub installed_dir: Option<PathBuf>
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub private_dir: PathBuf
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub runtime: PathBuf
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub spool: PathBuf
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub start_pins: commonty_ci_client::start::Pins
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub systemctl: PathBuf
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub systemd_run: PathBuf
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub target_key: String
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub user: String
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub zfs: Option<PathBuf>
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub architecture: commonty_ci_client::Architecture
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub guest_protocol: u32
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub name: String
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub os: commonty_ci_client::Os
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub path: PathBuf
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub previous: bool
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub source: Source
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ready :: pub virtual_size: u64
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub assignment: u64
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub attempt: u64
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub candidate: Option<AttemptResult>
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub generation: u64
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub job: String
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub state: String
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Request
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Request :: pub action: Action
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Request :: pub assignment: JobAssignment
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Request :: pub subject: String
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Source
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Source :: Built { revision: String, attribute: String }
+crate::adapter: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub enum Source :: Release { tag: String, file: String }
+crate::adapter: #[derive(Debug, Serialize)] pub struct Busy
+crate::adapter: #[derive(Debug, Serialize)] pub struct Busy :: pub busy: bool
+crate::adapter: #[derive(Debug, Serialize)] pub struct Busy :: pub draining: bool
+crate::adapter: pub const OWNER_FRESH: u64
+crate::adapter: pub fn busy(config: &Config, drain: Option<bool>) -> Result<Busy, String>
+crate::adapter: pub fn id(a: &JobAssignment) -> String
+crate::adapter: pub fn load_config(path: &Path) -> Result<Config, String>
+crate::adapter: pub fn owner_epoch(config: &Config) -> Option<u64>
+crate::adapter: pub fn owner_key(config: &Config) -> Option<String>
+crate::adapter: pub fn owner_record(config: &Config) -> Option<(String, u64)>
+crate::adapter: pub fn owner_still_current(config: &Config, id: &str, box_epoch: u64) -> Result<(), String>
+crate::adapter: pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String>
+crate::adapter: pub fn ready_images(dir: &Path) -> Catalog
+crate::adapter: pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String>
+crate::adapter: pub fn take_owner_sequence(config: &Config, box_epoch: u64, sequence: u64, attempt: &str) -> Result<(), String>
+crate::adapter: pub type Catalog = std::collections::BTreeMap<String, Ready>
+crate::disks: pub fn admit(disks: &Path, owner: u32, id: &str, scratch: u64, space: impl Fn(&Path) -> Result<(u64, u64), String>, make: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String>
+crate::disks: pub fn create(config: &Config, id: &str, scratch: u64) -> Result<(), String>
+crate::disks: pub fn destroy(config: &Config, id: &str) -> Result<(), String>
+crate::disks: pub fn hand_over(dir: &Path, uid: u32, gid: u32) -> Result<(), String>
+crate::disks: pub fn promise(disks: &Path, id: &str) -> Option<u64>
+crate::disks: pub fn written(path: &Path) -> std::io::Result<u64>
+crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools
+crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub artifacts: PathBuf
+crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub engine: PathBuf
+crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub env: BTreeMap<String, String>
+crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub exporter: PathBuf
+crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub git: PathBuf
+crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub homes: BTreeMap<String, Option<PathBuf>>
+crate::engine: #[derive(Clone, Serialize, Deserialize)] pub struct Tools :: pub path: String
+crate::engine: pub const OIDC_TOKEN: &str
+crate::engine: pub const OIDC_URL: &str
+crate::engine: pub fn check_actions(document: &yaml_serde::Value) -> Result<(), String>
+crate::engine: pub fn check_plan(plan: &Value, input: &Input) -> Result<(), String>
+crate::engine: pub fn event_args(input: &Input) -> Vec<String>
+crate::engine: pub fn event_env(executable: &mut yaml_serde::Value, input: &Input) -> Result<(), String>
+crate::engine: pub fn inert(value: &str) -> bool
+crate::engine: pub fn oidc_env(executable: &mut yaml_serde::Value, job: &str, secrets: &BTreeMap<String, String>) -> Result<(), String>
+crate::engine: pub fn run(tools: &Tools, workspace: &Path, input: &Input, secrets: &BTreeMap<String, String>, log: &Path) -> Result<Verdict, String>
+crate::engine: pub fn write_git_config(workspace: &Path, redirects: &[(String, String)]) -> Result<(), String>
+crate::guest: #[cfg(windows)] pub mod windows
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub assignment: JobAssignment
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub image: String
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub input_digest: String
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub output_key: [u8; 32]
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub secrets: BTreeMap<String, String>
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub signed_input: Signed
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub source_key: [u8; 32]
+crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub source_length: u64
+crate::guest: impl Drop for Request
+crate::guest: pub fn blob_scope(job: &str, purpose: &str) -> [u8; 32]
+crate::guest: pub fn collect_artifacts(tools: &Tools, workspace: &Path) -> Result<(), String>
+crate::guest: pub fn execute(request: &Request, tools: &Tools, source: &Path, root: &Path, mut wire: impl Write) -> Result<(), String>
+crate::guest: pub fn homes(workspace: &Path) -> std::path::PathBuf
+crate::guest: pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String>
+crate::guest: pub fn seed_home(from: &Path, to: &Path) -> Result<(), String>
+crate::guest: pub fn stream_hash(mut reader: impl Read) -> Result<String, String>
+crate::guest: pub fn system_env() -> Vec<(String, String)>
+crate::guest::windows: impl Disk
+crate::guest::windows: impl Disk :: pub fn copy_into(&self, path: &Path) -> Result<(), String>
+crate::guest::windows: impl Disk :: pub fn copy_to(&self, mut to: impl Write) -> Result<(), String>
+crate::guest::windows: impl Disk :: pub fn read_all(&self) -> Result<Vec<u8>, String>
+crate::guest::windows: impl Disk :: pub fn writer(&self) -> Result<SectorWriter, String>
+crate::guest::windows: impl Disks
+crate::guest::windows: impl Disks :: pub fn find() -> Result<Disks, String>
+crate::guest::windows: impl SectorWriter
+crate::guest::windows: impl SectorWriter :: pub fn finish(mut self) -> std::io::Result<()>
+crate::guest::windows: impl Write for SectorWriter
+crate::guest::windows: pub struct Disk
+crate::guest::windows: pub struct Disk :: pub length: u64
+crate::guest::windows: pub struct Disks
+crate::guest::windows: pub struct Disks :: pub output: Disk
+crate::guest::windows: pub struct Disks :: pub request: Disk
+crate::guest::windows: pub struct Disks :: pub source: Disk
+crate::guest::windows: pub struct SectorWriter
+crate::host: impl Drop for Ephemeral
+crate::host: impl Drop for Machine
+crate::host: impl Drop for Watch
+crate::host: impl Machine
+crate::host: impl Read for DeadlineStream
+crate::host: impl Watch
+crate::host: pub fn now() -> Result<u64, String>
+crate::host: pub fn run(config: &Config, id: &str, credentials: &Path, runtime: &Path) -> Result<(), String>
+crate::host: pub use commonty_ci_client::transport::
+crate::redact: impl Drop for Redactor
+crate::redact: impl Redactor
+crate::redact: impl Redactor :: pub fn copy(&mut self, mut input: impl Read, mut out: impl Write) -> std::io::Result<()>
+crate::redact: impl Redactor :: pub fn new<'a>(values: impl Iterator<Item = &'a str>) -> Self
+crate::redact: impl Redactor :: pub fn push(&mut self, bytes: &[u8], final_part: bool, mut out: impl Write) -> std::io::Result<()>
+crate::redact: pub struct Redactor
+crate::runas: #[cfg(not(windows))] pub fn open_regular(path: &Path) -> Result<std::fs::File, String>
+crate::runas: #[cfg(not(windows))] pub fn prepare(_: &[&Path]) -> Result<(), String>
+crate::runas: #[cfg(not(windows))] pub fn reparse_point(path: &Path) -> bool
+crate::runas: #[cfg(not(windows))] pub fn run(_: &Path, _: &[String], _: &[&Path]) -> Result<i32, String>
+crate::runas: #[cfg(not(windows))] pub fn seal_off(_: &Path) -> Result<(), String>
+crate::runas: #[cfg(windows)] pub fn open_regular(path: &Path) -> Result<std::fs::File, String>
+crate::runas: #[cfg(windows)] pub fn prepare(directories: &[&Path]) -> Result<(), String>
+crate::runas: #[cfg(windows)] pub fn reparse_point(path: &Path) -> bool
+crate::runas: #[cfg(windows)] pub fn run(engine: &Path, arguments: &[String], readable: &[&Path]) -> Result<i32, String>
+crate::runas: #[cfg(windows)] pub fn seal_off(tree: &Path) -> Result<(), String>
+crate::runas: pub const PASSWORD: &str
+crate::runas: pub const USER: &str
+crate::transport: #[derive(Deserialize)] pub struct Bundle
+crate::transport: #[derive(Deserialize)] pub struct Bundle :: pub attempt: String
+crate::transport: #[derive(Deserialize)] pub struct Bundle :: pub commit: String
+crate::transport: #[derive(Deserialize)] pub struct Bundle :: pub path: PathBuf
+crate::transport: #[derive(Serialize)] pub struct Info
+crate::transport: #[derive(Serialize)] pub struct Info :: pub encryption_key: String
+crate::transport: #[derive(Serialize)] pub struct Info :: pub protocol: u32
+crate::transport: #[derive(Serialize)] pub struct Part
+crate::transport: #[derive(Serialize)] pub struct Part :: pub bytes: String
+crate::transport: #[derive(Serialize)] pub struct Part :: pub eof: bool
+crate::transport: #[derive(Serialize)] pub struct PublicJob
+crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub event: String
+crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub job_name: String
+crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub repository: Option<String>
+crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub revision: String
+crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub workflow: String
+crate::transport: #[derive(Serialize)] pub struct Staged
+crate::transport: #[derive(Serialize)] pub struct Staged :: pub id: String
+crate::transport: #[derive(Serialize)] pub struct Staged :: pub job: String
+crate::transport: #[derive(Serialize)] pub struct Staged :: pub public: Option<PublicJob>
+crate::transport: #[derive(Serialize)] pub struct Staged :: pub source: String
+crate::transport: #[derive(Serialize)] pub struct Stored
+crate::transport: #[derive(Serialize)] pub struct Stored :: pub complete: bool
+crate::transport: #[derive(Serialize)] pub struct Stored :: pub offset: u64
+crate::transport: pub fn bundle_path(config: &Config, attempt: &str) -> PathBuf
+crate::transport: pub fn info(config: &Config) -> Result<Info, String>
+crate::transport: pub fn initialize(config: &Config) -> Result<(), String>
+crate::transport: pub fn local_bundle(config: &Config, request: &Bundle, now: u64) -> Result<Stored, String>
+crate::transport: pub fn read(config: &Config, request: &Read, now: u64) -> Result<Part, String>
+crate::transport: pub fn read_local(config: &Config, request: &Read, now: u64) -> Result<Part, String>
+crate::transport: pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, String>
+crate::transport: pub fn staged_owner(config: &Config, id: &str) -> Option<String>
+crate::transport: pub fn store(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String>
+crate::transport: pub fn store_local(config: &Config, request: &Chunk, now: u64) -> Result<Stored, String>
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub architecture: Architecture
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub firmware: Option<PathBuf>
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub name: Option<String>
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub os: Os
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub path: PathBuf
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub previous: bool
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Image :: pub virtual_size: u64
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub apple_hardware: bool
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub host_architecture: Architecture
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub host_os: Os
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub images: BTreeMap<String, Image>
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub maximum_cpu_millis: u64
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub maximum_memory_bytes: u64
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub maximum_scratch_bytes: u64
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub qemu: PathBuf
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub qemu_img: PathBuf
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Installed :: pub windows: Option<WindowsFirmware>
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct WindowsFirmware
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct WindowsFirmware :: pub code: PathBuf
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct WindowsFirmware :: pub swtpm: PathBuf
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct WindowsFirmware :: pub vars: PathBuf
+crate::vm: impl Installed
+crate::vm: impl Installed :: pub fn chosen(&self, input: &Input, hash: &str) -> Result<&Image, String>
+crate::vm: impl Installed :: pub fn create_disk(&self, input: &Input, image: &str, disk: &Path, key: &Path, virtual_size: u64) -> Result<Command, String>
+crate::vm: impl Installed :: pub fn image(&self, input: &Input) -> Result<(&String, &Image), String>
+crate::vm: impl Installed :: pub fn launch(&self, input: &Input, image: &str, disk: &Path, key: &Path, request: &Path, source: &Path, output: &Path) -> Result<Command, String>
+crate::vm: impl Installed :: pub fn launch_windows(&self, input: &Input, image: &str, disk: &Path, key: &Path, request: &Path, source: &Path, output: &Path, vars: &Path, tpm: &Path) -> Result<Command, String>
+crate::vm: pub const SECTOR: u64
+crate::vm: pub const WINDOWS_OUTPUT: &[u8; 8]
+crate::vm: pub const WINDOWS_REQUEST: &[u8; 8]
+crate::vm: pub const WINDOWS_SOURCE: &[u8; 8]

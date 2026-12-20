@@ -1,0 +1,30 @@
+[package]
+name = "commonty-app-computers"
+description = "The app's remote computers and their images (docs/design/compute.md)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-device = { path = "../device" }
+commonty-agent = { path = "../agent" }
+commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
+commonty-storage-net = { path = "../../core/storage/net" }
+base64 = "0.22"
+ed25519-dalek = "2"
+getrandom = "0.2"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zeroize = { version = "1", features = ["serde"] }
+# asking a computer's box now, over the transport
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "time"] }
+
+[dev-dependencies]
+commonty-app-device = { path = "../device", features = ["testing"] }
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+ed25519-dalek = "2"

@@ -173,15 +173,22 @@ class Main(unittest.TestCase):
         # an empty range: nothing changed between HEAD and HEAD
         r = subprocess.run([sys.executable, "-B", os.path.join(changes.ROOT, ".github/changes.py"), head, head],
                            capture_output=True, text=True, check=True, env=env, cwd=changes.ROOT)
-        return dict(line.split("=") for line in r.stdout.split())
+        return dict(line.split("=", 1) for line in r.stdout.splitlines())
+
+    # the lists (units.py's): every unit and the whole walk, or none
+    LISTS = ("units", "app_units", "sections")
 
     def test_main_runs_everything_whatever_the_range(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"})
-        self.assertEqual(set(out.values()), {"true"}, out)
+        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"true"}, out)
+        self.assertIn("commonty-app", out["units"].split())
+        self.assertIn("commonty-storage-core", out["units"].split())
+        self.assertEqual(out["sections"], "", "the whole walk")
 
     def test_a_pull_request_with_nothing_changed_runs_nothing(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/1/merge"})
-        self.assertEqual(set(out.values()), {"false"}, out)
+        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"false"}, out)
+        self.assertEqual({out[k] for k in self.LISTS}, {""}, out)
 
 
 if __name__ == "__main__":

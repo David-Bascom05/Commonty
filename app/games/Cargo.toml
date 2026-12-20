@@ -1,0 +1,10 @@
+[package]
+name = "commonty-app-games"
+description = "The app's game servers (docs/design/games.md): the window's games command on this device"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+serde_json = "1"

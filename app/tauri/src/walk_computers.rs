@@ -1,3 +1,5 @@
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 // The walk's computers, made up: david's dev running, an old one in Trash,
 // a game server (a VM the Computers page never shows), and a new one that
 // comes up a moment after it is made. Answered in the controller's words and
@@ -48,7 +50,7 @@ fn raw(m: &Made) -> Value {
 }
 
 fn view(m: &Made) -> Value {
-    crate::computers::shown(&raw(m), "david")
+    commonty_app_computers::computers::shown(&raw(m), "david")
 }
 
 pub(crate) fn computers(action: &Value) -> Result<Value, String> {
@@ -60,7 +62,7 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                 "computers": w.iter().map(raw).collect::<Vec<_>>(),
                 "room": { "any": { "cpuMillis": 28000, "memory": 120u64 << 30, "box": "home2" }, "mine": { "cpuMillis": 6000, "memory": 24u64 << 30, "box": "home3" } },
             });
-            Ok(json!({ "computers": crate::computers::computers_only(&all, "david"), "room": crate::computers::room(&all), "images": crate::computers::images() }))
+            Ok(json!({ "computers": commonty_app_computers::computers::computers_only(&all, "david"), "room": commonty_app_computers::computers::room(&all), "images": commonty_app_computers::computers::images() }))
         }
         "now" => {
             let m = w.iter().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
@@ -82,13 +84,13 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
                     { "at": t - 9 * 86_400, "what": "created" },
                 ],
             });
-            Ok(crate::computers::now_shown(&v, &[t - 7200]))
+            Ok(commonty_app_computers::computers::now_shown(&v, &[t - 7200]))
         }
         "terminal" if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) =>
             Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into()),
         "terminal" => Ok(json!({ "opened": true })),
         "create" => {
-            let a = crate::computers::ask(&format!("{:016x}", w.len() + 0xa0), "david", "ssh-ed25519 AAAA", action)?;
+            let a = commonty_app_computers::computers::ask(&format!("{:016x}", w.len() + 0xa0), "david", "ssh-ed25519 AAAA", action)?;
             if w.iter().any(|m| m.c["name"] == a["name"]) {
                 return Err("you have a computer by that name already".into());
             }

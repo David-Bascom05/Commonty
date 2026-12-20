@@ -11,10 +11,13 @@ import subprocess
 import sys
 import tomllib
 
+import units
+
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py"]
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/units.py", ".github/tests/test_units.py",
+          ".github/api.py", ".github/tests/test_api.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
@@ -266,7 +269,26 @@ def main():
         return reasons
 
     out = plan(files, reasons_of)
+    # the units the change touches, and their dependents where it changed
+    # their promises (units.py); a crate's own change now runs app.yml for
+    # that crate's tests alone
+    names, deps = units.graph()
+    u = units.plan(files, names, deps)
+    out["app"] = out["app"] or bool(u["units"]) or u["walk"]
     lines = [f"{k}={'true' if v else 'false'}" for k, v in out.items()]
+    app_crates = sorted(names[d] for d in deps if d.startswith("app/"))
+    lines += [
+        "units=" + " ".join(u["units"]),
+        "app_units=" + " ".join(n for n in u["units"] if n in app_crates),
+        # empty when the whole walk runs
+        "sections=" + ("" if u["all"] or u.get("every_section") else ",".join(u["sections"])),
+        f"walk={'true' if u['walk'] else 'false'}",
+        # a run that tested less than everything proves nothing for the merge
+        f"full={'true' if u['all'] or set(u['units']) == set(names.values()) else 'false'}",
+        f"full_walk={'true' if u['all'] or u.get('every_section') else 'false'}",
+    ]
+    for k in ("touched", "promised"):
+        print(f"{k}: {' '.join(u[k]) or '-'}", file=sys.stderr)
     print(f"{len(files) if files is not None else 'all'} files changed", file=sys.stderr)
     for f, why in reasons[:20]:
         print(f"platforms: {f}: {why}", file=sys.stderr)

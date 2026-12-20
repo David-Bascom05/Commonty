@@ -1,0 +1,3 @@
+# commonty-app-games: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod games
+crate::games: pub fn answer(action: &Value) -> Result<Value, String>

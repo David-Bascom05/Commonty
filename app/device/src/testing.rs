@@ -1,0 +1,125 @@
+//! What the device's end-to-end tests and its services' share (feature
+//! `testing`, on for tests only): the users service on this machine over
+//! HTTP, the `commonty` command making the fleet's first invite, devices
+//! whose key stores are files, one security key plugged into each in turn.
+//!
+//! The command is found at COMMONTY_CLI, else beside the test's binary
+//! (`cargo build -p commonty` first).
+use crate::device::Device;
+use crate::signin::Config;
+use commonty_accounts::transport::Http;
+use commonty_accounts_core::log::Key;
+use commonty_app_authn::{Authenticator, Fake, Unlocked};
+use commonty_app_keystore::FileStore;
+use commonty_storage::catalog::BoxRec;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+pub const PIN: &str = "654321";
+
+pub fn pin() -> Option<Zeroizing<String>> {
+    Some(Zeroizing::new(PIN.into()))
+}
+
+// one key, plugged into one device after another
+pub struct Plugged(pub Arc<Fake>);
+
+impl Authenticator for Plugged {
+    fn way(&self) -> &'static str {
+        self.0.way()
+    }
+    fn available(&self) -> bool {
+        self.0.available()
+    }
+    fn enroll(&self, user: &[u8], name: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+        self.0.enroll(user, name, salt, pin)
+    }
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+        self.0.unlock_at(rp, salt, pin)
+    }
+}
+
+pub struct World {
+    pub tmp: tempfile::TempDir,
+    pub url: String,
+    pub owner: Key,
+    pub admins: Vec<String>,
+    pub boxes: Vec<BoxRec>,
+    pub key: Arc<Fake>,
+}
+
+impl World {
+    pub fn device(&self, name: &str) -> Device {
+        let dir = self.tmp.path().join(name);
+        Device::with_parts(
+            &dir,
+            Box::new(FileStore::new(dir.join("keys"))),
+            Config {
+                transport: Arc::new(Http::new(&self.url)),
+                owner: Some(self.owner),
+                admins: self.admins.clone(),
+                boxes: self.boxes.clone(),
+                mail_url: None,
+                mail_keys: vec![],
+                names_key: None,
+                users_url: None,
+                storage_url: None,
+                storage_key: None,
+                transport_relays: Vec::new(),
+                domain: "commonty.org".into(),
+            },
+            Some(Box::new(Plugged(self.key.clone()))),
+            None,
+        )
+    }
+}
+
+pub fn cli() -> PathBuf {
+    if let Some(p) = std::env::var_os("COMMONTY_CLI") {
+        return PathBuf::from(p);
+    }
+    // target/debug/commonty, above this test wherever cargo put it
+    // (target/debug/deps/, or target/debug/build/<crate>/<hash>/out/ in newer cargo)
+    let me = std::env::current_exe().unwrap();
+    me.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("commonty"))
+        .find(|p| p.is_file())
+        .expect("build the command first (cargo build -p commonty) or set COMMONTY_CLI")
+}
+
+pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {
+    let out = Command::new(cli())
+        .args(args)
+        .args(["--repo", repo.to_str().unwrap(), "--url", url, "--key", key.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "commonty {args:?}: {text}");
+    text
+}
+
+// the groups of a shown recovery key a step asks back, typed
+pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String> {
+    let key = shown.recovery.clone().unwrap();
+    let groups: Vec<&str> = key.split('-').skip(1).collect();
+    Zeroizing::new(shown.check.clone().unwrap().iter().map(|g| groups[*g as usize - 1]).collect::<Vec<_>>().join(" "))
+}
+
+pub fn ssh_key(dir: &Path) -> (PathBuf, String) {
+    let key = dir.join("admin");
+    assert!(Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "admin", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap()
+        .success());
+    let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+    (key, public.trim().to_string())
+}

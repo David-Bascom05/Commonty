@@ -1,0 +1,202 @@
+# commonty-feed: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[repr(u8)] pub enum Topic
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[repr(u8)] pub enum Topic :: Account = 6
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[repr(u8)] pub enum Topic :: Ci = 4
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[repr(u8)] pub enum Topic :: Files = 1
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[repr(u8)] pub enum Topic :: Git = 3
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[repr(u8)] pub enum Topic :: Mail = 2
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[repr(u8)] pub enum Topic :: Notice = 7
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[repr(u8)] pub enum Topic :: Shared = 5
+crate: #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct SpaceId(pub[u8; 32])
+crate: impl SpaceId
+crate: impl SpaceId :: pub fn of(prefix: &str) -> SpaceId
+crate: impl Topic
+crate: impl Topic :: pub fn from(v: u8) -> Option<Topic>
+crate: impl Topic :: pub fn words(self) -> &'static str
+crate: impl std::fmt::Debug for SpaceId
+crate: pub const ALPN: &[u8]
+crate: pub fn change_id(name: &str, body: &[u8]) -> [u8; 16]
+crate: pub fn open_signal(secret: &[u8; 32], sealed: &[u8]) -> Option<(SpaceId, u64, Topic)>
+crate: pub fn parse_signal(plain: &[u8]) -> Option<(SpaceId, u64, Topic)>
+crate: pub fn prefix_ok(prefix: &str) -> bool
+crate: pub fn seal_signal(to: &[u8; 32], space: &SpaceId, seq: u64, topic: Topic) -> Option<Vec<u8>>
+crate: pub fn socket_message(origin: &str, device: &[u8; 32], challenge: &str) -> Vec<u8>
+crate: pub fn split(name: &str) -> Option<(&str, &str)>
+crate: pub fn topic_of(name: &str) -> Option<(&str, Topic)>
+crate: pub mod follow
+crate: pub mod hub
+crate: pub mod local
+crate: pub mod notify
+crate: pub mod wake
+crate: pub mod wire
+crate: pub use follow::
+crate: pub use hub::
+crate: pub use wake::
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Changed { prefix: String, topic: Topic }
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Connected(NodeKey)
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Gap { prefix: String }
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Lost
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Records(Vec<Vec<u8>>)
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Event :: Refused { prefix: String }
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Space
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Space :: pub prefix: String
+crate::follow: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Space :: pub reader: Option<Key>
+crate::follow: impl Drop for Follower
+crate::follow: impl Follower
+crate::follow: impl Follower :: pub fn connected(&self) -> Option<NodeKey>
+crate::follow: impl Follower :: pub fn cursor(&self, prefix: &str) -> Option<(u64, u64)>
+crate::follow: impl Follower :: pub fn follow_again(&self, spaces: Vec<Space>)
+crate::follow: impl Follower :: pub fn offer(&self, records: Vec<Vec<u8>>)
+crate::follow: impl Follower :: pub fn set_boxes(&self, boxes: Vec<NodeAddr>)
+crate::follow: impl Follower :: pub fn set_push(&self, push: Vec<u8>)
+crate::follow: impl Follower :: pub fn set_spaces(&self, spaces: Vec<Space>)
+crate::follow: impl Follower :: pub fn start(rt: &tokio::runtime::Handle, transport: Arc<dyn Transport>, boxes: Vec<NodeAddr>, spaces: Vec<Space>, cfg: FollowerConfig, on: Arc<dyn Fn(Event) + Send + Sync>) -> Follower
+crate::follow: pub struct Follower
+crate::follow: pub struct FollowerConfig
+crate::follow: pub struct FollowerConfig :: pub me: Key
+crate::follow: pub struct FollowerConfig :: pub push: Vec<u8>
+crate::follow: pub struct FollowerConfig :: pub readers: ReaderSign
+crate::follow: pub struct FollowerConfig :: pub seal: Key
+crate::follow: pub struct FollowerConfig :: pub sign: Sign
+crate::follow: pub type ReaderSign = Arc<dyn Fn(&str, &[u8]) -> Option<[u8; 64]> + Send + Sync>
+crate::follow: pub type Sign = Arc<dyn Fn(&[u8]) -> [u8; 64] + Send + Sync>
+crate::hub: impl Hub
+crate::hub: impl Hub :: pub async fn handle(self: Arc<Self>, conn: Conn)
+crate::hub: impl Hub :: pub async fn keep_links(self: Arc<Self>, transport: Arc<dyn Transport>, boxes: Arc<dyn Fn() -> Vec<NodeAddr> + Send + Sync>)
+crate::hub: impl Hub :: pub async fn sweep(self: Arc<Self>)
+crate::hub: impl Hub :: pub fn close_all(&self)
+crate::hub: impl Hub :: pub fn followers(&self) -> usize
+crate::hub: impl Hub :: pub fn interest(&self) -> (Vec<SpaceId>, Vec<Key>)
+crate::hub: impl Hub :: pub fn new(me: NodeKey, gate: Arc<dyn Gate>, batcher: Option<Arc<Batcher>>, parked_file: Option<PathBuf>) -> Arc<Hub>
+crate::hub: impl Hub :: pub fn offer(&self, recs: Vec<Vec<u8>>) -> usize
+crate::hub: impl Hub :: pub fn origin(&self, prefix: &str, topic: Topic, change: [u8; 16]) -> bool
+crate::hub: impl Hub :: pub fn parked(&self) -> Vec<Key>
+crate::hub: impl Hub :: pub fn push_gone(&self, device: &Key)
+crate::hub: impl Hub :: pub fn recheck(&self) -> usize
+crate::hub: impl Hub :: pub fn run_id(&self) -> u64
+crate::hub: impl Hub :: pub fn set_carry(&self, carry: Arc<dyn Carry>)
+crate::hub: impl Hub :: pub fn stored(&self, name: &str, body: &[u8]) -> bool
+crate::hub: impl Hub :: pub fn told(&self, name: &str) -> bool
+crate::hub: impl Out
+crate::hub: pub const BARE_EVERY: u64
+crate::hub: pub const FOLLOWS_A_MINUTE: usize
+crate::hub: pub const FORWARDED_FOR: Duration
+crate::hub: pub const MOST_WANTS: usize
+crate::hub: pub const PARKED_BARE: u64
+crate::hub: pub const PARKED_PUSH: u64
+crate::hub: pub const QUEUE: usize
+crate::hub: pub const RING: usize
+crate::hub: pub const SEEN_FOR: Duration
+crate::hub: pub struct Hub
+crate::hub: pub trait Carry: Send + Sync + 'static
+crate::hub: pub trait Carry: Send + Sync + 'static :: fn all(&self) -> Vec<Vec<u8>>
+crate::hub: pub trait Carry: Send + Sync + 'static :: fn epoch(&self) -> u64
+crate::hub: pub trait Carry: Send + Sync + 'static :: fn for_device(&self, device: &Key) -> Vec<Vec<u8>>
+crate::hub: pub trait Carry: Send + Sync + 'static :: fn stored(&self, _name: &str, _body: &[u8]) -> Vec<Vec<u8>>
+crate::hub: pub trait Carry: Send + Sync + 'static :: fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>>
+crate::hub: pub trait Gate: Send + Sync + 'static
+crate::hub: pub trait Gate: Send + Sync + 'static :: fn may_follow(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool
+crate::hub: pub trait Gate: Send + Sync + 'static :: fn may_keep(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool
+crate::hub: pub trait Gate: Send + Sync + 'static :: fn may_read(&self, device: &Key, prefix: &str, reader: Option<&Key>) -> bool
+crate::hub: pub trait Gate: Send + Sync + 'static :: fn serves(&self, prefix: &str) -> bool
+crate::local: #[cfg(not(unix))] pub async fn listen(_: &Path, _: Arc<Hub>) -> std::io::Result<()>
+crate::local: #[cfg(not(unix))] pub fn tell(_: &Path, _: &str)
+crate::local: #[cfg(not(unix))] pub fn tell_records(_: &Path, _: &[Vec<u8>])
+crate::local: #[cfg(unix)] pub async fn listen(socket: &Path, hub: Arc<Hub>) -> std::io::Result<()>
+crate::local: #[cfg(unix)] pub fn tell(socket: &Path, name: &str)
+crate::local: #[cfg(unix)] pub fn tell_records(socket: &Path, recs: &[Vec<u8>])
+crate::local: pub const SOCKET: &str
+crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Label
+crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Label :: Mail
+crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Label :: Preview
+crate::notify: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Label :: Wake
+crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note
+crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub at: u64
+crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub count: u32
+crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub service: String
+crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub text: String
+crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub v: u8
+crate::notify: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Note :: pub who: String
+crate::notify: impl Label
+crate::notify: impl Note
+crate::notify: impl Note :: pub fn photos_added(count: u32) -> Note
+crate::notify: impl Note :: pub fn words(&self, author: Option<&str>, space: &str) -> (String, String)
+crate::notify: pub const AUTHOR_MESSAGE: &[u8]
+crate::notify: pub const ID_LEN: usize
+crate::notify: pub const MOST_NOTE: usize
+crate::notify: pub const OVERHEAD: usize
+crate::notify: pub const PUBLIC_LEN: usize
+crate::notify: pub fn author_secret(signature: &[u8; 64]) -> Zeroizing<[u8; 32]>
+crate::notify: pub fn generate() -> (Zeroizing<[u8; 32]>, Public)
+crate::notify: pub fn key_id(public: &Public) -> [u8; ID_LEN]
+crate::notify: pub fn open(secret: &[u8; 32], label: Label, sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>>
+crate::notify: pub fn open_note(previews: &[([u8; ID_LEN], Zeroizing<[u8; 32]>)], sealed: &[u8]) -> Option<(Note, Public)>
+crate::notify: pub fn preview_secret(reader_seed: &[u8; 32], prefix: &str) -> Zeroizing<[u8; 32]>
+crate::notify: pub fn public(secret: &[u8; 32]) -> Option<Public>
+crate::notify: pub fn seal(to: &[u8], label: Label, plain: &[u8]) -> Option<Vec<u8>>
+crate::notify: pub fn seal_note(preview_public: &Public, author: &[u8; 32], note: &Note) -> Option<Vec<u8>>
+crate::notify: pub type Public = [u8; 65]
+crate::wake: #[derive(Clone, Debug, PartialEq, Eq, Default)] pub struct WakeItem
+crate::wake: #[derive(Clone, Debug, PartialEq, Eq, Default)] pub struct WakeItem :: pub device: [u8; 32]
+crate::wake: #[derive(Clone, Debug, PartialEq, Eq, Default)] pub struct WakeItem :: pub note: Vec<u8>
+crate::wake: #[derive(Clone, Debug, PartialEq, Eq, Default)] pub struct WakeItem :: pub push: Vec<u8>
+crate::wake: #[derive(Clone, Debug, PartialEq, Eq, Default)] pub struct WakeItem :: pub sealed: Vec<u8>
+crate::wake: #[derive(Default)] pub struct Counted
+crate::wake: #[derive(Default)] pub struct Counted :: pub batches: Mutex<Vec<Vec<WakeItem>>>
+crate::wake: impl Batcher
+crate::wake: impl Batcher :: pub async fn run(self: Arc<Self>)
+crate::wake: impl Batcher :: pub fn add(&self, item: WakeItem) -> bool
+crate::wake: impl Batcher :: pub fn forget(&self, device: &[u8; 32])
+crate::wake: impl Batcher :: pub fn new(wake: Arc<dyn Wake>) -> Arc<Batcher>
+crate::wake: impl Counted
+crate::wake: impl Counted :: pub fn devices(&self) -> Vec<[u8; 32]>
+crate::wake: impl Counted :: pub fn requests(&self) -> usize
+crate::wake: impl Wake for Counted
+crate::wake: pub const BATCH_EVERY: Duration
+crate::wake: pub const DEVICE_EVERY: Duration
+crate::wake: pub const MOST_BATCH: usize
+crate::wake: pub struct Batcher
+crate::wake: pub trait Wake: Send + Sync
+crate::wake: pub trait Wake: Send + Sync :: fn wake(&self, items: Vec<WakeItem>)
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Follow(Follow)
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Followed { space: SpaceId, ok: bool, run: u64, seq: u64 }
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Gap { space: SpaceId, run: u64, seq: u64 }
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Interest { spaces: Vec<SpaceId>, present: Vec<Key> }
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Origin { prefix: String, topic: Topic, change: [u8; 16] }
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Records(Vec<Vec<u8>>)
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Frame :: Signal { space: SpaceId, seq: u64, topic: Topic }
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow :: pub device: Key
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow :: pub nonce: [u8; 16]
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow :: pub push: Vec<u8>
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow :: pub seal: Key
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow :: pub sig: [u8; 64]
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow :: pub time: u64
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow :: pub to: Key
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Follow :: pub wants: Vec<Want>
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Want
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Want :: pub prefix: String
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Want :: pub proof: Option<(Key, [u8; 64])>
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Want :: pub run: u64
+crate::wire: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Want :: pub seq: u64
+crate::wire: impl Follow
+crate::wire: impl Follow :: pub fn proof_message(&self, prefix: &str) -> Vec<u8>
+crate::wire: impl Follow :: pub fn sign(&mut self, device: &dyn Fn(&[u8]) -> [u8; 64], readers: &ReaderSigns)
+crate::wire: impl Follow :: pub fn verify(&mut self) -> bool
+crate::wire: impl Frame
+crate::wire: impl Frame :: pub fn decode(b: &[u8]) -> io::Result<Frame>
+crate::wire: impl Frame :: pub fn encode(&self) -> Vec<u8>
+crate::wire: impl W
+crate::wire: impl<'a> R<'a>
+crate::wire: pub async fn read(r: &mut(impl AsyncRead + Unpin + ?Sized)) -> io::Result<Frame>
+crate::wire: pub async fn write(w: &mut(impl AsyncWrite + Unpin + ?Sized), f: &Frame) -> io::Result<()>
+crate::wire: pub const MOST: usize
+crate::wire: pub const MOST_HANDLE: usize
+crate::wire: pub const MOST_RECORDS: usize
+crate::wire: pub const MOST_SPACES: usize
+crate::wire: pub const SKEW: u64
+crate::wire: pub fn record_frames(recs: Vec<Vec<u8>>) -> Vec<Frame>
+crate::wire: pub type Key = [u8; 32]
+crate::wire: pub type ReaderSigns = dyn Fn(&str, &[u8]) -> Option<[u8; 64]>

@@ -1,0 +1,9 @@
+# commonty-app-updater: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(desktop, target_os = "android"))] pub mod updater
+crate: #[cfg(desktop)] impl commonty_app_device::hooks::Service for Updater
+crate: pub fn register()
+crate::updater: #[cfg(desktop)] pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin_updater::Config>
+crate::updater: #[cfg(desktop)] pub fn ready() -> Option<String>
+crate::updater: #[cfg(desktop)] pub fn start<R: Runtime>(app: AppHandle<R>)
+crate::updater: #[cfg(target_os = "android")] pub fn start<R: Runtime>(app: AppHandle<R>)
+crate::updater: pub fn repo() -> Option<String>

@@ -1,72 +1,37 @@
 //! The Commonty app (docs/design/app.md): a window that runs only the app's
 //! own pages and asks the app for a few narrow things
-mod account;
 mod agent;
 mod agent_kept;
 mod agenttest;
-mod apps;
 mod background;
-mod boxes;
 mod commands;
-mod control;
-mod device;
-mod devkey;
-mod git;
-mod gitworld;
-mod mail;
-mod map;
-mod org;
-mod photos;
-mod plans;
-mod photos_agent;
-mod photos_albums;
-mod movies;
-mod movies_convert;
-mod movies_cast;
-mod movies_cast_auth;
-mod movies_airplay;
-mod photos_fit;
-mod photos_mend;
-mod photos_import;
-mod photos_backup;
-mod ownership;
-mod shared;
-// the admin's command runs on Linux and Mac only
-#[cfg(all(test, unix))]
-mod e2e;
-#[cfg(all(test, unix))]
-mod e2e_mail;
-#[cfg(all(test, unix))]
-mod e2e_git;
-#[cfg(all(test, unix))]
-mod e2e_org;
-#[cfg(all(test, unix))]
-mod e2e_recovery;
-mod net;
-mod online;
-mod oslock;
-mod signin;
-mod feed;
-mod privnet;
-mod notify;
 mod frametest;
 mod headless;
+mod oslock;
+mod services;
 mod smoke;
+mod tell;
 mod testexit;
 mod titlebar;
-#[cfg(any(desktop, target_os = "android"))]
-mod updater;
-#[cfg(target_os = "android")]
-mod android;
 mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
 mod walk_games;
 mod walk_computers;
-mod computers;
-mod images;
 mod walk_movies;
+
+// the device and the services, each a crate of its own (services.rs), by
+// the names the shell has always used for them
+#[cfg(target_os = "android")]
+pub(crate) use commonty_app_device::android;
+pub(crate) use commonty_app_device::{control, device, net, privnet};
+pub(crate) use commonty_app_photos::{map, photos, photos_backup};
+pub(crate) use commonty_app_movies::{movies, movies_convert};
+#[cfg(any(desktop, target_os = "android"))]
+pub(crate) use commonty_app_updater::updater;
+#[allow(unused_imports)]
+use services::prelude::*;
 
 use commonty_app_core::lock::Why;
 use device::Device;
@@ -223,6 +188,8 @@ pub fn run() {
         }
     }
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
+    // the services told what the device does, before anything opens it
+    services::register();
     headless::isolate();
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
@@ -435,7 +402,7 @@ pub fn run() {
                 // the disk; mail and shared spaces once they are read in too
                 let early = !p.has(commonty_feed::Topic::Mail) && p.shared.is_empty();
                 let told = std::cell::Cell::new(false);
-                let taken = || if early && !told.replace(true) { feed::tell(&handle, &p) };
+                let taken = || if early && !told.replace(true) { tell::feed(&handle, &p) };
                 if device.sync_on_signal(&p, &taken) {
                     if p.has(commonty_feed::Topic::Mail) {
                         new_mail(&handle, &device);
@@ -445,7 +412,7 @@ pub fn run() {
                         }
                     }
                     if !told.get() {
-                        feed::tell(&handle, &p);
+                        tell::feed(&handle, &p);
                     }
                 }
             });
@@ -488,7 +455,7 @@ pub fn run() {
                 // asked only while the window is in front
                 if device.in_front.load(std::sync::atomic::Ordering::SeqCst) && device.online.due(device::now()) {
                     if let Some(offline) = device.check_online() {
-                        online::tell(&handle, offline);
+                        tell::online(&handle, offline);
                     }
                 }
             });

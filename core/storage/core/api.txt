@@ -1,0 +1,247 @@
+# commonty-storage-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod account
+crate: pub mod disks
+crate: pub mod durable
+crate: pub mod gc
+crate: pub mod history
+crate: pub mod inbox
+crate: pub mod index
+crate: pub mod nearest
+crate: pub mod order
+crate: pub mod pad
+crate: pub mod place
+crate: pub mod ratio
+crate: pub mod repair
+crate: pub mod spot
+crate: pub mod throttle
+crate::account: pub fn backed_from(links: &[Link], from: usize, v0: &[Hash]) -> bool
+crate::account: pub fn chain_ok(first: &Hash, links: &[Link]) -> bool
+crate::account: pub fn contains_key(keys: &[Hash], k: &Hash) -> bool
+crate::account: pub fn device_hands_over(first: &Hash, links: &[Link], i: usize) -> bool
+crate::account: pub fn hands_over_after(links: &[Link], from: usize) -> bool
+crate::account: pub fn may_replace(stored: u64, new: u64, common: u64, fork_by_root: bool, pinned: u64, race: bool) -> bool
+crate::account: pub fn may_sign(root: &Hash, devices: &[Hash], signer: &Hash) -> bool
+crate::account: pub fn needs_rewrite(bundle_gen: u64, current: u64) -> bool
+crate::account: pub fn next_rewrite(gens: &[u64], current: u64) -> Option<usize>
+crate::account: pub fn no_root_device(first: &Hash, links: &[Link], upto: usize, devices: &[Hash]) -> bool
+crate::account: pub fn opens(held: u64, bundle_gen: u64) -> bool
+crate::account: pub fn pinned(links: &[Link]) -> usize
+crate::account: pub fn race_wins(first: &Hash, held: &[Link], new: &[Link], common: usize) -> bool
+crate::account: pub fn root_at(first: &Hash, links: &[Link], upto: usize) -> Hash
+crate::account: pub fn same_hash(a: &Hash, b: &Hash) -> bool
+crate::account: pub fn seals_ok(recovery: &Hash, device_seals: &[Hash], sealed_to: &[Hash]) -> bool
+crate::account: pub fn step_ok(prev_gen: u64, prev: &[Hash], next_gen: u64, next: &[Hash], by_root: bool, sealed_prev: bool) -> bool
+crate::account: pub fn subset(a: &[Hash], b: &[Hash]) -> bool
+crate::account: pub fn vouched(first: &Hash, links: &[Link], upto: usize) -> Vec<Hash>
+crate::account: pub fn was_device(links: &[Link], upto: usize, k: &Hash) -> bool
+crate::account: pub fn was_root(first: &Hash, links: &[Link], upto: usize, k: &Hash) -> bool
+crate::account: pub struct Link
+crate::account: pub struct Link :: pub device_seals: Vec<Hash>
+crate::account: pub struct Link :: pub devices: Vec<Hash>
+crate::account: pub struct Link :: pub gen: u64
+crate::account: pub struct Link :: pub hands_over: bool
+crate::account: pub struct Link :: pub new_root: Hash
+crate::account: pub struct Link :: pub recovery: Hash
+crate::account: pub struct Link :: pub sealed_prev: bool
+crate::account: pub struct Link :: pub sealed_to: Vec<Hash>
+crate::account: pub struct Link :: pub signer: Hash
+crate::account: pub struct Link :: pub witness: Hash
+crate::disks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct DiskSpace
+crate::disks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct DiskSpace :: pub disk: u64
+crate::disks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct DiskSpace :: pub free: u64
+crate::disks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct DiskSpace :: pub total: u64
+crate::disks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct DiskSpace :: pub up: bool
+crate::disks: pub const MAX_DISKS: u64
+crate::disks: pub fn admit_disk(taken: &[u64], base: u64, disk: u64) -> Option<u64>
+crate::disks: pub fn box_of_place(bases: &[u64], id: u64) -> Option<(usize, u64)>
+crate::disks: pub fn disk_of(base: u64, id: u64) -> Option<u64>
+crate::disks: pub fn disk_place(base: u64, disk: u64) -> u64
+crate::disks: pub fn disks_or_one(said: Option<&[DiskSpace]>, free: u64, total: u64) -> Vec<DiskSpace>
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Holder
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Holder :: pub gen: u64
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Holder :: pub piece: u64
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Holder :: pub place: u64
+crate::durable: pub fn rebuildable(holders: &[Holder], k: u64, m: u64, failed: &[u64]) -> bool
+crate::durable: pub fn spare(holders: &[Holder], k: u64, m: u64, failed: &[u64]) -> u64
+crate::durable: pub fn surviving(holders: &[Holder], n: u64, failed: &[u64]) -> u64
+crate::gc: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum BundleFate
+crate::gc: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum BundleFate :: Delete
+crate::gc: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum BundleFate :: Keep
+crate::gc: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum BundleFate :: Repack
+crate::gc: pub fn bundle_fate(chunks: &[Hash], sizes: &[u64], live: &[Hash]) -> BundleFate
+crate::gc: pub fn deletable(stored: &[Hash], referenced: &[Hash], pinned: &[Hash]) -> Vec<Hash>
+crate::gc: pub fn live_set(referenced: &[Hash], pinned: &[Hash]) -> Vec<Hash>
+crate::history: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Policy
+crate::history: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Policy :: Forever
+crate::history: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Policy :: KeepFor { secs: u64 }
+crate::history: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Policy :: Thin { all_for: u64, daily_for: u64 }
+crate::history: pub const DAY: u64
+crate::history: pub const DEFAULT_THIN: Policy
+crate::history: pub const LARGE_FILE: u64
+crate::history: pub const MONTH: u64
+crate::history: pub const OFTEN_PER_WEEK: u64
+crate::history: pub const RATE_WINDOW: u64
+crate::history: pub const WEEK: u64
+crate::history: pub fn changes_often(times: &[u64], now: u64) -> bool
+crate::history: pub fn count_since(times: &[u64], since: u64) -> u64
+crate::history: pub fn default_policy(largest: u64, times: &[u64], now: u64) -> Policy
+crate::history: pub fn thin(times: &[u64], must_keep: &[bool], now: u64, policy: &Policy) -> Vec<bool>
+crate::inbox: pub fn seal_gen(inbox: u64, account: u64) -> Option<u64>
+crate::inbox: pub fn takes(held_newest: u64, item: u64) -> bool
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub at: u64
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Entry :: pub conflict: bool
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct VersionId
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct VersionId :: pub device: u64
+crate::index: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct VersionId :: pub seq: u64
+crate::index: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Index
+crate::index: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Index :: pub forgotten: Vec<VersionId>
+crate::index: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Index :: pub versions: Vec<Version>
+crate::index: #[derive(Debug)] pub struct Version
+crate::index: #[derive(Debug)] pub struct Version :: pub content: Hash
+crate::index: #[derive(Debug)] pub struct Version :: pub deleted: bool
+crate::index: #[derive(Debug)] pub struct Version :: pub id: VersionId
+crate::index: #[derive(Debug)] pub struct Version :: pub parent: Option<VersionId>
+crate::index: #[derive(Debug)] pub struct Version :: pub path: Vec<u8>
+crate::index: #[derive(Debug)] pub struct Version :: pub size: u64
+crate::index: #[derive(Debug)] pub struct Version :: pub time: u64
+crate::index: impl Clone for Version
+crate::index: impl Default for Index
+crate::index: impl Eq for Version
+crate::index: impl PartialEq for Version
+crate::index: pub fn canonical(idx: &Index) -> bool
+crate::index: pub fn compare_id(a: &VersionId, b: &VersionId) -> Ordering
+crate::index: pub fn compare_version(a: &Version, b: &Version) -> Ordering
+crate::index: pub fn conflict_name(path: &[u8], device: &[u8]) -> Vec<u8>
+crate::index: pub fn contains_id(sorted: &[VersionId], id: &VersionId) -> bool
+crate::index: pub fn forget(idx: &Index, ids: &[VersionId]) -> Index
+crate::index: pub fn heads(idx: &Index) -> Vec<bool>
+crate::index: pub fn history(idx: &Index, path: &[u8]) -> Vec<u64>
+crate::index: pub fn ids_canonical(v: &[VersionId]) -> bool
+crate::index: pub fn insert(idx: &Index, v: &Version) -> Index
+crate::index: pub fn listing(idx: &Index) -> Vec<Entry>
+crate::index: pub fn merge(a: &Index, b: &Index) -> Index
+crate::index: pub fn merge_ids(a: &[VersionId], b: &[VersionId]) -> Vec<VersionId>
+crate::index: pub fn merge_versions(a: &[Version], b: &[Version]) -> Vec<Version>
+crate::index: pub fn parents(idx: &Index) -> Vec<VersionId>
+crate::index: pub fn sort_ids(v: &[VersionId]) -> Vec<VersionId>
+crate::index: pub fn sort_versions(v: &[Version]) -> Vec<Version>
+crate::index: pub fn versions_canonical(v: &[Version]) -> bool
+crate::nearest: pub fn by_distance(distance: &[u64]) -> Vec<u64>
+crate::nearest: pub fn nearest(distance: &[u64], k: u64) -> Vec<u64>
+crate::order: pub fn compare_bytes(a: &[u8], b: &[u8]) -> Ordering
+crate::order: pub fn compare_hash(a: &Hash, b: &Hash) -> Ordering
+crate::order: pub fn compare_u64(a: u64, b: u64) -> Ordering
+crate::order: pub fn contains_hash(sorted: &[Hash], h: &Hash) -> bool
+crate::order: pub fn contains_u64(list: &[u64], x: u64) -> bool
+crate::order: pub fn count_u64(list: &[u64], x: u64) -> u64
+crate::order: pub fn distinct_u64(list: &[u64]) -> Vec<u64>
+crate::order: pub fn hashes_strictly_sorted(a: &[Hash]) -> bool
+crate::order: pub fn same_bool(a: bool, b: bool) -> bool
+crate::order: pub fn sort_u64(list: &mut[u64])
+crate::order: pub fn sort_u64_descending(list: &mut[u64])
+crate::order: pub type Hash = [u8; 32]
+crate::pad: pub fn bit_len(x: u64) -> u64
+crate::pad: pub fn padme(len: u64) -> u64
+crate::pad: pub fn pow2(n: u64) -> u64
+crate::place: #[derive(Clone, Copy, Debug)] pub struct Place
+crate::place: #[derive(Clone, Copy, Debug)] pub struct Place :: pub box_id: u64
+crate::place: #[derive(Clone, Copy, Debug)] pub struct Place :: pub free: u64
+crate::place: #[derive(Clone, Copy, Debug)] pub struct Place :: pub home: u64
+crate::place: #[derive(Clone, Copy, Debug)] pub struct Place :: pub id: u64
+crate::place: #[derive(Clone, Copy, Debug)] pub struct Place :: pub region: u64
+crate::place: #[derive(Clone, Copy, Debug)] pub struct Place :: pub up: bool
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub box_failures: u64
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub boxes: u64
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub disk_failures: u64
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub disks: u64
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub home_failures: u64
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub homes: u64
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub pieces: u64
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub region_failures: u64
+crate::place: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Spread :: pub regions: u64
+crate::place: impl Eq for Place
+crate::place: impl PartialEq for Place
+crate::place: pub const FILL_LIMIT_PERCENT: u64
+crate::place: pub const LOCAL_FILE: u64
+crate::place: pub fn choose(places: &[Place], existing: &[u64], count: u64, size: u64) -> Option<Vec<u64>>
+crate::place: pub fn find_place(places: &[Place], id: u64) -> Option<usize>
+crate::place: pub fn has_room(free: u64, taken: u64, size: u64) -> bool
+crate::place: pub fn local_first(places: &[Place], existing: &[u64], chosen: &[u64], k: u64, m: u64, size: u64, local: &[u64]) -> Vec<u64>
+crate::place: pub fn may_take_local(used: u64, total: u64, fleet_used: u64, fleet_total: u64) -> bool
+crate::place: pub fn no_worse(a: &Spread, b: &Spread) -> bool
+crate::place: pub fn roomy_disks(places: &[Place], size: u64) -> u64
+crate::place: pub fn spread(places: &[Place], chosen: &[u64], m: u64) -> Spread
+crate::place: pub fn survivable(sizes_descending: &[u64], m: u64) -> u64
+crate::place: pub fn up_boxes(places: &[Place]) -> u64
+crate::place: pub fn up_disks(places: &[Place]) -> u64
+crate::place: pub fn up_regions(places: &[Place]) -> u64
+crate::ratio: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::ratio: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Done
+crate::ratio: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: DropOld(u64)
+crate::ratio: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: WriteNew(u64)
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Migration
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Migration :: pub new_have: Vec<bool>
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Migration :: pub new_k: u64
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Migration :: pub new_m: u64
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Migration :: pub old_have: Vec<bool>
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Migration :: pub old_k: u64
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Migration :: pub old_m: u64
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rule
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rule :: pub folder: Vec<u8>
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rule :: pub k: u64
+crate::ratio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rule :: pub m: u64
+crate::ratio: pub const DEFAULT_K: u64
+crate::ratio: pub const DEFAULT_M: u64
+crate::ratio: pub const MAX_PIECES: u64
+crate::ratio: pub fn apply(m: &Migration, step: Step) -> Migration
+crate::ratio: pub fn current(m: &Migration) -> (u64, u64)
+crate::ratio: pub fn effective_ratio(k: u64, m: u64, disks: u64) -> Option<(u64, u64)>
+crate::ratio: pub fn in_folder(folder: &[u8], path: &[u8]) -> bool
+crate::ratio: pub fn lose_new(m: &Migration, i: u64) -> Migration
+crate::ratio: pub fn new_complete(m: &Migration) -> bool
+crate::ratio: pub fn next_step(m: &Migration) -> Step
+crate::ratio: pub fn piece_len(len: u64, k: u64) -> Option<u64>
+crate::ratio: pub fn ratio_for(rules: &[Rule], path: &[u8]) -> (u64, u64)
+crate::ratio: pub fn readable(m: &Migration) -> bool
+crate::ratio: pub fn start(old_k: u64, old_m: u64, new_k: u64, new_m: u64) -> Option<Migration>
+crate::ratio: pub fn valid_ratio(k: u64, m: u64) -> bool
+crate::repair: #[derive(Clone, Copy, Debug)] pub struct Report
+crate::repair: #[derive(Clone, Copy, Debug)] pub struct Report :: pub alive: bool
+crate::repair: #[derive(Clone, Copy, Debug)] pub struct Report :: pub holder: Holder
+crate::repair: #[derive(Clone, Copy, Debug)] pub struct Report :: pub silent_for: u64
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Task
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Task :: pub gen: u64
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Task :: pub piece: u64
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Task :: pub repairer: u64
+crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Task :: pub target: u64
+crate::repair: #[derive(Clone, Debug)] pub struct Plan
+crate::repair: #[derive(Clone, Debug)] pub struct Plan :: pub no_room: u64
+crate::repair: #[derive(Clone, Debug)] pub struct Plan :: pub remove: Vec<Holder>
+crate::repair: #[derive(Clone, Debug)] pub struct Plan :: pub spare: u64
+crate::repair: #[derive(Clone, Debug)] pub struct Plan :: pub stuck: bool
+crate::repair: #[derive(Clone, Debug)] pub struct Plan :: pub tasks: Vec<Task>
+crate::repair: #[derive(Clone, Debug)] pub struct Plan :: pub waiting: Vec<u64>
+crate::repair: impl Eq for Report
+crate::repair: impl PartialEq for Report
+crate::repair: pub const LOST: u64
+crate::repair: pub const RELAXED_AFTER: u64
+crate::repair: pub const URGENT_AFTER: u64
+crate::repair: pub fn apply_remove(holders: &[Holder], gone: &Holder) -> Vec<Holder>
+crate::repair: pub fn apply_task(holders: &[Holder], task: &Task) -> Vec<Holder>
+crate::repair: pub fn give_way_to(kept: &[Holder], piece: u64, me: u64) -> Option<u64>
+crate::repair: pub fn plan(k: u64, m: u64, reports: &[Report], places: &[Place], piece_size: u64, reserved: &[u64]) -> Option<Plan>
+crate::repair: pub fn repairer(alive: &[u64], piece: u64) -> Option<u64>
+crate::repair: pub fn tasks_for(plan: &Plan, place: u64) -> Vec<Task>
+crate::repair: pub fn threshold(spare: u64) -> u64
+crate::spot: pub const ONE: u64
+crate::spot: pub fn checks_needed(total: u64, target: u64, limit: u64) -> Option<u64>
+crate::spot: pub fn gcd(a: u128, b: u128) -> u128
+crate::spot: pub fn pass_chance(held: u64, total: u64, checks: u64) -> u64
+crate::spot: pub fn pass_chance_distinct(held: u64, total: u64, checks: u64) -> Option<(u128, u128)>
+crate::throttle: #[derive(Clone, Copy, Debug)] pub struct Bucket
+crate::throttle: #[derive(Clone, Copy, Debug)] pub struct Bucket :: pub last: u64
+crate::throttle: #[derive(Clone, Copy, Debug)] pub struct Bucket :: pub tokens: u64
+crate::throttle: pub fn refill(b: Bucket, now: u64, rate: u64, burst: u64) -> Bucket
+crate::throttle: pub fn take(b: Bucket, now: u64, rate: u64, burst: u64, want: u64) -> (bool, Bucket)

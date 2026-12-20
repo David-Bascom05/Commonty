@@ -1,0 +1,143 @@
+# commonty: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub const FLEET: &str
+crate: pub mod shared
+crate: pub use shared::
+crate::shared: pub mod health
+crate::shared: pub mod release
+crate::shared: pub mod rollout
+crate::shared: pub mod update
+crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Before
+crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Before :: pub failed: Vec<String>
+crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Before :: pub network: Network
+crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Before :: pub tunnel: Option<bool>
+crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)] pub enum Network
+crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)] pub enum Network :: Reached
+crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)] pub enum Network :: Unreached
+crate::shared::health: pub const TUNNEL: &str
+crate::shared::health: pub fn check(before: &Before, created: u64, reaches: impl Fn() -> bool, tunnel: Option<&dyn Fn() -> bool>) -> Result<()>
+crate::shared::health: pub fn failed_units() -> Result<Vec<String>>
+crate::shared::health: pub fn newly_failed(before: &Before) -> Result<Vec<String>>
+crate::shared::health: pub fn tunnel_ready(ready: &str) -> bool
+crate::shared::release: #[derive(Debug)] pub struct NotSigned
+crate::shared::release: #[derive(Debug, Clone, PartialEq)] pub struct Place
+crate::shared::release: #[derive(Debug, Clone, PartialEq)] pub struct Place :: pub base: String
+crate::shared::release: #[derive(Debug, Clone, PartialEq)] pub struct Place :: pub counter: Option<u64>
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Newest
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Newest :: pub base: String
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Newest :: pub counter: u64
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Newest :: pub kind: String
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Newest :: pub tag: String
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Release
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Release :: pub boxes: BTreeMap<String, System>
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Release :: pub counter: u64
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Release :: pub created: u64
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Release :: pub order: Vec<String>
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Release :: pub rev: String
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Release :: pub rollback: Option<Rollback>
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Release :: pub urgent: bool
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Rollback
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Rollback :: pub target: u64
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Rollback :: pub withdrawn: u64
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System :: pub bytes: u64
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System :: pub closure: String
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System :: pub control_architecture: Option<String>
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System :: pub control_capabilities: Option<Vec<String>>
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System :: pub release_signers: Option<String>
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System :: pub service_contracts: Option<String>
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System :: pub system: String
+crate::shared::release: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct System :: pub update_state_protocol: Option<u32>
+crate::shared::release: impl Newest
+crate::shared::release: impl Newest :: pub fn check(&self, source: &str) -> Result<()>
+crate::shared::release: impl Newest :: pub fn os(source: &str, counter: u64) -> Newest
+crate::shared::release: impl Release
+crate::shared::release: impl Release :: pub fn check_rollback(&self) -> Result<()>
+crate::shared::release: impl Release :: pub fn rollback_to(current: &Release, target: &Release, created: u64) -> Result<Release>
+crate::shared::release: impl Release :: pub fn version(&self) -> String
+crate::shared::release: impl std::error::Error for NotSigned
+crate::shared::release: impl std::fmt::Display for NotSigned
+crate::shared::release: pub const INDEX_NAMESPACE: &str
+crate::shared::release: pub const INDEX_TAG: &str
+crate::shared::release: pub const MOST_INDEX: u64
+crate::shared::release: pub const MOST_RELEASE: u64
+crate::shared::release: pub const NAMESPACE: &str
+crate::shared::release: pub const NO_CACHE: [&str; 2]
+crate::shared::release: pub const OS_INDEX: &str
+crate::shared::release: pub const OS_SIGNED: &str
+crate::shared::release: pub const SIGNATURE_RETRIES: [std::time::Duration; 3]
+crate::shared::release: pub const UPDATE_STATE_PROTOCOL: u32
+crate::shared::release: pub fn allowed_signers(keys: &[String]) -> String
+crate::shared::release: pub fn base(source: &str, tag: &str) -> String
+crate::shared::release: pub fn closure(system: &str) -> Result<System>
+crate::shared::release: pub fn download(url: &str, to: &Path, most: u64) -> Result<()>
+crate::shared::release: pub fn envelope(message: &[u8], signature: &[u8]) -> Vec<u8>
+crate::shared::release: pub fn fetch_at(place: &Place, get: impl Fn(&str, &Path, u64) -> Result<()>, work: &Path, signers: &Path) -> Result<Release>
+crate::shared::release: pub fn fresh(url: &str) -> String
+crate::shared::release: pub fn index_url(source: &str) -> String
+crate::shared::release: pub fn indexed(source: &str) -> bool
+crate::shared::release: pub fn latest(source: &str) -> String
+crate::shared::release: pub fn locate(source: &str, kept: Option<u64>, get: impl Fn(&str, &Path, u64) -> Result<()>, work: &Path, signers: &Path) -> Result<Place>
+crate::shared::release: pub fn not_signed(e: &anyhow::Error) -> bool
+crate::shared::release: pub fn open_envelope(bytes: &[u8]) -> Option<(&[u8], &[u8])>
+crate::shared::release: pub fn retrying<T>(waits: &[std::time::Duration], sleep: impl Fn(std::time::Duration), mut f: impl FnMut() -> Result<T>) -> Result<T>
+crate::shared::release: pub fn signed_index_url(source: &str) -> String
+crate::shared::release: pub fn signers_digest(bytes: &[u8]) -> String
+crate::shared::release: pub fn tag(counter: u64) -> String
+crate::shared::release: pub fn verify(message: &[u8], signature: &Path, signers: &Path) -> Result<Release>
+crate::shared::release: pub fn verify_index(message: &[u8], signature: &Path, signers: &Path) -> Result<Newest>
+crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer
+crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer :: pub after: Option<u64>
+crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer :: pub go: bool
+crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer :: pub why: String
+crate::shared::rollout: #[derive(Serialize, Deserialize, Debug, PartialEq)] pub struct Wait
+crate::shared::rollout: #[derive(Serialize, Deserialize, Debug, PartialEq)] pub struct Wait :: pub after: u64
+crate::shared::rollout: #[derive(Serialize, Deserialize, Debug, PartialEq)] pub struct Wait :: pub counter: u64
+crate::shared::rollout: #[derive(Serialize, Deserialize, Debug, PartialEq)] pub struct Wait :: pub why: String
+crate::shared::rollout: impl Wait
+crate::shared::rollout: impl Wait :: pub fn load(file: &Path, counter: u64, now: u64) -> Option<Wait>
+crate::shared::rollout: impl Wait :: pub fn save(file: &Path, counter: u64, answer: &Answer, now: u64) -> Result<()>
+crate::shared::rollout: pub const LONGEST_WAIT: u64
+crate::shared::rollout: pub fn ask(asker: &str, release: &Path, signature: &Path) -> Result<Answer>
+crate::shared::update: #[derive(Debug, PartialEq)] pub enum Plan
+crate::shared::update: #[derive(Debug, PartialEq)] pub enum Plan :: Failed
+crate::shared::update: #[derive(Debug, PartialEq)] pub enum Plan :: Old
+crate::shared::update: #[derive(Debug, PartialEq)] pub enum Plan :: Try
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct RollbackIntent
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct RollbackIntent :: pub counter: u64
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct RollbackIntent :: pub target: u64
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct RollbackIntent :: pub withdrawn: u64
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Trial
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Trial :: pub base: Option<String>
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Trial :: pub before: Before
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Trial :: pub counter: u64
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Trial :: pub created: u64
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Trial :: pub previous: String
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Trial :: pub restart: bool
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Trial :: pub system: String
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Unbooted
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Unbooted :: pub previous_counter: Option<u64>
+crate::shared::update: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Unbooted :: pub trial: Trial
+crate::shared::update: #[derive(Serialize, Deserialize, Default, Debug)] pub struct State
+crate::shared::update: #[derive(Serialize, Deserialize, Default, Debug)] pub struct State :: pub authorized: Option<u64>
+crate::shared::update: #[derive(Serialize, Deserialize, Default, Debug)] pub struct State :: pub counter: Option<u64>
+crate::shared::update: #[derive(Serialize, Deserialize, Default, Debug)] pub struct State :: pub failed: Vec<u64>
+crate::shared::update: #[derive(Serialize, Deserialize, Default, Debug)] pub struct State :: pub rollback: Option<RollbackIntent>
+crate::shared::update: #[derive(Serialize, Deserialize, Default, Debug)] pub struct State :: pub trial: Option<Trial>
+crate::shared::update: #[derive(Serialize, Deserialize, Default, Debug)] pub struct State :: pub unbooted: Option<Unbooted>
+crate::shared::update: #[derive(Serialize, Deserialize, Default, Debug)] pub struct State :: pub withdrawn: Vec<u64>
+crate::shared::update: impl State
+crate::shared::update: impl State :: pub fn authorize(&mut self, counter: u64)
+crate::shared::update: impl State :: pub fn boot_failed(&mut self) -> Option<Unbooted>
+crate::shared::update: impl State :: pub fn booted(&mut self)
+crate::shared::update: impl State :: pub fn failed(&mut self, trial: &Trial)
+crate::shared::update: impl State :: pub fn gave_up(&mut self, trial: &Trial)
+crate::shared::update: impl State :: pub fn kept(&mut self, trial: &Trial)
+crate::shared::update: impl State :: pub fn load(dir: &Path) -> Result<Self>
+crate::shared::update: impl State :: pub fn newest_counter(&self) -> Option<u64>
+crate::shared::update: impl State :: pub fn plan(&self, counter: u64) -> Plan
+crate::shared::update: impl State :: pub fn reached(&mut self, counter: u64)
+crate::shared::update: impl State :: pub fn save(&self, dir: &Path) -> Result<()>
+crate::shared::update: impl State :: pub fn withdraw(&mut self, counter: u64, rollback: &crate::release::Rollback)
+crate::shared::update: pub fn free_bytes(path: &Path) -> Result<u64>
+crate::shared::update: pub fn needs_restart(booted: &Path, new: &Path) -> Result<bool>
+crate::shared::update: pub fn within(window: &str, hour: u64) -> Result<bool>

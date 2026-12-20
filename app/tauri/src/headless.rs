@@ -4,6 +4,8 @@
 //! whatever the X display), the X display must be an Xvfb, and every data
 //! folder (the app's, WebKit's storage and cache, the XDG folders, HOME) is
 //! a fresh one of their own. Otherwise the app refuses to start
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

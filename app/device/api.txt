@@ -1,0 +1,464 @@
+# commonty-app-device: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(all(any(test, feature = "testing"), unix))] pub mod testing
+crate: #[cfg(target_os = "android")] pub mod android
+crate: pub mod account
+crate: pub mod accountkey
+crate: pub mod apps
+crate: pub mod boxes
+crate: pub mod control
+crate: pub mod device
+crate: pub mod devkey
+crate: pub mod feed
+crate: pub mod gitlocal
+crate: pub mod hooks
+crate: pub mod net
+crate: pub mod notify
+crate: pub mod online
+crate: pub mod ownership
+crate: pub mod plans
+crate: pub mod played
+crate: pub mod privnet
+crate: pub mod shared
+crate: pub mod signin
+crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
+crate::account: impl Device
+crate::account: impl Device :: pub fn account_view(&self) -> Option<AccountView>
+crate::account: impl Device :: pub fn admin(&self, a: &Admin) -> Result<serde_json::Value, String>
+crate::account: impl Device :: pub fn ask_again(&self, p: &Option<Zeroizing<String>>) -> Result<(), String>
+crate::account: impl Device :: pub fn bound(&self) -> Option<Bound>
+crate::account: impl Device :: pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String>
+crate::account: impl Device :: pub fn contest_after_sync(&self)
+crate::account: impl Device :: pub fn fresh_state(&self) -> Result<State, String>
+crate::account: impl Device :: pub fn keep_device_public(&self, key: &Key)
+crate::account: impl Device :: pub fn learn_boxes(&self, c: &mut Client)
+crate::account: impl Device :: pub fn manage(&self, m: &Manage) -> Result<Step, String>
+crate::account: impl Device :: pub fn pending_view(&self) -> (Option<Holding>, Option<Joining>)
+crate::account: impl Device :: pub fn read_boxes_log(&self, signer: Arc<dyn KeySigner>) -> Result<State, String>
+crate::account: impl Device :: pub fn recovery_check_due(&self, at: u64) -> bool
+crate::account: impl Device :: pub fn recovery_checked(&self)
+crate::account: impl Device :: pub fn recovery_unfinished(&self, st: &State, account: &Key) -> bool
+crate::account: impl Device :: pub fn require_account_purpose(&self, purpose: commonty_accounts_core::policy::Purpose) -> Result<(), String>
+crate::account: impl Device :: pub fn root_anchor_seen(&self) -> Option<Key>
+crate::account: impl Device :: pub fn send_root_step(&self) -> Result<(), String>
+crate::account: impl Device :: pub fn send_users_pending(&self)
+crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
+crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
+crate::account: impl Device :: pub fn test_box_fetch(&self, dir: &Path) -> usize
+crate::account: impl Device :: pub fn test_boxes(&self) -> Vec<BoxRec>
+crate::account: impl Device :: pub fn test_device_key(&self) -> String
+crate::account: impl Device :: pub fn test_invite(&self, email: Option<&str>) -> String
+crate::account: impl Device :: pub fn test_mail_key(&self) -> ([u8; 32], u64, String)
+crate::account: impl Device :: pub fn test_publish_mail_key(&self, gen: u64, key: [u8; 32])
+crate::account: impl Device :: pub fn test_sign_up(&self, pin: Option<Zeroizing<String>>) -> Result<Step, String>
+crate::account: impl Device :: pub fn test_storage_root(&self) -> Key
+crate::account: impl Device :: pub fn users(&self) -> Result<Arc<Users>, String>
+crate::account: impl Device :: pub fn ways(&self) -> Vec<String>
+crate::account: impl Device :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
+crate::account: impl commonty_accounts::users::LogCopy for BoxesLog
+crate::account: pub const RECOVERY_CHECK_DAYS: u64
+crate::account: pub const USERS_LOG_FILE: &str
+crate::account: pub enum Pending
+crate::account: pub enum Pending :: Hold { secret: Zeroizing<[u8; 16]>, name: String, until: u64, root: Option<Box<(Keys, Vec<u8>)>>}
+crate::account: pub enum Pending :: Joining { name: String, code: String}
+crate::account: pub enum Pending :: None
+crate::accountkey: impl Device
+crate::accountkey: impl Device :: pub fn account_key(&self) -> Result<Key, String>
+crate::accountkey: impl Device :: pub fn publish_mail_key(&self, c: &Client)
+crate::accountkey: impl Device :: pub fn username(&self) -> Result<String, String>
+crate::android: pub fn background_test()
+crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
+crate::android: pub fn debuggable() -> bool
+crate::android: pub fn fcm_token(config: &str) -> Option<String>
+crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
+crate::android: pub fn in_front() -> bool
+crate::android: pub fn keystore_test()
+crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
+crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
+crate::android: pub fn notify_mail(count: usize)
+crate::android: pub fn notify_read() -> Value
+crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
+crate::android: pub fn phone_locked() -> bool
+crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
+crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
+crate::android: pub fn push_woken() -> bool
+crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
+crate::android: pub fn scan(prompt: &str) -> Result<String, String>
+crate::android: pub fn testing() -> bool
+crate::android: pub fn unlocked(now: bool)
+crate::android: pub fn vpn_start(config: &str) -> Option<i32>
+crate::android: pub fn vpn_stop()
+crate::apps: impl Device
+crate::apps: impl Device :: pub fn app_on(&self, app: &str) -> bool
+crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, String>
+crate::apps: impl Device :: pub fn sync_apps(&self, client: &mut Client)
+crate::boxes: impl Device
+crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
+crate::boxes: impl Device :: pub fn my_boxes(&self) -> Result<Vec<BoxView>, String>
+crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), String>
+crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
+crate::boxes: impl Device :: pub fn storage_usage(&self) -> Result<Usage, String>
+crate::boxes: pub fn settle(c: &mut Client)
+crate::control: #[derive(Serialize)] pub struct AdminBox
+crate::control: #[derive(Serialize)] pub struct AdminBox :: pub key: String
+crate::control: #[derive(Serialize)] pub struct AdminBox :: pub lifecycle: String
+crate::control: #[derive(Serialize)] pub struct AdminBox :: pub owner: Option<String>
+crate::control: #[derive(Serialize)] pub struct AdminBox :: pub problem: Option<String>
+crate::control: #[derive(Serialize)] pub struct JoinedBox
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub added: u64
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub key: String
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub lifecycle: String
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub notice: Option<String>
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub placed: u64
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub release: u64
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub seen: u64
+crate::control: impl Control
+crate::control: impl Control :: pub fn call(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<String, String>
+crate::control: impl Control :: pub fn call_envelope(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: String) -> Result<Envelope, String>
+crate::control: impl Control :: pub fn call_with(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String>
+crate::control: impl Control :: pub fn from_fleet() -> Result<Control, String>
+crate::control: impl Device
+crate::control: impl Device :: pub fn admin_boxes(&self) -> Result<serde_json::Value, String>
+crate::control: impl Device :: pub fn admin_boxes_kept(&self) -> Result<serde_json::Value, String>
+crate::control: impl Device :: pub fn admin_remove_box(&self, box_key: &str) -> Result<(), String>
+crate::control: impl Device :: pub fn ask_runner_owners(&self)
+crate::control: impl Device :: pub fn change_box(&self, box_key: &str, change: &str) -> Result<JoinedBox, String>
+crate::control: impl Device :: pub fn ci_tick(&self, scan: bool) -> Result<(), String>
+crate::control: impl Device :: pub fn claim_box(&self, code: &str) -> Result<JoinedBox, String>
+crate::control: impl Device :: pub fn claim_pinned(&self) -> Result<Vec<String>, String>
+crate::control: impl Device :: pub fn collect_private_jobs(&self) -> Result<serde_json::Value, String>
+crate::control: impl Device :: pub fn complete_claims(&self) -> Result<Vec<String>, String>
+crate::control: impl Device :: pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String>
+crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String, String>
+crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
+crate::control: impl Device :: pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
+crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>
+crate::control: pub fn ci_done()
+crate::control: pub fn ci_due(now: u64) -> bool
+crate::control: pub struct Control
+crate::device: impl Device
+crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn unlock(&self, pin: Option<&str>) -> Result<(), String>
+crate::device: impl Device :: #[cfg(target_os = "android")] pub fn is_unlocked(&self) -> bool
+crate::device: impl Device :: pub fn activity(&self)
+crate::device: impl Device :: pub fn after_unlock(&self)
+crate::device: impl Device :: pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String>
+crate::device: impl Device :: pub fn check_online(&self) -> Option<bool>
+crate::device: impl Device :: pub fn client_inner(&self) -> Result<std::sync::MutexGuard<'_, Inner>, String>
+crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner>
+crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
+crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
+crate::device: impl Device :: pub fn lock(&self, why: Why)
+crate::device: impl Device :: pub fn open(dir: &Path) -> Device
+crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>
+crate::device: impl Device :: pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::device: impl Device :: pub fn session(&self) -> Option<u64>
+crate::device: impl Device :: pub fn set_developer(&self, on: bool) -> Result<(), String>
+crate::device: impl Device :: pub fn set_services(&self, on: Option<Vec<String>>) -> Result<(), String>
+crate::device: impl Device :: pub fn set_setting(&self, name: &str, value: &serde_json::Value) -> Result<Settings, String>
+crate::device: impl Device :: pub fn set_up(&self) -> bool
+crate::device: impl Device :: pub fn settings(&self) -> Settings
+crate::device: impl Device :: pub fn signin_dir(&self) -> PathBuf
+crate::device: impl Device :: pub fn status(&self) -> Status
+crate::device: impl Device :: pub fn storage_dir(&self) -> PathBuf
+crate::device: impl Device :: pub fn sync_if_due(&self, network: Option<String>) -> bool
+crate::device: impl Device :: pub fn sync_on_signal(&self, p: &crate::feed::Pending, taken: &dyn Fn()) -> bool
+crate::device: impl Device :: pub fn things(&self) -> Result<Vec<Thing>, String>
+crate::device: impl Device :: pub fn tick(&self) -> bool
+crate::device: impl Device :: pub fn try_now(&self) -> (bool, bool)
+crate::device: impl Device :: pub fn unlock_now(&self, pin: Option<&str>, standing: &dyn Fn(Arc<dyn DeviceKey>) -> Result<(), String>) -> Result<(), String>
+crate::device: impl Device :: pub fn unlocked_here(&self) -> Result<(), String>
+crate::device: impl Device :: pub fn unlocked_now(&self) -> Result<(), String>
+crate::device: impl Device :: pub fn upload_loop(&self)
+crate::device: impl Device :: pub fn uploading() -> bool
+crate::device: impl Device :: pub fn view(&self, name: &str) -> Result<View, String>
+crate::device: impl Device :: pub fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
+crate::device: impl Device :: pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
+crate::device: impl Device :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
+crate::device: impl Device :: pub fn with_parts(dir: &Path, store: Box<dyn KeyStore>, cfg: Config, security: Option<Box<dyn Authenticator>>, passkey: Option<Box<dyn Authenticator>>) -> Device
+crate::device: impl Device :: pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device
+crate::device: impl Inner
+crate::device: pub const AGAIN: &str
+crate::device: pub const DEVICE_PUBLIC: &str
+crate::device: pub const FLUSH_BUDGET: std::time::Duration
+crate::device: pub const STORAGE: &str
+crate::device: pub fn leftover_keys(storage: &Path) -> Vec<String>
+crate::device: pub fn move_storage(dir: &Path)
+crate::device: pub fn now() -> u64
+crate::device: pub struct Device
+crate::device: pub struct Device :: pub again: std::sync::atomic::AtomicBool
+crate::device: pub struct Device :: pub asking: Mutex<Option<(Keys, u64, Vec<u8>)>>
+crate::device: pub struct Device :: pub bound_kept: Mutex<Option<Option<crate::signin::Bound>>>
+crate::device: pub struct Device :: pub cfg: Config
+crate::device: pub struct Device :: pub dir: PathBuf
+crate::device: pub struct Device :: pub feed: crate::feed::Feed
+crate::device: pub struct Device :: pub in_front: std::sync::atomic::AtomicBool
+crate::device: pub struct Device :: pub key_gone: std::sync::atomic::AtomicBool
+crate::device: pub struct Device :: pub locking: std::sync::atomic::AtomicUsize
+crate::device: pub struct Device :: pub net: Net
+crate::device: pub struct Device :: pub online: crate::online::Online
+crate::device: pub struct Device :: pub passkey: Option<Box<dyn Authenticator>>
+crate::device: pub struct Device :: pub passkey_ok: std::sync::OnceLock<bool>
+crate::device: pub struct Device :: pub pending: Mutex<Pending>
+crate::device: pub struct Device :: pub privnet: crate::privnet::Privnet
+crate::device: pub struct Device :: pub replacing: Mutex<Option<Replacing>>
+crate::device: pub struct Device :: pub security: Option<Box<dyn Authenticator>>
+crate::device: pub struct Device :: pub seen: Mutex<Option<State>>
+crate::device: pub struct Device :: pub set_up_seen: std::sync::atomic::AtomicBool
+crate::device: pub struct Device :: pub store: Box<dyn KeyStore>
+crate::device: pub struct Device :: pub users: Mutex<Option<Arc<Users>>>
+crate::device: pub struct Inner
+crate::device: pub struct Inner :: pub client: Option<Client>
+crate::device: pub struct Inner :: pub draft: Vec<commonty_app_core::message::Attached>
+crate::device: pub struct Inner :: pub lock: Lock
+crate::device: pub struct Inner :: pub synced: u64
+crate::device: pub type Replacing = (Keys, Keys, u64, Vec<u8>)
+crate::devkey: impl DeviceKey for HeldKey
+crate::devkey: impl HeldKey
+crate::devkey: impl HeldKey :: pub fn load(store: &dyn KeyStore, pin: Option<&str>) -> Result<HeldKey, String>
+crate::devkey: impl HeldKey :: pub fn load_named(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<HeldKey, String>
+crate::devkey: impl HeldKey :: pub fn make(store: &dyn KeyStore, name: &str, pin: Option<&str>) -> Result<HeldKey, String>
+crate::devkey: impl HeldKey :: pub fn transport_secret(&self) -> Zeroizing<[u8; 32]>
+crate::devkey: impl KeySigner for HeldKey
+crate::devkey: pub const DEVICE_KEY: &str
+crate::devkey: pub const DEVICE_KEY_AGAIN: &str
+crate::devkey: pub const KEY_GONE: &str
+crate::devkey: pub const PIN_LENGTH: usize
+crate::devkey: pub fn change_pin(store: &dyn KeyStore, now: &str, new: &str, public: &Key) -> Result<(), String>
+crate::devkey: pub fn check_new_pin(pin: &str) -> Result<(), String>
+crate::devkey: pub fn confirm(store: &dyn KeyStore, pin: Option<&str>, public: &Key) -> Result<(), String>
+crate::devkey: pub fn promote(store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
+crate::devkey: pub struct HeldKey(FileDeviceKey)
+crate::feed: #[cfg(target_os = "android")] pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>>
+crate::feed: #[derive(Default)] pub struct Feed
+crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending
+crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending :: pub gap: bool
+crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending :: pub shared: BTreeSet<String>
+crate::feed: #[derive(Default, Debug, Clone, PartialEq, Eq)] pub struct Pending :: pub topics: BTreeSet<u8>
+crate::feed: impl Drop for Running
+crate::feed: impl Feed
+crate::feed: impl Feed :: #[cfg(any(test, target_os = "android"))] pub fn signal(&self, p: Pending)
+crate::feed: impl Feed :: #[cfg(target_os = "android")] pub fn readers(&self) -> BTreeMap<String, Zeroizing<[u8; 32]>>
+crate::feed: impl Feed :: #[cfg(target_os = "android")] pub fn set_push(&self, handle: Vec<u8>)
+crate::feed: impl Feed :: pub fn follow(&self, transport: Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>, boxes: Vec<NodeAddr>, storage: Option<String>, client: &Client)
+crate::feed: impl Feed :: pub fn following(&self) -> Option<NodeKey>
+crate::feed: impl Feed :: pub fn offer(&self, recs: Vec<Vec<u8>>)
+crate::feed: impl Feed :: pub fn reader(&self, prefix: &str) -> Option<Zeroizing<[u8; 32]>>
+crate::feed: impl Feed :: pub fn set_keeper(&self, k: Option<Arc<commonty_network::kept::Keeper>>)
+crate::feed: impl Feed :: pub fn set_reader(&self, prefix: String, seed: Zeroizing<[u8; 32]>)
+crate::feed: impl Feed :: pub fn set_shared(&self, readers: BTreeMap<String, Zeroizing<[u8; 32]>>)
+crate::feed: impl Feed :: pub fn stop(&self)
+crate::feed: impl Feed :: pub fn wait(&self, most: Duration) -> Pending
+crate::feed: impl Pending
+crate::feed: impl Pending :: pub fn any(&self) -> bool
+crate::feed: impl Pending :: pub fn has(&self, t: Topic) -> bool
+crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
+crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
+crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
+crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
+crate::gitlocal: pub fn local(dir: &Path, username: &str) -> Local
+crate::gitlocal: pub fn site() -> String
+crate::hooks: pub fn after_unlock(device: &Device)
+crate::hooks: pub fn boxes_changed()
+crate::hooks: pub fn forget(device: &Device)
+crate::hooks: pub fn forget_keys(dir: &Path)
+crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
+crate::hooks: pub fn keep_keys(dir: &Path, client: &Client, epoch: u64)
+crate::hooks: pub fn register(name: &'static str, service: &'static dyn Service)
+crate::hooks: pub fn services() -> Vec<(&'static str, &'static dyn Service)>
+crate::hooks: pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String>
+crate::hooks: pub fn stop()
+crate::hooks: pub fn stopping() -> bool
+crate::hooks: pub fn update_ready() -> Option<String>
+crate::hooks: pub fn users_ready(device: &Device)
+crate::hooks: pub trait Service: Sync + Send
+crate::hooks: pub trait Service: Sync + Send :: fn after_unlock(&self, _device: &Device)
+crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
+crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, _device: &Device)
+crate::hooks: pub trait Service: Sync + Send :: fn forget_keys(&self, _dir: &Path)
+crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
+crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _dir: &Path, _client: &Client, _epoch: u64)
+crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
+crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
+crate::hooks: pub trait Service: Sync + Send :: fn users_ready(&self, _device: &Device)
+crate::net: #[derive(Default)] pub struct Net
+crate::net: impl Net
+crate::net: impl Net :: pub fn answering(&self, place: u64) -> bool
+crate::net: impl Net :: pub fn box_dial(&self, c: &Client, place: u64) -> Option<(commonty_transport::NodeAddr, Key, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
+crate::net: impl Net :: pub fn box_dial_key(&self, c: &Client, key: &Key) -> Option<(commonty_transport::NodeAddr, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
+crate::net: impl Net :: pub fn connect(&self, c: &mut Client) -> usize
+crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::NodeAddr>
+crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
+crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
+crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
+crate::net: impl Net :: pub fn probe(&self) -> usize
+crate::net: impl Net :: pub fn reset(&self)
+crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
+crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64)
+crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)
+crate::net: impl PieceStore for Reach
+crate::net: impl Reach
+crate::net: impl Reach :: pub fn is_away(&self) -> bool
+crate::net: impl Reach :: pub fn new(inner: Arc<dyn PieceStore>) -> Reach
+crate::net: impl Reach :: pub fn probe(&self) -> bool
+crate::net: impl Reach :: pub fn reset(&self)
+crate::net: pub fn fleet_and_relays(url: &str, key: &Key, signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>) -> Result<(Vec<BoxRec>, Vec<commonty_transport::RelaySpec>), String>
+crate::net: pub fn fleet_records(url: &str, key: &Key, signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>) -> Result<Vec<BoxRec>, String>
+crate::net: pub fn network_now() -> Option<String>
+crate::net: pub fn relay(c: &Client) -> Option<String>
+crate::net: pub struct Reach
+crate::notify: #[cfg(target_os = "android")] pub use phone::
+crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names
+crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub authors: BTreeMap<String, String>
+crate::notify: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub name: String
+crate::notify: pub fn kept_secret(device: &[u8; 32], kept: &Value) -> Option<Zeroizing<[u8; 32]>>
+crate::notify: pub fn store(device: &[u8; 32], secret: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>, names: &BTreeMap<String, Names>, kept: &Value) -> Value
+crate::notify::phone: pub fn again(on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>)
+crate::notify::phone: pub fn forget()
+crate::notify::phone: pub fn public_for(service: &str, on: &dyn Fn(&str) -> bool) -> Option<String>
+crate::notify::phone: pub fn refresh(device: &[u8; 32], on: &dyn Fn(&str) -> bool, shared: &BTreeMap<String, Zeroizing<[u8; 32]>>) -> Option<String>
+crate::notify::phone: pub fn set_names(prefix: String, names: Names)
+crate::online: #[derive(Default)] pub struct Online
+crate::online: impl Online
+crate::online: impl Online :: pub fn check(&self, services: &[(&'static str, String)], now: u64, ask: impl Fn(&str) -> bool + Sync) -> bool
+crate::online: impl Online :: pub fn clear(&self) -> bool
+crate::online: impl Online :: pub fn down(&self) -> Vec<&'static str>
+crate::online: impl Online :: pub fn due(&self, now: u64) -> bool
+crate::online: impl Online :: pub fn offline(&self) -> bool
+crate::online: pub const MAIL: &str
+crate::online: pub const STORAGE: &str
+crate::online: pub const USERS: &str
+crate::online: pub fn answers(base: &str) -> bool
+crate::ownership: impl Device
+crate::ownership: impl Device :: pub fn ban_account(&self, target: &[u8; 32]) -> Result<(), String>
+crate::ownership: impl Device :: pub fn ownership_open(&self, key: &dyn DeviceKey, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>
+crate::ownership: impl Device :: pub fn ownership_save(&self, key: &dyn DeviceKey, name: &str, secret: &[u8]) -> Result<(), String>
+crate::plans: #[cfg(all(any(test, feature = "testing"), unix))] pub fn count(dir: &Path) -> usize
+crate::plans: pub const PREFIXES: &[&str]
+crate::plans: pub fn at_unlock(dir: &Path, c: &Client, epoch: u64)
+crate::plans: pub fn changed(dir: &Path, name: &str)
+crate::plans: pub fn forget(dir: &Path)
+crate::plans: pub fn keep(device: &Device, epoch: u64, fresh: Plans)
+crate::plans: pub fn read(device: &Device, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
+crate::plans: pub fn renew(device: &Device, c: &Client)
+crate::plans: pub fn safe(dir: PathBuf) -> commonty_photos_store::cache::Safe
+crate::played: pub struct Played
+crate::played: pub struct Played :: pub bytes: Vec<u8>
+crate::played: pub struct Played :: pub start: u64
+crate::played: pub struct Played :: pub total: u64
+crate::privnet: #[cfg(target_os = "linux")] pub use system::helper
+crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
+crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub forwards: Vec<Forward>
+crate::privnet: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub system: bool
+crate::privnet: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Joined
+crate::privnet: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Joined :: InApp
+crate::privnet: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Joined :: System(String)
+crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward
+crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub local: u16
+crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub name: String
+crate::privnet: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Forward :: pub port: u16
+crate::privnet: #[derive(Default)] pub struct Privnet
+crate::privnet: impl Drop for Running
+crate::privnet: impl Ports
+crate::privnet: impl Privnet
+crate::privnet: impl Privnet :: pub fn forward(&self, name: &str, port: u16) -> Result<Forward, String>
+crate::privnet: impl Privnet :: pub fn held(&self) -> Option<Arc<Keeper>>
+crate::privnet: impl Privnet :: pub fn keeper(&self, dir: &Path, signers: Option<Signers>) -> Option<Arc<Keeper>>
+crate::privnet: impl Privnet :: pub fn ledger_due(&self) -> bool
+crate::privnet: impl Privnet :: pub fn ledger_tried(&self)
+crate::privnet: impl Privnet :: pub fn offered(&self, log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>>
+crate::privnet: impl Privnet :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>
+crate::privnet: impl Privnet :: pub fn run(&self, router: Option<(Arc<Router>, tokio::runtime::Handle, usize)>)
+crate::privnet: impl Privnet :: pub fn set_invites(&self, rec: Vec<u8>)
+crate::privnet: impl Privnet :: pub fn set_ledger(&self, record: &Value, read: bool)
+crate::privnet: impl Privnet :: pub fn set_system(&self, on: bool) -> Result<(), String>
+crate::privnet: impl Privnet :: pub fn settings(&self) -> Settings
+crate::privnet: impl Privnet :: pub fn sign_invites(&self, account: &[u8; 32], name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]], device: &dyn commonty_storage::keys::KeySigner) -> Result<(), String>
+crate::privnet: impl Privnet :: pub fn status(&self, router: Option<&Arc<Router>>) -> Value
+crate::privnet: impl Privnet :: pub fn stop(&self)
+crate::privnet: impl Privnet :: pub fn unforward(&self, local: u16) -> Result<(), String>
+crate::privnet: impl Settings
+crate::privnet: impl Settings :: pub fn read(dir: &Path) -> Settings
+crate::privnet: pub const MOST_FORWARDS: usize
+crate::privnet: pub const RECORDS_FILE: &str
+crate::privnet: pub const SETTINGS_FILE: &str
+crate::privnet: pub fn carry(rt: &tokio::runtime::Handle, stack: &Stack, to: std::net::SocketAddr, mut from: Box<dyn Read + Send>, mut into: Box<dyn Write + Send>)
+crate::privnet: pub fn control_key() -> Option<String>
+crate::privnet: pub fn forward_name_ok(n: &str) -> bool
+crate::privnet: pub fn signers(owner: Option<[u8; 32]>, admins: &[String], names: Option<[u8; 32]>, control_key: Option<&str>) -> Option<Signers>
+crate::privnet: pub fn system_offered() -> bool
+crate::privnet::system: pub async fn join(_: &Arc<Router>, _: &NetId, _: &str) -> Option<String>
+crate::privnet::system: pub async fn join(router: &Arc<Router>, id: &NetId, node: &str) -> Option<String>
+crate::privnet::system: pub fn helper(args: &[String]) -> Result<(), String>
+crate::privnet::system: pub fn iface(id: &NetId) -> String
+crate::shared: impl Device
+crate::shared: impl Device :: pub fn queue_shared_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::shared: impl Device :: pub fn shared_choices(&self, record: &str) -> Result<Vec<serde_json::Value>, String>
+crate::shared: impl Device :: pub fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
+crate::shared: impl Device :: pub fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>
+crate::shared: impl Device :: pub fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
+crate::shared: impl Device :: pub fn shared_maintenance(&self) -> Result<(), String>
+crate::shared: impl Device :: pub fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String>
+crate::shared: impl Device :: pub fn shared_save_file(&self, record: &str, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::shared: impl Device :: pub fn shared_things(&self, record: &str) -> Result<Vec<commonty_app_core::commands::Thing>, String>
+crate::shared: impl Device :: pub fn shared_view(&self, name: &str, thing: Option<&str>) -> Result<commonty_app_core::commands::View, String>
+crate::shared: impl Device :: pub fn with_shared<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>) -> Result<T, String>) -> Result<T, String>
+crate::shared: impl Device :: pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
+crate::shared: impl Device :: pub fn with_shared_device<T>(&self, namespace: Namespace, writing: bool, run: impl FnOnce(&mut Content<'_>, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String>
+crate::shared: impl Drop for PendingFile
+crate::shared: impl Speaker for Way
+crate::shared: pub const ORGANISATIONS: bool
+crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
+crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound
+crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound :: pub account: String
+crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound :: pub joining: bool
+crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound :: pub username: String
+crate::signin: impl Bound
+crate::signin: impl Bound :: pub fn key(&self) -> Option<Key>
+crate::signin: impl Config
+crate::signin: impl Config :: pub fn from_fleet() -> Config
+crate::signin: impl PieceStore for FallbackMailbox
+crate::signin: impl PieceStore for Mailbox
+crate::signin: impl Speaker for Speak<'_>
+crate::signin: pub const BOUND: &str
+crate::signin: pub const DEFAULT_URL: &str
+crate::signin: pub const FLEET: &str
+crate::signin: pub fn device_name() -> String
+crate::signin: pub fn owner_key(cfg: &Config) -> Result<Key, String>
+crate::signin: pub fn qr(code: &str) -> Vec<String>
+crate::signin: pub fn read_bound(dir: &Path) -> Option<Bound>
+crate::signin: pub fn write_bound(dir: &Path, b: &Bound) -> Result<(), String>
+crate::signin: pub struct Config
+crate::signin: pub struct Config :: pub admins: Vec<String>
+crate::signin: pub struct Config :: pub boxes: Vec<commonty_storage::catalog::BoxRec>
+crate::signin: pub struct Config :: pub domain: String
+crate::signin: pub struct Config :: pub mail_keys: Vec<Key>
+crate::signin: pub struct Config :: pub mail_url: Option<String>
+crate::signin: pub struct Config :: pub names_key: Option<Key>
+crate::signin: pub struct Config :: pub owner: Option<Key>
+crate::signin: pub struct Config :: pub storage_key: Option<Key>
+crate::signin: pub struct Config :: pub storage_url: Option<String>
+crate::signin: pub struct Config :: pub transport: Arc<dyn Transport>
+crate::signin: pub struct Config :: pub transport_relays: Vec<String>
+crate::signin: pub struct Config :: pub users_url: Option<String>
+crate::signin: pub struct FallbackMailbox
+crate::signin: pub struct FallbackMailbox :: pub boxes: Vec<Arc<dyn PieceStore>>
+crate::signin: pub struct FallbackMailbox :: pub worker: Mailbox
+crate::signin: pub struct Mailbox(pub Arc<Users>)
+crate::signin: pub struct Speak<'a>(pub &'a dyn KeySigner)
+crate::signin: pub use commonty_accounts::Users
+crate::testing: impl Authenticator for Plugged
+crate::testing: impl World
+crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
+crate::testing: pub const PIN: &str
+crate::testing: pub fn cli() -> PathBuf
+crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
+crate::testing: pub fn pin() -> Option<Zeroizing<String>>
+crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
+crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
+crate::testing: pub struct Plugged(pub Arc<Fake>)
+crate::testing: pub struct World
+crate::testing: pub struct World :: pub admins: Vec<String>
+crate::testing: pub struct World :: pub boxes: Vec<BoxRec>
+crate::testing: pub struct World :: pub key: Arc<Fake>
+crate::testing: pub struct World :: pub owner: Key
+crate::testing: pub struct World :: pub tmp: tempfile::TempDir
+crate::testing: pub struct World :: pub url: String

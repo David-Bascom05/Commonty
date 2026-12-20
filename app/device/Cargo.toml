@@ -1,0 +1,58 @@
+[package]
+name = "commonty-app-device"
+description = "The app's device: its key store, sign-in, storage client, lock, settings and boxes; what every service of the app is built on (docs/design/app.md)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-keystore = { path = "../keystore" }
+commonty-app-authn = { path = "../authn" }
+commonty-agent = { path = "../agent" }
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-accounts-core = { path = "../../core/accounts/core" }
+commonty-accounts-keys = { path = "../../core/accounts/keys" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-accounts-guests = { path = "../../core/accounts/guests" }
+commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
+commonty-ci-client = { path = "../../core/ci/client" }
+commonty-ci-workflow = { path = "../../core/ci/workflow" }
+commonty-mail = { path = "../../core/mail/seal" }
+commonty-photos-store = { path = "../../core/photos/store" }
+commonty-storage = { path = "../../core/storage/store" }
+commonty-storage-net = { path = "../../core/storage/net" }
+commonty-transport = { path = "../../core/transport" }
+commonty-feed = { path = "../../core/feed" }
+commonty-network = { path = "../../core/network" }
+commonty-git = { path = "../../core/git/remote" }
+crypto_box = { version = "0.9", features = ["seal", "std"] }
+ed25519-dalek = "2"
+hex = "0.4"
+blake3 = "1"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+ring = "0.17"
+qrcode = { version = "0.14", default-features = false }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["serde"] }
+getrandom = "0.2"
+base64 = "0.22"
+tempfile = { version = "3", optional = true }
+# a box's mail fetcher, for the tests' boxes (account.rs, testing)
+commonty-mail-box = { path = "../../core/mail/box", optional = true }
+
+[features]
+# what the end-to-end tests of the device and its services share (testing.rs)
+testing = ["dep:tempfile", "dep:commonty-mail-box"]
+
+[dev-dependencies]
+commonty-mail-box = { path = "../../core/mail/box" }
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }

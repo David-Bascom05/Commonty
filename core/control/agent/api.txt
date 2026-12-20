@@ -1,0 +1,126 @@
+# commonty-control-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn save_value(path: &Path, journal: &impl Serialize) -> Result<(), String>
+crate: pub mod compute
+crate: pub mod feed
+crate: pub mod observe
+crate: pub mod private
+crate: pub mod v2
+crate::compute: #[derive(Debug, PartialEq, Eq)] pub enum Judged
+crate::compute: #[derive(Debug, PartialEq, Eq)] pub enum Judged :: Held
+crate::compute: #[derive(Debug, PartialEq, Eq)] pub enum Judged :: NotHeld
+crate::compute: #[derive(Debug, PartialEq, Eq)] pub enum Judged :: Unknown(String)
+crate::compute: pub const IMAGES: &str
+crate::compute: pub const SOCKET: &str
+crate::compute: pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done
+crate::compute: pub fn images(dir: &Path) -> Vec<String>
+crate::compute: pub fn judged(order: &str, status: &serde_json::Value) -> Judged
+crate::feed: #[cfg(not(unix))] pub fn tell(_: &Path, _: &str)
+crate::feed: #[cfg(not(unix))] pub fn tell_records(_: &Path, _: &[Vec<u8>])
+crate::feed: #[cfg(unix)] pub fn tell(socket: &Path, name: &str)
+crate::feed: #[cfg(unix)] pub fn tell_records(socket: &Path, recs: &[Vec<u8>])
+crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace
+crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace :: pub owner: String
+crate::feed: #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct OwnerSpace :: pub space: String
+crate::feed: pub const NODE: &str
+crate::feed: pub const SOCKET: &str
+crate::feed: pub fn ci_name(space: &str, job: &str, state: &str) -> Option<String>
+crate::feed: pub fn keep_owner_space(file: &Path, owner: &str, space: &str) -> Result<(), String>
+crate::feed: pub fn node_key(file: &Path) -> Option<String>
+crate::feed: pub fn notice_name(space: &str, what: &str, at: u64) -> Option<String>
+crate::feed: pub fn owner_space(file: &Path, owner: Option<&str>) -> Option<String>
+crate::feed: pub fn owner_state(joined: bool, active: bool) -> &'static str
+crate::feed: pub fn placement_records(answer: &commonty_control_worker::network::Answer) -> Vec<Vec<u8>>
+crate::feed: pub fn sealed_space(to_box: &str, digest: &str, fleet: &str, key: &ed25519_dalek::SigningKey) -> Result<String, String>
+crate::feed: pub fn tell_owner_change(socket: &Path, space_file: &Path, was: Option<&str>, state: &str, owner: Option<&str>, at: u64) -> Option<String>
+crate::observe: pub const COMPUTE_BEHIND: &str
+crate::observe: pub const IMAGE_BUILDS: &str
+crate::observe: pub const WINDOWS_EDITION: &str
+crate::observe: pub fn behind(file: &Path) -> Vec<String>
+crate::observe: pub fn image_builds(dir: &Path) -> Vec<ImageBuild>
+crate::observe: pub fn observe(root: &Path, box_key: &str) -> Observed
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub assignment: commonty_ci_workflow::checks::Assignment
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct CheckStub :: pub event: String
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub assignment: JobAssignment
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub notice: commonty_control_worker::jobs::PublicNotice
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub signed: Option<Signed>
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PublicRunning :: pub started: u64
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub assignment: JobAssignment
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub notice: JobNotice
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub event: String
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub job_name: String
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub repository: Option<String>
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub revision: String
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub workflow: String
+crate::private: pub const IMAGE_NOT_READY: &str
+crate::private: pub fn claimed(owner: bool, left: bool) -> bool
+crate::private: pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Option<JobReport>, String>
+crate::private: pub fn poll_public(job: &PublicRunning, store: &dyn PieceStore, exec: &mut impl Executor, key: &ed25519_dalek::SigningKey, now: u64) -> Result<Option<JobReport>, String>
+crate::private: pub fn start(notice: &JobNotice, store: &dyn PieceStore, exec: &mut impl Executor, ready: Option<&std::collections::BTreeSet<String>>) -> Result<Running, String>
+crate::private: pub fn start_public(notice: &commonty_control_worker::jobs::PublicNotice, store: &dyn PieceStore, exec: &mut impl Executor, bundler: &mut impl Bundler, work: &std::path::Path, ready: Option<&std::collections::BTreeSet<String>>, now: u64) -> Result<PublicRunning, String>
+crate::private: pub trait Bundler
+crate::private: pub trait Bundler :: fn bundle(&mut self, space: &str, repo: &str, commit: &str, out: &std::path::Path) -> Result<(), String>
+crate::private: pub trait Executor
+crate::private: pub trait Executor :: fn call(&mut self, command: &str, input: &[u8]) -> Result<serde_json::Value, String>
+crate::v2: #[derive(Clone, Debug)] pub struct Observation
+crate::v2: #[derive(Clone, Debug)] pub struct Observation :: pub candidate: Option<AttemptResult>
+crate::v2: #[derive(Clone, Debug)] pub struct Observation :: pub state: ExecutionState
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub applied: BTreeMap<u64, Assignment>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub candidates: Vec<AttemptResult>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub config_digest: String
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub desired: Option<BoxPlan>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub events: Vec<u64>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub failed: Vec<FailedAttempt>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub installed: Option<Config>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub left: bool
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub owner: Option<(String, u64)>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub pending: Option<Envelope>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub registered: Option<String>
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub releases: commonty_control_worker::releases::ReleaseState
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub reply_sequence: u64
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub schema: u32
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub sequence: u64
+crate::v2: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Journal :: pub stopped: Vec<u64>
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub architecture: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub box_epoch: u64
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub box_id: u64
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub box_name: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub capabilities: Vec<String>
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub capacity: ResourceRequest
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub contracts: Vec<ServiceContract>
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub controller_epoch: u64
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub controller_key: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub endpoint: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub fleet: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub headroom: ResourceRequest
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub release_keys: Vec<String>
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub schema: u32
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub service_domain: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub service_origin: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub storage_dir: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Accepted
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: AwaitingInput
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Cancelled
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Candidate
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Prepared
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Running
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Unknown
+crate::v2: impl Config
+crate::v2: impl Config :: pub fn initialize(&self) -> Result<Journal, String>
+crate::v2: impl Config :: pub fn validate(&self) -> Result<(), String>
+crate::v2: pub fn apply(config: &Config, journal: &mut Journal, driver: &mut impl Driver) -> Result<(), String>
+crate::v2: pub fn migrate(config: &Config, journal: &mut Journal) -> Result<(), String>
+crate::v2: pub fn migrate_if_changed(config: &Config, journal: &mut Journal) -> Result<(), String>
+crate::v2: pub fn receive(config: &Config, journal: &mut Journal, reply: &Envelope, now: u64) -> Result<(), String>
+crate::v2: pub fn report(config: &Config, journal: &mut Journal, now: u64, key: &ed25519_dalek::SigningKey) -> Result<Envelope, String>
+crate::v2: pub fn save(path: &Path, journal: &Journal) -> Result<(), String>
+crate::v2: pub fn verify(config: &Config, journal: &Journal, reply: &Envelope, now: u64) -> Result<BoxPlan, String>
+crate::v2: pub trait Driver
+crate::v2: pub trait Driver :: fn job(&mut self, assignment: &JobAssignment, action: &str) -> Result<Observation, String>
+crate::v2: pub trait Driver :: fn service(&mut self, adapter: Adapter, running: bool) -> Result<(), String>
