@@ -1158,6 +1158,16 @@ impl Device {
         if !inner.away {
             return Err("locked".into());
         }
+        // only plain screen state waits in the inbox: anything else (keys,
+        // counters, grants, records of who may do what) goes straight into
+        // the client, waited for one step at most
+        if !crate::reads::deferrable(name) {
+            drop(inner);
+            return self.with_client_mut(|c| {
+                c.put(name, bytes).map_err(|e| e.to_string())?;
+                c.save().map_err(|e| e.to_string())
+            });
+        }
         inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string())?;
         self.views.wrote(name, bytes.to_vec());
         Ok(())
@@ -2052,5 +2062,37 @@ mod tests {
             sync.join().unwrap();
             assert_eq!(d.get_file("n").unwrap(), [i]);
         }
+    }
+
+    // Security review 2026-12-20: a security counter (the kept Allows'
+    // generation, agent.rs `raise`), a key or a grant never waits in the
+    // inbox during a sync, where a crash could roll it back: it goes into
+    // the catalog on the disk, or the save is refused and nothing after it
+    // (the key's rotation) happens
+    #[test]
+    fn a_security_counter_never_waits_in_the_inbox() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let counter = ".commonty/agent/0123456789abcdef0123456789abcdef";
+        assert!(!crate::reads::deferrable(counter));
+        let (sync, back) = away_until(&d);
+        let began = std::time::Instant::now();
+        assert_eq!(d.save_file(counter, b"2"), Err(BUSY.into()), "refused, not deferred");
+        assert!(began.elapsed() >= crate::reads::WRITE_WAIT);
+        assert!(inbox::items(&d.storage_dir()).unwrap().is_empty(), "nothing in the inbox");
+        assert!(d.views.written(counter).is_none());
+        // once the sync's step is over it goes straight into the catalog, saved
+        let syncing = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            back.wait();
+        });
+        d.save_file(counter, b"2").unwrap();
+        syncing.join().unwrap();
+        sync.join().unwrap();
+        assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
+        let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap()).unwrap();
+        assert_eq!(reopened.get(counter).unwrap(), b"2", "on the disk before the save returned");
     }
 }

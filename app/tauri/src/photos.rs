@@ -150,8 +150,9 @@ pub(crate) struct Store<'a>(pub(crate) &'a Device);
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, 0, u64::MAX) }
-    // never waiting on a sync: a small file into the inbox while it runs
-    // (Device::save_file), anything larger as the uploader does
+    // a small file by Device::save_file (plain screen state into the inbox
+    // while a sync runs, anything else into the client), larger ones as the
+    // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         crate::plans::changed(&self.0.dir, name);
         if bytes.len() <= crate::reads::SAVE_FILE_MAX {

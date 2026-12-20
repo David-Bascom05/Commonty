@@ -379,7 +379,14 @@ impl agent_kept::Keep for AppKeep<'_> {
     fn raise(&self) -> Result<u64, String> {
         let name = self.name()?;
         let next = self.stored()?.unwrap_or(0).checked_add(1).ok_or("no generation left")?;
-        self.0.state::<Device>().save_file(&name, next.to_string().as_bytes())?;
+        // a security counter: into the catalog on the disk before it is
+        // used (the caller rotates the key only after this returns), never
+        // the inbox a save during a sync goes to; while a sync has the
+        // client, waited for one step at most, else refused
+        self.0.state::<Device>().with_client_mut(|c| {
+            c.put(&name, next.to_string().as_bytes()).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        })?;
         Ok(next)
     }
 }

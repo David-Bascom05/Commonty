@@ -772,7 +772,10 @@ sync). Three rules, each a test:
    and never waits for the client to come back. A plain file saved while the
    client is out goes into the device's inbox (as saving while locked does,
    sealed to the account), is read back from memory at once, and is taken in
-   when the client is back. Other changes (account, boxes) wait at most 5 s
+   when the client is back. Only plain screen state goes that way (the apps
+   shown and their order, Photos' and Movies' preferences): a key, a counter,
+   a grant or a record of who may do what goes into the catalog on the disk
+   before it counts, or the change is refused. Other changes (account, boxes) wait at most 5 s
    for the client, which the sync hands back between its steps, then say
    "storage is busy syncing, try again". Every wait on the window's path has
    a bound: a box read the window asked for gives up after 15 s with "the
@@ -804,6 +807,7 @@ screen's path.
 | Reading one box loses availability | the next holder is tried until one honest box answers | `Storage.OneBox.read_available`; `one_box_falls_back_to_the_next` |
 | A read asks every box | ranked holders, stop at the first success | `Storage.OneBox.asks_only_until_good`; `one_box_read_asks_one_box` (requests counted per box) |
 | Kept state is a library copy | 4 MB a file, named state folders only, 32 MB bound | `keep_is_small_state_only` |
+| A security counter, key or grant rolled back by a crash before the inbox is taken in | only plain screen state is deferred; the rest is saved into the catalog first or refused, and the kept Allows' key rotates only after its generation is saved | `a_security_counter_never_waits_in_the_inbox` |
 | A save while the client is out is lost or read stale | sealed into the inbox first, read back from memory, taken in after | `reads_and_saves_during_a_sync`, `a_save_during_a_sync_survives_a_quit` |
 | A screen waits on the network before drawing | screens read storage commands answered from the device | walk steps `DrawsFromDevice*` (every other command slowed 3 s, each screen drawn within 300 ms) |
 | The read copy outlives a lock | dropped at the lock with the client; work under way finishes as today | `lock_drops_the_read_copy` |
