@@ -172,9 +172,27 @@ jobs:
           jq -r '.releaseProvenance.keys[0]' fleet/fleet.json > "$RUNNER_TEMP/cd-release.pub"
           grep -q '^ssh-' "$RUNNER_TEMP/cd-release.pub" || { echo "fleet.json names no CD release key" >&2; exit 1; }
           python3 .github/release/boxes.py plan --rev "$GITHUB_SHA" --key-pub "$RUNNER_TEMP/cd-release.pub" | tee -a "$GITHUB_STEP_SUMMARY"
+      # boxes' reports and repairs during a rollout cost Workers requests:
+      # none starts on a day already being burned (budget.py)
+      - id: budget
+        if: steps.plan.outputs.release == 'true' && github.event_name == 'schedule'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 .github/release/budget.py check | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" = 3 ]; then
+            echo "::warning title=release train::no release tonight: Cloudflare's free day is being burned"
+            echo "room=false" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 0 ]; then
+            echo "room=true" >> "$GITHUB_OUTPUT"
+          else
+            exit "$status"
+          fi
       - name: Build and sign
         id: build
-        if: steps.plan.outputs.release == 'true'
+        if: steps.plan.outputs.release == 'true' && (github.event_name != 'schedule' || steps.budget.outputs.room == 'true')
         env:
           CD_KEY: ${{ secrets.CD_RELEASE_KEY }}
           DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}

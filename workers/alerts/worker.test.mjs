@@ -1111,3 +1111,19 @@ test("with nothing known, CI's release cannot set where counting starts", async 
   const [status] = await s.post('/v1/release', { release: w, signature: ci.sign(w, 'commonty-release'), oidc: 'x.y.z' });
   assert.notEqual(status, 200);
 });
+
+test("a day burning Cloudflare's free limits holds rollouts back until the next UTC day, urgent ones aside", async () => {
+  const [s, keys] = await fleet('a');
+  const w = (counter, urgent = false) => JSON.stringify({ counter, rev: 'r', created: 1, boxes: {}, order: ['a'], ...(urgent ? { urgent } : {}) });
+  const ask = async (words) => JSON.parse((await s.post('/api/rollout', question('a', keys.a, { release: words, releaseSig: admin.sign(words, 'commonty-release') })))[1]);
+  const date = new Date(now() * 1000).toISOString().slice(0, 10);
+  const fleetObject = s.env.FLEET.get('fleet');
+  await fleetObject.fetch('https://object/usage', { method: 'POST', body: JSON.stringify({ date, over: [['workerRequests', 0.977]], totals: { workerRequests: 97700 } }) });
+  const held = await ask(w(5));
+  assert.equal(held.go, false);
+  assert.match(held.why, /being burned/);
+  assert.equal(held.after % 86400, 0);
+  assert.equal((await ask(w(6, true))).go, true);
+  later(86400);
+  assert.equal((await ask(w(5))).go, true);
+});

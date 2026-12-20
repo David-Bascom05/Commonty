@@ -774,6 +774,13 @@ export class Fleet {
       return wait(paused.why, now() + ask);
     }
     if (urgent) return go();
+    // past half of a free daily limit, or on pace to run out (checkUsage):
+    // boxes' restarts, reports and repairs would burn the rest; the release
+    // waits for the next UTC day
+    const today = new Date(now() * 1000).toISOString().slice(0, 10);
+    if ((await this.storage.get('usage-burning')) === today) {
+      return wait("Cloudflare's free day is being burned: the rollout waits for tomorrow", Math.floor(now() / 86_400 + 1) * 86_400);
+    }
     // a rollout that began before waves has its waves from now
     if (!Object.hasOwn(waves, counter)) {
       waves[counter] = { cohort: await wavesOf(list.boxes, first, counter), started: [rollouts[counter]], checked: {} };
@@ -916,6 +923,8 @@ export class Fleet {
 
   // past half of a free limit: said once a day for each, to every owner
   async usage({ date, over, totals }) {
+    // a day being burned holds rollouts back until it is over (rollout)
+    if ((await this.storage.get('usage-burning')) !== date) await this.storage.put('usage-burning', date);
     const told = (await this.storage.get('usage-told')) ?? { date: '', limits: [] };
     const already = told.date === date ? told.limits : [];
     const limit = (k) => k.replace(/:pace$/, '');
