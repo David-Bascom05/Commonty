@@ -103,14 +103,23 @@ done
 status=0
 "$@" || status=$?
 left=
-if ! kill -0 "$keyring" 2>/dev/null || [ "$(owner_pid || true)" != "$keyring" ]; then
-    left=1
-    echo "the keyring daemon left the bus during the tests" >&2
+if ! kill -0 "$keyring" 2>/dev/null; then
+    gone=0
+    wait "$keyring" || gone=$?
+    left="exited with status $gone"
+    keyring=
+elif [ "$(owner_pid || true)" != "$keyring" ]; then
+    left="running, but no longer the name's owner"
+fi
+if [ -n "$left" ]; then
+    echo "the keyring daemon left the bus during the tests: $left" >&2
     [ "$status" != 0 ] || status=1
 fi
 if [ "$status" != 0 ]; then
-    echo "the keyring daemon (pid $keyring${left:+, gone}) said:" >&2
-    cat "$work/keyring.log" >&2
+    echo "the keyring daemon said:" >&2
+    tail -n 100 "$work/keyring.log" >&2
+    echo "the bus said:" >&2
+    cat "$work/bus.log" >&2
     echo "the bus saw (names' owners, errors):" >&2
     sleep 0.2
     awk '/member=NameOwnerChanged/ { t = $2; n = 0; e = 0; next }
