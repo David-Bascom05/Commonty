@@ -229,5 +229,5 @@ fn observed(boxes: &[SigningKey], together: &[(usize, usize)], alone: &[usize]) 
         s.push(say(by, Kind::Saw, a, None));
     }
     let listed = boxes.iter().map(|b| b.public()).collect();
-    compute(&s, &listed, t)
+    compute(&s, &listed, &listed, t)
 }

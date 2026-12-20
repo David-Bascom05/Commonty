@@ -168,9 +168,6 @@ struct LeaseState {
     until: u64,
     target: u64,
     gen: Option<u64>,
-    // the newest generation a claimant said it had seen: a commit numbers
-    // past it, so generations keep rising when an arbiter starts afresh
-    seen: u64,
 }
 
 pub struct LocalArbiter {
@@ -208,7 +205,6 @@ impl Arbiter for LocalArbiter {
             until: 0,
             target,
             gen: None,
-            seen: 0,
         });
         if e.gen.is_some_and(|g| g > seen_gen) {
             return false;
@@ -216,7 +212,6 @@ impl Arbiter for LocalArbiter {
         if e.holder != by && now < e.until {
             return false;
         }
-        e.seen = e.seen.max(seen_gen);
         e.holder = by;
         e.until = now + LEASE_FOR;
         e.target = target;
@@ -229,7 +224,7 @@ impl Arbiter for LocalArbiter {
         if e.holder != by || now >= e.until {
             return None;
         }
-        let gen = e.gen.unwrap_or(0).max(e.seen).saturating_add(1);
+        let gen = e.gen.map_or(1, |g| g.saturating_add(1));
         e.until = 0;
         e.gen = Some(gen);
         let place = e.target;

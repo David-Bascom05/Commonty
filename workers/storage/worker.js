@@ -1951,9 +1951,6 @@ export class Storage {
     e.holder = key;
     e.until = t + LEASE_FOR;
     e.target = place;
-    // a commit numbers past what claimants have seen, so generations keep
-    // rising across the move to piece ids
-    e.seen = Math.max(e.seen ?? 0, seenGen);
     await this.storage.put(`lease:${lease}`, e);
     return json({ granted: true });
   }
@@ -1973,7 +1970,7 @@ export class Storage {
     const t = now();
     const e = await this.storage.get(`lease:${lease}`);
     if (!e || e.holder !== key || t >= e.until) return json({ committed: false });
-    const gen = Math.max(e.gen ?? 0, e.seen ?? 0) + 1;
+    const gen = (e.gen ?? 0) + 1;
     e.until = 0;
     e.gen = gen;
     if (root !== undefined) {

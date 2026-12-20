@@ -69,7 +69,6 @@ fn fleet(args: &[String]) -> Result<(), String> {
             let k: [u8; 32] = box_key
                 .as_deref()
                 .and_then(commonty_storage::stripe::unhex)
-                .and_then(|v| v.try_into().ok())
                 .ok_or("--box <the box's key, 64 hex digits>")?;
             // the name stays on this device: the boxes get an opaque label of
             // it, the same on every device of the owner's that names it

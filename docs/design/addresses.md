@@ -156,9 +156,10 @@ stripe. So it never sees a stripe:
 - Each box's repair round reads a random block of its siblings' copies
   against the owner-signed fingerprints (one round in eight on average),
   as well as their headers.
-- Generations keep rising across the change: a claim says the newest it
-  has seen, and a commit numbers past it. Receipts v2 are not read; the
-  holder lists' generations carry over.
+- The Worker's generations start again at one under the new ids (never a
+  number a claimant chose). Receipts v2 are not read; the holder lists'
+  generations carry over, and a box's claim names the newest it knows of
+  either, so a claim is never refused for the restart.
 
 ## Copies across homes
 

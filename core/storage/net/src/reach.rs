@@ -217,7 +217,7 @@ fn newest_named(all: impl IntoIterator<Item = Named>) -> Vec<Named> {
         }
     }
     let mut out: Vec<Named> = by.into_values().collect();
-    out.sort_by(|x, y| y.at.cmp(&x.at));
+    out.sort_by_key(|x| std::cmp::Reverse(x.at));
     out.truncate(MOST_STATEMENTS);
     out.sort_by_key(|n| (n.box_key, n.signer));
     out
