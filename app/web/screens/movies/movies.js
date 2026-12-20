@@ -483,10 +483,7 @@ function play(t, v, resume, convert = false, burn = null) {
   // dozens; seeks on the heels of seeks could hang the window's player,
   // GStreamer 1.24, 2026-12-17)
   let nextSeek = null;
-  // a converted stream takes a seek past what is here itself (far): its
-  // next stream begun there, and the picture moved once, onto its keyframe
-  let far = null;
-  const seekTo = (t) => { if (video.seeking) nextSeek = t; else if (!far?.(t)) video.currentTime = t; };
+  const seekTo = (t) => { if (video.seeking) nextSeek = t; else video.currentTime = t; };
   video.addEventListener("seeked", () => { if (nextSeek === null) return; const t = nextSeek; nextSeek = null; video.currentTime = t; });
   const skip = (d) => {
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
@@ -692,11 +689,9 @@ function play(t, v, resume, convert = false, burn = null) {
   function paint() {
     const len = video.duration || v.ms / 1000 || 0;
     seek.max = String(Math.max(1, Math.round(len)));
-    // a far seek's place shows while its stream begins
-    const at = far?.target() ?? video.currentTime;
-    if (!seek.matches(":active")) seek.value = String(Math.round(at));
+    if (!seek.matches(":active")) seek.value = String(Math.round(video.currentTime));
     const pct = (x) => `${len ? Math.min(100, (x / len) * 100) : 0}%`;
-    played.style.width = pct(at);
+    played.style.width = pct(video.currentTime);
     buffered.style.width = pct(ahead());
     // all of it on hover where a phone's width cuts it short
     if (!cast) time.textContent = time.title = len ? `${clock(video.currentTime)} / ${clock(len)}` : clock(video.currentTime);
@@ -756,7 +751,6 @@ function play(t, v, resume, convert = false, burn = null) {
     say(String(why).startsWith("Can't convert safely") ? String(why) : `This device cannot play this file yet (${why}).`);
   };
   const stop = convert ? convertedStream(video, source, v, from, cannot, burn) : held ? held.start(cannot) : playVideo(video, source, url, cannot);
-  far = stop?.far ?? null;
   if (from && !convert) { const jump = () => { video.currentTime = from; }; if (video.readyState >= 1) jump(); else video.addEventListener("loadedmetadata", jump, { once: true }); }
   playing = { overlay, video, stop, save, t0, v, t, done: () => { clearInterval(ticker); clearTimeout(idleTimer); clearTimeout(noteTimer); document.removeEventListener("visibilitychange", hidden); } };
   held = null;
@@ -831,21 +825,11 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   // where the stream being started begins: a seek there is its own start,
   // not a reason to start it again
   let starting = null;
-  // a stream's place not yet landed on (a far seek, a resume), and where
-  // the picture was when it was asked
-  let target = null, before = 0;
   // the source buffer done with whatever it was doing, whoever asked
   const idle = async () => { while (sb?.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); };
-  // `land`: the picture moves to the stream once its first picture is
-  // here, onto the keyframe it starts from (a rewrap starts at the one at
-  // or before `at`): one seek, a clean keyframe at once, never frames
-  // decoded in a rush from a keyframe seconds before (a 1080p film from a
-  // box showed blocks and other frames than asked, 2026-12-19). Not back
-  // past where it was for a seek forward: ten seconds on is never back
-  const begin = async (at, land = false) => {
+  const begin = async (at) => {
     const mine = ++gen;
     starting = at;
-    target = land ? at : null;
     if (session) ask({ do: "convertStop", session }).catch(() => {});
     let r;
     const t0 = performance.now(), mark = (k) => { if (window.__movies.stages && n < 3) window.__movies.stages[k] = Math.round(performance.now() - t0); };
@@ -896,13 +880,6 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       try { sb.appendBuffer(piece); } catch (e) { cannot(String(e)); return; }
       await idle();
       mark(`appended ${n}`);
-      if (n === 1 && target !== null && mine === gen && !stopped) {
-        const k = sb.buffered.length ? sb.buffered.start(0) : at;
-        const to = r.copied && k < at && at - k < 15 && (at < before || k >= before) ? k : at;
-        starting = to;
-        target = null;
-        video.currentTime = to;
-      }
       n++;
       // far enough ahead: wait for the player to catch up
       while (!stopped && mine === gen && sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
@@ -915,20 +892,11 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     begin(t);
   };
   video.addEventListener("seeking", seeking);
-  // a seek past what is here, from the bar or the keys
-  const far = (t) => {
-    if (!sb || here(t)) return false;
-    before = video.currentTime;
-    begin(t, true);
-    return true;
-  };
   // the bar in the film's own time: its length as read at import
   // the film's own times: the picture is at `from` (a resume), not at 0
-  const open = () => { const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; before = 0; begin(from, from > 0); };
+  const open = () => { const len = v.ms ? v.ms / 1000 : v.place?.of; if (len) source.duration = len; begin(from); if (from) video.currentTime = from; };
   if (source.readyState === "open") open(); else source.addEventListener("sourceopen", open, { once: true });
-  const stop = () => { stopped = true; video.removeEventListener("seeking", seeking); if (session) ask({ do: "convertStop", session }).catch(() => {}); };
-  stop.far = Object.assign(far, { target: () => target });
-  return stop;
+  return () => { stopped = true; video.removeEventListener("seeking", seeking); if (session) ask({ do: "convertStop", session }).catch(() => {}); };
 }
 
 // `after`: the player is closed (not begun again), and the library and the

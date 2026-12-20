@@ -56,6 +56,11 @@ const MOST_FIRST = 256;
 const RELEASE_PURPOSE = 'commonty-release';
 // start times kept: older releases' are dropped, never the newest's
 const KEEP_ROLLOUTS = 16;
+// how far past the last release announced a new one may be (releases count up by one)
+const AHEAD = 16;
+const KEEP_ANNOUNCED = 64;
+// the audience the release train asks GitHub's token for (commonty release)
+const OIDC_AUDIENCE = 'commonty-alerts';
 // Capacity warnings are not release failures. Storage regressions do count.
 const NOT_HEALTH = new Set(['space-80']);
 
@@ -102,6 +107,95 @@ const seconds = (value, otherwise) => Number(value ?? otherwise);
 
 // a box's own words go into an email: plain characters, and not many
 const plain = (words) => String(words).replace(/[^\x20-\x7e]/g, ' ').slice(0, 200);
+
+// which release key made a signature, by the comment fleet.json gives it
+function signerOf(env, armored) {
+  try {
+    const body = /-----BEGIN SSH SIGNATURE-----\n([\s\S]*?)\n-----END SSH SIGNATURE-----/.exec(armored)[1].replace(/\n/g, '');
+    const raw = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+    const len = (at) => (raw[at] << 24 | raw[at + 1] << 16 | raw[at + 2] << 8 | raw[at + 3]) >>> 0;
+    const key = btoa(String.fromCharCode(...raw.slice(14, 14 + len(10))));
+    const lines = [peopleKeys(env), ciRule(env)?.keys?.join('\n') ?? ''].join('\n');
+    const line = lines.split('\n').map((l) => l.trim().split(/\s+/)).find((l) => l[1] === key);
+    return plain(line ? line.slice(2).join(' ') || line[0] : 'an unknown key');
+  } catch {
+    return 'an unknown key';
+  }
+}
+
+const peopleKeys = (env) => env.RELEASE_KEYS ?? env.ADMIN_KEYS ?? '';
+// fleet.json's releaseProvenance: CI's keys and the workflow that may use them
+function ciRule(env) {
+  try {
+    return env.CI_RELEASE_RULE ? JSON.parse(env.CI_RELEASE_RULE) : null;
+  } catch {
+    return null;
+  }
+}
+
+// 'person' or 'ci' for a release signed with one of those keys, else null
+async function releaseSigner(env, words, armored) {
+  if (await signedByAdmin(peopleKeys(env), words, armored, RELEASE_PURPOSE)) return 'person';
+  const rule = ciRule(env);
+  if (rule?.keys?.length && await signedByAdmin(rule.keys.join('\n'), words, armored, RELEASE_PURPOSE)) return 'ci';
+  return null;
+}
+
+async function sha256(words) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(words)));
+  return [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const b64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), (c) => c.charCodeAt(0));
+const GITHUB_ISSUER = 'https://token.actions.githubusercontent.com';
+
+// Why `token` is not the release train's GitHub token for commit `rev`, or
+// null when it is: signed by GitHub (RS256, its published keys), for this
+// service, live, from the workflow and ref and trigger and environment the
+// rule names, on a GitHub-hosted runner, at exactly that commit
+async function trainToken(env, token, rev) {
+  const rule = ciRule(env);
+  if (!rule) return 'no rule for CI releases';
+  if (typeof token !== 'string' || token.length > 16384) return 'no token';
+  const [h, p, s] = token.split('.');
+  let header;
+  let claims;
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64url(h)));
+    claims = JSON.parse(new TextDecoder().decode(b64url(p)));
+  } catch {
+    return 'not a token';
+  }
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string') return 'not an RS256 token';
+  let jwks;
+  try {
+    jwks = env.OIDC_JWKS ? JSON.parse(env.OIDC_JWKS) : await (await fetch(`${GITHUB_ISSUER}/.well-known/jwks`)).json();
+  } catch {
+    return "GitHub's keys could not be read";
+  }
+  const jwk = (jwks.keys ?? []).find((k) => k.kid === header.kid && k.kty === 'RSA');
+  if (!jwk) return 'signed by a key GitHub does not publish';
+  const key = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64url(s), encoder.encode(`${h}.${p}`)))) return 'not signed by GitHub';
+  const at = now();
+  const repo = String(rule.repository ?? '').replace(/^https:\/\/github\.com\//, '');
+  const workflow = String(rule.workflow ?? '').replace(/^https:\/\/github\.com\//, '');
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  const wrong = [
+    claims.iss !== GITHUB_ISSUER && 'issuer',
+    !aud.includes(OIDC_AUDIENCE) && 'audience',
+    !(Number.isInteger(claims.exp) && claims.exp > at - SKEW) && 'expired',
+    !(Number.isInteger(claims.iat) && claims.iat < at + SKEW) && 'issued later',
+    claims.repository !== repo && 'repository',
+    claims.ref !== rule.ref && 'ref',
+    claims.workflow_ref !== `${workflow}@${rule.ref}` && 'workflow',
+    !(rule.triggers ?? []).includes(claims.event_name) && 'trigger',
+    rule.environment && claims.environment !== rule.environment && 'environment',
+    claims.runner_environment !== 'github-hosted' && 'runner',
+    (typeof rev !== 'string' || claims.sha !== rev) && 'commit',
+  ].filter(Boolean);
+  return wrong.length ? `wrong ${wrong.join(', ')}` : null;
+}
 
 async function send(env, owner, subject, lines) {
   const to = JSON.parse(env.OWNERS)[owner];
@@ -432,13 +526,14 @@ export class Box {
     }
     if (!fresh(at) || at <= ((await this.storage.get('asked')) ?? 0)) return text(403, 'stale');
     let release;
+    let signer;
+    let releaseDigest;
     try {
       const { release: words, releaseSig } = JSON.parse(question);
-      const keys = this.env.RELEASE_KEYS ?? this.env.ADMIN_KEYS ?? '';
-      if (typeof words !== 'string' || !(await signedByAdmin(keys, words, String(releaseSig), RELEASE_PURPOSE))) {
-        return text(403, 'not a signed release');
-      }
+      signer = typeof words === 'string' ? await releaseSigner(this.env, words, String(releaseSig)) : null;
+      if (!signer) return text(403, 'not a signed release');
       release = JSON.parse(words);
+      releaseDigest = await sha256(words);
     } catch {
       return text(400, 'not a question about a rollout');
     }
@@ -448,7 +543,7 @@ export class Box {
       return text(400, 'not a release this service can roll out');
     }
     await this.storage.put('asked', at);
-    const asked = { box: box.name, counter: release.counter, urgent: release.urgent === true, first };
+    const asked = { box: box.name, counter: release.counter, urgent: release.urgent === true, first, digest: releaseDigest, ci: signer === 'ci' };
     return { later: () => tell(this.env.FLEET, 'fleet', '/rollout', asked) };
   }
 
@@ -574,6 +669,7 @@ export class Fleet {
     if (path === '/rollout') return this.rollout(body);
     if (path === '/usage') return this.usage(body);
     if (path === '/observed') return this.observed(body);
+    if (path === '/release') return this.released(body);
     if (path === '/outcome') return this.outcome(body);
     return this.admin(body);
   }
@@ -618,7 +714,7 @@ export class Fleet {
   // box may start, and why not, and a box only ever holds itself back by it.
   // It reads no other box unless a wave is due to end, and then only the
   // boxes of that wave, at most once an ASK
-  async rollout({ box, counter, urgent, first }) {
+  async rollout({ box, counter, urgent, first, digest, ci }) {
     const list = await this.storage.get('list');
     const good = Number.isSafeInteger(counter) && counter >= 0 && Array.isArray(first) &&
       first.length <= MOST_FIRST && first.every((n) => typeof n === 'string' && NAME.test(n));
@@ -626,6 +722,14 @@ export class Fleet {
     if (!list || !Object.hasOwn(list.boxes, box)) return text(403, 'not a box I know');
     const ask = seconds(this.env.ASK, ASK);
     const wave = seconds(this.env.WAVE, WAVE);
+    // no box starts a release its owners were not told of, these very bytes
+    // (Fleet.released): one published behind the publisher's back waits, and
+    // they can stop it. CI's releases always need it; people's once
+    // announcing began
+    const announced = (await this.storage.get('announced')) ?? {};
+    if ((ci || Object.keys(announced).length > 0) && announced[counter] !== digest) {
+      return text(200, JSON.stringify({ go: false, why: `release 0.${counter} was not announced to the owners`, after: now() + ask }));
+    }
     // only ever a release the admin signed (Box.question): the newest such
     // rollout is never dropped, only ones older than the last few
     const rollouts = (await this.storage.get('rollouts')) ?? {};
@@ -751,6 +855,63 @@ export class Fleet {
       for (const owner of Object.keys(JSON.parse(this.env.OWNERS))) await send(this.env, owner, subject, lines);
     }
     await remember(this.storage, kind, `${subject}: ${lines[0] ?? ''}`);
+  }
+
+  // a release just published (commonty release, the release train): the
+  // owners are told once for each, before any box's window, and boxes start
+  // only releases announced here, these very bytes (Fleet.rollout). One signed
+  // by a person's release key is announced on its signature; one signed by
+  // CI's key only with the release train's own GitHub token
+  // (docs/design/repository-ci.md)
+  async released({ release, signature, oidc }) {
+    if (typeof release !== 'string' || release.length > 1_000_000) return text(400, 'not a release');
+    const signer = await releaseSigner(this.env, release, String(signature));
+    if (!signer) return text(403, 'not a signed release');
+    let r;
+    try {
+      r = JSON.parse(release);
+    } catch {
+      return text(400, 'not a release');
+    }
+    if (!Number.isSafeInteger(r.counter) || r.counter < 0) return text(400, 'not a release');
+    if (signer === 'ci') {
+      const why = await trainToken(this.env, oidc, r.rev);
+      if (why) return text(403, `CI's release needs the release train's token: ${why}`);
+    }
+    const digest = await sha256(release);
+    const announced = (await this.storage.get('announced')) ?? {};
+    if (announced[r.counter] === digest) return text(200, 'already told');
+    if (announced[r.counter] !== undefined) return text(409, `another release 0.${r.counter} was announced`);
+    const last = await this.lastAnnounced(announced);
+    if (last === null && signer === 'ci') return text(409, 'the first release announced is a person\'s: nothing to count CI\'s from');
+    if (last !== null && r.counter <= last) return text(409, 'older than the last release announced');
+    if (last !== null && r.counter > last + AHEAD) return text(409, 'too far past the last release announced');
+    const boxes = Object.keys(r.boxes ?? {}).filter((n) => NAME.test(n));
+    const lines = [
+      `Release 0.${r.counter} is published, built from ${plain(r.rev).slice(0, 40)}.`,
+      `Signed with: ${signerOf(this.env, String(signature))}.`,
+      `Boxes: ${boxes.join(', ') || 'none'}${r.urgent === true ? ', every one at once (urgent)' : ', in waves, each in its 3-5 am window'}.`,
+      r.rollback ? `It rolls back to 0.${Number(r.rollback.target)}.` : 'Not meant? Publish a newer release with the spare key before the window.',
+    ];
+    await this.notify('update', `release 0.${r.counter} goes out tonight`, lines);
+    announced[r.counter] = digest;
+    for (const old of Object.keys(announced).map(Number)) {
+      if (old <= r.counter - KEEP_ANNOUNCED) delete announced[old];
+    }
+    await this.storage.put('announced', announced);
+    return text(200, 'told');
+  }
+
+  // The newest release counted from: the newest announced; before any, the
+  // counter kept before announcements were kept by digest ('released'), else
+  // the newest release a box asked about. An empty map never takes any number
+  async lastAnnounced(announced) {
+    const counters = Object.keys(announced).map(Number);
+    if (counters.length) return Math.max(...counters);
+    const legacy = await this.storage.get('released');
+    const asked = Object.keys((await this.storage.get('rollouts')) ?? {}).map(Number);
+    const known = [...(Number.isSafeInteger(legacy) ? [legacy] : []), ...asked];
+    return known.length ? Math.max(...known) : null;
   }
 
   // past half of a free limit: said once a day for each, to every owner
@@ -1065,6 +1226,7 @@ export default {
     try {
       if (path === '/api/boxes') return await tell(env.FLEET, 'fleet', '/boxes', body);
       if (path === '/api/admin') return await tell(env.FLEET, 'fleet', '/admin', body);
+      if (path === '/v1/release') return await tell(env.FLEET, 'fleet', '/release', body);
       if (path === '/api/rollout' && typeof body.box === 'string' && NAME.test(body.box)) {
         return await tell(env.BOX, body.box, '/question', body);
       }

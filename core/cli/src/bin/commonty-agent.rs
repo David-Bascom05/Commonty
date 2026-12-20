@@ -9,6 +9,7 @@
 //! run out.
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
+use commonty::admission;
 use commonty::health::{self, Network};
 use commonty::release::{self, Release, System};
 use commonty::rollout;
@@ -72,6 +73,10 @@ struct Cli {
     /// running, and connected if it was before the release
     #[arg(long)]
     tunnel: Option<String>,
+    /// What a release needs beyond its signature: the release log, build
+    /// provenance for CI's (shared/admission.rs). Unset: nothing more
+    #[arg(long)]
+    admission: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -463,6 +468,7 @@ fn newest_files(cli: &Cli) -> (PathBuf, PathBuf) {
 /// its files are. Its file and signature are kept as they came
 fn newest(cli: &Cli, kept: Option<u64>) -> Result<Option<(Release, release::Place)>> {
     let mut best: Option<(Release, release::Place)> = None;
+    let rules = cli.admission.as_deref().map(admission::load).transpose()?;
     for source in &cli.sources {
         // a signature that does not check out right after a release is most
         // often a cache still serving the old one beside the new file: asked
@@ -474,16 +480,35 @@ fn newest(cli: &Cli, kept: Option<u64>) -> Result<Option<(Release, release::Plac
         };
         let got = release::retrying(&waits, std::thread::sleep, || {
             let place = release::locate(source, kept, release::download, &cli.state, &cli.signers)?;
-            Ok((
-                release::fetch_at(&place, release::download, &cli.state, &cli.signers)?,
-                place,
-            ))
+            let signed = release::fetch_at(&place, release::download, &cli.state, &cli.signers)?;
+            if let Some(rules) = &rules {
+                admission::admit(
+                    rules,
+                    source,
+                    &place,
+                    &fs::read(cli.state.join("fetched.json"))?,
+                    &cli.state.join("fetched.json.sig"),
+                    &cli.signers,
+                    &signed,
+                    &cli.state,
+                    release::download,
+                )?;
+            }
+            Ok((signed, place))
         });
         match got {
             Ok(r) if best.as_ref().is_none_or(|b| r.0.counter > b.0.counter) => {
                 let (file, signature) = newest_files(cli);
-                fs::copy(cli.state.join("fetched.json"), file)?;
+                fs::copy(cli.state.join("fetched.json"), &file)?;
                 fs::copy(cli.state.join("fetched.json.sig"), signature)?;
+                // its build provenance, for the control agent to show the controller
+                let bundle = cli.state.join(admission::PROVENANCE);
+                let kept = file.with_extension("json.sigstore.json");
+                if bundle.exists() {
+                    fs::copy(&bundle, &kept)?;
+                } else {
+                    let _ = fs::remove_file(&kept);
+                }
                 best = Some(r)
             }
             Ok(_) => {}

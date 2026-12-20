@@ -242,8 +242,9 @@ pub fn refresh(
     let installed = local_release()?;
     let contracts = installed.contracts.as_bytes();
     let mut releases = journal.releases.clone();
-    let admitted = releases.admit(
+    let admitted = releases.admit_with(
         &config.release_keys,
+        config.provenance.as_ref(),
         &installed.signed,
         &config.box_name,
         contracts,
@@ -367,8 +368,14 @@ pub fn local_release() -> Result<InstalledRelease, String> {
     let signature =
         fs::read_to_string(format!("{NEWEST}.sig")).map_err(|e| format!("{NEWEST}.sig: {e}"))?;
     let contracts = fs::read_to_string("/etc/commonty-control/contracts.json").map_err(|e| e.to_string())?;
+    // its build provenance, kept beside it when CI's key signed it
+    let provenance = match fs::read_to_string(format!("{NEWEST}.sigstore.json")) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{NEWEST}.sigstore.json: {e}")),
+    };
     Ok(InstalledRelease {
-        signed: commonty_control_worker::releases::SignedRelease { message, signature },
+        signed: commonty_control_worker::releases::SignedRelease { message, signature, provenance },
         contracts,
     })
 }

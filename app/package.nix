@@ -241,8 +241,11 @@ if runTests then
         # composited, as people's windows are: not, a frame and a pause
         # waited on each other and the window hung (check-native-ui.sh)
         export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
-        # no sound: a null audio sink, never a device (or a missing one) to probe
-        export PULSE_SERVER=none GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX
+        # no sound: a null audio sink, never a device (or a missing one) to
+        # probe. A sound server that is a socket that isn't there: "none" was
+        # a host name, looked up in DNS at each first play, and a lost reply
+        # held the film at its start 5 s at a time (check-native-ui.sh)
+        export PULSE_SERVER=unix:/nonexistent GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX
         export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
         export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
         export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib

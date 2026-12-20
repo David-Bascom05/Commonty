@@ -483,6 +483,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-provenance" = rec {
+      packageId = "commonty-provenance";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-provenance";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -4272,6 +4282,10 @@ rec {
             packageId = "anyhow";
           }
           {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
             name = "clap";
             packageId = "clap";
             features = [ "derive" ];
@@ -4287,6 +4301,10 @@ rec {
           {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-provenance";
+            packageId = "commonty-provenance";
           }
           {
             name = "commonty-updates-core";
@@ -5700,6 +5718,11 @@ rec {
             packageId = "chacha20poly1305";
           }
           {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+            features = [ "library" ];
+          }
+          {
             name = "commonty-compute-core";
             packageId = "commonty-compute-core";
           }
@@ -5711,6 +5734,10 @@ rec {
           {
             name = "commonty-games-core";
             packageId = "commonty-games-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
           }
           {
             name = "hex";
@@ -5812,6 +5839,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-provenance";
+            packageId = "commonty-provenance";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -5886,6 +5917,10 @@ rec {
           {
             name = "commonty-control-core";
             packageId = "commonty-control-core";
+          }
+          {
+            name = "commonty-provenance";
+            packageId = "commonty-provenance";
           }
           {
             name = "ed25519-dalek";
@@ -7225,6 +7260,57 @@ rec {
         ];
 
       };
+      "commonty-provenance" = rec {
+        crateName = "commonty-provenance";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/updates/provenance; };
+        libName = "commonty_provenance";
+        dependencies = [
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "p256";
+            packageId = "p256 0.13.2";
+            usesDefaultFeatures = false;
+            features = [ "ecdsa" "std" ];
+          }
+          {
+            name = "p384";
+            packageId = "p384";
+            usesDefaultFeatures = false;
+            features = [ "ecdsa" "std" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "x509-parser";
+            packageId = "x509-parser";
+          }
+        ];
+
+      };
       "commonty-storage" = rec {
         crateName = "commonty-storage";
         version = "0.1.0";
@@ -7232,6 +7318,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/storage/store; };
         libName = "commonty_storage";
         dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
           {
             name = "blake3";
             packageId = "blake3";
@@ -7292,6 +7382,10 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
           }
           {
             name = "ssh-key";

@@ -33,3 +33,5 @@ pub mod testing;
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
+#[cfg(all(test, unix))]
+mod e2e_close;

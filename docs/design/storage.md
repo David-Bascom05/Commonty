@@ -622,6 +622,41 @@ blanket read/write refusal and fixed local deletion timer.
   the per-member drain above. A physical box's departure or fleet revocation
   affects every member whose pieces it held (os.md, Removing a box).
 
+## Closing an account
+
+Decided 2026-12-19 (accounts.md, Closing an account); built
+(`net/src/closed.rs`, `store/src/time_evidence.rs`).
+
+- A closed account is served for reading and repair for 90 days and
+  refused every write (the users log's policy, as for a ban's download
+  time). Its own boxes leave the fleet at once.
+- A box erases the account's space on each of its disks (every piece,
+  record and catalog, so its files, their history and deleted versions, its
+  mail and its public Git copies) and the pieces other boxes sent for it
+  only when both hold: the users log it checks whole holds the account's
+  expiry, which the users Worker writes only once its log time passed the
+  deadline and after which nothing restores it; and signed time says 90
+  days passed since this box first saw the close.
+- Signed time is Roughtime from the pinned operators, with the same
+  operators, quorum, radius and checks as the retention design's signed
+  time (storage-retention, Verifiable retention time). When a box
+  first sees a close it writes it down (`closed.json`, beside the piece
+  store), then makes a fresh challenge: the operators' latest upper bound
+  is its start, no earlier than the close. Erasing needs a second fresh
+  challenge whose earliest lower bound is 90 days past the start. The
+  policy a close started under is kept with it, so a settings change cannot
+  shorten it. No quorum, disagreeing answers or operators it does not pin
+  erase nothing: the space waits and the round says why. The box's own
+  clock is never asked, and the users Worker's clock alone erases nothing.
+- A box that first sees a close late (it was off, or joined later) counts
+  from then; a restore drops the note, and a later close counts again.
+- storage-retention (not on main yet) holds deleted data 90 days in a
+  separate retention component with its own snapshots. Its erasure of an
+  account must go through that component with this same evidence (the
+  close as the retirement record): the account's 90 days are its deletion's
+  90 days, so retained copies and snapshots go with the space then and not
+  before.
+
 ## Repair
 
 - Each piece's stripe record carries a list of where its siblings are. What
@@ -970,6 +1005,10 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   adds to a device's catalog at sign-in and every sync.
 - Removing a box from an account: the member's pieces drained off it, losing
   nothing (`Client::drain`, `mine::settle`).
+- Closing an account: a closed account's space erased on every disk once
+  the users log holds its expiry and signed time (Roughtime, pinned
+  operators) says 90 days passed since the box first saw the close
+  (`net/src/closed.rs`, `store/src/time_evidence.rs`).
 - The old removal policy: boxes read and check the names log, refuse the member at
   once and erase their pieces after 30 days (`net/src/removed.rs`); the
   storage Worker refuses them from the users Worker's signed table

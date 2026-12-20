@@ -393,6 +393,22 @@ impl UsersLog {
         Ok(roots_by_storage(&st))
     }
 
+    /// Accounts their owners closed, from the whole log checked: each one's
+    /// space, its close's place in the log and whether it expired (closed.rs)
+    pub fn closures(&self) -> Result<Vec<crate::closed::Closed>, String> {
+        use commonty_accounts_worker::closing::Status;
+        let st = self.checked_state()?;
+        Ok(st.closing.iter().filter_map(|c| {
+            let (index, expired) = match c.status {
+                Status::Open => return None,
+                Status::Closed { index, .. } => (index, false),
+                Status::Expired { index, .. } => (index, true),
+            };
+            let i = commonty_accounts_core::signin::find(&st.signin, &c.account)?;
+            Some(crate::closed::Closed { storage: st.signin.accounts[i].storage, index, expired })
+        }).collect())
+    }
+
     pub fn purges(&self) -> Result<Vec<PurgeDecision>, String> {
         let st = self.checked_state()?;
         Ok(st.signin.accounts.iter().filter_map(|w| {

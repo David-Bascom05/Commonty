@@ -345,7 +345,12 @@ pub fn end_session(id: &str) { sessions().lock().unwrap_or_else(|e| e.into_inner
 /// Piece `n` of session `session`, waited for up to 20 seconds.
 pub fn piece(session: &str, n: usize) -> Result<Vec<u8>, String> {
     let pieces = sessions().lock().unwrap_or_else(|e| e.into_inner()).get(session).map(|r| r.pieces.clone()).ok_or("no such session")?;
-    let (lock, cv) = &*pieces;
+    piece_of(&pieces, n)
+}
+
+// piece `n` of a conversion's pieces, waited for up to 20 seconds
+fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String> {
+    let (lock, cv) = &**pieces;
     let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
     g.next = g.next.max(n);
     // the producer may go on
@@ -630,11 +635,12 @@ mod tests {
         let session = commonty_movies_convert::serve::start([127, 0, 0, 1].into(), 16, "application/octet-stream", read, commonty_movies_convert::serve::Peer::Process(pid.clone())).unwrap();
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.args(["-c", "echo 'cannot read the film' >&2; exit 3"]);
-        let (pieces, stop) = super::run_ffmpeg(cmd, pid, session).unwrap();
-        let id = super::keep_session(pieces, stop).unwrap();
-        let e = super::piece(&id, 0).unwrap_err();
+        // read from its pieces, not the app's table of sessions: a test
+        // locking a device meanwhile empties that table, which ended this
+        // conversion and read as "the end" (macOS CI, #332)
+        let (pieces, _stop) = super::run_ffmpeg(cmd, pid, session).unwrap();
+        let e = super::piece_of(&pieces, 0).unwrap_err();
         assert!(e.starts_with("ffmpeg stopped before its first picture") && e.contains('3'), "{e}");
-        super::end_session(&id);
     }
 
     #[test]
