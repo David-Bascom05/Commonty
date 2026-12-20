@@ -114,9 +114,15 @@ fn secret(name: &str) -> Result<Zeroizing<String>, String> {
 // a new secret file, readable by this user alone; never over one kept
 fn keep_secret(name: &str, value: &str) -> Result<(), String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let path = env_dir("COMMONTY_LIVE_SECRETS")?.join(name);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     writeln!(f, "{value}").map_err(|e| e.to_string())
 }
 

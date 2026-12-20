@@ -162,6 +162,7 @@ pub fn isolate() -> Option<PathBuf> {
     std::env::set_var("PULSE_SERVER", "unix:/nonexistent");
     // Open terminal's stand-in (livecheck.rs): it runs what the app hands
     // a terminal, its input two lines, and logs what came back
+    #[cfg(unix)]
     if test == "--live-check" {
         let bin = root.join("home/live-bin");
         let term = bin.join("live-terminal");
