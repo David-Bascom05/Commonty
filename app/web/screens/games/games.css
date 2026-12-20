@@ -125,8 +125,6 @@
 .games-page .plist li > span:first-child { flex: 1; }
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
-.games-page .running-rules { margin: 20px 0; padding-top: 4px; border-top: 1px solid var(--line-soft); }
-.games-page .running-rules .check { margin: 12px 0 0; }
 .games-page .invite-link { margin-top: 12px; }
 .games-page pre.log { margin: 0; padding: 14px 16px; background: var(--navy-deep); color: #d7e3ea; border-radius: var(--r-sm); font-family: var(--mono);
   font-size: 12.5px; line-height: 1.45; height: 420px; overflow: auto; white-space: pre-wrap; }

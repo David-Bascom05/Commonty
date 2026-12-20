@@ -275,16 +275,6 @@ function playersSection(s, again) {
     } }) : null, link);
 }
 
-const MINUTE = 60;
-const span = (secs) => secs % 3600 === 0 ? `${secs / 3600} hour${secs === 3600 ? "" : "s"}` : `${Math.round(secs / 60)} minutes`;
-
-// a choice of periods, the game's own marked, the server's picked
-function periods(id, label, list, game, now) {
-  const all = [...new Set([...list, game, now])].sort((a, b) => a - b);
-  return el("label", { className: "gfield", htmlFor: id }, el("span", { className: "lab", text: label }),
-    el("select", { id }, ...all.map((v) => el("option", { value: v, text: v === game ? `${span(v)} (the game's)` : span(v), selected: v === now }))));
-}
-
 function settingsSection(s, again) {
   const g = byId.get(s.game);
   if (!g || !s.can.settings) return el("p", { className: "spec", text: "Only the server's owner and managers change its settings." });
