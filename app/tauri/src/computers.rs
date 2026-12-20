@@ -628,7 +628,10 @@ pub fn paced_list(list: &std::sync::Mutex<Option<Paced>>, who: &str, now: u64, a
 
 /// The device keys kept for the sitting, by device folder, as Photos' and
 /// Movies' keys are: the controller asked without the client
-static KEYS: std::sync::Mutex<BTreeMap<std::path::PathBuf, (u64, std::sync::Arc<dyn DeviceKey>)>> = std::sync::Mutex::new(BTreeMap::new());
+static KEYS: std::sync::Mutex<BTreeMap<std::path::PathBuf, KeptKey>> = std::sync::Mutex::new(BTreeMap::new());
+
+// the sitting it was kept in, and the key
+type KeptKey = (u64, std::sync::Arc<dyn DeviceKey>);
 
 /// Unlocked: the device key kept for the sitting
 pub(crate) fn keep_key(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
