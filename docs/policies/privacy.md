@@ -28,11 +28,11 @@ Applies to commonty.org, the Commonty apps and the box OS.
 
 - No ads, no analytics and no usage tracking, ever.
 - We don't sell or share data, because we don't have it.
-- We never store the IP addresses of your phones and computers. Our services see them for the moment it takes to answer a request and to block abuse, then forget them. A box's own internet address is kept, because other devices need it to reach the box.
+- We never store the IP addresses of your phones and computers. Our services see them for the moment it takes to answer a request and to block abuse, then forget them. Box addresses are being removed from our services: for now they still keep a box's own internet address, because other devices need it to reach the box.
 
 ## Crash reports
 
-Off unless you turn them on in Settings. A report holds technical details about the crash, never your files or anything you've written.
+Off unless you turn them on in Settings. You see each report before it's sent, and choose Send, Don't send or Always send. A report holds technical details only: the app's version, your platform, the error message with anything personal removed, and where in our code it happened. Never your files, anything you've written, or anything that identifies your device or account. Our crash service never stores or logs the sender's IP address, deletes every report within 90 days, and only our admins can read them.
 
 ## Services we rely on
 
