@@ -1465,6 +1465,7 @@ dependencies = [
  "tss-esapi",
  "windows",
  "windows-future",
+ "zbus",
  "zeroize",
  "zvariant",
 ]
