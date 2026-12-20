@@ -31,12 +31,17 @@ pub const MOST_DECLINES: usize = 64;
 // the declines of members' services a box signs for one owner in an hour:
 // beyond that it still declines, but says nothing more in the book
 pub const DECLINES_PER_OWNER: usize = 8;
+// the most copies one member pays for on a box that is not theirs: each
+// waits on the hourly allowance check
+pub const PAID_PER_OWNER: usize = 16;
 // a box signs its room every round, and the boxes pull each other's books
 // every few minutes while they hold copies: a room older than this is not
 // placed on, so a box that is gone is placed around within the hour
 pub const ROOM_FRESH: u64 = 60 * 60;
 // a decline stands this long, signed again while the box still declines
 pub const DECLINE_FOR: u64 = 6 * 60 * 60;
+// a box's refusal of a copy whose tokens did not check out stands this long
+pub const REFUSED_FOR: u64 = 24 * 60 * 60;
 // the most fleet services a room names, and copies a placement names
 pub const MOST_FLEET: usize = 8;
 pub const MOST_COPIES: usize = 16;
@@ -491,9 +496,10 @@ pub struct Copies {
     pub payment: std::sync::OnceLock<Arc<dyn Payment>>,
     // the book declines signed lately for each owner's placements
     signed_for: Mutex<BTreeMap<Key, Vec<u64>>>,
-    // this box's own refusals (tokens that did not check out): signed again
-    // each round while they stand
-    refusals: Mutex<BTreeMap<[u8; 32], u64>>,
+    // this box's own refusals (tokens that did not check out): whose, since
+    // when, and when last signed; signed again, within the owner's budget,
+    // only when the last decline is about to run out
+    refusals: Mutex<BTreeMap<[u8; 32], (Key, u64, u64)>>,
 }
 
 fn meminfo_available() -> Option<u64> {
@@ -628,7 +634,7 @@ impl Copies {
 
     // a member's placement declined: in the book at most DECLINES_PER_OWNER
     // times an hour for one owner, so one member cannot fill it
-    fn decline_for(&self, owner: &Key, service: [u8; 32], why: &str) {
+    fn decline_for(&self, owner: &Key, service: [u8; 32], why: &str) -> bool {
         let t = now();
         let mut by = self.signed_for.lock().unwrap_or_else(|e| e.into_inner());
         by.retain(|_, at| {
@@ -638,11 +644,12 @@ impl Copies {
         let at = by.entry(*owner).or_default();
         if at.len() >= DECLINES_PER_OWNER {
             eprintln!("copies: declined {} (not said again this hour): {why}", &hex(&service)[..16]);
-            return;
+            return false;
         }
         at.push(t);
         drop(by);
         self.decline(service, why);
+        true
     }
 
     fn book(&self) -> Book {
@@ -700,25 +707,36 @@ impl Copies {
         if let Some(p) = self.payment.get() {
             let refused = p.refused();
             if !refused.is_empty() {
+                let owners: Vec<([u8; 32], Option<Key>)> = refused.iter().map(|id| (*id, self.held().get(id).map(|p| p.owner))).collect();
                 for id in &refused {
                     self.drop_copy(id);
                 }
                 self.keep_held();
                 let mut r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
-                for id in refused {
-                    r.insert(id, t);
+                for (id, owner) in owners {
+                    if let Some(owner) = owner {
+                        r.insert(id, (owner, t, 0));
+                    }
                 }
             }
         }
-        // this box's own refusals, signed again while they stand, so they
-        // stay the newest of its declines
-        let standing: Vec<[u8; 32]> = {
+        // this box's own refusals: signed when new and again only as the last
+        // decline nears its end, each within its owner's budget; a refusal
+        // stands for a day
+        let due: Vec<([u8; 32], Key)> = {
             let mut r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
-            r.retain(|_, since| t.saturating_sub(*since) < DECLINE_FOR);
-            r.keys().copied().collect()
+            r.retain(|_, (_, since, _)| t.saturating_sub(*since) < REFUSED_FOR);
+            r.iter()
+                .filter(|(_, (_, _, last))| t.saturating_sub(*last) >= DECLINE_FOR - DECLINE_FOR / 6)
+                .map(|(id, (owner, _, _))| (*id, *owner))
+                .collect()
         };
-        for id in standing {
-            self.decline(id, "its allowance tokens did not check out");
+        for (id, owner) in due {
+            if self.decline_for(&owner, id, "its allowance tokens did not check out") {
+                if let Some(e) = self.refusals.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&id) {
+                    e.2 = t;
+                }
+            }
         }
         let placed = self.fleet_now(t);
         let mut now_running = BTreeSet::new();
@@ -788,6 +806,9 @@ impl Copies {
             self.decline_for(&placement.owner, placement.service, why);
             Answer::Declined(why.into())
         };
+        if self.refusals.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&placement.service) {
+            return Answer::Declined("its allowance tokens did not check out".into());
+        }
         if placement.mine_only && !own {
             return refuse("My hardware only, and this is not the member's box");
         }
@@ -814,6 +835,10 @@ impl Copies {
             let Some(pay) = self.payment.get() else {
                 return refuse("this box takes no allowance tokens");
             };
+            let paying = self.held().values().filter(|p| p.owner == placement.owner && p.service != placement.service).count();
+            if held.is_none() && paying >= PAID_PER_OWNER {
+                return refuse("this member has as many copies here as a box takes");
+            }
             // what is paid for already counts until the month turns; only
             // the units this placement needs beyond it are asked for
             let units = pay.units(placement.cpu_millis, placement.memory);
@@ -1201,7 +1226,24 @@ mod tests {
         // tokens refused at the check: the copy goes, and the box declines
         theirs.round();
         assert!(theirs.placement(&[7; 32]).is_none());
-        assert!(theirs.listed.book().declines.iter().any(|d| d.service == [7; 32] && d.box_key == pk(2)));
+        let first = theirs.listed.book().declines.iter().find(|d| d.service == [7; 32] && d.box_key == pk(2)).cloned().unwrap();
+        // not signed again every round: only as it nears its end
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        theirs.round();
+        let again = theirs.listed.book().declines.iter().find(|d| d.service == [7; 32] && d.box_key == pk(2)).cloned().unwrap();
+        assert_eq!(again.at, first.at);
+        // and the refused copy is not taken back
+        assert!(matches!(theirs.take(p.clone(), vec!["x".into(), "y".into()], &signers), Answer::Declined(_)));
+        // one member pays for at most PAID_PER_OWNER copies on another's box
+        let many = engine(7, vec![], (1_000_000, 1 << 50));
+        let _ = many.payment.set(Arc::new(Pay(Mutex::new(vec![]))));
+        let small = Ask { cpu_millis: 1, memory: 1, ..ask.clone() };
+        for i in 0..PAID_PER_OWNER as u8 {
+            let p = Placement::signed(&dev, signers.owner, &Ask { service: [150 + i; 32], ..small.clone() }, 1, vec![pk(7)], t);
+            assert_eq!(many.take(p, vec!["a".into(), "b".into()], &signers), Answer::Runs);
+        }
+        let more = Placement::signed(&dev, signers.owner, &Ask { service: [149; 32], ..small.clone() }, 1, vec![pk(7)], t);
+        assert!(matches!(many.take(more, vec!["a".into(), "b".into()], &signers), Answer::Declined(_)));
         // My hardware only on another member's box: declined
         let only = Placement::signed(&dev, signers.owner, &Ask { mine_only: true, ..ask.clone() }, 3, vec![pk(2)], t);
         assert!(matches!(theirs.take(only, vec![], &signers), Answer::Declined(_)));
