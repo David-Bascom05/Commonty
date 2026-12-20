@@ -18,7 +18,7 @@ use commonty_network::Router;
 use commonty_transport::{Conn, Kind as PeerKind, NodeKey};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -181,7 +181,7 @@ pub fn is_game_server(router: &Router, node: &str) -> bool {
 /// this box carries with no port here asks `socket` (the compute service's
 /// wake.sock) to start it; on its own thread, never on the packet's path
 #[cfg(unix)]
-pub fn wake_hook(router: Weak<Router>, socket: PathBuf) -> commonty_network::Wake {
+pub fn wake_hook(router: std::sync::Weak<Router>, socket: PathBuf) -> commonty_network::Wake {
     Arc::new(move |node: &str| {
         let Some(r) = router.upgrade() else { return };
         if !is_game_server(&r, node) {
