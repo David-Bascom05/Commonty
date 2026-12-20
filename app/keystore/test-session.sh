@@ -29,6 +29,9 @@ cleanup() {
     kill $watch $keyring $bus $tpm 2>/dev/null || true
 }
 trap cleanup EXIT
+# a signal ends the session through its EXIT trap too: a swtpm left behind
+# holds the port, and the next session's tests talk to it
+trap 'exit 1' HUP INT TERM PIPE
 export COMMONTY_TEST_TCTI=swtpm:host=127.0.0.1,port=2321
 export COMMONTY_TEST_SECRET_SERVICE=1
 export XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$work"
