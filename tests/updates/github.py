@@ -46,12 +46,18 @@ class GitHub(BaseHTTPRequestHandler):
         path = url.path.removeprefix(f"/repos/{REPO}")
         state = outcome()
         if path == "/branches/main":
-            return self.answer({"name": "main", "commit": {"sha": MAIN}})
-        if path == "/branches/main/protection":
+            # protection as any token reads it; GitHub Actions' token cannot
+            # read /branches/main/protection (it needs Administration)
             if state == "unprotected":
-                return self.answer({"message": "Branch not protected"}, 404)
-            return self.answer({"required_status_checks": {
-                "contexts": ["required"], "checks": [{"context": "required", "app_id": 15368}]}})
+                protection = {"enabled": False, "required_status_checks": {
+                    "enforcement_level": "off", "contexts": [], "checks": []}}
+            else:
+                protection = {"enabled": True, "required_status_checks": {"enforcement_level": "non_admins",
+                    "contexts": ["required"], "checks": [{"context": "required", "app_id": 15368}]}}
+            return self.answer({"name": "main", "commit": {"sha": MAIN}, "protected": state != "unprotected",
+                                "protection": protection})
+        if path == "/branches/main/protection":
+            return self.answer({"message": "Resource not accessible by integration"}, 403)
         if path == "/git/matching-refs/tags/main":
             return self.answer([{"ref": "refs/tags/main"}] if state == "tag-main" else [])
         if path.startswith("/compare/"):

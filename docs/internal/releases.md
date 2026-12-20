@@ -95,8 +95,9 @@ Nothing is signed for a commit GitHub has not passed. Before signing,
 about the exact commit being released:
 
 - main is protected, and its protection requires at least one status check
-  (`branches/main/protection`, today `required`). No protection, or none
-  required, refuses.
+  (`branches/main`'s `protection`, which any token reads; GitHub Actions'
+  token cannot read `branches/main/protection`). No protection, enforcement
+  off, or none required, refuses.
 - No tag is named main, and the commit is on the branch main: the branches
   API names main's commit, and GitHub's compare of the two says main is the
   commit or comes after it.

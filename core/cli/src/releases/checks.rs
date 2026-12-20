@@ -38,7 +38,9 @@ pub fn run(args: &Checks) -> Result<()> {
 
 /// What GitHub says about a commit, everything the gate decides from
 pub struct Facts {
-    /// `branches/main/protection`
+    /// `branches/main`'s `protection`: any token reads it, where
+    /// `branches/main/protection` needs Administration, which a GitHub
+    /// Actions token never has
     pub protection: Value,
     /// `git/matching-refs/tags/main`: tags whose names start with main
     pub tags: Vec<Value>,
@@ -69,9 +71,7 @@ pub fn passed(rev: &str) -> Result<()> {
         bail!("GitHub named no commit for the branch main. Nothing is signed");
     }
     let facts = Facts {
-        protection: github
-            .get(&format!("{repo}/branches/main/protection"))
-            .map_err(|e| anyhow::anyhow!("main's branch protection: {e}. Nothing is signed"))?,
+        protection: main["protection"].clone(),
         tags: github
             .get(&format!("{repo}/git/matching-refs/tags/main"))?
             .as_array()
@@ -106,6 +106,9 @@ pub fn judge(facts: &Facts, rev: &str) -> Result<()> {
 /// The checks main's protection requires, by name. No protection, or none
 /// named, refuses: the gate then has nothing of GitHub's to hold to
 pub fn required_contexts(protection: &Value) -> Result<BTreeSet<String>> {
+    if protection["enabled"] == Value::Bool(false) || protection["required_status_checks"]["enforcement_level"] == "off" {
+        bail!("main is not protected. Nothing is signed");
+    }
     let checks = &protection["required_status_checks"];
     let mut names: BTreeSet<String> = checks["contexts"]
         .as_array()
@@ -415,6 +418,24 @@ mod tests {
         let mut f = facts();
         f.tags.push(json!({ "ref": "refs/tags/main" }));
         assert!(judge(&f, REV).is_err());
+    }
+
+    // what `branches/main` says, protected and not (GitHub, 2026-12-20)
+    #[test]
+    fn mains_protection_is_read_from_the_branch() {
+        let protected = json!({ "enabled": true, "required_status_checks": {
+            "enforcement_level": "non_admins", "contexts": ["os-required"],
+            "checks": [{ "context": "os-required", "app_id": 15368 }, { "context": "vm-required", "app_id": 15368 }] } });
+        assert_eq!(
+            required_contexts(&protected).unwrap(),
+            BTreeSet::from(["os-required".to_string(), "vm-required".to_string()])
+        );
+        let open = json!({ "enabled": false, "required_status_checks": {
+            "enforcement_level": "off", "contexts": [], "checks": [] } });
+        assert!(required_contexts(&open).is_err());
+        let off = json!({ "enabled": true, "required_status_checks": {
+            "enforcement_level": "off", "contexts": ["os-required"], "checks": [] } });
+        assert!(required_contexts(&off).is_err());
     }
 
     #[test]
