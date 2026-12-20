@@ -2,8 +2,8 @@
 
 Status: designed 2026-12-20 from David's requirements and decisions of
 that day, with the prior-art survey below. Nothing built. Where the survey
-and the design differ, the design wins; the questions still David's are
-under Open.
+and the design differ, the design wins. David answered the open questions
+the same day (Decided); new ones found while building go under Open.
 
 This page covers Music: a member's own songs, a family's shared library,
 personal playlists, podcasts, free catalogues and internet radio, played in
@@ -46,6 +46,28 @@ By David, 2026-12-20:
   device makes the smaller Opus copy at import and stores both, encrypted.
 - Sharing outside Commonty: playlists as lists only. No public streaming
   of files.
+
+By David, later on 2026-12-20, answering the open questions:
+
+- Playing while locked: no unlock is needed after a pause of any length.
+  The queue's keys stay available while the current queue exists; the
+  lock-screen and notification controls (play, pause, next, previous,
+  seek) work within that queue while Commonty is locked; nothing outside
+  the queue opens without unlocking.
+- Speakers that are not Commonty devices: both Sendspin and Snapcast.
+  Turning Snapcast on says that its audio crosses the home network
+  unencrypted.
+- Android Auto: the help documents Auto's developer setting (unknown
+  sources), which lists an app installed outside Play. Publishing on Play
+  is future work.
+- Libraries approved: Symphonia, libopus, cpal, androidx.media3. The later
+  ones (Sendspin and Noise, Snapcast, rusty-chromaprint, CD ripping) are
+  listed for David's approval when their step comes; the build stops there
+  until he answers.
+- The in-app Subsonic server serves HTTPS with the Passwords local
+  certificate from the start. The certificate, its authority and the
+  loopback server's walls are one shared crate that Passwords and Music
+  both use, not two copies.
 
 ## Prior art
 
@@ -178,7 +200,7 @@ designs, not code.
   Tauri plugin can host it (Kotlin, manifest merged). Auto apps pass Play's
   car-quality review, which does not apply to our APK installed outside
   the store, but Android Auto itself only lists apps from Play unless the
-  phone is in Auto's developer mode (see Open).
+  phone is in Auto's developer mode (Decided: documented).
 - **Desktop controls**: MPRIS over D-Bus (Linux), SMTC (Windows), Now
   Playing (macOS); `souvlaki` (MIT) wraps all three; the repository already
   has `zbus`, `windows` and `objc2`.
@@ -195,9 +217,11 @@ designs, not code.
 
 **1. The OpenSubsonic API in an in-app server.** The Passwords pattern
 fits better here than there: Subsonic clients take plain HTTP, so no
-certificate setup is needed on loopback (Tempus, DSub2000, Ultrasonic,
-subtracks, Navic, Finamp allow cleartext; desktop clients take any URL;
-Symfonium must be tried). It is a translation layer over the library the
+certificate setup would be needed on loopback (Tempus, DSub2000,
+Ultrasonic, subtracks, Navic, Finamp allow cleartext; desktop clients take
+any URL; Symfonium must be tried). David chose HTTPS with the Passwords
+certificate from the start all the same (Decided), so one setup serves
+both. It is a translation layer over the library the
 app already holds, about 45 endpoints for what the clients use. What it
 gives each client:
 
@@ -290,7 +314,7 @@ Risks:
 - Sendspin is a preview; its spec may change. Our own device protocol does
   not depend on it.
 - Android Auto lists only apps installed from Play, unless the member turns
-  on Auto's developer settings (Open).
+  on Auto's developer settings (documented; Play later).
 - Symfonium's behaviour on loopback is unverified until tried.
 - Spotify and Apple may close the file exports too; matching then works
   only from a pasted list.
@@ -381,7 +405,7 @@ Risks:
  one device
  +---------------------------------------------------------------+
  |  Subsonic apps (Symfonium, Tempus, Feishin, ...)  [optional]  |
- |        | http://127.0.0.1:<port>/<secret>/rest/...            |
+ |        | https://127.0.0.1:<port>/<secret>/rest/...           |
  |        v                                                      |
  |  Commonty app                                                 |
  |    music server   -- OpenSubsonic over the same library       |
@@ -526,13 +550,16 @@ the tracks most likely next, downloads and the smart cache.
 
 ### Playing while locked
 
-The app locks with the phone (app.md), but music must play on in a pocket.
-A playing session keeps only what it needs: the file keys of the queue's
-tracks and the next few, in memory, not the space's key. Locked, the
-player plays and skips through that queue, the media controls work, and
-nothing can be browsed or added; ten minutes paused, or the app quitting,
-drops them. Unlocking returns to full use. (The design choice is David's;
-Open.)
+The app locks with the phone (app.md), but music must play on in a pocket
+(David, 2026-12-20). A playing session keeps only what it needs: the file
+keys of the current queue's tracks, in memory, not the space's key.
+Locked, the lock screen's and notification's controls (play, pause, next,
+previous, seek) work within that queue, however long it was paused;
+nothing outside it can be browsed, searched, added or played until
+Commonty is unlocked. The keys go when the queue ends or is cleared, when
+the app quits, or when the device is locked out or removed. Unlocking
+returns to full use; a new queue made after unlocking replaces the old
+one's keys.
 
 ## Media controls, the car and Bluetooth
 
@@ -543,6 +570,10 @@ Open.)
   Its browse tree (recent, playlists, albums, artists, podcasts, radio)
   serves Android Auto; it reads only the device's sealed index, and
   answers "Unlock Commonty on the phone" while locked beyond the queue.
+- Android Auto lists apps installed outside Play only with its developer
+  setting on (David, 2026-12-20): the help page for Music says how (Auto's
+  settings, tap the version ten times, then the menu's Developer settings,
+  Unknown sources). Publishing on Play is future work.
 - Linux: MPRIS over D-Bus (`zbus`, already in the tree). Windows: SMTC
   (`windows`). macOS: Now Playing (`objc2`). Written ourselves, each a
   few hundred lines, rather than `souvlaki`.
@@ -689,8 +720,10 @@ As Movies' TMDB, from the device only:
   moving too much.
 - Speakers that are not Commonty devices (later): the leader serves
   Sendspin, each speaker paired once by its code, then Noise-encrypted;
-  and, if David approves, Snapcast for existing Snapcast clients,
-  plaintext on the home network, accepted as casting is.
+  and Snapcast for existing Snapcast clients (David, 2026-12-20),
+  plaintext on the home network, accepted as casting is. Snapcast is off
+  until turned on, and turning it on says: "Snapcast speakers get the
+  music unencrypted over your home network."
 - Cast groups and Sonos groups are not mixed with these: they sync only
   their own speakers.
 
@@ -699,12 +732,16 @@ As Movies' TMDB, from the device only:
 - Off by default, turned on per device in Settings, Music, with the PIN.
   It says once: "Apps you connect can read your music and keep their own
   copies, outside Commonty's encryption."
-- Listens on `127.0.0.1` (and `::1`) on a port picked once. Plain HTTP:
-  the traffic never leaves the device, and the clients take it (Symfonium
-  to be confirmed; if it insists on HTTPS, the Passwords local authority
-  is reused).
+- Listens on `127.0.0.1` (and `::1`) on a port picked once. HTTPS from
+  the start (David, 2026-12-20), with the device's local certificate made
+  for Passwords (passwords.md, Local HTTPS): one authority, one trust
+  step, shared by both servers. The certificate, the secret path, the
+  owner check, the Host and CORS walls and the slowing of guesses are one
+  shared crate (`core/loopback`) used by Passwords and Music, not copied.
+  A device that set up Passwords needs no second step; one that did not
+  is taken through the same setup from Settings, Music.
 - Every address under a per-device secret,
-  `http://127.0.0.1:<port>/<secret>/rest/...`, 130 bits, as Passwords;
+  `https://127.0.0.1:<port>/<secret>/rest/...`, 130 bits, as Passwords;
   the user name is the person's name and the password a second random
   secret, both shown with copy buttons and replaced with one press (which
   ends every client's access). Token auth (`t`, `s`: MD5 of the password
@@ -778,6 +815,12 @@ T8  A Subsonic client keeps plaintext.
     Accepted, said when turned on; server off by default, closed at lock
     beyond the playing queue.
     Test: off on a new device; after lock only the queue streams.
+T8a A program on the device reads the Subsonic traffic or poses as the
+    server.
+    Met: HTTPS with the shared local certificate (loopback only, its
+    authority's key erased).
+    Test: the shared crate's certificate tests; a plain HTTP request is
+    refused.
 T9  Someone on the home network fetches a cast stream.
     Met: 128-bit token, one receiver address, session lifetime.
     Accepted: traffic on the home network is plaintext.
@@ -803,8 +846,8 @@ T13 A shared playlist leaks music.
     Test: the shared object holds only the listed fields; no file key or
     object reference.
 T14 A device on the network joins a group and hears it.
-    Met: iroh with signed records; Sendspin paired; Snapcast only if
-    turned on.
+    Met: iroh with signed records; Sendspin paired; Snapcast off until
+    turned on, its plaintext said when it is.
     Test: an unknown key refused before any message; an unpaired
     Sendspin client gets nothing.
 T15 Downloads read after the device is lost.
@@ -819,14 +862,21 @@ T17 A podcast feed attacks the parser.
 T18 Mobile data spent on originals against the setting.
     Test: a metered network plays the small copy unless the toggle is on.
 T19 Lock-time playback widens what a stolen locked phone reveals.
-    Met: only the queue's file keys, dropped after ten minutes paused.
-    Test: locked, nothing outside the queue opens; keys gone after the
-    pause.
+    Met: only the current queue's file keys are held, never the space's
+    key; locked, the controls move only within that queue (David,
+    2026-12-20: no unlock after any pause). Accepted: a thief holding the
+    locked phone can play the queue's songs.
+    Test: locked, nothing outside the queue opens (browse, search, another
+    track, the Subsonic server beyond the queue); next, previous and seek
+    stay within it; the keys are gone when the queue is cleared, the app
+    quits or the device is locked out.
 ```
 
 ## Libraries
 
-For David's approval, one by one:
+Approved by David on 2026-12-20: Symphonia, libopus, cpal and
+androidx.media3. The later ones are listed for his approval when their
+step comes, and the build stops there until he answers.
 
 - **Symphonia** (MPL-2.0, Rust): decoding originals. Security-critical:
   it parses untrusted files, and a memory-safe decoder is the safe way;
@@ -839,7 +889,8 @@ For David's approval, one by one:
   own.
 - **androidx.media3** (Apache-2.0, Kotlin): media session, notification,
   Bluetooth and Android Auto. Unavoidable on Android.
-- Later, each when its step comes: `sendspin` (MIT or Apache-2.0) or our
+- Later, each for David's approval when its step comes: `sendspin` (MIT
+  or Apache-2.0) or our
   own implementation of the spec, with `snow` (Noise, Apache-2.0 or MIT,
   security-critical); `snapcast-server` (GPL-3.0) only if Snapcast output
   is wanted; `rusty-chromaprint` (MIT) for AcoustID; `cd-da-reader` (MIT)
@@ -854,7 +905,7 @@ parsing and matching, the multi-room protocol.
 
 Each a reviewable pull request, in order:
 
-1. This page; the canvas.
+1. This page. (The canvas is drawn with step 6, before the screens.)
 2. `core/music/core`: the tag reader, grouping, rights, history merge,
    matching; property and fuzz tests; the proofs (Access, Private,
    Rights).
@@ -866,7 +917,8 @@ Each a reviewable pull request, in order:
 5. Import: the screen, tags, the Opus copies, pictures from files.
 6. The Music screen: library, ribbon, now playing, queue; the walk's
    timing targets.
-7. The in-app Subsonic server, tested against the OpenAPI files and,
+7. The in-app Subsonic server over HTTPS on the shared loopback crate
+   (with Passwords' step 1), tested against the OpenAPI files and,
    headless in CI, against Tempus, Feishin and Supersonic; Symfonium by
    hand.
 8. Media controls: Media3 and Android Auto, MPRIS, SMTC, Now Playing;
@@ -879,20 +931,11 @@ Each a reviewable pull request, in order:
 13. Radio Browser and the free catalogues.
 14. Other Subsonic servers as sources.
 15. Casting: Cast, UPnP, Sonos.
-16. Multi-room between Commonty devices; then Sendspin speakers.
-17. CD ripping (optional).
+16. Multi-room between Commonty devices; then Sendspin and Snapcast
+    speakers (their libraries to David first).
+17. CD ripping (optional; its libraries to David first).
 
 ## Open
 
-For David, one at a time:
-
-- Playing while locked: keep the queue's file keys in memory while playing
-  (the design above), or stop when the phone locks.
-- Multi-room speakers beyond Commonty devices: Sendspin only, or also
-  Snapcast (plaintext on the home network).
-- Android Auto: Auto lists only Play-installed apps unless its developer
-  settings are on. Publish the app on Play, or document the developer
-  settings.
-- The libraries above.
-- The Subsonic server over plain HTTP on loopback, or HTTPS with the
-  Passwords authority from the start.
+None open: David answered the five questions on 2026-12-20 (Decided). New
+ones found while building go here.
