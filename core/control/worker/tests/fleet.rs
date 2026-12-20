@@ -1292,9 +1292,9 @@ fn a_members_game_server_and_its_chip_ins() {
         }
         ask_from(&format!("home-{by}"), e, &signer, &key(by), "game-chip-in", c.to_string(), acc, &w.fleet)
     };
-    assert!(chip(&mut engine, 4, 1000, 2 << 30, None).unwrap_err().contains("invited to"), "no list");
-    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(4), std::slice::from_ref(&ravi)))).unwrap_err().contains("invited to"), "his own list");
-    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(2), &[]))).unwrap_err().contains("invited to"), "not on it");
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, None).unwrap_err().contains("no such game server"), "no list");
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(4), std::slice::from_ref(&ravi)))).unwrap_err().contains("no such game server"), "his own list");
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(2), &[]))).unwrap_err().contains("no such game server"), "not on it");
     let e = chip(&mut engine, 9, 1000, 2 << 30, Some(list(&key(2), &[hex::encode(Speaker::public(&key(7)))]))).unwrap_err();
     assert!(e.contains("not-member"), "a guest gives nothing: {e}");
     assert!(chip(&mut engine, 77, 1000, 2 << 30, Some(list(&key(2), std::slice::from_ref(&ravi)))).is_err(), "no member at all");
@@ -1314,4 +1314,7 @@ fn a_members_game_server_and_its_chip_ins() {
     let back: serde_json::Value = serde_json::from_str(&chip(&mut engine, 4, 0, 0, None).unwrap()).unwrap();
     assert_eq!((back["stopped"].as_bool(), back["running"].as_bool()), (Some(true), Some(false)));
     assert!(engine.compute.kept[id].chips.is_empty());
+    // taking back again, or by one who never gave: no such server
+    assert!(chip(&mut engine, 4, 0, 0, None).unwrap_err().contains("no such game server"));
+    assert!(chip(&mut engine, 2, 0, 0, None).is_err(), "nor the owner");
 }

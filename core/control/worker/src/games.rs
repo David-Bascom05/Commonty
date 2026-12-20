@@ -365,7 +365,7 @@ impl Computers {
     /// Whether an order `what` of `id` waits for its box still
     fn waiting(&self, k: &Kept, id: &str, what: &str, now: u64) -> bool {
         self.boxes.get(&k.box_id.to_string()).is_some_and(|o| {
-            o.waiting.iter().filter(|w| w.at.saturating_add(crate::compute::WAIT) > now).any(|w| {
+            o.waiting.iter().filter(|w| w.live(now)).any(|w| {
                 serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
                     v["do"] == what && (v["id"] == id || v["settings"]["id"] == id)
                 })
@@ -373,11 +373,32 @@ impl Computers {
         })
     }
 
-    /// After a box's outcomes: each running game server on other people's
-    /// boxes whose pool no longer covers it stops. Returns whether one did.
+    /// A resize no order waits for now, its outcome unknown or its order
+    /// run out, is settled: kept at the larger of each size (what it was
+    /// charged meanwhile; the disks only grow), so no server stays resizing.
+    /// Returns whether one was.
+    pub fn settle_resizes(&mut self, now: u64) -> bool {
+        let ids: Vec<String> = self.kept.iter().filter(|(id, k)| k.resizing.is_some() && !self.waiting(k, id, "resize", now)).map(|(id, _)| id.clone()).collect();
+        for id in &ids {
+            let k = self.kept.get_mut(id).expect("listed");
+            let b = k.resizing.take().expect("listed");
+            k.res = Res { cpu_millis: k.res.cpu_millis.max(b.res.cpu_millis), memory: k.res.memory.max(b.res.memory) };
+            k.root_bytes = k.root_bytes.max(b.root_bytes);
+            k.home_bytes = k.home_bytes.max(b.home_bytes);
+            if k.failed.is_empty() {
+                k.failed = "its box never said whether it took the resize: kept at the larger size".into();
+            }
+        }
+        !ids.is_empty()
+    }
+
+    /// After a box's outcomes: resizes no longer waited for are settled, and
+    /// each running game server on other people's boxes whose pool no
+    /// longer covers it stops. Returns whether anything changed.
     pub fn settle_games(&mut self, policy: &Policy, now: u64) -> bool {
+        let settled = self.settle_resizes(now);
         let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.kind == KIND_GAME && k.running && !k.ours && k.trashed == 0).map(|(id, _)| id.clone()).collect();
-        let mut any = false;
+        let mut any = settled;
         for id in ids {
             any |= self.stop_if_short(&id, policy, now);
         }
@@ -410,6 +431,7 @@ impl Computers {
     #[allow(clippy::too_many_arguments)]
     pub fn change_game(&mut self, owner: &[u8; 32], member: &str, id: &str, what: &str, size: Option<(u64, u64, u64)>, boxes: &[Candidate], policy: &Policy, now: u64) -> Result<Kept, String> {
         let owner_hex = hex::encode(owner);
+        self.settle_resizes(now);
         let k = self.kept.get(id).filter(|k| k.owner == owner_hex && k.kind == KIND_GAME).cloned().ok_or("no game server of yours by that id")?;
         match what {
             "start" | "restart" if !k.running && k.trashed == 0 && !k.unmade && !k.purging => {
@@ -428,16 +450,8 @@ impl Computers {
                 if root_bytes < k.root_bytes || home_bytes < k.home_bytes {
                     return Err("a disk only grows".into());
                 }
-                // a resize never answered (run out, or its outcome unknown)
-                // stays held with this one: the larger of every size
-                let mut before = Before { res: k.res, root_bytes: k.root_bytes, home_bytes: k.home_bytes };
-                if let Some(b) = k.resizing {
-                    before = Before {
-                        res: Res { cpu_millis: b.res.cpu_millis.max(k.res.cpu_millis), memory: b.res.memory.max(k.res.memory) },
-                        root_bytes: b.root_bytes.max(k.root_bytes),
-                        home_bytes: b.home_bytes.max(k.home_bytes),
-                    };
-                }
+                // a resize never answered was settled above, at the larger size
+                let before = Before { res: k.res, root_bytes: k.root_bytes, home_bytes: k.home_bytes };
                 let to = Kept { res: Res { cpu_millis, memory }, root_bytes, home_bytes, resizing: Some(before), ..k.clone() };
                 if to.running {
                     self.admit_game(id, &to, boxes, policy)?;
@@ -454,7 +468,7 @@ impl Computers {
                 // a running one is restarted to its new size at once: it
                 // never runs at one size while charged for another
                 let orders = if to.running { 3 } else { 1 };
-                let waiting = self.boxes.get(&to.box_id.to_string()).map_or(0, |o| o.waiting.iter().filter(|w| w.at.saturating_add(crate::compute::WAIT) > now).count());
+                let waiting = self.boxes.get(&to.box_id.to_string()).map_or(0, |o| o.waiting.iter().filter(|w| w.live(now)).count());
                 if waiting + orders > crate::compute::MOST_WAITING {
                     return Err("that box has as many orders waiting as it takes; try again later".into());
                 }
@@ -495,9 +509,13 @@ impl Computers {
         }
         // one answer for a server that is not there and one the asker may
         // not reach: nobody learns of a server they were not invited to
-        let unknown = || "no such game server you are invited to".to_string();
+        let unknown = || "no such game server".to_string();
         let (id, mut k) = self.games_of(owner).find(|(_, k)| k.name == name).map(|(id, k)| (id.clone(), k.clone())).ok_or_else(unknown)?;
         let now_given = k.chips.get(giver).copied();
+        // taking back is a giver's alone: anyone else hears of no server
+        if now_given.is_none() && amount == Res::default() {
+            return Err(unknown());
+        }
         if now_given.is_some_and(|g| amount.within(g)) {
             // taking back what one gave needs nothing more
             if amount == Res::default() {
@@ -904,8 +922,13 @@ mod tests {
         let r = orders(&c, 5, 0)[0].0;
         c.outcomes(5, &[crate::compute::Done { seq: r, error: Some("outcome unknown: timed out".into()), unknown: true }]).unwrap();
         let k = &c.kept[id];
-        assert!(k.resizing.is_some() && !k.resize_failed && k.res.memory == 4 * GIB, "unknown: both sizes held");
+        assert!(k.resizing.is_some() && !k.resize_failed && k.res.memory == 4 * GIB, "unknown: no refusal, both sizes held");
         assert_eq!(k.held(), Res { cpu_millis: 2000, memory: 4 * GIB });
+        // settled at the larger of each: never left resizing
+        assert!(c.settle_games(&p, 102));
+        let k = &c.kept[id];
+        assert_eq!((k.resizing, k.res, k.home_bytes), (None, Res { cpu_millis: 2000, memory: 4 * GIB }, 12 * GIB));
+        assert!(!k.resize_failed && k.failed.contains("unknown"));
         let mut other = c.clone();
         other.kept.insert("1123456789abcdef".into(), Kept { name: "dev".into(), kind: crate::compute::KIND_COMPUTER.into(), res: Res { cpu_millis: 250, memory: GIB / 2 }, running: false, ..k.clone() });
         assert!(other.change_game(&A, "alice", id, "start", None, &[fleet.clone()], &p, 103).unwrap_err().contains("allowance"));
@@ -916,9 +939,91 @@ mod tests {
         // its order runs out unanswered: a new resize is not held up by it
         assert!(c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 28 * GIB)), &[fleet.clone()], &p, 105).unwrap_err().contains("under way"));
         let later = 104 + crate::compute::WAIT + 1;
+        let mut ran_out = c.clone();
+        ran_out.forget(later);
+        let k = &ran_out.kept[id];
+        assert_eq!((k.resizing, k.res, ran_out.pending(id, k)), (None, Res { cpu_millis: 2000, memory: 4 * GIB }, None), "its order ran out: settled");
         assert!(c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 28 * GIB)), &[fleet.clone()], &p, later).is_ok());
         assert_eq!(c.kept[id].held(), Res { cpu_millis: 2000, memory: 4 * GIB });
-        assert!(!c.settle_games(&p, later), "stopped: nothing to settle");
+        assert!(!c.settle_games(&p, later), "its resize waits: nothing to settle");
+    }
+
+    // a stop that taking back or a ban made waits for its box however
+    // long; nothing else outlives WAIT
+    #[test]
+    fn a_revocations_stop_never_runs_out() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let fleet = cand(5, false, true);
+        let id = "0123456789abcdef";
+        let (a, b) = (hex::encode(A), hex::encode(B));
+        let thing = crate::network::game_thing(&a, "craft");
+        c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 4 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "stop", None, &[fleet.clone()], &p, 101).unwrap();
+        c.change_game(&A, "alice", id, "resize", Some((3000, 6 * GIB, 16 * GIB)), &[fleet.clone()], &p, 101).unwrap();
+        ack(&mut c, 5);
+        c.chip_in(&b, &thing, Res { cpu_millis: 1000, memory: 2 * GIB }, |_| Ok(1), &p, 102).unwrap();
+        c.change_game(&A, "alice", id, "start", None, &[fleet.clone()], &p, 102).unwrap();
+        ack(&mut c, 5);
+        // the box's orders full, then bob is banned: the stop is recorded all the same
+        while c.push(5, &fleet.key, serde_json::json!({ "do": "start", "id": "1123456789abcdef" }), 103).is_ok() {}
+        assert!(c.drop_chips(|g| g != b, &p, 103));
+        assert!(!c.kept[id].running);
+        let later = 103 + crate::compute::WAIT + 1;
+        c.forget(later);
+        let left = orders(&c, 5, 0);
+        assert_eq!(left.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>(), [serde_json::json!({ "do": "stop", "id": id })]);
+        assert_eq!(c.pending(id, &c.kept[id]).as_deref(), Some("stop"));
+        // taken by its box, it goes
+        ack(&mut c, 5);
+        assert!(orders(&c, 5, 0).is_empty());
+    }
+
+    // a game server mid-resize on its owner's box holds the larger size in
+    // the pin share that computers' placement reads too
+    #[test]
+    fn a_resize_holds_the_pin_share_for_computers() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let mut mine = cand(6, true, false);
+        mine.capabilities = vec!["compute".into(), "compute-cpu:10000".into(), "compute-memory:20480".into()];
+        let id = "0123456789abcdef";
+        let only = GameAsk { place: "myHardwareOnly".into(), cpu_millis: 5000, memory: 2 * GIB, ..ask(id, "craft") };
+        c.create_game(&A, "alice", &only, &mine, 100).unwrap();
+        ack(&mut c, 6);
+        c.change_game(&A, "alice", id, "stop", None, &[mine.clone()], &p, 101).unwrap();
+        ack(&mut c, 6);
+        // 60% of 10 cores is 6: shrunk to one core, it holds 5 till its box answers
+        c.change_game(&A, "alice", id, "resize", Some((1000, 2 * GIB, 16 * GIB)), &[mine.clone()], &p, 102).unwrap();
+        let comp = crate::compute::Ask {
+            id: "1123456789abcdef".into(), name: "dev".into(), os: "nixos".into(), image: None, cpu_millis: 2000, memory: GIB,
+            root_bytes: 8 * GIB, home_bytes: GIB, place: "myHardwareOnly".into(), user: "dana".into(), ssh_keys: vec![SSH.into()],
+        };
+        assert!(c.choose(&hex::encode(A), &comp, std::slice::from_ref(&mine), &p).unwrap_err().contains("fleet share"));
+        let (room, _) = c.room(&hex::encode(A), true, "nixos", std::slice::from_ref(&mine), &p).unwrap();
+        assert_eq!(room.cpu_millis, 1000);
+    }
+
+    // taking back is the giver's alone: one who gave nothing, invited or
+    // not, hears what a server that is not there says
+    #[test]
+    fn only_a_giver_takes_back() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let fleet = cand(5, false, true);
+        let a = hex::encode(A);
+        c.create_game(&A, "alice", &ask("0123456789abcdef", "craft"), &fleet, 100).unwrap();
+        let thing = crate::network::game_thing(&a, "craft");
+        let none = c.chip_in(&hex::encode(B), &crate::network::game_thing(&a, "nothing"), Res::default(), |_| Ok(1), &p, 101).unwrap_err();
+        assert_eq!(none, "no such game server");
+        for who in [B, C, [9; 32]] {
+            let e = c.chip_in(&hex::encode(who), &thing, Res::default(), |_| Ok(1), &p, 101).unwrap_err();
+            assert_eq!(e, none, "invited, never gave");
+            let e = c.chip_in(&hex::encode(who), &thing, Res::default(), |_| Err("not invited".into()), &p, 101).unwrap_err();
+            assert_eq!(e, none, "not invited");
+        }
+        assert!(c.kept["0123456789abcdef"].chips.is_empty());
     }
 
     #[test]

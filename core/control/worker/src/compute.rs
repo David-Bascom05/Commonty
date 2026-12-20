@@ -238,6 +238,16 @@ pub struct Waiting {
     pub seq: u64,
     pub at: u64,
     pub order: String,
+    /// a stop a revocation made: it waits until its box takes it, however
+    /// long that is, so what was revoked never runs again unseen
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub durable: bool,
+}
+impl Waiting {
+    /// whether it still waits for its box at `now`
+    pub fn live(&self, now: u64) -> bool {
+        self.durable || self.at.saturating_add(WAIT) > now
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -452,7 +462,7 @@ impl Computers {
                     .kept
                     .values()
                     .filter(|k| k.box_id == b.id && k.mine_only && k.trashed == 0)
-                    .fold(Res::default(), |r, k| r.add(k.res));
+                    .fold(Res::default(), |r, k| r.add(k.held()));
                 let limit = Res { cpu_millis: cap.cpu_millis * policy.pin_percent.min(100) / 100, memory: cap.memory / 100 * policy.pin_percent.min(100) };
                 if !pinned.add(ask.res()).within(limit) {
                     why = "your boxes keep their fleet share: no room for more on My hardware only";
@@ -493,7 +503,7 @@ impl Computers {
                     .kept
                     .values()
                     .filter(|k| k.box_id == b.id && k.mine_only && k.trashed == 0)
-                    .fold(Res::default(), |r, k| r.add(k.res));
+                    .fold(Res::default(), |r, k| r.add(k.held()));
                 let limit = Res { cpu_millis: cap.cpu_millis * policy.pin_percent.min(100) / 100, memory: cap.memory / 100 * policy.pin_percent.min(100) };
                 free = min(free, less(limit, pinned));
             }
@@ -514,11 +524,11 @@ impl Computers {
 
     pub(crate) fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
         let orders = self.boxes.entry(box_id.to_string()).or_default();
-        orders.waiting.retain(|w| w.at.saturating_add(WAIT) > now);
+        orders.waiting.retain(|w| w.live(now));
         if orders.waiting.len() >= MOST_WAITING {
             return Err("that box has as many orders waiting as it takes; try again later".into());
         }
-        self.push_anyway(box_id, box_key, order, now);
+        self.push_with(box_id, box_key, order, false, now);
         Ok(())
     }
 
@@ -526,12 +536,16 @@ impl Computers {
     /// chip-in taken back makes (one for each server that was running, so
     /// still bounded)
     pub(crate) fn push_anyway(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) {
+        self.push_with(box_id, box_key, order, true, now);
+    }
+
+    fn push_with(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, durable: bool, now: u64) {
         let orders = self.boxes.entry(box_id.to_string()).or_default();
-        orders.waiting.retain(|w| w.at.saturating_add(WAIT) > now);
+        orders.waiting.retain(|w| w.live(now));
         // never below a thousand a second of the clock: a state that went
         // back (a lost update) never gives a count out twice
         orders.seq = orders.seq.saturating_add(1).max(now.saturating_mul(1000));
-        orders.waiting.push(Waiting { seq: orders.seq, at: now, order: order.to_string() });
+        orders.waiting.push(Waiting { seq: orders.seq, at: now, order: order.to_string(), durable });
         self.changed.insert(box_key.to_string());
     }
 
@@ -709,7 +723,7 @@ impl Computers {
             "restart" | "rebuild" if k.unmade => return Err("its box could not make it: delete it and make another".into()),
             // stopped and started again, as one ask
             "restart" => {
-                let waiting = self.boxes.get(&k.box_id.to_string()).map_or(0, |o| o.waiting.iter().filter(|w| w.at.saturating_add(WAIT) > now).count());
+                let waiting = self.boxes.get(&k.box_id.to_string()).map_or(0, |o| o.waiting.iter().filter(|w| w.live(now)).count());
                 if waiting + 2 > MOST_WAITING {
                     return Err("that box has as many orders waiting as it takes; try again later".into());
                 }
@@ -753,7 +767,7 @@ impl Computers {
         orders
             .waiting
             .iter()
-            .filter(|w| w.seq > after && w.at.saturating_add(WAIT) > now)
+            .filter(|w| w.seq > after && w.live(now))
             .take(MOST_ANSWER)
             .map(|w| {
                 Envelope {
@@ -775,9 +789,20 @@ impl Computers {
     /// Computers on a box out of placement stay kept (its owner may bring it
     /// back); orders past waiting go
     pub fn forget(&mut self, now: u64) {
-        for o in self.boxes.values_mut() {
-            o.waiting.retain(|w| w.at.saturating_add(WAIT) > now);
+        let kept = &self.kept;
+        for (b, o) in self.boxes.iter_mut() {
+            o.waiting.retain(|w| w.live(now));
+            // a stop that waits for good goes once its server is no longer
+            // kept on that box (purged, or never made there)
+            o.waiting.retain(|w| {
+                !w.durable
+                    || serde_json::from_str::<serde_json::Value>(&w.order)
+                        .ok()
+                        .and_then(|v| v["id"].as_str().map(String::from))
+                        .is_some_and(|id| kept.get(&id).is_some_and(|k| k.box_id.to_string() == *b))
+            });
         }
+        self.settle_resizes(now);
         self.boxes.retain(|_, o| !o.waiting.is_empty() || o.seq != 0);
     }
 }
