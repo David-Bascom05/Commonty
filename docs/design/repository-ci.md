@@ -134,6 +134,12 @@ What changes in coverage:
   QEMU 256 MiB of the job's memory over Windows' RAM, its attempt unit sat
   at `MemoryMax` and Windows barely ran (5 minutes of CPU in the job's 30);
   a Windows guest's QEMU now has 768 MiB (`vm.rs`, `WINDOWS_OVERHEAD_MIB`).
+  On AMD the image still took 89 minutes to install and the job did not
+  finish in 30: Windows 11 Enterprise starts its own hypervisor for VBS
+  when it sees VMX or SVM, one more level. Windows guests now get no
+  VMX/SVM and Hyper-V's enlightenments (`vm.rs`, `WINDOWS_CPU`, and the
+  image builders): on an EPYC 7763 the image installs in 16 minutes and
+  the job takes a minute, as on Intel.
 
 ## Storage verification strategy
 

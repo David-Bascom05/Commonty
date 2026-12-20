@@ -102,6 +102,19 @@ or drop a pinned home (the `pins::` and `pin_tests` tests). The phone in storage
 the pins; recovered from the key, it needs protected admission, which the
 test's one home cannot give, so its saves wait, by design.
 
+On GitHub's runners the catch-up then took 1 to 13 s by machine (over the
+bound on a Xeon 8370C), and grew each week. Tracing the phone's requests
+(2026-12-20): every sync worked out every stripe's keep record (a dozen
+requests a stripe), the recovery inventory asked every box for every
+commit already in the device's journal, and a pending ciphertext
+verification batch read pieces for as long as its batch allowed; a box
+answers one request at a time, so threads did not help. A sync now signs
+keep records only for stripes changed since its last pass (all of them
+hourly, or when a box goes or comes back, or the account changes), reads
+journaled commits locally, and gives verification a one-second slice
+(`a_sync_works_out_keep_records_only_for_what_changed`,
+`journaled_commits_are_not_read_from_the_boxes_again`).
+
 Homes are fully automatic (David, 2026-12-19): protection takes each box's
 home from the homes the boxes work out from what they see of each other
 (`homes.rs`, `Client::set_observed_homes`; addresses.md, Homes), never the
