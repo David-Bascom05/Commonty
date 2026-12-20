@@ -113,6 +113,10 @@ jobs:
           DRY: ${{ github.event_name == 'workflow_dispatch' && '--dry-run' || '' }}
         run: |
           set -euo pipefail
+          if [ ! -f .github/release/workers.py ] || [ ! -f fleet/workers.json ]; then
+            echo "$REV predates the release train: no Worker deployed" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # shellcheck disable=SC2086 # DRY is one flag or nothing
           python3 -u .github/release/workers.py deploy --rev "$REV" $DRY | tee -a "$GITHUB_STEP_SUMMARY"
 
