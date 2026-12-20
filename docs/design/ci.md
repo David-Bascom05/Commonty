@@ -641,7 +641,8 @@ Decided 2026-12-09. `app.yml`, `os.yml` and `proofs.yml` start on every pull
 request and merge, with no path filter. Their `changes` job
 (`.github/changes.py`) says which jobs the change needs, and one gate job is
 the result of the whole workflow: it passes when every job passed or was
-skipped, so a change a workflow has nothing to do for still gets a green gate.
+skipped as not needed, so a change a workflow has nothing to do for still gets
+a green gate. A push to main needs everything (Linux first, below).
 A newer push to a pull request cancels its older run; merges to main, tags and
 dispatches are never cancelled. Rust and Lean caches are written by main's
 runs only and read by every run. All of them must fit in the 10 GB GitHub
@@ -677,6 +678,86 @@ gh api 'repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?per_page=100
   --jq '.check_runs[] | select((.name | endswith("-required")) or .name == "cargo-deny")
         | [.name, .status, .conclusion] | @tsv'
 ```
+
+### Linux first, and only what a change needs
+
+Decided by David 2026-12-20: "Linux first, and gate tests by what actually
+needs to run." Mac runners are few and main requires up-to-date branches, so
+every merge restarts every other pull request's run; a Mac or Windows run a
+change does not need, or one a Linux failure makes pointless, holds a scarce
+runner for nothing.
+
+- Linux first. In `app.yml` Linux's cargo tests (`linux`), the walk (`walk`)
+  and the Android build (`android`) start at once, side by side. Windows and
+  the two Macs (`platforms`) `needs:` all three and start only if they
+  passed. The walk failed 12 of the 14 failed pull request runs of
+  2026-12-18 to 20, and Windows and the Macs ran to the end for nothing.
+- A pull request runs `platforms` only when `.github/changes.py` says the
+  change needs it (`platforms=true`); main always runs it.
+- A push to main runs every job of `app.yml`, `os.yml` and `proofs.yml`,
+  whatever changed: `changes.py` returns everything for a push to
+  `refs/heads/main` and the workflows pass no base for it. Main also bundles
+  Linux's packages and installs them clean (`bundle`, `linux-clean`), as a
+  pull request that changes the packaging does. Tags and dispatches run
+  everything too.
+- A tree a pull request already tested and passed is not tested again by the
+  merge, per job: each passing job leaves a `proven-app-<tree>-<job>`
+  artifact (`linux`, `walk`, `platforms`, `android`), and main's run of that
+  same tree builds that job's tests without running them (cache mode). A
+  pull request that ran Linux alone proves Linux alone: the merge runs
+  Windows and the Macs in full.
+- `app-required` is the run's result. A job counts when it passed, or when
+  it was skipped and the changes job's plan (`run_<job>=false`) said it was
+  not needed. A needed job that was skipped, a failed or cancelled one, or a
+  push to main whose plan left anything out fails it; on main it also says
+  "main is red": that commit's app cannot be released. The release gate
+  (`commonty releases checks`, `core/cli/src/releases/checks.rs`) holds to
+  the push-to-main runs, so it requires every system green on the released
+  commit.
+- A newer push to a pull request cancels its older run (`concurrency`,
+  `cancel-in-progress` for `pull_request` only); runs for main, tags and
+  dispatches have one group per commit and are never cancelled.
+
+What a pull request needs (`.github/changes.py`, tests in
+`.github/tests/test_changes.py`, run by every app run's changes job):
+
+```
+no app job    docs (*.md), Workers other than mail, box-only files (os/,
+              *.nix outside app/): app, platforms, android and packaging
+              all skip
+Linux only    app/web, app/isolation, app/site (pages, styles, scripts,
+              the same bytes everywhere; only Linux drives a window),
+              app/check-native-ui.sh, app/tauri/src/walk_layout.js,
+              the walk's Rust (app/tauri/src/walk*.rs) unless a file of it
+              has code for Linux, Windows or macOS alone,
+              fleet/fleet.json (compiled in as it is), workers/mail (the
+              e2e test runs it under node), app/clean-linux-video.sh,
+              app/package.nix, app/git-site.nix, app/android*
+every system  .github/changes.py and its tests, .github/workflows/app.yml,
+              Cargo.toml and Cargo.lock, all of app/tauri but the walk,
+              any crate's Cargo.toml or build.rs, any other non-Rust file
+              in a crate the app builds (a fixture may be read with other
+              line endings), any path not listed here
+Rust in the   every system when, before or after the change:
+app's other     - the crate has code for one desktop system anywhere
+crates            (cfg windows/unix/target_os linux|macos|windows/...;
+                  cfg android or desktop is the same on all three)
+                - the file uses the file system, paths, processes, the
+                  environment, sockets, clocks, line endings, unsafe or
+                  foreign code (std::fs, Path, Command, env::, tempfile,
+                  Instant, "\r", ...)
+                - a changed line declares something other crates use
+                  (pub, impl, #[derive], macro_rules!): one system's code
+                  elsewhere may call it
+              otherwise Linux only
+android       the Android crates' closure, Cargo files, app.yml
+packaging     tauri.conf.json, app/tauri/Cargo.toml,
+              app/clean-linux-video.sh, app.yml
+```
+
+The rules lean to running: a path they do not know needs every system. What
+they can still miss (a pure crate's body change that only one system's tests
+show) fails on main, loudly, before any release.
 
 ## VM tests of this repository
 
