@@ -1501,7 +1501,9 @@ mod tests {
             assert!(began.elapsed() < std::time::Duration::from_millis(50));
         }
         d.locking.fetch_sub(1, Ordering::SeqCst);
-        for write in [true] {
+        // what does queue on the state: a change, and a call that needs the
+        // client itself
+        for home in [false, true] {
             let pause = Arc::new(std::sync::Barrier::new(2));
             *d.before_client_lock.lock().unwrap() = Some(pause.clone());
             // Another request holds the state while this call passes its
@@ -1510,10 +1512,10 @@ mod tests {
             let held = d.inner();
             let queued = d.clone();
             let waiter = std::thread::spawn(move || {
-                if write {
-                    queued.with_client_mut(|_| Ok("ran"))
+                if home {
+                    queued.with_client_home(|_| Ok("ran"))
                 } else {
-                    queued.with_client(|_| Ok("ran"))
+                    queued.with_client_mut(|_| Ok("ran"))
                 }
             });
             pause.wait();
