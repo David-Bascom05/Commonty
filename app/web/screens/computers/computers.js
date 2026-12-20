@@ -133,7 +133,7 @@ function settle(c) {
 // why the last list did not come, said on the page over the last one kept
 let listError = null;
 
-function take(r) {
+function adopt(r) {
   known = r.computers.filter((c) => (c.kind ?? "computer") === "computer");
   room = r.room ?? null;
   if (Array.isArray(r.images) && r.images.length) images = r.images;
@@ -143,7 +143,7 @@ async function load() {
   let r;
   try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); throw e; }
   listError = r.error ?? null;
-  take(r);
+  adopt(r);
   for (const id of doing.keys()) {
     const c = known.find((x) => x.id === id);
     if (c) settle(c); else doing.delete(id);
@@ -320,7 +320,7 @@ export const computers = {
     // else the one kept from before; the controller asked behind
     if (known) draw(known);
     else {
-      ask({ do: "known" }).then((r) => { if (r && !known) { take(r); draw(known); } }).catch(() => {});
+      ask({ do: "known" }).then((r) => { if (r && !known) { adopt(r); draw(known); } }).catch(() => {});
     }
     again();
     clearInterval(ticker);
