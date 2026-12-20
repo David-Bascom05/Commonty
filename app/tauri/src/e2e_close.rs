@@ -170,6 +170,9 @@ fn closed_restored_closed_again_then_erased_everywhere_with_the_name_kept() {
     laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
     laptop.test_sign_up(z(PIN)).unwrap();
     laptop.save_locked("david.txt", b"david's").unwrap();
+    // a lock and an unlock: what was saved is on the boxes
+    laptop.lock(Why::Asked);
+    laptop.unlock(Some(PIN)).unwrap();
     let invite = laptop.test_invite(Some("ann@example.org"));
     let phone = w.device("phone");
     phone.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
@@ -177,6 +180,8 @@ fn closed_restored_closed_again_then_erased_everywhere_with_the_name_kept() {
     let storage = Keys::from_recovery(&recovery).unwrap().owner();
     phone.save_locked("notes.txt", b"ann's notes").unwrap();
     phone.save_locked("photos/2026/beach.jpg", b"a photo").unwrap();
+    phone.lock(Why::Asked);
+    phone.unlock(Some(PIN)).unwrap();
     // a second device of ann's, approved by the phone: the one later stolen
     let tablet = w.device("tablet");
     let joining = tablet.sign_in(&SignIn::Join { name: "ann".into(), pin: z(PIN) }).unwrap().joining.unwrap();
