@@ -1,7 +1,6 @@
 use commonty_storage::boxes::{PieceStore, Scoped};
 use commonty_storage::cli::main_with;
 use commonty_storage::client::{Access, Client};
-use commonty_storage::keys::KeySigner;
 use commonty_storage::Error;
 use commonty_storage_net::arbiter::Worker;
 use commonty_storage_net::config::place_id;
@@ -604,7 +603,7 @@ fn main() -> ExitCode {
             let (homes, named) = match book {
                 Some(mut b) => {
                     b.keep_only(&keys);
-                    (b.homes_of(&keys, commonty_storage_net::wire::now()), b.named)
+                    (b.homes_of(&keys, &keys, commonty_storage_net::wire::now()), b.named)
                 }
                 None => {
                     eprintln!("commonty-storage: the reach book, not heard from any box");

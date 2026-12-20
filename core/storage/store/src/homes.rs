@@ -11,7 +11,13 @@
 // - a box cannot place itself: `saw` and `same` count only from an observer
 //   that is neither of the boxes they name; `with` makes only its observer
 //   less independent;
-// - a box no observer saw is in the shared unknown home, never one of its own.
+// - a box no observer saw is in the shared unknown home, never one of its own;
+// - a group of boxes is a home of its own only when a trusted observer
+//   outside it saw one of them (the boxes the fleet's owner named, or the
+//   owner's own boxes, as the caller says). Boxes seen only by untrusted
+//   boxes, each other included, are in the shared unknown home: boxes that
+//   vouch for each other cannot pass for separate homes, so a lie can merge
+//   homes but never split one.
 //
 // This is the one source of homes: placement, repair and protection all read
 // it, and the owner's own name for a home (locate::Named) only overrides it.
@@ -65,7 +71,7 @@ pub fn message(kind: Kind, observer: &Key, a: &Key, b: Option<&Key>, at: u64) ->
             "commonty home same v1\n{}\n{}\n{}\n{at}",
             hex(observer),
             hex(a),
-            b.map(hex).unwrap_or_default()
+            b.map(|b| hex(b)).unwrap_or_default()
         ),
         Kind::With => format!("commonty home with v1\n{}\n{}\n{at}", hex(observer), hex(a)),
     }
@@ -174,9 +180,9 @@ pub fn newest(statements: impl IntoIterator<Item = Statement>, t: u64, most: usi
 }
 
 // Each listed box's home: an opaque id shared by boxes linked by statements,
-// "unknown" for a box no observer saw. Every node computes the same from
-// the same statements.
-pub fn compute(statements: &[Statement], listed: &BTreeSet<Key>, t: u64) -> BTreeMap<Key, String> {
+// "unknown" for a group no trusted observer outside it saw. Every node
+// computes the same from the same statements and the same trusted set.
+pub fn compute(statements: &[Statement], listed: &BTreeSet<Key>, trusted: &BTreeSet<Key>, t: u64) -> BTreeMap<Key, String> {
     let mut parent: BTreeMap<Key, Key> = listed.iter().map(|k| (*k, *k)).collect();
     fn root(parent: &mut BTreeMap<Key, Key>, k: Key) -> Key {
         let mut r = k;
@@ -191,7 +197,7 @@ pub fn compute(statements: &[Statement], listed: &BTreeSet<Key>, t: u64) -> BTre
         }
         r
     }
-    let mut join = |parent: &mut BTreeMap<Key, Key>, x: Key, y: Key| {
+    let join = |parent: &mut BTreeMap<Key, Key>, x: Key, y: Key| {
         let (rx, ry) = (root(parent, x), root(parent, y));
         if rx != ry {
             // the smaller key stands for the group: the same whatever order
@@ -199,23 +205,30 @@ pub fn compute(statements: &[Statement], listed: &BTreeSet<Key>, t: u64) -> BTre
             parent.insert(hi, lo);
         }
     };
-    let mut observed: BTreeSet<Key> = BTreeSet::new();
-    for s in keep(statements.iter().cloned(), listed, t, usize::MAX) {
+    // every statement merges (merging is always safe); who saw whom is
+    // kept, to be judged once the groups are known
+    let kept = keep(statements.iter().cloned(), listed, t, usize::MAX);
+    let mut seen_by: Vec<(Key, Key)> = Vec::new();
+    for s in &kept {
         match s.kind {
-            Kind::Saw => {
-                observed.insert(s.a);
-            }
+            Kind::Saw => seen_by.push((s.a, s.observer)),
             Kind::Same => {
                 let b = s.b.unwrap_or(s.a);
-                observed.insert(s.a);
-                observed.insert(b);
+                seen_by.push((s.a, s.observer));
+                seen_by.push((b, s.observer));
                 join(&mut parent, s.a, b);
             }
             Kind::With => {
-                observed.insert(s.a);
-                observed.insert(s.observer);
+                seen_by.push((s.a, s.observer));
                 join(&mut parent, s.a, s.observer);
             }
+        }
+    }
+    // a group is observed when a trusted observer outside it saw a member
+    let mut observed: BTreeSet<Key> = BTreeSet::new();
+    for (a, by) in seen_by {
+        if trusted.contains(&by) && root(&mut parent, a) != root(&mut parent, by) {
+            observed.insert(a);
         }
     }
     let mut groups: BTreeMap<Key, Vec<Key>> = BTreeMap::new();
@@ -225,7 +238,7 @@ pub fn compute(statements: &[Statement], listed: &BTreeSet<Key>, t: u64) -> BTre
     }
     let mut out = BTreeMap::new();
     for (r, members) in groups {
-        // a group counts as a home once any of it was observed
+        // a group counts as a home once a trusted outsider saw any of it
         let seen = members.iter().any(|m| observed.contains(m));
         let id = if seen {
             format!("obs:{}", &hex(blake3::hash(&r).as_bytes())[..16])
@@ -237,6 +250,45 @@ pub fn compute(statements: &[Statement], listed: &BTreeSet<Key>, t: u64) -> BTre
         }
     }
     out
+}
+
+// Where `want` copies of one thing go (docs/design/addresses.md, Copies
+// across homes): a fixed function of the boxes, their homes and the copy's
+// random id, so every box and device that holds the same book computes the
+// same answer, offline too, and nothing is asked of a Worker. Each box is
+// ranked by a hash of the id and its key; the best-ranked box of each home
+// comes first, the homes in the order of their best box, then the rest by
+// rank. The shared unknown home is one home. `fits` leaves out a box that
+// has no room or will not take it (each box applies its own rules), so the
+// copy is placed around it.
+pub fn place(copy: &[u8; 32], want: usize, homes: &BTreeMap<Key, String>, fits: &dyn Fn(&Key) -> bool) -> Vec<Key> {
+    let rank = |k: &Key| {
+        let mut h = blake3::Hasher::new_derive_key("commonty place copy v1");
+        h.update(copy);
+        h.update(k);
+        *h.finalize().as_bytes()
+    };
+    let mut boxes: Vec<(&Key, &String, [u8; 32])> = homes.iter().filter(|(k, _)| fits(k)).map(|(k, h)| (k, h, rank(k))).collect();
+    boxes.sort_by(|a, b| a.2.cmp(&b.2).then(a.0.cmp(b.0)));
+    let mut out: Vec<Key> = Vec::new();
+    let mut used: BTreeSet<&String> = BTreeSet::new();
+    for (k, h, _) in &boxes {
+        if out.len() < want && used.insert(*h) {
+            out.push(**k);
+        }
+    }
+    for (k, _, _) in &boxes {
+        if out.len() < want && !out.contains(k) {
+            out.push(**k);
+        }
+    }
+    out
+}
+
+// How many homes the copies are in: below two, "reduced redundancy: every
+// copy in one home", the boxes' and the app's to say
+pub fn homes_used(copies: &[Key], homes: &BTreeMap<Key, String>) -> usize {
+    copies.iter().filter_map(|k| homes.get(k)).collect::<BTreeSet<_>>().len()
 }
 
 #[cfg(test)]
@@ -269,7 +321,7 @@ mod tests {
             say(Kind::With, 4, 5, None, t),
             say(Kind::Saw, 1, 4, None, t),
         ];
-        let h = compute(&s, &all(6), t);
+        let h = compute(&s, &all(6), &all(6), t);
         assert_eq!(h[&pk(1)], h[&pk(2)]);
         assert_ne!(h[&pk(1)], h[&pk(3)]);
         assert_eq!(h[&pk(4)], h[&pk(5)]);
@@ -279,7 +331,7 @@ mod tests {
         // the same from the statements in any order
         let mut r = s.clone();
         r.reverse();
-        assert_eq!(compute(&r, &all(6), t), h);
+        assert_eq!(compute(&r, &all(6), &all(6), t), h);
     }
 
     // a box cannot place itself or split anything: what it says of itself
@@ -289,7 +341,7 @@ mod tests {
         let t = 10_000_000;
         // box 1 says it saw itself, and that it and 2 are one address
         let selfish = [say(Kind::Saw, 1, 1, None, t), say(Kind::Same, 1, 1, Some(2), t)];
-        let h = compute(&selfish, &all(2), t);
+        let h = compute(&selfish, &all(2), &all(2), t);
         assert_eq!((h[&pk(1)].as_str(), h[&pk(2)].as_str()), (UNKNOWN, UNKNOWN));
         // a statement another key signed, from the future, too old, or of a
         // box the list does not name
@@ -299,14 +351,14 @@ mod tests {
         let ahead = say(Kind::Saw, 3, 1, None, t + AHEAD + 1);
         let stranger = say(Kind::Saw, 9, 1, None, t);
         for s in [forged, stale, ahead, stranger] {
-            assert_eq!(compute(&[s], &all(3), t)[&pk(1)], UNKNOWN);
+            assert_eq!(compute(&[s], &all(3), &all(3), t)[&pk(1)], UNKNOWN);
         }
         // seen apart by honest boxes, merged by a liar: one home, never two
         let honest = [say(Kind::Saw, 3, 1, None, t), say(Kind::Saw, 3, 2, None, t)];
-        let h = compute(&honest, &all(3), t);
+        let h = compute(&honest, &all(3), &all(3), t);
         assert_ne!(h[&pk(1)], h[&pk(2)]);
         let lie = say(Kind::Same, 3, 1, Some(2), t);
-        let h = compute(&[honest[0].clone(), honest[1].clone(), lie], &all(3), t);
+        let h = compute(&[honest[0].clone(), honest[1].clone(), lie], &all(3), &all(3), t);
         assert_eq!(h[&pk(1)], h[&pk(2)]);
     }
 
@@ -335,5 +387,71 @@ mod tests {
         assert!(newer.a < newer.b.unwrap(), "the pair in order");
         let many: Vec<_> = (0..5).map(|i| say(Kind::Saw, 3, 1 + (i % 2), None, t - i as u64)).collect();
         assert_eq!(keep(many, &all(3), t, 1).len(), 1);
+    }
+
+    // copies go to as many homes as there are before a second goes into
+    // any; the answer is the same for anyone with the same book, and a box
+    // that will not take it is placed around
+    #[test]
+    fn copies_spread_over_homes_the_same_for_everyone() {
+        let homes: BTreeMap<Key, String> = [(1, "a"), (2, "a"), (3, "a"), (4, "b"), (5, UNKNOWN), (6, UNKNOWN)]
+            .into_iter()
+            .map(|(n, h)| (pk(n), h.to_string()))
+            .collect();
+        for c in 0..50u8 {
+            let id = [c; 32];
+            let three = place(&id, 3, &homes, &|_| true);
+            assert_eq!(three.len(), 3);
+            assert_eq!(homes_used(&three, &homes), 3, "one copy a home first");
+            assert_eq!(place(&id, 3, &homes, &|_| true), three, "the same every time");
+            let more = place(&id, 5, &homes, &|_| true);
+            assert_eq!(&more[..3], &three[..], "more copies keep the first ones");
+            let refused = three[0];
+            let around = place(&id, 3, &homes, &|k| *k != refused);
+            assert!(!around.contains(&refused) && around.len() == 3);
+        }
+        // the copies of different things land on different boxes
+        let firsts: BTreeSet<Key> = (0..50u8).map(|c| place(&[c; 32], 1, &homes, &|_| true)[0]).collect();
+        assert!(firsts.len() >= 4, "{}", firsts.len());
+        assert!(place(&[0; 32], 2, &BTreeMap::new(), &|_| true).is_empty());
+    }
+
+    // boxes an untrusted party runs vouch for each other: each saw the
+    // others, none said they share an address. Unless a trusted box outside
+    // them saw them, they are all in the one shared unknown home, never
+    // separate homes; a trusted observer's word makes them homes again
+    #[test]
+    fn boxes_vouching_for_each_other_are_one_home() {
+        let t = 10_000_000;
+        let mut s = Vec::new();
+        for a in 1..=3u8 {
+            for by in 1..=3u8 {
+                if a != by {
+                    s.push(say(Kind::Saw, by, a, None, t));
+                }
+            }
+        }
+        // 4 and 5 are trusted, and saw each other from different addresses
+        s.push(say(Kind::Saw, 4, 5, None, t));
+        s.push(say(Kind::Saw, 5, 4, None, t));
+        let trusted: BTreeSet<Key> = [pk(4), pk(5)].into_iter().collect();
+        let h = compute(&s, &all(5), &trusted, t);
+        for n in 1..=3 {
+            assert_eq!(h[&pk(n)], UNKNOWN, "colluder {n} passed for a home");
+        }
+        assert_ne!(h[&pk(4)], h[&pk(5)]);
+        assert!(h[&pk(4)].starts_with("obs:"));
+        let used: BTreeSet<&String> = h.values().collect();
+        assert_eq!(used.len(), 3, "4's home, 5's home and the shared unknown one");
+        // a trusted box saw 1: 1 alone is a home; 2 and 3 still are not
+        s.push(say(Kind::Saw, 4, 1, None, t));
+        let h = compute(&s, &all(5), &trusted, t);
+        assert!(h[&pk(1)].starts_with("obs:"));
+        assert_eq!((h[&pk(2)].as_str(), h[&pk(3)].as_str()), (UNKNOWN, UNKNOWN));
+        // a trusted box that says it shares an address with 1 cannot vouch
+        // for that group from inside it
+        let inside = vec![say(Kind::With, 4, 1, None, t)];
+        let h = compute(&inside, &all(5), &trusted, t);
+        assert_eq!(h[&pk(1)], UNKNOWN);
     }
 }

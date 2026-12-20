@@ -625,6 +625,8 @@ impl Net {
             let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
             held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
         };
+        // the owner's own boxes, which are also the observers it trusts: a
+        // box outside them vouches for no one's home
         let keys: Vec<Key> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(k, _)| k).collect();
         let seen = match Worker::new(&base, c.device_key()).where_now() {
             Ok((seen, _)) => seen,
@@ -637,7 +639,7 @@ impl Net {
             eprintln!("where the boxes are: {e}");
         }
         if !book.homes.is_empty() {
-            if let Err(e) = c.set_observed_homes(book.homes_of(&keys, commonty_storage_net::wire::now())) {
+            if let Err(e) = c.set_observed_homes(book.homes_of(&keys, &keys, commonty_storage_net::wire::now())) {
                 eprintln!("the boxes' homes: {e}");
             }
         }

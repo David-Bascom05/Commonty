@@ -4,7 +4,7 @@ use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::codec::Writer;
 use commonty_storage::keys::Signers;
 use commonty_storage::piece;
-use commonty_storage::repair::{receipt_name, Receipt};
+use commonty_storage::repair::Receipt;
 use commonty_storage::spot;
 use commonty_storage::stripe::{
     keep_name, parse_stripe_name, piece_name, stripe_name, unhex, Keep, Stripe,
@@ -416,9 +416,28 @@ impl PieceServer {
         self.answer(&req).seal(&self.key, &id)
     }
 
+    // The same, and the box of the list that signed it when the request was
+    // for this box, fresh (never a replay) and from a box in the Peer role:
+    // only then does where it came from say where that box is (observe.rs)
+    pub fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>) {
+        if frame.len() > MOST_FRAME {
+            return (Answer::status(Status::Bad, "too large").seal(&self.key, &[0; 32]), None);
+        }
+        match Request::open(frame) {
+            Ok((req, id)) => self.answer_opened_seen(&req, &id),
+            Err(e) => (Answer::status(Status::Bad, &e.to_string()).seal(&self.key, &[0; 32]), None),
+        }
+    }
+
     // a request already opened, for this server's disk
     pub fn answer_opened(&self, req: &Request, id: &[u8; 32]) -> Vec<u8> {
         self.answer(req).seal(&self.key, id)
+    }
+
+    pub fn answer_opened_seen(&self, req: &Request, id: &[u8; 32]) -> (Vec<u8>, Option<Key>) {
+        let mut seen = false;
+        let a = self.answer_with(req, &mut seen);
+        (a.seal(&self.key, id), seen.then_some(req.from))
     }
 
     pub fn space(&self) -> std::io::Result<(u64, u64)> {
@@ -532,7 +551,11 @@ impl PieceServer {
     }
 
     fn answer(&self, req: &Request) -> Answer {
-        let a = self.answer_now(req);
+        self.answer_with(req, &mut false)
+    }
+
+    fn answer_with(&self, req: &Request, seen: &mut bool) -> Answer {
+        let a = self.answer_now(req, seen);
         if a.status == Status::Ok && matches!(req.op, Op::Put | Op::Delete) {
             if let Some(feed) = self.feed.get() {
                 feed.stored(&req.name, &req.body);
@@ -545,7 +568,9 @@ impl PieceServer {
         a
     }
 
-    fn answer_now(&self, req: &Request) -> Answer {
+    // `seen` set once the request is known to be for this box, fresh, and
+    // from a box of the list (Role::Peer), and never on any other path
+    fn answer_now(&self, req: &Request, seen: &mut bool) -> Answer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }
@@ -608,6 +633,7 @@ impl PieceServer {
         if let Some(why) = self.fresh(req) {
             return Answer::status(Status::Stale, &why);
         }
+        *seen = role == Role::Peer;
         if !shape_ok(req) {
             return Answer::status(Status::Bad, "not a usable name");
         }
@@ -950,8 +976,8 @@ impl PieceServer {
             return self.record(owner, &bundle, k, m).is_some_and(|old|
                 Stripe::decode(body).is_ok_and(|new| old.content_commitment() == new.content_commitment()));
         }
-        if inner.starts_with("receipts/") {
-            return Receipt::decode(body).is_ok_and(|r| self.record(owner, &r.lease.bundle, r.lease.k, r.lease.m).is_some());
+        if let Some((bundle, k, m, piece)) = commonty_storage::repair::parse_receipt_name(inner) {
+            return Receipt::decode(body).is_ok_and(|r| self.receipt_fits(owner, &r, &bundle, k, m, piece));
         }
         false
     }
@@ -1036,6 +1062,26 @@ impl PieceServer {
         }
     }
 
+    // the stripe record's name and the piece whose id is `id`, by the
+    // receipts in `owner`'s space: a rebuilt piece always has one beside it
+    fn piece_of_id(&self, owner: &Key, id: &[u8; 32]) -> Option<(String, u64)> {
+        let space = Scoped::new(self.store.clone(), owner);
+        space.list("receipts/").ok()?.into_iter().find_map(|name| {
+            let (bundle, k, m, piece) = commonty_storage::repair::parse_receipt_name(&name)?;
+            let r = Receipt::decode(&space.get(&name).ok()?).ok()?;
+            (r.id == *id && self.receipt_fits(owner, &r, &bundle, k, m, piece)).then(|| (stripe_name(&bundle, k, m), piece))
+        })
+    }
+
+    // the receipt is of piece `piece` of that stripe in `owner`'s space, by
+    // the id of its fingerprint in the owner's signed record
+    fn receipt_fits(&self, owner: &Key, r: &Receipt, bundle: &[u8; 32], k: u32, m: u32, piece: u64) -> bool {
+        r.owner == *owner
+            && self.record(owner, bundle, k, m).is_some_and(|st| {
+                st.fingerprints.get(piece as usize).is_some_and(|fp| commonty_storage::repair::piece_id(fp) == r.id)
+            })
+    }
+
     fn put_receipt(&self, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(key) = self.arbiter else {
             return Answer::status(Status::Refused, "this box knows no arbiter");
@@ -1043,9 +1089,18 @@ impl PieceServer {
         let Ok(r) = Receipt::decode(body) else {
             return Answer::status(Status::Refused, "not a receipt");
         };
-        let l = &r.lease;
-        if receipt_name(&l.bundle, l.k, l.m, l.piece) != inner || !r.signed_by(&key) {
+        let Some((bundle, k, m, piece)) = commonty_storage::repair::parse_receipt_name(inner) else {
+            return Answer::status(Status::Refused, "not a receipt's name");
+        };
+        if !r.signed_by(&key) {
             return Answer::status(Status::Refused, "not signed by the arbiter");
+        }
+        // the receipt names the piece by its id alone: it must be the id of
+        // the piece its name says, when the record of that stripe is here
+        if let Some(owner) = owner_parts(name).map(|(o, _)| o) {
+            if self.record(&owner, &bundle, k, m).is_some() && !self.receipt_fits(&owner, &r, &bundle, k, m, piece) {
+                return Answer::status(Status::Refused, "the receipt of another piece");
+            }
         }
         if let Ok(old) = self.store.get(name) {
             if Receipt::decode(&old).is_ok_and(|o| o.gen > r.gen) {
@@ -1115,6 +1170,15 @@ impl PieceServer {
     }
 
     fn spot(&self, owner: Option<Key>, inner: &str, index: u64, leaf: u64) -> Answer {
+        // the Worker's check names a rebuilt piece by its id alone
+        // (docs/design/addresses.md, Repair): the receipt beside it says
+        // which piece of which stripe it is, here and nowhere else
+        if let (Some(o), Some(id)) = (owner, inner.strip_prefix("ids/").and_then(unhex)) {
+            return match self.piece_of_id(&o, &id) {
+                Some((name, piece)) => self.spot(owner, &name, piece, leaf),
+                None => Answer::status(Status::NotFound, "no such piece"),
+            };
+        }
         let (Some(owner), Some((bundle, k, m))) = (owner, parse_stripe_name(inner)) else {
             return Answer::status(Status::Bad, "not a stripe record name");
         };
@@ -1181,7 +1245,7 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
         (Role::Peer, Op::Reach) => true,
         (_, Op::Reach | Op::Home) => false,
         (_, Op::Free | Op::Binding | Op::Disks) => true,
-        (_, Op::Spot) => under("stripes"),
+        (_, Op::Spot) => under("stripes") || under("ids"),
         // a box reads its siblings' keep records, to refuse an older one of its own
         (Role::Peer, Op::Get | Op::Exists) => data || under("keep") || inner == ACCOUNT,
         (Role::Peer, Op::Range | Op::List | Op::Put) => data,

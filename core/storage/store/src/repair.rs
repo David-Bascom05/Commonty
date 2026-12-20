@@ -18,6 +18,11 @@ use std::sync::{Arc, Mutex};
 // One rebuild of one piece. The fixed rule picks a repairer from what each box
 // sees; boxes that see different silences can each pick themselves, so a box
 // must also hold the lease for the piece before it writes the rebuilt copy.
+//
+// The Worker is told only the owner and the piece's id (piece_id), never
+// the stripe: it cannot tell which pieces belong together, and only a box
+// holding the stripe's record can make the id (docs/design/addresses.md,
+// Repair). The rest stays on the boxes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lease {
     // whose space the stripe is in: receipts name it, so one owner's cannot
@@ -27,6 +32,35 @@ pub struct Lease {
     pub k: u32,
     pub m: u32,
     pub piece: u64,
+    // piece_id of the piece's signed fingerprint: all the Worker hears of it
+    pub id: Hash,
+    // the piece's Merkle root and length, told the Worker at the commit so
+    // it can spot-check the rebuilt copy by its id alone
+    pub root: Hash,
+    pub piece_len: u64,
+}
+
+// The id a piece is named by to the Worker: from its fingerprint, which only
+// the owner-signed stripe record (and the piece) carries
+pub fn piece_id(fingerprint: &Hash) -> Hash {
+    blake3::derive_key("commonty repair piece v1", fingerprint)
+}
+
+impl Lease {
+    // the lease of piece `piece` of `st`, in `owner`'s space
+    pub fn of(owner: Hash, st: &Stripe, piece: u64) -> Option<Lease> {
+        let fp = st.fingerprints.get(piece as usize)?;
+        Some(Lease {
+            owner,
+            bundle: st.bundle,
+            k: st.k,
+            m: st.m,
+            piece,
+            id: piece_id(fp),
+            root: st.roots.get(piece as usize).copied().unwrap_or([0; 32]),
+            piece_len: st.piece_len,
+        })
+    }
 }
 
 pub const LEASE_FOR: u64 = 600;
@@ -36,29 +70,35 @@ pub const LEASE_FOR: u64 = 600;
 // only, and deletes nothing: copies go only for the owner's Keep record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Receipt {
-    pub lease: Lease,
+    pub owner: Hash,
+    // the piece's id (piece_id), as the lease named it
+    pub id: Hash,
     pub place: u64,
     pub gen: u64,
     pub by: [u8; 32],
     pub sig: [u8; 64],
 }
 
+const RECEIPT_V3: &[u8; 28] = b"commonty storage receipt v3\0";
+
 impl Receipt {
-    pub fn message(lease: &Lease, place: u64, gen: u64) -> Vec<u8> {
+    pub fn message(owner: &Hash, id: &Hash, place: u64, gen: u64) -> Vec<u8> {
         let mut w = Writer::default();
-        w.raw(b"commonty storage receipt v2\0");
-        w.raw(&lease.owner);
-        w.raw(&lease.bundle);
-        w.u32(lease.k);
-        w.u32(lease.m);
-        w.u64(lease.piece);
+        w.raw(RECEIPT_V3);
+        w.raw(owner);
+        w.raw(id);
         w.u64(place);
         w.u64(gen);
         w.buf
     }
 
+    // the receipt of this lease's piece
+    pub fn matches(&self, lease: &Lease) -> bool {
+        self.owner == lease.owner && self.id == lease.id
+    }
+
     pub fn encode(&self) -> Vec<u8> {
-        let mut b = Receipt::message(&self.lease, self.place, self.gen);
+        let mut b = Receipt::message(&self.owner, &self.id, self.place, self.gen);
         b.extend_from_slice(&self.by);
         b.extend_from_slice(&self.sig);
         b
@@ -66,17 +106,13 @@ impl Receipt {
 
     pub fn decode(bytes: &[u8]) -> Result<Receipt, Error> {
         let mut r = Reader::new(bytes);
-        // receipts from before they named the owner are not taken
-        if r.raw(28)? != b"commonty storage receipt v2\0" {
+        // receipts that named the stripe (v2 and before) are not taken: the
+        // Worker that signed them saw which pieces belong together
+        if r.raw(28)? != RECEIPT_V3 {
             return Err(Error::Corrupt("not a receipt"));
         }
-        let lease = Lease {
-            owner: r.hash()?,
-            bundle: r.hash()?,
-            k: r.u32()?,
-            m: r.u32()?,
-            piece: r.u64()?,
-        };
+        let owner = r.hash()?;
+        let id = r.hash()?;
         let place = r.u64()?;
         let gen = r.u64()?;
         let by = r.hash()?;
@@ -84,28 +120,26 @@ impl Receipt {
         if !r.done() {
             return Err(Error::Corrupt("receipt"));
         }
-        Ok(Receipt {
-            lease,
-            place,
-            gen,
-            by,
-            sig,
-        })
+        Ok(Receipt { owner, id, place, gen, by, sig })
     }
 
     pub fn signed_by(&self, key: &[u8; 32]) -> bool {
-        &self.by == key
-            && verify(
-                key,
-                &Receipt::message(&self.lease, self.place, self.gen),
-                &self.sig,
-            )
+        &self.by == key && verify(key, &Receipt::message(&self.owner, &self.id, self.place, self.gen), &self.sig)
     }
 }
 
 // where the newest receipt for a piece is kept, beside the piece
 pub fn receipt_name(bundle: &Hash, k: u32, m: u32, piece: u64) -> String {
     format!("receipts/{}.{}-{}.{}", hex(bundle), k, m, piece)
+}
+
+// "receipts/<bundle>.<k>-<m>.<piece>": the stripe and the piece
+pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)> {
+    let rest = name.strip_prefix("receipts/")?;
+    let (stripe, piece) = rest.rsplit_once('.')?;
+    let (bundle, k, m) = parse_stripe_name(&format!("stripes/{stripe}"))?;
+    let piece: u64 = piece.parse().ok()?;
+    (receipt_name(&bundle, k, m, piece) == name).then_some((bundle, k, m, piece))
 }
 
 // Who settles which box rebuilds: a Cloudflare Worker in the fleet, a local
@@ -134,6 +168,9 @@ struct LeaseState {
     until: u64,
     target: u64,
     gen: Option<u64>,
+    // the newest generation a claimant said it had seen: a commit numbers
+    // past it, so generations keep rising when an arbiter starts afresh
+    seen: u64,
 }
 
 pub struct LocalArbiter {
@@ -171,6 +208,7 @@ impl Arbiter for LocalArbiter {
             until: 0,
             target,
             gen: None,
+            seen: 0,
         });
         if e.gen.is_some_and(|g| g > seen_gen) {
             return false;
@@ -178,6 +216,7 @@ impl Arbiter for LocalArbiter {
         if e.holder != by && now < e.until {
             return false;
         }
+        e.seen = e.seen.max(seen_gen);
         e.holder = by;
         e.until = now + LEASE_FOR;
         e.target = target;
@@ -190,18 +229,19 @@ impl Arbiter for LocalArbiter {
         if e.holder != by || now >= e.until {
             return None;
         }
-        let gen = e.gen.map_or(1, |g| g.saturating_add(1));
+        let gen = e.gen.unwrap_or(0).max(e.seen).saturating_add(1);
         e.until = 0;
         e.gen = Some(gen);
         let place = e.target;
         Some(Receipt {
-            lease: *lease,
+            owner: lease.owner,
+            id: lease.id,
             place,
             gen,
             by: self.key(),
             sig: self
                 .key
-                .sign(&Receipt::message(lease, place, gen))
+                .sign(&Receipt::message(&lease.owner, &lease.id, place, gen))
                 .to_bytes(),
         })
     }
@@ -231,7 +271,8 @@ impl Arbiter for NoArbiter {
             .unwrap_or_else(|e| e.into_inner())
             .get(&(*lease, by))?;
         Some(Receipt {
-            lease: *lease,
+            owner: lease.owner,
+            id: lease.id,
             place,
             gen: 1,
             by: [0; 32],
@@ -334,10 +375,30 @@ fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
     let Ok(bytes) = store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) else {
         return false;
     };
+    let name = piece_name(&st.bundle, st.k, st.m, piece);
     match piece::parse_header(&bytes, fp) {
-        Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
-        Err(_) => false,
+        Ok(h) if h.len == st.piece_len && h.index == piece && h.bundle == st.bundle => block_ok(store, &name, size, &h),
+        _ => false,
     }
+}
+
+pub const SPOT_EVERY: u32 = 8;
+
+// one block of the piece, picked at random, read and checked against the
+// header the owner's fingerprint vouches for: the sibling's spot check of a
+// copy, the boxes' own (the Worker never sees which pieces are siblings)
+fn block_ok(store: &dyn PieceStore, name: &str, header: u64, h: &piece::Header) -> bool {
+    let r = crate::crypto::random_bytes().unwrap_or([0; 32]);
+    // one round in SPOT_EVERY on average, so a round reads headers mostly
+    if h.blocks.is_empty() || r[8] as u32 % SPOT_EVERY != 0 {
+        return true;
+    }
+    let leaf = u64::from_le_bytes(r[..8].try_into().unwrap_or_default()) % h.blocks.len() as u64;
+    let at = leaf * piece::BLOCK as u64;
+    let len = (h.len - at).min(piece::BLOCK as u64);
+    store
+        .get_range(name, header + at, len)
+        .is_ok_and(|b| b.len() as u64 == len && blake3::hash(&b).as_bytes() == &h.blocks[leaf as usize])
 }
 
 // a place for each piece, no place used twice (augmenting paths; n is small)
@@ -420,7 +481,7 @@ fn known_gen(fleet: &Fleet, st: &Stripe, me: usize, lease: &Lease, arbiter: &dyn
         })
         .filter_map(|s| s.get(&rname).ok())
         .filter_map(|b| Receipt::decode(&b).ok())
-        .filter(|r| r.lease == *lease && arbiter.trusts(r))
+        .filter(|r| r.matches(lease) && arbiter.trusts(r))
         .map(|r| r.gen);
     st.holders
         .iter()
@@ -767,12 +828,8 @@ pub fn run_box(
                     let Some(target) = fleet.store(t.target) else {
                         continue;
                     };
-                    let lease = Lease {
-                        owner: owner.owner,
-                        bundle: st.bundle,
-                        k: st.k,
-                        m: st.m,
-                        piece: t.piece,
+                    let Some(lease) = Lease::of(owner.owner, &st, t.piece) else {
+                        continue;
                     };
                     let cost = st.piece_len.saturating_mul(st.k as u64 + 1);
                     if !h.throttle.take(&lease, cost, now) {
@@ -844,14 +901,7 @@ pub fn run_box(
             if safe_to_drop(fleet, &st, my_place, i as u64) {
                 let _ = mine.delete(&pname);
                 // the newest generation known stays in the list: claims name it
-                let lease = Lease {
-                    owner: owner.owner,
-                    bundle: st.bundle,
-                    k: st.k,
-                    m: st.m,
-                    piece: i as u64,
-                };
-                let gen = known_gen(fleet, &st, me, &lease, arbiter);
+                let gen = Lease::of(owner.owner, &st, i as u64).map_or(0, |lease| known_gen(fleet, &st, me, &lease, arbiter));
                 st.holders
                     .retain(|h| !(h.piece == i as u64 && h.place == my_place));
                 for h in st.holders.iter_mut() {
@@ -948,6 +998,9 @@ mod tests {
             k: 2,
             m: 1,
             piece: 0,
+            id: [n; 32],
+            root: [0; 32],
+            piece_len: 0,
         }
     }
 

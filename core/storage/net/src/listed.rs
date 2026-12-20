@@ -111,7 +111,10 @@ impl Listed {
     pub fn homes(&self) -> (std::collections::BTreeMap<Key, String>, Vec<commonty_storage::locate::Named>) {
         let keys = self.known();
         let book = self.book();
-        (book.homes_of(&keys, now()), book.named)
+        // trusted observers: the boxes of the Worker's signed list, each
+        // bound by a TPM key the fleet's admin named (the boxes list holds
+        // no one else's boxes); a box that is not on it vouches for no one
+        (book.homes_of(&keys, &keys, now()), book.named)
     }
 
     // this box's own record, as it signed it now: it replaces whatever was

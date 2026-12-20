@@ -295,9 +295,10 @@ impl Book {
         self.named.retain(|n| set.contains(&n.box_key));
     }
 
-    // each listed box's home (commonty_storage::homes::compute)
-    pub fn homes_of(&self, keys: &[Key], t: u64) -> BTreeMap<Key, String> {
-        homes::compute(&self.homes, &keys.iter().copied().collect(), t)
+    // each listed box's home (commonty_storage::homes::compute), a group
+    // a home of its own only when one of `trusted` outside it saw it
+    pub fn homes_of(&self, keys: &[Key], trusted: &[Key], t: u64) -> BTreeMap<Key, String> {
+        homes::compute(&self.homes, &keys.iter().copied().collect(), &trusted.iter().copied().collect(), t)
     }
 
     // what a guest is told: the relays alone, never a house address

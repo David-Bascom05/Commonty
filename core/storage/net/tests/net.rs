@@ -660,13 +660,7 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
     assert_eq!(send(&stripe, st.encode()).status, Status::Refused);
 
     // a receipt only the arbiter signed is taken, and never an older one
-    let lease = Lease {
-        owner: w.keys.owner(),
-        bundle,
-        k,
-        m,
-        piece: 0,
-    };
+    let lease = Lease::of(w.keys.owner(), &st, 0).unwrap();
     let rname = receipt_name(&bundle, k, m, 0);
     // `gen` commits in a fresh table: the receipt for that generation
     let real = |seed: u8, gen: u64| {
@@ -3135,7 +3129,7 @@ fn only_the_fleet_owners_devices_name_homes_on_the_boxes() {
     let (w, listed) = World::listed(2);
     let owner = owner_signer(&w.keys);
     let b1 = w.boxes[1].key.verifying_key().to_bytes();
-    let label = commonty_storage::homes::label(&w.keys.owner(), "garage");
+    let label = commonty_storage::homes::label(&[7; 32], "garage");
     let name = |by: &SigningKey, home: &str, at: u64| Named {
         box_key: b1,
         home: home.into(),
@@ -3168,37 +3162,29 @@ fn only_the_fleet_owners_devices_name_homes_on_the_boxes() {
 }
 
 // A box counts as seen (for homes) only by a request it truly took: for
-// this box, fresh, answered Ok; never a replay, one meant for another box,
-// one it refused, or the users log anyone may read
+// this box, fresh, from a box of the list; never a replay, one meant for
+// another box, a stranger's or a member's device's, or the users log anyone
+// may read
 #[test]
 fn only_requests_a_box_took_count_as_seeing_their_sender() {
-    use commonty_storage_net::service::observed;
     use commonty_storage_net::wire::Request;
     let w = World::new(2);
     let me = w.boxes[0].key.verifying_key().to_bytes();
     let other = w.boxes[1].key.verifying_key().to_bytes();
     let peer = &w.boxes[1].key;
-    let ask = |op: Op, name: &str, to: [u8; 32], by: &SigningKey| {
-        let mut r = Request::new(op, name, 0, 0, to, vec![]);
-        let frame = r.seal(by, now()).unwrap();
-        let (req, id) = Request::open(&frame).unwrap();
-        (frame, req, id)
-    };
-    let (frame, req, id) = ask(Op::Free, "", me, peer);
-    let answer = w.boxes[0].server.handle(&frame);
-    assert!(observed(&req, &answer, &me, &id), "a request taken");
+    let frame = |op: Op, name: &str, to: [u8; 32], by: &SigningKey| Request::new(op, name, 0, 0, to, vec![]).seal(by, now()).unwrap();
+    let seen = |f: &[u8]| w.boxes[0].server.handle_seen(f).1;
+    let f = frame(Op::Free, "", me, peer);
+    assert_eq!(seen(&f), Some(other), "a request taken");
     // the same frame again: a replay, refused as stale
-    let again = w.boxes[0].server.handle(&frame);
-    assert!(!observed(&req, &again, &me, &id), "a replay counted");
+    assert_eq!(seen(&f), None, "a replay counted");
     // meant for another box
-    let (frame, req, id) = ask(Op::Free, "", other, peer);
-    assert!(!observed(&req, &w.boxes[0].server.handle(&frame), &me, &id));
-    // refused: a stranger's
-    let (frame, req, id) = ask(Op::Get, &o("x"), me, &key(77));
-    assert!(!observed(&req, &w.boxes[0].server.handle(&frame), &me, &id));
+    assert_eq!(seen(&frame(Op::Free, "", other, peer)), None);
+    // a stranger's, and a member's device's: no box of the list
+    assert_eq!(seen(&frame(Op::Get, &o("x"), me, &key(77))), None);
+    assert_eq!(seen(&frame(Op::Free, "", me, &owner_signer(&w.keys))), None);
     // the users log, served to anyone before the checks
-    let (frame, req, id) = ask(Op::Get, commonty_storage_net::server::USERS_LOG, me, peer);
-    assert!(!observed(&req, &w.boxes[0].server.handle(&frame), &me, &id));
+    assert_eq!(seen(&frame(Op::Get, commonty_storage_net::server::USERS_LOG, me, peer)), None);
 }
 
 // a name from an owner this box no longer serves counts for nothing

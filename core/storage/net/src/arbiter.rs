@@ -1,7 +1,7 @@
 use crate::wire::Key;
 use crate::wire::{hex, now};
 use commonty_storage::keys::KeySigner;
-use commonty_storage::locate::{home_message, Named, Seen};
+use commonty_storage::locate::{Named, Seen};
 use commonty_storage::repair::{Arbiter, Lease, Receipt, Report};
 use serde_json::{json, Value};
 use commonty_transport::RelaySpec;
@@ -23,8 +23,9 @@ pub struct Worker {
     agent: ureq::Agent,
 }
 
+// what the Worker is told of a piece: its id, never the stripe
 pub fn lease_name(l: &Lease) -> String {
-    format!("{}.{}-{}.{}", hex(&l.bundle), l.k, l.m, l.piece)
+    hex(&l.id)
 }
 
 impl Worker {
@@ -257,12 +258,13 @@ impl Arbiter for Worker {
         let v = self
             .call(
                 "commit",
-                json!({ "lease": lease_name(lease), "owner": hex(&lease.owner) }),
+                json!({ "lease": lease_name(lease), "owner": hex(&lease.owner),
+                        "root": hex(&lease.root), "piece_len": lease.piece_len.to_string() }),
             )
             .ok()?;
         let bytes = unhex(v["receipt"].as_str()?)?;
         let r = Receipt::decode(&bytes).ok()?;
-        (r.lease == *lease && self.trusts(&r)).then_some(r)
+        (r.matches(lease) && self.trusts(&r)).then_some(r)
     }
 
     fn trusts(&self, r: &Receipt) -> bool {

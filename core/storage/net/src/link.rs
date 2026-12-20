@@ -188,19 +188,27 @@ pub async fn serve_all(
         let observer = observer.clone().filter(|_| conn.peer().kind == Kind::Box);
         tokio::spawn(async move {
             while let Ok(mut s) = conn.accept().await {
-                // where another box's requests come from, for homes: kept in
-                // memory only (observe.rs); a relayed path says nothing
-                if let (Some(o), commonty_transport::Path::Direct(a)) = (&observer, conn.path()) {
-                    o.note(conn.key().0, a, crate::wire::now());
-                }
                 let server = server.clone();
+                // where another box's requests come from, for homes: only a
+                // request the box took from that box (Handle::handle_seen),
+                // only over a direct path, kept in memory only (observe.rs)
+                let seen_from = match (&observer, conn.path()) {
+                    (Some(o), commonty_transport::Path::Direct(a)) => Some((o.clone(), conn.key().0, a)),
+                    _ => None,
+                };
                 tokio::spawn(async move {
                     let Ok(frame) = read_frame(&mut s.recv).await else {
                         return;
                     };
-                    let answer = tokio::task::spawn_blocking(move || server.handle(&frame))
+                    let (answer, seen) = tokio::task::spawn_blocking(move || server.handle_seen(&frame))
                         .await
                         .unwrap_or_default();
+                    if let (Some((o, key, a)), Some(signer)) = (seen_from, seen) {
+                        // the request's signer is the connection's own key
+                        if signer == key {
+                            o.note(key, a, crate::wire::now());
+                        }
+                    }
                     let _ = s.send.write_all(&answer).await;
                     let _ = s.send.shutdown().await;
                 });

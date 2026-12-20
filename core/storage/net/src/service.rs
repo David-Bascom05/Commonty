@@ -39,8 +39,9 @@ pub async fn direct(
 }
 
 // The same, and noting for homes (observe.rs) where each box of the list
-// that made a request it answered came from: the request's signature proves
-// the box, the answer that it was taken. The address stays in memory.
+// that made a request this box took came from: one for this box, fresh and
+// signed by a box in the Peer role (Handle::handle_seen), never the users
+// log nor a replay. The address stays in memory.
 pub async fn direct_observed(
     listener: tokio::net::TcpListener,
     server: Arc<dyn crate::disks::Handle>,
@@ -48,31 +49,18 @@ pub async fn direct_observed(
     observer: Arc<crate::observe::Observer>,
     listed: Arc<crate::listed::Listed>,
 ) -> std::io::Result<()> {
-    let me = key.verifying_key().to_bytes();
     crate::noise::serve_from(
         listener,
         key,
         Arc::new(move |frame: &[u8], from: std::net::SocketAddr| {
-            let answer = server.handle(frame);
-            if let Ok((req, id)) = crate::wire::Request::open(frame) {
-                if observed(&req, &answer, &me, &id) && listed.has(&req.from) {
-                    observer.note(req.from, from, now());
-                }
+            let (answer, seen) = server.handle_seen(frame);
+            if let Some(k) = seen.filter(|k| listed.has(k)) {
+                observer.note(k, from, now());
             }
             answer
         }),
     )
     .await
-}
-
-// Whether an answered request counts as the box that signed it being seen:
-// for this box, answered Ok (so it passed the box's destination, freshness
-// and role checks, a replay never does), and not the users log, which is
-// served to anyone before those checks
-pub fn observed(req: &crate::wire::Request, answer: &[u8], me: &Key, id: &[u8; 32]) -> bool {
-    req.to == *me
-        && req.name != crate::server::USERS_LOG
-        && crate::wire::Answer::open(answer, me, id).is_ok_and(|a| a.status == crate::wire::Status::Ok)
 }
 
 // The relay leg: the box dials out (it is behind a home router), proves its

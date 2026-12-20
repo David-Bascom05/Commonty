@@ -121,7 +121,7 @@ mod tests {
             assert!(!text.contains(spelled), "{spelled} in a statement");
         }
         let listed: BTreeSet<_> = [1, 2, 3, 4, 9].map(pk).into_iter().collect();
-        let h = commonty_storage::homes::compute(&s, &listed, t);
+        let h = commonty_storage::homes::compute(&s, &listed, &listed, t);
         assert_eq!(h[&pk(1)], h[&pk(2)]);
         assert_ne!(h[&pk(1)], h[&pk(3)]);
         assert_eq!(h[&pk(4)], h[&pk(9)], "on this box's own network: its home");

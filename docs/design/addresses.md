@@ -109,11 +109,16 @@ about homes reaches Cloudflare.
     Worker, and travels in the reach book; it overrides the observed home.
     The storage Worker signs regions only, every home as unknown.
 - No statement ever says two boxes are apart. Homes are the linked groups of
-  statements of the last 14 days (`core/storage/store/src/homes.rs`); a box
-  observed with no housemate is a home of its own, a box nobody observed is
-  in the shared unknown home. So a lying observer can only merge homes,
-  which spreads pieces less, never further than is true; a box cannot place
-  itself; a box that moves leaves its old home after 14 days. The owner's
+  statements of the last 14 days (`core/storage/store/src/homes.rs`). A
+  group is a home of its own only when a trusted observer outside it saw
+  one of its boxes: on the boxes, the boxes of the Worker's signed list
+  (each bound by a TPM key the fleet's admin named); on a device, the
+  owner's own boxes. A group seen only by untrusted boxes, boxes that vouch
+  for each other included, is in the shared unknown home, as is a box
+  nobody saw. So a lying observer can only merge homes, which spreads pieces
+  less, never further than is true; boxes saying they saw each other cannot
+  pass for separate homes; a box cannot place itself; a box that moves
+  leaves its old home after 14 days. The owner's
   signed order can set an observer aside.
 - Statements travel in the reach book, box to box and box to device, and
   are sealed whenever they pass through Cloudflare. Every box and device
@@ -138,9 +143,22 @@ stripe. So it never sees a stripe:
   fingerprint)`): the Worker cannot tell which pieces belong together, and
   only boxes holding a sibling can make it.
 - Leases, receipts and spot checks name that id and a disk place. The
-  Worker's rules stay: one lease a piece, never to the claimant's own
-  place, a receipt per rebuild. Checks that need the sibling list are the
+  Worker's rules stay: one lease a piece, never to any disk of the
+  claimant, a receipt per rebuild (`commonty storage receipt v3`: owner,
+  id, place, generation). Checks that need the sibling list are the
   boxes'.
+- The committing box tells the Worker the rebuilt piece's Merkle root and
+  length, kept with the lease: the Worker's spot checks ask the target
+  disk to prove a block of `ids/<id>`, which the box finds by the receipt
+  beside the copy. A box that says it no longer keeps it is not counted
+  either way (only its keep record, which names the stripe, could say why).
+  The Worker no longer lists or reads stripe records.
+- Each box's repair round reads a random block of its siblings' copies
+  against the owner-signed fingerprints (one round in eight on average),
+  as well as their headers.
+- Generations keep rising across the change: a claim says the newest it
+  has seen, and a commit numbers past it. Receipts v2 are not read; the
+  holder lists' generations carry over.
 
 ## Copies across homes
 
