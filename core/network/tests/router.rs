@@ -146,3 +146,46 @@ async fn strangers_and_guests() {
     // nor does a guest's device carry anything on alice's own network
     assert!(gus.attach(&m.id, "laptop.alice").is_none());
 }
+
+#[tokio::test]
+async fn a_packet_for_a_node_with_no_port_wakes_it_once_a_while() {
+    let hub = Hub::new();
+    let (bx, gus) = (router(&hub, 1), router(&hub, 3));
+    let real = vec![member(true), game()];
+    bx.set(real.clone());
+    gus.set(real.clone());
+    let woken = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let w = woken.clone();
+    bx.set_wake(Arc::new(move |node: &str| w.lock().unwrap().push(node.to_string())));
+    let g = game();
+    let mut pc = gus.attach(&g.id, "pc.gus").unwrap();
+    // the server is asleep: nothing attached for craft.alice on the box
+    let p = make_udp(v6(&g, "pc"), 1, v6(&g, "craft"), 25565, b"join").unwrap();
+    for _ in 0..20 {
+        gus.send(&g.id, "pc.gus", Bytes::copy_from_slice(&p));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(*woken.lock().unwrap(), ["craft.alice"], "once, however many packets come");
+    // once its port is attached (the server woke), packets go to it and
+    // wake nothing
+    let mut craft = bx.attach(&g.id, "craft.alice").unwrap();
+    tokio::time::sleep(commonty_network::router::WAKE_EVERY).await;
+    assert!(deliver(&gus, &g.id, "pc.gus", &p, &mut craft).await.is_some());
+    assert_eq!(woken.lock().unwrap().len(), 1);
+    // its port gone again (asleep again), the next packet wakes it
+    drop(craft);
+    tokio::time::sleep(commonty_network::router::WAKE_EVERY).await;
+    for _ in 0..5 {
+        gus.send(&g.id, "pc.gus", Bytes::copy_from_slice(&p));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(*woken.lock().unwrap(), ["craft.alice", "craft.alice"]);
+    // a packet the rules refuse wakes nothing: a stranger's
+    let stranger = router(&hub, 9);
+    stranger.set(real.clone());
+    tokio::time::sleep(commonty_network::router::WAKE_EVERY).await;
+    stranger.send(&g.id, "pc.gus", Bytes::copy_from_slice(&p));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(woken.lock().unwrap().len(), 2);
+    assert!(next(&mut pc).await.is_none());
+}
