@@ -10,9 +10,23 @@ import Photos
 import Compute
 import Transport
 import Network
+import Music
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
+
+#print axioms Music.Access.shared_iff
+#print axioms Music.Access.removed_loses
+#print axioms Music.Access.free_stores
+#print axioms Music.Private.private_from_start
+#print axioms Music.Private.shared_has_none
+#print axioms Music.Private.read_only_own
+#print axioms Music.Rights.fold_taken_wrote
+#print axioms Music.Rights.no_write_no_change
+#print axioms Music.Rights.guest_no_change
+#print axioms Music.Rights.managers_may
+#print axioms Music.Rights.default_member
+#print axioms Music.Rights.named_only
 
 #print axioms Network.Admission.admitted
 #print axioms Network.Admission.stranger_never
