@@ -352,3 +352,44 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_that_panics_gives_its_place_back() {
+        let dir = std::env::temp_dir().join(format!("compute-box-lines-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("game.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        std::thread::spawn(move || {
+            serve_lines(listener, 1, 1 << 10, |line| {
+                if line.starts_with("panic") {
+                    panic!("an answer that panics");
+                }
+                serde_json::json!({"ok": line.trim()})
+            })
+        });
+        let ask = |line: &str| {
+            let mut s = UnixStream::connect(&sock).unwrap();
+            writeln!(s, "{line}").unwrap();
+            let mut answer = String::new();
+            let _ = BufReader::new(s).read_line(&mut answer);
+            answer
+        };
+        assert_eq!(ask("panic"), "");
+        // the only place is free again once that thread is gone
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let a = ask("hello");
+            if a.contains("\"ok\":\"hello\"") {
+                break;
+            }
+            assert!(a.contains("busy") && std::time::Instant::now() < until, "{a}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

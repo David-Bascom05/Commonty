@@ -785,6 +785,12 @@ impl Job {
         }
         let backing = self.backing(r.settings.os)?;
         self.shut_down(&r, 90);
+        // what the box kept of a game server goes with a wipe, or when it
+        // is a game server no more: first, so a removal that fails leaves
+        // the computer as it was
+        if wipe || r.settings.os != Os::Games {
+            crate::games::forget(&self.dirs().disks)?;
+        }
         let d = self.stage(r.uid)?;
         let made = (|| {
             let old = d.disks.join("root.qcow2.old");
@@ -804,11 +810,6 @@ impl Job {
         })();
         self.halt();
         made?;
-        // what the box kept of a game server goes with a wipe, or when it
-        // is a game server no more
-        if wipe || r.settings.os != Os::Games {
-            crate::games::forget(&d.disks)?;
-        }
         if r.settings.os != Os::Games {
             r.asleep = false;
         }
