@@ -1374,3 +1374,43 @@ mod pins {
         assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
     }
 }
+
+// Homes are fully automatic (docs/design/addresses.md, Homes): an owner
+// with the app only, who never pins a home, gets protected admission once
+// the boxes' observed homes put its boxes in three homes; and protection,
+// once established, never falls back to best effort when those homes fold.
+#[test]
+fn observed_homes_give_an_app_only_owner_protected_admission() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::locate::box_place;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("phone"), "phone").unwrap();
+    let keys: Vec<[u8; 32]> = (1..=3u8).map(|i| [i; 32]).collect();
+    for (i, k) in keys.iter().enumerate() {
+        // what the box was added with says nothing once a Worker is used
+        c.attach(box_place(k), "unknown", "unknown", &format!("box{i}"), Arc::new(MemStore::retaining(256 << 20)));
+    }
+    c.set_worker_key([5; 32]).unwrap();
+    let homes = |ids: [&str; 3]| -> BTreeMap<[u8; 32], String> { keys.iter().copied().zip(ids.iter().map(|s| s.to_string())).collect() };
+    // two observed homes: best effort, said so
+    c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:bb"])).unwrap();
+    c.put("notes/a", b"one").unwrap();
+    c.sync().unwrap();
+    c.commit_recovery().unwrap();
+    assert!(!c.account().protected());
+    // three: protected, from the observed homes alone
+    c.set_observed_homes(homes(["obs:aa", "obs:bb", "obs:cc"])).unwrap();
+    assert_eq!(c.pinned_recovery_locations().unwrap().len(), 3);
+    let s = c.commit_recovery().unwrap();
+    assert!(c.account().protected(), "three observed homes protect");
+    assert!(s.established && s.current_protected, "{s:?}");
+    // the homes fold into one: still protected, never best effort again
+    c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa"])).unwrap();
+    c.put("notes/b", b"two").unwrap();
+    c.sync().unwrap();
+    let _ = c.commit_recovery();
+    assert!(c.protection_established());
+    assert!(!c.protection_status().current_protected, "a protected save waits; it is not admitted as best effort");
+}

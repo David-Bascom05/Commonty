@@ -260,6 +260,8 @@ type Topology = Vec<(u64, u64, u64, bool, [u8; 32], bool)>;
 
 // the device made its account or read it with every box answering
 const CONFIRMED: &str = "account-confirmed";
+// devices taken out as hostile, one key a line (Client::note_hostile)
+const HOSTILE: &str = "hostile-devices";
 
 pub struct Client {
     dir: PathBuf,
@@ -326,6 +328,9 @@ pub struct Client {
     // (locate.rs), kept beside the catalog
     seen: Vec<locate::Seen>,
     named: Vec<locate::Named>,
+    // each box's home as the boxes worked it out from what they saw of each
+    // other (homes.rs), by box key; kept beside the catalog
+    observed: std::collections::BTreeMap<[u8; 32], String>,
     // the storage Worker's copy of the account (the relay's): read with the
     // boxes', and told of a newer one at once
     pub account_service: Option<Arc<dyn AccountService>>,
@@ -791,6 +796,7 @@ impl Client {
             worker_key: None,
             seen: Vec::new(),
             named: Vec::new(),
+            observed: Default::default(),
             own_home: None,
             drained: BTreeMap::new(),
             account_service: None,
@@ -1006,6 +1012,9 @@ impl Client {
         {
             (c.seen, c.named) = (seen, named);
         }
+        if let Some(observed) = fs::read(dir.join("homes")).ok().and_then(|b| decode_homes(&b)) {
+            c.observed = observed;
+        }
         // the saves since the catalog was last written whole
         let log = fs::read(dir.join("log")).unwrap_or_default();
         let local = c.local.filter(|_| sealed);
@@ -1175,6 +1184,41 @@ impl Client {
         follows_device_hand_over(&self.account, a, self.anchor())
     }
 
+    // Devices taken out as hostile (a take-back, or any removal the root
+    // signed), kept for good: their home pins are never signed again
+    pub(crate) fn note_hostile(&self, keys: &[Key]) -> Result<(), Error> {
+        let mut all = self.hostile_devices();
+        let n = all.len();
+        all.extend(keys.iter().copied());
+        if all.len() == n {
+            return Ok(());
+        }
+        let text: Vec<String> = all.iter().map(|k| hex(k)).collect();
+        Ok(atomic_write(&self.dir, HOSTILE, text.join("\n").as_bytes(), self.faults.as_deref())?)
+    }
+
+    // the hostile devices written down, and those an unhandled take-back's
+    // marker names (written before this set existed)
+    pub(crate) fn hostile_devices(&self) -> BTreeSet<Key> {
+        let keys = |s: &str| -> Vec<Key> { s.split_whitespace().filter_map(|k| hex::decode(k).ok()?.try_into().ok()).collect() };
+        let mut all: BTreeSet<Key> = keys(&fs::read_to_string(self.dir.join(HOSTILE)).unwrap_or_default()).into_iter().collect();
+        all.extend(self.take_back_marker().map(|m| keys(&m)).unwrap_or_default());
+        all
+    }
+
+    // what an unhandled take-back's marker lists, if one is there
+    fn take_back_marker(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join("resync")).ok()?.strip_prefix("take-back").map(str::to_string)
+    }
+
+    // a take-back's marker, with the devices any unhandled one listed too
+    fn mark_take_back(&self, dropped: &[Key]) -> Result<(), Error> {
+        let mut all: BTreeSet<String> = self.take_back_marker().unwrap_or_default().split_whitespace().map(str::to_string).collect();
+        all.extend(dropped.iter().map(|k| hex(k)));
+        let list: Vec<String> = all.into_iter().collect();
+        Ok(atomic_write(&self.dir, "resync", format!("take-back {}", list.join(" ")).as_bytes(), None)?)
+    }
+
     pub fn refresh_account(&mut self) -> Result<(), Error> {
         let before = self.account.clone();
         let mut reached = false;
@@ -1266,17 +1310,21 @@ impl Client {
                 "this device is no longer one of the owner's: it was revoked".into(),
             ));
         }
+        // devices the root took out are hostile: written down before
+        // anything can sign their home pins again (resign_home_pins)
+        if !before.links.is_empty() {
+            self.note_hostile(&self.account.root_removed(&before))?;
+        }
         // the signal of a take-back is the chain itself: it does not extend
         // this device's, and its first link off it is the recovery key's
         if !before.links.is_empty() && !self.account.extends(&before) {
             self.resync = true;
-            // kept until a sync has done it, across restarts; with the
-            // devices the chain dropped (taken out as hostile: their pins
-            // are never signed again, resign_home_pins)
-            let dropped: Vec<String> = before.devices().iter()
+            // kept until a sync has done it, across restarts, with the devices
+            // every take-back since dropped
+            let dropped: Vec<Key> = before.devices().iter()
                 .filter(|d| self.account.member(&d.sign).is_none())
-                .map(|d| hex(&d.sign)).collect();
-            atomic_write(&self.dir, "resync", format!("take-back {}", dropped.join(" ")).as_bytes(), None)?;
+                .map(|d| d.sign).collect();
+            self.mark_take_back(&dropped)?;
         }
         // a hand-over this device had not seen: records the old root signed
         // count no more, so they are signed again
@@ -1728,8 +1776,12 @@ impl Client {
         let gen = self.account.gen();
         self.ring.gens.insert(gen, keys);
         // marked before anything else is written: a crash from here resumes
-        // re-sealing at the next sync
-        atomic_write(&self.dir, "resync", b"hand-over", self.faults.as_deref())?;
+        // re-sealing at the next sync. A take-back's marker not yet handled
+        // stays: its sync does more (stripes read anew, everything told again)
+        let take_back_owed = self.take_back_marker().is_some();
+        if !take_back_owed {
+            atomic_write(&self.dir, "resync", b"hand-over", self.faults.as_deref())?;
+        }
         self.save_keys()?;
         for b in self.cat.bundles.values_mut() {
             if b.state == BundleState::Open && b.len > 0 {
@@ -1752,8 +1804,10 @@ impl Client {
         }
         self.save()?;
         let rewritten = 0;
-        fs::remove_file(self.dir.join("resync"))?;
-        self.resync = false;
+        if !take_back_owed {
+            fs::remove_file(self.dir.join("resync"))?;
+            self.resync = false;
+        }
         Ok(HandOverReport {
             gen,
             dropped,
@@ -1914,6 +1968,11 @@ impl Client {
             let devices = next.devices().to_vec();
             next.append(root.signer(), plan.gen, recovery, devices, &new, None, &[])?;
         }
+        // the devices taken out are hostile, written down before the chain
+        // that drops them is kept: no crash between lets their pins be
+        // signed again
+        let hostile: Vec<Key> = plan.removed.iter().map(|d| d.sign).collect();
+        self.note_hostile(&hostile)?;
         self.ring.gens.insert(plan.gen, new);
         // and a checkpoint, when every box takes one: the chain kept from it
         if self.boxes_take_checkpoints() {
@@ -1933,8 +1992,7 @@ impl Client {
         }
         self.resign_records();
         // pins a device taken out signed are not carried over
-        let hostile: Vec<Key> = plan.removed.iter().map(|d| d.sign).collect();
-        if let Err(e) = self.resign_home_pins(&hostile) {
+        if let Err(e) = self.resign_home_pins(&[]) {
             eprintln!("storage: {e}");
         }
         self.save()?;
@@ -2439,6 +2497,28 @@ impl Client {
             (self.seen, self.named) = (seen, named);
         }
         Ok(())
+    }
+
+    // Each box's home as homes::compute made it from the observer statements
+    // the boxes hand out (the app reads them in the reach book): the one
+    // source of homes for placement, repair and protection; the owner's own
+    // names override it. Kept beside the catalog.
+    pub fn set_observed_homes(&mut self, homes: std::collections::BTreeMap<[u8; 32], String>) -> Result<(), Error> {
+        if homes != self.observed {
+            atomic_write(&self.dir, "homes", &encode_homes(&homes), None)?;
+            self.observed = homes;
+        }
+        Ok(())
+    }
+
+    // the opaque label for this owner's own name of a home (homes::label),
+    // keyed by a secret only the owner's devices hold
+    pub fn home_label(&self, name: &str) -> String {
+        crate::homes::label(self.ring.naming(), name)
+    }
+
+    pub fn observed_homes(&self) -> &std::collections::BTreeMap<[u8; 32], String> {
+        &self.observed
     }
 
     // Each box's region and home for placement. With the Worker's key, only
@@ -4329,12 +4409,8 @@ impl Client {
             self.refresh_stripes();
             self.resign_records();
             // after a take-back, the devices it dropped are hostile
-            let marker = fs::read_to_string(self.dir.join("resync")).unwrap_or_default();
-            let hostile: Vec<Key> = match marker.strip_prefix("take-back") {
-                Some(rest) => rest.split_whitespace().filter_map(|k| hex::decode(k).ok()?.try_into().ok()).collect(),
-                None => Vec::new(),
-            };
-            if let Err(e) = self.resign_home_pins(&hostile) {
+            // (resign_home_pins reads them itself)
+            if let Err(e) = self.resign_home_pins(&[]) {
                 eprintln!("storage: home pins not signed again: {e}");
             }
             for b in self.cat.bundles.values_mut() {
@@ -5868,4 +5944,23 @@ pub fn stripe_names_on(store: &dyn PieceStore) -> Vec<(Hash, u32, u32)> {
         .iter()
         .filter_map(|n| parse_stripe_name(n))
         .collect()
+}
+
+// the observed homes file: a line a box, its key and its home
+fn encode_homes(homes: &std::collections::BTreeMap<[u8; 32], String>) -> Vec<u8> {
+    homes.iter().map(|(k, h)| format!("{} {h}\n", hex(k))).collect::<String>().into_bytes()
+}
+
+fn decode_homes(bytes: &[u8]) -> Option<std::collections::BTreeMap<[u8; 32], String>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut out = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let (k, h) = line.split_once(' ')?;
+        let key: [u8; 32] = (0..32).map(|i| u8::from_str_radix(k.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?.try_into().ok()?;
+        if h.is_empty() || h.len() > 64 || !h.bytes().all(|b| (0x21..0x7f).contains(&b)) {
+            return None;
+        }
+        out.insert(key, h.to_string());
+    }
+    Some(out)
 }
