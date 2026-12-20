@@ -390,17 +390,17 @@ pub fn agent(
         Do::Service { name, on } => {
             device.activity();
             agent.set_service(&app, &name, on)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
         Do::Level { key, service, level } => {
             device.activity();
             agent.set_level(&app, &key, &service, &level)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
         Do::Stop { key } => {
             device.activity();
             agent.stop(&app, &key)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
     }
 }

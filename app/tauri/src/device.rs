@@ -396,6 +396,7 @@ impl Device {
             crate::photos::keep_keys(&self.dir, c, epoch);
             crate::plans::at_unlock(&self.dir, c, epoch);
             crate::movies::keep_keys(&self.dir, c, epoch);
+            crate::computers::keep_key(&self.dir, c, epoch);
         }
         drop(inner);
         // the sitting known at once: reads that never wait go by it
@@ -855,6 +856,7 @@ impl Device {
             self.views.forget();
             crate::photos::forget_keys(&self.dir);
             crate::movies::forget_keys(&self.dir);
+            crate::computers::forget_key(&self.dir);
             crate::plans::forget(&self.dir);
             self.feed.stop();
             self.privnet.stop();
@@ -874,6 +876,7 @@ impl Device {
         self.views.forget();
         // where Photos' and Movies' files are, with their keys: gone with the lock
         crate::plans::forget(&self.dir);
+        crate::computers::forget_key(&self.dir);
         let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);

@@ -486,12 +486,24 @@ function developer() {
   // each service's switch (docs/design/cli.md): off to start with
   const switches = rows();
   const services = section("Services", switches);
+  // drawn at once from what was read last, read again behind: never
+  // Loading for good (2026-12-20: it waited on a sync holding the client)
   const draw = async () => {
-    try { devState = await invoke("agent", { action: { do: "state" } }); }
-    catch (e) { list.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
-    programs.hidden = !devState.on;
-    services.hidden = !devState.on;
-    switches.replaceChildren(...(devState.services ?? []).map((sv) => {
+    if (devState) show(devState);
+    const slow = setTimeout(() => {
+      if (!devState) list.replaceChildren(el("div", { className: "empty", text: "Commonty is busy and has not answered yet; the programs show when it does" }));
+    }, 3000);
+    let st;
+    try { st = await invoke("agent", { action: { do: "state" } }); }
+    catch (e) { list.replaceChildren(el("div", { className: "empty", text: `The programs could not be read: ${e}` })); return; }
+    finally { clearTimeout(slow); }
+    devState = st;
+    show(st);
+  };
+  const show = (st) => {
+    programs.hidden = !st.on;
+    services.hidden = !st.on;
+    switches.replaceChildren(...(st.services ?? []).map((sv) => {
       const t = el("c-toggle", { label: sv.label, checked: sv.on && sv.app, disabled: !sv.app });
       t.addEventListener("change", async (e) => {
         try { devState = await invoke("agent", { action: { do: "service", name: sv.name, on: e.detail } }); }
@@ -502,10 +514,15 @@ function developer() {
       row.dataset.service = sv.name;
       return row;
     }));
-    left.hidden = !devState.left.length;
-    left.text = `Already taken by another program: ${devState.left.join(", ")}`;
-    if (!devState.programs.length) { list.replaceChildren(el("div", { className: "empty", text: "No program has used Commonty yet" })); return; }
-    list.replaceChildren(...devState.programs.map((p) => {
+    left.hidden = !st.left.length;
+    left.text = `Already taken by another program: ${st.left.join(", ")}`;
+    // the remembered programs could not be read: said over what shows
+    const why = st.error ? el("div", { className: "empty", text: st.error }) : null;
+    if (!st.programs.length) {
+      list.replaceChildren(why ?? el("div", { className: "empty", text: st.reading ? "Reading the remembered programs…" : "No program has used Commonty yet" }));
+      return;
+    }
+    list.replaceChildren(...(why ? [why] : []), ...st.programs.map((p) => {
       const row = el("c-row", {
         icon: "code", title: p.name, meta: `${p.services.join(", ")}${p.photos ? ` (Photos: ${p.photos})` : ""}${p.last ? ` · ${when(p.last)}` : ""} · ${p.path}`,
         badge: p.allowed || p.remembered ? "Allowed" : undefined, badgeTone: "green",

@@ -130,15 +130,24 @@ function settle(c) {
   }
 }
 
-async function load() {
-  const r = await ask({ do: "list" });
+// why the last list did not come, said on the page over the last one kept
+let listError = null;
+
+function take(r) {
   known = r.computers.filter((c) => (c.kind ?? "computer") === "computer");
+  room = r.room ?? null;
+  if (Array.isArray(r.images) && r.images.length) images = r.images;
+}
+
+async function load() {
+  let r;
+  try { r = await ask({ do: "list" }); } catch (e) { listError = String(e); throw e; }
+  listError = r.error ?? null;
+  take(r);
   for (const id of doing.keys()) {
     const c = known.find((x) => x.id === id);
     if (c) settle(c); else doing.delete(id);
   }
-  room = r.room ?? null;
-  if (Array.isArray(r.images) && r.images.length) images = r.images;
   return known;
 }
 
@@ -281,7 +290,13 @@ export const computers = {
     const summary = el("p", { className: "cp-sum mono" });
     const grid = el("div", { className: "cp-grid" });
     const trash = el("details", { className: "cp-trash", hidden: true });
+    const error = el("c-notice", { tone: "warn", className: "cp-error", hidden: true });
+    const said = () => {
+      error.hidden = !listError;
+      error.text = listError ? `${known ? "The list may be out of date" : "The list did not come"}: ${listError}` : "";
+    };
     const draw = (list) => {
+      said();
       // a late answer for a page already left
       if (!page.isConnected && page.querySelector(".cp-card")) return;
       const live = list.filter((c) => !gone(c));
@@ -295,13 +310,18 @@ export const computers = {
         ...out.map((c) => trashRow(c, again)));
     };
     const looks = () => Promise.all((known ?? []).filter((c) => c.state === "running").map(look)).then(() => known && draw(known));
-    const again = () => load().then((l) => { draw(l); return looks(); }).catch(fail);
+    const again = () => load().then((l) => { draw(l); return looks(); }).catch(() => { if (known) draw(known); else said(); });
     page.append(
       el("div", { className: "cp-top" },
         el("div", {}, el("h1", { text: "Computers" }), summary),
         el("button", { type: "button", className: "c-btn primary cp-new-btn", onclick: newComputer }, icon("plus", 16), "New computer")),
-      grid, trash);
+      error, grid, trash);
+    // drawn at once from what this device has: the last list this run,
+    // else the one kept from before; the controller asked behind
     if (known) draw(known);
+    else {
+      ask({ do: "known" }).then((r) => { if (r && !known) { take(r); draw(known); } }).catch(() => {});
+    }
     again();
     clearInterval(ticker);
     // what runs is looked at again every few seconds; the list each minute
