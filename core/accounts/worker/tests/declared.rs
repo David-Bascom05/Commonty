@@ -84,14 +84,17 @@ fn declare(text: &str) -> Signed {
 struct World {
     s: Service,
     now: u64,
+    // what the object was told to forget
+    deleted: Vec<String>,
 }
 
 impl World {
     fn new() -> World {
-        World { s: Service::new(fleet(), admins()), now: 1000 }
+        World { s: Service::new(fleet(), admins()), now: 1000, deleted: Vec::new() }
     }
     fn post(&mut self, path: &str, body: Value) -> Result<Value, String> {
         let r = self.s.handle("POST", path, None, body.to_string().as_bytes(), self.now, &mut OsRng);
+        self.deleted.extend(r.writes.delete.iter().cloned());
         if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap_or(Value::Null)) } else { Err(r.body) }
     }
     fn one(&mut self, s: Signed) -> Result<Value, String> {
@@ -294,4 +297,43 @@ fn a_declared_name_meets_todays_name_rule() {
     refused(w.one(declare(&file(1, &[("commonty-test", TEST)]))), "malformed");
     refused(w.one(declare(&file(1, &[("admin", TEST)]))), "malformed");
     w.one(declare(&file(1, &[("test-account", TEST)]))).unwrap();
+}
+
+#[test]
+fn an_ended_declaration_takes_the_accounts_password_and_mail_key() {
+    use base64::Engine;
+    use commonty_accounts_core::signin::PASSWORD;
+    use commonty_accounts_worker::{mailside::mail_key_bytes, password, wire::register_bytes};
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut w = fleet_with_owner();
+    declared_in(&mut w);
+    // a password, as the app's SetPassword registers it
+    let pw = b"a test account's own password";
+    let start = password::client_register_start(&mut OsRng, pw).unwrap();
+    let sig = signing(60).sign(&register_bytes(&fleet(), &public(TEST), &public(60), 1, &start.message));
+    let ans = w
+        .post("/v1/password/register", json!({ "account": hex::encode(public(TEST)), "request": b64.encode(&start.message),
+            "by": hex::encode(public(60)), "seq": 1, "signature": hex::encode(sig.to_bytes()) }))
+        .unwrap();
+    let (upload, _) = password::client_register_finish(&mut OsRng, &start.state, pw, &b64.decode(ans["response"].as_str().unwrap()).unwrap()).unwrap();
+    let way = Way { key: public(70), kind: PASSWORD };
+    let act = Act::SignIn(Step { account: public(TEST), by: public(60), seq: 2, change: Change::Add(way), proven: true, at: 0 });
+    let mut add = signed(&act, 60);
+    add.proof = Some(hex::encode(signing(70).sign(&way_bytes(&fleet(), &public(TEST), &way)).to_bytes()));
+    w.post("/v1/batch", json!({ "entries": [add], "password": b64.encode(&upload), "password_cid": ans["cid"] })).unwrap();
+    // and a mail key, as the app publishes at unlock
+    let k = [9u8; 32];
+    let sig = signing(60).sign(&mail_key_bytes(&fleet(), &public(TEST), &public(60), 1, 0, &k));
+    w.post("/v1/mail-key", json!({ "account": hex::encode(public(TEST)), "gen": 0, "key": hex::encode(k),
+        "by": hex::encode(public(60)), "seq": 1, "signature": hex::encode(sig.to_bytes()) })).unwrap();
+    assert!(w.s.mail_key(&public(TEST)).is_some());
+    // the declaration ends: both go, from memory and from storage
+    w.deleted.clear();
+    w.one(declare(&file(2, &[]))).unwrap();
+    assert!(w.s.mail_key(&public(TEST)).is_none());
+    let hexed = hex::encode(public(TEST));
+    assert!(w.deleted.contains(&format!("p:{hexed}")), "password kept: {:?}", w.deleted);
+    assert!(w.deleted.contains(&format!("x:{hexed}")), "mail key kept: {:?}", w.deleted);
+    let login = password::client_login_start(&mut OsRng, pw).unwrap();
+    assert!(w.post("/v1/password/login", json!({ "name": "test-account", "request": b64.encode(&login.message) })).is_err());
 }

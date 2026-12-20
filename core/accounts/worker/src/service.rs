@@ -1497,22 +1497,33 @@ impl Service {
                 }
             }
         }
-        // a removed or closed account's mail key and password go with it
-        for a in &acts {
-            if let Act::Names(e) = a {
-                let gone = match e.action {
+        // a removed or closed account's mail key and password go with it, and
+        // so do those of a declared account a newer declaration ended
+        let ended: Vec<Key> = self
+            .state
+            .declared
+            .current
+            .iter()
+            .map(|d| d.key)
+            .filter(|k| state.declared.of(k).is_none())
+            .collect();
+        let gone_keys = acts
+            .iter()
+            .filter_map(|a| match a {
+                Act::Names(e) => match e.action {
                     Action::Remove(k) => Some(k),
                     Action::Close => Some(e.signer),
                     _ => None,
-                };
-                if let Some(k) = gone {
-                    if self.mail_keys.remove(&k).is_some() {
-                        w.delete.push(format!("x:{}", hex::encode(k)));
-                    }
-                    if self.passwords.remove(&k).is_some() {
-                        w.delete.push(format!("p:{}", hex::encode(k)));
-                    }
-                }
+                },
+                _ => None,
+            })
+            .chain(ended);
+        for k in gone_keys {
+            if self.mail_keys.remove(&k).is_some() {
+                w.delete.push(format!("x:{}", hex::encode(k)));
+            }
+            if self.passwords.remove(&k).is_some() {
+                w.delete.push(format!("p:{}", hex::encode(k)));
             }
         }
         // a mail key goes with the way that published it: the next unlock of
