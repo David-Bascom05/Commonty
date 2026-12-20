@@ -345,6 +345,9 @@ impl Computers {
             trashed: 0,
             unmade: false,
             purging: false,
+            closing: false,
+            trashed_by_close: false,
+            closing_confirmed: false,
             failed: String::new(),
             root_bytes,
             home_bytes,
@@ -363,7 +366,7 @@ impl Computers {
     }
 
     /// Whether an order `what` of `id` waits for its box still
-    fn waiting(&self, k: &Kept, id: &str, what: &str, now: u64) -> bool {
+    fn game_order_waits(&self, k: &Kept, id: &str, what: &str, now: u64) -> bool {
         self.boxes.get(&k.box_id.to_string()).is_some_and(|o| {
             o.waiting.iter().filter(|w| w.live(now)).any(|w| {
                 serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
@@ -378,7 +381,7 @@ impl Computers {
     /// charged meanwhile; the disks only grow), so no server stays resizing.
     /// Returns whether one was.
     pub fn settle_resizes(&mut self, now: u64) -> bool {
-        let ids: Vec<String> = self.kept.iter().filter(|(id, k)| k.resizing.is_some() && !self.waiting(k, id, "resize", now)).map(|(id, _)| id.clone()).collect();
+        let ids: Vec<String> = self.kept.iter().filter(|(id, k)| k.resizing.is_some() && !self.game_order_waits(k, id, "resize", now)).map(|(id, _)| id.clone()).collect();
         for id in &ids {
             let k = self.kept.get_mut(id).expect("listed");
             let b = k.resizing.take().expect("listed");
@@ -443,7 +446,7 @@ impl Computers {
                 if k.trashed != 0 || k.purging {
                     return Err("that server is in Trash".into());
                 }
-                if k.resizing.is_some() && self.waiting(&k, id, "resize", now) {
+                if k.resizing.is_some() && self.game_order_waits(&k, id, "resize", now) {
                     return Err("a resize of it is under way".into());
                 }
                 let (root_bytes, home_bytes) = disks(disk);
@@ -727,8 +730,8 @@ mod tests {
         };
         c.create(&A, "alice", &comp, &on, 100).unwrap();
         assert!(c.change(&A, "0123456789abcdef", "stop", 101).is_err(), "a computer's ask never reaches a game server");
-        assert!(c.change_game(&A, "alice", "1123456789abcdef", "stop", None, &[on.clone()], &p, 101).is_err(), "nor a game server's a computer");
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "rebuild", None, &[on.clone()], &p, 101).is_err());
+        assert!(c.change_game(&A, "alice", "1123456789abcdef", "stop", None, std::slice::from_ref(&on), &p, 101).is_err(), "nor a game server's a computer");
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "rebuild", None, std::slice::from_ref(&on), &p, 101).is_err());
         assert_eq!(c.games_of(&hex::encode(A)).count(), 1);
         // a computer's ask never names the games image
         assert!(crate::compute::Ask { os: "games".into(), ..comp }.check().is_err());
@@ -755,15 +758,15 @@ mod tests {
         assert_eq!(c.choose_game(&owner, &two, &[fleet.clone(), mine.clone()], &p).unwrap().id, 6);
         c.create_game(&A, "alice", &two, &mine, 100).unwrap();
         // stopped, it takes no allowance and leaves the place free
-        c.change_game(&A, "alice", "0123456789abcdef", "stop", None, &[fleet.clone()], &p, 101).unwrap();
+        c.change_game(&A, "alice", "0123456789abcdef", "stop", None, std::slice::from_ref(&fleet), &p, 101).unwrap();
         assert_eq!(c.free_elsewhere(&owner, &p, None), p.always_on);
         let three = GameAsk { cpu_millis: 2000, memory: 4 * GIB, ..ask("2123456789abcdef", "three") };
         c.create_game(&A, "alice", &three, &fleet, 102).unwrap();
         // started again it is admitted again: one elsewhere, and no room left
-        let e = c.change_game(&A, "alice", "0123456789abcdef", "start", None, &[fleet.clone()], &p, 103).unwrap_err();
+        let e = c.change_game(&A, "alice", "0123456789abcdef", "start", None, std::slice::from_ref(&fleet), &p, 103).unwrap_err();
         assert!(e.contains("at a time"), "{e}");
-        c.change_game(&A, "alice", "2123456789abcdef", "stop", None, &[fleet.clone()], &p, 104).unwrap();
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, &[fleet.clone()], &p, 105).unwrap().running);
+        c.change_game(&A, "alice", "2123456789abcdef", "stop", None, std::slice::from_ref(&fleet), &p, 104).unwrap();
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, std::slice::from_ref(&fleet), &p, 105).unwrap().running);
         // a computer on others' boxes takes from the same allowance
         let comp = crate::compute::Ask {
             id: "3123456789abcdef".into(), name: "dev".into(), os: "nixos".into(), image: None, cpu_millis: 1500, memory: 2 * GIB,
@@ -771,18 +774,18 @@ mod tests {
         };
         assert!(c.choose(&owner, &comp, std::slice::from_ref(&fleet), &p).unwrap_err().contains("allowance"));
         // a resize past the allowance of a running one is refused; stopped it is kept for its next start
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 5 * GIB, 16 * GIB)), &[fleet.clone()], &p, 106).is_err());
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((1000, 2 * GIB, 8 * GIB)), &[fleet.clone()], &p, 106).unwrap_err().contains("9 GiB"));
-        let k = c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 40 * GIB)), &[fleet.clone()], &p, 106).unwrap();
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 5 * GIB, 16 * GIB)), std::slice::from_ref(&fleet), &p, 106).is_err());
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((1000, 2 * GIB, 8 * GIB)), std::slice::from_ref(&fleet), &p, 106).unwrap_err().contains("9 GiB"));
+        let k = c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 40 * GIB)), std::slice::from_ref(&fleet), &p, 106).unwrap();
         assert_eq!((k.res.memory, k.root_bytes, k.home_bytes), (4 * GIB, 10 * GIB, 30 * GIB));
         // running, it is restarted to the new size: resize, stop, start
         let all = orders(&c, 5, 0);
         assert_eq!(all[all.len() - 2..].iter().map(|(_, v)| v["do"].as_str().unwrap()).collect::<Vec<_>>(), ["stop", "start"]);
         let last = all[all.len() - 3].1.clone();
         assert_eq!((last["do"].as_str(), last["settings"]["os"].as_str(), last["settings"]["homeBytes"].as_u64()), (Some("resize"), Some("games"), Some(30 * GIB)));
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 48 * GIB)), &[fleet.clone()], &p, 107).unwrap_err().contains("under way"));
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 48 * GIB)), std::slice::from_ref(&fleet), &p, 107).unwrap_err().contains("under way"));
         ack(&mut c, 5);
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 16 * GIB)), &[fleet.clone()], &p, 107).unwrap_err().contains("only grows"));
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((2000, 4 * GIB, 16 * GIB)), std::slice::from_ref(&fleet), &p, 107).unwrap_err().contains("only grows"));
     }
 
     // what a box says when it put a server to sleep is never told here: it
@@ -813,10 +816,10 @@ mod tests {
         assert!(c.choose_game(&a, &big, std::slice::from_ref(&fleet), &p).is_err());
         // made small, stopped, then grown once bob and carol chip in
         c.create_game(&A, "alice", &ask("0123456789abcdef", "craft"), &fleet, 100).unwrap();
-        c.change_game(&A, "alice", "0123456789abcdef", "stop", None, &[fleet.clone()], &p, 101).unwrap();
-        c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((4000, 8 * GIB, 16 * GIB)), &[fleet.clone()], &p, 102).unwrap();
+        c.change_game(&A, "alice", "0123456789abcdef", "stop", None, std::slice::from_ref(&fleet), &p, 101).unwrap();
+        c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((4000, 8 * GIB, 16 * GIB)), std::slice::from_ref(&fleet), &p, 102).unwrap();
         ack(&mut c, 5);
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, &[fleet.clone()], &p, 103).unwrap_err().contains("allowance"));
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, std::slice::from_ref(&fleet), &p, 103).unwrap_err().contains("allowance"));
         let half = Res { cpu_millis: 1000, memory: 2 * GIB };
         // the owner, an uninvited member, and more than one's allowance: refused
         assert!(c.chip_in(&a, &thing, half, yes, &p, 104).is_err());
@@ -824,9 +827,9 @@ mod tests {
         assert!(c.chip_in(&b, &thing, Res { cpu_millis: 2250, memory: GIB }, yes, &p, 104).is_err());
         assert!(c.chip_in(&b, &thing, Res { cpu_millis: 300, memory: GIB }, yes, &p, 104).is_err(), "quarters");
         c.chip_in(&b, &thing, half, yes, &p, 104).unwrap();
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, &[fleet.clone()], &p, 105).is_err(), "not enough yet");
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, std::slice::from_ref(&fleet), &p, 105).is_err(), "not enough yet");
         c.chip_in(&cc, &thing, half, yes, &p, 105).unwrap();
-        assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, &[fleet.clone()], &p, 106).unwrap().running);
+        assert!(c.change_game(&A, "alice", "0123456789abcdef", "start", None, std::slice::from_ref(&fleet), &p, 106).unwrap().running);
         // what bob gave leaves his own allowance: his computer elsewhere fits in the rest only
         assert_eq!(c.free_elsewhere(&b, &p, None), Res { cpu_millis: 1000, memory: 2 * GIB });
         assert_eq!(c.given(&b), half);
@@ -852,9 +855,9 @@ mod tests {
         assert_eq!(after.last().unwrap().1, serde_json::json!({ "do": "stop", "id": "0123456789abcdef" }));
         // a running resize restarts it at its new size at once
         c.chip_in(&cc, &thing, half, yes, &p, 109).unwrap();
-        c.change_game(&A, "alice", "0123456789abcdef", "start", None, &[fleet.clone()], &p, 109).unwrap();
+        c.change_game(&A, "alice", "0123456789abcdef", "start", None, std::slice::from_ref(&fleet), &p, 109).unwrap();
         let before = orders(&c, 5, 0).len();
-        c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((4000, 8 * GIB, 20 * GIB)), &[fleet.clone()], &p, 109).unwrap();
+        c.change_game(&A, "alice", "0123456789abcdef", "resize", Some((4000, 8 * GIB, 20 * GIB)), std::slice::from_ref(&fleet), &p, 109).unwrap();
         let got: Vec<serde_json::Value> = orders(&c, 5, 0).into_iter().skip(before).map(|(_, v)| v["do"].clone()).collect();
         assert_eq!(got, ["resize", "stop", "start"]);
         // a giver who is a member no more: their chip-in goes, and the server, short, stops
@@ -868,7 +871,7 @@ mod tests {
         assert!(!c.drop_chips(|g| g != cc, &p, 111), "nothing more to drop, nothing written");
         // deleting it (once its box took what waited) gives every chip-in back
         ack(&mut c, 5);
-        c.change_game(&A, "alice", "0123456789abcdef", "delete", None, &[fleet.clone()], &p, 110).unwrap();
+        c.change_game(&A, "alice", "0123456789abcdef", "delete", None, std::slice::from_ref(&fleet), &p, 110).unwrap();
         assert_eq!(c.given(&b), Res::default());
     }
 
@@ -881,13 +884,13 @@ mod tests {
         let id = "0123456789abcdef";
         c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 2 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
         ack(&mut c, 5);
-        c.change_game(&A, "alice", id, "stop", None, &[fleet.clone()], &p, 101).unwrap();
+        c.change_game(&A, "alice", id, "stop", None, std::slice::from_ref(&fleet), &p, 101).unwrap();
         ack(&mut c, 5);
         // two cores before, one after: two are held while its box has not answered
-        c.change_game(&A, "alice", id, "resize", Some((1000, 2 * GIB, 16 * GIB)), &[fleet.clone()], &p, 102).unwrap();
+        c.change_game(&A, "alice", id, "resize", Some((1000, 2 * GIB, 16 * GIB)), std::slice::from_ref(&fleet), &p, 102).unwrap();
         let k = c.kept[id].clone();
         c.kept.insert("1123456789abcdef".into(), Kept { name: "dev".into(), kind: crate::compute::KIND_COMPUTER.into(), res: Res { cpu_millis: 500, memory: GIB / 2 }, resizing: None, running: false, ..k });
-        assert!(c.change_game(&A, "alice", id, "start", None, &[fleet.clone()], &p, 103).unwrap_err().contains("allowance"));
+        assert!(c.change_game(&A, "alice", id, "start", None, std::slice::from_ref(&fleet), &p, 103).unwrap_err().contains("allowance"));
     }
 
     // a refused resize checks the allowance again: a server it no longer
@@ -900,7 +903,7 @@ mod tests {
         let id = "0123456789abcdef";
         c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 2 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
         ack(&mut c, 5);
-        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), &[fleet.clone()], &p, 101).unwrap();
+        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), std::slice::from_ref(&fleet), &p, 101).unwrap();
         let got = orders(&c, 5, 0);
         c.outcomes(5, &got.iter().map(|(s, v)| crate::compute::Done { seq: *s, error: (v["do"] == "resize").then(|| "no room".into()), unknown: false }).collect::<Vec<_>>()).unwrap();
         assert!(c.kept[id].running && c.kept[id].resize_failed);
@@ -923,10 +926,10 @@ mod tests {
         c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 2 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
         let made = orders(&c, 5, 0);
         c.outcomes(5, &made.iter().map(|(s, _)| done(*s, None)).collect::<Vec<_>>()).unwrap();
-        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), &[fleet.clone()], &p, 101).unwrap();
+        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), std::slice::from_ref(&fleet), &p, 101).unwrap();
         // while it waits: two cores (before) and 4 GB (after) are held
         assert_eq!(c.free_elsewhere(&hex::encode(A), &p, None), Res::default());
-        assert!(c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 24 * GIB)), &[fleet.clone()], &p, 101).unwrap_err().contains("under way"));
+        assert!(c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 24 * GIB)), std::slice::from_ref(&fleet), &p, 101).unwrap_err().contains("under way"));
         let got: Vec<(u64, serde_json::Value)> = orders(&c, 5, made.last().unwrap().0);
         assert_eq!(got.iter().map(|(_, v)| v["do"].as_str().unwrap()).collect::<Vec<_>>(), ["resize", "stop", "start"]);
         c.outcomes(5, &[done(got[0].0, Some("a disk only grows")), done(got[1].0, None), done(got[2].0, None)]).unwrap();
@@ -935,7 +938,7 @@ mod tests {
         assert!(k.running && k.resize_failed && k.failed.contains("only grows"), "a later start does not clear it: {k:?}");
         assert_eq!(c.free_elsewhere(&hex::encode(A), &p, None), Res { cpu_millis: 0, memory: 2 * GIB });
         // a resize that succeeds clears it
-        c.change_game(&A, "alice", id, "resize", Some((2000, 2 * GIB, 20 * GIB)), &[fleet.clone()], &p, 102).unwrap();
+        c.change_game(&A, "alice", id, "resize", Some((2000, 2 * GIB, 20 * GIB)), std::slice::from_ref(&fleet), &p, 102).unwrap();
         let again = orders(&c, 5, got[2].0);
         c.outcomes(5, &again.iter().map(|(s, _)| done(*s, None)).collect::<Vec<_>>()).unwrap();
         let k = &c.kept[id];
@@ -952,9 +955,9 @@ mod tests {
         let id = "0123456789abcdef";
         c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 2 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
         ack(&mut c, 5);
-        c.change_game(&A, "alice", id, "stop", None, &[fleet.clone()], &p, 101).unwrap();
+        c.change_game(&A, "alice", id, "stop", None, std::slice::from_ref(&fleet), &p, 101).unwrap();
         ack(&mut c, 5);
-        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), &[fleet.clone()], &p, 102).unwrap();
+        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), std::slice::from_ref(&fleet), &p, 102).unwrap();
         // held at 2 cores and 4 GB: a start fits exactly; with a computer
         // of alice's taking a quarter core it would not
         let r = orders(&c, 5, 0)[0].0;
@@ -969,19 +972,19 @@ mod tests {
         assert!(!k.resize_failed && k.failed.contains("unknown"));
         let mut other = c.clone();
         other.kept.insert("1123456789abcdef".into(), Kept { name: "dev".into(), kind: crate::compute::KIND_COMPUTER.into(), res: Res { cpu_millis: 250, memory: GIB / 2 }, running: false, ..k.clone() });
-        assert!(other.change_game(&A, "alice", id, "start", None, &[fleet.clone()], &p, 103).unwrap_err().contains("allowance"));
+        assert!(other.change_game(&A, "alice", id, "start", None, std::slice::from_ref(&fleet), &p, 103).unwrap_err().contains("allowance"));
         // nothing waits now: another resize may go, keeping the larger of all held
-        let k = c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 24 * GIB)), &[fleet.clone()], &p, 104).unwrap();
+        let k = c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 24 * GIB)), std::slice::from_ref(&fleet), &p, 104).unwrap();
         assert_eq!(k.resizing.unwrap().res, Res { cpu_millis: 2000, memory: 4 * GIB });
         assert_eq!(k.held(), Res { cpu_millis: 2000, memory: 4 * GIB });
         // its order runs out unanswered: a new resize is not held up by it
-        assert!(c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 28 * GIB)), &[fleet.clone()], &p, 105).unwrap_err().contains("under way"));
+        assert!(c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 28 * GIB)), std::slice::from_ref(&fleet), &p, 105).unwrap_err().contains("under way"));
         let later = 104 + crate::compute::WAIT + 1;
         let mut ran_out = c.clone();
         ran_out.forget(later);
         let k = &ran_out.kept[id];
         assert_eq!((k.resizing, k.res, ran_out.pending(id, k)), (None, Res { cpu_millis: 2000, memory: 4 * GIB }, None), "its order ran out: settled");
-        assert!(c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 28 * GIB)), &[fleet.clone()], &p, later).is_ok());
+        assert!(c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 28 * GIB)), std::slice::from_ref(&fleet), &p, later).is_ok());
         assert_eq!(c.kept[id].held(), Res { cpu_millis: 2000, memory: 4 * GIB });
         assert!(!c.settle_games(&p, later), "its resize waits: nothing to settle");
     }
@@ -998,11 +1001,11 @@ mod tests {
         let thing = crate::network::game_thing(&a, "craft");
         c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 4 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
         ack(&mut c, 5);
-        c.change_game(&A, "alice", id, "stop", None, &[fleet.clone()], &p, 101).unwrap();
-        c.change_game(&A, "alice", id, "resize", Some((3000, 6 * GIB, 16 * GIB)), &[fleet.clone()], &p, 101).unwrap();
+        c.change_game(&A, "alice", id, "stop", None, std::slice::from_ref(&fleet), &p, 101).unwrap();
+        c.change_game(&A, "alice", id, "resize", Some((3000, 6 * GIB, 16 * GIB)), std::slice::from_ref(&fleet), &p, 101).unwrap();
         ack(&mut c, 5);
         c.chip_in(&b, &thing, Res { cpu_millis: 1000, memory: 2 * GIB }, |_| Ok(1), &p, 102).unwrap();
-        c.change_game(&A, "alice", id, "start", None, &[fleet.clone()], &p, 102).unwrap();
+        c.change_game(&A, "alice", id, "start", None, std::slice::from_ref(&fleet), &p, 102).unwrap();
         ack(&mut c, 5);
         // the box's orders full, then bob is banned: the stop is recorded all the same
         while c.push(5, &fleet.key, serde_json::json!({ "do": "start", "id": "1123456789abcdef" }), 103).is_ok() {}
