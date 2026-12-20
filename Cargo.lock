@@ -1320,6 +1320,7 @@ dependencies = [
  "sha2 0.10.9",
  "ssh-key",
  "ureq",
+ "voprf",
  "wasm-bindgen",
  "worker",
 ]
@@ -2037,6 +2038,7 @@ dependencies = [
  "hex",
  "iroh-relay",
  "p256 0.14.0",
+ "rand_core 0.6.4",
  "rustls",
  "serde",
  "serde_json",

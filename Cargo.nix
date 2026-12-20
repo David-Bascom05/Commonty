@@ -4701,6 +4701,12 @@ rec {
             target = { target, features }: (!("wasm32" == target."arch" or null));
           }
           {
+            name = "voprf";
+            packageId = "voprf";
+            usesDefaultFeatures = false;
+            features = [ "ristretto255-ciphersuite" "alloc" ];
+          }
+          {
             name = "wasm-bindgen";
             packageId = "wasm-bindgen";
             target = { target, features }: ("wasm32" == target."arch" or null);
@@ -7489,6 +7495,11 @@ rec {
             packageId = "iroh-relay";
             usesDefaultFeatures = false;
             features = [ "server" "tls-ring" "test-utils" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            features = [ "getrandom" ];
           }
           {
             name = "ssh-key";
@@ -39593,7 +39604,7 @@ rec {
           "serde" = [ "generic-array/serde" "dep:serde" ];
           "std" = [ "alloc" ];
         };
-        resolvedDefaultFeatures = [ "danger" "ristretto255" "ristretto255-ciphersuite" ];
+        resolvedDefaultFeatures = [ "alloc" "danger" "ristretto255" "ristretto255-ciphersuite" ];
       };
       "vswhom" = rec {
         crateName = "vswhom";

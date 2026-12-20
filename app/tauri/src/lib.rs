@@ -4,6 +4,7 @@ mod account;
 mod agent;
 mod agent_kept;
 mod agenttest;
+mod allowance;
 mod apps;
 mod background;
 mod boxes;

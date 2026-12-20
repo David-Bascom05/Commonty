@@ -17,7 +17,11 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64) -> std::io::Result<()> {
+// what the Durable Object would have stored, for answers that ask to read
+// it (`need`, `list`)
+type Kept = Mutex<std::collections::BTreeMap<String, String>>;
+
+fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64, kept: &Kept) -> std::io::Result<()> {
     // the peer as the Worker's CF-Connecting-IP names it
     let source = stream.peer_addr().ok().map(|a| a.ip().to_string());
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -49,15 +53,37 @@ fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64) -> std::i
     };
     let reply = {
         let mut s = service.lock().unwrap_or_else(|e| e.into_inner());
-        s.handle_from(
-            source.as_deref(),
-            &method,
-            &path,
-            query.as_deref(),
-            &body,
-            now() + ahead.load(Ordering::SeqCst),
-            &mut rand_core::OsRng,
-        )
+        let t = now() + ahead.load(Ordering::SeqCst);
+        // an allowance check needs the storage Worker's current boxes list
+        if let Some(url) = s.allowance_boxes_due(&path, t) {
+            if let Some(text) = crate::allowance::fetch_boxes(&url) {
+                s.set_allowance_boxes(&text, t);
+            }
+        }
+        let mut reply = s.handle_from(source.as_deref(), &method, &path, query.as_deref(), &body, t, &mut rand_core::OsRng);
+        // as the glue does: what a cold start does not load is read, handed
+        // over, and the request asked again
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+        for _ in 0..3 {
+            if reply.need.is_empty() && reply.list.is_none() {
+                break;
+            }
+            for k in std::mem::take(&mut reply.need) {
+                s.supply(&k, kept.get(&k).cloned());
+            }
+            if let Some(p) = reply.list.take() {
+                let keys = kept.keys().filter(|k| k.starts_with(&p)).cloned().collect();
+                s.supply_list(&p, keys);
+            }
+            reply = s.handle(&method, &path, query.as_deref(), &body, t, &mut rand_core::OsRng);
+        }
+        for (k, v) in &reply.writes.put {
+            kept.insert(k.clone(), v.clone());
+        }
+        for k in &reply.writes.delete {
+            kept.remove(k);
+        }
+        reply
     };
     let mut out = stream;
     let headers: String = if path == crate::held::PAGE_PATH {
@@ -100,8 +126,9 @@ pub fn serve_at(listen: &str, service: Arc<Mutex<Service>>) -> std::io::Result<S
 fn serve_with(listener: TcpListener, service: Arc<Mutex<Service>>, ahead: Arc<AtomicU64>) -> std::io::Result<SocketAddr> {
     let addr = listener.local_addr()?;
     std::thread::spawn(move || {
+        let kept = Kept::default();
         for stream in listener.incoming().flatten() {
-            if let Err(e) = one(stream, &service, &ahead) {
+            if let Err(e) = one(stream, &service, &ahead, &kept) {
                 eprintln!("users (local): {e}");
             }
         }

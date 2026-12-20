@@ -14,10 +14,19 @@ cf() { printf 'header = "Authorization: Bearer %s"\n' "$(tr -d '[:space:]' < "$t
 ok() { python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("success") else "Cloudflare refused: %s" % d.get("errors"))'; }
 
 settings=$(cf "$api/settings")
-metadata=$(printf '%s' "$settings" | python3 -c '
-import json, sys
+# the storage Worker's key and where it answers (allowance checks: a box
+# shows its boxes-list entry, checked against the current list), from
+# fleet.json, whatever the Worker had
+fleet=$(dirname "$0")/../../../fleet/fleet.json
+storage_key=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["storageWorkerKey"])' "$fleet")
+storage_url=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["storageUrl"])' "$fleet")
+metadata=$(printf '%s' "$settings" | STORAGE_KEY=$storage_key STORAGE_URL=$storage_url python3 -c '
+import json, os, sys
 s = json.load(sys.stdin)["result"]
 bindings = [b for b in s["bindings"] if b["type"] != "secret_text"]
+bindings = [b for b in bindings if b.get("name") not in ("STORAGE_WORKER_KEY", "STORAGE_URL")]
+bindings.append({"type": "plain_text", "name": "STORAGE_WORKER_KEY", "text": os.environ["STORAGE_KEY"]})
+bindings.append({"type": "plain_text", "name": "STORAGE_URL", "text": os.environ["STORAGE_URL"]})
 print(json.dumps({
   "main_module": "index.js",
   "compatibility_date": s.get("compatibility_date") or "2026-11-01",

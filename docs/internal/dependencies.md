@@ -110,6 +110,7 @@ dependency, (t) target-specific.
 | tracing-subscriber | network-testing, transport-testing | log output of two test programs | **Keep** |
 | tss-esapi | app-keystore (t Linux) | TPM | **Keep**: platform binding, keys |
 | ureq | 11 crates | blocking HTTPS | **Keep**: HTTP/TLS client parsing untrusted responses |
+| voprf 0.5 | accounts-worker | anonymous allowance tokens: RFC 9497 VOPRF, ristretto255-SHA512 (docs/design/addresses.md, Copies across homes; approved by David 2026-12-20) | **Keep**: crypto; already in the tree through opaque-ke |
 | wasm-bindgen, worker | accounts-worker, control-worker (t wasm) | Cloudflare Workers | **Keep**: unavoidable |
 | windows, windows-sys, windows-future | agent, app*, ci-executor, storage (t Windows) | Windows bindings | **Keep**: platform binding |
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
