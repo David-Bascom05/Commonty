@@ -15,6 +15,64 @@ Boxes read only `os.json`, the app only `app.json`. Neither reads "latest" or
 GitHub's API, which allows 60 calls an hour for a whole house. Release files are
 plain downloads.
 
+## The release train
+
+Since 2026-12-20 releases run by themselves on GitHub
+(`.github/workflows/release.yml`; the design, its keys and its threats are in
+[repository-ci.md](../design/repository-ci.md)): Workers after each commit's
+checks pass, the box OS nightly, a nightly Linux AppImage for David's laptop.
+Published app versions and the download page stay manual (App releases,
+below). A dispatch of the workflow is a dry run.
+
+What David sets once, in the repository's settings (Environments → `release`,
+deployment branches: `main` only), never an agent:
+
+```
+gh secret set CD_RELEASE_KEY --env release --repo David-Bascom05/Commonty < ~/.config/commonty-os/keys/cd-release
+gh secret set CLOUDFLARE_WORKERS_TOKEN --env release --repo David-Bascom05/Commonty < <token file>
+```
+
+The Cloudflare token: a custom token with one permission, Account →
+Workers Scripts → Edit, for the one account, no other resources, an expiry
+a year out.
+
+Before the first nightly release, boxes must trust the CD key: one release
+signed with the spare key from a commit whose fleet.json names it
+(`commonty release --key ~/.config/commonty-os/keys/spare`, below). Until
+then the train fails the night's release and says so.
+
+When something fails, GitHub mails the run's failure. Each release published
+is mailed by the alerts Worker before any box's window (The owners are told,
+below).
+
+### Workers
+
+`.github/release/workers.py deploy --rev <commit>` deploys every Worker of
+`fleet/workers.json` whose code or declared settings changed, then checks all
+of them; `verify` checks only, `deploy --dry-run` says what would change.
+The token is `CLOUDFLARE_API_TOKEN` or `--token-file`. A Worker's first
+deploy, and setting a secret, are by hand: its deploy script
+(`workers/*/deploy.sh`, `core/*/worker/deploy.sh`, `commonty alerts|storage|unlock
+deploy`) and `wrangler secret put`. Every update after that goes through
+`workers.py`, which sends every binding the declaration has; a binding added
+by hand at Cloudflare fails the next check until it is declared.
+
+### The app on David's laptop
+
+`app/nightly/setup.sh` installs `~/.local/bin/commonty-nightly` and the user
+timer `commonty-nightly.timer` (06:30 New York). Each run takes the newest
+`nightly-app-linux-x86_64` artifact of a scheduled run of the release
+workflow, checks its SHA-256 and that its commit passed the gate, runs the
+test account's check on it (`tests/test-account/live.sh check`,
+[test-account.md](test-account.md)), and only if that passes: copies
+`~/.local/share/org.commonty.app` to
+`/home/david-bascom/data/appdata-before-<date>`, puts the AppImage at
+`/home/david-bascom/Applications/Commonty.AppImage` (the one before as
+`.bak`) and restarts the running app by its exact PID. A commit without the
+check installs nothing. Logs in `/home/david-bascom/data/release-train/`;
+one desktop notification for an install or a failure. `commonty-nightly
+--dry-run` stops before installing.
+
 ## OS releases
 
 `commonty release --key <key>` builds every box, has the admin sign
@@ -61,6 +119,43 @@ the file. It refuses an index older than the release it keeps. Then it reads
 source's address among `releaseCaches` stands for that release's files. During
 a trial, "a release can still be fetched" means that release's own
 `release.json`, never the index.
+
+### In two steps, with build provenance
+
+`commonty release --key <key> --yes --no-upload --out <dir>` builds and signs
+and stops; `commonty release --key <key> --upload-from <dir>` publishes what
+is there, checked again. The train attests `<dir>/release.json` between the
+two and puts the bundle beside it as `release.json.sigstore.json`. A release
+signed with a key in fleet.json's `releaseProvenance.keys` is published only
+with a bundle that holds for its commit, as boxes check it
+(`core/cli/src/shared/provenance.rs`): built by `release.yml` on main for a
+schedule, in the `release` environment, at the commit `release.json` names.
+Boxes take releases signed with any other release key without one.
+
+### The release log
+
+Every publish appends the release to `releases.log` in the `index` release,
+before the index moves: one line per release (its counter, the SHA-256 of
+its `release.json`, its commit), signed with the publishing key under the
+namespace `commonty-release-log`, naming the line before it by its SHA-256.
+With `releaseLog` in fleet.json, a box takes only a release the log has, and
+only a log that extends the one it saw last (`/var/lib/commonty/update/
+release-log-head.json`). A publish that failed after the log moved is run
+again with `--upload-from`: the log keeps its line, the rest goes up.
+
+### The owners are told
+
+After the index moves, the publisher sends the signed release to the alerts
+Worker (`POST <alertsUrl>/v1/release`), which mails the owners once for each
+release: its number, commit, key, and boxes. A release signed with CI's key
+goes with the release train's GitHub OIDC token (the publisher asks for it
+when it runs in the train; anywhere else it cannot announce one). The Worker
+keeps each announced release's SHA-256 and tells boxes to start only those
+bytes; boxes wait when they are not told to start. If the mail step failed,
+download the release's `release.json`, `release.json.sig` (and
+`release.json.sigstore.json`) into a folder and publish it again with
+`--upload-from`: nothing already up is changed. CI's release has to be
+announced from a run of the train.
 
 ## The map
 

@@ -27,7 +27,12 @@ pub struct Deployment {
     pub control: Config,
     #[serde(default)]
     pub box_domain: Option<String>,
+    /// people's release keys only: fleet.json's releaseKeys without CI's
     pub release_keys: Vec<String>,
+    /// fleet.json's releaseProvenance: CI's keys, and who must have built what
+    /// they sign. None: a release CI's key signed is never adopted
+    #[serde(default)]
+    pub provenance: Option<commonty_provenance::Policy>,
     /// fleet.json's adminKeys: they sign the names log's first invites
     #[serde(default)]
     pub admin_keys: Vec<String>,
@@ -149,7 +154,7 @@ impl Deployment {
             if let Some(installed) = self.installed.get(name) {
                 // a stale or foreign published release: the box sends its own
                 let id = pin.node.id;
-                let _ = engine.transaction(|e| admit(e, &self.release_keys, installed, id, now));
+                let _ = engine.transaction(|e| admit(e, &self.release_keys, self.provenance.as_ref(), installed, id, now));
             }
             added = true;
         }
@@ -165,13 +170,15 @@ impl Deployment {
 pub fn admit(
     engine: &mut Engine,
     release_keys: &[String],
+    ci: Option<&commonty_provenance::Policy>,
     installed: &InstalledRelease,
     box_id: u64,
     now: u64,
 ) -> Result<(), String> {
     let node = engine.state.nodes.get(&box_id).ok_or("unknown box")?.clone();
-    let admitted = engine.releases.admit(
+    let admitted = engine.releases.admit_with(
         release_keys,
+        ci,
         &installed.signed,
         &node.name,
         installed.contracts.as_bytes(),
@@ -284,7 +291,7 @@ impl Engine {
         let id = node.id;
         self.transaction(|e| {
             e.challenges.consume(&request.subject, &request.nonce, now)?;
-            admit(e, &deployment.release_keys, &installed, id, now)?;
+            admit(e, &deployment.release_keys, deployment.provenance.as_ref(), &installed, id, now)?;
             e.reconcile(now)?;
             let descriptor = digest(installed.signed.message.as_bytes());
             e.reply(

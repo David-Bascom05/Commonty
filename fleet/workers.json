@@ -1,0 +1,149 @@
+{
+  "account": "dc8a3af40ebd4827dc8f7f77afe1d23e",
+  "unmanaged": {
+    "commonty-control": "the old system's relay, until node1 is retired",
+    "commonty-dns": "the old system's DNS Worker, until node1 is retired"
+  },
+  "workers": {
+    "assetlinks": {
+      "script": "commonty-assetlinks",
+      "modules": [{ "name": "worker.js", "path": "workers/assetlinks/worker.js" }],
+      "main_module": "worker.js",
+      "compatibility_date": "2026-11-01",
+      "bindings": [],
+      "secrets": [],
+      "health": [
+        { "url": "https://id.commonty.org/.well-known/assetlinks.json", "status": 200, "contains": "delegate_permission" },
+        { "url": "https://commonty.org/.well-known/assetlinks.json", "status": 200, "contains": "delegate_permission" }
+      ]
+    },
+    "mail": {
+      "script": "commonty-mail-v2",
+      "modules": [
+        { "name": "worker.js", "path": "workers/mail/worker.js" },
+        { "name": "arc.js", "path": "workers/mail/arc.js" },
+        { "name": "push.js", "path": "workers/mail/push.js" }
+      ],
+      "main_module": "worker.js",
+      "compatibility_date": "2026-12-01",
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Directory", "Hold"] }],
+      "bindings": [
+        { "type": "plain_text", "name": "CF_ACCOUNT", "text": "dc8a3af40ebd4827dc8f7f77afe1d23e" },
+        { "type": "durable_object_namespace", "name": "DIRECTORY", "class_name": "Directory" },
+        { "type": "plain_text", "name": "DOMAIN", "text": "commonty.org" },
+        { "type": "durable_object_namespace", "name": "HOLD", "class_name": "Hold" },
+        { "type": "plain_text", "name": "LINK_ORIGIN", "text": "https://commonty.org" },
+        { "type": "plain_text", "name": "NAMES_KEY", "fleet": "usersNamesKey" },
+        { "type": "send_email", "name": "NOTICE" },
+        { "type": "plain_text", "name": "NOTICE_FROM", "text": "notices@commonty.org" },
+        { "type": "plain_text", "name": "USERS_KEY", "text": "9d94c8d79b7db8b9f223f3983dd860e1c62594fdb7034fdfdf903020128d5405" },
+        { "type": "plain_text", "name": "WORKER_KEY", "fleet": "mailWorkerKey" }
+      ],
+      "secrets": ["CF_API_TOKEN", "PUSH_VAPID", "WORKER_SEED"],
+      "domains": ["mail.commonty.org"],
+      "health": [{ "url": "https://mail.commonty.org/", "status": 405 }]
+    },
+    "alerts": {
+      "script": "commonty-os-alerts",
+      "modules": [
+        { "name": "alerts/worker.js", "path": "workers/alerts/worker.js" },
+        { "name": "unlock/worker.js", "path": "workers/unlock/worker.js" }
+      ],
+      "main_module": "alerts/worker.js",
+      "compatibility_date": "2026-11-01",
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Box", "Fleet"] }],
+      "bindings": [
+        { "type": "plain_text", "name": "ADMIN_KEYS", "fleet": "adminKeys" },
+        { "type": "durable_object_namespace", "name": "BOX", "class_name": "Box" },
+        { "type": "kv_namespace", "name": "CONTROL", "namespace_id": "c7722007c43144f297ee921b4ac5b03a" },
+        { "type": "durable_object_namespace", "name": "FLEET", "class_name": "Fleet" },
+        { "type": "plain_text", "name": "FROM", "text": "alerts@commonty.org" },
+        { "type": "send_email", "name": "MAIL", "keep": ["destination_address"] },
+        { "type": "plain_text", "name": "CI_RELEASE_RULE", "fleet": "releaseProvenance" },
+        { "type": "plain_text", "name": "RELEASE_KEYS", "fleet": "releaseKeysPeople" }
+      ],
+      "secrets": ["ACCOUNT_ID", "OWNERS", "USAGE_TOKEN"],
+      "crons": ["7 * * * *"],
+      "domains": ["alerts.commonty.org"],
+      "health": [{ "url": "https://alerts.commonty.org/", "status": 404 }]
+    },
+    "storage": {
+      "script": "commonty-os-storage",
+      "modules": [
+        { "name": "storage/worker.js", "path": "workers/storage/worker.js" },
+        { "name": "unlock/worker.js", "path": "workers/unlock/worker.js" }
+      ],
+      "main_module": "storage/worker.js",
+      "compatibility_date": "2026-11-01",
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Mailbox", "Storage"] }],
+      "bindings": [
+        { "type": "plain_text", "name": "BOXES", "boxes": "key" },
+        { "type": "plain_text", "name": "FROM", "text": "storage@commonty.org" },
+        { "type": "send_email", "name": "MAIL", "keep": ["destination_address"] },
+        { "type": "durable_object_namespace", "name": "MAILBOX", "class_name": "Mailbox" },
+        { "type": "plain_text", "name": "NAMES_KEY", "fleet": "usersNamesKey" },
+        { "type": "plain_text", "name": "OWNER", "text": "2aba3507595c47013853367407f26ef68a148e45ccb57104bc84b3e0b5f7c388" },
+        { "type": "durable_object_namespace", "name": "STORAGE", "class_name": "Storage" },
+        { "type": "service", "name": "USERS", "service": "commonty-users", "environment": "production" },
+        { "type": "plain_text", "name": "WORKER_KEY", "fleet": "storageWorkerKey" }
+      ],
+      "secrets": ["FCM_SERVICE_ACCOUNT", "TO", "WORKER_SEED"],
+      "workers_dev": true,
+      "domains": ["storage.commonty.org"],
+      "health": [{ "url": "https://storage.commonty.org/feed/challenge", "status": 200, "contains": "challenge" }]
+    },
+    "unlock": {
+      "script": "commonty-os-unlock",
+      "modules": [{ "name": "worker.js", "path": "workers/unlock/worker.js" }],
+      "main_module": "worker.js",
+      "compatibility_date": "2026-11-01",
+      "bindings": [
+        { "type": "plain_text", "name": "ADMIN_KEYS", "fleet": "adminKeys" },
+        { "type": "kv_namespace", "name": "STATE", "namespace_id": "66dabf9099754e95889df996428184c4" }
+      ],
+      "secrets": [],
+      "domains": ["unlock.commonty.org"],
+      "health": [{ "url": "https://unlock.commonty.org/", "status": 404 }]
+    },
+    "users": {
+      "script": "commonty-users",
+      "build": "accounts-worker",
+      "main_module": "index.js",
+      "compatibility_date": "2026-11-01",
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Users"] }],
+      "bindings": [
+        { "type": "plain_text", "name": "ADMIN_KEYS", "fleet": "adminKeys", "end": "\n" },
+        { "type": "plain_text", "name": "FLEET_OWNER", "fleet": "usersOwner" },
+        { "type": "plain_text", "name": "LINK_ORIGIN", "text": "https://commonty.org" },
+        { "type": "service", "name": "MAIL", "service": "commonty-mail-v2", "environment": "production" },
+        { "type": "durable_object_namespace", "name": "USERS", "class_name": "Users" }
+      ],
+      "secrets": ["NAMES_SEED", "TMDB_TOKEN", "USERS_SEED"],
+      "domains": ["users.commonty.org"],
+      "health": [{ "url": "https://users.commonty.org/v1/info", "status": 200 }]
+    },
+    "controller": {
+      "script": "commonty-controller",
+      "build": "control-worker",
+      "main_module": "index.js",
+      "compatibility_date": "2026-11-01",
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Controller"] }],
+      "bindings": [
+        { "type": "durable_object_namespace", "name": "CONTROLLER", "class_name": "Controller" },
+        {
+          "type": "plain_text",
+          "name": "DEPLOYMENT",
+          "keep": ["text"],
+          "json_fleet": { "release_keys": "releaseKeysPeople", "provenance": "releaseProvenance", "admin_keys": "adminKeys" }
+        },
+        { "type": "kv_namespace", "name": "ROUTES", "namespace_id": "c7722007c43144f297ee921b4ac5b03a" },
+        { "type": "service", "name": "USERS", "service": "commonty-users", "environment": "production" },
+        { "type": "plain_text", "name": "VERSION", "version": true }
+      ],
+      "secrets": ["CONTROLLER_SEED", "OIDC_KEY", "TUNNEL_TOKEN"],
+      "crons": ["*/5 * * * *"],
+      "domains": ["controller.commonty.org", "git.commonty.org", "oidc.commonty.org"],
+      "health": [{ "url": "https://controller.commonty.org/v2/version", "status": 200, "equals_binding": "VERSION" }]
+    }
+  }
+}
