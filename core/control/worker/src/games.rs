@@ -362,20 +362,42 @@ impl Computers {
         Ok(())
     }
 
+    /// Whether an order `what` of `id` waits for its box still
+    fn waiting(&self, k: &Kept, id: &str, what: &str, now: u64) -> bool {
+        self.boxes.get(&k.box_id.to_string()).is_some_and(|o| {
+            o.waiting.iter().filter(|w| w.at.saturating_add(crate::compute::WAIT) > now).any(|w| {
+                serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
+                    v["do"] == what && (v["id"] == id || v["settings"]["id"] == id)
+                })
+            })
+        })
+    }
+
+    /// After a box's outcomes: each running game server on other people's
+    /// boxes whose pool no longer covers it stops. Returns whether one did.
+    pub fn settle_games(&mut self, policy: &Policy, now: u64) -> bool {
+        let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.kind == KIND_GAME && k.running && !k.ours && k.trashed == 0).map(|(id, _)| id.clone()).collect();
+        let mut any = false;
+        for id in ids {
+            any |= self.stop_if_short(&id, policy, now);
+        }
+        any
+    }
+
     /// Whether `k` (as it would be) may run on its box now: room there
     /// beside the rest, and on other people's boxes the allowance
     fn admit_game(&self, id: &str, k: &Kept, boxes: &[Candidate], policy: &Policy) -> Result<(), String> {
         if let Some(cap) = boxes.iter().find(|b| b.id == k.box_id).and_then(Candidate::capacity) {
             let mut used = self.running_on(k.box_id);
             if let Some(old) = self.kept.get(id).filter(|o| o.running && o.trashed == 0) {
-                used = used.less(Res { cpu_millis: old.res.cpu_millis, memory: old.res.memory + OVERHEAD });
+                used = used.less(Res { cpu_millis: old.held().cpu_millis, memory: old.held().memory + OVERHEAD });
             }
-            if !used.add(Res { cpu_millis: k.res.cpu_millis, memory: k.res.memory + OVERHEAD }).within(cap) {
+            if !used.add(Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD }).within(cap) {
                 return Err("its box has no room for it now".into());
             }
         }
         if !k.ours {
-            self.elsewhere_ok(&k.owner, k.res, chipped(k), Some(id), policy)?;
+            self.elsewhere_ok(&k.owner, k.held(), chipped(k), Some(id), policy)?;
         }
         Ok(())
     }
@@ -399,21 +421,30 @@ impl Computers {
                 if k.trashed != 0 || k.purging {
                     return Err("that server is in Trash".into());
                 }
-                if k.resizing.is_some() {
+                if k.resizing.is_some() && self.waiting(&k, id, "resize", now) {
                     return Err("a resize of it is under way".into());
                 }
                 let (root_bytes, home_bytes) = disks(disk);
                 if root_bytes < k.root_bytes || home_bytes < k.home_bytes {
                     return Err("a disk only grows".into());
                 }
-                let before = Before { res: k.res, root_bytes: k.root_bytes, home_bytes: k.home_bytes };
+                // a resize never answered (run out, or its outcome unknown)
+                // stays held with this one: the larger of every size
+                let mut before = Before { res: k.res, root_bytes: k.root_bytes, home_bytes: k.home_bytes };
+                if let Some(b) = k.resizing {
+                    before = Before {
+                        res: Res { cpu_millis: b.res.cpu_millis.max(k.res.cpu_millis), memory: b.res.memory.max(k.res.memory) },
+                        root_bytes: b.root_bytes.max(k.root_bytes),
+                        home_bytes: b.home_bytes.max(k.home_bytes),
+                    };
+                }
                 let to = Kept { res: Res { cpu_millis, memory }, root_bytes, home_bytes, resizing: Some(before), ..k.clone() };
                 if to.running {
                     self.admit_game(id, &to, boxes, policy)?;
                 }
                 if to.mine_only && to.ours {
                     if let Some((b, cap)) = boxes.iter().find(|b| b.id == to.box_id).and_then(|b| Some((b, b.capacity()?))) {
-                        if !self.pin_ok(b, cap, to.res, Some(id), policy) {
+                        if !self.pin_ok(b, cap, to.held(), Some(id), policy) {
                             return Err("your boxes keep their fleet share: no room for more on My hardware only".into());
                         }
                     }
@@ -853,6 +884,41 @@ mod tests {
         c.outcomes(5, &again.iter().map(|(s, _)| done(*s, None)).collect::<Vec<_>>()).unwrap();
         let k = &c.kept[id];
         assert!(!k.resize_failed && k.failed.is_empty() && k.resizing.is_none() && k.home_bytes == 12 * GIB);
+    }
+
+    // a resize whose outcome is unknown, or whose order ran out, keeps the
+    // larger sizes held; a start meanwhile is admitted against them
+    #[test]
+    fn a_resize_never_answered() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let fleet = cand(5, false, true);
+        let id = "0123456789abcdef";
+        c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 2 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "stop", None, &[fleet.clone()], &p, 101).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), &[fleet.clone()], &p, 102).unwrap();
+        // held at 2 cores and 4 GB: a start fits exactly; with a computer
+        // of alice's taking a quarter core it would not
+        let r = orders(&c, 5, 0)[0].0;
+        c.outcomes(5, &[crate::compute::Done { seq: r, error: Some("outcome unknown: timed out".into()), unknown: true }]).unwrap();
+        let k = &c.kept[id];
+        assert!(k.resizing.is_some() && !k.resize_failed && k.res.memory == 4 * GIB, "unknown: both sizes held");
+        assert_eq!(k.held(), Res { cpu_millis: 2000, memory: 4 * GIB });
+        let mut other = c.clone();
+        other.kept.insert("1123456789abcdef".into(), Kept { name: "dev".into(), kind: crate::compute::KIND_COMPUTER.into(), res: Res { cpu_millis: 250, memory: GIB / 2 }, running: false, ..k.clone() });
+        assert!(other.change_game(&A, "alice", id, "start", None, &[fleet.clone()], &p, 103).unwrap_err().contains("allowance"));
+        // nothing waits now: another resize may go, keeping the larger of all held
+        let k = c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 24 * GIB)), &[fleet.clone()], &p, 104).unwrap();
+        assert_eq!(k.resizing.unwrap().res, Res { cpu_millis: 2000, memory: 4 * GIB });
+        assert_eq!(k.held(), Res { cpu_millis: 2000, memory: 4 * GIB });
+        // its order runs out unanswered: a new resize is not held up by it
+        assert!(c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 28 * GIB)), &[fleet.clone()], &p, 105).unwrap_err().contains("under way"));
+        let later = 104 + crate::compute::WAIT + 1;
+        assert!(c.change_game(&A, "alice", id, "resize", Some((1500, 3 * GIB, 28 * GIB)), &[fleet.clone()], &p, later).is_ok());
+        assert_eq!(c.kept[id].held(), Res { cpu_millis: 2000, memory: 4 * GIB });
+        assert!(!c.settle_games(&p, later), "stopped: nothing to settle");
     }
 
     #[test]

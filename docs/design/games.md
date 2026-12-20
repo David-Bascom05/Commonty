@@ -419,7 +419,9 @@ Built:
   restarted at its new size at once, so it never runs larger than it is
   charged; the disk only grows; until its box answers, it is charged the
   larger of the old and new sizes, and if the box refuses, the old sizes
-  come back and the refusal stays shown until a resize succeeds), deletes, restores and purges, and
+  come back and the refusal stays shown until a resize succeeds; an
+  unknown outcome, or an order that ran out, keeps both held, and the
+  next resize holds the larger of every size till its box answers), deletes, restores and purges, and
   `games` lists the member's servers with their address, state, box,
   pending order, failure and chip-ins, and what they chipped in to
   others'. Computers' requests never see a game server, nor Games' a
