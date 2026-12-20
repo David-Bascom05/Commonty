@@ -72,8 +72,10 @@ if [ ! -d "$src/.git" ]; then
   git clone -q --filter=blob:none "https://github.com/$REPO" "$src" || { say "cloning failed: next time"; exit 0; }
 fi
 git -C "$src" fetch -q origin main || { say "fetching failed: next time"; exit 0; }
+# the gate as main has it now: an older commit may predate it
+git -C "$src" show origin/main:.github/release/gate.py > "$DATA/gate.py"
+python3 "$DATA/gate.py" check "$rev" || failed "$rev has not passed main's checks"
 git -C "$src" checkout -q --detach "$rev"
-python3 "$src/.github/release/gate.py" check "$rev" || failed "$rev has not passed main's checks"
 
 check=$src/tests/test-account/live.sh
 if [ ! -x "$check" ]; then

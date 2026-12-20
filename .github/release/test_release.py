@@ -125,6 +125,42 @@ class OsPlan(unittest.TestCase):
         self.assertIn("do not trust the CD key", why)
 
 
+class Budget(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("budget", os.path.join(os.path.dirname(os.path.abspath(__file__)), "budget.py"))
+        self.b = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.b)
+
+    def test_a_day_past_half_or_on_pace_is_burned(self):
+        quiet = {"workerRequests": 10_000}
+        self.assertEqual(self.b.burning(quiet, 0.5), [])
+        self.assertTrue(self.b.burning({"workerRequests": 97_700}, 0.9))
+        self.assertTrue(self.b.burning({"rowsWritten": 50_000}, 0.9))
+        # 30% at 06:00 UTC is on pace for 120%
+        self.assertTrue(self.b.burning({"kvWrites": 300}, 0.25))
+        # not judged on pace in the first two hours
+        self.assertEqual(self.b.burning({"kvWrites": 30}, 0.02), [])
+
+    def test_the_same_limits_as_the_alerts_worker(self):
+        import re
+
+        with open(os.path.join(REPO, "workers/alerts/worker.js")) as f:
+            js = f.read()
+        block = js[js.index("export const FREE = {") : js.index("};", js.index("export const FREE = {"))]
+        limits = {k: int(v.replace("_", "")) for k, v in re.findall(r"(\w+): ([\d_]+)", block)}
+        self.assertEqual(limits, self.b.FREE)
+
+    def test_totals_from_graphql(self):
+        data = {"viewer": {"accounts": [{"w": [{"sum": {"requests": 5}}, {"sum": {"requests": 7}}],
+                                         "o": [], "p": [{"sum": {"duration": 1, "rowsRead": 2, "rowsWritten": 3, "inboundWebsocketMsgCount": 40}}],
+                                         "k": [{"dimensions": {"actionType": "read"}, "sum": {"requests": 9}},
+                                               {"dimensions": {"actionType": "write"}, "sum": {"requests": 4}}]}]}}
+        t = self.b.totals(data)
+        self.assertEqual((t["workerRequests"], t["objectRequests"], t["kvReads"], t["kvWrites"]), (12, 2, 9, 4))
+
+
 class Declaration(unittest.TestCase):
     def setUp(self):
         self.declared, self.fleet = workers.load(REPO)

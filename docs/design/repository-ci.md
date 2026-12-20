@@ -135,6 +135,12 @@ GitHub; David does.
    `RELEASE_KEYS` and CI's only inside `CI_RELEASE_RULE`, used as above. The
    controller does not read the release log; boxes do.
 5. **Waves.** Boxes take a release a wave at a time and a failure pauses it.
+   None of it runs on a day burning Cloudflare's free limits (past half of
+   one, or on pace to run out by midnight UTC; 2026-12-20 took users,
+   controller and storage down): the train checks before each Worker it
+   deploys and before a box OS release, and the alerts Worker holds every
+   rollout until the next UTC day once its hourly check finds one (urgent
+   releases aside).
 
 ## Threats
 

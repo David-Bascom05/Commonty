@@ -32,9 +32,13 @@ gh secret set CD_RELEASE_KEY --env release --repo David-Bascom05/Commonty < ~/.c
 gh secret set CLOUDFLARE_WORKERS_TOKEN --env release --repo David-Bascom05/Commonty < <token file>
 ```
 
-The Cloudflare token: a custom token with one permission, Account →
-Workers Scripts → Edit, for the one account, no other resources, an expiry
-a year out.
+The Cloudflare token: a custom token with two permissions, Account →
+Workers Scripts → Edit and Account → Account Analytics → Read, for the one
+account, no other resources, an expiry a year out. Analytics is how the train
+reads the day's free limits (`.github/release/budget.py`): no Worker is
+deployed, and no box OS release goes out, while any limit is past half or on
+pace to run out before midnight UTC; the alerts Worker holds rollouts back
+for the rest of such a day (urgent releases aside).
 
 Before the first nightly release, boxes must trust the CD key: one release
 signed with the spare key from a commit whose fleet.json names it
