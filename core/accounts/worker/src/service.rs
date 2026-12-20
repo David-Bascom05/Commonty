@@ -1733,7 +1733,6 @@ impl Service {
 })
     }
 
-    // the log record of the newest invite of `k`
     // Closed accounts whose 90 days of log time are over (closing.rs): each
     // gets its expiry record, which nobody signs and the rules take only
     // now, and everything kept here about it that can be erased is. What
@@ -1782,10 +1781,11 @@ impl Service {
 
     // Whether any account still uses this outside address: as its current
     // one, its sign-up one or one it left that still hears (unexpired), in
-    // any case. Asked again when the last notice is sent: an address the
-    // mail side forgets must be nobody's
+    // any case (as the mail Worker's toLowerCase). Asked again when the last
+    // notice is sent: an address the mail side forgets must be nobody's
     pub(crate) fn address_in_use(&self, to: &str, now: u64) -> bool {
-        let same = |x: &str| x.eq_ignore_ascii_case(to);
+        let to = to.to_lowercase();
+        let same = |x: &str| x.to_lowercase() == to;
         self.emails.values().any(|x| same(x))
             || self.signup_email.values().any(|x| same(x))
             || self.prev_emails.values().flatten().any(|p| now < p.until && same(&p.address))
@@ -1881,6 +1881,7 @@ impl Service {
         }
     }
 
+    // the log record of the newest invite of `k`
     fn invite_index(&self, k: &Key) -> Option<u64> {
         let key = hex::encode(k);
         self.records
@@ -2361,4 +2362,24 @@ fn with_writes(mut r: Reply, w: Writes) -> Reply {
 // the request's kind from its path, for tests and the glue
 pub fn kind_of(path: &str) -> Option<Kind> {
     Kind::from_path(path.strip_prefix("/v1/")?)
+}
+
+#[cfg(test)]
+mod closing_tests {
+    use super::*;
+    use crate::closing::{Closing, Status, CLOSE_SECONDS};
+
+    // a closed account whose expiry the rules refuse (never expected) is set
+    // aside, so the alarm does not ring for it again and again
+    #[test]
+    fn an_expiry_the_rules_refuse_is_not_asked_again() {
+        let mut s = Service::new([6; 32], vec![]);
+        s.state.closing.push(Closing { account: [9; 32], revision: 1, status: Status::Closed { since: 10, index: 0 } });
+        assert_eq!(s.next_expiry_at(), Some(10 + CLOSE_SECONDS));
+        let w = s.expire_due(10 + CLOSE_SECONDS);
+        assert!(w.put.is_empty() && w.delete.is_empty());
+        assert_eq!(s.next_expiry_at(), None, "the alarm is not set for it");
+        assert!(s.expire_due(20 + CLOSE_SECONDS).put.is_empty());
+        assert!(s.records.is_empty());
+    }
 }

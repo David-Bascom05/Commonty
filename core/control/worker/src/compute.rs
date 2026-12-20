@@ -611,8 +611,11 @@ impl Computers {
                             k.purging = false;
                             // a closed purge the box cannot do as things are
                             // (it never noted the close, or it is not in
-                            // Trash): the closing delete goes again first
-                            if v["closed"] == true && !k.failed.contains("not 90 days") {
+                            // Trash): the closing delete goes again first.
+                            // Any other refusal (signed time not there yet,
+                            // or not reached) keeps the start the box noted:
+                            // the purge alone is asked again
+                            if v["closed"] == true && (k.failed.contains("never heard of the close") || k.failed.contains("not in Trash")) {
                                 k.closing_confirmed = false;
                             }
                         }
@@ -833,7 +836,7 @@ impl Computers {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SSH: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri";
@@ -854,7 +857,7 @@ mod tests {
         }
     }
 
-    fn cand(id: u64, ours: bool, genuine: bool) -> Candidate {
+    pub fn cand(id: u64, ours: bool, genuine: bool) -> Candidate {
         Candidate {
             id,
             key: hex::encode([id as u8; 32]),
@@ -1085,9 +1088,16 @@ mod tests {
             serde_json::json!({ "do": "purge", "id": old, "closed": true }),
         ]);
         assert_eq!(c.purge_owner(&me, 2000 + CLOSE_SECONDS), 0, "once while waiting");
-        // signed time not there yet on the box: asked again later
+        // signed time not there yet on the box, or no operator answering:
+        // the purge alone is asked again, the start the box noted kept
         answer_all(&mut c, Some("signed time is not 90 days past the close yet"));
         assert!(c.kept[dev].closing_confirmed && !c.kept[dev].purging);
+        assert_eq!(c.purge_owner(&me, 2000 + CLOSE_SECONDS), 2);
+        answer_all(&mut c, Some("no signed time: no operator answers"));
+        assert!(c.kept[dev].closing_confirmed && !c.kept[dev].purging);
+        let n = c.boxes["4"].waiting.len();
+        c.close_owner(&me, 9, 2000 + CLOSE_SECONDS);
+        assert_eq!(sent(&c, n).len(), 0, "no closing delete again: it would move the box's start");
         assert_eq!(c.purge_owner(&me, 2000 + CLOSE_SECONDS), 2);
         // the box never noted the close: the delete goes again first
         answer_all(&mut c, Some("this box never heard of the close: it purges nothing"));
