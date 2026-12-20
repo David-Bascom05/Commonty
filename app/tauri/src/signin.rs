@@ -226,6 +226,9 @@ pub struct Bound {
     pub account: String,
     #[serde(default)]
     pub joining: bool,
+    /// a guest's account (docs/design/games.md, Guests)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guest: bool,
 }
 
 impl Bound {

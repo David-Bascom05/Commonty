@@ -101,6 +101,10 @@ Decided with David 2026-12-06; not implemented yet.
   count is spent only by claims taken, failed tries count against their
   source and key. `close` is the
   guest's own end of its account; an admin's remove works as for anyone.
+  The guest's sign-up in the app takes the name with the link's key (held
+  as for a member's invite), registers the device as the one way in under a
+  root made on the device and never shown, and asks for no password,
+  recovery key or email (games.md, Guests).
   Either way the names stay held. A Worker that lies can
   refuse or delay a claim, never give a name to another key.
 - Limits, so nobody squats names or grows the log: an account renames at most

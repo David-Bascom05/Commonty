@@ -357,6 +357,14 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
     crate::games::live().handle(std::sync::Arc::new(crate::games::Live(app)), &action)
 }
 
+/// Guests at game servers (docs/design/games.md, Guests): a link made,
+/// taken back, opened by a guest already here, a server left
+#[tauri::command(async)]
+pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.guests(&action)
+}
+
 /// Remote computers (docs/design/compute.md): made, listed, started,
 /// stopped, to Trash and back, purged
 #[tauri::command(async)]

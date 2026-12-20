@@ -619,7 +619,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
     };
     let online: Vec<Value> = h.players["players"].as_array().cloned().unwrap_or_default();
     json!({
-        "id": k.id, "name": k.name, "game": game, "owner": k.owner,
+        "id": k.id, "name": k.name, "thing": k.thing, "game": game, "owner": k.owner,
         "state": state(c, Some(h), joining),
         "address": address,
         "port": g.map(|g| port(g, form)).unwrap_or(0),

@@ -13,6 +13,7 @@ mod device;
 mod devkey;
 mod games_covers;
 mod git;
+mod guests;
 mod gitworld;
 mod mail;
 mod map;
@@ -42,6 +43,8 @@ mod e2e_mail;
 mod e2e_git;
 #[cfg(all(test, unix))]
 mod e2e_org;
+#[cfg(all(test, unix))]
+mod e2e_guests;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]
@@ -115,6 +118,7 @@ fn handler() -> Handler {
         commands::scan_code,
         commands::org,
         commands::games,
+        commands::guests,
         commands::photos,
         commands::movies,
         commands::apps,

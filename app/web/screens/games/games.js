@@ -6,7 +6,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, toast } from "../../app.js";
+import { invoke, go, fail, toast, status } from "../../app.js";
 
 let library = null;
 let byId = new Map();
@@ -26,6 +26,7 @@ export function loadLibrary() {
 }
 
 const ask = (action) => invoke("games", { action });
+const guests = (action) => invoke("guests", { action });
 
 // where the app answers `photo:` on this system (photo://localhost/ on Linux)
 const pictures = (() => {
@@ -146,11 +147,38 @@ function ribbon(g, close) {
   return [veil, dialog];
 }
 
+// a guest's Games: the servers they were invited to, and a link to open
+// another (docs/design/games.md, Guests)
+let guestList = null;
+function guestGames() {
+  const page = el("div", { className: "games-page" });
+  const list = el("div", { className: "servers" });
+  const card = (s) => el("button", { type: "button", className: "server", onclick: () => go("guestServer", { thing: s.thing }) },
+    cover(null),
+    el("span", { className: "who" }, el("span", { className: "name", text: s.name }), el("span", { className: "game", text: `${s.owner}'s` })));
+  const draw = (l) => {
+    guestList = l;
+    list.replaceChildren(...l.map(card));
+    if (!l.length) list.replaceChildren(el("p", { className: "empty", text: "No servers yet." }));
+  };
+  const link = el("input", { type: "text", placeholder: "Paste an invite link", ariaLabel: "Invite link", autocomplete: "off" });
+  const add = el("form", { className: "row", onsubmit: async (e) => {
+    e.preventDefault();
+    if (!link.value.trim()) return;
+    try { draw((await guests({ do: "open", link: link.value.trim() })).servers); link.value = ""; } catch (err) { fail(err); }
+  } }, link, el("button", { type: "submit", text: "Add" }));
+  if (guestList) draw(guestList);
+  guests({ do: "servers" }).then((r) => { if (page.isConnected || !guestList) draw(r.servers); }).catch(() => {});
+  page.append(el("div", { className: "gtop" }, el("h1", { text: "Games" })), el("section", { className: "mine" }, list), add);
+  return page;
+}
+
 export const games = {
   frame: "app",
   service: "Games",
   search: false,
   render(p) {
+    if (status?.guest) return guestGames();
     drawnAt = performance.now();
     const page = el("div", { className: "games-page" });
     const q = el("input", { type: "search", className: "gsearch", placeholder: "Search games", ariaLabel: "Search games", autocomplete: "off", autofocus: true });
@@ -251,6 +279,9 @@ function confirmed(label, sure, action, done) {
   return wrap;
 }
 
+// a server's thing as the guests command names it
+const thingOf = (s) => (s.thing ? { thing: s.thing } : { name: s.name });
+
 function playersSection(s, again) {
   const can = s.can;
   const list = el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n }),
@@ -262,16 +293,29 @@ function playersSection(s, again) {
     const text = say.value; say.value = "";
     ask({ do: "say", id: s.id, text }).catch(fail);
   });
-  const invited = el("ul", { className: "plist" }, ...s.invited.map((p) => el("li", {},
+  const members = s.invited.filter((p) => !p.guest);
+  const row = (p, remove) => el("li", {},
     el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : "member" }),
-    can.invite ? el("button", { type: "button", className: "quiet", text: "Remove", onclick: () => ask({ do: "revoke", id: s.id, who: p.id }).then(again, fail) }) : null)));
+    can.invite ? el("button", { type: "button", className: "quiet", text: "Remove", onclick: remove }) : null);
+  const invited = el("ul", { className: "plist" }, ...members.map((p) => row(p, () => ask({ do: "revoke", id: s.id, who: p.id }).then(again, fail))));
+  const empty = el("p", { className: "spec", text: "Only you, so far.", hidden: members.length > 0 });
+  const drawGuests = (list) => {
+    invited.querySelectorAll("li.guest").forEach((n) => n.remove());
+    for (const g of list) {
+      const li = row(g, () => guests({ do: "revoke", ...thingOf(s), guest: g.id }).then((r) => drawGuests(r.guests), fail));
+      li.classList.add("guest");
+      invited.append(li);
+    }
+    empty.hidden = members.length + list.length > 0;
+  };
+  if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => drawGuests(r.guests)).catch(() => {});
   const link = el("div", { className: "invite-link" });
   return el("div", {},
     el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("label", { className: "cmdline" }, say) : null,
-    el("h3", { text: "Who can join" }), s.invited.length ? invited : el("p", { className: "spec", text: "Only you, so far." }),
-    can.invite ? el("button", { type: "button", text: "Invite someone", onclick: async () => {
-      try { const r = await ask({ do: "invite", id: s.id }); link.replaceChildren(el("p", { className: "spec", text: "Send this link. It works once, for one person, for 7 days." }), copyable(r.link)); } catch (e) { fail(e); }
+    el("h3", { text: "Who can join" }), invited, empty,
+    can.invite ? el("button", { type: "button", text: "Invite a guest", onclick: async () => {
+      try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link)); } catch (e) { fail(e); }
     } }) : null, link);
 }
 
@@ -476,4 +520,40 @@ export const gameServer = {
     return root;
   },
   leave() { document.querySelector(".gsection")?.firstChild?.stop?.(); },
+};
+
+// A guest's server page: its address and Join, whether it is up, who plays
+// and which mods to install; no settings, console or logs
+export const guestServer = {
+  frame: "app",
+  service: "Games",
+  search: false,
+  render(p) {
+    const root = el("div", { className: "games-page" });
+    const draw = (s) => {
+      const join = el("button", { type: "button", text: "Join", onclick: async () => {
+        try { await guests({ do: "join", thing: p.thing }); toast(`Start the game and join ${s.address}`, "long"); } catch (e) { fail(e); }
+      } });
+      root.replaceChildren(el("div", { className: "server-page" },
+        el("button", { type: "button", className: "back quiet", onclick: () => go("games") }, icon("back"), "Games"),
+        el("div", { className: "spanel" }, cover(null),
+          el("div", { className: "body" },
+            el("h2", { text: s.name }),
+            el("p", { className: "desc" }, s.state ? stateWord(s.state) : "", ` · ${s.owner}'s`),
+            el("div", { className: "join" }, el("label", {}, el("span", { className: "lab", text: "Address" }), copyable(s.address))),
+            el("div", { className: "row" }, join,
+              el("button", { type: "button", className: "quiet", text: "Leave", onclick: async () => {
+                try { guestList = (await guests({ do: "leave", thing: p.thing })).servers; go("games"); } catch (e) { fail(e); }
+              } })))),
+        el("div", { className: "gsection" },
+          el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }),
+          el("ul", { className: "plist" }, ...(s.online ?? []).map((n) => el("li", {}, el("span", { text: n })))),
+          s.mods?.length ? el("h3", { text: "Install these to play" }) : null,
+          el("ul", { className: "plist" }, ...(s.mods ?? []).map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.version ?? "" })))))));
+    };
+    const known = guestList?.find((x) => x.thing === p.thing);
+    if (known) draw(known);
+    guests({ do: "server", thing: p.thing }).then(draw).catch(fail);
+    return root;
+  },
 };

@@ -134,6 +134,13 @@ hack: Git's guests use it later (git.md, Who may post).
   own key, so the record alone grants nothing and an accept seen by
   someone else cannot be replayed under another key. A link works once,
   for 7 days.
+- The link is `https://<domain>/guest#<code>`: 128 random bits and a check
+  byte in the invite code's letters, after the `#`, which no browser sends.
+  The key of the link is the names log's guest invite, the guestbook's
+  invite, and the new guest's account key. The member's app shows the link
+  once with a Copy button and keeps nothing of it; the guest's app keeps
+  nothing of it either once the server is taken. The link is pasted into
+  the app's Join screen (or Games, for someone already a guest).
 - Proved, in the model (`proofs/model/Accounts/Guests.lean`): a guest's
   step adds no thing, invite or chip-in, and grants only itself; accepting
   needs the link's secret, and the record alone changes nothing; after a
@@ -532,7 +539,23 @@ Built:
   invited members, the organisation's Read and guests its status, players
   and mods list; its credentials to the owner only.
 
-Not yet: inviting from the server page (guests), uploading a world from
+- Guests in the app (`app/tauri` guests.rs, account.rs; `app/web` signin.js,
+  games.js): on a server's page the owner or a manager makes a guest link
+  (the names log's `invite-guest` and the guestbook's `Invite` for the key
+  its secret makes) and takes guests off (the guestbook's `Revoke`, the
+  signed ledger offered to the box at once); the link pasted at Join holds a
+  username like a member's invite, then a display name and this device are
+  the account, no password, recovery key or email, and the link is taken
+  for its server (`Accept`, the link key's proof over the account). A guest
+  already here pastes another link in Games to add that server. A guest's
+  app has Games alone: the servers they reach with their owners and
+  addresses, whether each is up, who plays and which mods, Join (a packet
+  to the address, which wakes an asleep server) and Leave. Refusals read in
+  plain words: a used or taken-back link, an expired one, a name taken,
+  sign-ups too fast. `e2e_guests.rs` runs it against the users Worker's
+  logic over HTTP.
+
+Not yet: uploading a world from
 another host, a custom server from an egg or a Dockerfile, mods larger
 than a request line (8 MiB on `game.sock`, so 6 MB a file from the app),
 dropped or linked mod files, the players' modpack code, resizing from the
@@ -543,3 +566,13 @@ grows with every accepted guest: past about 150 grants it outgrows the
 feed's 48 KiB record and needs pages (compute.md, Limits). The users Worker
 keeps it beside the guests' list and holds an accept back (never a revoke,
 cancel or leave) once that nears the storage's 2 MB value.
+
+Not yet for guests: a guest's device reaching the fleet. Its relay pass (the inviter's
+device signs it for a day at most, `relay_gate.rs`) has no way to the guest
+yet; a box lets in only devices of members it serves and network-only keys,
+and a network-only key takes the network's packets alone, so a guest's
+device can neither follow a box's feed (its chain and the ledger offered,
+the records of its servers taken) nor ask a server's status. The OS does not
+open the link in the app: it is pasted. The game's own whitelist has no
+removal and Commonty does not know players' names in games, so a revoke
+relies on the network's refusal, which drops the guest's packets at once.
