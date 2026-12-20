@@ -99,7 +99,7 @@ pub async fn serve_with(
     role: Option<Arc<crate::relay_check::RelayRole>>,
     feed: Option<Arc<commonty_feed::Hub>>,
 ) {
-    serve_all(transport, server, role, feed, None, None, None).await
+    serve_all(transport, server, role, feed, None, None, None, None).await
 }
 
 // What answers another protocol on a connection (convert.rs: a device's
@@ -107,6 +107,7 @@ pub async fn serve_with(
 pub type Other = Arc<dyn Fn(Conn) -> BoxFuture<'static, ()> + Send + Sync>;
 
 // The same, and converting for owners' devices when the box offers it
+#[allow(clippy::too_many_arguments)]
 pub async fn serve_all(
     transport: Arc<dyn Transport>,
     server: Arc<dyn crate::disks::Handle>,
@@ -115,6 +116,7 @@ pub async fn serve_all(
     convert: Option<Other>,
     network: Option<Arc<commonty_network::Router>>,
     compute_now: Option<Other>,
+    game: Option<Other>,
 ) {
     while let Some(conn) = transport.accept().await {
         // a key let in only because a private network carries it takes that
@@ -148,6 +150,16 @@ pub async fn serve_all(
                     tokio::spawn(c(conn));
                 }
                 None => conn.close("no computers here"),
+            }
+            continue;
+        }
+        // a game server's runner, for the devices on its network
+        if conn.alpn() == crate::game::ALPN {
+            match &game {
+                Some(c) => {
+                    tokio::spawn(c(conn));
+                }
+                None => conn.close("no game servers here"),
             }
             continue;
         }

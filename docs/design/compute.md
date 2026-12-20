@@ -756,6 +756,22 @@ Built:
   room, but a box restart does not start it. A wake starts it (`woke`); an
   owner's stop or start clears asleep.
 
+- Wake on a player's packet and the app's way to a game server (built
+  2026-12-19): the router calls its wake (`Router::set_wake`) when a packet
+  it admitted is for a node it carries with no port attached, at most once
+  a node every 5 seconds (`router::WAKE_EVERY`), and drops the packet as
+  before, so the first try may time out while the server boots. On a box
+  the storage service wires it to the compute service's `wake.sock`
+  (`compute_wake`, `commonty.storage.computeWake`), for game servers only.
+  A device reaches a server's runner with ALPN `commonty/game/1`
+  (`commonty-storage-net` game.rs), answered only for a key that carries a
+  device on that server's network here, and only with what its place
+  allows (`records::game_place`, from the records the box holds: the owner
+  and managers everything, players and guests status, players and mods;
+  the server's credentials to its owner only); the asks go to `game.sock`
+  (`compute_game`, `commonty.storage.computeGame`). Two asks at once a
+  connection, 300 a minute, an ask at most 8 MiB.
+
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
 another box, a computer that stops on its own (a crash, the guest's own
@@ -843,6 +859,14 @@ stable, and changes are noted here.
   whole pieces. Per server one ask under way and one waiting, the rest
   refused; 8 under way on the box; a line at most 8 MiB. Who may ask what is the caller's to decide
   (commonty-games-core's access); the socket is its group's only.
+- `commonty_network::Router::set_wake(Wake)`: called with `name.owner` of
+  a local node with no port when a packet for it arrives (throttled per
+  node), on the packet's path, so it must not block.
+- `commonty_storage_net::game::ALPN` (`commonty/game/1`): a stream with one
+  ask, the `game.sock` line itself (`{"node":...,"req":...}` or
+  `{"node":...,"box":...}`); the answer one line, `{"ok":...}` or
+  `{"error":...}`. Who may ask what: `game::needs` and
+  `commonty_network::records::game_place`.
 - The app's image picker (`imagePicker(list, value, onchange)` in
   `app/web/screens/computers/computers.js`): a list of `{id, name, base}`,
   the chosen `id` as the element's `value`; the window's `computers` list

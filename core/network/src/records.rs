@@ -17,7 +17,7 @@ use crate::addr::{label, valid_name, NetId};
 use crate::rules::{Entry, Kind, Network, Role};
 use commonty_accounts_core::access::{self, Access, Rung, Where};
 use commonty_accounts_guests::Guests;
-use commonty_games_core::access::{may, place, AccountKind, Action};
+use commonty_games_core::access::{may, place, AccountKind, Action, Place};
 use commonty_transport::NodeKey;
 
 pub type Key = [u8; 32];
@@ -95,17 +95,68 @@ fn hosted(h: &Hosted, owner: &str, role: Role) -> Entry {
     Entry { name: h.name.clone(), owner: owner.to_string(), carrier: h.carrier, role, hosted: true }
 }
 
+fn owner_label(f: &Facts, k: &Key) -> Option<String> {
+    f.people
+        .iter()
+        .find(|p| &p.account == k && !p.guest)
+        .map(|p| label(&p.name))
+        .or_else(|| f.orgs.iter().find(|o| &o.key == k && !o.access.closed).map(|o| label(&o.name)))
+        .filter(|l| !l.is_empty())
+}
+
+/// A person's place at a game server (games.md, Guests; commonty-games-core
+/// access): its owner; a manager its invite list names, or one with Manage
+/// over the owning organisation; a member it invited, or one with Read over
+/// the organisation; a guest by a grant from someone who may still invite
+/// to it.
+pub fn place_at(f: &Facts, h: &Hosted, p: &Person) -> Place {
+    let empty = Server::default();
+    let s = f.servers.iter().find(|s| s.thing == h.thing).unwrap_or(&empty);
+    let org = f.orgs.iter().find(|o| o.key == h.owner);
+    let kind = if p.guest { AccountKind::Guest } else { AccountKind::Person };
+    let is_owner = p.account == h.owner;
+    let manages = s.managers.contains(&p.account) || org.is_some_and(|o| access::allows(&o.access, &p.account, &Where::Everything, Rung::Manage));
+    let invited = if p.guest {
+        // the ledger's grant, made by someone who may still invite to this
+        // server: its owner, a manager its invite list names, or one the
+        // owning organisation lets manage it, a member the log still holds
+        // (whatever the ledger says)
+        f.guests.grants.iter().any(|g| {
+            g.guest == p.account
+                && g.thing == h.thing
+                && f.people.iter().any(|m| m.account == g.by && !m.guest)
+                && (g.by == h.owner
+                    || s.managers.contains(&g.by)
+                    || org.is_some_and(|o| access::allows(&o.access, &g.by, &Where::Everything, Rung::Manage)))
+        })
+    } else {
+        s.invited.contains(&p.account) || org.is_some_and(|o| access::allows(&o.access, &p.account, &Where::Everything, Rung::Read))
+    };
+    place(kind, is_owner, manages, invited)
+}
+
+/// The place, at the game server `carrier` runs as `node` (`name.owner`),
+/// of whoever holds the device key `device`: Nobody when the records know
+/// no such server there or no such device.
+pub fn game_place(f: &Facts, carrier: &NodeKey, node: &str, device: &NodeKey) -> Place {
+    let Some(h) = f.hosted.iter().find(|h| {
+        h.kind == HostedKind::GameServer
+            && h.carrier == *carrier
+            && valid_name(&h.name)
+            && owner_label(f, &h.owner).is_some_and(|o| format!("{}.{o}", h.name) == node)
+    }) else {
+        return Place::Nobody;
+    };
+    let Some(p) = f.people.iter().find(|p| p.devices.iter().any(|(n, k)| k == device && !label(n).is_empty())) else {
+        return Place::Nobody;
+    };
+    place_at(f, h, p)
+}
+
 pub fn networks(f: &Facts) -> Vec<Network> {
     let mut out = vec![];
     let things: Vec<&Hosted> = f.hosted.iter().filter(|h| valid_name(&h.name)).collect();
-    let owner_label = |k: &Key| -> Option<String> {
-        f.people
-            .iter()
-            .find(|p| &p.account == k && !p.guest)
-            .map(|p| label(&p.name))
-            .or_else(|| f.orgs.iter().find(|o| &o.key == k && !o.access.closed).map(|o| label(&o.name)))
-            .filter(|l| !l.is_empty())
-    };
+    let owner_label = |k: &Key| owner_label(f, k);
     for p in f.people.iter().filter(|p| !p.guest) {
         let me = label(&p.name);
         if me.is_empty() {
@@ -130,33 +181,9 @@ pub fn networks(f: &Facts) -> Vec<Network> {
     }
     for h in things.iter().filter(|h| h.kind == HostedKind::GameServer) {
         let Some(me) = owner_label(&h.owner) else { continue };
-        let empty = Server::default();
-        let s = f.servers.iter().find(|s| s.thing == h.thing).unwrap_or(&empty);
-        let org = f.orgs.iter().find(|o| o.key == h.owner);
         let mut nodes = vec![hosted(h, &me, Role::Hub)];
         for p in &f.people {
-            let kind = if p.guest { AccountKind::Guest } else { AccountKind::Person };
-            let is_owner = p.account == h.owner;
-            let manages = s.managers.contains(&p.account)
-                || org.is_some_and(|o| access::allows(&o.access, &p.account, &Where::Everything, Rung::Manage));
-            let invited = if p.guest {
-                // the ledger's grant, made by someone who may still invite
-                // to this server: its owner, a manager its invite list
-                // names, or one the owning organisation lets manage it, a
-                // member the log still holds (whatever the ledger says)
-                f.guests.grants.iter().any(|g| {
-                    g.guest == p.account
-                        && g.thing == h.thing
-                        && f.people.iter().any(|m| m.account == g.by && !m.guest)
-                        && (g.by == h.owner
-                            || s.managers.contains(&g.by)
-                            || org.is_some_and(|o| access::allows(&o.access, &g.by, &Where::Everything, Rung::Manage)))
-                })
-            } else {
-                s.invited.contains(&p.account)
-                    || org.is_some_and(|o| access::allows(&o.access, &p.account, &Where::Everything, Rung::Read))
-            };
-            if may(place(kind, is_owner, manages, invited), Action::Join) {
+            if may(place_at(f, h, p), Action::Join) {
                 nodes.extend(devices(p, Role::Spoke));
             }
         }
@@ -269,5 +296,37 @@ mod tests {
         assert_eq!(org.label, "acme");
         assert!(org.carries(&NodeKey([101; 32])) && org.carries(&NodeKey([102; 32])) && org.carries(&NodeKey([52; 32])));
         assert!(!org.carries(&NodeKey([105; 32])), "an organisation's guest role is under Write");
+    }
+
+    #[test]
+    fn a_devices_place_at_a_game_server_here() {
+        let craft = commonty_accounts_guests::game_thing(&[1; 32], "craft");
+        let box_ = NodeKey([51; 32]);
+        let at = |f: &Facts, dev: u8| game_place(f, &box_, "craft.alice", &NodeKey([dev; 32]));
+        let mut f = facts();
+        assert_eq!(at(&f, 101), Place::Owner);
+        assert_eq!(at(&f, 103), Place::Guest, "gus, by alice's grant");
+        assert_eq!(at(&f, 104), Place::Nobody, "gil was never invited");
+        assert_eq!(at(&f, 102), Place::Nobody, "bob, not yet");
+        assert_eq!(game_place(&f, &NodeKey([50; 32]), "craft.alice", &NodeKey([101; 32])), Place::Nobody, "a server on another box");
+        assert_eq!(game_place(&f, &box_, "blog.alice", &NodeKey([101; 32])), Place::Nobody, "not a game server");
+        assert_eq!(game_place(&f, &box_, "craft.bob", &NodeKey([101; 32])), Place::Nobody);
+        f.servers.push(Server { thing: craft.clone(), managers: vec![], invited: vec![[2; 32]] });
+        assert_eq!(at(&f, 102), Place::Player);
+        f.servers[0].managers.push([2; 32]);
+        assert_eq!(at(&f, 102), Place::Manager);
+        // an organisation's server: Manage over it manages, Read plays
+        use commonty_accounts_core::access::{act, new_access, Kind as AKind, Op};
+        use commonty_accounts_core::org::Role as ORole;
+        let mut a = new_access([1; 32], AKind::Work, 0);
+        act(&mut a, &[1; 32], &Op::Add([2; 32], ORole::Member), 1, &[]).unwrap();
+        let mut f = facts();
+        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        let arena = commonty_accounts_guests::game_thing(&[9; 32], "arena");
+        f.hosted.push(Hosted { owner: [9; 32], name: "arena".into(), kind: HostedKind::GameServer, carrier: box_, thing: arena });
+        let at = |dev: u8| game_place(&f, &box_, "arena.acme", &NodeKey([dev; 32]));
+        assert_eq!(at(101), Place::Manager);
+        assert_eq!(at(102), Place::Player);
+        assert_eq!(at(103), Place::Nobody, "a guest of alice's other server");
     }
 }
