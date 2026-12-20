@@ -913,8 +913,8 @@ the section of the last boundary at or before it (`DESKTOP_SECTIONS`,
 `PHONE_SECTIONS`); `WALK_SECTIONS=photos,git` walks the shell and those
 sections in the walk's order (with any section they need, `NEEDS`), unset
 the whole walk. Each section starts from Home or from a screen it opens
-itself, so it holds alone; `NEEDS` names the few that rely on another's
-steps. The sections a pull request walks come from its units (`WALKED` in
+itself, so it holds alone; `NEEDS` names the one that relies on another's
+steps: `org` walks with `settings`, whose screens and Home order its steps start from. The sections a pull request walks come from its units (`WALKED` in
 `units.py`: the device is `settings` and `files`, app-core every section)
 and its pages (`SCREENS`).
 

@@ -1586,8 +1586,10 @@ const PHONE_SECTIONS: &[(&str, &str)] = &[
     ("PhoneLocked", "shell"),
 ];
 
-/// What a section's steps find left by another's: walked with it, before it
-const NEEDS: &[(&str, &str)] = &[];
+/// What a section's steps find left by another's: walked with it, in the
+/// walk's order. The organisations' steps start from Settings (the phone's
+/// from its side list) and expect Home as Settings' steps arranged it
+const NEEDS: &[(&str, &str)] = &[("org", "settings")];
 
 /// The sections WALK_SECTIONS asks for, with what they need; None for all
 fn chosen() -> Option<Vec<&'static str>> {
