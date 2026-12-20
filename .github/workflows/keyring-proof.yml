@@ -1,0 +1,64 @@
+# Temporary (not to merge): the keyring daemon's abort, before and after
+# secret.rs's first call, both under #336's test session
+name: keyring-proof
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [a, b, c, d]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: deps-nodebug-steps-test
+          add-job-id-key: false
+          save-if: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libtss2-dev libssl-dev libudev-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-vaapi ffmpeg swtpm swtpm-tools \
+            gnome-keyring dbus xvfb
+      - name: Build the key store's tests, before the fix and after
+        run: |
+          build() {
+            CARGO_TERM_COLOR=never cargo test -p commonty-app-keystore --no-run 2>&1 | tee "$RUNNER_TEMP/build.log"
+            bin=$(sed -n 's/.*Executable unittests src\/lib.rs (\(.*\))/\1/p' "$RUNNER_TEMP/build.log" | head -1)
+            cp "$bin" "$RUNNER_TEMP/$1"
+          }
+          build after
+          cp keystore/src/secret.rs "$RUNNER_TEMP/secret.rs"
+          git show origin/main:app/keystore/src/secret.rs > keystore/src/secret.rs
+          build before
+          cp "$RUNNER_TEMP/secret.rs" keystore/src/secret.rs
+          cmp -s "$RUNNER_TEMP/before" "$RUNNER_TEMP/after" && { echo "the same binary twice" >&2; exit 1; }
+          true
+      - name: Before 700 runs, after 1000
+        shell: bash
+        run: |
+          for which in before:700 after:1000; do
+            bin=$RUNNER_TEMP/${which%%:*}; n=${which#*:}; fail=0
+            for i in $(seq 1 "$n"); do
+              if ! sh keystore/test-session.sh "$bin" > "$RUNNER_TEMP/run.log" 2>&1; then
+                fail=$((fail + 1))
+                echo "== ${which%%:*} failure $i: $(grep -m1 'left the bus' "$RUNNER_TEMP/run.log")"
+                grep -E 'CRITICAL|ERROR' "$RUNNER_TEMP/run.log" | head -4
+              fi
+            done
+            echo "RESULT ${which%%:*}: $fail of $n failed" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
