@@ -67,6 +67,8 @@ pub trait Source: Send + Sync {
     fn names(&self) -> BTreeMap<String, String>;
     /// a server's invite list as its owner's device signed it, for a chip-in
     fn invites(&self, thing: &str) -> Option<Value>;
+    /// the owner's invite list for server `name`, signed on this device
+    fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String>;
     /// a packet to `address:port` over this device's network, which wakes an
     /// asleep server
     fn poke(&self, address: &str, port: u16) -> Result<(), String>;
@@ -645,8 +647,7 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
             "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
             "ban": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.ban.is_some()),
             "say": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.say.is_some()),
-            // invites from the page come with guests (games.md, Built and not yet)
-            "invite": false, "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
+            "invite": may(p, Action::Invite), "mods": may(p, Action::Mods), "worlds": may(p, Action::Worlds),
             "chipIn": may(p, Action::ChipIn) && p != Place::Owner, "delete": may(p, Action::Delete),
             "join": may(p, Action::Join),
         },
@@ -714,6 +715,7 @@ impl Games {
                 self.st().heard.entry(id.into()).or_default().at = 0;
                 Ok(json!({ "restart": true }))
             }
+            "revoke" => self.revoke(&*src, id, a["who"].as_str().unwrap_or_default()),
             "chipIn" => self.chip_in(&*src, id, a),
             "takeBack" => self.chip_in(&*src, id, &json!({ "memoryMib": 0, "cores": 0 })),
             "join" => self.join(&src, id),
@@ -721,6 +723,22 @@ impl Games {
             "rollBack" => self.roll_back(&src, id, a),
             other => Err(format!("{other:?}: not a games action")),
         }
+    }
+
+    /// A member taken off the owner's invite list: the list signed again
+    /// without them, which the network then refuses
+    fn revoke(&self, src: &dyn Source, id: &str, who: &str) -> Result<Value, String> {
+        let k = self.known(src, id)?;
+        k.entry.as_ref().ok_or("only the server's owner may")?;
+        let who = key32(who).ok_or("which member?")?;
+        let list: commonty_network::kept::Invites = src
+            .invites(&k.thing)
+            .and_then(|r| serde_json::from_str(r["body"].as_str()?).ok())
+            .ok_or("no invite list for this server yet")?;
+        let keep = |v: &[String]| v.iter().filter_map(|h| key32(h)).filter(|x| *x != who).collect::<Vec<_>>();
+        src.sign_invites(&k.name, &keep(&list.invited), &keep(&list.managers))?;
+        self.st().heard.entry(id.into()).or_default().at = 0;
+        Ok(json!({}))
     }
 
     fn change(&self, src: &dyn Source, id: &str, ask: Value) -> Result<Value, String> {
@@ -1124,6 +1142,13 @@ impl Source for Live {
             }
             _ => None,
         }).max_by_key(|(v, _)| *v).map(|(_, r)| r)
+    }
+
+    fn sign_invites(&self, name: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
+        let d = self.device();
+        let account = d.account_key()?;
+        let me = d.with_client(|c| Ok(c.device_key()))?;
+        d.privnet.sign_invites(&account, name, invited, managers, me.as_ref())
     }
 
     fn poke(&self, address: &str, port: u16) -> Result<(), String> {

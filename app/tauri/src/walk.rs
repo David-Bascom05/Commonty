@@ -409,6 +409,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             crate::walk_org::org(args["action"].clone(), pin)
         }
         "games" => crate::walk_games::games(&args["action"]),
+        "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
         "agent" => Ok(agent(&args["action"])),
@@ -1484,7 +1485,7 @@ fn desktop() -> Vec<Step> {
         s("GamesRunning", "setTimeout(() => __w.click('.server-page .back'), 1800)", "=[...document.querySelectorAll('.games-page .server')].some((c) => c.textContent.includes('terraria') && c.textContent.includes('running'))"),
         // a server's page from My servers within 100 ms, from what was read before
         s("GameServerPage", "(() => { window.__p = -1; const t = performance.now(); __w.click('.games-page .server', 'midgard'); if (document.querySelector('.server-page .spanel h2')?.textContent === 'midgard') window.__p = performance.now() - t; })()", "=window.__p >= 0 && window.__p < 100 && document.querySelector('.server-page c-tabs')"),
-        s("GameInvite", "__w.click('.server-page .gsection button', 'Invite someone')", "=document.querySelector('.invite-link .copy input')?.value.startsWith('https://commonty.org/join#guest-') && [...document.querySelectorAll('.gsection .plist .kind')].some((k) => k.textContent === 'guest')"),
+        s("GameInvite", "__w.click('.server-page .gsection button', 'Invite a guest')", "=document.querySelector('.invite-link .copy input')?.value.startsWith('https://commonty.org/guest#') && [...document.querySelectorAll('.gsection .plist .kind')].some((k) => k.textContent === 'guest')"),
         s("GameConsole", "__w.click('.server-page c-tabs button', 'Console'); setTimeout(() => { __w.type('.cmdline input', 'save'); document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=document.querySelector('.gsection pre.log')?.textContent.includes('Game server connected') && document.querySelector('.gsection pre.log').textContent.includes('> save')"),
         s("GameMods", "__w.click('.server-page c-tabs button', 'Mods'); setTimeout(() => { __w.type('.gsection input[type=search]', 'bepinex'); document.querySelector('.gsection input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); setTimeout(() => __w.click('.gsection .plist button', 'Add'), 400); }, 300)", "=[...document.querySelectorAll('.gsection .plist li span:first-child')].some((n) => n.textContent.includes('BepInExPack_Valheim')) && [...document.querySelectorAll('.gsection button')].filter((b) => b.textContent === 'Turn off').length === 2"),
         // the kept worlds, newest first, and a deleted server's beside them

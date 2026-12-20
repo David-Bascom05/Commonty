@@ -244,6 +244,10 @@ impl Source for Stand {
         Some(json!({ "body": "{}", "by": hex::encode(SAM), "sig": "00" }))
     }
 
+    fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
+        Ok(())
+    }
+
     fn poke(&self, address: &str, _: u16) -> Result<(), String> {
         let mut w = world();
         let s = w.boxes.get_mut(address.trim_end_matches(".internal")).ok_or("that server is not on a network this device is on")?;
@@ -340,17 +344,22 @@ fn games_of_walk() -> &'static Games {
     G.get_or_init(Games::default)
 }
 
-pub fn games(action: &Value) -> Result<Value, String> {
-    // guest invites are the guests work's: the walk's own until then
+/// The guests command as the walk's member sees it: one guest, Sam's friend
+/// Gus, on Midgard, and a made-up link for each invite
+pub fn guests(action: &Value) -> Result<Value, String> {
+    let gus = || json!([{ "id": "6775730000000000000000000000000000000000000000000000000000000000", "name": "Gus", "username": "gus", "guest": true }]);
     match action["do"].as_str() {
         Some("invite") => {
             let mut w = world();
             w.invites += 1;
-            return Ok(json!({ "link": format!("https://commonty.org/join#guest-{}-{:04}", action["id"].as_str().unwrap_or_default(), w.invites) }));
+            Ok(json!({ "link": format!("https://commonty.org/guest#WALK0-{:05}", w.invites) }))
         }
-        Some("revoke") => return Ok(json!({})),
-        _ => {}
+        Some("list") | Some("revoke") => Ok(json!({ "guests": gus() })),
+        _ => Err("not a guest step".into()),
     }
+}
+
+pub fn games(action: &Value) -> Result<Value, String> {
     let mut v = games_of_walk().handle(Arc::new(Stand), action)?;
     if action["do"] == "server" && v["owner"].is_null() {
         v["can"]["invite"] = json!(true);
