@@ -367,13 +367,18 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
       # the commands Developer settings puts beside the app
-      # (check-native-ui.sh finds them next to it)
-      - name: The bundled commands and the window
+      # (check-native-ui.sh finds them next to it); the walk's git world
+      # pushes with stock git, which finds git-remote-commonty on PATH,
+      # answered by the test agent (app/tauri/src/gitworld.rs)
+      - name: The bundled commands, the test agent and the window
         if: env.MODE == 'test'
         timeout-minutes: 45
+        shell: bash
         run: |
           cargo build -p commonty-git -p commonty-agent --bins
+          cargo build -p commonty-git-testing --bin commonty-test-agent
           cargo build -p commonty-app
+          echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - name: The window, loaded and driven
         if: env.MODE == 'test'
         timeout-minutes: 30
