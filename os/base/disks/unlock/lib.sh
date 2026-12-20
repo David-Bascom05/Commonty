@@ -121,10 +121,17 @@ sign() {
   return "$result"
 }
 
+# place_of <half>: the key the unlock service keeps where this box was under
+# (docs/design/addresses.md, Unlock). Made from the TPM's half, so only this
+# box under its own signed boot has it; the service never writes it.
+place_of() {
+  printf 'commonty unlock place v1\0%s' "$1" | openssl dgst -sha256 -r | cut -c1-64
+}
+
 # ask <path> <words signed> <box's key files> [share]
-# A request signed by this box's TPM key. Prints the HTTP status, 000 for no
-# answer, or "tpm" when the TPM would not sign; the answer's body is left in
-# $work/answer.
+# A request signed by this box's TPM key, with its place ($PLACE, from
+# place_of). Prints the HTTP status, 000 for no answer, or "tpm" when the TPM
+# would not sign; the answer's body is left in $work/answer.
 ask() {
   local path=$1 words=$2 files=$3 share=${4:-} at last field signature
   at=$(date +%s)
@@ -142,6 +149,6 @@ ask() {
   : >"$work/answer"
   curl -sS --max-time 20 -o "$work/answer" -w '%{http_code}' -X POST "$URL/api/$path" \
     -H 'content-type: application/json' \
-    --data "{\"box\":\"$BOX\",\"at\":$at,\"$field\":\"$last\",\"sig\":\"$signature\"}" \
+    --data "{\"box\":\"$BOX\",\"at\":$at,\"$field\":\"$last\",\"sig\":\"$signature\",\"place\":\"${PLACE:-}\"}" \
     2>"$work/error" || cat "$work/error" >&2
 }

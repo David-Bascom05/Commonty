@@ -17,6 +17,9 @@ const env = {
     get: async (key) => (kept.has(key) ? kept.get(key) : null),
     put: async (key, value) => void (kept.set(key, value), keep()),
     delete: async (key) => void (kept.delete(key), keep()),
+    list: async ({ prefix = '' } = {}) => ({
+      keys: [...kept.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true,
+    }),
   },
 };
 const override = process.env.PUBLIC_IP;
@@ -33,7 +36,7 @@ createServer(async (incoming, outgoing) => {
     body: ['GET', 'HEAD'].includes(incoming.method) ? undefined : Buffer.concat(chunks),
   });
   // every test house is behind the one provider
-  Object.defineProperty(request, 'cf', { value: { asn: 64500 } });
+  Object.defineProperty(request, 'cf', { value: { asn: 64500, country: 'US' } });
   const answer = await worker.fetch(request, env);
   console.log(incoming.method, incoming.url, answer.status);
   outgoing.writeHead(answer.status);

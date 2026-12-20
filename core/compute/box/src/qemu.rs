@@ -55,7 +55,14 @@ impl Dirs {
     pub fn console(&self) -> PathBuf {
         self.vm().join("console.sock")
     }
+    /// a game server's runner (Os::Games): its game channel
+    pub fn game(&self) -> PathBuf {
+        self.vm().join("game.sock")
+    }
 }
+
+/// The game channel's name in the guest: /dev/virtio-ports/commonty.game.0
+pub const GAME_PORT: &str = "commonty.game.0";
 
 fn safe(path: &Path) -> Result<&str, String> {
     let text = path.to_str().ok_or("a path that is not UTF-8")?;
@@ -194,6 +201,13 @@ impl Installed {
         cmd.arg("-chardev")
             .arg(format!("socket,id=qga,path={},server=on,wait=off", safe(&d.agent())?))
             .args(["-device", "virtio-serial", "-device", "virtserialport,chardev=qga,name=org.qemu.guest_agent.0"]);
+        // a game server's runner speaks to the box on a port of its own,
+        // the same JSON lines as its control socket (core/games/runner)
+        if c.os == crate::computer::Os::Games {
+            cmd.arg("-chardev")
+                .arg(format!("socket,id=game,path={},server=on,wait=off", safe(&d.game())?))
+                .args(["-device", &format!("virtserialport,chardev=game,name={GAME_PORT}")]);
+        }
         // the rescue console: a socket, never a file
         cmd.arg("-chardev")
             .arg(format!("socket,id=console,path={},server=on,wait=off", safe(&d.console())?))
@@ -341,6 +355,13 @@ mod tests {
         assert!(all.contains("host,vmx=off,svm=off"), "no nested virtualisation unless asked");
         assert_eq!(a.iter().filter(|x| x.contains("encrypt.key-secret=disk")).count(), 2);
         assert!(all.contains("-smp 2"), "1.5 cores round up");
+        assert!(!all.contains("commonty.game.0"), "the game channel is a game server's only");
+        let g = args(&installed().launch(&Computer { os: Os::Games, ..computer() }, &dirs()).unwrap()).join(" ");
+        assert!(
+            g.contains("-chardev socket,id=game,path=/run/commonty-compute/0123456789abcdef/vm/game.sock,server=on,wait=off")
+                && g.contains("-device virtserialport,chardev=game,name=commonty.game.0"),
+            "{g}"
+        );
     }
 
     #[test]

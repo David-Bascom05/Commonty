@@ -6,4 +6,5 @@ pub mod catalogue;
 pub mod idle;
 pub mod render;
 pub mod settings;
+pub mod spec;
 pub mod state;

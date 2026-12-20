@@ -76,11 +76,15 @@ while true; do
     systemctl --force reboot
     exit 1
   fi
-  if [ -e "$files/half.priv" ] && [ -e "$files/sig.priv" ]; then
+  # the half first: the service is asked with the place made from it
+  if [ -e "$files/half.priv" ] && [ -e "$files/sig.priv" ] && ! half=$(unseal "$files/half"); then
+    say "the TPM will not open this box's half under this boot"
+    slower=1
+  elif [ -e "$files/half.priv" ] && [ -e "$files/sig.priv" ]; then
+    PLACE=$(place_of "$half")
     case $(ask unlock unlock "$files/sig") in
       200)
-        if half=$(unseal "$files/half") &&
-          key=$(xor "$half" "$(cat "$work/answer")") && opens "$key"; then
+        if key=$(xor "$half" "$(cat "$work/answer")") && opens "$key"; then
           done_with "$key" "both halves"
         fi
         waiting "the two halves do not make this disk's key"
