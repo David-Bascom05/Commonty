@@ -264,6 +264,14 @@ impl T {
         if out.status.success() { Ok(text) } else { Err(format!("{what} ({}): {}", out.status, text.trim())) }
     }
 
+    // what the page says went wrong, if it says anything
+    fn notice(&self) -> String {
+        self.page("[...document.querySelectorAll('c-notice:not([hidden]), #toast.error:not([hidden])')].map((n) => n.textContent.trim()).filter(Boolean).join(' | ')", 10)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default()
+    }
+
     fn go(&self, screen: &str) {
         self.eval(&format!("import('./app.js').then((m) => m.go({screen:?}))"));
     }
@@ -360,7 +368,8 @@ fn signup(t: &T) {
     t.must("name", t.until("document.querySelector('#new-name input')", 60), "the code taken");
     t.typed("#new-name input", &name);
     t.click(".gate c-button button", "");
-    t.must("recovery key shown", t.until("document.querySelector('c-codebox')?.value || document.querySelector('c-codebox')?.getAttribute('value')", 60), format!("{name} held"));
+    let shown = t.until("document.querySelector('c-codebox')?.value || document.querySelector('c-codebox')?.getAttribute('value')", 60);
+    t.must("recovery key shown", shown, if shown { format!("{name} held") } else { format!("the page says: {}", t.notice()) });
     let key = Zeroizing::new(
         t.page("document.querySelector('c-codebox').value || document.querySelector('c-codebox').getAttribute('value')", 30)
             .ok()
@@ -385,7 +394,8 @@ fn signup(t: &T) {
     t.typed("#create-pin input", &t.pin);
     t.click(".gate c-button button", "Create account");
     let home = t.until("document.querySelector('.home-page .apps')", 180);
-    t.must("signed up", home && t.device().session().is_some(), format!("{name}, groups {asked:?} typed back"));
+    let note = if home { format!("{name}, groups {asked:?} typed back") } else { format!("the page says: {}", t.notice()) };
+    t.must("signed up", home && t.device().session().is_some(), note);
     // a password, the second way in besides the recovery key
     let password: String = {
         const A: &[u8] = b"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
