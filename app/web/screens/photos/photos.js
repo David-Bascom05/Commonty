@@ -753,7 +753,10 @@ export const photo = {
     const opened = p.tapped ?? performance.now();
     window.__photoShown = -1;
     window.__videoStarted = -1;
-    const shownNow = () => { if (window.__photoShown < 0) requestAnimationFrame(() => setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; })); };
+    // where the time went, ms from the tap, for the walk's PhotoOpen note
+    const phases = (window.__photoPhases = { render: Math.round(performance.now() - opened) });
+    const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
+    const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("frame"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
     const view = p.view ?? "timeline";
     const stage = el("div", { className: "ph-stage" });
     const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
@@ -775,7 +778,9 @@ export const photo = {
       const e = list[i];
       if (!e) return;
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
+      const had = views.has(viewUrl(e.id));
       picture(e.id).then((img) => {
+        phase(had ? "ready" : "decoded");
         if (list[at] !== e) return;
         if (img && stage.firstChild === img) return;
         stage.replaceChildren(img ? oneForOne(img) : el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
