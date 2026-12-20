@@ -1,7 +1,7 @@
 # Device backups
 
-Status: designed 2026-12-20 from David's decisions below; nothing built.
-What is open for David is listed near the end, most important first.
+Status: designed 2026-12-20 from David's decisions and answers below;
+nothing built. What is still open for David is listed near the end.
 
 This page covers backing up a member's computers and phones into their own
 Commonty storage, and getting them back: a whole computer onto a new
@@ -29,6 +29,40 @@ route through Seedvault.
 - The box OS installer backs up the machine it is about to erase, checks the
   backup by reading all of it back against the stored fingerprints, and only
   then allows the erase (Before a box install).
+
+## David's answers (2026-12-20)
+
+To the questions the first draft left open:
+
+- USB boot: restoring, and the backup before a box install, boot through
+  Ubuntu's Microsoft-signed shim, its signed GRUB and its signed kernel, so
+  an unchanged PC boots the stick with Secure Boot on. Installing a box still
+  enrolls Commonty's own Secure Boot keys, as today (os.md, Hardware).
+- Macs: chosen-folder backups only. No whole-computer Mac backups, so no
+  privileged helper and no Mac restore from a backup.
+- Whole-computer images are block-level for every system, Linux included:
+  the used blocks of every partition, the EFI system partition too, laid out
+  to dedup well. A restore keeps the disk's and partitions' ids. The
+  firmware's boot entry is made again generically (or the fallback
+  `\EFI\BOOT` path is used): no boot-loader code per distribution.
+  Shrinking onto a smaller disk is supported per filesystem: `ntfsresize`
+  for NTFS, `resize2fs` for ext4, btrfs's own resize; XFS cannot shrink, and
+  the screen says so.
+- Windows incrementals read the used disk again each time; no driver.
+- The installer has an explicit "skip the backup" choice, with a warning and
+  a confirmation; otherwise nothing is erased until the full read-back check
+  passes.
+- Retention is the member's to set, every number of it: it counts against
+  their storage.
+- The Commonty USB signs in as a temporary device: accounts gain devices
+  that expire by themselves 24 hours after they were added, and the USB also
+  removes itself when done.
+- SMS and MMS are backed up and readable in Commonty; putting them back
+  into a phone is a later version.
+- Approved: the USB's programs listed under Dependencies, and the extra
+  `windows` crate features. No other new library without asking.
+- Compression: as Compression recommends (zstd per chunk, a level-1 probe,
+  incompressible chunks stored raw, the level adapting from 3 to 19).
 
 ## Rules it keeps
 
@@ -63,12 +97,12 @@ From storage.md, app.md and accounts.md:
 | Veeam Agent | Windows and Linux images, changed-block tracking by its own driver (veeamsnap, now blksnap, still out of the kernel), WinPE recovery media with driver injection | Images of used blocks only; recovery media that boots, finds the backup and writes it back; restoring to different hardware as a first-class case | A kernel driver of our own: signing it on Windows needs a paid certificate and Microsoft's attestation, and blksnap is not in mainline Linux |
 | Macrium Reflect | Windows images, WinPE rescue media, ReDeploy for different hardware; the free edition ended in 2024 | Used-cluster images through VSS; the rescue USB as the restore path | WinPE: it needs Microsoft's kits and cannot be shipped by us |
 | Clonezilla, partclone | Boot a USB, copy used blocks of each filesystem, write them back | Used blocks only, read from the filesystem's own bitmap; an offline backup from a booted USB is perfectly consistent | No dedup, no incrementals, no encryption to a key the member alone holds |
-| Relax-and-Recover (ReaR) | Linux bare metal: file-level backup, plus a record of the disk layout; the rescue system recreates partitions, LUKS, LVM and filesystems, restores files and reinstalls the boot loader | The Linux restore, whole: layout record, recreate, restore, boot loader in a chroot, same filesystem UUIDs | Its shell scripts and per-distro patches; we keep a tested list of distributions |
-| Time Machine | APFS local snapshots, file-level, hourly, thinned to daily then weekly; restore by reinstalling macOS and Migration Assistant | The Mac answer: a snapshot of the Data volume, file-level; macOS itself comes from Apple at restore | Nothing else is open to us |
+| Relax-and-Recover (ReaR) | Linux bare metal: file-level backup, plus a record of the disk layout; the rescue system recreates partitions, LUKS, LVM and filesystems, restores files and reinstalls the boot loader | The layout record, as a description shown to the member | Recreating and reinstalling per distribution: David chose block-level images for Linux too, so the disk comes back as it was and no boot loader is reinstalled |
+| Time Machine | APFS local snapshots, file-level, hourly, thinned to daily then weekly; restore by reinstalling macOS and Migration Assistant | Its exclusion list, for Mac folder backups | Whole-Mac backups: David chose chosen folders only on Macs |
 | Windows File History, System Image | File History copies library folders; System Image (wbadmin, VHDX) is deprecated since 2017 though still shipped; the newer Windows Backup app saves files and settings to OneDrive, no image | That Windows itself offers no supported image tool, which is why members need this | |
 | Seedvault | Android's open backup transport, built into GrapheneOS, CalyxOS and LineageOS; keyed chunk ids, zstd, encrypted, restic-like snapshots | On Android, the only way to app data without root is to be the transport, which needs the ROM. Seedvault can write to any Storage Access Framework location, so to Commonty's drive (Phones) | Being a transport ourselves: it needs `android.permission.BACKUP`, a privileged permission only a ROM grants |
 | Android's backup APIs | Auto Backup and key-value backup through the system's transport (Google's, or Seedvault); apps may opt out (`allowBackup=false`) and are then skipped | Nothing directly: an ordinary app cannot call them for other apps | |
-| Apple's limits | iPhone: no access to other apps' data, messages or call log; only Photos, Contacts, Calendars and files the person picks. Mac: the system volume is sealed and signed by Apple; Apple Silicon boots no outside system from USB | The Mac design follows from them (macOS) | |
+| Apple's limits | iPhone: no access to other apps' data, messages or call log; only Photos, Contacts, Calendars and files the person picks. Mac: the system volume is sealed and signed by Apple; Apple Silicon boots no outside system from USB | Why Macs get folder backups (Macs) | |
 
 What we reuse and what we build:
 
@@ -95,12 +129,14 @@ What we reuse and what we build:
 
 A backup belongs to one device and is one of three kinds:
 
-- **Computer**: everything needed to rebuild the machine on new hardware:
-  its disk layout, its boot loader and every file. The system disk always;
-  other internal disks are listed with their sizes and included when
-  ticked; removable and network disks never. How it is read differs by
-  system (Taking an image).
-- **Folders**: chosen folders, file-level, on any computer.
+- **Computer** (Windows and Linux): a block-level image of the disk, enough
+  to rebuild the machine on new hardware: the partition table with its ids
+  and the used blocks of every partition, the EFI system partition
+  included. The system disk always; other internal disks are listed with
+  their sizes and included when ticked; removable and network disks never.
+  How a moment is frozen differs by system (Taking an image). Macs have no
+  computer backups (David, 2026-12-20).
+- **Folders**: chosen folders, file-level, on any computer, Macs included.
 - **Phone**: what an ordinary app can reach on Android (Phones).
 
 Each backup is a snapshot: a sealed record in the member's personal space,
@@ -109,9 +145,9 @@ mail and the app's settings are. It names:
 
 - the device, the kind, when it was taken and how long it took;
 - the source: system and version, machine model, disks with sizes, the
-  partition table, encryption found, the boot loader (computers);
-- one entry per filesystem or folder: a root tree, or for a Windows volume
-  an image stream (below);
+  partition table, encryption found, the firmware's boot entries (computers);
+- one entry per folder (a root tree), or per partition of an image (its
+  image streams and extent map, below);
 - its parent (the backup the change detection started from);
 - the exclusions used, and the checks it has passed (Checks).
 
@@ -131,25 +167,44 @@ and APFS clones noted so they come back as clones; Linux capabilities,
 SELinux labels, POSIX ACLs and `chattr` flags. Sockets are skipped; device
 nodes are recorded, not read.
 
-### Windows image streams
+### Image streams
 
-A Windows volume is kept as its used clusters, not as files, so that it
-comes back block for block: boot records, the MFT, security, reparse
-points, alternate streams, hard links, compression and everything Windows
-keeps inside NTFS that a file copy loses. To keep dedup with the member's
-other machines and their Files, the clusters are put in file order:
+A partition is kept as its used blocks, not as files, so that it comes back
+block for block: boot records, filesystem metadata, security, links,
+attributes and everything a file copy loses, on every system. The same
+format serves every partition and filesystem:
 
-- A file of 64 KiB or more: its clusters, in the file's own order (from
-  `FSCTL_GET_RETRIEVAL_POINTERS` on the snapshot), chunked as a file of its
-  own. So a large file is the same chunks here, on another PC and in Files.
-- Everything else (small files, the MFT, metadata, free-but-used clusters
-  the bitmap marks): in volume order, chunked as one stream.
-- The extent map says where each range of each stream goes on the volume.
-  It is sealed in the snapshot record.
-- NTFS-compressed, WOF-compressed (CompactOS) and EFS files are kept as
-  their raw clusters (what is on the disk), so the image is exact; their
-  readable content is not stored a second time, so the file browser offers
-  them only as part of a whole restore.
+- The partition table is kept whole (GPT or MBR, both copies of a GPT),
+  with the disk's and every partition's ids.
+- Each partition's used blocks come from a used-block map of its
+  filesystem, read by our own code from the filesystem's own records:
+  NTFS (`$Bitmap`; `FSCTL_GET_VOLUME_BITMAP` on a running Windows), FAT
+  (the FAT itself; the EFI system partition), ext2/3/4 (block group
+  bitmaps), XFS (the free-space btrees), btrfs (allocated chunks from the
+  chunk and device trees), swap (its header only). LUKS: the header is kept
+  as raw blocks, and the content as the opened mapping's used blocks,
+  found the same way one layer down. LVM: the metadata area raw, and each
+  logical volume's used blocks mapped through its segments. Anything else
+  (ZFS in version one, an OEM's tools, a filesystem we do not read) is kept
+  as its non-zero blocks.
+- To keep dedup with the member's other machines and their Files, the
+  blocks are put in file order where the filesystem can be walked: a file of
+  64 KiB or more gives its blocks in the file's own order (from
+  `FSCTL_GET_RETRIEVAL_POINTERS` on Windows, `FIEMAP` on Linux), chunked as
+  a file of its own. So a large file is the same chunks here, on another PC
+  and in Files.
+- Everything else (small files, metadata, used blocks no file names): in
+  partition order, chunked as one stream.
+- The extent map says where each range of each stream goes on the
+  partition. It is sealed in the snapshot record, with the partition's
+  filesystem type, label and ids, its used size, and whether it can shrink.
+- Compressed, encrypted-at-file-level (EFS) and WOF files are kept as their
+  raw blocks, so the image is exact; their readable content is not stored a
+  second time, so the file browser offers them only as part of a whole
+  restore.
+- The file index: the walk that orders the blocks also writes a tree
+  (Trees) naming every file with where its blocks lie in the streams, so a
+  single file is restored from an image without reading the rest.
 
 ### Chunking and what boxes see
 
@@ -274,6 +329,9 @@ freeze a moment.
 - The MSR partition holds nothing; it is recreated empty. Other partitions
   without a filesystem Windows mounts (an OEM's tools) are read raw, all-zero
   blocks skipped.
+- Every backup after the first reads every used cluster again (minutes on
+  an SSD, an hour or more on a large hard disk) and uploads only the chunks
+  that are new: no change-tracking driver (David, 2026-12-20).
 - BitLocker: the snapshot is read through the filesystem, so the image holds
   the volume's content, not BitLocker's ciphertext (which only the same
   TPM or the recovery key opens, and does not compress or dedup). The
@@ -283,71 +341,65 @@ freeze a moment.
 - Not in version one: dynamic disks and Storage Spaces; the app says so and
   offers a folder backup instead.
 
-### macOS
+### Macs
 
-- The system volume is Apple's, sealed and signed (the signed system
-  volume): nobody but Apple can write a bootable one, and on Apple Silicon
-  no outside system boots from USB. So a Mac is backed up as its Data
-  volume, file-level, and restored onto a macOS that Apple's own Recovery
-  installs (Restoring a Mac). This is Time Machine's design, and the one
-  that works.
-- A moment is frozen with a local APFS snapshot (`tmutil localsnapshot`),
-  mounted read-only (`mount_apfs -s`) by a privileged helper the app
-  registers with the system (`SMAppService`), which asks for an
-  administrator once. Reading other users' and protected folders needs
-  Full Disk Access, which the person grants in System Settings; the app
-  says which files it could not read when it is missing. The snapshot is
-  deleted when the backup ends.
-- Whether `tmutil localsnapshot` and the read-only mount work for an app
-  signed ad hoc, as ours is, on current macOS, is the first thing the macOS
-  PR proves; Apple's snapshot entitlement for backup vendors is the
-  fallback and needs a paid developer account (Open).
-- FileVault: the snapshot is read through the mounted, unlocked volume, so
-  FileVault is invisible to the backup, as BitLocker is.
-- Excluded as Time Machine excludes: its standard exclusion list and items
-  marked with the `com_apple_backup_excludeItem` attribute, caches, and the
-  app's own storage folder.
+No image (David, 2026-12-20). A Mac's folder backups read the chosen
+folders live, as on Linux without a snapshot (below): a file whose size or
+times changed while it was read is read again. Reading protected folders
+needs Full Disk Access, which the person grants in System Settings; the app
+says which files it could not read when it is missing. No privileged
+helper. Excluded as Time Machine excludes: its standard exclusion list,
+items marked with the `com_apple_backup_excludeItem` attribute, caches, and
+the app's own storage folder.
 
 ### Linux
 
-File-level from a snapshot, plus a record of the layout, as ReaR does:
+Block-level, as Windows (Image streams), with a moment frozen where Linux
+gives one:
 
-- btrfs: a read-only snapshot of each subvolume being backed up
-  (`btrfs subvolume snapshot -r`), deleted afterwards.
-- ZFS: `zfs snapshot` of each dataset, read through `.zfs/snapshot`.
-- LVM: a classic snapshot of each logical volume when its volume group has
-  room (a tenth of the volume, at least 1 GiB), mounted read-only,
-  removed afterwards; thin volumes take thin snapshots.
-- Anything else (ext4 or XFS on a plain partition, the common case): no
-  snapshot exists. The app reads the files live, re-reads any file whose
-  size or times changed during its read, and marks a file it could not read
-  steadily. The backup says it was taken live. For a perfectly consistent
-  copy, the Commonty USB backs the machine up with nothing running (Backing
-  up from the USB).
-- The layout record: partition tables, LUKS containers (UUID, cipher,
-  sector size; never the header's key slots), LVM, mdraid, btrfs
-  subvolumes and ZFS pools and datasets with their properties, every
-  filesystem's type, UUID, label and options, `/etc/fstab` and
-  `/etc/crypttab`, and the boot loader found (systemd-boot, GRUB, or NixOS's
-  own generations).
-- Snapshot commands need root: the app asks through polkit for one helper
-  that runs only the snapshot and mount steps; the reading is the app's own
-  process with `CAP_DAC_READ_SEARCH` granted to that helper only for the
-  run. Without root, a computer backup is offered as a folder backup of the
-  home folder.
-- LUKS: the snapshot is read through the opened mapping, so it is content,
-  as for BitLocker and FileVault. TPM-bound unlocks (`systemd-cryptenroll`)
-  are recorded and enrolled again on the new machine.
-- Excluded: `/proc`, `/sys`, `/dev`, `/run`, `/tmp`, swap files, `~/.cache`,
-  other mounts (network, removable, FUSE, the Commonty drive), container
-  images unless asked.
+- A logical volume of LVM whose volume group has room (a tenth of the
+  volume, at least 1 GiB): a classic snapshot, read, then removed; thin
+  volumes take thin snapshots. The image is crash-consistent, as VSS's is.
+- Anything else (ext4, XFS or btrfs on a plain partition or inside LUKS,
+  the common case): no block-level snapshot exists in mainline Linux.
+  The app reads the used blocks live, then, with the filesystem frozen
+  (`FIFREEZE`) for at most 10 seconds, reads the filesystem's map and
+  metadata again and every block of a file whose times changed since the
+  read began; whatever does not fit in that window is read again in the
+  next round, up to three. The backup says whether it settled ("taken
+  live" otherwise). For a copy with nothing running, the Commonty USB backs
+  the machine up (Backing up from the USB). (Open, 1.)
+- ZFS: kept as non-zero blocks, read live; marked "taken live". A
+  ZFS-rooted machine gets an exact copy from the USB.
+- A description of the layout is kept for the screens: partition table,
+  LUKS (UUID, cipher; never a key), LVM, filesystems with type, UUID and
+  label, `/etc/fstab`, and the firmware's boot entries
+  (`efibootmgr`), so a restore can make the boot entry again.
+- Snapshots and raw reads need root: the app asks through polkit for one
+  helper that runs only the snapshot, freeze and raw-read steps; it holds
+  no key and returns bytes and maps. Without root, a computer backup is
+  offered as a folder backup of the home folder.
+- LUKS: content is read through the opened mapping, as BitLocker's is;
+  the header is kept raw, so the container comes back with its UUID and
+  key slots, opened with the member's old passphrase. TPM-bound unlocks
+  (`systemd-cryptenroll`) do not move to a new TPM: the member types the
+  passphrase once and enrolls again with the restored system's own tools.
+- Not in version one: mdraid; the app says so and offers a folder backup.
+- Dropped from the used map by their extents, and come back as empty
+  space: swap files, `/tmp` on disk, and the app's own key file where the
+  device key is kept in a file (the Linux fallback without a TPM), so a
+  restored machine never holds another device's key.
 
 ### What is never backed up
 
-On every system: the Commonty drive's folder (its files are in storage
-already), the app's own storage folder and caches, and the device's
-Commonty key. A restored machine signs in as a new device (Signing in on a
-blank machine).
+On every system: the device's Commonty key. On Windows it is in the TPM
+or Windows Hello and on Linux in the TPM or keyring, none of which moves; the
+Linux fallback's key file is dropped from the image (above). Folder backups
+also skip the Commonty drive's folder and the app's own storage. In an
+image those are kept: the drive's files are the same chunks as in storage,
+so they cost nothing. A restored machine's app finds a device key it cannot
+open, as after a TPM is cleared, and signs in as a new device
+(accounts.md, Losing things).
 
 ## Phones
 
@@ -361,7 +413,7 @@ An ordinary app installed from an APK can back up:
 | Files in shared storage (Documents, Download, Music, a messenger's export folder) | Folders the person picks through the Storage Access Framework, kept granted; or all of shared storage with "All files access" (`MANAGE_EXTERNAL_STORAGE`), which an app outside the Play Store may ask for | Written back to the same folders |
 | Contacts on the phone | `READ_CONTACTS`, kept as vCard 4 | `WRITE_CONTACTS`, into the phone's local account; contacts synced from a Google or other account come back through that account and are skipped |
 | Call log | `READ_CALL_LOG` | `WRITE_CALL_LOG` |
-| SMS and MMS | `READ_SMS` | Only the default SMS app may write messages: Commonty asks to become it for the restore, writes, then hands the role back. That means the app carries the parts Android requires of an SMS app (Open) |
+| SMS and MMS | `READ_SMS`, kept as records Commonty shows as conversations (the backup browser's Messages view, on any of the member's devices) | Later: only the default SMS app may write messages (David, 2026-12-20: readable in Commonty first) |
 | Local calendars | `READ_CALENDAR`, as iCalendar | `WRITE_CALENDAR`; synced calendars come back through their account |
 | Installed apps | The list (`QUERY_ALL_PACKAGES`) and each app's APK files, which any app may read | Each app installed again through the system's installer, one confirmation each; Play Store apps can be opened in the store instead |
 
@@ -470,11 +522,15 @@ that reads no file's content:
 
 ## Retention and deleting
 
-- Backups taken on demand are kept until the member deletes them.
-- Scheduled backups are thinned, by default: the newest four, then one a
-  month for twelve months; older ones go (Open, for the numbers).
-- Never thinned: the newest backup of a device, the newest one that passed
-  a full check (Checks), and any the member pinned ("Keep this backup").
+- Retention is the member's to set, every number of it, per device and
+  kind, since it counts against their storage (David, 2026-12-20): keep
+  the newest N, then one a week for W weeks, then one a month for M months,
+  or keep everything. Offered at first: the newest four and one a month for
+  twelve months, for scheduled backups; backups taken on demand kept until
+  deleted (a setting too). The screen shows what a choice frees or costs.
+- Never thinned, whatever the settings: the newest backup of a device, the
+  newest one that passed a full check (Checks), and any the member pinned
+  ("Keep this backup"). Deleting them is still possible, by hand.
 - Deleting a backup is deliberate: the confirmation names the device and
   date and the size freed; on a phone it takes the phone's own prompt, as
   deleting for good does (accounts.md, Signing in). It is written as a
@@ -522,8 +578,10 @@ skipped as known).
 ## Restoring single files
 
 - Every backup of every device can be browsed in the app on any of the
-  member's devices, from the trees (computer and folder backups, Mac and
-  Linux images) or the file order of a Windows image's streams.
+  member's devices: from the trees of folder backups, and for an image
+  from its file index, a tree made at backup by the same walk that puts the
+  blocks in file order, naming every file with its size, times and where
+  its blocks lie in the image's streams.
 - A file or folder can be: restored to where it was (only on the device it
   came from), saved to a chosen folder, or "Saved to Files", which stores
   no bytes again when the file's chunks are its own (files of 64 KiB and
@@ -547,8 +605,11 @@ installer image (`os/installer`) grown, not a second pipeline.
   Wayland kiosk (`cage`), so it is the same screens and toolkit as the app.
 - Firmware for common Wi-Fi and Ethernet chips (`linux-firmware`),
   NetworkManager, and the tools the restore drives: `cryptsetup` (LUKS, and
-  BitLocker's format for opening, read-only), `sgdisk`, `mkfs` for ext4,
-  XFS, btrfs and FAT32, ZFS, `ntfs-3g`'s `ntfsresize` for shrinking (Open).
+  BitLocker's format for opening, read-only), `sgdisk`, `efibootmgr`,
+  `e2fsprogs`, `xfsprogs`, `btrfs-progs`, `dosfstools`, ZFS, and `ntfs-3g`'s
+  `ntfsresize` for shrinking (approved, David 2026-12-20).
+- The boot chain: Ubuntu's signed shim, GRUB and kernel with its modules
+  (Booting it and Secure Boot).
 - Nothing of any member's: no key, no name, no ticket. Anyone may have a
   copy. It knows the fleet only from `fleet.json`'s public facts.
 - About 2 GB. Everything runs from memory; nothing is written to the stick
@@ -569,10 +630,11 @@ installer image (`os/installer`) grown, not a second pipeline.
 
 ### Booting it and Secure Boot
 
-Most PCs ship with Secure Boot on, trusting only what Microsoft's UEFI CA
-signed. Our box OS uses its own keys after install (os.md, Hardware), so the
-installer never needed Microsoft's signature; a member restoring a laptop
-does. Three ways (Open, 1):
+Decided (David, 2026-12-20): the second way below. Most PCs ship with
+Secure Boot on, trusting only what Microsoft's UEFI CA signed. Our box OS
+uses its own keys after install (os.md, Hardware), and installing a box
+still enrolls them as today; a member restoring an unchanged laptop needs
+Microsoft's signature. The ways considered:
 
 - Ask the member to turn Secure Boot off in the firmware for the restore,
   and on again after. Works on nearly every PC; the USB's first screen
@@ -586,8 +648,13 @@ does. Three ways (Open, 1):
 - Our own shim, reviewed by the shim review board and signed by Microsoft:
   months, an organisation behind it, and a paid EV certificate.
 
-The recommendation is the second, with the first as the fallback the
-screen explains.
+So the stick's EFI partition holds Ubuntu's signed `shimx64.efi` (as
+`\EFI\BOOT\BOOTX64.EFI`), its signed `grubx64.efi` and a `grub.cfg` that
+starts Ubuntu's signed kernel with our NixOS initrd and system; the
+kernel's modules are Ubuntu's, matching it, signed. Firmware that refuses
+it (Secure Boot with Microsoft's third-party CA turned off, as on some
+Secured-core PCs) gets the first way, which the stick's page and the app's
+"Make a restore USB" explain by maker.
 
 ### Signing in on a blank machine
 
@@ -601,90 +668,83 @@ The USB is a new device, so it signs in as any new device does
 - or the recovery key, typed (the member's last resort when every device
   is lost: the house fire case).
 
-It is added to the account as "Commonty USB, <date>", like any device, and
-gets the current generation, which opens every backup. When the restore or
-check ends, it removes itself. Accounts gain one rule for this: a device's
-request to remove itself is done at once, without the wait other removals
-have (accounts.md, Losing things), since it takes nothing from anyone else.
-If it never gets that far, the member's other devices show it under the
-account's ways in with "Remove", and remind until it is gone (Open: an
-expiry of its own).
+It is added to the account as a temporary device, "Commonty USB, <date>",
+and gets the current generation, which opens every backup. Accounts gain
+temporary devices for it (David, 2026-12-20):
 
-### Restoring a Windows computer
+- A temporary device is never vouched for and holds only the use power
+  (accounts.md, Losing things): it reads and writes the member's storage,
+  and grants, removes, redirects and witnesses nothing.
+- It expires by itself 24 hours after it was added: the users Worker drops
+  it by its log time, boxes and the storage Worker refuse it once the
+  expiry its link names has passed by their clocks, and the member's next
+  device to sync signs it out of the chain.
+- When the restore, check or backup ends, it removes itself at once: a
+  device's request to remove itself is done without the wait other
+  removals have, since it takes nothing from anyone else.
+- Until then the member's other devices show it under the account's ways
+  in, with the time it expires and "Remove".
+
+### Restoring a computer
+
+One restore for Windows and Linux, since both are block-level images:
 
 1. The member picks the backup (newest first, with device, date and check
-   state) and the target disk, which must be at least as large as the
-   source's partitions end to end. The screen names the disk by model and
-   size and what is on it, and nothing is written until the member
-   confirms, as the box installer does.
-2. The GPT is written as the source's, with the same disk and partition
-   GUIDs, so Windows' boot configuration, which names them, still points
-   right. The source disk must not be attached at the same time (two disks
-   with one GUID); the restore checks.
-3. Each volume's streams are written to their extents; the EFI partition and
-   raw partitions likewise; the MSR is left empty. Files excluded at backup
-   (page file, hibernation file) come back empty, so Windows starts cold,
-   never resuming another machine's hibernation.
+   state) and the target disk. The screen names the disk by model and size
+   and what is on it, and nothing is written until the member confirms, as
+   the box installer does.
+2. The partition table is written as the source's, with the same disk and
+   partition ids, so whatever names them (Windows' boot configuration,
+   `/etc/fstab`, `crypttab`, the initramfs) still points right. The source
+   disk must not be attached at the same time (two disks with one id); the
+   restore checks.
+3. Each partition's streams are written to their extents; unused space is
+   left as it is (discarded on an SSD). LUKS: the header is written back,
+   the member types the old passphrase to open it, and the content is
+   written through the mapping. Files dropped at backup (page and
+   hibernation files, swap files) come back empty, so the system starts
+   cold, never resuming another machine's hibernation.
 4. Every chunk is checked before it is written; after writing, every
    written range is read back from the disk and compared with its chunk's
    hash.
-5. On a larger disk, the recovery partition is placed at the end and the
-   space after C: left free; on first sign-in the app on the restored
-   Windows extends C: into it (`Resize-Partition`) and registers the
-   recovery environment again (`reagentc`).
-6. Smaller disk: refused in version one unless C: can be shrunk offline
-   with `ntfsresize` first (Open).
+5. The firmware's boot entry is made again with `efibootmgr`, pointing at
+   the same loader path on the same EFI partition the source's entry named
+   (its partition id is unchanged). If the source had none or the firmware
+   refuses, the fallback `\EFI\BOOT\BOOTX64.EFI` is there already, or is
+   copied from the loader the source's entry named. No boot loader is
+   installed and no initramfs rebuilt: no code per distribution.
+6. A larger disk: the partitions keep their places and the space after the
+   last is left free; the app on the restored machine offers to grow the
+   last partition into it (on Windows `Resize-Partition`, then `reagentc`
+   if the recovery partition moved; on Linux `growpart` and the
+   filesystem's own grow).
+7. A smaller disk, when the used data fits (David, 2026-12-20): each
+   partition that must shrink is restored onto a device-mapper join of its
+   new, smaller place and a temporary overflow in memory, at its old size;
+   the filesystem's own tool shrinks it (`ntfsresize` for NTFS, `resize2fs`
+   for ext4, `btrfs filesystem resize` for btrfs), moving what lay past the
+   end into the smaller place; the partition table is written with the new
+   sizes, keeping every id; the overflow is dropped. Checked by the
+   filesystem's own check and every file of 64 KiB or more compared with
+   its chunks. XFS cannot shrink, nor LVM, LUKS-wrapped or ZFS partitions in
+   version one: the disk picker says which partition is why and how much
+   larger a disk must be. What overflows must fit in memory, less 1 GiB;
+   otherwise the screen says how much is missing.
 
-Different hardware: Windows' own storage drivers (AHCI, NVMe) start on
-almost any machine. Intel's VMD or RST RAID modes need a driver Windows
+Windows on different hardware: its own storage drivers (AHCI, NVMe) start
+on almost any machine. Intel's VMD or RST RAID modes need a driver Windows
 does not carry; the restore detects them and tells the member to switch the
 firmware's storage mode to AHCI, or the restore stops there. Injecting
 drivers, as Macrium and Veeam do, is later. Windows reactivates by itself
 when the hardware is the same; on a new machine it may ask for the product
 key or the Microsoft account. Windows Hello PINs, passkeys kept in Windows
 Hello and other TPM-held secrets do not move to a new TPM and are set up
-again.
+again. A Linux kernel carries its drivers for almost any machine; a
+TPM-bound LUKS unlock is enrolled again by the member (Taking an image,
+Linux).
 
-### Restoring a Linux computer
-
-1. Pick the backup and the target disk, as above.
-2. The layout is recreated: partitions, LUKS (the member types a new
-   passphrase; the container keeps its old UUID so `crypttab` and the
-   initramfs still match), LVM, mdraid, filesystems made with their old
-   UUIDs and labels, btrfs subvolumes, ZFS pools and datasets. A larger
-   disk grows the last partition; a smaller one fits when the used size
-   does, since filesystems are made fresh.
-3. Files are restored from the trees with every attribute recorded.
-4. In a chroot of the restored system: the boot loader installed again
-   (`bootctl install`, or `grub-install` and `grub-mkconfig`, or on NixOS
-   `switch-to-configuration boot` through `nixos-enter`), the initramfs
-   rebuilt (`update-initramfs`, `dracut` or `mkinitcpio`, whichever the
-   system has), and TPM unlocks enrolled again with the new machine's TPM.
-5. Every file is read back and compared with its hash.
-
-Version one supports the distributions a VM test restores: Ubuntu and
-Debian, Fedora, Arch and NixOS, UEFI only. Others restore their files, and
-the USB says the boot loader step is untested.
-
-### Restoring a Mac
-
-The USB plays no part: Apple Silicon boots no outside system from USB, and
-an Intel Mac's T2 chip encrypts its disk to itself.
-
-1. macOS from Apple: a new Mac's own setup, or Recovery's "Reinstall
-   macOS" on the old one.
-2. Install Commonty, sign in (approval from another device, a security key,
-   the password or the recovery key), and choose "Restore this Mac from a
-   backup".
-3. The app's privileged helper creates the backed-up users (`sysadminctl`)
-   and restores their homes, `/Applications`, `/Library`, `/usr/local` and
-   the rest of the Data volume, with owners, flags and attributes, as
-   Migration Assistant does. Apps keep their signatures, being bit-exact.
-4. Then it asks for a restart.
-
-Keychain items held by the old Mac's Secure Enclave (the data protection
-keychain, iCloud Keychain's local half) do not move to a new Mac; the
-login keychain does, opened with the user's password.
+Macs have no computer restore: a Mac's chosen folders are restored from
+the app (Restoring single files).
 
 ### Backing up from the USB
 
@@ -693,9 +753,9 @@ them, so the copy is exact, for any system the USB can read: Windows NTFS
 (used clusters from NTFS's own `$Bitmap`, read by our code; BitLocker
 volumes opened with the 48-digit recovery key, or kept as raw ciphertext
 when the member has no key, with a warning that it is then neither
-compressed, deduplicated nor readable file by file), Linux filesystems
-mounted read-only, and anything else as its non-zero blocks. Macs are
-not covered (above). It is the same backup, with the same checks, as one
+compressed, deduplicated nor readable file by file), Linux filesystems and
+LUKS opened with the member's passphrase, and anything else as its non-zero
+blocks. Macs are not covered (above). It is the same backup, with the same checks, as one
 made from the running system.
 
 A Windows that was shut down with Fast Startup is hibernated, not off. The
@@ -726,7 +786,7 @@ the backup engine, the sign-in and the transport already.
    confirmation by name (os.md, Installation).
 5. If the check fails: "The check failed: 3 chunks did not match. Nothing
    was erased." with Retry, which uploads the failing content again and
-   checks again. There is no button past it.
+   checks again. Past it there is only the explicit skip (8).
 6. A disk that is empty (no partition table and nothing but zeros in its
    first and last megabytes, or a new disk the firmware reports blank) needs
    no backup and says so.
@@ -734,13 +794,22 @@ the backup engine, the sign-in and the transport already.
    marks) holds others' encrypted pieces, which backing up would not help:
    it is erased only through the box's removal (storage.md, Removing a box,
    and os.md, Removing a box), which the screen names.
+8. "Skip the backup" (David, 2026-12-20), offered on the first screen in
+   plain text, never as the main button. It shows a warning naming each
+   disk and what is on it ("Windows 11, 310 GB used: everything on it will
+   be gone, with no copy anywhere"), then a confirmation dialog in which the
+   member types the disk's size as shown ("512 GB") for each disk to erase.
+   Only then is a skip permit made for those disks.
 
 ### How the erase is held back
 
 - The install engine (`core/cli`'s install, and the graphical installer on
   top of it) erases a disk only when it holds an erase permit for that disk.
-- Only the checker makes a permit, after a full read-back passed. A permit
-  names: the disk's identity (serial number, model, size, the partition
+- A permit is made in two ways only: by the checker, after a full
+  read-back passed; or by the skip confirmation (What the member sees, 8),
+  for the disks it named. A permit says which it is, and the install log
+  and the box's first report say a disk was erased without a backup. A
+  permit names: the disk's identity (serial number, model, size, the partition
   table's hash, and hashes of its first and last 16 MiB), the backup
   checked, the check's result over every chunk, and this boot's random
   session id. It is sealed with a key made at boot and kept in memory, so
@@ -749,14 +818,17 @@ the backup engine, the sign-in and the transport already.
   compares; a disk that changed since, or is not the one named, is not
   erased.
 - In the code, the permit type has no public constructor: only the
-  checker's successful end returns one, and the erase function takes one.
+  checker's successful end and the skip confirmation (which takes the typed
+  answers and checks them against the disks) return one, and the erase
+  function takes one.
 - The admin's command-line install over SSH (`commonty stick`, nixos-anywhere)
   gets the same rule: the installer on the machine runs the backup and
   check, and the admin's command waits for the permit, sent over the
   ticket's authenticated channel, before it starts disko. Today's honour
-  flags (`--backed-up <where> --restore-tested`) go; `--nothing-to-keep`
-  stays only if David keeps it (Open). This is a guard against mistakes,
-  not against the admin, who is root on the installer.
+  flags (`--backed-up <where> --restore-tested`, `--nothing-to-keep`) go;
+  `--skip-backup` takes their place, with the same warning on the admin's
+  terminal and the disk sizes typed back. This is a guard against
+  mistakes, not against the admin, who is root on the installer.
 
 ### Reaching storage before the machine is a box
 
@@ -812,14 +884,19 @@ Each threat has a test; the test names are the ones the PRs add.
 | A stolen unlocked device or ransomware deletes backups | Deliberate confirmation with the device's prompt; 30 days in "Recently deleted"; deletions sync | `deleted_backup_restorable_for_30_days`; `thinning_keeps_newest_and_pinned` |
 | Ransomware encrypts files, then the next backup takes them | Backups are versions: old ones stay; a mass change (over a third of files changed since the last backup) is shown before thinning removes anything older | `mass_change_holds_thinning` |
 | A lost restore USB gives access | It carries no key and no name; keys live in memory only for one restore | `usb_image_contains_no_secret` (scans the built image); `usb_writes_nothing_in_restore_mode` |
-| A USB left signed in | Removes itself at the end; other devices remind | `usb_device_removes_itself`; `stale_usb_device_reminded` |
+| A USB left signed in | A temporary device: removes itself at the end, expires by itself after 24 hours, holds only the use power | `usb_device_removes_itself`; `temporary_device_expires_after_24h`; `temporary_device_cannot_grant` |
 | A tampered USB image | Signed by the release key, checked by the app before writing, read back after | `make_usb_refuses_unsigned_image`; `make_usb_verifies_written_stick` |
 | Restore writes to the wrong disk | Disks named by model and size, confirmation, removable-only when making a USB, the source disk detected by GUID | `restore_refuses_unconfirmed_disk`; `make_usb_lists_removable_only` |
 | The installer erases before a checked backup exists | Erase permit only from a passed full read-back, bound to disk identity and this boot | `wipe_refused_without_permit`; `wipe_refused_when_check_fails`; `wipe_refused_after_interrupted_backup`; `permit_for_other_disk_refused`; `permit_from_other_boot_refused`; `disk_changed_after_check_refuses_wipe`; `backup_target_cannot_be_wiped`; `check_reads_device_not_cache` |
-| The privileged helper is abused by another program | Runs only snapshot and mount steps; reachable only by the user's own app (pipe ACL, polkit rule, `SMAppService` code-signature check); holds no key | `helper_refuses_other_caller`; `helper_refuses_unknown_step` |
+| Skipping the backup by mistake | A skip permit only after the warning and every disk's size typed back; only for the disks typed | `skip_needs_every_disk_confirmed`; `skip_permit_covers_only_named_disks` |
+| A restore boots the wrong system, or none | Same disk and partition ids; the boot entry made again from the source's, or the fallback path | `restore_keeps_disk_and_partition_ids`; `restore_recreates_boot_entry` |
+| Shrinking loses data | Only a filesystem's own tool shrinks; checked by its own check and files compared; XFS, LVM, LUKS and ZFS refused | `shrink_restore_matches_files`; `shrink_refused_for_xfs` |
+| A restored machine holds another device's key | Device keys stay in secure hardware; the Linux fallback's key file is dropped from the image | `image_drops_device_key_file` |
+| The privileged helper is abused by another program | Runs only snapshot, freeze and raw-read steps; reachable only by the user's own app (pipe ACL on Windows, polkit rule on Linux); holds no key | `helper_refuses_other_caller`; `helper_refuses_unknown_step` |
 | BitLocker or FileVault content leaves the machine unencrypted | It is read through the volume and encrypted by Commonty before it leaves; nothing is written unsealed to any disk | `image_chunks_sealed_before_upload` |
 | A restored Windows is left without BitLocker | The app on the restored machine shows it at once and offers to turn it on | `restored_windows_warns_bitlocker_off` |
 | A hostile name in a backed-up tree (`..`, absolute paths) on restore | Paths built only below the target, as the drive's names (files-drive.md, Names) | `restore_never_escapes_target` (property test) |
+| A live Linux image that is not consistent | Frozen re-read rounds; "taken live" shown when it did not settle; the USB for an exact copy | `live_image_marks_unsettled` |
 | The schedule drains a battery or a metered plan | Never starts on battery or metered; pauses under 20% | `schedule_skips_battery_and_metered` |
 
 ## Dependencies
@@ -833,27 +910,28 @@ unavoidable, each new one approved by him first. For approval:
   battery), `Win32_System_Pipes` and `Win32_Security` (the helper's pipe and
   its ACL), and `Networking_Connectivity` (the network's cost). Some may be
   in the tree already through the drive (files-drive.md).
-- macOS: `objc2-service-management`, for registering the privileged helper
-  with `SMAppService`, from the objc2 family the app uses already. The
-  alternative is the deprecated `SMJobBless` or running `tmutil` through an
-  administrator prompt each time.
-- Linux: no new crate. `ioctl`s through `rustix`/`libc`, already in the
-  tree; the snapshot tools are the system's (`btrfs`, `zfs`, `lvcreate`).
+- macOS: no new crate. Folder backups need no helper (David,
+  2026-12-20: no whole-computer Mac backups).
+- Linux: no new crate. `ioctl`s (`FIEMAP`, `FIFREEZE`, `BLKGETSIZE64`)
+  through `libc`, already in the tree; the snapshot tools are the system's
+  (`lvcreate`).
 - Android: no new library. Platform APIs from Kotlin in `app/android`, Rust
   through `jni`, as the drive.
 - Shared: no backup library (Prior art). zstd and FastCDC are in the tree;
   the higher levels and the adaptive level (Compression) are the same
   crate. A dictionary per backup needs nothing new.
-- The Commonty USB, not crates but programs in the image, for approval as a
-  set: `cage` (the kiosk), `linux-firmware`, NetworkManager, `cryptsetup`,
-  `gptfdisk` (`sgdisk`), `e2fsprogs`, `xfsprogs`, `btrfs-progs`,
-  `dosfstools`, ZFS (already in the box OS), and `ntfs-3g` for
-  `ntfsresize` only if shrinking is wanted. If the signed boot chain is
-  chosen (Booting it), Ubuntu's signed shim, GRUB and kernel packages.
-- Our own code where a library would be easy to reach for: NTFS `$Bitmap`
-  reading for the USB's offline backup (one MFT record and a run list, a
-  few hundred lines, checked against Windows' own bitmap in a test); the
-  GPT is written by `sgdisk`, not by us.
+- The Commonty USB, not crates but programs in the image, approved as a
+  set (David, 2026-12-20): `cage` (the kiosk), `linux-firmware`,
+  NetworkManager, `cryptsetup`, `gptfdisk` (`sgdisk`), `e2fsprogs`,
+  `xfsprogs`, `btrfs-progs`, `dosfstools`, ZFS (already in the box OS),
+  `ntfs-3g` (`ntfsresize`), and Ubuntu's signed shim, GRUB and kernel
+  packages. `efibootmgr` is in the installer already.
+- Our own code where a library would be easy to reach for: the used-block
+  maps (NTFS `$Bitmap`, FAT, ext4's group bitmaps, XFS's free-space btrees,
+  btrfs's chunk tree, LUKS and LVM headers), each a few hundred lines,
+  checked against the filesystem's own tools (`ntfsinfo`, `dumpe2fs`,
+  `xfs_db`, `btrfs inspect-internal`) on images the tests make; the GPT
+  read by us and written back as its exact bytes.
 
 ## Tests
 
@@ -861,9 +939,14 @@ The engine (`core/backup`, unit and property tests):
 
 - A backup then a restore of random trees (names, attributes, hard links,
   sparse files, xattrs, ACLs) gives back every byte and attribute.
-- A Windows image stream: random volumes with random fragmentation; the
-  file-order streams and the extent map rebuild the volume bit for bit,
+- Image streams: random partitions with random fragmentation; the
+  file-order streams and the extent map rebuild the partition bit for bit,
   and every file of 64 KiB or more is its own chunks.
+- Used-block maps: on loop devices, filesystems made by `mkfs.ntfs`,
+  `mkfs.vfat`, `mkfs.ext4`, `mkfs.xfs`, `mkfs.btrfs`, inside LUKS and LVM,
+  filled with random files; the map equals the filesystem tool's own
+  account, and an image restored onto a second loop device passes `fsck`
+  and gives back every file.
 - Dedup: the same files in a folder backup, a computer image and Files are
   stored once (counted in the space's index).
 - Incremental: a second backup after small changes reads only changed
@@ -882,13 +965,13 @@ Through the app and VMs:
   in a VM, back up a Windows image from the images library (images.md),
   restore it from the USB onto a blank disk of a different size on
   different virtual hardware (SATA to NVMe), boot it, and compare files.
-- Linux: the same, in VM tests, for Ubuntu, Debian, Fedora, Arch and NixOS,
-  on ext4, LUKS with LVM, btrfs and ZFS roots.
-- macOS on GitHub's runners: local snapshot, backup, single-file restore,
-  "Restore this Mac" into a second user's home (a full reinstall cannot run
-  there).
-- Android emulator: each collector, each restore, the SMS role hand-over,
-  the restricted-settings path.
+- Linux: the same, in VM tests, per filesystem rather than per
+  distribution (the restore has no per-distribution step): ext4, LUKS with
+  ext4, LVM, btrfs and XFS roots, restored onto a disk of another size,
+  booted, files compared; shrinking on ext4, btrfs and NTFS.
+- macOS on GitHub's runners: folder backup and single-file restore.
+- Android emulator: each collector, each restore, SMS readable in the
+  backup browser, the restricted-settings path.
 - The USB: built image boots in a VM with Secure Boot on (signed chain) and
   off; signs in with a stand-in approving device; "Check a backup" reads
   everything and writes nothing.
@@ -901,71 +984,43 @@ Through the app and VMs:
 
 ## Build plan
 
-One PR each, in this order. Each updates this page's Built and not yet and
+David (2026-12-20): the whole service is the feature, so at most three
+large PRs, each finished with its own tests passing before it is merged.
+Each updates this page's Built and not yet and
 `docs/internal/dependencies.md` where it adds anything.
 
-1. Storage for backups: backup records at `.commonty/backups/`, chunk lists
-   read by cleanup, the write barrier for long uploads, the adaptive zstd
-   level per chunk, reads that bypass the device's cache for checks. The
-   Lean model's proof 5 extended to backup chunk lists.
-2. The engine (`core/backup`): snapshots, trees, the Windows stream format,
-   retention, the size estimate, resume, the checks, the erase permit type;
-   with the property tests.
-3. Folder backups on all three computers, and the Backups screen: back up
-   now, the size first, the schedule (off), throttling, progress and time
-   left, browse and single-file restore, delete and "Recently deleted".
-4. Linux computer backups: snapshots on btrfs, ZFS and LVM, live reads
-   otherwise, the layout record, the polkit helper.
-5. Windows computer backups: the helper, VSS, the used-cluster image in file
-   order, BitLocker noted.
-6. The Commonty USB: the image from `os/installer`, the kiosk app in
-   restore mode, `usb.json` in releases, "Make a restore USB", the boot
-   chain David picks, signing in as a temporary device (with accounts' new
-   rule that a device removes itself at once), "Check a backup".
-7. Linux bare-metal restore from the USB, with the distribution VM tests.
-8. Windows bare-metal restore from the USB, with the VM test on different
-   virtual hardware; extending C: and `reagentc` on first sign-in.
-9. The installer's backup before erase: install mode, local targets (stick
-   or another disk), the permit enforced in the install engine and the
-   admin's command, the tests in Threats.
-10. macOS: the snapshot proof first (ad hoc signing), then backups, then
-    "Restore this Mac".
-11. Android phone backups: collectors, restore, the SMS role.
-12. Offline backup from the USB (NTFS bitmap, BitLocker by recovery key,
-    Fast Startup detection), and "Bring in a backup from a disk".
+1. This design, storage for backups (backup records at
+   `.commonty/backups/`, chunk lists read by cleanup, the write barrier for
+   long uploads, the adaptive zstd level, reads that bypass the device's
+   cache for checks, proof 5 extended), the engine (`core/backup`:
+   snapshots, trees, image streams, used-block maps, retention, the size
+   estimate, resume, the checks, the erase permit type), folder backups on
+   all three computers, Windows and Linux block images with their helpers,
+   and restoring in the app: the Backups screen, browse and single-file
+   restore, delete and "Recently deleted".
+2. The Commonty USB (the image from `os/installer` with Ubuntu's signed
+   boot chain, the kiosk app in restore mode, `usb.json` in releases, "Make
+   a restore USB", temporary devices in accounts), bare-metal restore of
+   Windows and Linux with shrinking and the boot entry, "Check a backup",
+   the installer's backup and full read-back before any erase with the
+   explicit skip, offline backup from the USB and "Bring in a backup from a
+   disk".
+3. Phone backups on Android (collectors, restore, SMS readable in
+   Commonty), the schedule, throttling and retention settings.
 
 ## Open
 
-For David, most important first:
+For David:
 
-1. Secure Boot for the USB: boot through Ubuntu's signed shim and kernel
-   (recommended; works with Secure Boot on), ask members to turn Secure
-   Boot off for the restore, or apply for our own signed shim (months,
-   needs an organisation and an EV certificate).
-2. Macs are restored by reinstalling macOS from Apple's Recovery and then
-   restoring everything from the app, never from the USB: is that
-   acceptable as "whole computer" for Macs?
-3. Windows incrementals read every used cluster each time (minutes on an
-   SSD, an hour or more on a large hard disk) and upload only new chunks.
-   The alternative, a change-tracking driver, needs a paid code-signing
-   certificate and Microsoft's attestation. Read-all for version one?
-4. Should the installer keep a way to erase without a backup
-   (`--nothing-to-keep`, or a typed "erase without backup") for disks with
-   data nobody wants, or is backup-and-check the only way?
-5. The schedule's retention numbers: the newest four and one a month for a
-   year?
-6. The Commonty USB as a device: removed by itself at the end and reminded
-   otherwise, or should accounts gain devices that expire on their own (24
-   hours)?
-7. Restoring Windows to a smaller disk: support it with `ntfsresize`
-   (another program on the USB), or require a disk at least as large?
-8. SMS restore makes Commonty the default SMS app for a minute, which
-   means carrying the parts Android requires of one. Worth it, or messages
-   backed up but restored only through an SMS app's own import?
-9. macOS: if snapshots need Apple's entitlement, it takes the paid
-   developer account (the same question as the drive's signing).
-10. Which Linux distributions besides Ubuntu, Debian, Fedora, Arch and
-    NixOS must restore with their boot loader in version one.
+1. Live Linux images. Mainline Linux has no block-level snapshot outside
+   LVM, so an image of a running ext4, XFS, btrfs or ZFS machine is read
+   live and settled by frozen re-read rounds (Taking an image, Linux),
+   which a busy machine may not settle. Is "taken live, use the USB for an
+   exact copy" acceptable, or should whole-computer backups of such
+   machines be taken from the USB only?
+2. ZFS partitions are kept as their non-zero blocks in version one (no
+   used-block map of our own for ZFS yet), so they cost more reading and
+   cannot shrink. Enough for now?
 
 ## Built and not yet
 
