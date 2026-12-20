@@ -607,6 +607,28 @@ impl Account {
             .count()
     }
 
+    // The devices `before` lists that this chain no longer does and the
+    // root took out: all of them when this chain does not extend `before` (a
+    // take-back; a checkpoint hides the links behind it, so it counts the
+    // same), else those a link the root in force signed dropped. A device's
+    // own revoke is not among them
+    pub fn root_removed(&self, before: &Account) -> Vec<Key> {
+        let gone: Vec<Key> = before.devices().iter().map(|d| d.sign).filter(|k| self.member(k).is_none()).collect();
+        if gone.is_empty() || !self.extends(before) {
+            return gone;
+        }
+        let Some((a, b)) = aligned(self, before) else { return gone };
+        let mut prev: Vec<Key> = b.devices().iter().map(|d| d.sign).collect();
+        let mut out: Vec<Key> = Vec::new();
+        for (i, l) in a.links.iter().enumerate().skip(b.links.len()) {
+            if l.signer == a.root_at(i) {
+                out.extend(prev.iter().filter(|k| !l.devices.iter().any(|d| d.sign == **k)));
+            }
+            prev = l.devices.iter().map(|d| d.sign).collect();
+        }
+        gone.into_iter().filter(|k| out.contains(k)).collect()
+    }
+
     // The same chain from link `start` on, which must be a checkpoint: the
     // links before it are left out, and nothing it says changes
     pub fn rebased(&self, start: u64) -> Option<Account> {

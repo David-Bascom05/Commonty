@@ -85,16 +85,38 @@ never takes pins numbered below the highest it ever held (a replay). A
 revoke, hand-over or take-back first takes the newest pins while their
 signer is still accepted, then the device signs them again; pins a device
 taken out as hostile signed are set aside for the owner to pin again.
+Hostile devices are one set per device, kept for good (`hostile-devices`):
+every device the root took out, written down by `refresh_account` the moment
+it reads the chain (a take-back that does not extend its chain, or a
+root-signed link that drops a device in one that does, as when a box refuses
+checkpoints) and by `take_back` before it keeps the new chain.
+`resign_home_pins` reads that set and any unhandled take-back marker itself,
+so a revoke or hand-over run before the device's next sync cannot sign those
+pins again; a hand-over leaves an unhandled take-back marker in place, and a
+second take-back adds its devices to the first's (the `devices` tests
+`a_revoke_first_after_a_take_back...`, `a_hand_over_first_after...`,
+`devices_the_root_took_out_are_hostile_when_the_chain_extends`,
+`a_second_take_back_adds_to_the_devices_taken_out`).
 Pinning first takes the other devices' pins; once protected, no pins move
 or drop a pinned home (the `pins::` and `pin_tests` tests). The phone in storage-speed-net now has
 the pins; recovered from the key, it needs protected admission, which the
 test's one home cannot give, so its saves wait, by design.
 
-Still open, for David: the app has no step that pins homes. Only
-`commonty-storage protect-home` does, so an app-only owner in a fleet has
-no pins and no recovery commit is admitted on any of their devices.
-Pinning is an owner enrollment fact (never the Worker's claim), so it
-needs an app step: the owner confirms each box's home.
+Homes are fully automatic (David, 2026-12-19): protection takes each box's
+home from the homes the boxes work out from what they see of each other
+(`homes.rs`, `Client::set_observed_homes`; addresses.md, Homes), never the
+Worker's word; a pin (`protect-home`) only overrides a box's observed home.
+An app-only owner with boxes in three observed homes gets protected
+admission, and once protection is established a fold of those homes makes
+saves wait, never best effort
+(`observed_homes_give_an_app_only_owner_protected_admission`). Until
+protection is established a box's signed home binding follows its observed
+home (nothing is promised yet); after it, a changed home is refused until a
+migration. Still open: that migration for observed homes that merge or
+split after protection is established (addresses.md says protection takes
+it as one); today those saves wait. The
+statements reach a device through the reach book of the no-ip-homes work;
+until that lands, nothing in the app or CLI sets observed homes.
 
 macOS `e2e_mail` (the last macOS failure): the device's list of its box's
 `mail/` over the retention socket failed with EINVAL. A diagnostic run
@@ -466,9 +488,9 @@ fix is done or listed there as open.
   supported deployment. A Linux VM result does not establish Windows/macOS
   filesystem isolation or throughput on large existing stores.
 
-For a network-connected device, pin each box's actual home using owner-controlled
-facts before requesting protection. Boxes in the same physical home must use the
-same home label; region labels express a placement preference.
+A network-connected device protects with the homes the boxes observed; a pin
+overrides one box's home when the owner knows better. Boxes in the same physical
+home must use the same home label; region labels express a placement preference.
 
 ```sh
 commonty-storage --dir /path/to/device protect-home BOX REGION HOME
