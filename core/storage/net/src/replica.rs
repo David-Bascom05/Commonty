@@ -57,10 +57,12 @@ pub fn addr_of(book: &Book, key: &Key) -> NodeAddr {
 pub fn path_ok(p: &Path) -> bool {
     match p {
         Path::Direct(_) | Path::Other => true,
-        Path::Relayed(url) => url
-            .strip_prefix("https://")
-            .and_then(|h| h.parse::<std::net::SocketAddr>().ok())
-            .is_some(),
+        // iroh writes the URL with a path ("https://203.0.113.5:443/")
+        Path::Relayed(url) => url.strip_prefix("https://").and_then(|rest| rest.split('/').next()).is_some_and(|host| {
+            host.parse::<std::net::SocketAddr>().is_ok()
+                || host.parse::<std::net::IpAddr>().is_ok()
+                || host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).is_some_and(|h| h.parse::<std::net::Ipv6Addr>().is_ok())
+        }),
     }
 }
 
@@ -292,6 +294,10 @@ mod tests {
     fn copies_never_use_a_relay_behind_a_tunnel() {
         assert!(path_ok(&Path::Direct("10.0.0.1:7481".parse().unwrap())));
         assert!(path_ok(&Path::Relayed("https://203.0.113.5:443".into())));
+        assert!(path_ok(&Path::Relayed("https://20.0.0.1:8443/".into())), "as iroh writes it");
+        assert!(path_ok(&Path::Relayed("https://[2001:db8::5]:443/".into())));
+        assert!(path_ok(&Path::Relayed("https://203.0.113.5/".into())));
+        assert!(!path_ok(&Path::Relayed("https://relay-home1.commonty.org/".into())));
         assert!(!path_ok(&Path::Relayed("https://relay-home1.commonty.org".into())));
         assert!(!path_ok(&Path::Relayed("https://storage.commonty.workers.dev/relay".into())));
     }
