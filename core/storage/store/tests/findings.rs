@@ -1299,7 +1299,10 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         piece,
     };
     let rname = receipt_name(&st.bundle, st.k, st.m, piece);
+    // a sync works receipts into keep records at its hourly full pass (a
+    // late one only keeps a copy longer)
     let seen = |c: &mut Client| {
+        c.clock = Some(c.now() + 3600);
         c.sync().unwrap();
         let kp = Keep::decode(
             &honest[x as usize - 1]

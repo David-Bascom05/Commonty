@@ -200,6 +200,14 @@ pub const HAND_OVER_RETRY: u64 = 3;
 const MARKS: &str = "index/";
 // a place told of an unchanged catalog again after this long (seconds)
 const TELL_AGAIN: u64 = 3600;
+// a sync signs every stripe's keep record at least this often (sign_changed_keeps)
+const KEEPS_AGAIN: u64 = 3600;
+const KEEPS_SIGNED: &str = "keeps-signed";
+
+// what a stripe's catalog record was when its keep record was last worked out
+fn keep_mark(st: &Stripe) -> String {
+    blake3::hash(&st.encode()).to_hex()[..32].to_string()
+}
 // a device's catalog's name under index/: its device id, 16 hex digits
 fn device_name_ok(d: &str) -> bool {
     d.len() == 16 && d.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
@@ -4505,110 +4513,171 @@ impl Client {
             .values()
             .filter_map(|b| b.stripe.clone())
             .collect();
+        let signed = stripes.iter().filter(|st| self.sign_keep(st)).count();
+        let at = self.now();
+        let places = self.keeps_context();
+        let done = stripes.iter().map(|st| (keep_name(&st.bundle, st.k, st.m), keep_mark(st))).collect();
+        self.write_keeps_signed(at, &places, &done);
+        signed
+    }
+
+    // A sync's keep records: every stripe's when the last full pass is
+    // KEEPS_AGAIN old, or the places that answer (one away or back changes
+    // what is kept) or the account's devices changed; else only stripes new or changed in the
+    // catalog since. Every stripe's, every sync, was a dozen requests a
+    // stripe: a device back after a week spent its catch-up on them
+    // (storage-speed-net). Repair and uploads still sign every stripe
+    fn sign_changed_keeps(&mut self) -> usize {
+        let now = self.now();
+        let places = self.keeps_context();
+        let (at, before, mut done) = self.read_keeps_signed();
+        if now < at || now - at >= KEEPS_AGAIN || before != places {
+            return self.sign_keeps();
+        }
+        let stripes: Vec<Stripe> = self.cat.bundles.values().filter_map(|b| b.stripe.clone()).collect();
         let mut signed = 0;
-        for known in stripes {
-            let st = self.freshest_stripe(&known);
-            let (last, top) = self.last_keep(&st);
-            let mut kept: Vec<Holder> = Vec::new();
-            let mut seen: Vec<u64> = Vec::new();
-            let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
-            for i in 0..st.n() as u64 {
-                // the newest rebuild of the piece this device has seen, for the
-                // Worker: only receipts the Worker signed (or, with no Worker,
-                // this device's own arbiter), so a box cannot plant one; with
-                // no key known, 0. It does not enter the choice below
-                let rname = repair::receipt_name(&st.bundle, st.k, st.m, i);
-                seen.push(
-                    places
-                        .iter()
-                        .filter_map(|p| self.stores.get(p))
-                        .filter_map(|s| s.get(&rname).ok())
-                        .filter_map(|b| repair::Receipt::decode(&b).ok())
-                        .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
-                        .filter(|r| r.lease.owner == self.account.owner)
-                        .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
-                        .filter(|r| match &self.worker_key {
-                            Some(k) => r.signed_by(k),
-                            None => self.arbiter.trusts(r),
-                        })
-                        .map(|r| r.gen)
-                        .max()
-                        .unwrap_or(0),
-                );
-                let listed: BTreeSet<u64> = st
-                    .holders
-                    .iter()
-                    .filter(|h| h.piece == i)
-                    .map(|h| h.place)
-                    .collect();
-                let Some(last) = last.as_ref() else {
-                    kept.extend(listed.iter().map(|p| Holder {
-                        piece: i,
-                        place: *p,
-                        gen: 0,
-                    }));
-                    continue;
-                };
-                let before: BTreeSet<u64> = last
-                    .kept
-                    .iter()
-                    .filter(|h| h.piece == i)
-                    .map(|h| h.place)
-                    .collect();
-                let all: BTreeSet<u64> = before.union(&listed).copied().collect();
-                let chosen = if all.len() < 2 {
-                    None
-                } else {
-                    let whole = |p: &u64| {
-                        self.stores.get(p).is_some_and(|s| {
-                            repair::good_piece(s.as_ref(), &st, i as u32).is_some()
-                        })
-                    };
-                    let away = |p: &u64| self.stores.get(p).is_none_or(|s| s.free().is_err());
-                    // a place already keeping another piece of the stripe comes
-                    // last: two pieces kept on one box is no spread, and the
-                    // recovery commit would place the piece elsewhere again,
-                    // round after round, while this record lets it go there
-                    let others: BTreeSet<u64> = kept
-                        .iter()
-                        .chain(st.holders.iter().filter(|h| h.piece != i))
-                        .map(|h| h.place)
-                        .collect();
-                    let pick = |free_only: bool| {
-                        before
-                            .iter()
-                            .rev()
-                            .copied()
-                            .find(|p| (!free_only || !others.contains(p)) && whole(p))
-                            .or_else(|| {
-                                listed
-                                    .iter()
-                                    .rev()
-                                    .copied()
-                                    .find(|p| !before.contains(p) && (!free_only || !others.contains(p)) && whole(p))
-                            })
-                    };
-                    pick(true)
-                        .or_else(|| pick(false))
-                        .map(|c| {
-                            let mut keep: BTreeSet<u64> =
-                                before.iter().copied().filter(|p| away(p)).collect();
-                            keep.insert(c);
-                            keep
-                        })
-                };
-                kept.extend(chosen.unwrap_or(all).into_iter().map(|p| Holder {
-                    piece: i,
-                    place: p,
-                    gen: 0,
-                }));
-            }
-            let rev = top.saturating_add(1);
-            if self.put_keep(&st, &kept, rev, seen) {
+        let mut current = BTreeMap::new();
+        for st in &stripes {
+            let name = keep_name(&st.bundle, st.k, st.m);
+            let mark = keep_mark(st);
+            if done.get(&name) != Some(&mark) && self.sign_keep(st) {
                 signed += 1;
             }
+            current.insert(name, mark);
         }
+        done = current;
+        self.write_keeps_signed(at, &places, &done);
         signed
+    }
+
+    // what a keep record also rests on: the places that answered this sync
+    // (sync_take marks them seen now) and the account's newest link (whose
+    // devices' records count)
+    fn keeps_context(&self) -> String {
+        let now = self.now();
+        let places: BTreeSet<u64> = self.stores.keys().copied().filter(|p| self.cat.seen.get(p) == Some(&now)).collect();
+        let places: Vec<String> = places.iter().map(u64::to_string).collect();
+        format!("{} @{}", places.join(" "), hex(&self.account.head()))
+    }
+
+    fn read_keeps_signed(&self) -> (u64, String, BTreeMap<String, String>) {
+        let text = fs::read_to_string(self.dir.join(KEEPS_SIGNED)).unwrap_or_default();
+        let mut lines = text.lines();
+        let at = lines.next().and_then(|l| l.parse().ok()).unwrap_or(0);
+        let places = lines.next().unwrap_or("").to_string();
+        let done = lines.filter_map(|l| l.split_once(' ')).map(|(n, m)| (n.to_string(), m.to_string())).collect();
+        (at, places, done)
+    }
+
+    // a cache: lost, the next sync signs every stripe
+    fn write_keeps_signed(&self, at: u64, context: &str, done: &BTreeMap<String, String>) {
+        let mut text = format!("{at}\n{context}\n");
+        for (name, mark) in done {
+            text.push_str(&format!("{name} {mark}\n"));
+        }
+        let _ = fs::write(self.dir.join(KEEPS_SIGNED), text);
+    }
+
+    // One stripe's keep record (sign_keeps); whether a box took a new one
+    fn sign_keep(&self, known: &Stripe) -> bool {
+        let st = self.freshest_stripe(known);
+        let (last, top) = self.last_keep(&st);
+        let mut kept: Vec<Holder> = Vec::new();
+        let mut seen: Vec<u64> = Vec::new();
+        let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+        for i in 0..st.n() as u64 {
+            // the newest rebuild of the piece this device has seen, for the
+            // Worker: only receipts the Worker signed (or, with no Worker,
+            // this device's own arbiter), so a box cannot plant one; with
+            // no key known, 0. It does not enter the choice below
+            let rname = repair::receipt_name(&st.bundle, st.k, st.m, i);
+            seen.push(
+                places
+                    .iter()
+                    .filter_map(|p| self.stores.get(p))
+                    .filter_map(|s| s.get(&rname).ok())
+                    .filter_map(|b| repair::Receipt::decode(&b).ok())
+                    .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
+                    .filter(|r| r.lease.owner == self.account.owner)
+                    .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
+                    .filter(|r| match &self.worker_key {
+                        Some(k) => r.signed_by(k),
+                        None => self.arbiter.trusts(r),
+                    })
+                    .map(|r| r.gen)
+                    .max()
+                    .unwrap_or(0),
+            );
+            let listed: BTreeSet<u64> = st
+                .holders
+                .iter()
+                .filter(|h| h.piece == i)
+                .map(|h| h.place)
+                .collect();
+            let Some(last) = last.as_ref() else {
+                kept.extend(listed.iter().map(|p| Holder {
+                    piece: i,
+                    place: *p,
+                    gen: 0,
+                }));
+                continue;
+            };
+            let before: BTreeSet<u64> = last
+                .kept
+                .iter()
+                .filter(|h| h.piece == i)
+                .map(|h| h.place)
+                .collect();
+            let all: BTreeSet<u64> = before.union(&listed).copied().collect();
+            let chosen = if all.len() < 2 {
+                None
+            } else {
+                let whole = |p: &u64| {
+                    self.stores.get(p).is_some_and(|s| {
+                        repair::good_piece(s.as_ref(), &st, i as u32).is_some()
+                    })
+                };
+                let away = |p: &u64| self.stores.get(p).is_none_or(|s| s.free().is_err());
+                // a place already keeping another piece of the stripe comes
+                // last: two pieces kept on one box is no spread, and the
+                // recovery commit would place the piece elsewhere again,
+                // round after round, while this record lets it go there
+                let others: BTreeSet<u64> = kept
+                    .iter()
+                    .chain(st.holders.iter().filter(|h| h.piece != i))
+                    .map(|h| h.place)
+                    .collect();
+                let pick = |free_only: bool| {
+                    before
+                        .iter()
+                        .rev()
+                        .copied()
+                        .find(|p| (!free_only || !others.contains(p)) && whole(p))
+                        .or_else(|| {
+                            listed
+                                .iter()
+                                .rev()
+                                .copied()
+                                .find(|p| !before.contains(p) && (!free_only || !others.contains(p)) && whole(p))
+                        })
+                };
+                pick(true)
+                    .or_else(|| pick(false))
+                    .map(|c| {
+                        let mut keep: BTreeSet<u64> =
+                            before.iter().copied().filter(|p| away(p)).collect();
+                        keep.insert(c);
+                        keep
+                    })
+            };
+            kept.extend(chosen.unwrap_or(all).into_iter().map(|p| Holder {
+                piece: i,
+                place: p,
+                gen: 0,
+            }));
+        }
+        let rev = top.saturating_add(1);
+        self.put_keep(&st, &kept, rev, seen)
     }
 
     fn upload(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<Vec<String>, Error> {
@@ -4831,7 +4900,7 @@ impl Client {
             self.cat.seen.insert(place, now);
         }
         self.rebuild_parents();
-        self.sign_keeps();
+        self.sign_changed_keeps();
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved_intake = true;
         }
