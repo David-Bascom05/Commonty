@@ -131,6 +131,11 @@ pub fn computers_only(list: &Value, username: &str) -> Vec<Value> {
         .map(|c| shown(c, username)).collect()
 }
 
+/// The list as the page takes it, from the controller's answer
+pub fn list_shown(all: &Value, username: &str) -> Value {
+    json!({ "computers": computers_only(all, username), "room": room(all), "images": images() })
+}
+
 /// The largest computer each choice allows now, as the page shows it: cores,
 /// GB and the box
 pub fn room(list: &Value) -> Value {

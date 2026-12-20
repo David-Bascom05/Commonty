@@ -411,7 +411,13 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "games" => crate::walk_games::games(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
-        "agent" => Ok(agent(&args["action"])),
+        "agent" => {
+            let began = std::time::Instant::now();
+            while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Ok(agent(&args["action"]))
+        }
         "apps" => apps(&args["action"]),
         "try_now" => {
             world().offline = false;
@@ -425,6 +431,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
 }
 
 // Developer settings, made up: on, two programs, a question when asked for
+static AGENT_HANGS: AtomicBool = AtomicBool::new(false);
 static AGENT: Mutex<(bool, bool, bool)> = Mutex::new((true, false, true));
 // darktable asking for Photos, and what the person allowed it there
 static AGENT_PHOTOS: Mutex<(bool, Option<commonty_agent::proto::Grant>)> = Mutex::new((false, None));
@@ -893,6 +900,17 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         if let Some(on) = value["photosNoTiles"].as_bool() {
             PHOTOS_NO_TILES.store(on, Ordering::SeqCst);
+        }
+        // the controller's computer list not answering, or failing
+        if let Some(on) = value["computersHang"].as_bool() {
+            crate::walk_computers::LIST_HANGS.store(on, Ordering::SeqCst);
+        }
+        if let Some(e) = value.get("computersFail") {
+            *crate::walk_computers::LIST_FAILS.lock().unwrap_or_else(|e| e.into_inner()) = e.as_str().map(String::from);
+        }
+        // Developer settings' programs list not answering
+        if let Some(on) = value["agentHang"].as_bool() {
+            AGENT_HANGS.store(on, Ordering::SeqCst);
         }
         // the next change to a computer refused by the controller
         if let Some(on) = value["computerRefuses"].as_bool() {
@@ -1426,6 +1444,10 @@ fn desktop() -> Vec<Step> {
         s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c') && document.querySelectorAll('.joined-boxes c-row').length === 2"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsDeveloper", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
+        // drawn again from what was read, at once, while the app is slow
+        // to answer (its client out on a long sync): never Loading
+        s("DeveloperFromKept", "__w.world({ agentHang: true }).then(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => { window.__dev = -1; const t = performance.now(); __w.click('c-sidenav button', 'Developer settings'); if (document.querySelectorAll('.tab.developer c-row.program').length === 2) window.__dev = performance.now() - t; }, 300); })", "=window.__dev >= 0 && window.__dev < 100 && !document.querySelector('.tab.developer')?.textContent.includes('Loading')"),
+        s("DeveloperAnswersAgain", "__w.world({ agentHang: false })", "=document.querySelectorAll('.tab.developer c-row.program').length === 2"),
         s("DeveloperAsk", "__w.world({ agentAsk: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'kitty wants to use Git' && document.querySelector('#agent-ask .path')?.textContent === '/usr/bin/kitty'"),
         s("DeveloperAnswered", "setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1200); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1500)", "=!document.querySelector('#agent-ask')"),
         s("DeveloperStop", "__w.click('.tab.developer c-row.program .act', 'Stop')", "=!document.querySelector('.tab.developer c-row.program .act')"),
@@ -1505,6 +1527,12 @@ fn desktop() -> Vec<Step> {
         // over the blurred page with the header still working, the room of
         // each choice; a new one with its Connect, Now and Activity, up a
         // moment after; reset, stopped, to Trash, purged
+        // the app just started, the controller not answering: the cards
+        // from the list kept on this device, at once; then its failure said
+        // on the page with the cards kept
+        s("ComputersFromKept", "__w.world({ computersHang: true }).then(async () => { const m = await import('./app.js'); window.__cpAt = -1; const t = performance.now(); m.go('computers'); const look = () => { if (document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2) window.__cpAt = performance.now() - t; else if (performance.now() - t < 3000) requestAnimationFrame(look); }; look(); })", "=window.__cpAt >= 0 && window.__cpAt < 300"),
+        s("ComputersFailed", "__w.world({ computersFail: 'the controller did not answer', computersHang: false })", "=document.querySelector('.cp-page .cp-error')?.textContent.includes('the controller did not answer') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
+        s("ComputersAnswered", "__w.world({ computersFail: null }).then(() => import('./app.js')).then((m) => m.go('computers'))", "=!document.querySelector('.cp-page .cp-error') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("Computers", "import('./app.js').then((m) => m.go('computers'))", "=document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2 && ![...document.querySelectorAll('.cp-name')].some((n) => n.textContent === 'mc') && document.querySelectorAll('.cp-trash c-row').length === 1 && document.querySelector('.cp-sum')?.textContent === '1 running · 4 cores · 8 GB in use' && Number(document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-track')?.ariaValueNow) > 0 && document.querySelector('.cp-card .cp-ssh code')?.textContent === 'commonty computer ssh dev'"),
         s("ComputerNewPopup", "__w.click('.cp-page .cp-new-btn')", "=(() => { const h = document.querySelector('c-header').getBoundingClientRect(); const top = document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2); return document.querySelector('.c-veil .c-popup h2')?.textContent === 'New computer' && document.querySelector('.cp-limit')?.textContent === 'up to 28 cores · 120 GB on home2' && !document.querySelector('.cp-new .cp-warn').hidden && document.querySelector('c-header').contains(top) && getComputedStyle(document.querySelector('.c-veil')).backdropFilter.includes('blur'); })()"),
         s("ComputerNewMine", "__w.click('.cp-seg button', 'My hardware only')", "=document.querySelector('.cp-limit')?.textContent === 'up to 6 cores · 24 GB on home3' && document.querySelector('.cp-new .cp-warn').hidden && document.querySelector('.cp-foot-sum')?.textContent === 'NixOS · 2 cores · 4 GB · 32 GB disk'"),
