@@ -27,10 +27,25 @@ let
     };
     text = builtins.readFile ../disks/unlock/lib.sh + builtins.readFile ./ask.sh;
   };
+  # CI's keys (releaseProvenance.keys) are named "ci": the agent asks for build
+  # provenance of what they sign (core/cli/src/shared/admission.rs)
+  ciKeys = map (k: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " k))) (
+    if fleet.releaseProvenance == null then [ ] else fleet.releaseProvenance.keys
+  );
+  isCi = key: lib.elem (lib.concatStringsSep " " (lib.take 2 (lib.splitString " " key))) ciKeys;
   signers = pkgs.writeText "allowed-signers" (
     lib.concatMapStrings (
-      key: "admin namespaces=\"commonty-release,commonty-release-index\" ${key}\n"
+      key:
+      "${
+        if isCi key then "ci" else "admin"
+      } namespaces=\"commonty-release,commonty-release-index,commonty-release-log\" ${key}\n"
     ) fleet.releaseKeys
+  );
+  admission = pkgs.writeText "release-admission.json" (
+    builtins.toJSON {
+      log = fleet.releaseLog;
+      provenance = fleet.releaseProvenance;
+    }
   );
   # one update at a time, whichever service started it
   lock = [
@@ -46,6 +61,7 @@ let
         (lib.getExe' agent "commonty-agent")
         "--name=${config.networking.hostName}"
         "--signers=${signers}"
+        "--admission=${admission}"
         "--deadline=${toString cfg.deadline}"
       ]
       ++ map (s: "--source=${s}") fleet.releaseSources
@@ -142,6 +158,7 @@ in
     # the monotonic authorization and withdrawal records through a rollback.
     environment.etc."commonty/update-state-protocol".text = "2\n";
     environment.etc."commonty/release-signers".source = signers;
+    environment.etc."commonty/release-admission.json".source = admission;
     # a new entry has two tries at booting well, then the one before it boots
     boot.lanzaboote.bootCounting.initialTries = 2;
 

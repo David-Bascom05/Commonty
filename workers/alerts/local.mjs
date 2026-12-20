@@ -42,6 +42,8 @@ export function local(settings, { timers = true, meter = null } = {}) {
       };
       object.fetch = async (url, init) => (m.requests += 1, instance.fetch(new Request(url, init)));
       object.alarmAt = () => alarm;
+      // tests set what an older deploy left
+      object.storage = storage;
       objects.set(name, object);
       return object;
     };
