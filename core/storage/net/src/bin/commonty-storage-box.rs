@@ -288,6 +288,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                     (Some(users), Some(dir)) => {
                         let a = Arc::new(commonty_storage_net::allowance::Allowance::at(dir));
                         let _ = copies.payment.set(a.clone() as Arc<dyn commonty_storage_net::copies::Payment>);
+                        copies.migrate_payment();
                         Some((a, users, dir.join(commonty_storage_net::listed::FILE)))
                     }
                     _ => None,

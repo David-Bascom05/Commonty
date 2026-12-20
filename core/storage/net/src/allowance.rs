@@ -200,6 +200,24 @@ impl Allowance {
         Ok(())
     }
 
+    // a copy's tokens moved under another id (copies keyed by member,
+    // copies.rs): pending and refused entries of `from` become `to`
+    pub fn rename(&self, from: &Key, to: &Key) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut changed = false;
+        for (c, _, _) in s.pending.iter_mut().filter(|(c, _, _)| c == from) {
+            *c = *to;
+            changed = true;
+        }
+        if s.refused.remove(from) {
+            s.refused.insert(*to);
+            changed = true;
+        }
+        if changed {
+            self.save(&s);
+        }
+    }
+
     pub fn pending(&self) -> usize {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).pending.len()
     }

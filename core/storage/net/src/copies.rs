@@ -400,6 +400,8 @@ pub trait Payment: Send + Sync {
     fn refused(&self) -> Vec<[u8; 32]>;
     // this month's key, as this box read it, for the device's tokens
     fn key(&self) -> Option<[u8; 32]>;
+    // tokens held under one copy id moved to another (Copies::migrate)
+    fn rename(&self, _from: &[u8; 32], _to: &[u8; 32]) {}
 }
 
 impl Payment for crate::allowance::Allowance {
@@ -414,6 +416,9 @@ impl Payment for crate::allowance::Allowance {
     }
     fn key(&self) -> Option<[u8; 32]> {
         self.month_key(commonty_accounts_worker::allowance::month_of(now()))
+    }
+    fn rename(&self, from: &[u8; 32], to: &[u8; 32]) {
+        crate::allowance::Allowance::rename(self, from, to)
     }
 }
 
@@ -724,19 +729,7 @@ impl Copies {
         if let Some(p) = self.payment.get() {
             let refused = p.refused();
             if !refused.is_empty() {
-                // a refused id is a copy id; one taken before copies were
-                // keyed by member is the raw service id: either way the copy
-                // goes, and the refusal stands (fail closed)
-                let owners: Vec<([u8; 32], Option<Key>)> = refused
-                    .iter()
-                    .flat_map(|id| {
-                        let held = self.held();
-                        match held.get(id) {
-                            Some(p) => vec![(*id, Some(p.owner))],
-                            None => held.values().filter(|p| &p.service == id).map(|p| (p.copy(), Some(p.owner))).collect(),
-                        }
-                    })
-                    .collect();
+                let owners: Vec<([u8; 32], Option<Key>)> = refused.iter().map(|id| (*id, self.held().get(id).map(|p| p.owner))).collect();
                 for (id, _) in &owners {
                     self.drop_copy(id);
                 }
@@ -791,6 +784,26 @@ impl Copies {
             }
         }
         run
+    }
+
+    // Once, when payment is set up: tokens taken before copies were keyed by
+    // member are held under the raw service id. Each is moved to its copy
+    // id when exactly one held copy has that service id (then, before the
+    // change, it was that copy's); with two members on one id it is left,
+    // and is refused at its deadline like any token never checked.
+    pub fn migrate_payment(&self) {
+        let Some(pay) = self.payment.get() else { return };
+        let mut by_raw: BTreeMap<[u8; 32], Vec<[u8; 32]>> = BTreeMap::new();
+        for p in self.held().values() {
+            by_raw.entry(p.service).or_default().push(p.copy());
+        }
+        for (raw, copies) in by_raw {
+            if let [copy] = copies.as_slice() {
+                if raw != *copy {
+                    pay.rename(&raw, copy);
+                }
+            }
+        }
     }
 
     // whether this is the owner's own box
@@ -1284,17 +1297,37 @@ mod tests {
         let same_id = Placement::signed(&other, others.owner, &ask, 1, vec![pk(2)], t);
         assert_eq!(theirs.take(same_id, vec![], &others), Answer::Tokens(2, None));
         assert_ne!(copy_id(&others.owner, &[7; 32]), seven);
-        // a refusal under the raw service id (a copy taken before copies were
-        // keyed by member) still drops the copy and stands
-        let old = engine(8, vec![], (4000, 8 << 30));
-        let pay8 = Arc::new(Pay(Mutex::new(vec![])));
-        let _ = old.payment.set(pay8.clone());
-        let p8 = Placement::signed(&dev, signers.owner, &ask, 1, vec![pk(8)], t);
-        assert_eq!(old.take(p8.clone(), vec!["a".into(), "b".into()], &signers), Answer::Runs);
-        *pay8.0.lock().unwrap() = vec![[7; 32]];
-        old.round();
-        assert!(old.placement(&seven).is_none(), "a refusal by the raw id left the copy");
-        assert!(matches!(old.take(p8, vec!["a".into(), "b".into()], &signers), Answer::Declined(_)));
+        // tokens taken before copies were keyed by member move to the copy
+        // id when one copy has that service id, never another member's
+        struct Moves(Mutex<Vec<([u8; 32], [u8; 32])>>);
+        impl Payment for Moves {
+            fn units(&self, _: u64, _: u64) -> u32 {
+                1
+            }
+            fn take(&self, _: [u8; 32], _: Vec<String>, _: u32) -> Result<(), String> {
+                Ok(())
+            }
+            fn refused(&self) -> Vec<[u8; 32]> {
+                Vec::new()
+            }
+            fn key(&self) -> Option<[u8; 32]> {
+                None
+            }
+            fn rename(&self, from: &[u8; 32], to: &[u8; 32]) {
+                self.0.lock().unwrap().push((*from, *to));
+            }
+        }
+        let mig = engine(8, vec![], (4000, 8 << 30));
+        let moves = Arc::new(Moves(Mutex::new(vec![])));
+        let _ = mig.payment.set(moves.clone());
+        let mine8 = Placement::signed(&dev, signers.owner, &Ask { service: [21; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        assert_eq!(mig.take(mine8, vec!["a".into()], &signers), Answer::Runs);
+        let a8 = Placement::signed(&dev, signers.owner, &Ask { service: [22; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        let b8 = Placement::signed(&other, others.owner, &Ask { service: [22; 32], ..ask.clone() }, 1, vec![pk(8)], t);
+        assert_eq!(mig.take(a8, vec!["a".into()], &signers), Answer::Runs);
+        assert_eq!(mig.take(b8, vec!["a".into()], &others), Answer::Runs);
+        mig.migrate_payment();
+        assert_eq!(*moves.0.lock().unwrap(), vec![([21; 32], copy_id(&signers.owner, &[21; 32]))], "a shared id moved, or one alone not");
         // one member pays for at most PAID_PER_OWNER copies on another's box
         let many = engine(7, vec![], (1_000_000, 1 << 50));
         let _ = many.payment.set(Arc::new(Pay(Mutex::new(vec![]))));
