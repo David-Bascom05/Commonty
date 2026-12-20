@@ -22,15 +22,17 @@ impl Device {
     }
 
     /// `n` of this month's tokens, the month asked for first when this
-    /// device holds none for it; fewer when the month's are used up
+    /// device holds none for it; fewer when the month's are used up.
+    /// `witness`: the month's key as a box of the fleet read it (a box's
+    /// answer), which the users Worker's key must be
     #[allow(dead_code)]
-    pub(crate) fn take_tokens(&self, n: usize) -> Result<Vec<String>, String> {
+    pub(crate) fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String> {
         let wallet = self.wallet();
         if wallet.left() < n {
             let users = self.users()?;
             let account = self.account_key()?;
             let device = self.with_client(|c| Ok(c.device_key()))?;
-            wallet.refill(&users, &account, &Way(device))?;
+            wallet.refill(&users, &account, &Way(device), witness)?;
         }
         Ok(wallet.take_tokens(n))
     }

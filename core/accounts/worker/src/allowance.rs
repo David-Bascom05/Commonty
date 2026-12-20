@@ -32,6 +32,10 @@ pub const UNIT_MEMORY: u64 = 512 << 20;
 pub const MONTH_UNITS: u32 = 8;
 // a check is always this many tokens, real ones padded with dummies
 pub const BATCH: usize = 64;
+// the storage Worker's boxes list is read again this often, and a check is
+// answered only from a list at most twice that old: a box gone from the
+// list is refused within the hour
+pub const BOXES_EVERY: u64 = 60 * 60;
 // the most checks a box may send an hour
 pub const CHECKS_AN_HOUR: u32 = 4;
 // a token of the month before still counts this long into a new month,
@@ -275,6 +279,44 @@ pub fn box_message(name: &str, key: &[u8; 32], at: u64) -> String {
     format!("commonty storage box v1\n{name}\n{}\n{at}", hex::encode(key))
 }
 
+// the boxes list's entries: name, key, when bound
+pub type Listed = BTreeSet<(String, [u8; 32], u64)>;
+
+// The storage Worker's boxes list (`{"boxes": [{name, key, at, sig}]}`),
+// each entry checked against its key; None for text that is no list
+pub fn parse_boxes(text: &str, storage_key: &[u8; 32]) -> Option<Listed> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let mut out = BTreeSet::new();
+    for e in v["boxes"].as_array()? {
+        let got = (|| {
+            let name = e["name"].as_str().filter(|n| n.len() <= 64)?.to_string();
+            let key = hex32(e["key"].as_str()?).ok()?;
+            let at = e["at"].as_u64()?;
+            let mut sig = [0u8; 64];
+            hex::decode_to_slice(e["sig"].as_str()?, &mut sig).ok()?;
+            crate::wire::ed_ok(storage_key, box_message(&name, &key, at).as_bytes(), &sig).then_some((name, key, at))
+        })();
+        out.extend(got);
+    }
+    Some(out)
+}
+
+// The list read over HTTP (the local service; the Worker reads it with
+// its own fetch)
+#[cfg(not(target_arch = "wasm32"))]
+pub fn fetch_boxes(url: &str) -> Option<String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .into();
+    let mut r = agent.post(url).header("content-type", "application/json").send(b"{}".as_slice()).ok()?;
+    if r.status().as_u16() != 200 {
+        return None;
+    }
+    r.body_mut().read_to_string().ok()
+}
+
 // The Worker's side: the month's seed (the secret ALLOWANCE_SEED) and the
 // storage Worker's key, which vouches for boxes. Memory only besides the
 // rows named above.
@@ -286,8 +328,14 @@ pub struct Allowance {
     issued: BTreeMap<[u8; 32], Option<(u32, [u8; 32])>>,
     // `~ts:` rows read: whether each is there
     spent: BTreeMap<String, bool>,
-    // checks per box key this hour (hour, count); not stored
+    // where the storage Worker's boxes list is read (its base URL)
+    pub(crate) storage_url: Option<String>,
+    // the storage Worker's current boxes list, each entry as it signed it
+    // (name, key, at), and when it was read; memory only
+    boxes: Option<(u64, Listed)>,
+    // checks per box key, and per box name, this hour (hour, count)
     checks: BTreeMap<[u8; 32], (u64, u32)>,
+    checks_by_name: BTreeMap<String, (u64, u32)>,
     // the month the spent set was last swept in, and the listing asked for
     swept: u32,
     listed: Option<Vec<String>>,
@@ -353,6 +401,31 @@ impl Service {
     pub fn set_allowance(&mut self, seed: Option<[u8; 32]>, storage_key: Option<[u8; 32]>) {
         self.allowance.seed = seed;
         self.allowance.storage_key = storage_key;
+    }
+
+    // where the storage Worker answers (its base URL), for its boxes list
+    pub fn set_allowance_storage(&mut self, url: Option<String>) {
+        self.allowance.storage_url = url.filter(|u| u.starts_with("https://") || u.starts_with("http://"));
+    }
+
+    // Whether a check now needs the storage Worker's boxes list read first:
+    // the URL to read it from (POST {}), when it is due
+    pub fn allowance_boxes_due(&self, path: &str, now: u64) -> Option<String> {
+        if path != "/v1/allowance/check" {
+            return None;
+        }
+        let url = self.allowance.storage_url.as_ref()?;
+        let fresh = self.allowance.boxes.as_ref().is_some_and(|(at, _)| now.saturating_sub(*at) < BOXES_EVERY);
+        (!fresh).then(|| format!("{}/storage/boxes", url.trim_end_matches('/')))
+    }
+
+    // The boxes list as the storage Worker answered it now: only entries
+    // its key signed count. A list that does not read changes nothing.
+    pub fn set_allowance_boxes(&mut self, text: &str, now: u64) {
+        let Some(key) = self.allowance.storage_key else { return };
+        if let Some(list) = parse_boxes(text, &key) {
+            self.allowance.boxes = Some((now, list));
+        }
     }
 
     // GET /v1/allowance/key[?month=YYYYMM]: {month, key}, the month's
@@ -471,6 +544,16 @@ impl Service {
         if a.by.name.len() > 64 || !crate::wire::ed_ok(&storage, box_message(&a.by.name, &box_key, a.by.at).as_bytes(), &listed) {
             return Err(Failure::BadSignature);
         }
+        // an old signature is not enough: the box must be in the list the
+        // storage Worker gives now (removed boxes leave it)
+        match &self.allowance.boxes {
+            Some((at, list)) if now.saturating_sub(*at) < 2 * BOXES_EVERY => {
+                if !list.contains(&(a.by.name.clone(), box_key, a.by.at)) {
+                    return Err(Failure::Access("not a box of the storage Worker's current list".into()));
+                }
+            }
+            _ => return Ok(Reply::error(503, "the storage Worker's boxes list is not at hand")),
+        }
         if !crate::wire::ed_ok(&box_key, &check_bytes(&box_key, a.time, &a.entries), &sig) {
             return Err(Failure::BadSignature);
         }
@@ -496,12 +579,19 @@ impl Service {
             return Ok(r);
         }
         let hour = now / 3600;
-        let (h, used) = self.allowance.checks.get(&box_key).copied().unwrap_or((hour, 0));
-        let used = if h == hour { used } else { 0 };
-        if used >= CHECKS_AN_HOUR {
+        let count = |c: Option<(u64, u32)>| match c {
+            Some((h, n)) if h == hour => n,
+            _ => 0,
+        };
+        let by_key = count(self.allowance.checks.get(&box_key).copied());
+        let by_name = count(self.allowance.checks_by_name.get(&a.by.name).copied());
+        if by_key >= CHECKS_AN_HOUR || by_name >= CHECKS_AN_HOUR {
             return Ok(Reply::error(429, "too many checks this hour"));
         }
-        self.allowance.checks.insert(box_key, (hour, used + 1));
+        self.allowance.checks.retain(|_, (h, _)| *h == hour);
+        self.allowance.checks_by_name.retain(|_, (h, _)| *h == hour);
+        self.allowance.checks.insert(box_key, (hour, by_key + 1));
+        self.allowance.checks_by_name.insert(a.by.name.clone(), (hour, by_name + 1));
         let mut w = Writes::default();
         let mut verdicts = Vec::with_capacity(BATCH);
         let mut seen = BTreeSet::new();

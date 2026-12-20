@@ -1218,12 +1218,18 @@ impl Users {
     }
 
     // The account's month of allowance tokens, asked with `pending`'s blinded
-    // elements and signed by one of its devices: made only when the Worker's
-    // proof shows the key it publishes to everyone, so its tokens cannot be
-    // told from anyone else's
-    pub fn allowance_issue(&self, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String> {
+    // elements and signed by one of its devices. `witness` is the month's key
+    // as a box of the fleet read it (commonty-storage-net allowance.rs): the
+    // Worker could hand each account a key of its own and so tell its tokens
+    // apart, but not without the boxes seeing another. Tokens are made only
+    // when the key the Worker publishes here, the key it answers with and
+    // the witness are one, and its proof shows that key made them.
+    pub fn allowance_issue(&self, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String> {
         use commonty_accounts_worker::allowance as al;
         let published = self.allowance_key(pending.month)?;
+        if &published != witness {
+            return Err("the users service publishes another allowance key to this device than the boxes saw".into());
+        }
         let v = self.timed(&|time| {
             let sig = by.sign(&al::issue_bytes(account, &by.public(), time, pending.month, &pending.blinded));
             self.call(

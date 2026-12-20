@@ -135,6 +135,7 @@ fn serve(listen: &str, names: &str, members: &[Member]) -> Result<(), String> {
     // storage Worker's key
     let hex32 = |name: &str| -> Option<[u8; 32]> { seed(&std::env::var(name).ok()?).ok() };
     service.set_allowance(hex32("COMMONTY_ALLOWANCE_SEED"), hex32("COMMONTY_STORAGE_WORKER_KEY"));
+    service.set_allowance_storage(std::env::var("COMMONTY_STORAGE_URL").ok());
     let local = Local::new(service);
     *local.now.lock().unwrap_or_else(|e| e.into_inner()) = now();
     let u = Users::new(Box::new(local.clone()), FLEET, vec![admin_key]);

@@ -2729,6 +2729,16 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
     let boxk = SigningKey::from_bytes(&[94; 32]);
     let bk = boxk.verifying_key().to_bytes();
     let entry_sig = storage.sign(al::box_message("home1", &bk, 7).as_bytes());
+    // the storage Worker's current list, as the glue reads it before a check
+    let list = |entries: &[(&str, &SigningKey)]| -> String {
+        json!({ "boxes": entries.iter().map(|(n, k)| {
+            let key = k.verifying_key().to_bytes();
+            json!({ "name": n, "key": hex::encode(key), "at": 7, "sig": hex::encode(storage.sign(al::box_message(n, &key, 7).as_bytes()).to_bytes()) })
+        }).collect::<Vec<_>>() }).to_string()
+    };
+    w.s.set_allowance_storage(Some("http://storage.invalid".into()));
+    assert_eq!(w.s.allowance_boxes_due("/v1/allowance/check", w.now).as_deref(), Some("http://storage.invalid/storage/boxes"));
+    assert!(w.s.allowance_boxes_due("/v1/allowance/issue", w.now).is_none());
     let check = |w: &mut World, entries: Vec<String>, signer: &SigningKey, time: u64| {
         let sig = signer.sign(&al::check_bytes(&bk, time, &entries));
         let body = json!({ "box": { "name": "home1", "key": hex::encode(bk), "at": 7, "sig": hex::encode(entry_sig.to_bytes()) },
@@ -2743,6 +2753,17 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
         v
     };
     let now = w.now;
+    // no list at hand: no answer; a list without the box: refused
+    refused(check(&mut w, pad(&tokens[..3]), &boxk, now), "not at hand");
+    let other = SigningKey::from_bytes(&[96; 32]);
+    w.s.set_allowance_boxes(&list(&[("home2", &other)]), now);
+    refused(check(&mut w, pad(&tokens[..3]), &boxk, now), "current list");
+    // a list a stranger signed changes nothing
+    let forged = json!({ "boxes": [{ "name": "home1", "key": hex::encode(bk), "at": 7, "sig": hex::encode([1u8; 64]) }] }).to_string();
+    w.s.set_allowance_boxes(&forged, now);
+    refused(check(&mut w, pad(&tokens[..3]), &boxk, now), "current list");
+    w.s.set_allowance_boxes(&list(&[("home1", &boxk), ("home2", &other)]), now);
+    assert!(w.s.allowance_boxes_due("/v1/allowance/check", now).is_none());
     let v = check(&mut w, pad(&tokens[..3]), &boxk, now).unwrap();
     let verdicts: Vec<bool> = v["verdicts"].as_array().unwrap().iter().map(|b| b.as_bool().unwrap()).collect();
     assert_eq!(verdicts.len(), al::BATCH);
@@ -2763,6 +2784,16 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
         check(&mut w, pad(&[]), &boxk, now).unwrap();
     }
     refused(check(&mut w, pad(&[]), &boxk, now), "too many");
+    // nor more under the same name with another key
+    let dup = SigningKey::from_bytes(&[97; 32]);
+    let dk = dup.verifying_key().to_bytes();
+    w.s.set_allowance_boxes(&list(&[("home1", &boxk), ("home1", &dup)]), now);
+    let entries = pad(&[]);
+    let sig = dup.sign(&al::check_bytes(&dk, now, &entries));
+    let body = json!({ "box": { "name": "home1", "key": hex::encode(dk), "at": 7,
+        "sig": hex::encode(storage.sign(al::box_message("home1", &dk, 7).as_bytes()).to_bytes()) },
+        "time": now, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
+    refused(go(&mut w, "/v1/allowance/check", &body), "too many");
     // the canary: what the Worker keeps is per-account months and token
     // hashes, never a token's input or output, the box or a copy
     for (k, v) in &w.store.0 {
@@ -2784,6 +2815,9 @@ fn allowance_tokens_are_given_once_a_month_and_spent_once() {
     // after drops December's spent set, and December's tokens no longer count
     w.now = al::month_start(202702) + 10;
     let later = w.now;
+    // the list read two hours ago no longer counts
+    refused(check(&mut w, pad(&tokens[4..5]), &boxk, later), "not at hand");
+    w.s.set_allowance_boxes(&list(&[("home1", &boxk)]), later);
     let v = check(&mut w, pad(&tokens[4..5]), &boxk, later).unwrap();
     assert_eq!(v["verdicts"][0], false, "a token of an ended month");
     assert_eq!(w.store.0.keys().filter(|k| k.starts_with(al::SPENT)).count(), 0);

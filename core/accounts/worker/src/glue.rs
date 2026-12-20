@@ -99,6 +99,7 @@ impl Users {
         s.set_mail(mail_side(&self.env));
         s.set_tmdb(self.env.secret("TMDB_TOKEN").ok().map(|t| t.to_string()));
         s.set_allowance(hex32_of(self.env.secret("ALLOWANCE_SEED").ok().map(|v| v.to_string())), hex32_of(self.env.var("STORAGE_WORKER_KEY").ok().map(|v| v.to_string())));
+        s.set_allowance_storage(self.env.var("STORAGE_URL").ok().map(|v| v.to_string()));
         s.set_root_ask(self.env.var("ROOT_ASK").map(|v| v.to_string() == "open").unwrap_or(false));
         let mut slot = self.service.borrow_mut();
         if slot.is_none() {
@@ -245,6 +246,28 @@ impl DurableObject for Users {
         };
         let now = Date::now().as_millis() / 1000;
         let source = req.headers().get("CF-Connecting-IP").ok().flatten();
+        // an allowance check needs the storage Worker's current boxes list
+        let due = self.service.borrow().as_ref().and_then(|s| s.allowance_boxes_due(url.path(), now));
+        if let Some(list_url) = due {
+            let mut init = RequestInit::new();
+            init.with_method(Method::Post).with_body(Some("{}".into()));
+            let asked = Request::new_with_init(&list_url, &init)?;
+            // through the STORAGE service binding when there is one (a
+            // Worker's fetch of another Worker on the same zone may not
+            // reach it), else at STORAGE_URL
+            let answer = match self.env.service("STORAGE") {
+                Ok(storage) => storage.fetch_request(asked).await,
+                Err(_) => Fetch::Request(asked).send().await,
+            };
+            if let Ok(mut answer) = answer {
+                if answer.status_code() == 200 {
+                    let text = answer.text().await?;
+                    if let Some(s) = self.service.borrow_mut().as_mut() {
+                        s.set_allowance_boxes(&text, now);
+                    }
+                }
+            }
+        }
         let mut rng = rand_core::OsRng;
         // an answer may first ask for what a cold start does not load (an
         // access record's snapshot, a listing): read, handed over, asked again

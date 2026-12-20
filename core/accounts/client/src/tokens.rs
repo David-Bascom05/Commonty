@@ -96,9 +96,10 @@ impl Wallet {
     }
 
     // This month's tokens, asked for when the wallet has none for it yet:
-    // how many it holds afterwards
-    pub fn refill(&self, users: &Users, account: &[u8; 32], by: &dyn Speaker) -> Result<usize, String> {
-        self.refill_with(now(), &mut |p| users.allowance_issue(account, by, p))
+    // how many it holds afterwards. `witness`: the month's key as a box of
+    // the fleet read it (Users::allowance_issue)
+    pub fn refill(&self, users: &Users, account: &[u8; 32], by: &dyn Speaker, witness: &[u8; 32]) -> Result<usize, String> {
+        self.refill_with(now(), &mut |p| users.allowance_issue(account, by, p, witness))
     }
 
     // the same, asking through `issue` (tests)
@@ -200,5 +201,28 @@ mod tests {
         assert!(w.take_tokens_at(1, next).is_empty());
         assert_eq!(w.refill_with(next, &mut worker).unwrap(), 8);
         assert_eq!(w.take_tokens_at(8, next).len(), 8);
+    }
+
+    // a key the Worker shows this device but not the boxes: no tokens
+    #[test]
+    fn a_key_the_boxes_did_not_see_makes_no_tokens() {
+        use commonty_accounts_worker::service::Service;
+        let mut s = Service::new([1; 32], vec![]);
+        s.set_allowance(Some(SEED), None);
+        let local = crate::transport::Local::new(s);
+        *local.now.lock().unwrap() = 1_797_724_800;
+        let users = Users::new(Box::new(local), [1; 32], vec![]);
+        let month = al::month_of(1_797_724_800);
+        let key = al::month_key(&SEED, month).unwrap();
+        assert_eq!(users.allowance_key(month).unwrap(), key);
+        let device = ed25519_dalek::SigningKey::from_bytes(&[2; 32]);
+        let p = al::blind(month, al::MONTH_UNITS as usize, &mut rand_core::OsRng).unwrap();
+        let told = al::month_key(&[7; 32], month).unwrap();
+        let e = users.allowance_issue(&[3; 32], &device, &p, &told).unwrap_err();
+        assert!(e.contains("another allowance key"), "{e}");
+        // with the key the boxes saw it goes on to the Worker (which refuses
+        // an account it does not hold, for another reason)
+        let e = users.allowance_issue(&[3; 32], &device, &p, &key).unwrap_err();
+        assert!(!e.contains("another allowance key"), "{e}");
     }
 }

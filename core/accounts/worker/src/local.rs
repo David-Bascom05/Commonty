@@ -54,6 +54,12 @@ fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64, kept: &Ke
     let reply = {
         let mut s = service.lock().unwrap_or_else(|e| e.into_inner());
         let t = now() + ahead.load(Ordering::SeqCst);
+        // an allowance check needs the storage Worker's current boxes list
+        if let Some(url) = s.allowance_boxes_due(&path, t) {
+            if let Some(text) = crate::allowance::fetch_boxes(&url) {
+                s.set_allowance_boxes(&text, t);
+            }
+        }
         let mut reply = s.handle_from(source.as_deref(), &method, &path, query.as_deref(), &body, t, &mut rand_core::OsRng);
         // as the glue does: what a cold start does not load is read, handed
         // over, and the request asked again

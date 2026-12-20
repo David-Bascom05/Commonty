@@ -11,6 +11,13 @@
 // Kept on the box's disk (written aside, renamed), so a restart loses no
 // check: the tokens waiting, the tokens taken this month and last (a token
 // is never taken twice here), and the copies refused not yet handed back.
+//
+// It fails closed: a token not checked within DEADLINE of being taken (the
+// Worker away, or refusing the box) refuses its copy, and while checks keep
+// failing no new copy is taken. The month's key as this box read it from
+// the Worker is kept too: a member's device makes tokens only under a key a
+// box saw (commonty_accounts::Users::allowance_issue), so the Worker cannot
+// give one account a key of its own to tell its tokens apart.
 use crate::wire::{hex, now, Key};
 use commonty_accounts_worker::allowance::{self as al, Token};
 use ed25519_dalek::{Signer, SigningKey};
@@ -23,6 +30,10 @@ use std::time::Duration;
 pub const FILE: &str = "allowance.json";
 // a check at most this often (seconds)
 pub const EVERY: u64 = 60 * 60;
+// a token not checked by then refuses its copy: three hourly tries
+pub const DEADLINE: u64 = 3 * EVERY;
+// after this many failed checks in a row, no new copy is taken
+pub const FAILING: u32 = 3;
 
 // how many units a copy of this size takes a month
 pub fn units(cpu_millis: u64, memory: u64) -> u32 {
@@ -53,14 +64,20 @@ pub fn own_entry(boxes_text: &str, key: &Key) -> Option<BoxEntry> {
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 struct State {
-    // tokens waiting for a check, with the copy each paid for
-    pending: Vec<(Key, String)>,
+    // tokens waiting for a check, with the copy each paid for and when it
+    // was taken
+    pending: Vec<(Key, String, u64)>,
     // every token taken here whose month still counts
     held: BTreeSet<String>,
     // copies a check refused, not yet handed back
     refused: BTreeSet<Key>,
     // when a check last went out
     last: u64,
+    // checks failed in a row, and copies refused because a check never came
+    failures: u32,
+    refused_on_error: u64,
+    // the month's key as the Worker gave it to this box, by month
+    keys: BTreeMap<u32, [u8; 32]>,
 }
 
 fn key_of(s: &str) -> Option<Key> {
@@ -72,7 +89,10 @@ fn key_of(s: &str) -> Option<Key> {
 impl State {
     fn to_json(&self) -> Value {
         json!({
-            "pending": self.pending.iter().map(|(c, t)| json!([hex(c), t])).collect::<Vec<_>>(),
+            "pending": self.pending.iter().map(|(c, t, at)| json!([hex(c), t, at])).collect::<Vec<_>>(),
+            "failures": self.failures,
+            "refused_on_error": self.refused_on_error,
+            "keys": self.keys.iter().map(|(m, k)| json!([m, hex(k)])).collect::<Vec<_>>(),
             "held": self.held,
             "refused": self.refused.iter().map(|c| hex(c)).collect::<Vec<_>>(),
             "last": self.last,
@@ -86,11 +106,19 @@ impl State {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|p| Some((key_of(p[0].as_str()?)?, p[1].as_str()?.to_string())))
+                .filter_map(|p| Some((key_of(p[0].as_str()?)?, p[1].as_str()?.to_string(), p[2].as_u64().unwrap_or(0))))
                 .collect(),
             held: strs(&v["held"]).into_iter().collect(),
             refused: strs(&v["refused"]).iter().filter_map(|s| key_of(s)).collect(),
             last: v["last"].as_u64().unwrap_or(0),
+            failures: v["failures"].as_u64().unwrap_or(0) as u32,
+            refused_on_error: v["refused_on_error"].as_u64().unwrap_or(0),
+            keys: v["keys"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| Some((p[0].as_u64()? as u32, key_of(p[1].as_str()?)?)))
+                .collect(),
         }
     }
 }
@@ -158,12 +186,15 @@ impl Allowance {
             return Err(format!("this copy needs {units} tokens"));
         }
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.failures >= FAILING {
+            return Err("tokens cannot be checked now: no copy is taken until they can".into());
+        }
         if distinct.iter().any(|x| s.held.contains(x)) {
             return Err("a token was taken here before".into());
         }
         for x in distinct {
             s.held.insert(x.clone());
-            s.pending.push((copy, x));
+            s.pending.push((copy, x, t));
         }
         self.save(&s);
         Ok(())
@@ -186,7 +217,7 @@ impl Allowance {
         let mut out = Vec::new();
         let mut waiting = s.pending.iter();
         for i in 0..al::CHECKS_AN_HOUR as usize {
-            let real: Vec<(Key, String)> = waiting.by_ref().take(al::BATCH).cloned().collect();
+            let real: Vec<(Key, String)> = waiting.by_ref().take(al::BATCH).map(|(c, x, _)| (*c, x.clone())).collect();
             if real.is_empty() && i > 0 {
                 break;
             }
@@ -211,9 +242,10 @@ impl Allowance {
             if !verdicts.get(*p).copied().unwrap_or(false) {
                 s.refused.insert(*copy);
             }
-            s.pending.retain(|(c, x)| !(c == copy && x == tok));
+            s.pending.retain(|(c, x, _)| !(c == copy && x == tok));
         }
         s.last = t;
+        s.failures = 0;
         // a token of a month that no longer counts can never come again
         s.held.retain(|x| Token::parse(x).is_some_and(|tk| al::accepted(tk.month, t)));
         self.save(&s);
@@ -224,6 +256,9 @@ impl Allowance {
     // refused. Nothing is sent before the hour is up.
     pub fn check_due(&self, users: &str, key: &SigningKey, entry: &BoxEntry) -> Result<usize, String> {
         let t = now();
+        if let Err(e) = self.learn_key(users) {
+            eprintln!("allowance: the month's key: {e}");
+        }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(20)))
@@ -244,6 +279,25 @@ impl Allowance {
 
     // the same, sending through `send` (tests)
     pub fn check_with(
+        &self,
+        t: u64,
+        key: &SigningKey,
+        entry: &BoxEntry,
+        send: &mut dyn FnMut(Vec<u8>) -> Result<(u16, String), String>,
+    ) -> Result<usize, String> {
+        self.expire(t);
+        let r = self.check_batches(t, key, entry, send);
+        if r.is_err() {
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.failures = s.failures.saturating_add(1);
+            // tried again at the next hour, not at once
+            s.last = t;
+            self.save(&s);
+        }
+        r
+    }
+
+    fn check_batches(
         &self,
         t: u64,
         key: &SigningKey,
@@ -274,8 +328,82 @@ impl Allowance {
         Ok(refused)
     }
 
-    // The copies whose tokens a check refused, handed over once
+    // Tokens past DEADLINE unchecked: their copies refused (fail closed)
+    fn expire(&self, t: u64) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let late: Vec<(Key, String, u64)> = s.pending.iter().filter(|(_, _, at)| t.saturating_sub(*at) >= DEADLINE).cloned().collect();
+        if late.is_empty() {
+            return;
+        }
+        for (copy, tok, at) in late {
+            s.pending.retain(|(c, x, a)| !(*c == copy && *x == tok && *a == at));
+            if s.refused.insert(copy) {
+                s.refused_on_error += 1;
+            }
+        }
+        self.save(&s);
+    }
+
+    // copies refused because their tokens could not be checked in time
+    pub fn refused_on_error(&self) -> u64 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).refused_on_error
+    }
+
+    // checks failed in a row (FAILING or more: no copy is taken)
+    pub fn failures(&self) -> u32 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).failures
+    }
+
+    // The month's key as the Worker gives it to this box: kept the first
+    // time; another for the same month is refused and not kept (the Worker
+    // showing keys of its own to some is how it would tell tokens apart)
+    pub fn learn_key(&self, users: &str) -> Result<[u8; 32], String> {
+        let t = now();
+        let month = al::month_of(t);
+        if let Some(k) = self.month_key(month) {
+            return Ok(k);
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(20)))
+            .build()
+            .into();
+        let mut r = agent
+            .get(&format!("{}/v1/allowance/key?month={month}", users.trim_end_matches('/')))
+            .call()
+            .map_err(|e| e.to_string())?;
+        let text = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let key = v["key"].as_str().and_then(key_of).ok_or("the users Worker gave no allowance key")?;
+        self.take_key(month, key, t)
+    }
+
+    pub fn take_key(&self, month: u32, key: [u8; 32], t: u64) -> Result<[u8; 32], String> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = s.keys.get(&month) {
+            return if *held == key { Ok(key) } else { Err("the users Worker gave another key for this month than before".into()) };
+        }
+        s.keys.insert(month, key);
+        // only months whose tokens still count
+        s.keys.retain(|m, _| al::accepted(*m, t) || *m == al::month_of(t));
+        self.save(&s);
+        Ok(key)
+    }
+
+    // the month's key as this box read it, for members' devices to make
+    // their tokens under
+    pub fn month_key(&self, month: u32) -> Option<[u8; 32]> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).keys.get(&month).copied()
+    }
+
+    // The copies whose tokens a check refused, or that could not be
+    // checked in time, handed over once
     pub fn refused_copies(&self) -> Vec<Key> {
+        self.refused_copies_at(now())
+    }
+
+    pub fn refused_copies_at(&self, t: u64) -> Vec<Key> {
+        self.expire(t);
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let out: Vec<Key> = std::mem::take(&mut s.refused).into_iter().collect();
         if !out.is_empty() {
@@ -358,6 +486,49 @@ mod tests {
         // the request says nothing of the copies
         let text = String::from_utf8(bodies[0].clone()).unwrap();
         assert!(!text.contains(&hex(&[1; 32])) && !text.contains(&hex(&[2; 32])));
+    }
+
+    // the Worker away: no token stays waiting for ever; its copy is refused
+    // after DEADLINE, and while checks fail no new copy is taken
+    #[test]
+    fn checks_that_never_come_refuse_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = 1_797_724_800;
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let entry = BoxEntry { name: "home1".into(), key: key.verifying_key().to_bytes(), at: 1, sig: [0; 64] };
+        let a = Allowance::at(dir.path());
+        let mine = tokens(al::month_of(t), 3);
+        a.take_at([1; 32], mine[..1].to_vec(), 1, t).unwrap();
+        let mut away = |_: Vec<u8>| -> Result<(u16, String), String> { Err("unreachable".into()) };
+        for h in 0..FAILING as u64 {
+            assert!(a.check_with(t + h * EVERY, &key, &entry, &mut away).is_err());
+        }
+        assert_eq!(a.failures(), FAILING);
+        assert!(a.take_at([2; 32], mine[1..2].to_vec(), 1, t + 2 * EVERY).is_err(), "taken while checks fail");
+        // the deadline passes: refused, counted, kept across a restart
+        let a = Allowance::at(dir.path());
+        assert_eq!(a.refused_copies_at(t + DEADLINE), vec![[1; 32]]);
+        assert_eq!(a.refused_on_error(), 1);
+        assert_eq!(a.pending(), 0);
+        // a check that works again lets copies in
+        a.check_with(t + DEADLINE, &key, &entry, &mut |_| Ok((200, json!({ "verdicts": vec![false; al::BATCH] }).to_string()))).unwrap();
+        assert_eq!(a.failures(), 0);
+        a.take_at([2; 32], mine[1..2].to_vec(), 1, t + DEADLINE).unwrap();
+        // a Worker that answers 503 is a failure too
+        assert!(a.check_with(t + DEADLINE + EVERY, &key, &entry, &mut |_| Ok((503, "busy".into()))).is_err());
+        assert_eq!(a.failures(), 1);
+    }
+
+    // the month's key is kept as first read; another is refused
+    #[test]
+    fn the_months_key_is_kept_as_first_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = 1_797_724_800;
+        let m = al::month_of(t);
+        let a = Allowance::at(dir.path());
+        assert_eq!(a.take_key(m, [1; 32], t).unwrap(), [1; 32]);
+        assert!(a.take_key(m, [2; 32], t).is_err());
+        assert_eq!(Allowance::at(dir.path()).month_key(m), Some([1; 32]));
     }
 
     #[test]

@@ -47,6 +47,11 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/j6i6hd+rHker0PUDNdOD44UUFDMDgHK2tSj1cUJVb
 # boxes list; a box shows its entry to have allowance tokens checked.
 # deploy.sh fills it in from fleet.json; empty, no check is answered
 STORAGE_WORKER_KEY = ""
+# where the storage Worker answers: its current boxes list is read from here
+# at most hourly, and a box not in it is refused. Through the STORAGE service
+# binding when one is added (binding = "STORAGE", the storage Worker's
+# script), else at this URL
+STORAGE_URL = "https://storage.commonty.org"
 
 # where invite links point (the mail Worker's LINK_ORIGIN)
 LINK_ORIGIN = "https://commonty.org"
