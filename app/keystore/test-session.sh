@@ -2,31 +2,104 @@
 # Run the key store's tests against a software TPM and a private keyring,
 # never the machine's own: wrong PINs would count against the real TPM's
 # lockout, and test items would land in the person's keyring.
-# Needs swtpm, dbus-run-session and gnome-keyring-daemon on PATH.
+# Needs swtpm, dbus-daemon, dbus-send and gnome-keyring-daemon on PATH.
 # Usage: test-session.sh <test command...>
+#
+# Exactly one keyring daemon answers, the one started here, from the first
+# call to the last:
+# - the private bus can never start another. The system's service files for
+#   org.freedesktop.secrets and org.gnome.keyring each start a second
+#   gnome-keyring-daemon when a call finds the name unowned or its owner
+#   going; two daemons race for the name, and the loser leaves with calls in
+#   flight ("Message recipient disconnected from message bus without
+#   replying", secret::tests on CI, 2026-12-14 and 2026-12-20). This bus
+#   reads the system's service files but every one that starts
+#   gnome-keyring-daemon (the Secret portal's too).
+# - the daemon runs in the foreground, so its PID is the one that must own
+#   the name; the tests start once it owns it and answers a call, and fail
+#   if it is gone when they end, with what it said
 set -eu
 work=$(mktemp -d)
 swtpm socket --tpm2 --tpmstate dir="$work" --flags not-need-init,startup-clear \
     --server type=tcp,port=2321 --ctrl type=tcp,port=2322 &
 tpm=$!
-trap 'kill $tpm 2>/dev/null || true' EXIT
+bus=
+keyring=
+cleanup() {
+    kill $keyring $bus $tpm 2>/dev/null || true
+}
+trap cleanup EXIT
 export COMMONTY_TEST_TCTI=swtpm:host=127.0.0.1,port=2321
 export COMMONTY_TEST_SECRET_SERVICE=1
 export XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$work"
-conf="$(dirname "$(dirname "$(command -v dbus-daemon)")")/share/dbus-1/session.conf"
-# `gnome-keyring-daemon --unlock` returns before its child owns
-# org.freedesktop.secrets on the bus. A test that calls in that window makes
-# D-Bus start a second daemon (the system's service file), and the two race for
-# the name: one exits and takes the calls in flight with it ("Message recipient
-# disconnected"). So the tests start only once the name is owned.
-dbus-run-session --config-file="$conf" -- sh -c '
-    printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-    i=0
-    until dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
-        org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets | grep -q "boolean true"; do
-        i=$((i + 1))
-        if [ "$i" -ge 200 ]; then echo "the keyring never took its bus name" >&2; exit 1; fi
-        sleep 0.05
+
+# every session service the system has, but the keyring's
+mkdir -p "$work/services" "$work/data"
+share="$(dirname "$(dirname "$(command -v dbus-daemon)")")/share"
+for dir in "$share/dbus-1/services" $(echo "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" | tr : '\n' | sed 's|$|/dbus-1/services|'); do
+    [ -d "$dir" ] || continue
+    for f in "$dir"/*.service; do
+        [ -e "$f" ] || continue
+        if grep -Eq '^Exec=.*gnome-keyring-daemon|^Name=(org\.freedesktop\.secrets|org\.gnome\.keyring)$' "$f"; then continue; fi
+        [ -e "$work/services/$(basename "$f")" ] || ln -s "$f" "$work/services/"
     done
-    exec "$@"
-' sh "$@"
+done
+cat > "$work/bus.conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <keep_umask/>
+  <listen>unix:path=$work/bus</listen>
+  <auth>EXTERNAL</auth>
+  <servicedir>$work/services</servicedir>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+EOF
+dbus-daemon --config-file="$work/bus.conf" --nofork --nopidfile 2> "$work/bus.log" &
+bus=$!
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$work/bus"
+i=0
+until [ -S "$work/bus" ]; do
+    i=$((i + 1))
+    if [ "$i" -ge 200 ]; then echo "the private bus never started" >&2; cat "$work/bus.log" >&2; exit 1; fi
+    sleep 0.05
+done
+
+printf test | gnome-keyring-daemon --foreground --unlock --components=secrets > "$work/keyring.log" 2>&1 &
+keyring=$!
+call() {
+    dbus-send --session --print-reply --dest="$1" "$2" "$3" "$4" 2>/dev/null
+}
+owner_pid() {
+    owner=$(call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetNameOwner \
+        string:org.freedesktop.secrets | sed -n 's/^ *string "\(.*\)"$/\1/p')
+    [ -n "$owner" ] || return 1
+    call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.GetConnectionUnixProcessID \
+        "string:$owner" | sed -n 's/^ *uint32 //p'
+}
+i=0
+until [ "$(owner_pid || true)" = "$keyring" ] &&
+    call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service.ReadAlias \
+        string:default | grep -q 'object path "/org/freedesktop/secrets/collection/'; do
+    i=$((i + 1))
+    if [ "$i" -ge 400 ] || ! kill -0 "$keyring" 2>/dev/null; then
+        echo "the keyring never answered on its bus name" >&2
+        cat "$work/keyring.log" >&2
+        exit 1
+    fi
+    sleep 0.05
+done
+
+status=0
+"$@" || status=$?
+if ! kill -0 "$keyring" 2>/dev/null || [ "$(owner_pid || true)" != "$keyring" ]; then
+    echo "the keyring daemon left the bus during the tests; it said:" >&2
+    cat "$work/keyring.log" >&2
+    [ "$status" != 0 ] || status=1
+fi
+exit "$status"
