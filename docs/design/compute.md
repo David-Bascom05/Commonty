@@ -848,7 +848,9 @@ stable, and changes are noted here.
   `{"node":"name.owner","req":<runner request>}`, passed to that server's
   runner (any request but `spec`; `status` of a server whose VM is off is
   the box's: `vm`, `asleep`, `want_running`; a running one's says `vm` and,
-  without settings, `waiting: "no settings yet"`), or
+  without settings, `waiting: "no settings yet"`; either names the `game`,
+  the catalogue's id, `custom` or null before settings, so a player's app
+  shows its cover and how to join), or
   `{"node":"name.owner","box":<verb>}` with `{"do":"configure","settings":<commonty_games_core::spec::Settings>}`
   (checked, kept; answers what `settings` does), `{"do":"settings"}` (the
   form's values, the server's credentials apart in `secrets` for its owner

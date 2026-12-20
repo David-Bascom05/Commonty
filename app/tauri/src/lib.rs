@@ -67,6 +67,8 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod games;
+mod games_worlds;
 mod walk_computers;
 mod computers;
 mod images;
@@ -475,6 +477,14 @@ pub fn run() {
                 // the map's weekly check, on computers, while unlocked
                 if device.with_client(|_| Ok(())).is_ok() {
                     map::weekly(&device, device::now());
+                }
+                // game servers' new backups into the owner's storage (games_worlds.rs)
+                if device.with_client(|_| Ok(())).is_ok() && !walk::on() {
+                    let g = games::live();
+                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(handle.clone()));
+                    if g.load_for(&*src).is_ok() && g.worlds_due(device::now()) {
+                        std::thread::spawn(move || g.worlds_pass(&src, None));
+                    }
                 }
                 if synced {
                     new_mail(&handle, &device);

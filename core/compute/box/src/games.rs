@@ -237,6 +237,16 @@ pub fn forget(disks: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Which game a server runs, for whoever may see its status: the
+/// catalogue's id, `custom` for the owner's own egg, null before settings
+pub fn game_of(k: Option<&Kept>) -> Value {
+    match k.map(|k| &k.settings.game) {
+        Some(spec::Choice::Catalogue(id)) => json!(id),
+        Some(spec::Choice::Custom(_)) => json!("custom"),
+        None => Value::Null,
+    }
+}
+
 /// The game server on this box that carries `node`, in or out of Trash
 pub fn server_of<'a>(state: &'a State, node: &str) -> Option<&'a Record> {
     state.computers.values().find(|r| r.settings.os == Os::Games && r.settings.networks.iter().any(|n| n.node == node))
@@ -633,13 +643,16 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
             (None, Some(req)) if up => {
                 let v = ask(&c, &r, &req, deadline(&req), LINE_MAX)?;
                 if req["do"] == "status" {
-                    let waiting = v["spec"] == false && kept(&c, &id)?.is_none();
-                    return told(v, waiting);
+                    let k = kept(&c, &id)?;
+                    let waiting = v["spec"] == false && k.is_none();
+                    let mut v = told(v, waiting)?;
+                    v["game"] = game_of(k.as_ref());
+                    return Ok(v);
                 }
                 Ok(v)
             }
             (None, Some(req)) if req["do"] == "status" => {
-                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy}))
+                Ok(json!({"vm": false, "spec": false, "status": null, "want_running": r.running, "asleep": r.asleep, "busy": busy, "game": game_of(kept(&c, &id)?.as_ref())}))
             }
             (None, Some(_)) if busy => Err("the server is busy with an order".into()),
             (None, Some(_)) => Err(if r.asleep { "the server is asleep" } else { "the server is not running" }.into()),
@@ -880,6 +893,16 @@ mod tests {
         for odd in [json!("running"), json!([1]), json!(7), Value::Null] {
             assert!(told(odd, false).is_err());
         }
+    }
+
+    // a player's status names the game, never more of the settings
+    #[test]
+    fn the_status_names_the_game() {
+        let k = |game| Kept { settings: Settings { game, settings: Default::default(), update_on_start: false, auto_stop: None, auto_stop_after_secs: None, backup_every_secs: None }, env: Default::default() };
+        assert_eq!(game_of(Some(&k(spec::Choice::Catalogue("valheim".into())))), json!("valheim"));
+        let custom = commonty_games_core::catalogue::bundled().game("valheim").unwrap().clone();
+        assert_eq!(game_of(Some(&k(spec::Choice::Custom(Box::new(custom))))), json!("custom"));
+        assert_eq!(game_of(None), Value::Null);
     }
 
     #[test]

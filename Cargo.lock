@@ -1359,6 +1359,8 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-feed",
+ "commonty-games-core",
+ "commonty-games-mods",
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",

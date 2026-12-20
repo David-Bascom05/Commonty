@@ -195,9 +195,12 @@ history.
   in the catalogue (Minecraft's `world/`, Valheim's `worlds_local/`,
   Satisfactory's `SaveGames/`), or the whole server folder for a game the
   catalogue does not know.
-- After each save the runner copies the world into the owner's storage,
-  encrypted like any file, keeping history (storage.md, History): changed
-  chunks only. It counts against the owner's storage limit.
+- After each backup the owner's app takes it from the box into the owner's
+  storage, encrypted like any file, keeping history (storage.md, History):
+  every backup a version of `.commonty/games/<server id>/world.zip`, changed
+  chunks only, beside `worlds.json`, which says which backup each version
+  is. It counts against the owner's storage limit. The app does it whenever
+  it runs, on any of the owner's devices; each backup is taken once.
 - Periodic saves, every 15 minutes by default, and "Save now" on the server
   page: the runner asks the game to save first (its save command through
   the console or RCON), waits for it to finish, then copies.
@@ -418,19 +421,50 @@ Built:
   member does, tidying grants whose inviter left, closing unused guest
   accounts; property tests hold the model's theorems on the code.
 - The Games screen (`app/web/screens/games`): the library of name tiles
-  and covers with search, the ribbon (460 px, the 450 px cover standing
-  proud, the fields scrolling with a fade, Start at the far right), My
-  servers, and a server's page (address and how to join, Start and Stop,
-  then Players with guest invites, Settings with auto-stop and the backup
-  period, Chip in, Worlds with Back up now, Mods, Console). Covers are
-  fetched and kept by `app/tauri/src/games_covers.rs`, served to the page as
-  `photo:` `games/gc/<store id>`. The walk holds David's targets, failing:
-  the library painted within 100 ms of the tap with every tile named, a
-  search keystroke within a frame, a ribbon within 50 ms, a server's page
-  from My servers within 100 ms; its covers are made by the app, never
-  fetched, so it stays the same run to run. The app's `games` command has
-  no servers until remote computers run on the fleet; the walk's are made
-  up (`app/tauri/src/walk_games.rs`).
+  and covers with search, the ribbon (460 px, the 450 px cover standing proud, the fields
+  scrolling with a fade, Start at the far right), My servers, and a
+  server's page (address and how to join, Start and Stop, then Players
+  with guest invites, Settings, Chip in, Worlds, Mods, Console). The walk
+  holds David's targets, failing: the library painted within 100 ms of
+  the tap, a search keystroke within a frame, a ribbon within 50 ms, a
+  server's page from My servers within 100 ms. Covers are fetched and kept
+  by `app/tauri/src/games_covers.rs`, served to the page as `photo:`
+  `games/gc/<store id>`; the walk's are made by the app, never fetched.
+- The Games screen on real servers (`app/tauri/src/games.rs`): My servers
+  are the controller's `games` list and the servers the member is invited
+  to are the game networks the device's records put it on, each server's
+  state, players, mods and settings its box's word over `commonty/game/1`
+  (the status names the game, so a player's app knows it). The list and
+  every page are drawn from the last word, kept on the device without the
+  server's passwords, and asked again behind the screen: the controller
+  paced as the Computers list is, a page's box every few seconds while it
+  is open, and the pages of My servers read ahead. Start makes the server
+  with the catalogue's cores, memory and disk (the game's twice over and
+  room for worlds), then gives its box the form's settings once it is
+  placed; the box makes the passwords, which the owner alone sees on
+  Settings. Start, Stop, Restart, Delete (to Trash), Restore and Delete
+  forever for the owner, the game started and stopped for managers;
+  settings with auto-stop on or off and its delay, the backup interval and
+  update on start, a running server restarted to take them; the console;
+  kick, ban and say where the game has them; mods searched on Modrinth or
+  Thunderstore through `commonty-games-mods`, each with what it requires,
+  checked and put in, switched and removed, with a restart offered; chip
+  in and take back for invited members (the owner's invite list as the
+  records hold it goes with it), the owner seeing each giver. Join sends a
+  packet to the server's address over the device's network (the app's own
+  stack, or the system's), which wakes an asleep server, and the page shows
+  it starting until it says it runs.
+- Worlds in storage (`app/tauri/src/games_worlds.rs`): a pass every five
+  minutes while the app runs, one at a time and at most eight servers,
+  asks each of the owner's servers' boxes for its backups and takes the
+  newest, if no device of the owner's has, a piece at a time, into
+  storage (Worlds). Back up now asks the game to save and takes it at once.
+  The Worlds section lists the kept versions newest first, the box's own
+  backups, and the worlds of the owner's deleted servers of the same game;
+  any of them rolls the server back (its VM started first if it is off, a
+  kept version put on the box, then the runner's roll back), and a kept one
+  downloads as its zip. The walk drives all of it on a stand-in source with
+  no network (`walk_games.rs`), David's targets held.
 
 - A game server is a computer on a box (`core/compute/box` games.rs;
   compute.md, Built and not yet and Interfaces for other services): the
@@ -456,7 +490,8 @@ Built:
   invited members, the organisation's Read and guests its status, players
   and mods list; its credentials to the owner only.
 
-Not yet: the backups taken into the owner's storage with history (the app
-takes them over `commonty/game/1`), the app's server pages on real
-servers, the controller's game servers, mods larger than a request line (8 MiB on
-`game.sock`), and everything else.
+Not yet: inviting from the server page (guests), uploading a world from
+another host, a custom server from an egg or a Dockerfile, mods larger
+than a request line (8 MiB on `game.sock`, so 6 MB a file from the app),
+dropped or linked mod files, the players' modpack code, resizing from the
+page, scheduled restarts, logs kept in storage, and everything else.

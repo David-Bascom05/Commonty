@@ -377,7 +377,7 @@ fn connected(dir: &std::path::Path, who: &str, name: &str, at: u64) {
 
 impl Device {
     /// This device's SSH key for its computers, made the first time
-    fn ssh_key(&self) -> Result<SigningKey, String> {
+    pub(crate) fn ssh_key(&self) -> Result<SigningKey, String> {
         let key = self.with_client(|c| Ok(c.device_key()))?;
         if let Some(b) = self.ownership_open(key.as_ref(), SSH_KEY)? {
             let s: [u8; 32] = b.as_slice().try_into().map_err(|_| "the SSH key kept here is damaged")?;

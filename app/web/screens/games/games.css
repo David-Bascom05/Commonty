@@ -133,3 +133,7 @@
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
 .games-page .cmdline input { font-family: var(--mono); }
 @media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } }
+.games-page .check input.mins { width: 84px; flex: none; }
+.games-page .secrets .copy input { width: 260px; }
+.games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
+.games-page .plist .confirm { margin-top: 0; }
