@@ -1,0 +1,12 @@
+//! Commonty Music's rules, with no I/O (docs/design/music.md). A device
+//! makes everything here; boxes only ever hold it sealed.
+pub mod access;
+pub mod entry;
+pub mod group;
+pub mod history;
+pub mod lyrics;
+pub mod matching;
+pub mod names;
+pub mod rights;
+pub mod tags;
+pub mod text;

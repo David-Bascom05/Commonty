@@ -1860,6 +1860,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-music-core"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-network"
 version = "0.1.0"
 dependencies = [
