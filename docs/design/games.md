@@ -515,6 +515,56 @@ Built:
   downloads as its zip. The walk drives all of it on a stand-in source with
   no network (`walk_games.rs`), David's targets held.
 
+- The controller places game servers (`core/control/worker`, games.rs;
+  the requests in compute.md, Interfaces for other services): a member's
+  device asks `game-create` with the catalogue's figures, and the
+  controller picks a box as for a computer, one with the `games` image
+  ready. It places the server on its owner's network and on its own game
+  network (`NetId::of("game", "game:<owner>:<name>")`), node
+  `<name>.<owner>` on both, and orders its box to make and start it.
+  `game-change` starts, stops, restarts, resizes (a running one is
+  restarted at its new size at once, so it never runs larger than it is
+  charged; the disk only grows; until its box answers, it is charged the
+  larger of the old and new sizes, and if the box refuses, the old sizes
+  come back, the allowance is checked again (a server it no longer covers
+  stops), and the refusal stays shown until a resize succeeds; an unknown
+  outcome is no refusal, and such a resize, or one whose order ran out, is
+  settled at the larger of each size, so no server stays resizing), deletes, restores and purges, and
+  `games` lists the member's servers with their address, state, box,
+  pending order, failure and chip-ins, and what they chipped in to
+  others'. Computers' requests never see a game server, nor Games' a
+  computer.
+- The allowance on other people's boxes: a running server takes from its
+  owner's free allowance (fleet.json's `alwaysOn`, less what their other
+  things there take and what they gave away), and what members chipped in
+  to it adds to that; a stopped one takes nothing. One running server per
+  member there, fleet.json's `gamesElsewhere`. Starting one there again is
+  admitted again. A server the box put to sleep stays running in the
+  controller's record, holding its place and room, so a wake needs no
+  admission.
+- Chip in (`game-chip-in`): a member (never a guest: the names log's
+  members only) gives a server cores and memory from their own allowance,
+  never past it (`placement::chip_in_allowed`), and takes it back at any
+  time. Giving needs the server's invite list as a device of its owner
+  signed it, naming the giver; the controller checks the signature, that
+  the device is the owner's, and that the list is no older than one it
+  has seen with a chip-in. Taking back needs nothing; a running server
+  that no longer fits is stopped (its box backs its world up as it
+  stops). A giver the names log no longer lets run work (banned,
+  removed) loses their chip-ins at the next renewal of the log, or at the
+  next game request, and a server then short stops; such a stop, and one
+  for a chip-in taken back, is ordered even when the box's orders are
+  full, and waits for its box however long it is away (other orders run
+  out after a day). Taking back is a giver's alone: anyone else, invited or
+  not, is told `no such game server`, as for one that is not there.
+  Deleting a server gives every chip-in back. The owner sees each
+  giver, the giver what they gave and the total.
+- The box takes these orders as they are (`commonty-compute-box`,
+  `the_controllers_game_server_orders_are_taken`: the games image, both
+  networks, a resize while running).
+- Rows written: `ROWS_PER_GAME_CREATE` (6) and `ROWS_PER_CHIP_IN` (4: 3
+  measured, and a stop order besides), measured in `controller_rows_written_a_day`.
+
 - A game server is a computer on a box (`core/compute/box` games.rs;
   compute.md, Built and not yet and Interfaces for other services): the
   `games` image, its runner on the game channel, the owner's settings kept
@@ -555,24 +605,33 @@ Built:
   sign-ups too fast. `e2e_guests.rs` runs it against the users Worker's
   logic over HTTP.
 
-Not yet: uploading a world from
-another host, a custom server from an egg or a Dockerfile, mods larger
-than a request line (8 MiB on `game.sock`, so 6 MB a file from the app),
-dropped or linked mod files, the players' modpack code, resizing from the
-page, scheduled restarts, logs kept in storage, and everything else.
+Not yet:
 
-The signed guests ledger (guests and their grants) is still one record and
-grows with every accepted guest: past about 150 grants it outgrows the
-feed's 48 KiB record and needs pages (compute.md, Limits). The users Worker
-keeps it beside the guests' list and holds an accept back (never a revoke,
-cancel or leave) once that nears the storage's 2 MB value.
-
-Not yet for guests: a guest's device reaching the fleet. Its relay pass (the inviter's
-device signs it for a day at most, `relay_gate.rs`) has no way to the guest
-yet; a box lets in only devices of members it serves and network-only keys,
-and a network-only key takes the network's packets alone, so a guest's
-device can neither follow a box's feed (its chain and the ledger offered,
-the records of its servers taken) nor ask a server's status. The OS does not
-open the link in the app: it is pasted. The game's own whitelist has no
-removal and Commonty does not know players' names in games, so a revoke
-relies on the network's refusal, which drops the guest's packets at once.
+- A guest's device reaching the fleet. Its relay pass (the inviter's device
+  signs it for a day at most, `relay_gate.rs`) has no way to the guest yet;
+  a box lets in only devices of members it serves and network-only keys,
+  and a network-only key takes the network's packets alone, so a guest's
+  device can neither follow a box's feed (its chain and the ledger offered,
+  the records of its servers taken) nor ask a server's status. The OS does
+  not open the link in the app: it is pasted.
+- The signed guests ledger (guests and their grants) is still one record
+  and grows with every accepted guest: past about 150 grants it outgrows
+  the feed's 48 KiB record and needs pages (compute.md, Limits). The users
+  Worker keeps it beside the guests' list and holds an accept back (never a
+  revoke, cancel or leave) once that nears the storage's 2 MB value.
+- Organisations' servers at the controller: joining by Read and settings
+  and console by Manage are the box's, from the access records it holds
+  (above); the controller makes servers for members only. What it would
+  add is a server an organisation owns, started, stopped and resized by a
+  device of an account with Manage, checked on the organisation's access
+  record sent with the request, and placed on the organisation's own boxes
+  or its pool on other people's, which waits on how members contribute to
+  that pool (compute.md, Open).
+- The warning to players before a server stops for a chip-in taken back,
+  and an invite list carried with a chip-in held to the request's size
+  (about 200 accounts).
+- Uploading a world from another host, a custom server from an egg or a
+  Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
+  MB a file from the app), dropped or linked mod files, the players'
+  modpack code, resizing from the page, scheduled restarts, logs kept in
+  storage, and everything else.
