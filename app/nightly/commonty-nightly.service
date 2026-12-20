@@ -1,0 +1,13 @@
+# The app on David's laptop from the release train's nightly build
+# (app/nightly/install.sh, docs/internal/releases.md). Installed by
+# app/nightly/setup.sh into ~/.config/systemd/user.
+[Unit]
+Description=Commonty: install the nightly app build once the test account passes it
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/commonty-nightly
+Environment=PATH=%h/.local/bin:%h/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin
+Nice=10
+TimeoutStartSec=3h

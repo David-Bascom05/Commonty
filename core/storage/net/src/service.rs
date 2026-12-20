@@ -184,6 +184,8 @@ pub struct Repairer {
     // the owners an admin removed, and where the box learns of them
     pub removed: Arc<Removed>,
     pub users: Option<Arc<UsersLog>>,
+    // accounts their owners closed, erased here after 90 days of signed time
+    pub closures: Option<Arc<crate::closed::Closures>>,
     // this box's other disks: each one's place and store, None while it is
     // down (commonty_storage_core::disks)
     pub own_disks: Vec<(u64, Option<Arc<dyn PieceStore>>)>,
@@ -304,6 +306,10 @@ impl Repairer {
             relay: std::sync::OnceLock::new(),
             removed: Arc::new(Removed::load(&cfg.data, cfg.removed_grace)?),
             users: cfg.users_log()?.map(Arc::new),
+            closures: match cfg.users {
+                Some(_) => Some(Arc::new(crate::closed::Closures::load(&cfg.data, cfg.time_policy(), Box::new(crate::closed::Roughtime))?)),
+                None => None,
+            },
             own_disks: Vec::new(),
             peer_ways,
             own_key: Arc::new(key.clone()),
@@ -407,6 +413,31 @@ impl Repairer {
 
     // No local grace timer authorizes deletion. A terminal purge in the same
     // ordered log as extensions cannot be followed by an accepted extension.
+    // Closed accounts (closed.rs): noted when first seen, erased from this
+    // disk once the log holds the expiry and signed time says 90 days passed
+    pub fn erase_closed(&self) -> u64 {
+        let (Some(users), Some(c)) = (&self.users, &self.closures) else { return 0 };
+        let closed = match users.closures() {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("closed: the users log, not read: {e}");
+                return 0;
+            }
+        };
+        match c.pass(&self.cfg.data, &closed) {
+            Ok(n) => {
+                if n > 0 {
+                    eprintln!("closed: a closed account's space erased, {n} bytes");
+                }
+                n
+            }
+            Err(e) => {
+                eprintln!("closed: {e}");
+                0
+            }
+        }
+    }
+
     pub fn erase_removed(&self) -> u64 {
         let Some(users) = &self.users else { return 0 };
         let decisions = match users.purges() {
@@ -696,6 +727,7 @@ impl Repairer {
             }
         }
         self.erase_removed();
+        self.erase_closed();
         r
     }
 }

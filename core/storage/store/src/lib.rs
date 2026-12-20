@@ -24,6 +24,7 @@ pub mod repair;
 pub mod shared;
 pub mod spot;
 pub mod stripe;
+pub mod time_evidence;
 
 pub use client::Client;
 

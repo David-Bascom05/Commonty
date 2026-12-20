@@ -46,7 +46,11 @@ run_case() {
     "XDG_CONFIG_HOME=$case_dir/config" "XDG_CACHE_HOME=$case_dir/cache"
     "XDG_CONFIG_DIRS=$case_dir/etc" "XDG_STATE_HOME=$case_dir/state"
     "XDG_RUNTIME_DIR=$case_dir/run" "TMPDIR=$case_dir/tmp" GDK_BACKEND=x11
-    PULSE_SERVER=none "GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX"
+    # where the null sink isn't installed, the sound server tried first is a
+    # socket that isn't there: "none" was a host name, looked up in DNS at
+    # each first play, and a lost reply held the film at its start 5 s at a
+    # time (5, 10 and 20 s first plays, all its pieces in by 100 ms)
+    PULSE_SERVER=unix:/nonexistent "GST_PLUGIN_FEATURE_RANK=fakeaudiosink:MAX"
     # composited, as people's windows are: without it a playing video's frame
     # waits on the page while a pause on the page waits on that frame, and the
     # window hangs (WebKitGTK 2.52 with GStreamer 1.24, 2026-12-17)

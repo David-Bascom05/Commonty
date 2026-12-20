@@ -450,6 +450,12 @@ fn entry_size(e: &Entry) -> usize {
 }
 
 impl Store {
+    // an expired account's way: its key packages go from memory (closing.rs;
+    // the caller deletes `k:<way>`)
+    pub fn forget_way(&mut self, way: &Key) {
+        self.packages.remove(way);
+    }
+
     #[doc(hidden)]
     pub fn set_group_keep(&mut self, n: usize) {
         self.keep = Some(n);

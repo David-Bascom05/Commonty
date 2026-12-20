@@ -62,10 +62,18 @@ impl Service {
         let mut policies = serde_json::Map::new();
         for account in &self.state().signin.accounts {
             let p = policy::current(&self.state().policies, &account.account);
-            let (state, since, deadline) = match p.status {
+            let closed = self.state().closed(&account.account);
+            let (state, since, deadline) = match (p.status, closed) {
+                // closed by its owner: downloads until the deadline, as a
+                // ban's; expired: purged, so the storage Worker and the mail
+                // side drop what they hold (closing.rs)
+                (_, crate::closing::Status::Expired { since, .. }) => ("purged", since, closed.until().unwrap_or(0)),
+                (Status::Active, crate::closing::Status::Closed { since, .. }) => ("export", since, closed.until().unwrap_or(0)),
+                (s, _) => match s {
                 Status::Active => (if is_removed(&self.state().names, &account.account) { "legacy-removed" } else { "active" }, 0, 0),
                 Status::Export { since, deadline } => ("export", since, deadline),
                 Status::Purged { since, deadline } => ("purged", since, deadline),
+                },
             };
             policies.insert(hex::encode(account.storage), json!({ "state": state, "revision": p.revision, "since": since, "deadline": deadline }));
         }

@@ -84,7 +84,7 @@ dependency, (t) target-specific.
 | reed-solomon-simd | storage | erasure coding | **Keep**: data loss |
 | regex | movies-core | parsing film and episode file names | **Keep** |
 | reqwest | app (t desktop) | the release list over the updater's TLS | **Keep**: tauri-plugin-updater brings it anyway (unavoidable with Tauri's updater) |
-| ring | app | Chromecast device auth, rustls provider | **Keep**: crypto |
+| ring | app, control-worker, cli | Chromecast device auth, rustls provider; in cli, the ECDSA P-256 and P-384 checks of build provenance (shared/provenance.rs) | **Keep**: crypto |
 | rsa 0.10 | control-worker, app (d) | RS256 OIDC tokens in the control Worker; a test Chromecast key in the app | **Keep**, 0.10 in both (0.9 had Marvin, RUSTSEC-2023-0071). ring would need its C cross-compiled for the Worker's wasm; ring cannot make RSA keys for the app's test |
 | rustix | storage | `statvfs` | **Keep**: syscalls (storage-retention adds the `net` feature) |
 | rustls, rustls-webpki | app, git-testing, network-testing, storage-net, transport* | TLS, certificate chains | **Keep**: TLS |
@@ -113,6 +113,7 @@ dependency, (t) target-specific.
 | voprf 0.5 | accounts-worker | anonymous allowance tokens: RFC 9497 VOPRF, ristretto255-SHA512 (docs/design/addresses.md, Copies across homes; approved by David 2026-12-20) | **Keep**: crypto; already in the tree through opaque-ke |
 | wasm-bindgen, worker | accounts-worker, control-worker (t wasm) | Cloudflare Workers | **Keep**: unavoidable |
 | windows, windows-sys, windows-future | agent, app*, ci-executor, storage (t Windows) | Windows bindings | **Keep**: platform binding |
+| x509-parser 0.18 | cli | Fulcio's certificates in build provenance (shared/provenance.rs); already resolved through rcgen, no new crate | **Keep**: untrusted-input parser |
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
 | zip | games-runner | mod archives | **Keep**: untrusted archive parser |

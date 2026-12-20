@@ -949,15 +949,45 @@ const COMPUTER_RESTART: &str = "setTimeout(() => { const pill = () => document.q
   new MutationObserver(() => { const p = pill(); if (p && p !== window.__cp.said.at(-1)) window.__cp.said.push(p); }).observe(document.querySelector('.cp-page'), { childList: true, subtree: true, characterData: true });\
   __w.click('.cp-acts button', 'Restart'); window.__cp.clicked = pill(); window.__cp.busy = document.querySelector('.cp-acts button[aria-busy=true]')?.textContent; }, 1600)";
 
-// the scroll's frames, the first half at a wheel's pace, then a fling (px a frame)
-const SCROLL_LOAD: &str = "(() => { window.__sl = null; const sc = document.querySelector('.ph-scroll'); sc.scrollTop = 0; const N = 300; const inv = (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } });\
-  setTimeout(() => inv('walkCpu').then((c0) => { const gaps = []; let y = 0, n = 0, last = 0; const t0 = performance.now();\
-    const step = (t) => { if (n) gaps.push(t - last); last = t; n++; y += n <= N / 2 ? 40 : 120; sc.scrollTop = y; if (n < N) requestAnimationFrame(step); else inv('walkCpu').then((c1) => { window.__sl = { c0, c1, gaps, n, ms: performance.now() - t0, end: sc.scrollTop }; }); };\
-    requestAnimationFrame(step); }), 600); })()";
-const SCROLL_LOAD_OK: &str = "=(() => { const r = window.__sl; if (!r) return false; const g = [...r.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
-  const cpu = r.c0 && r.c1 ? (r.c1.main - r.c0.main) / 1e6 / r.n : null; const all = r.c0 && r.c1 ? (r.c1.all - r.c0.all) / 1e6 / r.n : null;\
-  window.__note = `${r.n} frames to ${Math.round(r.end)} px in ${Math.round(r.ms)} ms; main thread ${cpu === null ? 'not read' : cpu.toFixed(2) + ' ms'} CPU a frame (web process ${all === null ? '-' : all.toFixed(2)} ms); frame gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms, ${g.filter((x) => x > 50).length} over 50 ms`;\
-  return r.end > 20000 && (cpu === null || cpu < 6.5); })()";
+// The Photos scroll (PhotosScrollLoad): `run` scrolls the grid N frames
+// from `from`, the first half at a wheel's pace and the rest a fling (a
+// set distance each frame, so the work is the same however fast the
+// machine), and gives back what the grid did meanwhile (photos.js,
+// tileStats), how often anything asked the page where an element of Photos
+// is (each such read lays the page out again if it changed), the web
+// process's main-thread CPU time a frame (walkCpu) and the frames' gaps
+const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.invoke('photos', { action: { do: d } }),\
+  reads() { let n = 0; const undo = []; const ours = (e) => e instanceof Element && (e.closest('.ph-page') || e.matches?.('.ph-scroll'));\
+    const wrap = (proto, k) => { const d = Object.getOwnPropertyDescriptor(proto, k); if (!d) return; undo.push(() => Object.defineProperty(proto, k, d));\
+      if (d.get) Object.defineProperty(proto, k, { ...d, get() { if (ours(this)) n++; return d.get.call(this); } });\
+      else if (typeof d.value === 'function') Object.defineProperty(proto, k, { ...d, value(...a) { if (ours(this)) n++; return d.value.apply(this, a); } }); };\
+    for (const k of ['clientWidth', 'clientHeight', 'clientTop', 'clientLeft', 'scrollTop', 'scrollLeft', 'scrollHeight', 'scrollWidth', 'getBoundingClientRect', 'getClientRects']) wrap(Element.prototype, k);\
+    for (const k of ['offsetWidth', 'offsetHeight', 'offsetTop', 'offsetLeft', 'offsetParent', 'innerText']) wrap(HTMLElement.prototype, k);\
+    return { count: () => n, stop: () => undo.forEach((f) => f()) }; },\
+  async run(from, N) { const m = await import('./screens/photos/photos.js'); const sc = document.querySelector('.ph-scroll'); sc.scrollTop = from; await new Promise((r) => setTimeout(r, 600));\
+    const s0 = { ...m.tileStats }; const c0 = await this.inv('walkCpu'); const reads = this.reads(); const gaps = []; let y = from, n = 0, last = 0;\
+    await new Promise((done) => { const step = (t) => { if (n) gaps.push(t - last); last = t; n++; y += n <= N / 2 ? 40 : 120; sc.scrollTop = y; if (n < N) requestAnimationFrame(step); else done(); }; requestAnimationFrame(step); });\
+    const read = reads.count(); reads.stop(); const c1 = await this.inv('walkCpu'); const d = Object.fromEntries(Object.keys(s0).map((k) => [k, m.tileStats[k] - s0[k]])); d.inFlightMost = m.tileStats.inFlightMost;\
+    const imgs = [...sc.querySelectorAll('.ph-tile img')].length;\
+    return { n, end: sc.scrollTop - from, gaps, read, imgs, ...d, cpu: c0 && c1 ? (c1.main - c0.main) / 1e6 / N : null }; },\
+};";
+// a short scroll far down with the grid made to decode on the page's
+// thread (the old way), which must show in the counts: the step proves
+// each time that it would catch that. Then the long scroll from the top,
+// which leaves the grid as the steps after it expect (PhotoOpen timed 58
+// ms, not 23, with the old way's tiles on screen)
+const SCROLL_LOAD: &str = "(async () => { window.__sl = null; window.__walkTilesByWindow = true;\
+  let back; try { back = await window.__scroll.run(40000, 60); } finally { window.__walkTilesByWindow = false; } const r = await window.__scroll.run(0, 300); window.__sl = { r, back }; })()";
+// Judged on counts, which are the same on every machine: no tile decoded on
+// the page's thread (the worker does them all), no <img> in the grid, at
+// most one draw a frame, the page asked where its elements are no more
+// than the three reads of each draw, at most 6 decodes at once, no video
+// read ahead in a fling; and the old way caught. CPU time and frame gaps
+// are said, not judged: they are the machine's (2026-12-19: 5.32 and
+// 6.73 ms on two runners at once, against a 6.5 ms limit)
+const SCROLL_LOAD_OK: &str = "=(() => { const x = window.__sl; if (!x) return false; const { r, back } = x; const g = [...r.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
+  window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.byPage} tiles decoded on the page's thread, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; the old way: ${back.byPage} on the page's thread, ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
+  return r.end > 20000 && r.byPage === 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.byPage > 0 && back.imgs > 0; })()";
 
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
@@ -999,12 +1029,8 @@ fn desktop() -> Vec<Step> {
         // a fling at 50 photos a second for two seconds: no tile on screen
         // without its picture, and drawing never takes a frame
         s("PhotosFling", "(() => { window.__flung = false; window.__photos.blank = 0; window.__photos.drawMax = 0; const sc = document.querySelector('.ph-scroll'); const per = 50 / (sc.querySelectorAll('.ph-row')[0].children.length || 6) * sc.querySelector('.ph-tile').offsetHeight; const t0 = performance.now(); const step = () => { const t = performance.now() - t0; sc.scrollTop = t * per / 1000; if (t < 2000) requestAnimationFrame(step); else window.__flung = true; }; requestAnimationFrame(step); })()", "=(window.__note = `${window.__photos.blank} blank, longest draw ${window.__photos.drawMax.toFixed(1)} ms`) && window.__flung && window.__photos.blank === 0 && window.__photos.drawMax < 16"),
-        // a long scroll through thousands of photos, a steady wheel's pace
-        // then a fast fling, a set distance each frame: the web process's
-        // main thread works under 6.5 ms of its own CPU time a frame on
-        // average (its schedstat, walkCpu: the same on an idle runner as on
-        // a laptop busy with builds, whose share of a core shrinks). The
-        // frames' wall times are said, not judged: they are the machine's
+        // a long scroll through thousands of photos, judged on what the
+        // grid did, the same on every machine (SCROLL_LOAD_OK)
         s("PhotosScrollLoad", SCROLL_LOAD, SCROLL_LOAD_OK),
         // a plain click on the photo on screen farthest from its middle, the
         // last the grid gets ready: no hover, as on a phone
@@ -1059,8 +1085,8 @@ fn desktop() -> Vec<Step> {
         // the controls, a pause holds, the sound mutes and keeps its level,
         // no TV shows nothing, subtitles show and leave the sound alone, and
         // where it stopped comes back as Continue watching and Resume
-        s("PlayerOpen", r#"(() => { const q = (x) => document.querySelector(x); if (!window.__append) { window.__append = SourceBuffer.prototype.appendBuffer; SourceBuffer.prototype.appendBuffer = function (d) { window.__sb = this; window.__piece = d; return window.__append.call(this, d); }; } window.__mv = { p: () => q('.mv-player'), v: () => q('.mv-player video'), b: (l) => q(`.mv-player [aria-label="${l}"]`), card: (sel) => q(`${sel} .mv-card[data-id="00000000000000000000000000000009"]`) }; window.__movies.play = -1; __mv.card('.mv-shelf').click(); setTimeout(() => [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play').click(), 800); })()"#,
-            r#"=(window.__note = `film starts ${Math.round(window.__movies.play)} ms (${JSON.stringify(window.__movies.stages ?? {})}), ${__mv.v()?.videoWidth}x${__mv.v()?.videoHeight} ${document.querySelector('.mv-player .mv-note')?.textContent ?? ''}`) && __mv.v()?.currentTime > 2 && !__mv.v().paused && __mv.v().videoWidth > 0 && __mv.b('Play on a TV').hidden && !document.querySelector('.mv-player .mv-note').textContent"#),
+        s("PlayerOpen", r#"(() => { const q = (x) => document.querySelector(x); if (!window.__append) { window.__append = SourceBuffer.prototype.appendBuffer; SourceBuffer.prototype.appendBuffer = function (d) { window.__sb = this; window.__piece = d; return window.__append.call(this, d); }; } window.__mv = { p: () => q('.mv-player'), v: () => q('.mv-player video'), b: (l) => q(`.mv-player [aria-label="${l}"]`), card: (sel) => q(`${sel} .mv-card[data-id="00000000000000000000000000000009"]`) }; window.__movies.play = -1; __mv.card('.mv-shelf').click(); setTimeout(() => { [...document.querySelectorAll('.mv-t-actions button')].find((b) => b.textContent === 'Play').click(); const t0 = performance.now(), log = window.__mvOpenLog = []; const look = () => { const v = __mv.v(); if (!v || log.length >= 40 || window.__movies.play >= 0) return; const b = v.buffered, r = []; for (let i = 0; i < b.length; i++) r.push(`${b.start(i).toFixed(3)}-${b.end(i).toFixed(1)}`); log.push(`${Math.round(performance.now() - t0)}:r${v.readyState}n${v.networkState}${v.paused ? 'p' : ''}${v.seeking ? 's' : ''}@${v.currentTime.toFixed(3)}[${r.join(',')}]f${v.getVideoPlaybackQuality?.().totalVideoFrames}v${v.webkitVideoDecodedByteCount}a${v.webkitAudioDecodedByteCount}`); setTimeout(look, 500); }; look(); }, 800); })()"#,
+            r#"=(window.__note = `film starts ${Math.round(window.__movies.play)} ms (${JSON.stringify(window.__movies.stages ?? {})}), ${__mv.v()?.videoWidth}x${__mv.v()?.videoHeight} ${document.querySelector('.mv-player .mv-note')?.textContent ?? ''}${window.__movies.play < 0 || window.__movies.play > 1000 ? ' waited: ' + (window.__mvOpenLog ?? []).join(' ') : ''}`) && __mv.v()?.currentTime > 2 && !__mv.v().paused && __mv.v().videoWidth > 0 && __mv.b('Play on a TV').hidden && !document.querySelector('.mv-player .mv-note').textContent"#),
         s("PlayerBuffered", "", r#"=(() => { const w = (c) => parseFloat(document.querySelector(`.mv-bar .${c}`).style.width); window.__note = `played ${w('played').toFixed(1)}%, here ${w('buffered').toFixed(1)}%`; return w('buffered') > w('played') + 0.3; })()"#),
         s("PlayerIdle", "", r#"=__mv.p().classList.contains('idle') && getComputedStyle(document.querySelector('.mv-controls')).opacity === '0' && getComputedStyle(__mv.p()).cursor === 'none' && !__mv.v().paused"#),
         s("PlayerWake", r#"__mv.p().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 400, clientY: 300 }))"#,
@@ -1089,14 +1115,15 @@ fn desktop() -> Vec<Step> {
         // waits for data, and the picture keeps its clock
         s("PlayerSmooth", r#"(() => { const v = __mv.v(); window.__mvSmooth = { at: v.currentTime, t: performance.now(), waiting: window.__mvStats.waiting }; })()"#,
             r#"=(() => { const v = __mv.v(), s = window.__mvSmooth, q = v.getVideoPlaybackQuality?.(); const ran = (performance.now() - s.t) / 1000, went = v.currentTime - s.at; window.__note = `${went.toFixed(2)} s played in ${ran.toFixed(2)} s, ${window.__mvStats.waiting - s.waiting} waits, frames ${q?.totalVideoFrames} dropped ${q?.droppedVideoFrames}`; return ran > 8 && went > ran - 1 && window.__mvStats.waiting === s.waiting; })()"#),
-        // a seek on the bar past what is here, the pieces coming as from a
-        // box over a home's Wi-Fi: it lands once, on the keyframe its stream
-        // starts from, and the first picture there and one a second and a
-        // half on are the film's own frames (PSNR against ffmpeg's whole
-        // decode of them), never blocks or another frame than asked (a
-        // 1080p film rushed from a keyframe ten seconds back showed both)
-        s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), out = (t) => { const b = v.buffered; for (let i = 0; i < b.length; i++) if (b.start(i) - 5 <= t && t <= b.end(i) + 5) return false; return t > 10 && t < v.duration - 30; }; window.__mvClean = null; const grab = async () => { const w = v.videoWidth, h = v.videoHeight, c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.drawImage(v, 0, 0, w, h); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); const to = [v.currentTime + 50, v.currentTime - 50, 30, v.duration - 40].find(out); const t0 = performance.now(), bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(to)); bar.dispatchEvent(new Event('input', { bubbles: true })); for (let i = 0; i < 300 && (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - to) > 15); i++) await pause(50); const landed = performance.now() - t0; await pause(300); const first = await grab(); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); const later = await grab(); await __w.world({ boxLink: false }); __mv.b('Play').click(); window.__mvClean = { to, landed, first, later }; })().catch((e) => { __w.world({ boxLink: false }); window.__errors.push('walk: ' + e); })"#,
-            r#"=(window.__note = window.__mvClean && `seek to ${window.__mvClean.to.toFixed(1)} landed in ${Math.round(window.__mvClean.landed)} ms; first picture ${window.__mvClean.first.psnr.toFixed(1)} dB at ${window.__mvClean.first.at.toFixed(2)} (${window.__mvClean.first.tried}), 1.5 s on ${window.__mvClean.later.psnr.toFixed(1)} dB at ${window.__mvClean.later.at.toFixed(2)}`) && window.__mvClean.first.psnr >= 30 && window.__mvClean.later.psnr >= 30 && !__mv.v().paused"#),
+        // a seek on the bar past what is here (the middle of the longest
+        // stretch not here), the pieces coming as from a box over a home's
+        // Wi-Fi: it lands where asked, and the first picture there and one a
+        // second and a half on are the film's own frames (PSNR against
+        // ffmpeg's whole decode of them). Each stage is timed and said, and
+        // the note never throws: a target that could not be found and a
+        // check that threw once read as a bare "did not hold" (#319)
+        s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), c = window.__mvClean = { stage: 'start', from: v.currentTime, t0: performance.now(), ms: {} }; const mark = (stage) => { c.stage = stage; c.ms[stage] = Math.round(performance.now() - c.t0); }; try { const len = v.duration; let spans = [[10, len - 30]]; for (let i = 0; i < v.buffered.length; i++) { const [a, b] = [v.buffered.start(i) - 5, v.buffered.end(i) + 5]; spans = spans.flatMap(([x, y]) => [[x, Math.min(y, a)], [Math.max(x, b), y]]).filter(([x, y]) => y - x > 1); } const span = spans.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!span) { const r = []; for (let i = 0; i < v.buffered.length; i++) r.push(`${v.buffered.start(i).toFixed(1)}-${v.buffered.end(i).toFixed(1)}`); throw new Error(`no place past what is here (length ${len}, here ${r.join(',')}, ready ${v.readyState}, network ${v.networkState}, players ${document.querySelectorAll('video').length})`); } c.to = (span[0] + span[1]) / 2; const grab = async (k) => { const w = v.videoWidth, h = v.videoHeight, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); mark(`${k} drawing`); g.drawImage(v, 0, 0, w, h); mark(`${k} drawn`); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); mark(`${k} read`); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; mark(`${k} asking`); return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); mark('seek'); c.ev = []; const evs = ['seeking', 'seeked', 'timeupdate', 'waiting', 'playing', 'pause', 'play', 'canplay']; const on = (e) => { if (c.ev.length < 40) c.ev.push(`${Math.round(performance.now() - c.t0)}${e.type[0]}${e.type[1]}${v.currentTime.toFixed(2)}`); }; evs.forEach((e) => v.addEventListener(e, on)); setTimeout(() => evs.forEach((e) => v.removeEventListener(e, on)), 6000); const bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(c.to)); bar.dispatchEvent(new Event('input', { bubbles: true })); while (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - c.to) > 15) await pause(50); mark('landed'); c.land = { now: v.currentTime }; await pause(300); c.first = await grab('first'); mark('first'); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); c.later = await grab('later'); mark('later'); await __w.world({ boxLink: false }); __mv.b('Play').click(); mark('done'); } catch (e) { c.stage = `threw at ${c.stage}: ${e}`; __w.world({ boxLink: false }); } })()"#,
+            r#"=(() => { const c = window.__mvClean, f = (r) => r ? `${r.psnr.toFixed(1)} dB at ${r.at.toFixed(2)} (${r.tried})` : 'none'; window.__note = c && `${c.stage} (${Object.entries(c.ms).map(([k, x]) => k + ' ' + x).join(', ')}): from ${c.from?.toFixed(1)} to ${c.to?.toFixed(1)}, landed at ${c.land?.now?.toFixed(2)}, events ${(c.ev ?? []).join(' ')}, first picture ${f(c.first)}, 1.5 s on ${f(c.later)}`; return c?.stage === 'done' && c.first.psnr >= 30 && c.later.psnr >= 30 && !__mv.v().paused; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
@@ -1618,7 +1645,7 @@ pub fn run(app: tauri::AppHandle) {
              window.addEventListener('unhandledrejection', (e) => window.__errors.push('rejected: ' + String(e.reason)));\
              document.addEventListener('securitypolicyviolation', (e) => window.__errors.push('content policy: ' + e.violatedDirective + ' ' + e.blockedURI));\
              for (const k of ['error', 'warn']) {{ const f = console[k]; console[k] = (...a) => {{ window.__errors.push('console.' + k + ': ' + a.join(' ')); f.apply(console, a); }}; }}\
-             {HELPERS}{LAYOUT}"
+             {HELPERS}{SCROLL_KIT}{LAYOUT}"
         ));
         let _ = w.set_size(tauri::LogicalSize::new(1280.0, 800.0));
         std::thread::sleep(Duration::from_millis(800));
@@ -1868,8 +1895,8 @@ fn walk_import(on: bool) {
 
 // The CPU time the window's web process has had, in ns: its main thread
 // (the page's scripts, style, layout and paint) and all its threads. Read
-// by PhotosScrollLoad around a scroll, so its budget is the thread's own
-// work, the same on an idle machine as on one busy with builds. Null where
+// by PhotosScrollLoad around a scroll and said beside its counts: the
+// thread's own work, not judged (it varies by machine). Null where
 // it cannot be read (not Linux, or no such process seen). The busiest,
 // should there be more than one
 fn web_cpu() -> Value {

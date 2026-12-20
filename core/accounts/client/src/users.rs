@@ -1037,6 +1037,26 @@ impl Users {
         self.policy_act(account, by, target, commonty_accounts_core::policy::Change::Extend { deadline })
     }
 
+    // Closing the account (docs/design/accounts.md, Closing an account):
+    // signed by its recovery key, the root in force; a device's key is
+    // refused. For 90 days it can be restored, then it expires
+    pub fn close_account(&self, account: &Key, root: &dyn Speaker) -> Result<(), String> {
+        self.closing_act(account, root, commonty_accounts_worker::closing::Change::Close)
+    }
+
+    // a closed account opened again, within its 90 days: by the recovery key
+    // or any way of the account that may grant
+    pub fn restore_account(&self, account: &Key, by: &dyn Speaker) -> Result<(), String> {
+        self.closing_act(account, by, commonty_accounts_worker::closing::Change::Restore)
+    }
+
+    fn closing_act(&self, account: &Key, by: &dyn Speaker, change: commonty_accounts_worker::closing::Change) -> Result<(), String> {
+        let st = self.state()?;
+        let seq = commonty_accounts_worker::closing::current(&st.closing, account).revision.saturating_add(1);
+        let act = Act::Closing(commonty_accounts_worker::closing::Entry { account: *account, by: by.public(), seq, change, at: 0 });
+        self.submit(vec![self.signed(&act, by)], json!({})).map(|_| ())
+    }
+
     pub fn purge_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String> {
         let at = self.info()?["now"].as_u64().ok_or("users service omitted its time")?;
         self.policy_act(account, by, target, commonty_accounts_core::policy::Change::Purge { at })

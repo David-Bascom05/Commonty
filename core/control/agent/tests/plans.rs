@@ -30,6 +30,7 @@ fn config() -> Config {
         endpoint: "https://control.invalid".into(),
         box_name: "box".into(),
         release_keys: vec![],
+        provenance: None,
         contracts: vec![ServiceContract {
             schema: 2,
             id: 1,

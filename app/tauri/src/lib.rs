@@ -43,6 +43,8 @@ mod e2e_git;
 mod e2e_org;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
+#[cfg(all(test, unix))]
+mod e2e_close;
 mod net;
 mod online;
 mod oslock;

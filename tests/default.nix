@@ -577,6 +577,8 @@ in
 
   # the admin's command and the box agent: their unit tests
   cli = pkgs.callPackage ../core/cli/package.nix { runTests = true; };
+  # GitHub's build provenance as boxes and the controller check it
+  provenance = pkgs.callPackage ../core/updates/provenance/package.nix { };
   # the app's crates' tests on Linux, and its configuration audit
   # (the sign-in test runs the admin's command beside the app's devices)
   app = pkgs.callPackage ../app/package.nix {

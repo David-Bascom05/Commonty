@@ -39,6 +39,8 @@ deploys=$(
     find workers core -name wrangler.toml -not -path '*/node_modules/*'
     find workers core -name deploy.sh -not -path '*/node_modules/*'
     grep -rl 'api.cloudflare.com/client/v4/accounts/{}/workers/scripts' core/cli/src || true
+    # the release train's deploys (fleet/workers.json)
+    echo .github/release/workers.py
   } | sort -u
 )
 for file in $deploys; do

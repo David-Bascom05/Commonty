@@ -165,7 +165,7 @@ impl Engine {
                     reports: previous.as_ref().map_or(0, |n| n.reports),
                 },
             );
-            crate::deployment::admit(e, &deployment.release_keys, installed, m.id, now)?;
+            crate::deployment::admit(e, &deployment.release_keys, deployment.provenance.as_ref(), installed, m.id, now)?;
             let node = e.state.nodes.get_mut(&m.id).ok_or("box missing")?;
             if node.capabilities != m.capabilities || node.architecture != m.architecture {
                 return Err(

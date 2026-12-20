@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""The release train's rules: python3 -m unittest discover -s .github/release -p 'test_*.py'"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gate  # noqa: E402
+import workers  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+REV = "c" * 40
+
+
+def load_os():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("boxes", os.path.join(os.path.dirname(os.path.abspath(__file__)), "boxes.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run(path, number, status="completed", conclusion="success", **over):
+    r = {"path": path, "head_sha": REV, "event": "push", "head_branch": "main",
+         "head_repository": {"full_name": gate.REPO}, "repository": {"full_name": gate.REPO},
+         "check_suite_id": number * 10, "run_number": number, "run_attempt": 1,
+         "status": status, "conclusion": conclusion}
+    r.update(over)
+    return r
+
+
+def check_run(name, suite, status="completed", conclusion="success"):
+    return {"name": name, "head_sha": REV, "check_suite": {"id": suite}, "status": status, "conclusion": conclusion}
+
+
+def facts():
+    names = ["app-required", "os-required", "proofs-required", "cargo-deny"]
+    return {
+        "branch": {"protected": True, "protection": {"required_status_checks": {
+            "contexts": names, "checks": [{"context": n, "app_id": 15368} for n in names]}}},
+        "tags": [{"ref": "refs/tags/main-old"}],
+        "compared": {"status": "ahead"},
+        "runs": [run(p, i + 1) for i, p in enumerate(gate.FLOOR)],
+        "check_runs": [check_run(n, (i + 1) * 10) for i, n in enumerate(names)],
+    }
+
+
+class Gate(unittest.TestCase):
+    def test_every_required_check_passed_on_its_push_to_main(self):
+        self.assertIsNone(gate.judge(facts(), REV))
+
+    def test_pending_failed_cancelled_or_missing_refuse(self):
+        for status, conclusion in [("in_progress", None), ("queued", None), ("completed", "failure"),
+                                   ("completed", "cancelled"), ("completed", "skipped")]:
+            f = facts()
+            f["check_runs"][1] = check_run("os-required", 20, status, conclusion)
+            self.assertIsNotNone(gate.judge(f, REV), (status, conclusion))
+            f = facts()
+            f["runs"][0] = run(gate.FLOOR[0], 1, status, conclusion)
+            self.assertIsNotNone(gate.judge(f, REV), (status, conclusion))
+        f = facts()
+        f["check_runs"].pop()
+        self.assertIn("cargo-deny: no run", gate.judge(f, REV))
+
+    def test_a_pull_requests_or_a_forks_run_does_not_count(self):
+        for over in [{"event": "pull_request"}, {"head_branch": "other"}, {"event": "workflow_dispatch"},
+                     {"head_repository": {"full_name": "someone/Commonty"}}, {"head_sha": "d" * 40}]:
+            f = facts()
+            f["runs"] = [run(p, i + 1, **over) for i, p in enumerate(gate.FLOOR)]
+            self.assertIsNotNone(gate.judge(f, REV), over)
+        # a required check that passed in another suite (a pull request's)
+        f = facts()
+        f["check_runs"][0] = check_run("app-required", 999)
+        self.assertIsNotNone(gate.judge(f, REV))
+
+    def test_the_newest_run_of_a_workflow_decides(self):
+        f = facts()
+        f["runs"].append(run(gate.FLOOR[0], 50, "completed", "failure"))
+        self.assertIsNotNone(gate.judge(f, REV))
+        f = facts()
+        f["runs"].insert(0, run(gate.FLOOR[0], 0, "completed", "failure"))
+        self.assertIsNone(gate.judge(f, REV))
+
+    def test_only_a_commit_on_main_with_protection(self):
+        f = facts()
+        f["compared"] = {"status": "diverged"}
+        self.assertIn("not on main", gate.judge(f, REV))
+        f = facts()
+        f["tags"].append({"ref": "refs/tags/main"})
+        self.assertIsNotNone(gate.judge(f, REV))
+        f = facts()
+        f["branch"] = {"protected": False}
+        with self.assertRaises(gate.Refused):
+            gate.judge(f, REV)
+
+    def test_a_commit_id_is_whole(self):
+        with self.assertRaises(gate.Refused):
+            gate.check(None, "abc; rm -rf /")
+
+
+class OsPlan(unittest.TestCase):
+    def setUp(self):
+        self.m = load_os()
+        self.release = {"counter": 9, "created": 1000, "boxes": {"a": {}, "b": {}}}
+
+    def test_once_a_night(self):
+        go, why = self.m.decide(self.release, 1000 + 3600, 20, True, {}, {})
+        self.assertFalse(go)
+        self.assertIn("1 h ago", why)
+
+    def test_nothing_changed_for_boxes_is_no_release(self):
+        same = {"a": "/nix/store/x", "b": "/nix/store/y"}
+        self.assertFalse(self.m.decide(self.release, 10**6, 20, True, same, dict(same))[0])
+        go, why = self.m.decide(self.release, 10**6, 20, True, same, {"a": "/nix/store/x", "b": "/nix/store/z"})
+        self.assertTrue(go)
+        self.assertIn("b", why)
+        self.assertTrue(self.m.decide(self.release, 10**6, 20, True, same, {"a": "/nix/store/x"})[0])
+
+    def test_boxes_that_do_not_trust_the_key_get_nothing_signed_with_it(self):
+        go, why = self.m.decide(self.release, 10**6, 20, False, {}, {"a": "1"})
+        self.assertFalse(go)
+        self.assertIn("do not trust the CD key", why)
+
+
+class Declaration(unittest.TestCase):
+    def setUp(self):
+        self.declared, self.fleet = workers.load(REPO)
+
+    def test_every_worker_says_where_its_code_is_and_how_to_tell_it_answers(self):
+        for name, w in self.declared["workers"].items():
+            self.assertTrue(w.get("health"), name)
+            self.assertTrue("build" in w or w.get("modules"), name)
+            for m in w.get("modules", []):
+                self.assertTrue(os.path.isfile(os.path.join(REPO, m["path"])), m["path"])
+            names = [b["name"] for b in w["bindings"]] + w["secrets"]
+            self.assertEqual(len(names), len(set(names)), name)
+            self.assertNotIn(workers.DEPLOYED, names)
+            for spec in w["bindings"]:
+                if spec["type"] == "plain_text":
+                    sources = [k for k in ("text", "fleet", "boxes", "keep", "version") if k in spec]
+                    self.assertEqual(len(sources), 1, (name, spec["name"]))
+                if "fleet" in spec:
+                    self.assertIn(spec["fleet"], self.fleet, (name, spec["name"]))
+
+    def test_every_binding_resolves_from_the_repository(self):
+        live = {"text": json.dumps({"release_keys": [], "admin_keys": [], "pins": ["kept"]}), "destination_address": "x@y"}
+        for name, w in self.declared["workers"].items():
+            for spec in w["bindings"]:
+                if spec.get("version"):
+                    continue
+                sent, decided = workers.resolve(spec, self.fleet, REPO, live)
+                self.assertEqual(sent["name"], spec["name"])
+                self.assertNotIn("destination_address", decided)
+
+    def test_kept_values_never_come_from_nowhere(self):
+        spec = {"type": "send_email", "name": "MAIL", "keep": ["destination_address"]}
+        with self.assertRaises(workers.Refused):
+            workers.resolve(spec, self.fleet, REPO, None)
+        with self.assertRaises(workers.Refused):
+            workers.resolve(spec, self.fleet, REPO, {"type": "send_email", "name": "MAIL"})
+
+    def test_deployment_keeps_its_pins_and_takes_its_keys_from_fleet_json(self):
+        spec = {"type": "plain_text", "name": "DEPLOYMENT", "keep": ["text"], "json_fleet": {"release_keys": "releaseKeys"}}
+        live = {"text": json.dumps({"control": 1, "release_keys": ["old"], "pins": [{"home": "kept"}]})}
+        sent, decided = workers.resolve(spec, self.fleet, REPO, live)
+        doc = json.loads(sent["text"])
+        self.assertEqual(doc["release_keys"], self.fleet["releaseKeys"])
+        self.assertEqual(doc["pins"], [{"home": "kept"}])
+        self.assertEqual(list(doc), ["control", "release_keys", "pins"])
+        self.assertNotIn("text", decided)
+
+    def test_cis_release_key_reaches_no_worker_that_cannot_check_provenance(self):
+        ci = [" ".join(k.split()[:2]) for k in self.fleet["releaseProvenance"]["keys"]]
+        self.assertTrue(ci)
+        self.assertFalse(any(" ".join(k.split()[:2]) in ci for k in self.fleet["releaseKeysPeople"]))
+        for name, w in self.declared["workers"].items():
+            for spec in w["bindings"]:
+                fields = [spec.get("fleet")] + list(spec.get("json_fleet", {}).values())
+                self.assertNotIn("releaseKeys", fields, (name, spec["name"]))
+                self.assertNotEqual(spec.get("fleet"), "releaseKeysCi", (name, spec["name"]))
+                if spec.get("fleet") == "releaseProvenance":
+                    # the alerts Worker, which takes CI's releases only as the train announced them
+                    self.assertEqual((name, spec["name"]), ("alerts", "CI_RELEASE_RULE"))
+        # the controller gets CI's rule whole, which it checks provenance with
+        dep = next(s for s in self.declared["workers"]["controller"]["bindings"] if s["name"] == "DEPLOYMENT")
+        self.assertEqual(dep["json_fleet"]["provenance"], "releaseProvenance")
+
+    def test_fleet_lists_join_by_line(self):
+        spec = {"type": "plain_text", "name": "K", "fleet": "adminKeys", "end": "\n"}
+        sent, _ = workers.resolve(spec, {"adminKeys": ["a", "b"]}, REPO, None)
+        self.assertEqual(sent["text"], "a\nb\n")
+
+    def test_box_keys(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "fleet/boxes"))
+            for n, k in [("b", "K2\n"), ("a", "K1")]:
+                with open(os.path.join(d, f"fleet/boxes/{n}.key"), "w") as f:
+                    f.write(k)
+            self.assertEqual(workers.box_keys(d), '{"a":{"tpm":"K1"},"b":{"tpm":"K2"}}')
+
+    def test_migrations_only_from_the_tag_cloudflare_has(self):
+        w = {"migrations": [{"tag": "v1", "new_sqlite_classes": ["A"]}, {"tag": "v2", "new_sqlite_classes": ["B"]}]}
+        self.assertIsNone(workers.migrations(w, "v2"))
+        self.assertEqual(workers.migrations(w, "v1"), {"old_tag": "v1", "new_tag": "v2", "steps": [{"new_sqlite_classes": ["B"]}]})
+        self.assertEqual(len(workers.migrations(w, None)["steps"]), 2)
+        with self.assertRaises(workers.Refused):
+            workers.migrations(w, "v9")
+
+    def test_the_digest_follows_code_and_repository_settings_only(self):
+        w = self.declared["workers"]["unlock"]
+        files = [("worker.js", b"x", "application/javascript+module")]
+        one = workers.digest(w, files, [{"name": "A", "text": "1"}])
+        self.assertEqual(one, workers.digest(w, list(files), [{"name": "A", "text": "1"}]))
+        self.assertNotEqual(one, workers.digest(w, [("worker.js", b"y", files[0][2])], [{"name": "A", "text": "1"}]))
+        self.assertNotEqual(one, workers.digest(w, files, [{"name": "A", "text": "2"}]))
+
+    def test_the_train_keeps_no_logs(self):
+        # tests/no-addresses.sh reads the same words in every deploy
+        with open(os.path.join(REPO, ".github/release/workers.py")) as f:
+            text = f.read().replace(" ", "")
+        self.assertIn('"observability":{"enabled":False}', text)
+        self.assertIn('"logpush":False', text)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class Workflow(unittest.TestCase):
+    """What the threat list asks of release.yml (docs/design/repository-ci.md)"""
+
+    def setUp(self):
+        with open(os.path.join(REPO, ".github/workflows/release.yml")) as f:
+            self.text = f.read()
+        self.lines = self.text.splitlines()
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        import re
+
+        uses = [l.split("uses:", 1)[1].strip() for l in self.lines if "uses:" in l and not l.strip().startswith("#")]
+        self.assertTrue(uses)
+        for u in uses:
+            self.assertRegex(u, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}(\s|$)", u)
+        self.assertFalse(re.search(r"uses:\s*\./", self.text), "no local actions: they come from the commit built")
+
+    def test_no_pull_request_trigger_and_no_permissions_by_default(self):
+        on = self.text[self.text.index("\non:") : self.text.index("\npermissions:")]
+        self.assertNotIn("pull_request", on)
+        self.assertNotIn("push:", on)
+        self.assertIn("\npermissions: {}\n", self.text)
+
+    def test_only_the_two_jobs_that_need_them_name_the_secrets_environment(self):
+        import re
+
+        jobs = re.split(r"\n  (?=[a-z][\w-]*:\n)", self.text[self.text.index("\njobs:") :])
+        named = sorted(j.split(":", 1)[0] for j in jobs if "environment: release" in j)
+        self.assertEqual(named, ["os", "workers"])
+        for j in jobs:
+            if "secrets." in j:
+                self.assertIn("environment: release", j)
+
+    def test_no_expression_is_written_into_a_shell_script(self):
+        inside, indent = False, 0
+        for n, line in enumerate(self.lines, 1):
+            stripped = line.lstrip()
+            depth = len(line) - len(stripped)
+            if inside and stripped and depth <= indent:
+                inside = False
+            if inside:
+                self.assertNotIn("${{", line, f"release.yml line {n}: an expression in a script; pass it through env")
+            if stripped.startswith("run:") or stripped.startswith("- run:"):
+                inside, indent = True, depth
+                self.assertNotIn("${{", line, f"release.yml line {n}")
+
+    def test_the_train_waits_for_every_floor_workflow(self):
+        for path in gate.FLOOR:
+            with open(os.path.join(REPO, path)) as f:
+                name = next(l.split(":", 1)[1].strip() for l in f if l.startswith("name:"))
+            self.assertIn(name, self.text[: self.text.index("types: [completed]")], path)
+
+    def test_boxes_check_what_the_workflow_attests(self):
+        """fleet.json's provenance rule names this very workflow, trigger and environment"""
+        with open(os.path.join(REPO, "fleet/fleet.json")) as f:
+            p = json.load(f)["releaseProvenance"]
+        self.assertEqual(p["workflow"], "https://github.com/David-Bascom05/Commonty/.github/workflows/release.yml")
+        self.assertEqual(p["ref"], "refs/heads/main")
+        self.assertEqual(p["triggers"], ["schedule"])
+        self.assertEqual(p["environment"], "release")
+        self.assertIn("attest-build-provenance", self.text)
+        self.assertIn("schedule:", self.text)

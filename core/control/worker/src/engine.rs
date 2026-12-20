@@ -1331,6 +1331,26 @@ impl Engine {
             for b in e.fleet.drop_banned(accounts, now, &tagger(signer)) {
                 e.apply_registry(&b)?;
             }
+            // a closed account's computers go to Trash; restored, back;
+            // expired, purged after 90 days of this controller's clock and
+            // the boxes' signed time (accounts.md, Closing an account)
+            for c in &accounts.closing {
+                use commonty_accounts_worker::closing::Status;
+                match c.status {
+                    Status::Open => e.compute.reopen_owner(&c.account, now),
+                    Status::Closed { index, .. } => e.compute.close_owner(&c.account, index, now),
+                    Status::Expired { index, .. } => {
+                        e.compute.close_owner(&c.account, index, now);
+                        e.compute.purge_owner(&c.account, now);
+                    }
+                }
+            }
+            // a ban's terminal purge: its computers purged at once
+            for p in &accounts.policies {
+                if matches!(p.status, commonty_accounts_core::policy::Status::Purged { .. }) {
+                    e.compute.purge_banned(&p.account, now);
+                }
+            }
             e.state.authority_until = e.state.authority_until.max(until);
             let canceled: Vec<_> = e.state.jobs.iter()
                 .filter(|(_, j)| !matches!(j.status, JobStatus::Accepted | JobStatus::Canceled))
@@ -1859,4 +1879,61 @@ impl Engine {
 /// The owner tagger, keyed from this controller's signing seed.
 pub fn tagger(signer: &SigningKey) -> crate::fleet::Tagger {
     crate::fleet::Tagger::new(&signer.to_bytes())
+}
+
+#[cfg(test)]
+mod closing_tests {
+    use super::*;
+    use crate::compute::tests::{ask, cand};
+    use crate::compute::Done;
+    use commonty_accounts_core::policy::{Policy, Status as Ban};
+    use commonty_accounts_worker::closing::{Closing, Status, CLOSE_SECONDS};
+
+    // what box 4 is asked from `from` on, each as (do, closed)
+    fn sent(e: &Engine, from: usize) -> Vec<(String, bool)> {
+        e.compute.boxes["4"].waiting[from..].iter().map(|w| {
+            let v: serde_json::Value = serde_json::from_str(&w.order).unwrap();
+            (v["do"].as_str().unwrap().to_string(), v["closed"] == true)
+        }).collect()
+    }
+
+    fn all_done(e: &mut Engine) {
+        let done: Vec<Done> = e.compute.boxes["4"].waiting.iter().map(|w| Done { seq: w.seq, error: None, unknown: false }).collect();
+        for chunk in done.chunks(crate::compute::MOST_DONE) {
+            e.compute.outcomes(4, chunk).unwrap();
+        }
+    }
+
+    // The users log's word reaches the computers: a ban's purge at once,
+    // through its own path and no close; a close to Trash; an expired close
+    // purged only once this controller saw the close 90 days ago by its own
+    // clock, whatever the log's times say
+    #[test]
+    fn closes_and_ban_purges_reach_the_computers() {
+        let signer = SigningKey::from_bytes(&[250; 32]);
+        let mut e = Engine::new(1, 100).unwrap();
+        let (ann, bob) = ([1u8; 32], [2u8; 32]);
+        e.compute.create(&ann, "ann", &ask("0123456789abcdef", "dev"), &cand(4, false, true), 100).unwrap();
+        e.compute.create(&bob, "bob", &ask("1123456789abcdef", "dev"), &cand(4, false, true), 100).unwrap();
+        all_done(&mut e);
+        let mut st = Accounts::new([6; 32]);
+        st.policies.push(Policy { account: bob, revision: 2, status: Ban::Purged { since: 50, deadline: 60 } });
+        let n = e.compute.boxes["4"].waiting.len();
+        e.accounts_changed("f", &st, 1, 200, 800, &signer).unwrap();
+        assert_eq!(sent(&e, n), vec![("delete".into(), false), ("purge".into(), false)], "bob's at once");
+        all_done(&mut e);
+        assert!(!e.compute.kept.contains_key("1123456789abcdef"));
+        // ann closed long ago by the log, seen here only now (at 300)
+        st.closing.push(Closing { account: ann, revision: 1, status: Status::Closed { since: 0, index: 7 } });
+        let n = e.compute.boxes["4"].waiting.len();
+        e.accounts_changed("f", &st, 2, 300, 900, &signer).unwrap();
+        assert_eq!(sent(&e, n), vec![("delete".into(), false)]);
+        all_done(&mut e);
+        st.closing[0].status = Status::Expired { since: 0, index: 7, at: CLOSE_SECONDS };
+        let n = e.compute.boxes["4"].waiting.len();
+        e.accounts_changed("f", &st, 3, 300 + CLOSE_SECONDS - 1, 900 + CLOSE_SECONDS, &signer).unwrap();
+        assert!(sent(&e, n).is_empty(), "not before 90 days of this controller's clock");
+        e.accounts_changed("f", &st, 4, 300 + CLOSE_SECONDS, 900 + CLOSE_SECONDS, &signer).unwrap();
+        assert_eq!(sent(&e, n), vec![("purge".into(), true)]);
+    }
 }

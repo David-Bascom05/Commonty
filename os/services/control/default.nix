@@ -31,7 +31,16 @@ let
   } // cfg.settings // {
     schema = 2;
     box_name = config.networking.hostName;
-    release_keys = config.commonty.fleet.releaseKeys;
+    # people's keys only: CI's are taken only with build provenance
+    release_keys = lib.filter (
+      k:
+      !(lib.elem (lib.concatStringsSep " " (lib.take 2 (lib.splitString " " k))) (
+        map (c: lib.concatStringsSep " " (lib.take 2 (lib.splitString " " c))) (
+          if config.commonty.fleet.releaseProvenance == null then [ ] else config.commonty.fleet.releaseProvenance.keys
+        )
+      ))
+    ) config.commonty.fleet.releaseKeys;
+    provenance = config.commonty.fleet.releaseProvenance;
     contracts = cfg.contracts;
     capabilities = lib.sort builtins.lessThan (lib.unique cfg.capabilities);
     architecture = pkgs.stdenv.hostPlatform.parsed.cpu.name;

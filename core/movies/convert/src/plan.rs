@@ -155,11 +155,7 @@ fn copy_args(input: &str, container: &str, from: f64, audio: Option<u32>, copy: 
         return Err("ffmpeg reads only from this device's session".into());
     }
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-f", demux].map(String::from).to_vec();
-    // from the keyframe at or before `from`, the sound too (not cut to
-    // `from` as an accurate seek cuts it): the stream's first picture is
-    // that keyframe, which the window lands on (movies.js, convertedStream),
-    // and its first piece a second of the film, not the seconds to `from`
-    if from > 0.0 { a.extend(["-ss".into(), format!("{from:.3}"), "-noaccurate_seek".into()]); }
+    if from > 0.0 { a.extend(["-ss".into(), format!("{from:.3}")]); }
     a.extend(["-copyts".into(), "-i".into(), input.into()]);
     a.extend(["-map".into(), "0:v:0".into(), "-map".into(), format!("0:a:{}?", audio.unwrap_or(0)), "-c:v".into(), "copy".into()]);
     if copy.hevc { a.extend(["-tag:v".into(), "hvc1".into()]); }

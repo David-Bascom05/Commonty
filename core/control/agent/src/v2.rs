@@ -20,7 +20,11 @@ pub struct Config {
     pub controller_key: String,
     pub endpoint: String,
     pub box_name: String,
+    /// people's release keys (fleet.json releaseKeys without CI's)
     pub release_keys: Vec<String>,
+    /// fleet.json's releaseProvenance: what a release CI's key signed needs
+    #[serde(default)]
+    pub provenance: Option<commonty_provenance::Policy>,
     pub contracts: Vec<ServiceContract>,
     pub capabilities: Vec<String>,
     pub architecture: String,
