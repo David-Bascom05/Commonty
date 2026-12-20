@@ -1,0 +1,61 @@
+# Temporary (not to merge): PhotoOpen's time, phase by phase, over many
+# starts of the walk on GitHub's runners
+name: photo-open-proof
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [a, b, c, d]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Dependencies without debug info
+        shell: bash
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          cat >> "${CARGO_HOME:-$HOME/.cargo}/config.toml" <<'EOT'
+          [profile.dev.package."*"]
+          debug = false
+          [profile.dev.build-override]
+          debug = false
+          EOT
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: deps-nodebug-steps-test
+          add-job-id-key: false
+          save-if: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libtss2-dev libssl-dev libudev-dev patchelf gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-vaapi ffmpeg swtpm swtpm-tools \
+            gnome-keyring dbus xvfb
+      - shell: bash
+        run: |
+          cargo build -p commonty-git -p commonty-agent --bins
+          cargo build -p commonty-git-testing --bin commonty-test-agent
+          cargo build -p commonty-app
+          echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      - name: The walk up to PhotoOpen, 18 times
+        shell: bash
+        run: |
+          for i in $(seq 1 18); do
+            WALK_UNTIL=PhotoOpen ./check-native-ui.sh "" "$RUNNER_TEMP/ui-$i" > /dev/null 2>&1 || true
+            line=$(grep -A1 '^walk: PhotosScrollLoad' "$RUNNER_TEMP/ui-$i/walk.log" | tail -1)
+            echo "SAMPLE $i: $line"
+          done
