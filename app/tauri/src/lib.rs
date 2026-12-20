@@ -11,7 +11,7 @@ mod commands;
 mod control;
 mod device;
 mod devkey;
-mod games;
+mod games_covers;
 mod git;
 mod gitworld;
 mod mail;
@@ -309,8 +309,8 @@ pub fn run() {
                     return;
                 }
                 // Movies' pictures (movies.rs): posters, backdrops, stills;
-                // Games' covers, fetched from Steam here (games.rs)
-                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games::cover(&device, &path) } }
+                // Games' covers, fetched from Steam here (games_covers.rs)
+                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };

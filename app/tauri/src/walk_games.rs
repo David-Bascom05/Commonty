@@ -26,7 +26,7 @@ static WORLD: Mutex<Vec<Server>> = Mutex::new(Vec::new());
 /// The walk's covers, made here so the walk never reaches Steam: a picture
 /// for every store id, so the covers fade in over the games' name tiles.
 pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
-    let id = crate::games::store_id(path).ok_or("no such cover")?;
+    let id = crate::games_covers::store_id(path).ok_or("no such cover")?;
     let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='900'><rect width='600' height='900' fill='#{:06x}'/><text x='40' y='860' font-size='60' fill='#fff'>{id}</text></svg>", id.wrapping_mul(2654435761) & 0x7f7f7f);
     Ok((svg.into_bytes(), "image/svg+xml", true))
 }

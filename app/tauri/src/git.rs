@@ -45,7 +45,7 @@ pub(crate) fn trim(device: &Device) {
         .saturating_sub(crate::photos::recent_held(device))
         .saturating_sub(crate::movies::recent_held(device))
         .saturating_sub(crate::map::held(device))
-        .saturating_sub(crate::games::held(device));
+        .saturating_sub(crate::games_covers::held(device));
     commonty_git::mirrors::trim(&git_dirs(device), cap);
 }
 
