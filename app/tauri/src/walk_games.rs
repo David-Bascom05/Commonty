@@ -364,6 +364,8 @@ mod tests {
 
     #[test]
     fn the_walks_servers_answer() {
+        // an invited server's game is its box's word, heard behind the first list
+        games(&json!({ "do": "servers" })).unwrap();
         let l = games(&json!({ "do": "servers" })).unwrap();
         assert_eq!(l["mine"][0]["name"], "midgard");
         assert_eq!(l["mine"][0]["state"]["state"], "running");

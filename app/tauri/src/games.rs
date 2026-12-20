@@ -1293,7 +1293,8 @@ mod tests {
         let disk = a["disk"].as_u64().unwrap() / GIB;
         let root = (disk / 4).clamp(8, 32);
         assert!(disk - root >= v.disk_bytes.unwrap().div_ceil(GIB) * 2, "{disk}");
-        assert_eq!(disk_gib(g("terraria")), 16, "a small game on the smallest disk");
+        // a game with no depot size is taken as 4 GiB: twice that and 4 GiB of room, past the root
+        assert_eq!(disk_gib(g("terraria")), 20);
         let taken: BTreeSet<String> = ["valheim".to_string(), "valheim-2".to_string()].into();
         assert_eq!(new_name(v, &taken), "valheim-3");
         assert_eq!(new_name(g("minecraft"), &BTreeSet::new()), "minecraft");
