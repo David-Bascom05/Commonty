@@ -86,8 +86,9 @@ let
     version = "0.6.0";
     inherit src;
     cargoLock.lockFile = ../Cargo.lock;
-    # lto, one codegen unit, stripped
-    buildType = "app";
+    # optimised, stripped, without the public release's whole-program
+    # optimisation (Cargo.toml, profile.quick)
+    buildType = "quick";
     # with the commands Developer settings puts on PATH (docs/design/agent.md),
     # kept in lib/commonty: not on the system's PATH, and not wrapped (the
     # wrapper would wrap bin and libexec), so they are the bytes the app copies
