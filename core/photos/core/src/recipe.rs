@@ -1,4 +1,5 @@
 //! An edit is a small recipe applied when a photo is shown (photos.md,
+// CI measurement: a body-only change in a pure crate (not to merge)
 //! Editing): the original is never touched, and no recipe is Revert.
 //! Positions are fractions of the picture after rotating and cropping, so a
 //! recipe fits any size the photo is shown at.
