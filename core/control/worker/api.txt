@@ -109,6 +109,7 @@ crate::compute: #[derive(Clone, Debug)] pub struct Candidate :: pub ours: bool
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub boxes: BTreeMap<String, BoxOrders>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub changed: BTreeSet<String>
+crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub closed_seen: BTreeMap<String, (u64, u64)>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Computers :: pub kept: BTreeMap<String, Kept>
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders
 crate::compute: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct BoxOrders :: pub seq: u64
@@ -132,6 +133,8 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub box_id: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub box_key: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub closing: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub closing_confirmed: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub failed: String
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub home_bytes: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub image: Option<String>
@@ -146,6 +149,7 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub root_bytes: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub running: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub trashed: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub trashed_by_close: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub unmade: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub always_on: Res
@@ -163,11 +167,15 @@ crate::compute: impl Computers
 crate::compute: impl Computers :: pub fn answer(&self, box_id: u64, after: u64, fleet: &str, epoch: u64, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<Vec<Envelope>, String>
 crate::compute: impl Computers :: pub fn change(&mut self, owner: &[u8; 32], id: &str, what: &str, now: u64) -> Result<Kept, String>
 crate::compute: impl Computers :: pub fn choose<'a>(&self, owner: &str, ask: &Ask, boxes: &'a[Candidate], policy: &Policy) -> Result<&'a Candidate, String>
+crate::compute: impl Computers :: pub fn close_owner(&mut self, owner: &[u8; 32], index: u64, now: u64)
 crate::compute: impl Computers :: pub fn create(&mut self, owner: &[u8; 32], member: &str, ask: &Ask, on: &Candidate, now: u64) -> Result<(), String>
 crate::compute: impl Computers :: pub fn forget(&mut self, now: u64)
 crate::compute: impl Computers :: pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)>
 crate::compute: impl Computers :: pub fn outcomes(&mut self, box_id: u64, done: &[Done]) -> Result<bool, String>
 crate::compute: impl Computers :: pub fn pending(&self, id: &str, k: &Kept) -> Option<String>
+crate::compute: impl Computers :: pub fn purge_banned(&mut self, owner: &[u8; 32], now: u64) -> usize
+crate::compute: impl Computers :: pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize
+crate::compute: impl Computers :: pub fn reopen_owner(&mut self, owner: &[u8; 32], now: u64)
 crate::compute: impl Computers :: pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a[Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)>
 crate::compute: impl Default for Policy
 crate::compute: impl Res
@@ -267,6 +275,7 @@ crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct De
 crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub control: Config
 crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub installed: BTreeMap<String, InstalledRelease>
 crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub pins: Vec<Pin>
+crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub provenance: Option<commonty_provenance::Policy>
 crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub release_keys: Vec<String>
 crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub resources: Vec<NamedResource>
 crate::deployment: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Deployment :: pub sites: BTreeMap<String, u64>
@@ -286,7 +295,7 @@ crate::deployment: impl Deployment :: pub fn initialize(&self, now: u64) -> Resu
 crate::deployment: impl Deployment :: pub fn pin(&self, engine: &mut Engine, now: u64) -> Result<bool, String>
 crate::deployment: impl Engine
 crate::deployment: impl Engine :: pub fn box_release(&mut self, deployment: &Deployment, request: &crate::authority::ClientRequest, now: u64, signer: &ed25519_dalek::SigningKey) -> Result<crate::wire::Envelope, String>
-crate::deployment: pub fn admit(engine: &mut Engine, release_keys: &[String], installed: &InstalledRelease, box_id: u64, now: u64) -> Result<(), String>
+crate::deployment: pub fn admit(engine: &mut Engine, release_keys: &[String], ci: Option<&commonty_provenance::Policy>, installed: &InstalledRelease, box_id: u64, now: u64) -> Result<(), String>
 crate::durable: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Manifest
 crate::durable: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Manifest :: pub metadata: String
 crate::durable: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Manifest :: pub outbox: Vec<String>
@@ -966,9 +975,11 @@ crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Admi
 crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdmittedContracts :: pub trust: String
 crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct SignedRelease
 crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct SignedRelease :: pub message: String
+crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct SignedRelease :: pub provenance: Option<String>
 crate::releases: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct SignedRelease :: pub signature: String
 crate::releases: impl ReleaseState
 crate::releases: impl ReleaseState :: pub fn admit(&mut self, keys: &[String], signed: &SignedRelease, installed_box: &str, contract_bytes: &[u8], now: u64) -> Result<AdmittedContracts, String>
+crate::releases: impl ReleaseState :: pub fn admit_with(&mut self, keys: &[String], ci: Option<&commonty_provenance::Policy>, signed: &SignedRelease, installed_box: &str, contract_bytes: &[u8], now: u64) -> Result<AdmittedContracts, String>
 crate::resources: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Catalog
 crate::resources: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Catalog :: pub admin_sequences: BTreeMap<String, u64>
 crate::resources: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Catalog :: pub grants: BTreeMap<String, Grant>

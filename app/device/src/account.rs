@@ -178,12 +178,12 @@ impl Device {
     /// Download everything is the closed account's alone (accounts.md,
     /// Closing an account): the device asked for again first, then the
     /// checked log must say closed and not yet expired
-    pub(crate) fn may_export_all(&self, pin: &Option<Zeroizing<String>>) -> Result<(), String> {
+    pub fn may_export_all(&self, pin: &Option<Zeroizing<String>>) -> Result<(), String> {
         self.ask_again(pin)?;
         self.require_closed()
     }
 
-    pub(crate) fn require_closed(&self) -> Result<(), String> {
+    pub fn require_closed(&self) -> Result<(), String> {
         use commonty_accounts_worker::closing::Status;
         let account = self.account_key()?;
         match self.fresh_state()?.closed(&account) {

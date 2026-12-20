@@ -35,6 +35,7 @@ crate: pub mod repair
 crate: pub mod shared
 crate: pub mod spot
 crate: pub mod stripe
+crate: pub mod time_evidence
 crate: pub use client::Client
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint :: pub archive: Vec<u8>
@@ -453,6 +454,7 @@ crate::client: impl Client :: pub fn set_mine_kept(&self, text: &str) -> Result<
 crate::client: impl Client :: pub fn set_mine_known(&self, known: &BTreeSet<Hash>) -> Result<(), Error>
 crate::client: impl Client :: pub fn set_own_home(&mut self, box_name: Option<&str>) -> Result<(), Error>
 crate::client: impl Client :: pub fn set_ratio(&mut self, folder: &str, k: u64, m: u64) -> Result<(), Error>
+crate::client: impl Client :: pub fn set_reading_only(&mut self, on: bool)
 crate::client: impl Client :: pub fn set_repair_rate(&mut self, rate: u64) -> Result<(), Error>
 crate::client: impl Client :: pub fn set_worker_key(&mut self, key: [u8; 32]) -> Result<(), Error>
 crate::client: impl Client :: pub fn shared_chunks(&mut self, name: &str) -> Result<Vec<SharedChunk>, Error>
@@ -1028,3 +1030,35 @@ crate::stripe: pub fn parse_stripe_name(name: &str) -> Option<(Hash, u32, u32)>
 crate::stripe: pub fn piece_name(bundle: &Hash, k: u32, m: u32, index: u32) -> String
 crate::stripe: pub fn stripe_name(bundle: &Hash, k: u32, m: u32) -> String
 crate::stripe: pub fn unhex(s: &str) -> Option<Hash>
+crate::time_evidence: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Protocol
+crate::time_evidence: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Protocol :: Draft19
+crate::time_evidence: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub enum Protocol :: Rfc10049
+crate::time_evidence: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Bounds
+crate::time_evidence: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Bounds :: pub lower: u64
+crate::time_evidence: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Bounds :: pub upper: u64
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence :: pub replies: Vec<Reply>
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub operator: String
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Reply :: pub packet: Vec<u8>
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Authority
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Authority :: pub address: String
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Authority :: pub operator: String
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Authority :: pub protocol: Protocol
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Authority :: pub public_key: [u8;32]
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub authorities: Vec<Authority>
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub max_faulty: usize
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub max_radius_seconds: u32
+crate::time_evidence: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub quorum: usize
+crate::time_evidence: impl Policy
+crate::time_evidence: impl Policy :: pub fn public_default() -> Self
+crate::time_evidence: impl Policy :: pub fn validate(&self) -> io::Result<()>
+crate::time_evidence: impl Protocol
+crate::time_evidence: pub fn collect(policy: &Policy, nonce: &[u8;32]) -> io::Result<Evidence>
+crate::time_evidence: pub fn request(authority: &Authority, nonce: &[u8;32]) -> Vec<u8>
+crate::time_evidence: pub fn verify(policy: &Policy, nonce: &[u8;32], evidence: &Evidence) -> io::Result<Bounds>
+crate::time_evidence: pub fn verify_reply(authority: &Authority, request: &[u8], response: &[u8], max_radius: u32) -> io::Result<Bounds>
+crate::time_evidence: pub mod fake
+crate::time_evidence::fake: pub fn evidence(seed: u8, nonce: &[u8; 32], time: u64) -> Evidence
+crate::time_evidence::fake: pub fn policy(seed: u8) -> Policy

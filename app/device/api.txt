@@ -32,12 +32,14 @@ crate::account: impl Device :: pub fn fresh_state(&self) -> Result<State, String
 crate::account: impl Device :: pub fn keep_device_public(&self, key: &Key)
 crate::account: impl Device :: pub fn learn_boxes(&self, c: &mut Client)
 crate::account: impl Device :: pub fn manage(&self, m: &Manage) -> Result<Step, String>
+crate::account: impl Device :: pub fn may_export_all(&self, pin: &Option<Zeroizing<String>>) -> Result<(), String>
 crate::account: impl Device :: pub fn pending_view(&self) -> (Option<Holding>, Option<Joining>)
 crate::account: impl Device :: pub fn read_boxes_log(&self, signer: Arc<dyn KeySigner>) -> Result<State, String>
 crate::account: impl Device :: pub fn recovery_check_due(&self, at: u64) -> bool
 crate::account: impl Device :: pub fn recovery_checked(&self)
 crate::account: impl Device :: pub fn recovery_unfinished(&self, st: &State, account: &Key) -> bool
 crate::account: impl Device :: pub fn require_account_purpose(&self, purpose: commonty_accounts_core::policy::Purpose) -> Result<(), String>
+crate::account: impl Device :: pub fn require_closed(&self) -> Result<(), String>
 crate::account: impl Device :: pub fn root_anchor_seen(&self) -> Option<Key>
 crate::account: impl Device :: pub fn send_root_step(&self) -> Result<(), String>
 crate::account: impl Device :: pub fn send_users_pending(&self)
@@ -143,6 +145,7 @@ crate::device: impl Device :: pub fn after_unlock(&self)
 crate::device: impl Device :: pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String>
 crate::device: impl Device :: pub fn check_online(&self) -> Option<bool>
 crate::device: impl Device :: pub fn client_inner(&self) -> Result<std::sync::MutexGuard<'_, Inner>, String>
+crate::device: impl Device :: pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String>
 crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner>
 crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>

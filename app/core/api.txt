@@ -105,14 +105,17 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: AskRecovery { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: CancelAskRecovery { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: CheckRecovery { key: Zeroizing<String> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: CloseAccount { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ConfirmAskRecovery { check: Zeroizing<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: DecideRemoval { key: String, recovery: Zeroizing<String>, remove: bool, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: DisputeRemoval { key: String, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ExportAll { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: FinishAskRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: FinishRecovery { old: Zeroizing<String>, new: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: NewRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: RenewWithRecovery { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ReplaceRecovery { check: Zeroizing<String> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: RestoreAccount { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Revoke { key: String, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
@@ -131,6 +134,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub 
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub admin: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub checkpoint_due: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub closed: Option<ClosedView>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub device_changes_left: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub old_boxes: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct AccountView :: pub recovery_check_due: bool
@@ -147,6 +151,10 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxVie
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub id: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub up: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct ClosedView
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct ClosedView :: pub expired: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct ClosedView :: pub since: u64
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct ClosedView :: pub until: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding :: pub until: u64

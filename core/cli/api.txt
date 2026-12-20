@@ -2,10 +2,21 @@
 crate: pub const FLEET: &str
 crate: pub mod shared
 crate: pub use shared::
+crate::shared: pub mod admission
 crate::shared: pub mod health
 crate::shared: pub mod release
+crate::shared: pub mod releaselog
 crate::shared: pub mod rollout
 crate::shared: pub mod update
+crate::shared: pub use commonty_provenance as provenance
+crate::shared::admission: #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)] pub struct Admission
+crate::shared::admission: #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)] pub struct Admission :: pub log: bool
+crate::shared::admission: #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)] pub struct Admission :: pub provenance: Option<Policy>
+crate::shared::admission: pub const LOG_HEAD: &str
+crate::shared::admission: pub const PROVENANCE: &str
+crate::shared::admission: pub fn admit(rules: &Admission, source: &str, place: &Place, message: &[u8], signature: &Path, signers: &Path, signed: &Release, state: &Path, get: impl Fn(&str, &Path, u64) -> Result<()>) -> Result<()>
+crate::shared::admission: pub fn load(path: &Path) -> Result<Admission>
+crate::shared::admission: pub fn log_url(source: &str) -> String
 crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Before
 crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Before :: pub failed: Vec<String>
 crate::shared::health: #[derive(Serialize, Deserialize, Debug, Clone)] pub struct Before :: pub network: Network
@@ -56,8 +67,10 @@ crate::shared::release: impl Release :: pub fn rollback_to(current: &Release, ta
 crate::shared::release: impl Release :: pub fn version(&self) -> String
 crate::shared::release: impl std::error::Error for NotSigned
 crate::shared::release: impl std::fmt::Display for NotSigned
+crate::shared::release: pub const CI_SIGNER: &str
 crate::shared::release: pub const INDEX_NAMESPACE: &str
 crate::shared::release: pub const INDEX_TAG: &str
+crate::shared::release: pub const LOG_NAMESPACE: &str
 crate::shared::release: pub const MOST_INDEX: u64
 crate::shared::release: pub const MOST_RELEASE: u64
 crate::shared::release: pub const NAMESPACE: &str
@@ -67,6 +80,7 @@ crate::shared::release: pub const OS_SIGNED: &str
 crate::shared::release: pub const SIGNATURE_RETRIES: [std::time::Duration; 3]
 crate::shared::release: pub const UPDATE_STATE_PROTOCOL: u32
 crate::shared::release: pub fn allowed_signers(keys: &[String]) -> String
+crate::shared::release: pub fn allowed_signers_with(keys: &[String], ci: &[String]) -> String
 crate::shared::release: pub fn base(source: &str, tag: &str) -> String
 crate::shared::release: pub fn closure(system: &str) -> Result<System>
 crate::shared::release: pub fn download(url: &str, to: &Path, most: u64) -> Result<()>
@@ -80,11 +94,36 @@ crate::shared::release: pub fn locate(source: &str, kept: Option<u64>, get: impl
 crate::shared::release: pub fn not_signed(e: &anyhow::Error) -> bool
 crate::shared::release: pub fn open_envelope(bytes: &[u8]) -> Option<(&[u8], &[u8])>
 crate::shared::release: pub fn retrying<T>(waits: &[std::time::Duration], sleep: impl Fn(std::time::Duration), mut f: impl FnMut() -> Result<T>) -> Result<T>
+crate::shared::release: pub fn signed_as(message: &[u8], signature: &Path, signers: &Path, namespace: &str) -> Result<&'static str>
 crate::shared::release: pub fn signed_index_url(source: &str) -> String
 crate::shared::release: pub fn signers_digest(bytes: &[u8]) -> String
 crate::shared::release: pub fn tag(counter: u64) -> String
 crate::shared::release: pub fn verify(message: &[u8], signature: &Path, signers: &Path) -> Result<Release>
 crate::shared::release: pub fn verify_index(message: &[u8], signature: &Path, signers: &Path) -> Result<Newest>
+crate::shared::releaselog: #[derive(Debug, Clone, PartialEq)] pub struct Line
+crate::shared::releaselog: #[derive(Debug, Clone, PartialEq)] pub struct Line :: pub entry: Entry
+crate::shared::releaselog: #[derive(Debug, Clone, PartialEq)] pub struct Line :: pub signature: Vec<u8>
+crate::shared::releaselog: #[derive(Debug, Clone, PartialEq)] pub struct Line :: pub text: String
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Entry
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Entry :: pub counter: u64
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Entry :: pub created: u64
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Entry :: pub prev: String
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Entry :: pub release: String
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Entry :: pub rev: String
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Entry :: pub seq: u64
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Head
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Head :: pub hash: String
+crate::shared::releaselog: #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)] pub struct Head :: pub seq: u64
+crate::shared::releaselog: impl Line
+crate::shared::releaselog: impl Line :: pub fn hash(&self) -> String
+crate::shared::releaselog: pub const LOG: &str
+crate::shared::releaselog: pub const MOST_LOG: u64
+crate::shared::releaselog: pub fn admit(text: &str, head_file: &Path, counter: u64, release: &[u8], signers: &Path, work: &Path) -> Result<()>
+crate::shared::releaselog: pub fn append(lines: &[Line], counter: u64, release: &[u8], rev: &str, created: u64, key: &Path, work: &Path) -> Result<String>
+crate::shared::releaselog: pub fn check_signatures(lines: &[Line], from: usize, signers: &Path, work: &Path) -> Result<()>
+crate::shared::releaselog: pub fn extends(lines: &[Line], head: Option<&Head>) -> Result<()>
+crate::shared::releaselog: pub fn has(lines: &[Line], counter: u64, release: &[u8]) -> Result<()>
+crate::shared::releaselog: pub fn parse(text: &str) -> Result<Vec<Line>>
 crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer
 crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer :: pub after: Option<u64>
 crate::shared::rollout: #[derive(Deserialize, Debug, PartialEq)] pub struct Answer :: pub go: bool

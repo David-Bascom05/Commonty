@@ -98,6 +98,7 @@ crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: 
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub endpoint: String
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub fleet: String
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub headroom: ResourceRequest
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub provenance: Option<commonty_provenance::Policy>
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub release_keys: Vec<String>
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub schema: u32
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub service_domain: String

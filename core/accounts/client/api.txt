@@ -96,6 +96,7 @@ crate::users: impl Users :: pub fn cancel_invite(&self, account: &Key, by: &dyn 
 crate::users: impl Users :: pub fn cancel_removal(&self, account: &Key, root: &dyn Speaker, key: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn cancel_root(&self, account: &Key, by: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn change_email(&self, account: &Key, by: &dyn Speaker, seq: u64, email: &str) -> Result<(), String>
+crate::users: impl Users :: pub fn close_account(&self, account: &Key, root: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn contest(&self, account: &Key, by: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn count(&self) -> u64
 crate::users: impl Users :: pub fn display_state(&self) -> (State, bool)
@@ -136,6 +137,7 @@ crate::users: impl Users :: pub fn records(&self) -> Vec<Record>
 crate::users: impl Users :: pub fn remember_mail_keys(&self, seen: &[(Key, u64, u64)])
 crate::users: impl Users :: pub fn remove_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn remove_way(&self, account: &Key, by: &dyn Speaker, key: &Key) -> Result<(), String>
+crate::users: impl Users :: pub fn restore_account(&self, account: &Key, by: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn root_proof(&self, account: &Key, root: &dyn Speaker) -> String
 crate::users: impl Users :: pub fn rotate_root_by_device(&self, account: &Key, me: &dyn Speaker, new: &dyn Speaker) -> Result<Signed, String>
 crate::users: impl Users :: pub fn rotate_root_signed(&self, account: &Key, old: &dyn Speaker, new: &dyn Speaker, witness: &dyn Speaker) -> Result<Signed, String>
