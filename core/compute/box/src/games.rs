@@ -169,6 +169,16 @@ impl Games {
         Some(Counted(move || *running.lock().unwrap_or_else(|p| p.into_inner()) -= 1))
     }
 
+    /// What an ask on a server holds, in this order: its place in the
+    /// server's queue, the server's channel (waiting up to `wait`), then a
+    /// place on the box, so one server's asks never take more than one
+    pub fn places(&self, id: &str, wait: Duration) -> Result<(Counted<impl FnMut()>, Held, Counted<impl FnMut()>), String> {
+        let queued = self.queue(id).ok_or("the server is busy")?;
+        let held = self.channels.take(id, wait).ok_or("the server is busy")?;
+        let slot = self.slot().ok_or("the box is busy")?;
+        Ok((queued, held, slot))
+    }
+
     /// Whether a server's status is due a look now
     fn due(&self, id: &str, now: Instant) -> bool {
         self.failing.lock().unwrap_or_else(|p| p.into_inner()).get(id).is_none_or(|(_, at)| now >= *at)
@@ -327,7 +337,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String> {
     let mut req = req.clone();
     let id = (host::now() << 20) | (NEXT.fetch_add(1, Ordering::Relaxed) & 0xfffff);
-    req["id"] = json!(id);
+    req.as_object_mut().ok_or("a runner request is an object")?.insert("id".into(), json!(id));
     let mut line = qmp::pipe(&host::dirs(c, &r.settings.id).game(), r.uid, limit)?;
     line.send_line(req.to_string().as_bytes())?;
     pick(|| line.read_capped(cap), id)
@@ -364,9 +374,19 @@ fn b64_decode(s: &str) -> Option<Vec<u8>> {
 /// COPY_MAX, every piece but the last exactly PIECE bytes. A copy not
 /// finished leaves nothing behind
 fn copy_out(c: &Config, r: &Record) -> Result<(), String> {
-    let dir = host::dirs(c, &r.settings.id).disks;
+    let until = Instant::now() + COPY_TIME;
+    let id = &r.settings.id;
+    let list = ask(c, r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX)?;
+    let newest = list["backups"].as_array().and_then(|b| b.last()).ok_or("no backup to take out")?;
+    let key = sealing_key(c, id)?;
+    take_out(&key, id, newest, &host::dirs(c, id).disks, until, |req, limit| ask(c, r, req, limit, LINE_MAX))
+}
+
+/// The copy of `newest` taken into `dir` through `fetch` (a request and how
+/// long it may take): by `until`, or nothing left behind
+pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path::Path, until: Instant, fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String> {
     let part = dir.join(format!("{ASLEEP_COPY}.part"));
-    let copied = copy_pieces(c, r, &part);
+    let copied = copy_pieces(key, id, newest, dir, &part, until, fetch);
     if copied.is_err() {
         let _ = fs::remove_file(&part);
     }
@@ -403,14 +423,16 @@ pub fn told(mut v: Value, waiting: bool) -> Result<Value, String> {
     Ok(v)
 }
 
-fn copy_pieces(c: &Config, r: &Record, part: &std::path::Path) -> Result<(), String> {
-    let until = Instant::now() + COPY_TIME;
-    let id = &r.settings.id;
-    let list = ask(c, r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX)?;
-    let newest = list["backups"].as_array().and_then(|b| b.last()).ok_or("no backup to take out")?;
+fn copy_pieces(
+    key: &[u8; 32],
+    id: &str,
+    newest: &Value,
+    dir: &std::path::Path,
+    part: &std::path::Path,
+    until: Instant,
+    mut fetch: impl FnMut(&Value, Duration) -> Result<Value, String>,
+) -> Result<(), String> {
     let save = newest["save"].as_u64().ok_or("an odd backup")?;
-    let key = sealing_key(c, id)?;
-    let dir = host::dirs(c, id).disks;
     let _ = fs::remove_file(part);
     host::create_file(part, b"", host::own_uid(), 0o600)?;
     let mut f = fs::OpenOptions::new().append(true).custom_flags(libc::O_NOFOLLOW).open(part).map_err(|e| e.to_string())?;
@@ -419,9 +441,9 @@ fn copy_pieces(c: &Config, r: &Record, part: &std::path::Path) -> Result<(), Str
     for i in 0..=COPY_MAX / PIECE {
         let left = until.checked_duration_since(Instant::now()).ok_or("taking the backup out took too long")?;
         let req = json!({"do": "backup-read", "save": save, "offset": offset});
-        let p = ask(c, r, &req, deadline(&req).min(left), LINE_MAX)?;
+        let p = fetch(&req, deadline(&req).min(left))?;
         let (bytes, last) = check_piece(&p, offset, &mut total)?;
-        f.write_all(&seal(&key, &piece_aad(id, save, i, last), &bytes)).map_err(|e| e.to_string())?;
+        f.write_all(&seal(key, &piece_aad(id, save, i, last), &bytes)).map_err(|e| e.to_string())?;
         offset += bytes.len() as u64;
         if last {
             f.sync_all().map_err(|e| e.to_string())?;
@@ -498,31 +520,38 @@ pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>) {
             .collect();
         (h.config.clone(), list)
     };
-    for r in list {
+    let (host, g) = (host.clone(), games.clone());
+    each_alone(games, list, move |r, _held| {
         let id = r.settings.id.clone();
-        if !games.due(&id, Instant::now()) {
+        if !host::running(&c, &id) {
+            return;
+        }
+        // a runner not up yet (the VM boots) is looked at again later
+        let st = ask(&c, &r, &json!({"do": "status"}), STATUS_WAIT, STATUS_CAP);
+        g.looked(&id, st.is_ok(), Instant::now());
+        let Ok(st) = st else { return };
+        if st["spec"] == false {
+            if let Err(e) = give_spec(&c, &r, &g.catalogue) {
+                eprintln!("game server {id}: its spec: {e}");
+            }
+        } else if st["asleep"] == true {
+            put_to_sleep(&host, &c, &r);
+        }
+    });
+}
+
+/// `f` for each server due a look, each on a thread of its own holding the
+/// server's channel; one still held (a look under way, or an ask) is passed
+/// over until next time
+fn each_alone(games: &Games, list: Vec<Record>, f: impl Fn(Record, Held) + Send + Sync + 'static) {
+    let f = Arc::new(f);
+    for r in list {
+        if !games.due(&r.settings.id, Instant::now()) {
             continue;
         }
-        // a look still under way, or an ask, holds it: next time
-        let Some(held) = games.channels.take(&id, Duration::ZERO) else { continue };
-        let (host, games, c) = (host.clone(), games.clone(), c.clone());
-        std::thread::spawn(move || {
-            if !host::running(&c, &id) {
-                return;
-            }
-            // a runner not up yet (the VM boots) is looked at again later
-            let st = ask(&c, &r, &json!({"do": "status"}), STATUS_WAIT, STATUS_CAP);
-            games.looked(&id, st.is_ok(), Instant::now());
-            let Ok(st) = st else { return };
-            if st["spec"] == false {
-                if let Err(e) = give_spec(&c, &r, &games.catalogue) {
-                    eprintln!("game server {id}: its spec: {e}");
-                }
-            } else if st["asleep"] == true {
-                let _held = held;
-                put_to_sleep(&host, &c, &r);
-            }
-        });
+        let Some(held) = games.channels.take(&r.settings.id, Duration::ZERO) else { continue };
+        let f = f.clone();
+        std::thread::spawn(move || f(r, held));
     }
 }
 
@@ -615,10 +644,7 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
             (h.config.clone(), r, busy)
         };
         let id = r.settings.id.clone();
-        // its own queue first, then its channel, then a place on the box
-        let _queued = games.queue(&id).ok_or("the server is busy")?;
-        let _held = games.channels.take(&id, QUEUE_WAIT).ok_or("the server is busy")?;
-        let _slot = games.slot().ok_or("the box is busy")?;
+        let _places = games.places(&id, QUEUE_WAIT)?;
         let up = !busy && host::running(&c, &id);
         match (a.verb, a.req) {
             (Some(Verb::Configure { settings }), _) => {
@@ -937,5 +963,166 @@ mod tests {
         assert!(g.due("a", t + BACKOFF_MAX), "never longer than a minute");
         g.looked("a", true, t);
         assert!(g.due("a", t));
+    }
+
+    fn scratch_config(name: &str) -> Config {
+        let dir = std::env::temp_dir().join(format!("compute-games-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("images")).unwrap();
+        serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": dir.join("state"), "run": dir.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": dir.join("images"), "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "/c", "mkfs_fat": "/m", "mcopy": "/mc",
+            "cpu_millis": 3000, "memory": 5u64 << 30,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_request_that_is_no_object_is_refused_not_a_panic() {
+        let cfg = scratch_config("noobject");
+        let r = record("1111111111111111", Os::Games, "craft.dana");
+        for odd in [json!("status"), json!([1]), json!(3)] {
+            let e = ask(&cfg, &r, &odd, Duration::from_secs(1), STATUS_CAP).unwrap_err();
+            assert!(e.contains("object"), "{e}");
+        }
+        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
+    }
+
+    #[test]
+    fn one_servers_asks_take_one_place_on_the_box_at_most() {
+        let g = Arc::new(Games::default());
+        // a runner holding its channel: its next ask waits, and holds no
+        // place on the box while it does
+        let busy = g.channels.take("a", Duration::ZERO).unwrap();
+        let waiter = {
+            let g = g.clone();
+            std::thread::spawn(move || g.places("a", Duration::from_secs(5)).map(|_| ()))
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        let slots: Vec<_> = (0..AT_ONCE).map(|_| g.slot().expect("every place on the box is free")).collect();
+        drop(slots);
+        assert!(g.places("a", Duration::ZERO).is_err(), "one under way and one waiting, no more");
+        assert!(g.places("b", Duration::ZERO).is_ok(), "another server's asks go on");
+        drop(busy);
+        assert!(waiter.join().unwrap().is_ok());
+        let all: Vec<_> = (0..AT_ONCE).map(|_| g.slot().unwrap()).collect();
+        assert_eq!(g.places("c", Duration::ZERO).err().unwrap(), "the box is busy");
+        drop(all);
+        assert!(g.queue("c").is_some() && g.channels.take("c", Duration::ZERO).is_some(), "a refused ask gives back what it held");
+    }
+
+    #[test]
+    fn a_hung_runner_holds_up_only_its_own_status() {
+        let g = Arc::new(Games::default());
+        let (hung, done) = (record("aaaaaaaaaaaaaaaa", Os::Games, "a.dana"), record("bbbbbbbbbbbbbbbb", Os::Games, "b.dana"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let look_at = move |r: Record, _held: Held| {
+            if r.settings.id.starts_with('a') {
+                let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            } else {
+                tx.send(r.settings.id).unwrap();
+            }
+        };
+        let f = Arc::new(look_at);
+        let each = || {
+            let f = f.clone();
+            each_alone(&g, vec![hung.clone(), done.clone()], move |r, h| f(r, h))
+        };
+        let t = Instant::now();
+        each();
+        assert!(t.elapsed() < Duration::from_secs(1), "the look is not held up");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "bbbbbbbbbbbbbbbb");
+        // the hung one is still held: passed over, the other looked at again
+        each();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), "bbbbbbbbbbbbbbbb");
+        assert!(g.channels.take("aaaaaaaaaaaaaaaa", Duration::ZERO).is_none());
+        release_tx.send(()).unwrap();
+        assert!(g.channels.take("aaaaaaaaaaaaaaaa", Duration::from_secs(2)).is_some());
+    }
+
+    #[test]
+    fn the_copy_taken_out_is_sealed_within_its_time_and_whole_or_gone() {
+        let cfg = scratch_config("takeout");
+        let id = "1111111111111111";
+        let dir = host::dirs(&cfg, id).disks;
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(cfg.state.join("keys")).unwrap();
+        fs::write(cfg.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
+        let key = sealing_key(&cfg, id).unwrap();
+        let zip: Vec<u8> = b"a world of blocks ".iter().copied().cycle().take((2 * PIECE + 5) as usize).collect();
+        let runner = |zip: &[u8], req: &Value| {
+            let at = req["offset"].as_u64().unwrap() as usize;
+            let end = (at + PIECE as usize).min(zip.len());
+            Ok(json!({"total": zip.len(), "end": end == zip.len(), "bytes_b64": qmp::b64(&zip[at..end])}))
+        };
+        let newest = json!({"save": 4, "at": 9, "files": 2});
+        let mut asked = 0;
+        take_out(&key, id, &newest, &dir, Instant::now() + Duration::from_secs(60), |req, _| {
+            asked += 1;
+            runner(&zip, req)
+        })
+        .unwrap();
+        assert_eq!(asked, 3);
+        let raw = fs::read(dir.join(ASLEEP_COPY)).unwrap();
+        assert!(!raw.windows(18).any(|w| w == b"a world of blocks "), "sealed at rest");
+        assert!(!dir.join("asleep.zip.part").exists());
+        let mut back = vec![];
+        for i in 0..3 {
+            let p = asleep_piece(&cfg, id, 4, i * PIECE).unwrap();
+            back.extend(b64_decode(p["bytes_b64"].as_str().unwrap()).unwrap());
+        }
+        assert!(back == zip, "served back whole");
+        // within its time: every ask is given no more than what is left,
+        // and a copy that runs over leaves nothing behind
+        fs::remove_file(dir.join(ASLEEP_COPY)).unwrap();
+        let until = Instant::now() + Duration::from_millis(300);
+        let e = take_out(&key, id, &newest, &dir, until, |req, limit| {
+            assert!(Instant::now() + limit <= until + Duration::from_millis(5), "an ask given more than the copy's time");
+            std::thread::sleep(Duration::from_millis(200));
+            runner(&zip, req)
+        })
+        .unwrap_err();
+        assert!(e.contains("too long"), "{e}");
+        assert!(!dir.join("asleep.zip.part").exists() && !dir.join(ASLEEP_COPY).exists());
+        // a runner that bends the rules midway leaves nothing either
+        let e = take_out(&key, id, &newest, &dir, Instant::now() + Duration::from_secs(60), |req, _| {
+            let mut p = runner(&zip, req)?;
+            if req["offset"] != 0 {
+                p["total"] = json!(zip.len() + 1);
+            }
+            Ok(p)
+        })
+        .unwrap_err();
+        assert!(e.contains("changed"), "{e}");
+        assert!(!dir.join("asleep.zip.part").exists() && !dir.join(ASLEEP_COPY).exists());
+        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
+    }
+
+    #[test]
+    fn what_cannot_be_removed_fails_the_wipe() {
+        let cfg = scratch_config("wipe");
+        let id = "1111111111111111";
+        let dir = host::dirs(&cfg, id).disks;
+        fs::create_dir_all(dir.join(ASLEEP_COPY).join("inside")).unwrap();
+        fs::write(dir.join(SETTINGS), b"sealed").unwrap();
+        assert!(forget(&dir).unwrap_err().contains(ASLEEP_COPY), "a leftover is an error, never passed over");
+        // the rebuild fails before it touches a disk, the world kept as it was
+        fs::write(dir.join("root.qcow2"), b"root").unwrap();
+        fs::write(dir.join("home.qcow2"), b"home").unwrap();
+        fs::write(cfg.images.join("games-1.qcow2"), b"image").unwrap();
+        std::os::unix::fs::symlink(cfg.images.join("games-1.qcow2"), cfg.images.join("games.qcow2")).unwrap();
+        let mut h = Host::open(cfg.clone()).unwrap();
+        let mut r = record(id, Os::Games, "craft.dana");
+        r.running = false;
+        r.asleep = false;
+        h.state.computers.insert(id.into(), r);
+        let job = h.begin(Order::Rebuild { id: id.into(), os: None, wipe: true }).unwrap();
+        let e = job.run().err().unwrap();
+        assert!(e.contains(ASLEEP_COPY), "{e}");
+        assert_eq!((fs::read(dir.join("root.qcow2")).unwrap(), fs::read(dir.join("home.qcow2")).unwrap()), (b"root".to_vec(), b"home".to_vec()));
+        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
     }
 }

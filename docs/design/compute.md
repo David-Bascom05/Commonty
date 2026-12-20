@@ -752,8 +752,9 @@ Built:
   settings and the copy are sealed (XChaCha20-Poly1305, each copy's piece
   alone, bound to its server, save and place) under a key derived from the
   computer's disk key, and opened only to make a spec or serve a piece; a
-  rebuild that wipes, or leaves `games`, removes them: the owner's word stays running, so it keeps its
-  room, but a box restart does not start it. A wake starts it (`woke`); an
+  rebuild that wipes, or leaves `games`, removes them first and fails,
+  with no disk touched, if one cannot be removed. Asleep, the owner's word
+  stays running, so it keeps its room, but a box restart does not start it. A wake starts it (`woke`); an
   owner's stop or start clears asleep.
 
 - Wake on a player's packet and the app's way to a game server (built
@@ -859,7 +860,9 @@ stable, and changes are noted here.
   `{"do":"backup-put","offset":O,"bytes_b64":...,"end":B}`. An asleep
   server's backups are the copy the box took out, read at offsets that are
   whole pieces. Per server one ask under way and one waiting, the rest
-  refused; 8 under way on the box; a line at most 8 MiB. Who may ask what is the caller's to decide
+  refused; 8 under way on the box, a place there taken only by the ask
+  that holds its server's channel, so one server's asks never take more
+  than one; a line at most 8 MiB. Who may ask what is the caller's to decide
   (commonty-games-core's access); the socket is its group's only.
 - `commonty_network::Router::set_wake(Wake)`: called with `name.owner` of
   a local node with no port when a packet for it arrives (throttled per
