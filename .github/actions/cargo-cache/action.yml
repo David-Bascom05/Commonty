@@ -1,6 +1,7 @@
 # Cargo's build of one job on one system, from main (docs/design/ci.md,
 # Caches from main). Main's runs save it after every merge, app.yml's caches
 # job deletes the one it replaces, and pull requests only restore main's.
+# A tag (a release) never restores one: it builds from its commit alone.
 # This repository's crates are kept too, with every file's time set from the
 # commit the cache was built at: a file unchanged since then is older than
 # what was built from it, a changed one is new, so cargo rebuilds only the
@@ -43,7 +44,8 @@ runs:
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "family=cargo-$RUNNER_OS-$RUNNER_ARCH-$JOB-" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-    - if: inputs.save != 'true'
+    # never for a tag: what a release builds comes from its own commit alone
+    - if: inputs.save != 'true' && !startsWith(github.ref, 'refs/tags/')
       id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -56,7 +58,7 @@ runs:
         restore-keys: |
           ${{ steps.key.outputs.prefix }}
           ${{ steps.key.outputs.family }}
-    - if: inputs.save != 'true'
+    - if: inputs.save != 'true' && !startsWith(github.ref, 'refs/tags/')
       shell: bash
       env:
         TARGET: ${{ inputs.target }}
