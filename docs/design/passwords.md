@@ -41,8 +41,20 @@ By David, 2026-12-20:
   are Commonty sharing links. Emergency access waits by Commonty's signed
   time, as the recovery key's waits do.
 - Import: browser CSV exports, Bitwarden and Vaultwarden JSON (the old
-  Commonty system's Vaultwarden included), 1Password, LastPass and other
-  common formats.
+  Commonty system's Vaultwarden included), 1Password, LastPass, KeePass
+  `.kdbx` (passkeys and attachments included) and other common formats.
+
+By David, later on 2026-12-20, answering the open questions:
+
+- Send stays on in the Bitwarden apps. Our server turns a Send made there
+  into a real Commonty sharing link; the Passwords screen makes them too.
+- "Stay open for" defaults to 1 hour, set in Settings.
+- Emergency access shares are held by the boxes and the users Worker, both
+  checking signed time.
+- KeePass `.kdbx` import is in the first version, passkeys and attachments
+  included, with the crypto crates already in the tree (argon2, aes,
+  chacha20). A new library for parsing goes to David first.
+- RustCrypto's `aes` and `cbc` are approved as direct dependencies.
 - Website icons are fetched by the device straight from each site and
   cached there; never through Commonty, boxes or Bitwarden.
 
@@ -176,7 +188,7 @@ pages (ours, static, served from the app)
 ```
 
 - Not implemented: organisation administration, invites and confirms,
-  groups, policies management, two-step login, emergency access, Sends,
+  groups, policies management, two-step login, emergency access,
   account deletion, key rotation, login with a device, the admin page.
   The apps hide most of these for a member who is a plain User of each
   organisation; the rest answer 404, which the apps show as an error.
@@ -187,7 +199,7 @@ pages (ours, static, served from the app)
   salted with it.
 - Policies, sent in sync for the Passwords home organisation (below):
   maximum vault timeout set to the member's timer with the action Log out,
-  remove unlock with PIN, and disable Send (Sends, below).
+  and remove unlock with PIN.
 - Revision dates: each record keeps Bitwarden's `revisionDate`; a `PUT`
   whose `lastKnownRevisionDate` is older is refused as Bitwarden's server
   refuses it, so two apps on one device cannot overwrite each other
@@ -309,7 +321,8 @@ The PIN step:
   no PIN step, the server cannot make the token answer.
 - The Passwords screen asks the same way when first opened.
 - Then Passwords stays open for the member's time (Settings, Passwords,
-  "Stay open for": 1, 5, 15 or 60 minutes, or until Commonty locks), measured
+  "Stay open for": 1, 5, 15 or 60 minutes, the default, or until Commonty
+  locks), measured
   on the system's monotonic clock from the PIN step, not from last use.
   Commonty locking (closing, idle, the computer locking) ends it at once.
 - When it ends, the server forgets the Bitwarden keys and the record index,
@@ -419,7 +432,8 @@ master password to reset): access is view and copy.
 A Send (a secret or a file shared by link with anyone) is a Commonty
 sharing link, as Photos' "anyone with the link" links are (photos.md):
 
-- Made in the Passwords screen: text or a file, an expiry, an optional
+- Made in the Passwords screen or in a Bitwarden app's Send tab: text or a
+  file, an expiry, an optional
   password, an optional number of opens. The content is sealed under a
   fresh key that rides only in the link's `#` part, which never reaches a
   server; the link opens on Commonty's public link page in any browser.
@@ -429,9 +443,18 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   opener's side.
 - The number of opens is counted by the box that serves it: a promise an
   honest box keeps, not a lock. Whoever opened it may have kept it.
-- Bitwarden's own Send tab is turned off by the disable Send policy: a Send
-  made in a Bitwarden app would carry a link to `https://127.0.0.1`, which
-  nobody else can open (Open questions).
+- A Send made in a Bitwarden app (David, 2026-12-20: Send stays on there):
+  the app encrypts it under a fresh Send key it puts in the link it shows.
+  The server opens it with the device's keys, stores it as the Commonty
+  link's file (sealed under that same Send key, so the app's own link
+  opens it) and keeps the record in `sends/`. For the app's link to point
+  at Commonty's public link page rather than `https://127.0.0.1`, the
+  server names that page as the Send address the app builds links from;
+  which field of the config or environment each pinned client reads for
+  it is checked in step 14, and where a client cannot be pointed there,
+  the Passwords screen shows the working link to copy. The
+  `/api/sends` endpoints (list, make, the file upload, change, delete,
+  remove password) are implemented for this.
 
 ### Passkeys
 
@@ -501,7 +524,12 @@ Two ways in, both writing ordinary records:
   Password Manager CSV, Bitwarden and Vaultwarden JSON (plain, and
   password-protected exports, which we open with Bitwarden's own scheme),
   1Password `.1pux` and CSV, LastPass CSV, Dashlane CSV, Proton Pass JSON,
-  KeePassXC CSV, generic CSV with column mapping. The old Commonty system's
+  KeePassXC CSV, KeePass `.kdbx` (KDBX 3.1 and 4: AES-KDF and Argon2d/id,
+  AES-256 and ChaCha20, the inner stream, attachments, and passkeys in
+  KeePassXC's `KPEX_PASSKEY_*` fields), generic CSV with column mapping.
+  The `.kdbx` crypto uses the crates already in the tree (argon2, aes,
+  chacha20, hmac, sha2, flate2); its XML is read by a small reader of our
+  own, or a library David approves first. The old Commonty system's
   Vaultwarden: export from any Bitwarden app there as JSON and import it
   here, organisations' items included, each going to a folder the member
   picks.
@@ -761,7 +789,7 @@ Steps 1 to 7 run on Linux; the others follow.
    Behind a setting off by default.
 2. Bitwarden formats: EncString, key derivation, RSA-OAEP, attachment
    encryption, password-protected export, with test vectors taken from
-   Bitwarden's SDK and clients. New libraries for AES-CBC (Open questions).
+   Bitwarden's SDK and clients. `aes` and `cbc` (approved) for AES-CBC.
 3. Sign-in: SSO authorize with the PIN step, token, refresh, key connector,
    the home organisation, policies, the window and its end. The command
    line client contract test and the extension login test land here.
@@ -771,7 +799,8 @@ Steps 1 to 7 run on Linux; the others follow.
 5. Live changes: the hub, the `passwords` feed topic, two devices end to
    end.
 6. The Passwords screen: browse, edit, generator, settings.
-7. Import: our parsers, `/api/ciphers/import`, fuzzing.
+7. Import: our parsers (KeePass `.kdbx` included), `/api/ciphers/import`,
+   fuzzing.
 8. Windows and macOS: trust installs, owner checks, key-store PIN step,
    contract tests on their runners.
 9. Android: the foreground service, the CA guide, the emulator contract
@@ -781,27 +810,16 @@ Steps 1 to 7 run on Linux; the others follow.
 12. Passkeys, with extension and Android tests.
 13. Shared folders: grants, organisations and collections, moving items,
     removal.
-14. Sends: Commonty links, the public page's Send view, the policy.
+14. Sends: Commonty links, the public page's Send view, Sends made in
+    the Bitwarden apps turned into Commonty links.
 15. Emergency access: escrow shares, requests and refusals, signed-time
     release, the Lean model.
 16. The daily newest-client run, the server model diff and the issue.
 
 ## Open questions
 
-For David, most important first:
-
-1. Sends in Bitwarden's apps: turned off by policy, so Sends are made only
-   in the Passwords screen (recommended), or left on with links that point
-   at `127.0.0.1` and must be copied from the Passwords screen instead?
-2. Stay-open time: default 15 minutes? After it, each Bitwarden app is
-   logged out and signing in again is "Log in with SSO" and the PIN, a few
-   clicks.
-3. New libraries: RustCrypto's `cbc` (and `aes` directly) for Bitwarden's
-   AES-256-CBC; SignalR and MessagePack we write ourselves.
-4. Emergency access: shares held by both the boxes and the users Worker
-   (recommended), or by boxes alone (simpler, but then a box and the
-   grantee together can skip the wait)?
-5. KeePass `.kdbx` import in the first version, or CSV from KeePassXC only?
+None open: David answered the first five on 2026-12-20 (Decided). New
+ones found while building go here.
 
 ## Background
 
