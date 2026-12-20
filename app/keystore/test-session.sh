@@ -25,8 +25,9 @@ swtpm socket --tpm2 --tpmstate dir="$work" --flags not-need-init,startup-clear \
 tpm=$!
 bus=
 keyring=
+watch=
 cleanup() {
-    kill $keyring $bus $tpm 2>/dev/null || true
+    kill $watch $keyring $bus $tpm 2>/dev/null || true
 }
 trap cleanup EXIT
 export COMMONTY_TEST_TCTI=swtpm:host=127.0.0.1,port=2321
@@ -70,6 +71,10 @@ until [ -S "$work/bus" ]; do
     sleep 0.05
 done
 
+# what the bus sees, for a failure to say: every name's owner coming and
+# going, and every error a call got
+dbus-monitor --session "type=signal,member=NameOwnerChanged" "type=error" > "$work/bus-watch.log" 2>&1 &
+watch=$!
 printf test | gnome-keyring-daemon --foreground --unlock --components=secrets > "$work/keyring.log" 2>&1 &
 keyring=$!
 call() {
@@ -97,9 +102,29 @@ done
 
 status=0
 "$@" || status=$?
+left=
 if ! kill -0 "$keyring" 2>/dev/null || [ "$(owner_pid || true)" != "$keyring" ]; then
-    echo "the keyring daemon left the bus during the tests; it said:" >&2
-    cat "$work/keyring.log" >&2
+    left=1
+    echo "the keyring daemon left the bus during the tests" >&2
     [ "$status" != 0 ] || status=1
+fi
+if [ "$status" != 0 ]; then
+    echo "the keyring daemon (pid $keyring${left:+, gone}) said:" >&2
+    cat "$work/keyring.log" >&2
+    echo "the bus saw (names' owners, errors):" >&2
+    sleep 0.2
+    awk '/member=NameOwnerChanged/ { t = $2; n = 0; e = 0; next }
+        /^error/ { print "  " $0; e = 1; next }
+        /^ *string/ { v = $2; gsub(/"/, "", v)
+            if (e) { print "    " substr($0, index($0, $2)); e = 0; next }
+            a[n++] = v
+            if (n == 3) { if (a[0] !~ /^:/) print "  " t, a[0] ":", (a[1] == "" ? "-" : a[1]), "->", (a[2] == "" ? "-" : a[2]); n = 0 } }' \
+        "$work/bus-watch.log" >&2 || true
+    echo "processes of this session:" >&2
+    for p in /proc/[0-9]*; do
+        if { tr '\0' '\n' < "$p/environ"; } 2>/dev/null | grep -qx "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; then
+            echo "  ${p#/proc/} $(tr '\0' ' ' < "$p/cmdline")" >&2
+        fi
+    done
 fi
 exit "$status"
