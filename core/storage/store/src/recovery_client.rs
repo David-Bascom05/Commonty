@@ -188,13 +188,17 @@ impl Client {
         let previous:Option<Assignment>=fs::read(self.dir.join("recovery-assignment")).ok()
             .map(|b|serde_json::from_slice(&b).map_err(|_|Error::Corrupt("recovery assignment"))).transpose()?;
         if let Some(old)=&previous {old.verify(self.owner())?;}
+        // Observed homes merge and split (homes.rs): a binding issued before
+        // protection promised nothing, so a box's binding follows its home;
+        // one issued under it waits for a migration, never best effort
+        let established=previous.as_ref().is_some_and(|old|Account::decode(&old.account).map_or(true,|a|a.protected()));
         let mut bindings=Vec::new();
         for p in places.iter().filter(|p|p.up && p.home!=0) {
             let Some(store)=self.stores.get(&p.id) else{continue};
             if !store.retention_capability().unwrap_or(false){continue;}
             let authority=store.authority_key()?;
             let binding=Binding{authority,place:p.id,home:p.home,region:p.region};
-            if previous.as_ref().is_some_and(|old|old.bindings.iter().any(|b|b.place==p.id && *b!=binding)) {
+            if established && previous.as_ref().is_some_and(|old|old.bindings.iter().any(|b|b.place==p.id && *b!=binding)) {
                 return Err(Error::Refused("retention authority or pinned home changed; explicit safe migration required".into()));
             }
             bindings.push(binding);
@@ -416,7 +420,10 @@ impl Client {
     /// when their signer is no longer accepted. Pins a device removed as
     /// hostile (`hostile`, a take-back's removed devices) signed are not
     /// carried over: they are set aside, and the owner pins those homes again.
-    pub(crate) fn resign_home_pins(&mut self, hostile: &[Key]) -> Result<(), Error> {
+    pub(crate) fn resign_home_pins(&mut self, extra: &[Key]) -> Result<(), Error> {
+        // every device ever taken out as hostile, whatever the caller knows
+        let mut hostile = self.hostile_devices();
+        hostile.extend(extra.iter().copied());
         self.adopt_home_pins();
         let Ok(bytes) = fs::read(self.dir.join("recovery-homes")) else { return Ok(()) };
         if self.checked_pins(&bytes).is_some() {
@@ -564,16 +571,32 @@ impl Client {
         }
     }
 
+    // Each place's home for protection: the owner's pin where there is one
+    // (an override), else the home the boxes worked out from what they saw
+    // of each other (homes.rs, set_observed_homes), never the Worker's. A
+    // place with neither is down for protection; the region is the Worker's
+    // signed word, unknown if it has none
     pub(super) fn protection_places(&self) -> Result<Vec<Place>, Error> {
-        let pins = self.home_pins()?;
+        let mut pins = self.home_pins()?;
+        if self.worker_key.is_some() {
+            let located = self.located();
+            let observed: BTreeMap<u64, &String> = self.observed_homes().iter().map(|(k, h)| (locate::box_place(k), h)).collect();
+            for b in &self.cat.boxes {
+                if pins.homes.contains_key(&b.place) {
+                    continue;
+                }
+                let Some(home) = observed.get(&b.place).filter(|h| h.as_str() != locate::UNKNOWN) else { continue };
+                let region = located.get(&b.place).map_or(locate::UNKNOWN.to_string(), |(r, _)| r.clone());
+                pins.homes.insert(b.place, (region, (*home).clone()));
+            }
+        }
         let all = self.cat.boxes.iter().map(|b|(b.place,b.place))
             .chain(self.disk_places.iter().copied());
         Ok(all.map(|(id,base)| {
             let space=self.stores.get(&id).and_then(|s|s.space().ok());
             let mut p=Place{id,box_id:base,region:0,home:0,free:space.map_or(0,|s|s.0),up:space.is_some()};
             match pins.homes.get(&base) {
-                Some((region, home)) if !region.is_empty() && !home.is_empty()
-                    && region != locate::UNKNOWN && home != locate::UNKNOWN => {
+                Some((region, home)) if !region.is_empty() && !home.is_empty() && home != locate::UNKNOWN => {
                     p.region = hash64(region);
                     // Home ids are global, not salted with a region claim.
                     p.home = hash64(home);
