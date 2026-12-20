@@ -718,6 +718,21 @@ runner for nothing.
   `cancel-in-progress` for `pull_request` only); runs for main, tags and
   dispatches have one group per commit and are never cancelled.
 
+- Drafts run nothing (David, 2026-12-20). Every workflow's `pull_request`
+  trigger takes `opened`, `synchronize`, `reopened` and `ready_for_review`;
+  on a draft the `changes` job, and so every job after it, is skipped, and
+  each gate (`app-required`, `os-required`, `proofs-required`, `cargo-deny`)
+  fails with "a draft pull request is not checked", so a draft can never
+  pass. Marking it ready starts the full run. Pushes to main and dispatches
+  are unaffected. Agents open pull requests as drafts and push freely while
+  the security review runs on each push, fixing what it finds. A pull
+  request stays a draft until its agent is ready to merge it: feature
+  complete, tests passing locally, security review clean. Marking it ready
+  starts CI. The security review runs in the coordinating session on every
+  commit and push and speaks only when it finds something; its findings are
+  relayed to the pull request's agent. A push with no findings about ten
+  minutes after it counts as reviewed clean.
+
 What a pull request needs (`.github/changes.py`, tests in
 `.github/tests/test_changes.py`, run by every app run's changes job):
 
