@@ -7411,6 +7411,11 @@ rec {
             features = [ "relay" ];
           }
           {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
             name = "curve25519-dalek";
             packageId = "curve25519-dalek 4.1.3";
           }

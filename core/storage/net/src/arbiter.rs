@@ -141,9 +141,8 @@ impl Worker {
         fleet_boxes(&self.base, worker_key)
     }
 
-    // The same, asked signed by a member's device or a box of the fleet:
-    // then with the addresses each box answers on, which the Worker gives
-    // no one else
+    // The same, asked signed (a member's device or a box of the fleet). The
+    // list names keys only: where boxes answer is in the reach book (reach.rs)
     pub fn boxes_signed(&self, worker_key: &Key) -> Result<Vec<FleetBox>, String> {
         self.boxes_signed_text(worker_key).map(|(_, b)| b)
     }
@@ -153,12 +152,6 @@ impl Worker {
         let text = self.call("boxes", json!({}))?.to_string();
         let boxes = parse_boxes(&text, worker_key)?;
         Ok((text, boxes))
-    }
-
-    // The same, asked by a guest's device with its pass (relay_gate::GuestPass):
-    // then with the boxes' relays only, never where a box answers in its house
-    pub fn boxes_as_guest(&self, worker_key: &Key, pass: &str) -> Result<Vec<FleetBox>, String> {
-        parse_boxes(&self.call("boxes", json!({ "pass": pass }))?.to_string(), worker_key)
     }
 
     // A slot's record put, replaced (handed to `slot`, the key for its next
@@ -200,23 +193,51 @@ impl Worker {
     }
 
     // this box's network key, vouched for by its TPM key (tpm.rs), and the
-    // addresses it answers on directly, signed with that key for whoever
-    // reads them (devices and boxes go there before the relay)
+    // relay it offers, for the Worker's voucher that it names this box's own
+    // address. The Worker keeps neither: what comes back is this box's own
+    // reach record (reach.rs), its addresses signed here, for the book.
     // `relay`: the relay this box offers, and whether a box of another home
     // found it reachable from outside (relay_check)
-    pub fn bind(&self, name: &str, at: u64, tpm_sig: &str, addrs: &[String], relay: Option<&(RelaySpec, bool)>) -> Result<Value, String> {
-        let addrs_at = now();
-        let addrs_sig = hex(&self.key.sign(addrs_message(&self.key.public(), addrs_at, addrs).as_bytes()));
-        let mut fields = json!({ "name": name, "tpm_at": at, "tpm_sig": tpm_sig, "addrs": addrs, "addrs_at": addrs_at, "addrs_sig": addrs_sig });
-        let (spec, ok) = match relay {
-            Some((s, ok)) => (s.to_string(), *ok),
-            None => (String::new(), false),
-        };
-        fields["relay"] = json!(spec);
-        fields["relay_ok"] = json!(ok);
-        fields["relay_at"] = json!(addrs_at);
-        fields["relay_sig"] = json!(hex(&self.key.sign(relay_message(&self.key.public(), addrs_at, &spec, ok).as_bytes())));
-        self.call("bind", fields)
+    pub fn bind(&self, name: &str, at: u64, tpm_sig: &str, addrs: &[String], relay: Option<&(RelaySpec, bool)>) -> Result<crate::reach::Record, String> {
+        let signed_at = now();
+        let me = self.key.public();
+        let addrs_sig = self.key.sign(addrs_message(&me, signed_at, addrs).as_bytes());
+        let mut fields = json!({ "name": name, "tpm_at": at, "tpm_sig": tpm_sig });
+        let relay = relay.map(|(s, ok)| (s.to_string(), *ok));
+        let relay_sig = relay.as_ref().map(|(spec, ok)| self.key.sign(relay_message(&me, signed_at, spec, *ok).as_bytes()));
+        if let (Some((spec, ok)), Some(sig)) = (&relay, &relay_sig) {
+            fields["relay"] = json!(spec);
+            fields["relay_ok"] = json!(ok);
+            fields["relay_at"] = json!(signed_at);
+            fields["relay_sig"] = json!(hex(sig));
+        }
+        let answer = self.call("bind", fields)?;
+        let vouch = (|| {
+            let at = answer["vouch_at"].as_u64()?;
+            let sig: [u8; 64] = unhex(answer["vouch_sig"].as_str()?)?.try_into().ok()?;
+            Some((at, sig))
+        })();
+        Ok(crate::reach::Record {
+            key: me,
+            addrs: addrs.to_vec(),
+            addrs_at: signed_at,
+            addrs_sig: Some(addrs_sig),
+            relay: match (relay, relay_sig, vouch) {
+                (Some((spec, ok)), Some(sig), Some((vouch_at, vouch_sig))) => {
+                    Some(crate::reach::Relay { spec, ok, at: signed_at, sig, vouch_at, vouch_sig })
+                }
+                // none offered, or none vouched for: said so, signed, which
+                // clears an older relay wherever the book is held
+                _ => Some(crate::reach::Relay {
+                    spec: String::new(),
+                    ok: false,
+                    at: signed_at,
+                    sig: self.key.sign(relay_message(&me, signed_at, "", false).as_bytes()),
+                    vouch_at: 0,
+                    vouch_sig: [0; 64],
+                }),
+            },
+        })
     }
 
     pub fn report(&self, r: &Report) -> Result<Value, String> {
@@ -375,8 +396,9 @@ pub fn addr_ok(a: &str) -> bool {
 
 // One of the fleet's boxes as the Worker signed it; `tpm_sig` the TPM's own
 // signature over the binding (tpm.rs), for whoever holds the box's TPM key;
-// `addrs` where it answers directly, as the box itself signed them (the
-// Noise handshake there checks its key again)
+// `addrs` where it answers directly and `relay` its relay, as the box itself
+// signed them in its reach record (reach.rs; the Noise handshake there
+// checks its key again)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FleetBox {
     pub name: String,
@@ -411,29 +433,9 @@ pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
             let sig = ed25519_dalek::Signature::from_bytes(&sig);
             vk.verify_strict(box_message(&name, &key, at).as_bytes(), &sig).ok()?;
             let tpm_sig = e["tpm_sig"].as_str().map(str::to_string);
-            // the box's own word on its addresses, or none
-            let addrs = (|| {
-                let addrs: Vec<String> = e["addrs"].as_array()?.iter().map(|a| a.as_str().map(str::to_string)).collect::<Option<_>>()?;
-                if addrs.len() > 4 || !addrs.iter().all(|a| addr_ok(a)) {
-                    return None;
-                }
-                let at = e["addrs_at"].as_u64()?;
-                let sig: [u8; 64] = unhex(e["addrs_sig"].as_str()?)?.try_into().ok()?;
-                let bk = ed25519_dalek::VerifyingKey::from_bytes(&key).ok()?;
-                bk.verify_strict(addrs_message(&key, at, &addrs).as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig)).ok()?;
-                Some(addrs)
-            })()
-            .unwrap_or_default();
-            // the box's own word on its relay, fresh, or none
-            let relay = (|| {
-                let spec = RelaySpec::parse(e["relay"].as_str()?)?;
-                let ok = e["relay_ok"].as_bool()?;
-                let at = e["relay_at"].as_u64()?;
-                let sig: [u8; 64] = unhex(e["relay_sig"].as_str()?)?.try_into().ok()?;
-                let bk = ed25519_dalek::VerifyingKey::from_bytes(&key).ok()?;
-                bk.verify_strict(relay_message(&key, at, &spec.to_string(), ok).as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig)).ok()?;
-                (relay_ok(&spec) && now().saturating_sub(at) < RELAY_FRESH).then_some(RelayRecord { spec, ok, at })
-            })();
+            // where it answers is the box's own word, from the reach book
+            // (reach.rs, Listed): never the Worker's
+            let (addrs, relay) = (Vec::new(), None);
             Some(FleetBox { name, key, at, tpm_sig, addrs, relay })
         })();
         let Some(b) = got else { continue };
@@ -584,26 +586,21 @@ mod boxes_tests {
         assert!(parse_boxes("{}", &worker.verifying_key().to_bytes()).is_err());
     }
 
-    // a box's addresses are taken only as the box itself signed them
+    // where a box answers is never taken from the Worker's list, whatever
+    // it carries (docs/design/addresses.md, Reach records)
     #[test]
-    fn a_box_names_its_own_addresses() {
+    fn a_box_list_carries_no_addresses() {
         use super::addrs_message;
         let worker = SigningKey::from_bytes(&[9; 32]);
         let boxk = SigningKey::from_bytes(&[7; 32]);
         let key = boxk.verifying_key().to_bytes();
-        let entry = |addrs: &[&str], by: &SigningKey| {
-            let addrs: Vec<String> = addrs.iter().map(|a| a.to_string()).collect();
-            let sig = worker.sign(box_message("home1", &key, 10).as_bytes());
-            let asig = by.sign(addrs_message(&key, 5, &addrs).as_bytes());
-            serde_json::json!({ "boxes": [{ "name": "home1", "key": hex(&key), "at": 10, "sig": hex(&sig.to_bytes()),
-                "addrs": addrs, "addrs_at": 5, "addrs_sig": hex(&asig.to_bytes()) }] }).to_string()
-        };
-        let wk = worker.verifying_key().to_bytes();
-        let got = parse_boxes(&entry(&["http://192.168.1.21:7480", "http://[2600:1700::21]:7480"], &boxk), &wk).unwrap();
-        assert_eq!(got[0].addrs, vec!["http://192.168.1.21:7480", "http://[2600:1700::21]:7480"]);
-        // signed by the Worker instead of the box, or not an address: none
-        assert!(parse_boxes(&entry(&["http://192.168.1.21:7480"], &worker), &wk).unwrap()[0].addrs.is_empty());
-        assert!(parse_boxes(&entry(&["http://evil.example:80"], &boxk), &wk).unwrap()[0].addrs.is_empty());
+        let addrs = vec!["http://192.168.1.21:7480".to_string()];
+        let sig = worker.sign(box_message("home1", &key, 10).as_bytes());
+        let asig = boxk.sign(addrs_message(&key, 5, &addrs).as_bytes());
+        let list = serde_json::json!({ "boxes": [{ "name": "home1", "key": hex(&key), "at": 10, "sig": hex(&sig.to_bytes()),
+            "addrs": addrs, "addrs_at": 5, "addrs_sig": hex(&asig.to_bytes()) }] }).to_string();
+        let got = parse_boxes(&list, &worker.verifying_key().to_bytes()).unwrap();
+        assert!(got[0].addrs.is_empty() && got[0].relay.is_none());
     }
 
     // a relay only at a public address and on the relay's own ports

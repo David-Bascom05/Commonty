@@ -112,8 +112,19 @@ function socketOn(conn) {
 const server = createServer(async (incoming, outgoing) => {
   const chunks = [];
   for await (const chunk of incoming) chunks.push(chunk);
+  // for the tests' canary: every row every object keeps, to look for
+  // addresses in (docs/design/addresses.md, Tests); Cloudflare has no such door
+  if (incoming.method === 'GET' && incoming.url === '/test/rows') {
+    const rows = [...env.STORAGE.all(), ...env.MAILBOX.all()].map((o) => [...o.kept]);
+    outgoing.writeHead(200);
+    outgoing.end(JSON.stringify(rows));
+    return;
+  }
+  // the caller's address as Cloudflare would name it
+  const seen = FAKE_CF[incoming.socket.remoteAddress?.replace(/^::ffff:/, '')]?.address ?? incoming.socket.remoteAddress?.replace(/^::ffff:/, '');
   const request = new Request(`http://storage${incoming.url}`, {
     method: incoming.method,
+    headers: seen ? { 'cf-connecting-ip': seen } : {},
     body: ['GET', 'HEAD'].includes(incoming.method) ? undefined : Buffer.concat(chunks),
   });
   const answer = await worker.fetch(request, env);

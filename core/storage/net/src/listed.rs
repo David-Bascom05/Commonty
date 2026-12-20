@@ -10,7 +10,13 @@
 //! peer a day later. The newest list is kept on disk with when it was heard,
 //! checked again when read back, so a restart neither forgets it nor makes it
 //! young again.
+//!
+//! Beside it, the reach book (reach.rs): where each box answers and its
+//! relay, as the boxes themselves signed them. The Worker's list names keys
+//! only; the book fills in the rest, and is kept on disk too, so the boxes
+//! find each other while Cloudflare is down.
 use crate::arbiter::{parse_boxes, FleetBox};
+use crate::reach::Book;
 use crate::wire::{now, Key};
 use std::path::PathBuf;
 use std::sync::RwLock;
@@ -25,18 +31,80 @@ pub struct Listed {
     heard: RwLock<(Vec<FleetBox>, u64)>,
     // where it is kept, when it is
     kept: Option<PathBuf>,
+    // the reach book, and where it is kept beside the list
+    book: RwLock<Book>,
+    // this box's own key, whose record the book keeps before the list names it
+    own: RwLock<Option<Key>>,
 }
 
 impl Listed {
     pub fn new(boxes: Vec<FleetBox>) -> Listed {
-        Listed { heard: RwLock::new((boxes, now())), kept: None }
+        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default() }
     }
 
     // the list kept at `path`, when it is there and still checks out against
-    // the Worker's key; kept there from now on
+    // the Worker's key; kept there from now on. The book beside it too.
     pub fn kept_at(path: PathBuf, worker_key: &Key) -> Listed {
         let heard = read_kept(&path, worker_key).unwrap_or_default();
-        Listed { heard: RwLock::new(heard), kept: Some(path) }
+        let book = std::fs::read(path.with_file_name(crate::reach::FILE))
+            .map(|b| Book::parse(&b, worker_key))
+            .unwrap_or_default();
+        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default() }
+    }
+
+    // the keys a record may be kept for: the boxes the list names now, and
+    // this box itself
+    fn known(&self) -> Vec<Key> {
+        let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
+        let mut keys: Vec<Key> = if fresh(h.1, now()) { h.0.iter().map(|b| b.key).collect() } else { Vec::new() };
+        keys.extend(*self.own.read().unwrap_or_else(|e| e.into_inner()));
+        keys
+    }
+
+    // records newer than the book's, from another box: only of boxes the
+    // signed list names, so no box can fill the book with keys of its own
+    // making; how many were newer
+    pub fn take_book(&self, mut other: Book) -> usize {
+        let known = self.known();
+        other.keep_only(&known);
+        let taken = {
+            let mut book = self.book.write().unwrap_or_else(|e| e.into_inner());
+            let n = book.merge(other);
+            book.keep_only(&known);
+            n
+        };
+        if taken > 0 {
+            self.keep_book();
+        }
+        taken
+    }
+
+    // this box's own record, as it signed it now: it replaces whatever was
+    // held for it, and is kept whether the list names it yet or not
+    pub fn take_own(&self, own: crate::reach::Record) {
+        *self.own.write().unwrap_or_else(|e| e.into_inner()) = Some(own.key);
+        self.book.write().unwrap_or_else(|e| e.into_inner()).put(own);
+        self.keep_book();
+    }
+
+    fn keep_book(&self) {
+        let Some(path) = &self.kept else { return };
+        let path = path.with_file_name(crate::reach::FILE);
+        let mut book = self.book.read().unwrap_or_else(|e| e.into_inner()).clone();
+        book.keep_only(&self.known());
+        let text = serde_json::to_vec(&book.to_json()).unwrap_or_default();
+        let tmp = path.with_extension("tmp");
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)) {
+            eprintln!("reach book: not kept: {e}");
+        }
+    }
+
+    // the book, of the boxes the list names now
+    pub fn book(&self) -> Book {
+        let keys = self.known();
+        let mut book = self.book.read().unwrap_or_else(|e| e.into_inner()).current(now());
+        book.keep_only(&keys);
+        book
     }
 
     pub fn replace(&self, boxes: Vec<FleetBox>) {
@@ -60,11 +128,14 @@ impl Listed {
         self.replace_at(boxes, at);
     }
 
-    // the boxes while the list is fresh; none once it is not
+    // the boxes while the list is fresh, with where each answers from the
+    // book; none once it is not
     pub fn boxes(&self) -> Vec<FleetBox> {
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
         if fresh(h.1, now()) {
-            h.0.clone()
+            let mut boxes = h.0.clone();
+            self.book.read().unwrap_or_else(|e| e.into_inner()).apply(&mut boxes);
+            boxes
         } else {
             Vec::new()
         }
@@ -149,5 +220,52 @@ mod tests {
         let fewer = signed_list(&worker, &[("home1", [1; 32])]);
         l.heard(&fewer, parse_boxes(&fewer, &wk).unwrap());
         assert!(l.has(&[1; 32]) && !l.has(&[2; 32]));
+    }
+}
+
+#[cfg(test)]
+mod book_tests {
+    use super::*;
+    use crate::arbiter::addrs_message;
+    use crate::reach::Record;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn record(k: &SigningKey, at: u64) -> Record {
+        let key = k.verifying_key().to_bytes();
+        let addrs = vec!["http://192.168.1.21:7480".to_string()];
+        Record { key, addrs_sig: Some(k.sign(addrs_message(&key, at, &addrs).as_bytes()).to_bytes()), addrs, addrs_at: at, relay: None }
+    }
+
+    fn listed_box(k: &SigningKey) -> FleetBox {
+        FleetBox { name: "b".into(), key: k.verifying_key().to_bytes(), at: 1, tpm_sig: None, addrs: vec![], relay: None }
+    }
+
+    // a book takes records only of boxes the list names (and the box's own),
+    // and a box dropped from the list goes from the book and its file
+    #[test]
+    fn a_book_holds_only_the_listed_boxes_and_this_one() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let worker = SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes();
+        let (a, b, me, stranger) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]), SigningKey::from_bytes(&[3; 32]), SigningKey::from_bytes(&[4; 32]));
+        let l = Listed::kept_at(path.clone(), &worker);
+        l.replace(vec![listed_box(&a), listed_box(&b)]);
+        let mut got = Book::default();
+        for k in [&a, &b, &stranger] {
+            got.take(record(k, now()));
+        }
+        assert_eq!(l.take_book(got), 2, "the stranger's record is not taken");
+        l.take_own(record(&me, now()));
+        let held: Vec<Key> = l.book.read().unwrap().records.keys().copied().collect();
+        assert_eq!(held.len(), 3);
+        assert!(!held.contains(&stranger.verifying_key().to_bytes()));
+        // b leaves the list: gone from the book at the next change, and from the file
+        l.replace(vec![listed_box(&a)]);
+        let mut again = Book::default();
+        again.take(record(&a, now() + 1));
+        assert_eq!(l.take_book(again), 1);
+        let file = std::fs::read_to_string(path.with_file_name(crate::reach::FILE)).unwrap();
+        assert!(!file.contains(&crate::wire::hex(&b.verifying_key().to_bytes())));
+        assert!(file.contains(&crate::wire::hex(&me.verifying_key().to_bytes())));
     }
 }
