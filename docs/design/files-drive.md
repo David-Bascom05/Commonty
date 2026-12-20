@@ -1,0 +1,665 @@
+# Files as a drive
+
+Status: designed 2026-12-20 from David's decisions below; nothing built.
+What is still open for David is listed near the end.
+
+This page covers a Commonty folder in the system's own file manager
+(Explorer, Finder, Nautilus and Dolphin, Android's Files), with files that
+download when opened. It sits on storage (storage.md) for the bytes,
+history and conflicts, on Photos (photos.md) for the Photos folder, on
+accounts (accounts.md, Access) for who may change what, on the change feed
+(feed.md) for news from other devices, and on the app (app.md), which
+serves it.
+
+## David's decisions (2026-12-20)
+
+- A Commonty folder appears in the system file manager on Windows, macOS,
+  Linux and Android, all four in version one, each with its native
+  on-demand mechanism: Windows' Cloud Files API (placeholders, hydrated on
+  open), macOS' File Provider (`NSFileProviderReplicatedExtension`), FUSE
+  on Linux, and a Storage Access Framework `DocumentsProvider` on Android.
+- Files on demand: placeholders show everything; a file downloads when it
+  is opened; recently used files stay in a bounded cache and are evicted
+  when room is needed; "Keep on this device" pins a file or folder for
+  offline use.
+- The top level has exactly two folders: Files (the person's own files,
+  plus a folder for each family or organisation space they share, as in
+  the app) and Photos.
+- Photos is one flat folder of every photo and video. The file manager
+  sorts and groups them from metadata the folder exposes (date taken,
+  place, camera, dimensions), without downloading any photo. It is fully
+  editable: renaming, deleting (to Trash), moving out and dropping new
+  photos in (an import, as the app's import is) all work, and the Photos
+  app follows.
+- Conflicts: storage already keeps the other version beside the file,
+  marked as a conflict. The drive shows that and decides nothing itself.
+
+## Rules it keeps
+
+From app.md, photos.md and storage.md:
+
+- Instant screens. Listing a folder answers from what the device holds;
+  only a program reading a file's bytes waits, and only for those bytes.
+  Neither the app's window nor a folder listing ever waits on a download,
+  a sync or an upload.
+- No library copies. A device keeps the catalog, the Photos records, a
+  bounded cache of recently opened files, and what the person pinned.
+  Nothing else.
+- Nothing trusted. Every byte the drive hands out is checked against the
+  signed manifest first; a box that sends something else is skipped, and
+  if no box sends the right bytes the read fails. Wrong bytes are never
+  served.
+- The drive and the app's Files and Photos screens show the same thing:
+  the drive reads the same lists the screens read (`Device::things`,
+  the Photos library), with the same filters (mail and the app's own
+  settings never appear).
+
+## What it looks like
+
+```
+Commonty
+├── Files
+│   ├── <the person's own folders and files>
+│   ├── Smith family        (a family space they belong to)
+│   └── Acme                (an organisation space; only what they may read)
+└── Photos                  (every photo and video of their own library, flat)
+```
+
+- Where it is: Windows, `%USERPROFILE%\Commonty`, in Explorer's navigation
+  pane with the app's icon. macOS, under Locations in Finder's sidebar (the
+  system puts the folder in `~/Library/CloudStorage/`). Linux, `~/Commonty`,
+  with a bookmark added to the GTK and KDE places lists. Android, "Commonty"
+  in the Files app's drawer and in every app's file picker.
+- A space folder carries the space's name and changes name when the space
+  does. It cannot be renamed, moved or deleted from the drive.
+- Hidden photos and Trash never appear. Shared albums are not in the drive
+  in version one.
+- Status, where the system shows one: Explorer's and Finder's cloud marks
+  (online only, on this device, kept on this device, syncing, an error);
+  Linux and Android show the same states in the app's Files screen.
+
+## Who serves it
+
+```
+ file manager ─► system ─► platform layer ─► drive core ─► storage read copy, plans
+                          (per system)        (shared)     Photos library
+                                                           staging (sealed), uploader
+```
+
+- The drive core is one shared crate, `core/drive`, with no system calls of
+  its own: the tree built from the catalog and the Photos library, the
+  mapping from storage names to names each system allows, the plan of
+  placeholder changes after each sync, pins and eviction, staged writes,
+  and the mapping of Photos edits to library changes. Everything in it is
+  tested on every system the same way.
+- Each system gets a thin platform layer in the app (`app/tauri/src/drive/`
+  and, on Android and macOS, the code those systems require in their own
+  form):
+
+| System | Who serves | How the system reaches it |
+| --- | --- | --- |
+| Windows | The app's own process | The Cloud Files filter (`cldflt.sys`) calls back into the app on thread-pool threads; the app registers the sync root at its first unlock |
+| macOS | A File Provider extension (`.appex`, its own process the system starts), forwarding every call to the app | XPC from the system to the extension; from the extension to the app, an XPC service the app offers, checked by code signature at both ends |
+| Linux | The app's own process | `/dev/fuse`, mounted without root through the system's `fusermount3` |
+| Android | The app's own process (the provider is part of the APK; Android starts the process when a file manager asks) | The `DocumentsProvider` binder calls, which only the system may make (`MANAGE_DOCUMENTS`) |
+
+- Why the app itself: the device key and the unlocked session live in the
+  app (app.md; the key in the TPM, keychain or Android keystore, opened
+  with the PIN). A separate helper would need that session anyway, so it
+  would only be a second process asking the app. macOS is the exception
+  because the system requires an extension; the extension holds no key and
+  decrypts nothing, and passes bytes the app already checked.
+- When the app is not running (computers): the placeholders stay, and
+  files already on the device open. Opening any other file gets the
+  system's own "the provider is not running" error (Windows), or the
+  extension says the app is needed and the system offers to open it
+  (macOS). On Linux the folder is empty until the app runs. The app already
+  starts with the computer and stays in the tray (app.md), so this is the
+  rare case.
+
+### Reading and writing without blocking
+
+Reads and saves follow storage's Reading on the device (the local-first
+rules: a read copy of the client, plans, the inbox while the client is
+out). The drive adds no lock of its own on the window's path.
+
+- Listing: answered from the drive core's tree, which is rebuilt from the
+  client's read copy and the Photos records after each sync and each local
+  change, and swapped in whole. A listing takes no lock but the swap's
+  pointer, never the client, never the device's state.
+- Opening a file: the platform callback asks the core for the file's plan
+  (where each chunk is, in this device's cache or on the boxes, and its
+  key: storage's `plan.rs`, taken from the read copy). It then reads chunk
+  by chunk with no client held, nearest box first (storage's one-box rule),
+  checks each chunk against its hash and the manifest's key commitment, and
+  hands the bytes to the system as each arrives. Each callback has a
+  deadline; past it the read fails with the system's "could not download"
+  error, never a hang.
+- Saving: a changed file is staged (on Windows and macOS the system's own
+  copy in the folder; on Linux and Android a sealed staging file in the
+  storage folder), and the callback returns at once. The commit to storage
+  runs on the drive's worker: it takes the client between the sync's steps
+  (at most one step's wait, which no callback sees). A file being committed
+  reads from its staging until the new version is in the catalog.
+- Photos changes (rename, Trash, import) run on the same worker through the
+  Photos library's own writer (`photos::writer`), never inside a callback.
+- Every platform callback runs off the window's thread. A test holds the
+  client and the Photos writer for a minute while the walk lists, opens and
+  saves through the drive (Tests).
+
+### What storage needs for it
+
+Changes in `core/storage`, each with its tests, before or with the first
+platform:
+
+- Rename and move as one catalog change: the new name points at the same
+  chunks, the old name is deleted in the same commit, history follows the
+  file. A folder's rename is one commit for all its files.
+- Saving on top of a known version: `put` with the version the edit was
+  based on. If the name moved on since (another device's version arrived
+  after the file was opened), the new bytes are kept as a conflict beside
+  it, as storage does for two devices now; nothing is overwritten unseen.
+- Empty folders: a folder entry in the catalog, so a new empty folder made
+  in the drive exists on every device.
+- A file's original read by range from Photos: `mp4.rs` maps a range of the
+  original to the kept streamable form (the media data shifted, the
+  original's index rebuilt in memory); a Lepton JPEG is decoded whole (a
+  few MB) and served from memory.
+- A saving path for big files while the client is out: the inbox today is
+  for small screen state; the drive's staging plays that part for files of
+  any size, sealed, and is taken in like the inbox.
+
+## Hydration
+
+- A file downloads when a program reads it, not when it is listed,
+  selected, previewed by name or has its properties shown.
+- Windows: placeholders with the partial hydration policy. The filter asks
+  for the range a program reads (and an optional range after it); the app
+  sends at least that, read ahead to the end of the chunk and the next one
+  while reading continues. Explorer's own progress shows in its status.
+  Programs that would hydrate in bulk (an indexer, a virus scan) are shown
+  by Windows' own "downloading" notice, where the person can block them.
+- macOS: the system asks the extension for a file's contents before a
+  program opens it. Where macOS offers partial fetching
+  (`NSFileProviderPartialContentFetching`), only the ranges read are
+  fetched; otherwise the whole file is fetched, with progress in Finder.
+  Which macOS versions have it decides the drive's lowest supported macOS
+  (checked in the macOS PR).
+- Linux: FUSE asks for each read's offset and length; the app reads only
+  the chunks covering it, plus read-ahead while a program reads in order.
+  The kernel's page cache is kept while the file's version is unchanged.
+- Android: `openDocument` answers with a proxy file descriptor
+  (`StorageManager.openProxyFileDescriptor`), which is seekable; each
+  `onRead` reads only the chunks covering it, on the drive's own handler
+  thread, never the main one.
+- Large files and streaming: a video opened in a player reads its index and
+  then the ranges played; a seek fetches the ranges at the new place. The
+  chunks read come from the nearest pieces, decoded from parity where that
+  is nearer (storage, Range reads). A movie starts under a second anywhere,
+  storage's own target, through the drive as in the app. A partly read
+  file keeps the ranges read in the cache and counts by those.
+- Integrity on partial reads: the unit checked is the chunk. A chunk is
+  fetched whole and checked before any byte of it is handed out, so a
+  range read never serves an unchecked byte.
+
+## The cache, eviction and pinning
+
+- What is kept: files opened lately, within the drive's budget ("Keep
+  recently opened files", Settings, This device; the default is open,
+  below), and what the person pinned, outside the budget.
+- Where the bytes are:
+  - Windows and macOS keep hydrated bytes in the placeholder itself, as
+    the systems require: plaintext on the disk, protected by the user's
+    account and the disk's encryption (Threats).
+  - Linux and Android keep them as sealed chunks in the app's storage
+    folder, encrypted at rest like storage's bundle cache, each chunk named
+    by its hash so a kept copy can never be another version's. The only
+    plaintext is in the kernel's page cache and the reading program.
+- Eviction: least recently opened first, when the cache is over its budget
+  or the disk's free space falls under 10%. On Windows a file is
+  dehydrated (`CfDehydratePlaceholder`), on macOS evicted through the File
+  Provider manager, on Linux and Android its chunks leave the sealed cache.
+- Never evicted: a pinned file, a file with a change not yet committed and
+  Stored on the boxes (storage, Stored), a file open now (Windows refuses,
+  and it is tried again later; Linux and Android count open handles).
+- Pinning, "Keep on this device":
+  - Windows: Explorer's own "Always keep on this device" (the pinned
+    attribute) is the pin; "Free up space" is the unpin. The app reads and
+    sets the same attribute.
+  - macOS: Finder's own "Keep Downloaded" where the system has it (macOS
+    15), else an action the extension adds to Finder's menu.
+  - Linux: the app's Files screen, an action added to Nautilus and Dolphin
+    menus (a service-menu file that asks the app), and a `user.commonty.keep`
+    attribute set with `setfattr`.
+  - Android: the app's Files screen.
+  - Everywhere: the app's Files screen shows and sets pins, and lists
+    what is kept on this device and how much room it takes.
+- A pinned folder pins what is in it now and what comes later: a new file
+  from another device is downloaded when it arrives.
+- Pins are this device's alone, kept sealed in its storage folder (on
+  Windows and macOS the system's pin state is the truth, read back after
+  each change).
+- A pin that does not fit says so: the person is told how much is pinned
+  and how much room is left, and nothing already kept is evicted for it.
+
+## Changes both ways
+
+### From the folder to storage
+
+| What happens in the folder | Windows | macOS | Linux | Android |
+| --- | --- | --- | --- | --- |
+| A file changed | the app watches the folder (`ReadDirectoryChangesW`); a file no longer in sync is committed, then marked in sync | `modifyItem` | `write`, then `release` or `fsync` | `openDocument` with `w` or `rw`, on close |
+| A new file or folder | the watch; the file is made a placeholder after its commit | `createItem` | `create`, `mkdir` | `createDocument` |
+| Renamed or moved inside | the rename callback | `modifyItem` (new parent or name) | `rename` | `renameDocument`, `moveDocument` |
+| Deleted | the delete callback | `deleteItem` | `unlink`, `rmdir` | `deleteDocument` |
+
+- A commit is a new version on top of the version the file was opened at
+  (What storage needs). Each file's base version travels with it: in the
+  placeholder's identity on Windows, in the item's version on macOS, in
+  the open handle on Linux and Android.
+- Editors that save by writing a temporary file and renaming it over the
+  original: a rename over an existing file is a new version of that file,
+  so its history continues, not a delete and a new file.
+- Deleting in Files is storage's deletion: kept in history and restorable
+  from the app (storage, History). Nothing done in the folder deletes for
+  good; that needs the app's deliberate confirmation.
+- Moving out of the drive (to the desktop): the system downloads the file
+  first, then the move is a deletion here, restorable.
+- Files never uploaded: the systems' own litter (`desktop.ini`,
+  `Thumbs.db`, `.DS_Store`, `._*`), editors' lock and swap files (`~$*`,
+  `.~lock.*#`, `*.swp`, `*.tmp` while open). They stay on this device only.
+  Symbolic links, hard links and device files are refused in the folder
+  (Linux and Android refuse them; Windows does not sync a reparse point and
+  marks it with an error).
+- Mass changes: when one program deletes or rewrites more than 200 files
+  in five minutes, the drive stops committing that program's deletions and
+  asks in the app: "A program deleted 1,240 files in Commonty. Delete them
+  / Put them back." Rewrites go on (history keeps the old versions) but are
+  shown in the same notice. Ransomware cannot delete for good either way.
+
+### From other devices to the folder
+
+- A feed signal with the files topic (feed.md) makes the app sync what
+  changed (`sync_on_signal`); the Photos library reloads the same way.
+  Then the drive core compares the new tree with the one it last told the
+  system and sends only the difference, in batches:
+  - Windows: new placeholders (`CfCreatePlaceholders`, a thousand at a
+    time), changed ones updated (`CfUpdatePlaceholder`; a hydrated file
+    whose content changed is dehydrated, or downloaded again at once when
+    pinned), removed ones deleted.
+  - macOS: the extension signals the working set; the system asks for the
+    changes since its last sync anchor (the tree's change number), and the
+    extension lists what changed and what went.
+  - Linux: the kernel is told to forget the changed entries and their
+    cached pages (`notify_inval_entry`, `notify_inval_inode`).
+  - Android: `notifyChange` on each changed folder's children.
+- A change to a file open in a program here: the open program keeps the
+  version it has; a save from it lands on top of that version, so if the
+  other device's version is newer the save becomes a conflict beside it.
+- Conflicts: storage names the second version "report (conflict from
+  phone).pdf" beside the file; the drive shows it as an ordinary file with
+  the conflict mark where the system has one (Explorer and Finder status;
+  the app's Files screen everywhere). Resolving is deleting or renaming one
+  of the two, which syncs like any change.
+- Folder listings already open in the file manager refresh by the systems'
+  own means above; nothing polls.
+
+## Photos
+
+The Photos folder shows the person's own library, flat: every entry not
+hidden and not in Trash, each as its original file.
+
+### Names
+
+- A file's name is the entry's name (the camera's or the import's file
+  name).
+- Two entries with the same name: the later one shows with a short part of
+  its id, "IMG_0001 (3fa2).JPG", so names never change when other photos
+  come or go. The scheme is open.
+- Names a system does not allow are mapped (Names across systems, below).
+
+### Metadata without downloading
+
+The Photos records on the device already hold each entry's date taken,
+place, camera, dimensions, kind and caption, and the grid's tiles. The
+drive exposes them without reading the original:
+
+- On every system: the file's modified and created times are the date
+  taken, so "sort by date" in any file manager is by date taken. The size
+  is the original's.
+- Windows: Explorer's own columns (Date taken, Dimensions, Camera model,
+  and the GPS fields) set in the placeholder's property store, so
+  Explorer's sort and group by Date taken works on files never downloaded.
+  Thumbnails from the app's own thumbnail handler (registered with the
+  sync root), served from the grid's tiles. That Explorer reads these
+  properties from a placeholder without hydrating it is proved first in the
+  Windows PR; if it does not, the fallback is the sync root's own columns
+  (`StorageProviderItemProperty`), sortable but beside Explorer's, and
+  David decides.
+- macOS: the item's times as above; thumbnails through the extension's
+  thumbnail call, from the grid's tiles; the rest as Spotlight attributes
+  in the item's extended attributes (`com.apple.metadata:kMDItemPixelWidth`,
+  `kMDItemAcquisitionModel`, `kMDItemLatitude` and so on), which Finder's
+  info and search read. That Spotlight takes them for a file not
+  downloaded is proved in the macOS PR.
+- Linux: extended attributes, read only: `user.commonty.taken` (ISO 8601),
+  `user.commonty.place` (latitude,longitude), `user.commonty.camera`,
+  `user.commonty.width`, `user.commonty.height`, `user.commonty.kind`, and
+  the caption as `user.xdg.comment`, which Dolphin shows. Thumbnails are
+  put in the shared thumbnail cache (`~/.cache/thumbnails`, the
+  freedesktop spec, which Nautilus and Dolphin both read) from the grid's
+  tiles when the folder is listed, so a file manager does not download
+  every photo to make its own; whether to write them is open, since that
+  cache is plaintext.
+- Android: the document's last-modified time as above; a summary line
+  (date, camera, dimensions); thumbnails (`openDocumentThumbnail`) from the
+  grid's tiles; and from Android 10 the full set through
+  `getDocumentMetadata` (EXIF date, GPS, model, width and height), which
+  the Files app's info shows.
+- A program that reads only a file's first bytes (an indexer looking for
+  EXIF) gets only the first chunk downloaded, not the file (Hydration).
+
+### Edits and how Photos follows
+
+| In the folder | In the Photos library |
+| --- | --- |
+| Rename | the entry's name changes; nothing else |
+| Delete | the entry goes to Trash, kept for Trash's time (30 days by default) and restorable in Photos. On Windows, putting it back from the Recycle Bin restores it from Trash (the placeholder's identity names the entry) |
+| Move out of the drive | downloaded, then to Trash as a delete |
+| Move from Photos into Files | "Save to Files" (a reference to the same chunks, no bytes copied), then the entry to Trash |
+| Move or copy from Files into Photos | an import from storage's copy, as "Add to Photos" |
+| Drop a new photo or video in | an import, as the app's: dates and places read from the file, the lossless forms and renditions made, deduplicated by Photos' rules (Duplicates), sent from the dropped file straight to the boxes with no second copy kept |
+| A program rewrites a photo's bytes (a tool that edits EXIF, rotates, retouches) | open: proposed, the same entry gets the new bytes as its original, the old original kept as the entry's earlier version (as storage's history), its albums, favourite and edits kept, and its date, place and camera read again from the new bytes |
+| A file that is not a photo or video, or a folder | refused where the system lets the drive refuse (macOS, Linux, Android); on Windows it stays on this device with an error mark ("Not a photo or video, kept on this computer only"). Folders: open |
+
+- Every change is a library write on the drive's worker; the Photos window
+  is told (`commonty-changed`) and redraws from the records.
+- Changes made in Photos (on this device or another) reach the folder as
+  any change does: the records sync, the tree is rebuilt, the difference is
+  sent to the system.
+- Dedup never deletes (photos.md, Duplicates): a dropped photo already in
+  the library is a second entry pointing at the same bytes, and shows as a
+  second file.
+
+## Spaces and permissions
+
+- A space folder shows what the person's rung reaches there (accounts.md,
+  Access), from the newest access record the device holds:
+  - Read or Comment: read only. Windows: the placeholders carry the read-only
+    attribute, and rename and delete callbacks are refused. macOS: the
+    items allow reading only (no writing, renaming, deleting or adding).
+    Linux: modes 0444 and 0555, and every change answers "read-only file
+    system". Android: no write, delete, rename or create flags.
+  - Write and above: create, edit, rename, move and delete files and
+    folders inside the space.
+  - A file or folder granted on its own (a grant on one thing) shows with
+    its path; the folders above it show only as the way to it, read only.
+- Every write is checked again where it lands (storage and the shared gate
+  check the signer against Write at that position), so the drive's marks
+  are a convenience, not the check. A change the edge refuses (the
+  read-only attribute cleared by hand on Windows, a grant taken back
+  meanwhile) stays on this device with an error mark ("You can only view
+  this. Your copy is kept on this device."), and the app offers to save it
+  in the person's own Files.
+- A grant taken back: the folder or files go from the tree at the next
+  sync; kept bytes of them leave the cache at once, pinned or not, and on
+  Windows and macOS are dehydrated.
+- Moving between spaces is a copy into the target and a delete in the
+  source, each checked against its own rung; a move out of a read-only
+  space is a copy only.
+- An organisation hiding Files in its space (app.md, Apps) removes its
+  folder from the drive; turning Files off in Settings, Apps removes the
+  Files folder, and Photos off removes the Photos folder. Nothing is
+  deleted.
+
+## Locked
+
+- The folder stays visible while the app is locked, and opening a file
+  asks to unlock:
+  - Windows: a file not on the device: its fetch shows the app's unlock
+    window and waits for the PIN for up to the callback's time (60 s), then
+    fails with the system's "authentication required" error.
+  - macOS: the extension answers "not authenticated"; Finder shows the
+    sign-in prompt, which opens the app's unlock; after the unlock the
+    extension tells the system the error is resolved and the open goes on.
+  - Linux: the open waits up to 30 s while the app's unlock window shows,
+    then fails with "permission denied".
+  - Android: the provider throws `AuthenticationRequiredException` with the
+    unlock screen's intent; the Files app shows an Unlock button.
+- Names while locked. Windows and macOS keep the placeholders, so names are
+  on the disk whether locked or not (Threats). On Linux the tree is held in
+  the app's memory only and stays listed while locked; after the app
+  restarts it lists nothing until the first unlock. On Android, if the
+  process was ended, the root shows "Unlock Commonty" and lists nothing
+  until then. Nothing new is written to disk unsealed for this.
+- At the lock, files kept by the cache but not pinned are evicted on
+  Windows and macOS (dehydration only rewrites the placeholder, quick even
+  for many files), so the only plaintext left on the disk while locked is
+  what the person pinned. Whether pinned files stay readable while locked
+  is open (most important open question after signing).
+- Saving while locked: a file changed or dropped in while locked is staged
+  and taken in at the next unlock, sealed to the account as saving while
+  locked already is (app.md); Photos imports wait for the unlock.
+
+## Offline
+
+- Listing works offline: everything comes from the device.
+- Kept and pinned files open offline. Any other file fails at once with the
+  system's "offline" error (Windows' network-unavailable status, macOS'
+  server-unreachable error, Linux's "input/output error", Android's
+  `FileNotFoundException` with the reason), and the app's notice says it
+  needs the boxes. Nothing hangs.
+- Changes made offline are staged and committed when the boxes are back;
+  if another device changed the same file meanwhile, the second version is
+  kept beside it as a conflict.
+- Status shows what waits to upload, in the app and where the system shows
+  sync state.
+
+## Names across systems
+
+Storage names are bytes with `/` between folders; each system forbids
+different things. The core maps them, reversibly, the same way on every
+device:
+
+- Windows: `< > : " | ? *`, control characters, trailing dots and spaces,
+  and the reserved names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
+  `LPT1`-`LPT9`, with any extension) are shown with the character replaced
+  by its full-width form, or a trailing `_`, and mapped back on the way in.
+  Names over 255 UTF-16 units are shortened with a short hash.
+- Two names that differ only by case on a system that ignores case
+  (Windows, macOS by default): the later shows with "(2)"-style suffix,
+  as Photos' duplicates do.
+- Not valid UTF-8: shown with replacement characters and a short hash,
+  read only until renamed.
+- Never a path that climbs out: `.`, `..`, empty parts and backslashes in a
+  stored name are refused when the tree is built (a hostile member of a
+  shared space cannot plant one).
+
+## Speed
+
+Each a test, against the slow fake network the walk uses.
+
+| Measure | Target |
+| --- | --- |
+| Listing a folder of 10,000 files, the drive's own answer | under 100 ms |
+| Listing the Photos folder of 50,000 entries | under 500 ms for the drive's answer, with no chunk read |
+| Properties and thumbnails of a listed folder | no original read; thumbnails from the device's tiles or one pack read a month |
+| First byte of a file not on the device, boxes in the house | under 200 ms |
+| A video opened from the folder starting | under a second anywhere (storage's target) |
+| A save returning to the program | as fast as the disk; the upload follows |
+| The app's window while 50 files download through the drive | no frame over 16 ms |
+| A device back after a week away | placeholders caught up within seconds of the sync |
+
+## Threats
+
+| Threat | Met by |
+| --- | --- |
+| Other programs of the same user read the folder | Inherent to a drive: what is in it is the person's files, as in any folder. Only that user: Windows ACLs on the sync root to the user alone; FUSE mounted without `allow_other` and 0700; macOS' per-program prompt for another program's File Provider folder where the system gives one; on Android only the system can call the provider and each app gets only what the person picks. Unlike Developer settings there is no per-program question: whether the drive is on by default is open |
+| Hydrated or pinned files read from a stolen laptop | Windows and macOS keep them in plaintext (the systems require it); the user account and BitLocker or FileVault protect them; the app's status warns when the disk is not encrypted. Unpinned files are evicted at each lock. Linux and Android keep only sealed chunks |
+| Names readable on disk | Windows and macOS placeholders hold names (never keys or content). Linux and Android write no names unsealed |
+| A box serves altered or old data | Every chunk checked against the signed manifest's hash and key commitment before a byte is served; heads and epochs never go back (storage, Anti-rollback); a bad box goes to the back and the next is tried; none good, the read fails |
+| A placeholder made from a lie | Placeholders come only from the signed catalog and the Photos records the device checked, never from what a box says outside them |
+| Kept chunks changed on the device's disk (Linux, Android) | Named by their hash and checked on every read, as any chunk from a box |
+| A hostile name in a shared space (`..`, reserved names, case clashes) | Refused or mapped when the tree is built (Names across systems) |
+| A hostile file in a shared space or dropped into Photos | Served as bytes only; the import's readers are the bounded ones Photos already has |
+| A program pretends to be the macOS extension, or the app | The XPC connection is checked by code signature at both ends; the extension holds no key |
+| Another app calls the Android provider | Only the system may (`MANAGE_DOCUMENTS`); apps get documents the person picked, through the system |
+| Ransomware deletes or encrypts through the folder | History keeps every version and deletions are restorable; nothing from the folder deletes for good; mass deletions stop and ask (Changes both ways) |
+| An indexer or scanner downloads everything | Hydration only on read; metadata and thumbnails without downloads; Windows' own notice lets the person block a program; head reads fetch one chunk |
+| A view-only member changes a file anyway | The edge refuses the write; the change stays local and marked |
+| A revoked device keeps kept files | Same as today for anything it held (storage, Revoking); the app clears the drive's cache and placeholders when the device finds it was revoked |
+
+## Dependencies
+
+David's rule: libraries only where security-critical or unavoidable, and
+each new one goes to David before it is added. Each row lands in
+`docs/internal/dependencies.md` with its PR.
+
+- Windows: no new crate. The `windows` crate already in the tree (0.62)
+  gains features: `Win32_Storage_CloudFilters`,
+  `Win32_System_CorrelationVector` (the callbacks' types),
+  `Win32_Storage_FileSystem`, `Win32_Security` (the sync root's ACL),
+  `Win32_UI_Shell_PropertiesSystem` and `Win32_System_Com` (placeholder
+  properties, the thumbnail handler as a COM server in the app),
+  `Storage_Provider` (registering the sync root with Explorer) and
+  `implement` (COM objects; `windows-implement` and `windows-interface`
+  are already in `Cargo.lock`).
+- macOS, to approve:
+  - `objc2-file-provider`, the File Provider bindings from the same objc2
+    family the app uses already (block2, objc2-foundation), for the
+    extension and the app's side. The alternative is writing the extension
+    in Swift (no crate, a second language and toolchain in the Mac build).
+    Recommended: the crate.
+  - Not a crate: a team-signed extension may be required (Open, 1).
+- Linux, to approve:
+  - `fuser`, pure-Rust FUSE (MIT), mounting through the system's
+    `fusermount3` without libfuse. The alternative is our own FUSE protocol
+    code over `/dev/fuse` (about 25 operations of a stable kernel ABI, with
+    `libc`, already in the tree): more code of ours on the path where a bug
+    loses writes. Recommended: `fuser`, its tree listed in the PR.
+  - Not a crate: the `fuse3` package at run time (for `fusermount3`), added
+    to the .deb and .rpm dependencies; the AppImage cannot carry a setuid
+    helper, so it uses the system's and says so when it is missing.
+- Android: no new library. The provider is Kotlin in `app/android`
+  (platform API only, no AndroidX), calling Rust through `jni`, already in
+  the tree.
+- Shared: none. Metadata comes from the Photos records (`core/photos`'s
+  own readers), names and plans from storage.
+
+## Tests
+
+Most of the drive is the shared core, tested the same on every system; the
+platform layers are tested on GitHub's Windows and Mac runners, in a Linux
+VM test, and on the Android emulator the app's tests already start.
+
+The core (`core/drive`, unit and property tests):
+
+- Eviction respects pins: random sequences of opens, pins, unpins, budget
+  changes, commits and failed uploads never evict a pinned file, a file
+  with a change not yet Stored, or an open file, and stay within the
+  budget whenever what is pinned fits.
+- The tree from a catalog and a library matches the app's Files and Photos
+  screens exactly (same filter, same names).
+- The difference between two trees, applied to the first, gives the
+  second; any order of signals ends at the same tree.
+- Name mapping is reversible on each system's rules, and no stored name
+  yields a path outside the folder (property test with hostile names).
+- A save on top of an old version becomes a conflict beside the file;
+  never an overwrite.
+- Photos mapping: each folder action gives exactly the library change in
+  the table, and never a deletion of bytes (Dedup's rules).
+
+Through the app, on each system:
+
+- Opening a placeholder never blocks the UI: with the network slowed to
+  3 s a chunk, 50 files opened at once through the drive while the walk
+  draws Files and Photos: every frame under 16 ms, Files answering under
+  100 ms. The same with the client held by a sync and the Photos writer
+  held: listings still answer within their targets.
+- No callback takes the client or the device's state lock (checked by an
+  instrumented lock in test builds).
+- Listing the folder and reading all exposed metadata reads zero chunks
+  from the boxes (requests counted per box).
+- A partial read fetches only the chunks covering it; a video seek fetches
+  only ranges near the new place.
+- A box serving a changed chunk: the read falls back to the next box; with
+  every box bad, the read fails and no wrong byte reaches the program.
+- Offline: kept and pinned files open; others fail at once with the
+  system's offline error.
+- Locked: listing works; opening asks to unlock (each system's way), and
+  succeeds after it; at the lock unpinned kept files leave the disk
+  (Windows, macOS).
+- A file changed on another device updates the placeholder (dehydrated, or
+  downloaded again when pinned) within seconds of the signal; a file
+  changed both here and there ends as two files, one marked as a conflict.
+- Read-only space: every write path refused by the system's own means; a
+  forced change kept local and marked.
+- Photos: rename, delete (to Trash, then put back), move out, move into
+  Files, drop in (an import, deduplicated), each reflected in the Photos
+  window; a rename on another device renames the file here.
+- Mass delete: 300 deletions in a minute stop and ask; "Put them back"
+  restores them.
+- Editors' save by rename keeps one file with its history (LibreOffice,
+  vim, Word's pattern scripted).
+
+## Build plan
+
+One PR each, in this order. Each updates this page's Built and not yet,
+`docs/internal/dependencies.md` where it adds anything, and photos.md's
+"What a device keeps" table (the drive's cache is a new line there).
+
+1. Storage for the drive: rename and move as one change, saving on top of
+   a known version (conflict otherwise), empty folders, range reads of a
+   Photos original, staging for big saves while the client is out.
+2. The drive core (`core/drive`): tree, names, differences, pins and
+   eviction, staging, Photos mapping, mass-change guard, with its tests.
+   Settings, This device: the drive on or off, "Keep recently opened
+   files"; the Files screen's "Keep on this device" and what is kept.
+3. Linux (FUSE): first, since it runs in the VM tests and exercises the
+   whole core with the fewest system rules.
+4. Windows (Cloud Files): sync root, placeholders, partial hydration, pins,
+   the watch for changes, read-only spaces, the thumbnail handler.
+5. Android (DocumentsProvider): proxy file descriptors, thumbnails,
+   unlock by intent, notifications of changes.
+6. macOS (File Provider): after the signing check (Open, 1); the
+   extension, XPC to the app, thumbnails, Keep Downloaded.
+7. Photos folder on all four: names, metadata per system (Windows'
+   property store, Spotlight attributes, xattrs, document metadata), the
+   edits table, imports by drop.
+
+## Open
+
+For David, most important first:
+
+1. macOS signing. File Provider extensions are loaded only when signed in
+   a way that may need a paid Apple developer account (the app is signed
+   ad hoc today). To check first; if it is needed: pay, the nonprofit
+   waiver, or macOS without the drive in version one.
+2. Plaintext on disk on Windows and macOS: kept and pinned files are
+   plaintext in the folder, as those systems require. Proposed: unpinned
+   files evicted at each lock, a warning when the disk is not encrypted.
+   Do pinned files stay readable while the app is locked (the point of
+   pinning), or are they evicted too?
+3. On by default? The drive lets every program of the user read the
+   person's files, where Developer settings is off by default and asks per
+   program. Proposed: on, with the switch in Settings, This device.
+4. Dependencies: `objc2-file-provider` (or a Swift extension), `fuser` (or
+   our own FUSE code), and the `windows` features listed.
+5. A program rewriting a photo's bytes: the same entry with a new original
+   (old kept as a version), as proposed, or a new entry?
+6. The cache's default size ("Keep recently opened files"): proposed 5 GB
+   or a tenth of the disk, whichever is smaller.
+7. Photos folder: the person's own library only (proposed), or family
+   libraries too, mixed into the flat folder?
+8. Linux thumbnails written to the shared thumbnail cache (plaintext
+   pictures on disk), or left to file managers, which then download every
+   photo they draw?
+9. Same-named photos: "IMG_0001 (3fa2).JPG" with part of the id, as
+   proposed?
+10. Folders dropped into Photos: imported flat, or refused?
+11. An own top-level folder with the same name as a space: proposed, the
+    own one shows as "<name> (mine)" in the drive only.
+
+## Built and not yet
+
+Nothing built yet.
