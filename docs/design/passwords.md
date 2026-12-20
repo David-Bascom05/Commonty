@@ -1,38 +1,815 @@
 # Passwords
 
-Status: design started 2026-12-20 (David, in conversation); exploration of
-Vaultwarden on a box, and of Vaultwarden on each member's device, done the
-same day (below), and a survey of prior art (Prior art). Nothing built.
+Status: designed 2026-12-20 from David's decisions of that day. Nothing
+built. The earlier explorations (Vaultwarden on a box, Vaultwarden on each
+device) and the prior-art survey are kept under Background; where they
+differ from the design, the design wins.
 
-A password manager for members: logins, cards, notes and passkeys, filled in
-automatically in browsers and on phones, shared within a family or an
-organisation.
+A password manager for members: logins, cards, notes, identities, passkeys
+and one-time codes, filled in by the official Bitwarden apps in browsers and
+on phones, browsed and shared in the Commonty app, kept in Commonty storage.
 
 ## Decided
 
-- Use the official Bitwarden apps and browser extensions (David, 2026-12-20).
-  They are mature, audited and free, and give autofill on every platform. We
-  build no password manager, extension or phone autofill of our own.
-- Point them at a Bitwarden-compatible server run by Commonty, not
-  bitwarden.com. Default: Vaultwarden. Before committing to it, explore how
-  well it integrates with Commonty (David, 2026-12-20): see Exploration.
-- Members only (David, 2026-12-20): every member gets a vault; guests do
-  not.
-- Sharing is by shared folders (David, 2026-12-20): a member shares chosen
-  items or folders with their family or organisation, as Bitwarden
-  organisations and collections. Each personal vault stays private: nobody
-  else, an organisation's owners included, sees it.
+By David, 2026-12-20:
 
-## Why it fits
+- Our own Bitwarden-compatible server, not Vaultwarden. It runs inside the
+  Commonty app on each of the member's devices, on loopback, reachable only
+  by that device's own Bitwarden apps, through a per-device secret and a
+  local HTTPS certificate set up once per device. No box ever runs password
+  code; boxes only hold encrypted pieces.
+- Members use the official Bitwarden browser extensions and apps for
+  autofill, and our own Passwords screen in the Commonty app (Commonty's
+  look) for browsing, editing, sharing and the generator.
+- Storage: each item, folder and setting is an encrypted record in Commonty
+  storage, with no database to sync. Commonty's sync carries them between
+  devices; conflicts are kept, never lost, as storage already does.
+- Unlock: no Bitwarden master password. Unlocking Commonty opens the vault,
+  Bitwarden's Key Connector way, with our server as the key connector. On
+  top, Passwords asks for the PIN again (biometrics where available) when
+  first opened or filled, stays open for a time the member sets in
+  Settings, and locks when Commonty locks. Recovery is Commonty's (another
+  device or the recovery key).
+- Members only; guests have no Passwords.
+- Sharing: Commonty's own sharing decides who can view or edit (people, a
+  family or an organisation), as for Files. Bitwarden's apps only see the
+  result. Other people's keys come from Commonty's signed account history,
+  never from a server.
+- The first version has logins, cards, notes, identities, the generator,
+  TOTP, folders, sync, passkeys, shared folders, attachments, Sends and
+  emergency access. Attachments are ordinary Commonty storage files. Sends
+  are Commonty sharing links. Emergency access waits by Commonty's signed
+  time, as the recovery key's waits do.
+- Import: browser CSV exports, Bitwarden and Vaultwarden JSON (the old
+  Commonty system's Vaultwarden included), 1Password, LastPass and other
+  common formats.
+- Website icons are fetched by the device straight from each site and
+  cached there; never through Commonty, boxes or Bitwarden.
 
-- Bitwarden is end-to-end encrypted: a vault is locked on the member's devices
-  with keys from their master password. The server holds only ciphertext, so a
-  box running it cannot read anyone's passwords. That matches "no box is
-  trusted", with the limits in Threats.
-- The official apps load no code from the server. Bitwarden's web vault does,
-  so it is not served from boxes (a hostile box could serve a fake one).
+## How it fits together
 
-## Exploration
+```
+ this device only
+ +---------------------------------------------------------------+
+ |  Bitwarden extension / desktop app / Android app              |
+ |        |  https://127.0.0.1:<port>/<secret>/  (local CA)      |
+ |        v                                                      |
+ |  Commonty app                                                 |
+ |    passwords server  --  Bitwarden API, key connector,        |
+ |        |                 notifications hub, icons             |
+ |    Passwords screen  --  same records, Commonty's look        |
+ |        |                                                      |
+ |    storage client    --  records sealed by Commonty keys      |
+ +--------|------------------------------------------------------+
+          | the app's own encrypted connections (transport.md)
+          v
+   boxes: sealed pieces, signed heads; users Worker: access records
+```
+
+- The server is part of the Commonty app (Rust, in its process), not a
+  sidecar: it reads the same unlocked storage client the window uses, and
+  it stops when the app quits. It is a new crate, `core/passwords` for the
+  server, records and Bitwarden formats, with the platform pieces (trust
+  stores, Android service, key-store prompts) in `app/`.
+- Bitwarden's apps never talk to anything but this server. The server never
+  talks to Bitwarden. The only outside fetches are website icons (Website
+  icons).
+- What is stored is Commonty's own record format, not Bitwarden's
+  ciphertext. The Bitwarden encryption the apps expect is made on the
+  device, by the server, with keys that never leave it (Keys and unlock).
+  So storage, the Passwords screen and other devices never depend on
+  Bitwarden's formats, and a Bitwarden change touches only the server.
+- iPhones have no Commonty app (app.md), so no Passwords there for now.
+- app.md says "There is no local web server". This is one, answering only
+  this device's Bitwarden apps; app.md is changed to say so in the first
+  milestone's pull request.
+
+## The in-app server
+
+- Listens on `127.0.0.1` only (and `::1` where the system has it), on a
+  port picked at setup and kept. One per person on the computer: each
+  person's Commonty app runs its own on its own port.
+- Every address is under the per-device secret:
+  `https://127.0.0.1:<port>/<secret>/`, the secret 26 random base32
+  characters (130 bits). Anything outside it gets a bare 404 after a
+  constant-time compare, and an address that guesses wrong ten times in a
+  minute is slowed. The member pastes the address once into each Bitwarden
+  app; the Passwords screen shows it with a copy button.
+- HTTPS with a certificate from a certificate authority made on the device
+  (Local HTTPS, below).
+- On Linux, Windows and macOS it also asks the system who owns the other
+  end of each connection (Linux `/proc/net/tcp` and `tcp6`; Windows
+  `GetExtendedTcpTable` and the process's user; macOS `proc_pidfdinfo`) and
+  closes connections from another user. Android does not tell apps this;
+  there the secret alone separates apps.
+- It checks `Host` is its own address and port (no DNS rebinding), takes
+  no cookies (Bitwarden apps send bearer tokens), and answers CORS only for
+  extension and desktop-app origins (`chrome-extension://`,
+  `moz-extension://`, `safari-web-extension://`, `file://`), as Vaultwarden
+  does, never for a web page's.
+- States, one per account on the device:
+
+  ```
+  locked      Commonty locked: every API call 401, the hub closed
+  closed      Commonty unlocked, Passwords not opened since: 401, except
+              the sign-in pages, which ask for the PIN step
+  open(t)     PIN step done; open until t, or until Commonty locks
+  ```
+
+  Going from open to anything else ends every session (Keys and unlock).
+- On Android it runs in the Commonty app's foreground service (a
+  `specialUse` foreground service while Passwords has been set up; not
+  `dataSync`, which Android 15 caps at six hours a day). If the app is not
+  running, the Bitwarden app cannot sync or save; it still fills from its
+  own copy until its own timer logs it out.
+
+### Bitwarden API it implements
+
+Only what the official extension, desktop app, Android app and command
+line client call. Bitwarden's web vault is not served; its own pages
+(organisations, emergency access, two-step login) are replaced by the
+Passwords screen. The list is the contract the tests pin (Keeping up with
+Bitwarden); exact paths and fields are checked against the pinned clients
+in step 3.
+
+```
+identity
+  POST /identity/accounts/prelogin          KDF answer (unused with SSO, kept so clients do not fail)
+  GET  /identity/sso/prevalidate            token for the SSO step
+  GET  /identity/connect/authorize          SSO: PIN step in the Commonty app, then code to redirect_uri
+  POST /identity/connect/token              grant authorization_code (PKCE S256) and refresh_token;
+                                            password and client_credentials grants refused
+key connector
+  GET  /key-connector/user-keys             the master key, to a token from an open session only
+                                            (the key connector address is <base>/key-connector)
+  POST /key-connector/user-keys             refused: keys are made by the server, never by a client
+api
+  GET  /api/config                          server version, feature flags, environment
+  POST /api/organizations/domain/sso/details   the member's SSO identifier from their address
+  GET  /api/accounts/profile                usesKeyConnector, premium, organisations
+  PUT  /api/accounts/profile                name only
+  GET  /api/accounts/revision-date
+  POST /api/accounts/request-otp            user verification without a master password: code shown
+  POST /api/accounts/verify-otp             in the Commonty app after the PIN step
+  POST /api/accounts/set-key-connector-key  refused (the account already has keys)
+  GET  /api/sync                            profile, folders, collections, policies, ciphers, domains
+  GET|POST          /api/ciphers, /api/ciphers/create
+  GET|PUT|DELETE    /api/ciphers/{id}
+  PUT  /api/ciphers/{id}/delete, /restore, /partial, /share, /collections
+  PUT  /api/ciphers/delete, /api/ciphers/restore, POST /api/ciphers/move    (bulk)
+  POST /api/ciphers/import                  Bitwarden's own importers land here
+  POST /api/ciphers/{id}/attachment/v2      then the upload to the address it returns
+  GET|DELETE /api/ciphers/{id}/attachment/{attachmentId}
+  GET|POST /api/folders, PUT|DELETE /api/folders/{id}
+  GET|PUT  /api/settings/domains            equivalent domains
+  GET  /api/devices/knowndevice
+  PUT  /api/devices/identifier/{id}/token   push token: taken and dropped (no relay)
+  GET  /api/auth-requests                   always empty (no login with a device)
+  POST /events/collect                      taken and dropped
+notifications
+  POST /notifications/hub/negotiate, GET /notifications/hub (WebSocket, SignalR)
+icons
+  GET  /icons/{domain}/icon.png
+pages (ours, static, served from the app)
+  GET  /                                    the SSO hand-off for `#/sso` links
+  GET  /sso-connector.html                  where the browser extension reads the code
+```
+
+- Not implemented: organisation administration, invites and confirms,
+  groups, policies management, two-step login, emergency access, Sends,
+  account deletion, key rotation, login with a device, the admin page.
+  The apps hide most of these for a member who is a plain User of each
+  organisation; the rest answer 404, which the apps show as an error.
+- Profile: `premium` is true (Bitwarden's apps show TOTP codes and attachments
+  only to premium accounts), `emailVerified`
+  true, `usesKeyConnector` true, email `username@commonty.org`. A renamed
+  account's email simply changes: with no master password, nothing is
+  salted with it.
+- Policies, sent in sync for the Passwords home organisation (below):
+  maximum vault timeout set to the member's timer with the action Log out,
+  remove unlock with PIN, and disable Send (Sends, below).
+- Revision dates: each record keeps Bitwarden's `revisionDate`; a `PUT`
+  whose `lastKnownRevisionDate` is older is refused as Bitwarden's server
+  refuses it, so two apps on one device cannot overwrite each other
+  blindly. The account's revision date moves on every change, local or
+  synced, so an app that missed a message syncs at its next check.
+- `/api/config` reports a server version string chosen per release to
+  match the features we implement; clients gate features on it.
+
+### Records in storage
+
+Personal passwords live in a namespace of the member's own access record
+(accounts.md: a personal account works like a one-person organisation),
+service `passwords`, thing `vault`: `s/<member>/passwords/vault/`. Its keys
+follow grants as any namespace's do, which today means the member's own
+devices only. A namespace of its own, not the personal space, so emergency
+access can hand over this key set alone and nothing else of the member's.
+
+A shared folder is a thing of its own in the sharer's access record (a
+person's or an organisation's), `s/<record>/passwords/<folder>/`, holding
+the items in it.
+
+```
+passwords/vault/                     (and the same in each shared folder)
+  items/<uuid>.json       one item: type, name, notes, favourite, folder id,
+                          login (username, password, uris with match rules,
+                          totp, passkeys), card, identity, secure note,
+                          custom fields, password history, attachment list,
+                          reprompt, created / revision / deleted dates
+  folders/<uuid>.json     a personal folder (name); vault only
+  settings.json           equivalent domains, generator defaults, timer
+  sends/<uuid>.json       a Send: kind, name, options, link id (Sends)
+  emergency/<grant>.json  a grant the member made (Emergency access)
+  files/<item>/<att>      attachments, ordinary storage files
+```
+
+- Each record is a small storage file: sealed, signed by the writing device
+  and packed into bundles by storage as any small file is. Nothing in it is
+  Bitwarden ciphertext; the fields are the plain values, protected by
+  storage's file keys.
+- Ids are UUIDs made when the item is made, so every device and every
+  Bitwarden app sees the same id for the same item.
+- Bitwarden's trash is the `deletedDate` field; purging (or 30 days in the
+  trash) deletes the file, and storage keeps its history under its retention
+  as for any deleted file.
+- Conflicts: two devices changing one record both keep their version, as
+  storage keeps both versions of a file (storage.md, Devices; in a shared
+  folder, the change that lost the head's compare-and-swap rebases and
+  keeps both). The server shows the second version as its own item, named
+  "<name> (conflict, <device>, <date>)", in the same folder, so autofill
+  still offers both; the Passwords screen offers keep this, keep that or
+  keep both. Nothing is merged field by field and nothing is dropped.
+- Unknown fields from a newer app version ride along untouched, so an older
+  device does not strip them.
+- The device keeps every Passwords record offline (as files it has used;
+  Passwords asks storage to keep its namespaces whole on every device), so
+  the server answers from the device, never waiting on a box. An index of
+  the records is built in memory when Passwords opens and dropped when it
+  closes.
+- Item writes are checked as every shared write is: a device takes a record
+  only when its signer had Write there in the access record it holds
+  (accounts.md, The access record). A record from a writer without Write is
+  dropped and reported, never shown.
+
+### Keys and unlock
+
+Two layers, kept apart:
+
+- Commonty's keys protect what is stored: storage's keys for the `vault`
+  namespace and each shared folder's, opened when Commonty unlocks.
+- A device's Bitwarden keys make what the Bitwarden apps on this device
+  see. They are made by the server when Passwords is set up on the device,
+  and never leave it:
+
+  ```
+  per account, per device (app data, sealed by the device key store)
+    master key        32 B random     handed to the apps by the key connector
+    user key          64 B random     sealed under the stretched master key ("Key" in the token answer)
+    RSA-2048 pair     private key sealed under the user key
+    org key           64 B random, one per Bitwarden organisation shown
+    token key         signs access tokens (the apps read the claims, never check them)
+  ```
+
+  Every item the apps receive is encrypted on the fly under the user key
+  or its organisation's key, in Bitwarden's formats (EncString type 2,
+  AES-256-CBC with HMAC-SHA256; RSA-OAEP for organisation keys; item keys
+  where the app uses them). What an app sends is decrypted with the same
+  keys and stored as a plain record. Encrypted answers are cached per
+  record revision while Passwords is open.
+
+Signing in a Bitwarden app (once per app, and again after each log-out):
+
+1. The member chooses "Log in with SSO" in the app. The server's SSO
+   details answer fills in the identifier.
+2. The app opens `/identity/connect/authorize` (phones and the desktop app
+   straight, the extension through `/#/sso`). The page asks the Commonty
+   app; the Commonty app shows "Bitwarden in Firefox wants to open your
+   passwords" and asks for the PIN (biometrics where the device has them).
+   On Android this is a notification that opens the prompt.
+3. With the PIN step done, the page redirects to the app's own redirect
+   address with a one-use code, good for 60 seconds, bound to the PKCE
+   challenge and the redirect address. Redirect addresses are checked
+   against the forms the pinned clients use (`bitwarden://sso-callback`, a
+   loopback port, our own `sso-connector.html`).
+4. The token answer carries the user key sealed under the stretched master
+   key, the private key, `HasMasterPassword: false` and the key connector's
+   address. The app fetches the master key from `/key-connector/user-keys`
+   with its new token, opens the user key, and syncs.
+
+The PIN step:
+
+- It is the key store's own check, fresh, not a dialog of ours: the device's
+  Bitwarden keys are sealed so they open only with a new user verification
+  (a TPM object with the PIN as its auth value, under the TPM's lockout, on
+  Linux and Windows; Windows Hello where set up; Android keystore with
+  user authentication required for every use, through BiometricPrompt with
+  the device PIN allowed; on macOS, a file sealed with the PIN under
+  Argon2id, as the Linux fallback does, since the Mac app has no Secure
+  Enclave). With
+  no PIN step, the server cannot make the token answer.
+- The Passwords screen asks the same way when first opened.
+- Then Passwords stays open for the member's time (Settings, Passwords,
+  "Stay open for": 1, 5, 15 or 60 minutes, or until Commonty locks), measured
+  on the system's monotonic clock from the PIN step, not from last use.
+  Commonty locking (closing, idle, the computer locking) ends it at once.
+- When it ends, the server forgets the Bitwarden keys and the record index,
+  revokes every access and refresh token, and sends `LogOut` on the hub to
+  every connected app, which logs out and wipes its local copy. The next
+  fill asks for SSO and the PIN again.
+- Bitwarden's own unlock cannot get round it: the vault timeout policy
+  makes the apps log out (not lock) after the member's time, and the PIN
+  unlock policy removes Bitwarden's own PIN. Bitwarden's biometric unlock,
+  if the member turns it on, works only inside an open window: the log-out
+  at the end wipes it.
+- Android's Bitwarden app gets no hub message (its push is Bitwarden's
+  relay, which we do not use). It learns of the end at its next request
+  (refused, so it logs out) or by its own timer, which the policy sets to
+  the member's time. Until then it can still fill from its copy. This is
+  the one place where Commonty locking does not reach at once.
+
+Recovery: the device's Bitwarden keys are disposable. A device that lost
+them (a new phone, a reinstall, a TPM cleared) makes new ones; its
+Bitwarden apps sign in again and sync everything from the records. The
+records are opened by Commonty's own recovery: another device, or the
+recovery key (accounts.md, Losing things). There is nothing of Passwords'
+own to recover.
+
+### Sharing, organisations and other people's keys
+
+Commonty decides; Bitwarden displays.
+
+- Sharing a folder is a Commonty grant, made in the Passwords screen with
+  the same dialog as Files: to people, a team, a family or an
+  organisation, at Read (view) or Write (edit). Guests cannot be chosen.
+  Sharing with someone new asks the PIN again (accounts.md, Signing in).
+- The folder's items live in its namespace, whose keys go only to those
+  the grant reaches, through MLS (accounts.md, Keys follow grants). That
+  is where other people's keys come in, and only from their signed account
+  chains, checked by every device as for Files; the Bitwarden layer never
+  encrypts to another person at all.
+- What the apps see, made on each device:
+
+  ```
+  Bitwarden organisation  one per Commonty account (a person or an
+                          organisation) that shares passwords with the member,
+                          named as that account; id derived from its record
+    collection            one per shared folder the member reaches
+      readOnly            true below Write
+      hidePasswords       false
+      manage              false
+    member's type         User, always (managing is done in Commonty)
+  Passwords home          one more organisation, the member's own, holding no
+                          items: it carries the SSO and key connector settings
+                          and the policies above
+  ```
+
+  The organisation keys are the device's own (Keys and unlock), sent to the
+  apps sealed to the device's RSA key.
+- Moving an item into a shared folder in a Bitwarden app (`/share`) or in
+  the Passwords screen writes the record into the folder's namespace and
+  deletes it from the vault, in that order.
+- Removing someone, or narrowing their grant below Read, moves the
+  namespace to a new epoch they never get, at once; their devices drop the
+  collection at the next sync. What they synced before, they keep. The
+  Passwords screen lists the items they could see, for the owner to change.
+- An organisation set to "A leaving member's things: Go with them" (a
+  family, by default; accounts.md, Organisations): the items the leaver
+  made in its folders are copied into their own vault by their device,
+  which still holds the keys up to the leaving.
+- Bitwarden's roles (Owner, Admin, Manager), groups and the organisation
+  screens of the web vault are not used. Write, Manage and Owner mean what
+  accounts.md says, checked at the storage edge and on every device.
+
+### Emergency access
+
+A member names someone (another member) who may see their passwords after
+a wait the member picks (1 to 90 days, default 7), unless the member
+refuses in time. Bitwarden's takeover kind does not exist here (there is no
+master password to reset): access is view and copy.
+
+- The grant, made in the Passwords screen: the member's device puts an
+  emergency grant in the member's access record (grantee, wait, made at),
+  and escrows the `vault` namespace's current epoch key for the grantee as
+  two shares, each sealed to the grantee's devices' keys from their signed
+  chain: one share held by the boxes beside the namespace, one by the users
+  Worker beside the access record. Each new epoch of the vault is escrowed
+  again by whichever of the member's devices moves it.
+- The request: the grantee's device signs a request into the access record.
+  The member's devices hear it on the feed (topic `passwords`) and show "Ana
+  asked for emergency access to your passwords. Refuse?" at once and at
+  every unlock.
+- The wait is by signed time, as the recovery key's waits are: the users
+  Worker's log time for its share, Roughtime from the pinned operators for
+  the boxes' (two fresh challenges, the second's earliest bound past the
+  wait from the first's latest, as for closing an account, storage.md).
+  A refusal signed by any of the member's devices, at any point before
+  both shares are out, ends the request.
+- After the wait each holder releases its share to the grantee's devices.
+  The grantee's device joins them, reads the vault namespace and shows the
+  items in the Passwords screen, and to the grantee's Bitwarden apps as a
+  read-only organisation named "<member> (emergency)".
+- The member can end a grant at any time; access already given ends with a
+  new epoch, as for any removal.
+- What it rests on: skipping the wait takes the grantee together with a box
+  and the users Worker (Cloudflare). Neither alone can, and neither holds
+  anything it can read.
+
+### Sends
+
+A Send (a secret or a file shared by link with anyone) is a Commonty
+sharing link, as Photos' "anyone with the link" links are (photos.md):
+
+- Made in the Passwords screen: text or a file, an expiry, an optional
+  password, an optional number of opens. The content is sealed under a
+  fresh key that rides only in the link's `#` part, which never reaches a
+  server; the link opens on Commonty's public link page in any browser.
+- The record in `sends/` keeps what the member needs to list, copy again or
+  delete it. Deleting a Send, or its expiry passing, deletes the link's
+  file on the boxes; a password wraps the key with Argon2id on the
+  opener's side.
+- The number of opens is counted by the box that serves it: a promise an
+  honest box keeps, not a lock. Whoever opened it may have kept it.
+- Bitwarden's own Send tab is turned off by the disable Send policy: a Send
+  made in a Bitwarden app would carry a link to `https://127.0.0.1`, which
+  nobody else can open (Open questions).
+
+### Passkeys
+
+- The Bitwarden extension, desktop app (Windows 11's passkey manager) and
+  Android app (Android's credential provider) make and use passkeys as they
+  do with Bitwarden's server; they are a list on a login item
+  (`fido2Credentials`). The server stores them as plain fields of the item
+  record: credential id, relying party, user handle, name, key, counter,
+  discoverable, dates.
+- Signature counters: the record keeps the highest counter seen. A conflict
+  keeps both item versions as for any item, and both passkeys still work.
+- The Passwords screen shows passkeys and deletes them; it does not use
+  them itself. Moving passkeys in and out by the FIDO Credential Exchange
+  format is later.
+
+### Attachments
+
+- A Bitwarden app encrypts an attachment before uploading it. The server
+  decrypts it with the device's keys and saves the plain file as an
+  ordinary storage file under `files/<item>/<attachment>` in the item's
+  namespace, where storage seals, chunks and dedups it as any file. The
+  record lists its id, name and size.
+- A download encrypts it again under a fresh attachment key for the asking
+  app. Files are fetched to a device when first opened (phones do not keep
+  every attachment), the same as other storage files.
+- Limit: 500 MB a file, Bitwarden's own.
+
+### Push and live changes
+
+- Between devices: Commonty's change feed (feed.md). Signals for the
+  Passwords namespaces carry a new topic, `passwords`. On a signal the app
+  reads the new records, updates the open index, moves the revision date,
+  and tells the connected Bitwarden apps.
+- To the Bitwarden apps on the device: the notifications hub, SignalR over
+  WebSocket as Bitwarden's server speaks it (MessagePack, our own small
+  encoder for the few messages): `SyncCipherCreate`, `SyncCipherUpdate`,
+  `SyncCipherDelete`, `SyncFolder*`, `SyncVault` after big changes, and
+  `LogOut` when Passwords closes. Browser extensions and desktop apps show a
+  change from another device within seconds.
+- Phones: FCM wakes the Commonty app as for any space (feed.md, Away and
+  push), which applies the records. The Bitwarden Android app sees them
+  when it next syncs (opened, unlocked, pull to refresh); it cannot be
+  pushed without Bitwarden's relay, which we do not use.
+
+### Website icons
+
+- The apps ask `/icons/<domain>/icon.png`. The server fetches the site's
+  icon itself, over the device's own internet connection (never the
+  Commonty transport, a box or Bitwarden's icon service): `https://<domain>/`
+  for `<link rel="icon">`, then `/favicon.ico`.
+- Only public addresses: a name that resolves to a private, loopback,
+  link-local or Commonty network address is refused, before connecting and
+  after every redirect (at most three). Answers over 100 KB, or not an
+  image by their first bytes (PNG, ICO, JPEG, GIF, WebP), are refused;
+  SVG is not served.
+- Cached in the app's data folder on this device for 30 days, never in
+  storage. A failure is cached a day.
+- Settings, Passwords has "Show website icons", on by default; off, the
+  server answers 404 and fetches nothing.
+
+### Import
+
+Two ways in, both writing ordinary records:
+
+- The Passwords screen's importer, our own parsers: Chrome, Edge, Brave and
+  other Chromium CSV, Firefox CSV, Safari and Apple Passwords CSV, Google
+  Password Manager CSV, Bitwarden and Vaultwarden JSON (plain, and
+  password-protected exports, which we open with Bitwarden's own scheme),
+  1Password `.1pux` and CSV, LastPass CSV, Dashlane CSV, Proton Pass JSON,
+  KeePassXC CSV, generic CSV with column mapping. The old Commonty system's
+  Vaultwarden: export from any Bitwarden app there as JSON and import it
+  here, organisations' items included, each going to a folder the member
+  picks.
+- Bitwarden's own importers, through `/api/ciphers/import`: the desktop app
+  and extension parse dozens of formats themselves and send the result.
+- Both show what will be added before writing it, skip exact duplicates of
+  existing items, keep passkeys and TOTP seeds, and import attachments
+  from Bitwarden's zip export. Limits: 50 MB a file, 100,000 items, zip
+  entries checked against their declared sizes.
+
+### The Passwords screen
+
+An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
+
+- Browse: the vault and shared folders as folders, search, favourites,
+  trash, conflicts at the top until resolved.
+- Edit any item type, TOTP codes shown live, password history.
+- Share a folder (the Files dialog), see who has it, stop sharing.
+- Generator: passwords (length, sets, ambiguity), passphrases (the EFF long
+  word list, shipped with the app), usernames; its defaults in
+  `settings.json`.
+- Sends: make, list, copy, delete.
+- Emergency access: grants made, requests to refuse, vaults given to me.
+- Import and export (Bitwarden JSON, plain or password-protected).
+- Settings, Passwords: stay-open time, website icons, and "Bitwarden apps":
+  the address to paste, whether the device's certificate is trusted by
+  each browser and app found, and a button to trust it.
+
+## Local HTTPS and the per-device secret
+
+Bitwarden's apps refuse `http://` for a self-hosted server outside
+development builds (the extension and desktop app check `https://` in
+their server dialog; the Android app forbids cleartext). So the server
+serves HTTPS, and the device has to trust its certificate.
+
+Setup, once per device, from Settings, Passwords:
+
+1. The app makes a certificate authority on the device, name-constrained to
+   the IP addresses `127.0.0.1` and `::1`, signs one certificate for those
+   addresses with it (rcgen, already used), and erases the authority's
+   private key. Nothing more can ever be signed by it.
+2. The authority goes into the trust stores below, with the person's OK.
+3. The app picks the port and the secret and shows the address to paste
+   into each Bitwarden app.
+
+- The certificate is good for 20 years: Apple and Chrome apply their
+  398-day limit only to public roots, not to roots the user added. Its key
+  stays in the app's data folder; if taken, it vouches only for
+  `127.0.0.1`, on a device the thief is already on.
+- Removing Passwords from a device removes the authority from every store
+  it was put in.
+
+What each system and app does with a root the user adds:
+
+```
+Windows
+  where               CurrentUser\Root (one system prompt)
+  Chrome, Edge        trust it (the platform's user roots count)
+  Bitwarden desktop   trusts it (Electron, the same)
+  Firefox             reads Windows roots (security.enterprise_roots.enabled,
+                      on by default in current releases); else its own store
+macOS
+  where               login keychain, trust settings for the user (password prompt)
+  Safari, Chrome,     trust it
+  Edge, Bitwarden
+  desktop
+  Firefox             reads the keychain's roots as on Windows; else its own store
+Linux
+  where               NSS stores, written through NSS's own PKCS#11 module
+                      (libsoftokn3, present wherever these browsers are), never
+                      by editing the files ourselves:
+                        ~/.pki/nssdb                       Chrome, Chromium, Edge,
+                                                           Bitwarden desktop (.deb,
+                                                           AppImage)
+                        ~/snap/<app>/current/.pki/nssdb    Snap Chromium, Snap
+                                                           Bitwarden desktop
+                        ~/.var/app/<app>/.pki/nssdb        Flatpak apps
+                        each Firefox profile's cert9.db    Firefox (Snap and
+                                                           Flatpak homes too)
+  the system bundle   not used (needs root, and Chrome and Firefox do not read it)
+Android
+  where               Settings, Security, Encryption and credentials, Install a
+                      certificate, CA certificate. Apps cannot install a CA since
+                      Android 11, so the Commonty app saves the file and opens
+                      that screen with a short guide.
+  Bitwarden app       trusts user CAs (its network security config has
+                      <certificates src="user"/>)
+  Chrome (SSO page)   trusts user CAs
+```
+
+- Each line is a contract test on real systems (GitHub's Windows, macOS
+  and Linux runners; the Android emulator) before Passwords ships there.
+  The Firefox defaults, the name constraints and the 20-year life are
+  checked per system in steps 1 and 8; where one fails, the
+  certificate is made to suit (a shorter life renewed by a new authority
+  and one more trust step, or no constraints).
+- Firefox on Linux, if a profile is locked (Firefox running), is written
+  when it next closes, or the guide shows Firefox's own Import button.
+- Fallback, for an app that will not trust a user root on some system
+  (none known): a per-device name with a random label, `<label>.lo.commonty.org`,
+  whose public DNS records answer `127.0.0.1` and `::1`, with a Let's
+  Encrypt certificate the device gets by DNS-01 through the boxes Worker.
+  Its cost: Cloudflare, holding the DNS, could point the name elsewhere and
+  get a certificate for it, so the app could be sent to a server that is
+  not this device. Used only on a system where the test shows it is needed,
+  and listed in Threats.
+
+## Keeping up with Bitwarden
+
+Bitwarden's apps update from their stores monthly and we cannot hold them
+back. Vaultwarden's history shows what breaks: new required fields, new
+endpoints a new feature calls, a minimum server version.
+
+- Pinned versions: `core/passwords/clients.toml` names the client versions
+  the server is tested with and the hash of each download: the command
+  line client (npm), the browser extension (Chrome and Firefox builds from
+  Bitwarden's GitHub releases), the desktop app (Linux AppImage; Windows and
+  macOS installers), the Android APK (GitHub releases).
+- Contract tests, `tests/passwords/`, against the server built from the
+  branch, with storage on the test boxes the app tests already use:
+  - Command line client: SSO login with the PIN step answered by the test,
+    each item type made, changed, trashed, restored; folders; attachments;
+    import; sync after a change from a second device.
+  - Extension in Chromium and Firefox, driven by Playwright: login, autofill
+    on a test page, saving a new login, passkey make and use on a test
+    relying party, a change on the other device appearing by the hub,
+    log-out when the window ends.
+  - Desktop app, driven through Electron's test hooks: login, sync, log-out.
+  - Android app on the emulator (the app tests' emulator job): CA install by
+    the test, login through the Custom Tab, autofill into a test app,
+    passkey through the credential provider.
+  - Trust-store installs on Windows, macOS and Linux runners (the table
+    above).
+- Recorded traffic: each contract test also saves the requests the client
+  made. A fast test replays them against the server on every pull request,
+  so most breaks are caught without starting the clients.
+- On every pull request that touches `core/passwords`: the replays and the
+  command line client. On merge: the whole set at the pinned versions.
+- Daily, scheduled: the same set against the newest release of each client.
+  A failure opens an issue (or adds to the open one) naming the client,
+  version, failing step and the requests that differ from the recording,
+  and David gets GitHub's mail. The same job diffs Bitwarden's official
+  server (`bitwarden/server`, its request and response models) between its
+  newest tag and the last one looked at, and lists new fields and endpoints
+  in the issue, so a change is seen before an app needs it.
+- A green daily run against a new version moves the pin by a pull request
+  of its own. A red one is fixed and shipped in an app release by the
+  urgent path (os.md, Updates in waves) within days.
+- Supported: client versions from the last six months. Older ones are told
+  to update.
+
+## Threats
+
+Each with the test that holds it. Tests live in `core/passwords` (unit),
+`tests/passwords/` (contract and end to end).
+
+- A hostile box. It holds sealed pieces: it learns roughly how often and
+  how much a member saves, can withhold new records, and cannot read,
+  forge, roll back past what a device saw, or add a reader. Test:
+  `hostile_box_records`: a box that alters, replays, withholds or drops
+  Passwords records; devices refuse the altered and rolled back, report the
+  withheld, and show nothing it made up.
+- A lying users Worker or Cloudflare. It cannot sign an access change, so
+  it cannot add someone to a shared folder; it can delay changes. Test:
+  `forged_grant_refused`: a grant not signed by a device with Manage is
+  ignored by every device and box.
+- ETH Zurich's malicious-server attacks on Bitwarden (lowered key
+  stretching, swapped keys, organisation takeover). The only server is on
+  the device; no box or Worker supplies a key or a key-stretching setting.
+  Test: `keys_never_from_storage`: the server's key material and KDF answers
+  come only from the device's sealed key file; a storage record carrying
+  key fields is refused.
+- Another person on the same computer. Loopback only, the secret path,
+  the other end's user checked. Test: `other_user_refused` (Linux, Windows,
+  macOS runners): a client running as a second user, with and without the
+  secret, is closed.
+- A web page in a browser. No cookies, no CORS for web origins, `Host`
+  checked, the secret unknown to the page. Test: `web_page_cannot_reach`:
+  fetches with a foreign Origin, a rebound Host and guessed paths get
+  nothing, and guessing is slowed.
+- Someone at an unlocked computer. Passwords needs the PIN step and closes
+  on its timer. Test: `window_ends`: when the time passes or Commonty locks,
+  every token is refused, every hub client gets `LogOut`, and the extension
+  and desktop app (contract tests) show no vault until SSO and the PIN step
+  again.
+- A Bitwarden app's own unlock skipping the PIN step. The vault timeout and
+  PIN policies, and the log-out at the end. Test: `bitwarden_unlock_policies`
+  (contract, each client): Bitwarden's PIN unlock is not offered, and the
+  timeout action is Log out at the member's time.
+- Android's Bitwarden app filling after Commonty locked. Until its next
+  request or its own timer (the member's time). Test:
+  `android_logs_out_by_timer` (emulator): it logs out at the member's time
+  and at its first request after the lock.
+- A stolen device, locked. The device's Bitwarden keys open only with the
+  PIN step; the desktop and extension copies were wiped at the lock; the
+  member revokes the device in Commonty and storage gives it nothing more.
+  Test: `locked_device_has_no_keys`: with the app locked, the key file does
+  not open and the server answers nothing but 401.
+- Malware or a hostile extension running as the member. It can read the
+  Bitwarden apps' tokens and copies while open and watch the screen; as
+  for any password manager, accepted. Test: `window_ends` holds what it can
+  take to an open window.
+- A hostile Bitwarden app update. The apps come from Bitwarden's stores;
+  a bad one would see what it fills, as with Bitwarden's own service.
+  Accepted. Test: the daily run notices behaviour changes against the
+  recording, not intent.
+- A replayed or stolen SSO code. One use, 60 seconds, PKCE S256, exact
+  redirect address. Test: `sso_code_rules`: reuse, a late code, a wrong
+  verifier and a changed redirect are refused.
+- An unexpected Bitwarden app signing in. Each sign-in shows the app's name
+  and needs the PIN step; Settings, Passwords lists signed-in apps with
+  Sign out. Test: `new_client_needs_pin`.
+- A member with Write changing shared items badly (a login's address,
+  to send autofill elsewhere). As in Bitwarden; storage history keeps the
+  old version and the Passwords screen restores it. Test:
+  `shared_write_rules`: a write from an account without Write is dropped on
+  every device; a write with Write is restorable.
+- A removed member. New epoch at once; they keep what they synced; the
+  owner gets the list to change. Test: `removed_member`: after removal their
+  device reads nothing newer and the list names every item they could see.
+- An emergency grantee hurrying the wait. Two holders, signed time, refusal
+  from any of the member's devices. Test: `emergency_wait` (and a Lean
+  model of the release rule in `proofs/model`): a share asked before the
+  wait, after a refusal, or with Roughtime disagreeing is not released;
+  one holder alone gives nothing readable.
+- A Send link passed on. The key is only in the `#` part; expiry deletes it
+  on the boxes. Test: `send_link`: no request carries the key; an expired
+  Send is gone from every box; a password-protected one does not open
+  without it.
+- Website icons used to reach the local network or track. Only public
+  addresses, size and type checks, cached on the device, and nothing
+  through Commonty. Test: `icon_fetch_rules`: names resolving to private,
+  loopback and link-local addresses, redirects to them, big and non-image
+  answers are refused; no icon request goes through the transport.
+- A hostile import file. Size and count limits, zip entries checked, our
+  parsers fuzzed. Test: `import_fuzz` (cargo-fuzz targets per format, run
+  in CI for a fixed time) and `import_limits`.
+- Lost edits. Conflicts keep both. Test: `concurrent_edits`: the same item
+  changed on two devices offline shows both versions on both, and on every
+  Bitwarden app after sync.
+- The device's certificate authority misused. Its key is erased at setup;
+  the certificate is constrained to loopback. Test: `ca_key_erased`: after
+  setup no private key of the authority is on disk, and the certificate is
+  refused for any other name.
+- The fallback name pointed elsewhere (only where the fallback is used).
+  Test: the contract tests record which systems need it; none may use it
+  unless listed in `clients.toml`, checked by `fallback_only_where_listed`.
+
+## Build plan
+
+One pull request per step, each reviewable alone, each with its tests.
+Steps 1 to 7 run on Linux; the others follow.
+
+1. Loopback HTTPS: the server skeleton in `core/passwords`, the device's
+   authority and certificate, the secret path, the owner check, NSS trust
+   install on Linux, Settings, Passwords' setup page; app.md's exception.
+   Behind a setting off by default.
+2. Bitwarden formats: EncString, key derivation, RSA-OAEP, attachment
+   encryption, password-protected export, with test vectors taken from
+   Bitwarden's SDK and clients. New libraries for AES-CBC (Open questions).
+3. Sign-in: SSO authorize with the PIN step, token, refresh, key connector,
+   the home organisation, policies, the window and its end. The command
+   line client contract test and the extension login test land here.
+4. Records and sync: the `vault` namespace, item and folder records,
+   `/api/sync`, ciphers and folders, trash, conflicts as items, revision
+   dates. Logins, cards, notes, identities, TOTP.
+5. Live changes: the hub, the `passwords` feed topic, two devices end to
+   end.
+6. The Passwords screen: browse, edit, generator, settings.
+7. Import: our parsers, `/api/ciphers/import`, fuzzing.
+8. Windows and macOS: trust installs, owner checks, key-store PIN step,
+   contract tests on their runners.
+9. Android: the foreground service, the CA guide, the emulator contract
+   test.
+10. Website icons.
+11. Attachments.
+12. Passkeys, with extension and Android tests.
+13. Shared folders: grants, organisations and collections, moving items,
+    removal.
+14. Sends: Commonty links, the public page's Send view, the policy.
+15. Emergency access: escrow shares, requests and refusals, signed-time
+    release, the Lean model.
+16. The daily newest-client run, the server model diff and the issue.
+
+## Open questions
+
+For David, most important first:
+
+1. Sends in Bitwarden's apps: turned off by policy, so Sends are made only
+   in the Passwords screen (recommended), or left on with links that point
+   at `127.0.0.1` and must be copied from the Passwords screen instead?
+2. Stay-open time: default 15 minutes? After it, each Bitwarden app is
+   logged out and signing in again is "Log in with SSO" and the PIN, a few
+   clicks.
+3. New libraries: RustCrypto's `cbc` (and `aes` directly) for Bitwarden's
+   AES-256-CBC; SignalR and MessagePack we write ourselves.
+4. Emergency access: shares held by both the boxes and the users Worker
+   (recommended), or by boxes alone (simpler, but then a box and the
+   grantee together can skip the wait)?
+5. KeePass `.kdbx` import in the first version, or CSV from KeePassXC only?
+
+## Background
+
+Kept as written on 2026-12-20, before the decisions above. The
+explorations' own open questions are answered by those decisions and are
+not repeated.
+
+### Exploration: Vaultwarden on a box
 
 Checked 2026-12-20 against Vaultwarden's source on `main`, its wiki,
 `.env.template`, release notes and advisories, Bitwarden's client source,
@@ -45,7 +822,7 @@ reached only over the house network; nothing of it is carried over.
 Each point says what works as it comes, what needs glue we write, and what
 does not fit.
 
-### 1. Sign-in
+#### 1. Sign-in
 
 What Vaultwarden has:
 
@@ -88,7 +865,7 @@ tie to the Commonty account is made at registration instead (2. Accounts).
 SSO can come later, for phones first, if new-device sign-in should need a
 Commonty device.
 
-### 2. Accounts
+#### 2. Accounts
 
 What works as it comes:
 
@@ -125,7 +902,7 @@ Glue (the provisioner, about 800 lines of Rust, on the box running it):
 - Organisations cannot be made by the server: an organisation's key is
   made in a member's app (7. Sharing).
 
-### 3. Storage
+#### 3. Storage
 
 What Vaultwarden keeps:
 
@@ -180,7 +957,7 @@ Commonty storage before the member hears it was saved.
   for everything else, would need a server of our own (Writing our own
   server, below).
 
-### 4. Reaching it
+#### 4. Reaching it
 
 The apps need one HTTPS address. Two ways:
 
@@ -214,7 +991,7 @@ B. Over the private network, end to end: `passwords.commonty.org` names a
 Recommended: B. A would give Cloudflare what no box outside the placement
 rules may have.
 
-### 5. Failover
+#### 5. Failover
 
 Vaultwarden takes one writer. The glue (about 2,500 lines, the fencing
 modelled in Lean like storage's rules):
@@ -239,7 +1016,7 @@ modelled in Lean like storage's rules):
 - Needs from storage: a fenced append (a write refused unless its epoch is
   the newest the holder saw). Storage has no such write today.
 
-### 6. Push
+#### 6. Push
 
 - Phones get live changes only through Bitwarden's push relay. Vaultwarden
   registers with an installation id and key from bitwarden.com/host (free,
@@ -256,7 +1033,7 @@ modelled in Lean like storage's rules):
 
 Recommended: no relay (`PUSH_ENABLED=false`).
 
-### 7. Sharing
+#### 7. Sharing
 
 What works as it comes: organisations, collections, the roles Owner,
 Admin, Manager and User, per-collection access (view, view without
@@ -302,7 +1079,7 @@ What does not fit:
 - A removed member had the organisation key; Bitwarden does not change
   it. What they saw, they keep (Threats).
 
-### 8. Recovery
+#### 8. Recovery
 
 - The vault is the master password's alone: Commonty's recovery key cannot
   open it, and losing the master password loses the vault.
@@ -322,7 +1099,7 @@ What does not fit:
 Recommended: master password only, emergency access offered, no account
 recovery.
 
-### 9. Licence and updates
+#### 9. Licence and updates
 
 - Vaultwarden is AGPL-3.0, as Commonty is; the web vault build is GPL-3.0,
   which the AGPL may be combined with. Run unmodified, Vaultwarden needs
@@ -339,7 +1116,7 @@ recovery.
 - We build it from its tagged source with Nix and pin it; it is a service,
   not a library in our code.
 
-### Writing our own server
+#### Writing our own server
 
 A Bitwarden-compatible server that stores each vault in its member's own
 space:
@@ -362,7 +1139,7 @@ gate, the provisioner, the fenced stream, the service address and
 certificates, and the web vault in the app: about 6,000 lines of Rust, less
 than a fifth of a server of our own, with none of the monthly chase.
 
-## Vaultwarden on each device
+### Vaultwarden on each device
 
 David's idea (2026-12-20): run Vaultwarden on the member's own device,
 beside the Commonty app, and keep its data in Commonty storage. No box runs
@@ -371,7 +1148,7 @@ day against Vaultwarden's `main` (schema of 2026-12-08), the Bitwarden
 browser, desktop and Android clients' source, and a release build of
 Vaultwarden on the admin's laptop.
 
-### 1. Running it on the device
+#### 1. Running it on the device
 
 What Vaultwarden is:
 
@@ -460,7 +1237,7 @@ extension must reach one. It is a separate program from the app, holds no
 Commonty key, and answers only on loopback under the secret path; app.md
 would say so if David takes this way.
 
-### 2. The storage backend
+#### 2. The storage backend
 
 What has to be kept: Vaultwarden's database (31 tables; 71 migrations, five
 of them in the last six weeks) and its attachment files. Three ways:
@@ -556,7 +1333,7 @@ Where rows go:
   Bitwarden account from a Bitwarden app, choosing the master password
   there. Later devices get the row by sync, and the member signs in.
 
-### 3. Several devices
+#### 3. Several devices
 
 - Each device's Vaultwarden accepts saves at once against its own copy;
   Bitwarden's own check (`lastKnownRevisionDate`, "The client copy of this
@@ -595,7 +1372,7 @@ Where rows go:
   them at the next unlock; it applies incoming ones only unlocked, since
   reading the spaces needs the keys.
 
-### 4. Sharing and emergency access
+#### 4. Sharing and emergency access
 
 Public keys from the signed account history:
 
@@ -648,7 +1425,7 @@ the key record, only after a request has stood unrefused for the chosen
 days), but a box colluding with the grantee breaks it, the residual risk
 storage already accepts for removed members. Left out of the first version.
 
-### 5. The Bitwarden apps
+#### 5. The Bitwarden apps
 
 - Browser extensions (Chrome, Firefox, Edge, Safari on Mac) and the desktop
   app: server address `https://127.0.0.1:<port>/<secret>`, once per app,
@@ -678,7 +1455,7 @@ storage already accepts for removed members. Left out of the first version.
   - Icons: off, or fetched by the device itself; no box sees which sites.
   - Mail: none.
 
-### 6. Keeping up with Vaultwarden
+#### 6. Keeping up with Vaultwarden
 
 - What we carry: the 50-line notify patch, the trigger list and table
   classes, the schema check. Upstream would likely not take the patch (it
@@ -701,7 +1478,7 @@ storage already accepts for removed members. Left out of the first version.
   "works with the Bitwarden apps", and the web vault is the rebranded build
   Vaultwarden already uses.
 
-### 7. Effort
+#### 7. Effort
 
 First version (logins, cards, notes, TOTP codes, attachments, sync across a
 member's devices, shared organisation collections):
@@ -727,7 +1504,7 @@ Vaultwarden on a box (Exploration, above) was about 6,000 lines of glue, about
 10 weeks by the same measure, plus a fenced append that storage does not have
 and a trusted box to run it.
 
-### Comparison
+#### Comparison
 
 | | On a box | On each device |
 | --- | --- | --- |
@@ -749,7 +1526,7 @@ and a trusted box to run it.
 | Rules broken | "no box is trusted" (placement must trust it) | app.md's "no local web server" |
 | Size | about 6,000 lines, 10 weeks, plus fenced append | about 9,000 lines, 14 weeks |
 
-### Threats for the embedded version
+#### Threats for the embedded version
 
 - A hostile box. It holds the logs' pieces: it learns, from sizes and
   timing, roughly how often a member saves and how much. It can withhold
@@ -787,7 +1564,7 @@ and a trusted box to run it.
   signed; the certificate's key, if taken from the device, works only for
   127.0.0.1 on that device, where the thief already is.
 
-### Recommendation
+#### Recommendation
 
 Vaultwarden on each device, with row replication (2c), over Vaultwarden on
 a box. It is the only way where no box runs password code or sees the
@@ -807,7 +1584,7 @@ trust the device's authority on some system, that system falls back to a
 public name pointing at 127.0.0.1 with a Let's Encrypt certificate, which
 gives Cloudflare, holding the DNS, a way to obtain a certificate for it.
 
-## Threats
+### Threats for Vaultwarden on a box
 
 These are for Vaultwarden on a box; the embedded version's are above.
 
@@ -850,7 +1627,7 @@ These are for Vaultwarden on a box; the embedded version's are above.
 - The admin page. `/admin` answers only on the box itself, to the
   provisioner, its token made on the box and kept in its secrets.
 
-## Prior art
+### Prior art
 
 Surveyed 2026-12-20 from each project's releases, source and documentation,
 published audits, and the ETH Zurich study (Scarlata, Torrisi, Backendal,
@@ -862,7 +1639,7 @@ The bar is Commonty's: boxes, Cloudflare and every server are untrusted;
 devices are trusted. So for each: must its server, if it has one, be
 trusted, and could Commonty storage carry its data instead?
 
-### Comparison
+#### Comparison
 
 | | Trust model | Fits untrusted storage | Autofill | Passkeys | Sharing | Licence | Effort for us |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -886,7 +1663,7 @@ trusted, and could Commonty storage carry its data instead?
 | Keyguard | client for Bitwarden servers and KDBX files | as KeePass | Android, Windows, macOS, Linux; extension through the desktop app | yes, CXP on Android | Bitwarden's | source-available, All Rights Reserved; premium features | not open source |
 | Apple Passwords, Google Password Manager | the vendor's cloud, end-to-end encrypted (iCloud Keychain; Google's PIN) | no | their own platforms; iCloud Passwords on Windows; Chrome everywhere, Linux included | yes | family groups | proprietary | not possible |
 
-### The serious candidates
+#### The serious candidates
 
 **Bitwarden apps with Vaultwarden.** The widest autofill and passkey
 coverage of anything open source: extensions in every desktop browser,
@@ -977,7 +1754,7 @@ desktop client for Bitwarden and KDBX but All Rights Reserved. Apple's and
 Google's managers are end to end encrypted and free but tie members to one
 vendor's cloud; Credential Exchange lets members bring passkeys from them.
 
-### Ranked recommendation
+#### Ranked recommendation
 
 1. Bitwarden apps with Vaultwarden on each device (as recommended above).
    The best autofill and passkeys on every platform Commonty targets,
@@ -1004,7 +1781,7 @@ trust, weaker autofill); pass and gopass (no phone autofill, no passkeys);
 Enpass and Keyguard (not open source); Buttercup (archived); PearPass (too
 new, its own transport).
 
-### Sources
+#### Sources
 
 - ETH Zurich study:
   https://www.usenix.org/conference/usenixsecurity26/presentation/scarlata,
@@ -1064,35 +1841,3 @@ new, its own transport).
 - iCloud Passwords on Windows:
   https://support.apple.com/guide/icloud-windows/icw76039ec0f
 
-## Open questions
-
-For David, one at a time, most important first:
-
-1. Where it runs: on each member's device, with row replication through
-   storage (recommended: no box runs password code; needs an exception to
-   app.md's "no local web server" and a trust-store step per device), or
-   on a box? On each device, questions 2 to 5, 7, 8, 10 and 12 fall away
-   or are answered by that design; 6, 9 and 11 remain.
-2. Way in: the private network only (B: Cloudflare sees nothing; needs the
-   Commonty app's network on the device, so no iPhones, and Windows and
-   macOS need a system interface first), or Cloudflare's tunnels (A: every
-   device; Cloudflare can guess master passwords and act as the server)?
-3. Which boxes may run it: TPM-attested boxes only (admin boxes until boxes
-   attest), or any box?
-4. Sign-in: Bitwarden email and master password with the Commonty app's
-   door at registration, or SSO with the Commonty app as the provider?
-5. Should the Commonty app carry Bitwarden's web vault for making
-   organisations, collections and two-step login?
-6. Recovery: master password only with emergency access, or the Commonty
-   app keeping the master password in the member's space?
-7. Phone push through Bitwarden's relay, or none?
-8. Collection access: kept from Commonty grants, or set in Bitwarden by the
-   organisation's admins?
-9. A closed or banned member's vault: read-only for the period, or turned
-   off?
-10. Mail from Vaultwarden (new-device notices, invites) into members'
-    Commonty inboxes, or none?
-11. Website icons: leave them on (the running box sees which sites members
-    have logins for), or ask members to turn them off?
-12. Sends (sharing a secret by link): off, or public through Cloudflare
-    for the link page only?
