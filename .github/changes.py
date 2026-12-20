@@ -60,14 +60,16 @@ def closure(names):
 # own folders (include_str!, the web pages, the mail Worker the e2e test runs)
 APP = closure(["commonty-app-core", "commonty-app-keystore", "commonty-app-authn", "commonty-agent",
                "commonty-app", "commonty", "commonty-git", "commonty-git-testing"])
-ANDROID = closure(["commonty-app-keystore", "commonty-app-core", "commonty-app-authn"])
+# the window's crate is built for Android too (app.yml, android), and its
+# own folder: the web pages are embedded in it
+ANDROID = closure(["commonty-app-keystore", "commonty-app-core", "commonty-app-authn", "commonty-app"])
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
 EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control",
              "core/updates/core", "core/ci/core"]
 
 JOBS = {
     "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml"],
-    "android": SHARED + RUST + ANDROID + [".github/workflows/app.yml"],
+    "android": SHARED + RUST + ANDROID + ["app", ".github/workflows/app.yml"],
     # what a pull request bundles the Linux app and installs it clean for:
     # the packages' own settings and the clean install's test
     "packaging": SHARED + ["app/tauri/tauri.conf.json", "app/tauri/Cargo.toml", "app/clean-linux-video.sh",
