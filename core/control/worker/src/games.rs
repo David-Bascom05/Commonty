@@ -872,6 +872,44 @@ mod tests {
         assert_eq!(c.given(&b), Res::default());
     }
 
+    // a start while a resize waits is admitted at the larger of both sizes
+    #[test]
+    fn a_start_during_a_resize_is_admitted_at_the_larger_size() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let fleet = cand(5, false, true);
+        let id = "0123456789abcdef";
+        c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 2 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "stop", None, &[fleet.clone()], &p, 101).unwrap();
+        ack(&mut c, 5);
+        // two cores before, one after: two are held while its box has not answered
+        c.change_game(&A, "alice", id, "resize", Some((1000, 2 * GIB, 16 * GIB)), &[fleet.clone()], &p, 102).unwrap();
+        let k = c.kept[id].clone();
+        c.kept.insert("1123456789abcdef".into(), Kept { name: "dev".into(), kind: crate::compute::KIND_COMPUTER.into(), res: Res { cpu_millis: 500, memory: GIB / 2 }, resizing: None, running: false, ..k });
+        assert!(c.change_game(&A, "alice", id, "start", None, &[fleet.clone()], &p, 103).unwrap_err().contains("allowance"));
+    }
+
+    // a refused resize checks the allowance again: a server it no longer
+    // covers (the fleet's allowance lowered meanwhile) stops
+    #[test]
+    fn a_refused_resize_checks_the_allowance_again() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let fleet = cand(5, false, true);
+        let id = "0123456789abcdef";
+        c.create_game(&A, "alice", &GameAsk { cpu_millis: 2000, memory: 2 * GIB, ..ask(id, "craft") }, &fleet, 100).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "resize", Some((1000, 4 * GIB, 20 * GIB)), &[fleet.clone()], &p, 101).unwrap();
+        let got = orders(&c, 5, 0);
+        c.outcomes(5, &got.iter().map(|(s, v)| crate::compute::Done { seq: *s, error: (v["do"] == "resize").then(|| "no room".into()), unknown: false }).collect::<Vec<_>>()).unwrap();
+        assert!(c.kept[id].running && c.kept[id].resize_failed);
+        let lower = Policy { always_on: Res { cpu_millis: 1000, memory: 4 * GIB }, ..p.clone() };
+        assert!(c.settle_games(&lower, 102));
+        assert!(!c.kept[id].running);
+        assert_eq!(orders(&c, 5, 0).last().unwrap().1, serde_json::json!({ "do": "stop", "id": id }));
+    }
+
     // a resize its box has not taken is charged the larger of both sizes;
     // refused, the old sizes are back and the failure stays told until a
     // resize succeeds

@@ -835,7 +835,9 @@ stable, and changes are noted here.
     gives it from now (0 and 0 takes it all back). Giving more needs the
     server's invite list as `commonty_network::kept::sign_invites` made it
     (a device of its owner, naming the asker as invited or managing);
-    taking back needs nothing. Answered `{"server", "name", "running",
+    taking back needs nothing but having given. Anyone else, and anyone
+    not invited, is answered `no such game server`, as for one that is not
+    there. Answered `{"server", "name", "running",
     "stopped", "mine", "chipped"}`: the total only.
   - `games`: `{"games": [{"id", "name", "game", "cpuMillis", "memory",
     "disk", "rootBytes", "homeBytes", "where", "running", "trashed", "box",

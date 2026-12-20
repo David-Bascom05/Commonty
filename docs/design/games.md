@@ -419,9 +419,10 @@ Built:
   restarted at its new size at once, so it never runs larger than it is
   charged; the disk only grows; until its box answers, it is charged the
   larger of the old and new sizes, and if the box refuses, the old sizes
-  come back and the refusal stays shown until a resize succeeds; an
-  unknown outcome, or an order that ran out, keeps both held, and the
-  next resize holds the larger of every size till its box answers), deletes, restores and purges, and
+  come back, the allowance is checked again (a server it no longer covers
+  stops), and the refusal stays shown until a resize succeeds; an unknown
+  outcome is no refusal, and such a resize, or one whose order ran out, is
+  settled at the larger of each size, so no server stays resizing), deletes, restores and purges, and
   `games` lists the member's servers with their address, state, box,
   pending order, failure and chip-ins, and what they chipped in to
   others'. Computers' requests never see a game server, nor Games' a
@@ -446,8 +447,9 @@ Built:
   removed) loses their chip-ins at the next renewal of the log, or at the
   next game request, and a server then short stops; such a stop, and one
   for a chip-in taken back, is ordered even when the box's orders are
-  full. Someone not invited
-  hears of a server they name no more than of one that is not there.
+  full, and waits for its box however long it is away (other orders run
+  out after a day). Taking back is a giver's alone: anyone else, invited or
+  not, is told `no such game server`, as for one that is not there.
   Deleting a server gives every chip-in back. The owner sees each
   giver, the giver what they gave and the total.
 - The box takes these orders as they are (`commonty-compute-box`,
@@ -483,8 +485,13 @@ Built:
 Not yet: the backups taken into the owner's storage with history (the app
 takes them over `commonty/game/1`), the app's server pages on real
 servers, mods larger than a request line (8 MiB on `game.sock`),
-organisations' servers at the controller (it holds no organisations'
-grants, so it makes servers for members only, and a manager's signed list
-is not taken for a chip-in), the warning to players before a server stops
+organisations' servers at the controller (joining by Read and settings
+and console by Manage are the box's, from the access records it holds,
+above; the controller makes servers for members only, and what it would
+add is a server an organisation owns, started, stopped and resized by a
+device of an account with Manage, checked on the organisation's access
+record sent with the request, and placed on the organisation's own boxes
+or its pool on other people's, which waits on how members contribute to
+that pool, compute.md, Open), the warning to players before a server stops
 for a chip-in taken back, an invite list carried with a chip-in held to
 the request's size (about 200 accounts), and everything else.
