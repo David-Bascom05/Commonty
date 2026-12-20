@@ -35,6 +35,13 @@ const QUEUE: usize = 512;
 // packets held for a peer while it is dialed
 const PENDING: usize = 64;
 const DIAL: Duration = Duration::from_secs(15);
+/// a node with no port here is asked to wake at most once in this long
+pub const WAKE_EVERY: Duration = Duration::from_secs(5);
+
+/// Called with a local node's `name.owner` when a packet for it arrives
+/// and no port is attached for it (an asleep game server: games.md, Where
+/// they run). Called on the packet's path: it must not block.
+pub type Wake = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Default)]
 struct View {
@@ -70,6 +77,8 @@ pub struct Router {
     locals: Mutex<HashMap<(Tag, String), mpsc::Sender<Bytes>>>,
     peers: Mutex<Peers>,
     hints: RwLock<HashMap<NodeKey, NodeAddr>>,
+    wake: RwLock<Option<Wake>>,
+    woken: Mutex<HashMap<String, std::time::Instant>>,
     /// packets refused (by rule, by address or as unknown), for tests and logs
     pub refused: std::sync::atomic::AtomicU64,
 }
@@ -90,6 +99,8 @@ impl Router {
             locals: Mutex::new(HashMap::new()),
             peers: Mutex::new(Peers::default()),
             hints: RwLock::new(HashMap::new()),
+            wake: RwLock::new(None),
+            woken: Mutex::new(HashMap::new()),
             refused: Default::default(),
         })
     }
@@ -168,11 +179,37 @@ impl Router {
         v.nets.iter().flat_map(|n| n.nodes.iter().filter(|x| x.carrier == self.me).map(|x| (n.id, x.key()))).collect()
     }
 
+    /// What to call when a packet comes for a node this key carries but
+    /// has no port for (`Wake`); the packet itself is dropped as before.
+    pub fn set_wake(&self, wake: Wake) {
+        *self.wake.write().unwrap_or_else(|e| e.into_inner()) = Some(wake);
+    }
+
     fn deliver(&self, tag: &Tag, node: &str, p: Bytes) {
         let tx = self.locals.lock().unwrap_or_else(|e| e.into_inner()).get(&(*tag, node.to_string())).cloned();
-        if let Some(tx) = tx {
-            let _ = tx.try_send(p);
+        match tx {
+            Some(tx) if !tx.is_closed() => {
+                let _ = tx.try_send(p);
+            }
+            // a port whose end went (its VM stopped) is no port
+            _ => self.wake(node),
         }
+    }
+
+    fn wake(&self, node: &str) {
+        let Some(wake) = self.wake.read().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        {
+            let now = std::time::Instant::now();
+            let mut woken = self.woken.lock().unwrap_or_else(|e| e.into_inner());
+            if woken.get(node).is_some_and(|at| now.duration_since(*at) < WAKE_EVERY) {
+                return;
+            }
+            if woken.len() >= 4096 {
+                woken.retain(|_, at| now.duration_since(*at) < WAKE_EVERY);
+            }
+            woken.insert(node.to_string(), now);
+        }
+        wake(node);
     }
 
     fn refuse(&self) {

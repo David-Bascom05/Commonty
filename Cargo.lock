@@ -2023,6 +2023,7 @@ dependencies = [
  "commonty-accounts-guests",
  "commonty-accounts-worker",
  "commonty-feed",
+ "commonty-games-core",
  "commonty-movies-convert",
  "commonty-network",
  "commonty-storage",

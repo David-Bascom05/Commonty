@@ -3081,7 +3081,8 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
     // box 1's own record, as its bind makes it
     let b1 = &w.boxes[1];
     let k1 = b1.key.verifying_key().to_bytes();
-    let addrs = vec![format!("http://{}", b1.addr)];
+    // a house address as a box signs it (one on this machine is no box's)
+    let addrs = vec!["http://192.168.1.21:7480".to_string()];
     let at = now();
     let mut book = Book::default();
     book.take(Record {
@@ -3102,7 +3103,7 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
     // the answer is sealed: what crosses the network names no address
     let a = w.remote(0, &owner).call(Op::Reach, "", 0, 0, reach::asking().1).unwrap();
     assert_eq!(a.status, Status::Ok);
-    assert!(!String::from_utf8_lossy(&a.body).contains("127.0.0.1"));
+    assert!(!String::from_utf8_lossy(&a.body).contains("192.168"));
     // box 2, knowing nothing yet, pulls the book from the others
     let own = Arc::new(Listed::new(listed.boxes()));
     let cfg: BoxConfig = serde_json::from_value(serde_json::json!({

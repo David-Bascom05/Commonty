@@ -7390,6 +7390,10 @@ rec {
             packageId = "commonty-feed";
           }
           {
+            name = "commonty-games-core";
+            packageId = "commonty-games-core";
+          }
+          {
             name = "commonty-movies-convert";
             packageId = "commonty-movies-convert";
           }

@@ -423,9 +423,17 @@ Built:
   first). An asleep server's VM is shut down by the box after its newest
   backup is copied out, and `wake.sock` starts it again. `games-vm` drives
   the runner over a real virtio-serial port, the spec first.
+- Wake on join from inside the game (David's decision of 2026-12-19): a
+  player's first packet to an asleep server's address, admitted by the
+  network, starts it through the box's `wake.sock`; that first try may
+  time out while it boots. The app reaches a server with
+  `commonty/game/1` (compute.md, Interfaces for other services), held to
+  each person's place by the records the box holds: owner and managers
+  (the invite list's, or Manage over the owning organisation) everything,
+  invited members, the organisation's Read and guests its status, players
+  and mods list; its credentials to the owner only.
 
 Not yet: the backups taken into the owner's storage with history (the app
-takes them from `game.sock`), the network waking an asleep server on a
-player's first packet and the app's way to a server (`commonty/game/1`),
-the controller's game servers, mods larger than a request line (8 MiB on
+takes them over `commonty/game/1`), the app's server pages on real
+servers, the controller's game servers, mods larger than a request line (8 MiB on
 `game.sock`), and everything else.
