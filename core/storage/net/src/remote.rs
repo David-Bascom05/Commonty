@@ -114,6 +114,9 @@ impl Ranker for Nearest {
 // every answer checked to be that box's, to that request.
 /// How long a caller keeps asking a busy box before giving up on this route.
 const BUSY_RETRY: Duration = Duration::from_secs(60);
+/// Noise connections kept per direct route (a box takes PER_CONNECTION
+/// requests on each, and 64 connections)
+const KEPT_CONNECTIONS: usize = 8;
 
 pub struct RemoteStore {
     pub key: Key,
@@ -122,8 +125,9 @@ pub struct RemoteStore {
     preferred: AtomicUsize,
     agent: ureq::Agent,
     latency: Option<(u64, Arc<Latency>)>,
-    // a Noise connection per direct route, kept while it works
-    direct: Mutex<HashMap<usize, crate::noise::Client>>,
+    // Noise connections per direct route, kept while they work: a few, so
+    // callers on several threads (Client::sign_keeps) do not take turns
+    direct: Mutex<HashMap<usize, Vec<crate::noise::Client>>>,
     // which of the box's disks this asks (0: the box's own place)
     disk: u64,
     // the transport, for Net routes
@@ -213,7 +217,8 @@ impl RemoteStore {
             .direct
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&at);
+            .get_mut(&at)
+            .and_then(Vec::pop);
         // a kept connection may have been closed: then one new try
         let (mut c, fresh) = match kept {
             Some(c) => (c, false),
@@ -226,10 +231,11 @@ impl RemoteStore {
             }
             r => r?,
         };
-        self.direct
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(at, c);
+        let mut direct = self.direct.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = direct.entry(at).or_default();
+        if kept.len() < KEPT_CONNECTIONS {
+            kept.push(c);
+        }
         Ok(answer)
     }
 

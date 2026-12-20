@@ -924,3 +924,79 @@ fn a_keep_record_keeps_each_piece_on_a_box_of_its_own() {
     let at: Vec<u64> = kp.kept.iter().filter(|h| h.piece == lo.piece).map(|h| h.place).collect();
     assert_eq!(at, vec![lo.place], "piece {} kept at {at:?}", lo.piece);
 }
+
+// A box that answers reads slowly when told to, and counts how many it
+// answers at once
+struct Slow {
+    inner: MemStore,
+    slow: std::sync::atomic::AtomicBool,
+    now: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+}
+
+impl PieceStore for Slow {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        if !self.slow.load(Ordering::SeqCst) {
+            return self.inner.get(name);
+        }
+        let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(n, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        self.now.fetch_sub(1, Ordering::SeqCst);
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+// Every sync works out each stripe's keep record, a dozen requests a stripe:
+// one stripe after another, a device back after a week took seconds per
+// hundred stripes (storage-speed-net). Stripes are worked out at once
+#[test]
+fn keep_records_are_worked_out_for_several_stripes_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<Slow>> = (0..4)
+        .map(|_| {
+            Arc::new(Slow {
+                inner: MemStore::new(1 << 40),
+                slow: Default::default(),
+                now: Default::default(),
+                most: Default::default(),
+            })
+        })
+        .collect();
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(100 + i as u64, &format!("region{}", i % 3), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+    c.set_ratio("/", 2, 1).unwrap();
+    for i in 0..16 {
+        c.put(&format!("f{i}"), &data(200_000, 100 + i)).unwrap();
+        c.flush().unwrap();
+    }
+    let stripes = c.cat.bundles.values().filter(|b| b.stripe.is_some()).count();
+    assert!(stripes >= 8, "{stripes} stripes");
+    for b in &boxes {
+        b.slow.store(true, Ordering::SeqCst);
+    }
+    c.sign_keeps();
+    let most: usize = boxes.iter().map(|b| b.most.load(Ordering::SeqCst)).max().unwrap();
+    assert!(most >= 2, "at most {most} read at once on any box");
+}
