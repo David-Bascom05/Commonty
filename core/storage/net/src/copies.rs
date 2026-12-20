@@ -28,6 +28,9 @@ use std::sync::{Arc, Mutex};
 // the most standing declines a box's word counts for: a member's device that
 // asks a box for many services cannot fill the book with its declines
 pub const MOST_DECLINES: usize = 64;
+// the declines of members' services a box signs for one owner in an hour:
+// beyond that it still declines, but says nothing more in the book
+pub const DECLINES_PER_OWNER: usize = 8;
 // a box signs its room every round, and the boxes pull each other's books
 // every few minutes while they hold copies: a room older than this is not
 // placed on, so a box that is gone is placed around within the hour
@@ -162,8 +165,11 @@ impl Decline {
     }
 }
 
-// the newest standing decline of each box for each service
-pub fn newest_declines(all: impl IntoIterator<Item = Decline>, t: u64) -> Vec<Decline> {
+// The newest standing decline of each box for each service. A box's
+// declines of members' services count for its newest MOST_DECLINES only;
+// its declines of fleet services (`fleet`: their ids) have their own room,
+// so members' placements cannot push them out.
+pub fn newest_declines(all: impl IntoIterator<Item = Decline>, t: u64, fleet: &BTreeSet<[u8; 32]>) -> Vec<Decline> {
     let mut by: BTreeMap<(Key, [u8; 32]), Decline> = BTreeMap::new();
     for d in all.into_iter().filter(|d| d.current(t)) {
         if by.get(&(d.box_key, d.service)).is_none_or(|o| d.at > o.at) {
@@ -174,6 +180,9 @@ pub fn newest_declines(all: impl IntoIterator<Item = Decline>, t: u64) -> Vec<De
     out.sort_by_key(|d| std::cmp::Reverse(d.at));
     let mut per: BTreeMap<Key, usize> = BTreeMap::new();
     out.retain(|d| {
+        if fleet.contains(&d.service) {
+            return true;
+        }
         let n = per.entry(d.box_key).or_insert(0);
         *n += 1;
         *n <= MOST_DECLINES
@@ -331,8 +340,11 @@ impl Placement {
 pub enum Answer {
     // it runs its copy
     Runs,
-    // it runs it once given this many allowance tokens (not the member's box)
-    Tokens(u32),
+    // it runs it once given this many allowance tokens (not the member's
+    // box), made under this month's key as the box read it: the device
+    // refuses a key from the users Worker that is not this one, so the
+    // Worker cannot give one account a key of its own
+    Tokens(u32, Option<[u8; 32]>),
     // it will not, and has said so in the book
     Declined(String),
 }
@@ -341,7 +353,7 @@ impl Answer {
     pub fn to_json(&self) -> Value {
         match self {
             Answer::Runs => json!({ "runs": true }),
-            Answer::Tokens(n) => json!({ "tokens": n }),
+            Answer::Tokens(n, key) => json!({ "tokens": n, "key": key.map(|k| hex(&k)) }),
             Answer::Declined(why) => json!({ "declined": why }),
         }
     }
@@ -351,7 +363,7 @@ impl Answer {
             return Some(Answer::Runs);
         }
         if let Some(n) = v["tokens"].as_u64() {
-            return Some(Answer::Tokens(u32::try_from(n).ok()?));
+            return Some(Answer::Tokens(u32::try_from(n).ok()?, key32(&v["key"])));
         }
         v["declined"].as_str().map(|w| Answer::Declined(w.to_string()))
     }
@@ -364,6 +376,23 @@ pub trait Payment: Send + Sync {
     fn units(&self, cpu_millis: u64, memory: u64) -> u32;
     fn take(&self, copy: [u8; 32], tokens: Vec<String>, units: u32) -> Result<(), String>;
     fn refused(&self) -> Vec<[u8; 32]>;
+    // this month's key, as this box read it, for the device's tokens
+    fn key(&self) -> Option<[u8; 32]>;
+}
+
+impl Payment for crate::allowance::Allowance {
+    fn units(&self, cpu_millis: u64, memory: u64) -> u32 {
+        crate::allowance::units(cpu_millis, memory)
+    }
+    fn take(&self, copy: [u8; 32], tokens: Vec<String>, units: u32) -> Result<(), String> {
+        crate::allowance::Allowance::take(self, copy, tokens, units)
+    }
+    fn refused(&self) -> Vec<[u8; 32]> {
+        self.refused_copies()
+    }
+    fn key(&self) -> Option<[u8; 32]> {
+        self.month_key(commonty_accounts_worker::allowance::month_of(now()))
+    }
 }
 
 // One fleet service a box can run, and the copies the fleet wants of it
@@ -460,6 +489,11 @@ pub struct Copies {
     // the fleet services this box runs now
     running: Mutex<BTreeSet<String>>,
     pub payment: std::sync::OnceLock<Arc<dyn Payment>>,
+    // the book declines signed lately for each owner's placements
+    signed_for: Mutex<BTreeMap<Key, Vec<u64>>>,
+    // this box's own refusals (tokens that did not check out): signed again
+    // each round while they stand
+    refusals: Mutex<BTreeMap<[u8; 32], u64>>,
 }
 
 fn meminfo_available() -> Option<u64> {
@@ -507,6 +541,8 @@ impl Copies {
             decisions_at: state.map(|d| d.join(DECISIONS)),
             running: Mutex::new(BTreeSet::new()),
             payment: std::sync::OnceLock::new(),
+            signed_for: Mutex::default(),
+            refusals: Mutex::default(),
         })
     }
 
@@ -590,6 +626,25 @@ impl Copies {
         self.listed.take_declines(vec![Decline::signed(&self.key, service, now())]);
     }
 
+    // a member's placement declined: in the book at most DECLINES_PER_OWNER
+    // times an hour for one owner, so one member cannot fill it
+    fn decline_for(&self, owner: &Key, service: [u8; 32], why: &str) {
+        let t = now();
+        let mut by = self.signed_for.lock().unwrap_or_else(|e| e.into_inner());
+        by.retain(|_, at| {
+            at.retain(|x| t.saturating_sub(*x) < 3600);
+            !at.is_empty()
+        });
+        let at = by.entry(*owner).or_default();
+        if at.len() >= DECLINES_PER_OWNER {
+            eprintln!("copies: declined {} (not said again this hour): {why}", &hex(&service)[..16]);
+            return;
+        }
+        at.push(t);
+        drop(by);
+        self.decline(service, why);
+    }
+
     fn book(&self) -> Book {
         self.listed.book()
     }
@@ -649,10 +704,21 @@ impl Copies {
                     self.drop_copy(id);
                 }
                 self.keep_held();
+                let mut r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
                 for id in refused {
-                    self.decline(id, "its allowance tokens did not check out");
+                    r.insert(id, t);
                 }
             }
+        }
+        // this box's own refusals, signed again while they stand, so they
+        // stay the newest of its declines
+        let standing: Vec<[u8; 32]> = {
+            let mut r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
+            r.retain(|_, since| t.saturating_sub(*since) < DECLINE_FOR);
+            r.keys().copied().collect()
+        };
+        for id in standing {
+            self.decline(id, "its allowance tokens did not check out");
         }
         let placed = self.fleet_now(t);
         let mut now_running = BTreeSet::new();
@@ -719,7 +785,7 @@ impl Copies {
         }
         let own = self.own(&placement.owner);
         let refuse = |why: &str| {
-            self.decline(placement.service, why);
+            self.decline_for(&placement.owner, placement.service, why);
             Answer::Declined(why.into())
         };
         if placement.mine_only && !own {
@@ -755,7 +821,7 @@ impl Copies {
             let extra = units.saturating_sub(before);
             if extra > 0 {
                 if tokens.is_empty() {
-                    return Answer::Tokens(extra);
+                    return Answer::Tokens(extra, pay.key());
                 }
                 if let Err(e) = pay.take(placement.service, tokens, extra) {
                     return Answer::Declined(format!("tokens: {e}"));
@@ -846,7 +912,7 @@ pub fn place_member(
     mine: &BTreeSet<Key>,
     held: &[Key],
     link: Option<Arc<crate::link::Link>>,
-    tokens: &mut dyn FnMut(u32) -> Vec<String>,
+    tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>,
 ) -> Result<Placement, String> {
     use crate::remote::{RemoteStore, Route};
     use crate::wire::{Op, Status};
@@ -883,8 +949,8 @@ pub fn place_member(
         let mut out = Vec::new();
         for k in &at {
             let mut a = send(k, &p, Vec::new());
-            if let Ok(Answer::Tokens(n)) = a {
-                a = send(k, &p, tokens(n));
+            if let Ok(Answer::Tokens(n, key)) = a {
+                a = send(k, &p, tokens(n, key));
             }
             match a {
                 Ok(Answer::Runs) => {}
@@ -1002,9 +1068,18 @@ mod tests {
         assert!(fleet_copies("mail", 2, &book, &keys, t).is_empty());
         // a box's declines count for its newest MOST_DECLINES only
         let many: Vec<Decline> = (0..MOST_DECLINES as u64 + 10).map(|i| Decline::signed(&k(3), [i as u8; 32], t - i)).collect();
-        let kept = newest_declines(many, t);
-        assert_eq!(kept.len(), MOST_DECLINES);
-        assert!(kept.iter().all(|d| d.at > t - MOST_DECLINES as u64));
+        let mut with_fleet = many.clone();
+        let git_no = Decline::signed(&k(3), fleet_service("git"), t - 1000);
+        with_fleet.push(git_no.clone());
+        let fleet: BTreeSet<[u8; 32]> = [fleet_service("git")].into();
+        let kept = newest_declines(with_fleet, t, &fleet);
+        assert_eq!(kept.len(), MOST_DECLINES + 1);
+        assert!(kept.contains(&git_no), "a fleet service's decline pushed out by members' placements");
+        assert!(kept.iter().filter(|d| d.service != git_no.service).all(|d| d.at > t - MOST_DECLINES as u64));
+        // and through the book, which knows the fleet services from the rooms
+        let mut b = book.clone();
+        b.merge(Book { declines: many.into_iter().chain([git_no.clone()]).collect(), ..Book::default() });
+        assert!(b.declines.contains(&git_no));
     }
 
     #[test]
@@ -1053,6 +1128,9 @@ mod tests {
         fn refused(&self) -> Vec<[u8; 32]> {
             std::mem::take(&mut *self.0.lock().unwrap())
         }
+        fn key(&self) -> Option<[u8; 32]> {
+            None
+        }
     }
 
     // a box runs what its owner's device signed; another member pays in
@@ -1080,7 +1158,7 @@ mod tests {
         assert!(matches!(theirs.take(p.clone(), vec![], &signers), Answer::Declined(_)));
         let pay = Arc::new(Pay(Mutex::new(vec![])));
         let _ = theirs.payment.set(pay.clone());
-        assert_eq!(theirs.take(p.clone(), vec![], &signers), Answer::Tokens(2));
+        assert_eq!(theirs.take(p.clone(), vec![], &signers), Answer::Tokens(2, None));
         assert!(matches!(theirs.take(p.clone(), vec!["a".into()], &signers), Answer::Declined(_)));
         assert_eq!(theirs.take(p.clone(), vec!["a".into(), "b".into()], &signers), Answer::Runs);
         assert!(theirs.placement(&[7; 32]).is_some());
@@ -1099,14 +1177,17 @@ mod tests {
             fn refused(&self) -> Vec<[u8; 32]> {
                 Vec::new()
             }
+            fn key(&self) -> Option<[u8; 32]> {
+                Some([9; 32])
+            }
         }
         let costly = engine(5, vec![], (4000, 8 << 30));
         let _ = costly.payment.set(Arc::new(More(Arc::new(Pay(Mutex::new(vec![]))))));
         let p5 = Placement::signed(&dev, signers.owner, &ask, 1, vec![pk(5)], t);
-        assert_eq!(costly.take(p5.clone(), vec![], &signers), Answer::Tokens(2));
+        assert_eq!(costly.take(p5.clone(), vec![], &signers), Answer::Tokens(2, Some([9; 32])));
         assert_eq!(costly.take(p5, vec!["a".into(), "b".into()], &signers), Answer::Runs);
         let bigger = Placement::signed(&dev, signers.owner, &Ask { memory: 2 << 30, ..ask.clone() }, 2, vec![pk(5)], t);
-        assert_eq!(costly.take(bigger.clone(), vec![], &signers), Answer::Tokens(3), "only the difference, and never free");
+        assert_eq!(costly.take(bigger.clone(), vec![], &signers), Answer::Tokens(3, Some([9; 32])), "only the difference, and never free");
         // nor through another copy: a larger placement passed on is not taken
         costly.newer(bigger.clone(), &signers);
         assert_eq!(costly.placement(&[7; 32]).unwrap().memory, 1 << 30);
@@ -1124,6 +1205,14 @@ mod tests {
         // My hardware only on another member's box: declined
         let only = Placement::signed(&dev, signers.owner, &Ask { mine_only: true, ..ask.clone() }, 3, vec![pk(2)], t);
         assert!(matches!(theirs.take(only, vec![], &signers), Answer::Declined(_)));
+        // one member's device cannot fill the book with this box's declines
+        let flood = engine(6, vec![], (100, 1 << 20));
+        flood.sign_room(t);
+        for i in 0..20u8 {
+            let p = Placement::signed(&dev, signers.owner, &Ask { service: [100 + i; 32], ..ask.clone() }, 1, vec![pk(6)], t);
+            assert!(matches!(flood.take(p, vec![], &signers), Answer::Declined(_)));
+        }
+        assert_eq!(flood.listed.book().declines.len(), DECLINES_PER_OWNER);
         // no room
         let tight = engine(3, vec![signers.owner], (100, 1 << 20));
         let p3 = Placement::signed(&dev, signers.owner, &ask, 1, vec![pk(3)], t);
@@ -1166,7 +1255,7 @@ mod tests {
         let boxes: Vec<Reached> = (1..=5).map(|n| Reached { key: pk(n), routes: vec![crate::remote::Route::Relay(url.clone())] }).collect();
         let keys: Vec<Key> = (1..=5).map(pk).collect();
         let ask = Ask { service: [7; 32], want: 2, cpu_millis: 100, memory: 1 << 20, mine_only: false };
-        let r = place_member(Arc::new(k(20)), [30; 32], &ask, 1, &book, &boxes, &keys, &BTreeSet::new(), &[], None, &mut |_| Vec::new());
+        let r = place_member(Arc::new(k(20)), [30; 32], &ask, 1, &book, &boxes, &keys, &BTreeSet::new(), &[], None, &mut |_, _| Vec::new());
         assert!(r.is_err());
         assert!(listener.accept().is_err(), "the relay was asked");
     }

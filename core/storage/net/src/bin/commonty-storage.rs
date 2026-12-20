@@ -180,7 +180,7 @@ fn place(c: &Client, args: &[String]) -> Result<(), String> {
     let mine: std::collections::BTreeSet<[u8; 32]> = keys.iter().copied().collect();
     let ask = Ask { service, want, cpu_millis: cpu, memory, mine_only };
     let gen = gen.unwrap_or_else(commonty_storage_net::wire::now);
-    let p = place_member(signer, c.owner(), &ask, gen, &book, &reached, &keys, &mine, &[], None, &mut |_| Vec::new())?;
+    let p = place_member(signer, c.owner(), &ask, gen, &book, &reached, &keys, &mine, &[], None, &mut |_, _| Vec::new())?;
     let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
     let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
     println!("{}", serde_json::json!({

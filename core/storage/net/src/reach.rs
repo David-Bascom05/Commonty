@@ -276,6 +276,11 @@ impl Book {
         }
     }
 
+    // the ids of the fleet services the boxes' rooms say they can run
+    pub fn fleet_ids(&self) -> std::collections::BTreeSet<[u8; 32]> {
+        self.records.values().filter_map(|r| r.room.as_ref()).flat_map(|r| r.fleet.iter()).map(|n| crate::copies::fleet_service(n)).collect()
+    }
+
     // only what still counts at `t` (Record::current)
     pub fn current(&self, t: u64) -> Book {
         Book {
@@ -297,7 +302,8 @@ impl Book {
         self.named = newest_named(self.named.drain(..).chain(other.named));
         let names = self.named.iter().filter(|n| !named_before.contains(&(n.box_key, n.signer, n.at))).count();
         let declines_before: std::collections::BTreeSet<crate::copies::Decline> = self.declines.iter().cloned().collect();
-        self.declines = crate::copies::newest_declines(self.declines.drain(..).chain(other.declines), now());
+        let fleet = self.fleet_ids();
+        self.declines = crate::copies::newest_declines(self.declines.drain(..).chain(other.declines), now(), &fleet);
         let declines = self.declines.iter().filter(|d| !declines_before.contains(*d)).count();
         records + statements + names + declines
     }
@@ -363,9 +369,11 @@ impl Book {
         let statements = v["homes"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(Statement::from_json);
         out.homes = homes::newest(statements, t, MOST_STATEMENTS);
         out.named = newest_named(v["named"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(named_from));
+        let fleet = out.fleet_ids();
         out.declines = crate::copies::newest_declines(
             v["declines"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(crate::copies::Decline::from_json),
             t,
+            &fleet,
         );
         out
     }

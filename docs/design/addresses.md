@@ -220,6 +220,17 @@ anything else here, and the controller must not learn where copies are:
   controller routes `git.<domain>` to every healthy box with an origin, not
   to where copies are, and no longer places replicated services: what it
   placed before is let go.
+- Allowance tokens (`core/accounts/worker/src/allowance.rs`,
+  `core/storage/net/src/allowance.rs`, `core/accounts/client/src/tokens.rs`):
+  a token is one unit (250 millicores and 512 MiB) for a month. A box that
+  asks for tokens names the month's key as it read it; the device takes its
+  month's batch only under that key (checked by the DLEQ proof), so the
+  users Worker cannot give one account a key of its own. The users Worker
+  keeps a per-account "issued for month M" and the spent tokens' hashes,
+  never which account a token was issued to. Boxes send 64-entry batches
+  hourly, padded with dummies, signed and named by their entry in the
+  storage Worker's current list; a token not checked within three hours
+  refuses its copy, and a box whose checks keep failing takes no new copy.
 - The box's status says "reduced redundancy: every copy in one home" (or
   short of copies) for what it runs; the device's `commonty-storage fleet
   place` says it for what it placed.

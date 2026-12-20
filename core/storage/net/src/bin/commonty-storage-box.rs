@@ -279,12 +279,36 @@ fn run(cli: Cli) -> Result<(), Error> {
                 for s in &disk_servers {
                     let _ = s.copies.set(copies.clone());
                 }
+                // copies for other members are paid with allowance tokens,
+                // checked with the users Worker in padded hourly batches
+                let allowance = match (cfg.users.clone(), cfg.key_file.parent()) {
+                    (Some(users), Some(dir)) => {
+                        let a = Arc::new(commonty_storage_net::allowance::Allowance::at(dir));
+                        let _ = copies.payment.set(a.clone() as Arc<dyn commonty_storage_net::copies::Payment>);
+                        Some((a, users, dir.join(commonty_storage_net::listed::FILE)))
+                    }
+                    _ => None,
+                };
+                let signing = key.clone();
                 let again = copies.clone();
                 let every = Duration::from_secs(again.cfg.every.clamp(5, 600));
                 let puller = repairers.iter().find(|r| r.0 == 0).map(|r| r.2.clone());
                 std::thread::spawn(move || {
                     let mut last_pull = std::time::Instant::now();
                     loop {
+                        if let Some((a, users, list)) = &allowance {
+                            // this box's entry in the storage Worker's signed list
+                            let text = std::fs::read_to_string(list).unwrap_or_default();
+                            let listed = text.split_once('\n').map(|(_, t)| t).unwrap_or_default();
+                            match commonty_storage_net::allowance::own_entry(listed, &signing.verifying_key().to_bytes()) {
+                                Some(entry) => {
+                                    if let Err(e) = a.check_due(users, &signing, &entry) {
+                                        eprintln!("allowance: tokens not checked: {e}");
+                                    }
+                                }
+                                None => eprintln!("allowance: this box is not in the signed list yet"),
+                            }
+                        }
                         let run = again.round();
                         eprintln!("copies: running {run:?}");
                         // rooms run out in an hour: the book is pulled every

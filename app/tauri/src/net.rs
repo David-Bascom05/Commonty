@@ -608,13 +608,16 @@ impl Net {
     /// that is not the member's is paid with allowance tokens (`tokens`).
     /// Fewer than two homes for a service that wants two is said by the
     /// caller from `homes_used` ("reduced redundancy: every copy in one home").
+    // no page places an always-on service yet (sites and databases are
+    // not built): this is the device's side of it, with Device::take_tokens
+    #[allow(dead_code)]
     pub fn place_service(
         &self,
         c: &Client,
         ask: &commonty_storage_net::copies::Ask,
         gen: u64,
         held: &[Key],
-        tokens: &mut dyn FnMut(u32) -> Vec<String>,
+        tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>,
     ) -> Result<(commonty_storage_net::copies::Placement, usize), String> {
         use commonty_storage_net::copies::{place_member, Reached};
         let base = relay(c).ok_or("no storage service known to this device")?;
