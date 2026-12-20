@@ -140,6 +140,10 @@ pub struct BoxConfig {
     // its room, its front door. None: it places and holds no copies
     #[serde(default)]
     pub copies: Option<crate::copies::CopiesConfig>,
+    // the most frames this box sends through the Cloudflare relay in an
+    // hour (remote.rs, RELAY); tests may raise it, never 0 on a box
+    #[serde(default = "relay_per_hour")]
+    pub relay_per_hour: u64,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]
@@ -161,6 +165,10 @@ pub struct BoxConfig {
     // how often the boxes list is read and other homes' relays checked
     #[serde(default = "default_relay_check")]
     pub relay_check_every: u64,
+}
+
+fn relay_per_hour() -> u64 {
+    crate::remote::BOX_RELAY_PER_HOUR
 }
 
 fn default_relay_check() -> u64 {

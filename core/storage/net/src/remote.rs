@@ -127,6 +127,83 @@ pub struct RemoteStore {
     link: Option<Arc<crate::link::Link>>,
 }
 
+// The Cloudflare relay is the storage Worker's Durable Object: every frame
+// through it is a request on the fleet's daily Cloudflare budget. A box
+// sends at most `per_hour` frames through it in an hour, whatever repair or
+// a pull of the book wants (2026-12-20: a box that could not read its
+// peers' addresses after an update sent 144k an hour through it and took
+// the fleet's Workers down until the daily reset); past that, and while
+// the relay answers 429 or 5xx (backing off from 30 s to 30 min), the route
+// fails here without a request, as a box that is away. Devices are not
+// limited (`per_hour` 0) unless set.
+pub struct RelayBudget {
+    per_hour: std::sync::atomic::AtomicU64,
+    window: Mutex<(u64, u64)>,
+    backoff: crate::backoff::Backoff,
+    refused: std::sync::atomic::AtomicU64,
+}
+
+// what a box sends through the Cloudflare relay in an hour at most: about
+// what the whole fleet sent before the incident
+pub const BOX_RELAY_PER_HOUR: u64 = 300;
+
+pub static RELAY: RelayBudget = RelayBudget {
+    per_hour: std::sync::atomic::AtomicU64::new(0),
+    window: Mutex::new((0, 0)),
+    backoff: crate::backoff::Backoff::new_const(),
+    refused: std::sync::atomic::AtomicU64::new(0),
+};
+
+impl RelayBudget {
+    pub fn set_per_hour(&self, n: u64) {
+        self.per_hour.store(n, Ordering::Relaxed);
+    }
+
+    // one frame may go at `t`: within the hour's budget and not backing off
+    pub fn take(&self, t: u64) -> Result<(), String> {
+        let most = self.per_hour.load(Ordering::Relaxed);
+        if most == 0 {
+            return Ok(());
+        }
+        if let Some(wait) = self.backoff.waiting(t) {
+            self.refused.fetch_add(1, Ordering::Relaxed);
+            return Err(format!("the Cloudflare relay is left alone for {wait} s more"));
+        }
+        let mut w = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        if t.saturating_sub(w.0) >= 3600 {
+            *w = (t, 0);
+        }
+        if w.1 >= most {
+            self.refused.fetch_add(1, Ordering::Relaxed);
+            return Err(format!("this box's {most} frames an hour through the Cloudflare relay are spent"));
+        }
+        w.1 += 1;
+        Ok(())
+    }
+
+    pub fn answered(&self, status: u16, retry_after: Option<u64>, t: u64) {
+        if self.per_hour.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        if crate::backoff::backs_off(status) {
+            self.backoff.failed(t, retry_after);
+        } else {
+            self.backoff.ok();
+        }
+    }
+
+    // tests: the hour and the backoff begun again
+    pub fn reset(&self) {
+        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = (0, 0);
+        self.backoff.ok();
+    }
+
+    // frames sent this hour, and refused here since start
+    pub fn used(&self) -> (u64, u64) {
+        (self.window.lock().unwrap_or_else(|e| e.into_inner()).1, self.refused.load(Ordering::Relaxed))
+    }
+}
+
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
@@ -231,13 +308,21 @@ impl RemoteStore {
     }
 
     fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
-        let mut resp = self
+        RELAY.take(now()).map_err(|e| io::Error::new(io::ErrorKind::WouldBlock, e))?;
+        let sent = self
             .agent
             .post(&route.url(&self.key))
             .header("content-type", "application/octet-stream")
-            .send(frame)
-            .map_err(other)?;
+            .send(frame);
+        let mut resp = match sent {
+            Ok(r) => r,
+            Err(e) => {
+                RELAY.answered(503, None, now());
+                return Err(other(e));
+            }
+        };
         let status = resp.status().as_u16();
+        RELAY.answered(status, crate::backoff::retry_after(&resp), now());
         let body = resp
             .body_mut()
             .with_config()

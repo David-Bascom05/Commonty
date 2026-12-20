@@ -220,6 +220,9 @@ let
         diskDirs = map (i: "/disks/data${toString i}/storage") (lib.range 0 (extra name - 1));
         diskStates = map (i: "/proc/spl/kstat/zfs/data${toString i}/state") (lib.range 0 (extra name - 1));
         repairEvery = 5;
+        # the homes here meet only through the relay stand-in, and the test
+        # moves a day's repair in minutes
+        relayPerHour = 1000000;
         # a quarter hour of silence is 15 seconds here
         timeScale = 60;
         # members an admin removed: read from the users log, erased after a minute here

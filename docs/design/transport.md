@@ -73,7 +73,13 @@ record names is closed with code 403 before it is handed on.
 - Relays run on our own boxes (iroh-relay over HTTPS, on a box that accepts
   inbound connections on a forwarded port), never n0's public relays. They
   see only encrypted QUIC.
-- The Cloudflare relay stays as the last resort, with frames batched.
+- The Cloudflare relay stays as the last resort, with frames batched. A
+  box sends at most 300 frames an hour through it
+  (`commonty.storage.relayPerHour`), and none for 30 s to 30 min after it
+  answers 429 or 5xx: past that the relay counts as away, and repair waits
+  (2026-12-20: a box that could not read its peers' addresses after an
+  update sent 144k an hour through it and took every Worker down until the
+  daily reset).
 - A node dials only relays in its own set: those the signed boxes list says
   passed (Members-only relay addresses, below), and fleet.json
   `transportRelays` if any. Before a path is chosen iroh tries every relay

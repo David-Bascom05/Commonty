@@ -147,6 +147,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             }
         }
         Command::Serve => {
+            // a hard budget on the Cloudflare relay: a box never floods the
+            // storage Worker, whatever its repair wants (remote.rs, RELAY)
+            commonty_storage_net::remote::RELAY.set_per_hour(cfg.relay_per_hour.max(1));
             let (store, key) = open(&cfg)?;
             let owners = cfg.owner_keys()?;
             let peers: Vec<[u8; 32]> = cfg

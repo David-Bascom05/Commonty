@@ -80,6 +80,7 @@ let
     compute_wake = cfg.computeWake;
     compute_game = cfg.computeGame;
     inherit (cfg) copies;
+    relay_per_hour = cfg.relayPerHour;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
   bind = pkgs.writeShellApplication {
@@ -316,6 +317,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "The compute service's wake.sock (os/services/compute): with it, a packet for an asleep game server on this box starts it. null: it does not.";
+    };
+    relayPerHour = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 300;
+      description = "The most frames this box sends through the Cloudflare relay (the storage Worker) in an hour, whatever repair wants: past it the relay counts as away until the hour turns. Tests whose homes meet only through the relay raise it.";
     };
     copies = lib.mkOption {
       type = lib.types.nullOr lib.types.attrs;

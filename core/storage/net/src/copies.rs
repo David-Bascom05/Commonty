@@ -201,6 +201,16 @@ pub fn declined(book: &Book, k: &Key, service: &[u8; 32], t: u64) -> bool {
     book.declines.iter().any(|d| &d.box_key == k && &d.service == service && d.current(t))
 }
 
+// a member's copy of one service, as boxes keep it and decline it: the
+// member's key and the service's id together, so one member's id is never
+// another's, and a member cannot take over another's by naming its id
+pub fn copy_id(owner: &Key, service: &[u8; 32]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key("commonty copies copy v1");
+    h.update(owner);
+    h.update(service);
+    *h.finalize().as_bytes()
+}
+
 // a fleet service's id: the same on every box
 pub fn fleet_service(name: &str) -> [u8; 32] {
     blake3::derive_key("commonty copies fleet service v1", name.as_bytes())
@@ -236,16 +246,18 @@ pub struct Ask {
 // others' only when they host for others. A box that holds a copy now keeps
 // it while it is still named (`held`); a new one needs the room for it.
 // `trusted`: the observers this device takes homes from (its owner's boxes).
-pub fn member_copies(ask: &Ask, book: &Book, boxes: &[Key], trusted: &[Key], mine: &BTreeSet<Key>, held: &[Key], t: u64) -> Vec<Key> {
+#[allow(clippy::too_many_arguments)]
+pub fn member_copies(owner: &Key, ask: &Ask, book: &Book, boxes: &[Key], trusted: &[Key], mine: &BTreeSet<Key>, held: &[Key], t: u64) -> Vec<Key> {
+    let copy = copy_id(owner, &ask.service);
     let homes = book.homes_of(boxes, trusted, t);
     let fits = |k: &Key| {
         let Some(r) = room_of(book, k, t) else { return false };
         (!ask.mine_only || mine.contains(k))
             && (mine.contains(k) || r.others)
             && (held.contains(k) || (r.cpu_millis >= ask.cpu_millis && r.memory >= ask.memory))
-            && !declined(book, k, &ask.service, t)
+            && !declined(book, k, &copy, t)
     };
-    homes::place(&ask.service, ask.want.min(MOST_COPIES), &homes, &fits)
+    homes::place(&copy, ask.want.min(MOST_COPIES), &homes, &fits)
 }
 
 // A member's placement of one service, signed by one of its devices
@@ -307,6 +319,11 @@ impl Placement {
                 &placement_message(&self.service, &self.owner, self.gen, self.at, self.want, self.cpu_millis, self.memory, self.mine_only, &self.boxes),
                 &self.sig,
             )
+    }
+
+    // the copy boxes keep it as (copy_id)
+    pub fn copy(&self) -> [u8; 32] {
+        copy_id(&self.owner, &self.service)
     }
 
     pub fn ask(&self) -> Ask {
@@ -533,8 +550,8 @@ impl Copies {
                     .collect()
             })
             .unwrap_or_default();
-        let paid = kept.iter().map(|(p, n)| (p.service, *n)).collect();
-        let held = kept.into_iter().map(|(p, _)| (p.service, p)).collect();
+        let paid = kept.iter().map(|(p, n)| (p.copy(), *n)).collect();
+        let held = kept.into_iter().map(|(p, _)| (p.copy(), p)).collect();
         Arc::new(Copies {
             me: key.verifying_key().to_bytes(),
             key,
@@ -574,7 +591,7 @@ impl Copies {
             .values()
             .map(|p| {
                 let mut v = p.to_json();
-                v["paid"] = json!(paid.get(&p.service).copied().unwrap_or(0));
+                v["paid"] = json!(paid.get(&p.copy()).copied().unwrap_or(0));
                 v
             })
             .collect();
@@ -694,7 +711,7 @@ impl Copies {
             .filter(|(f, _)| self.runs(&f.name))
             .map(|(f, at)| (f.name, at))
             .collect();
-        out.extend(self.held().values().map(|p| (hex(&p.service), p.boxes.clone())));
+        out.extend(self.held().values().map(|p| (hex(&p.copy()), p.boxes.clone())));
         out
     }
 
@@ -778,9 +795,9 @@ impl Copies {
         }
         if !placement.boxes.contains(&self.me) {
             // a newer placement that leaves this box out: its copy goes
-            let older = self.held().get(&placement.service).is_some_and(|h| h.owner == placement.owner && h.gen < placement.gen);
+            let older = self.held().get(&placement.copy()).is_some_and(|h| h.owner == placement.owner && h.gen < placement.gen);
             if older {
-                self.drop_copy(&placement.service);
+                self.drop_copy(&placement.copy());
                 self.keep_held();
                 return Answer::Declined("no longer named: let go".into());
             }
@@ -789,7 +806,7 @@ impl Copies {
         if placement.at > now().saturating_add(crate::reach::AHEAD) {
             return Answer::Declined("dated ahead".into());
         }
-        let held = self.held().get(&placement.service).cloned();
+        let held = self.held().get(&placement.copy()).cloned();
         if let Some(h) = &held {
             if h.owner != placement.owner {
                 return Answer::Declined("another member's service".into());
@@ -803,10 +820,17 @@ impl Copies {
         }
         let own = self.own(&placement.owner);
         let refuse = |why: &str| {
-            self.decline_for(&placement.owner, placement.service, why);
+            self.decline_for(&placement.owner, placement.copy(), why);
             Answer::Declined(why.into())
         };
-        if self.refusals.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&placement.service) {
+        // a copy whose tokens did not check out is not taken back; and while
+        // one of a member's refusals stands, no new copy of theirs is paid
+        // for here (checked below, for others' boxes)
+        let (this_refused, owner_refused) = {
+            let r = self.refusals.lock().unwrap_or_else(|e| e.into_inner());
+            (r.contains_key(&placement.copy()), r.values().any(|(o, _, _)| *o == placement.owner))
+        };
+        if this_refused {
             return Answer::Declined("its allowance tokens did not check out".into());
         }
         if placement.mine_only && !own {
@@ -825,7 +849,7 @@ impl Copies {
         if own && placement.mine_only {
             // the 60% rule: the owner's own copies take at most that share
             let (cap_cpu, cap_mem) = self.capacity();
-            let pinned = self.held().values().filter(|p| p.mine_only && p.owner == placement.owner && p.service != placement.service).fold((0u64, 0u64), |a, p| (a.0 + p.cpu_millis, a.1 + p.memory));
+            let pinned = self.held().values().filter(|p| p.mine_only && p.owner == placement.owner && p.copy() != placement.copy()).fold((0u64, 0u64), |a, p| (a.0 + p.cpu_millis, a.1 + p.memory));
             let pct = self.cfg.pin_percent.min(100);
             if pinned.0 + placement.cpu_millis > cap_cpu * pct / 100 || pinned.1 + placement.memory > cap_mem / 100 * pct {
                 return refuse("past the owner's share of this box");
@@ -835,33 +859,36 @@ impl Copies {
             let Some(pay) = self.payment.get() else {
                 return refuse("this box takes no allowance tokens");
             };
-            let paying = self.held().values().filter(|p| p.owner == placement.owner && p.service != placement.service).count();
+            if held.is_none() && owner_refused {
+                return Answer::Declined("this member's tokens did not check out here lately".into());
+            }
+            let paying = self.held().values().filter(|p| p.owner == placement.owner && p.copy() != placement.copy()).count();
             if held.is_none() && paying >= PAID_PER_OWNER {
                 return refuse("this member has as many copies here as a box takes");
             }
             // what is paid for already counts until the month turns; only
             // the units this placement needs beyond it are asked for
             let units = pay.units(placement.cpu_millis, placement.memory);
-            let before = if held.is_some() { self.paid_for(&placement.service) } else { 0 };
+            let before = if held.is_some() { self.paid_for(&placement.copy()) } else { 0 };
             let extra = units.saturating_sub(before);
             if extra > 0 {
                 if tokens.is_empty() {
                     return Answer::Tokens(extra, pay.key());
                 }
-                if let Err(e) = pay.take(placement.service, tokens, extra) {
+                if let Err(e) = pay.take(placement.copy(), tokens, extra) {
                     return Answer::Declined(format!("tokens: {e}"));
                 }
-                self.paid.lock().unwrap_or_else(|e| e.into_inner()).insert(placement.service, before + extra);
+                self.paid.lock().unwrap_or_else(|e| e.into_inner()).insert(placement.copy(), before + extra);
             }
         }
-        self.held().insert(placement.service, placement);
+        self.held().insert(placement.copy(), placement);
         self.keep_held();
         Answer::Runs
     }
 
-    // a member's placement this box holds, by the service's id
-    pub fn placement(&self, service: &[u8; 32]) -> Option<Placement> {
-        self.held().get(service).cloned()
+    // a member's placement this box holds, by its copy id (copy_id)
+    pub fn placement(&self, copy: &[u8; 32]) -> Option<Placement> {
+        self.held().get(copy).cloned()
     }
 
     // a newer placement of a held service from another copy (replica.rs):
@@ -873,14 +900,14 @@ impl Copies {
         if !p.sig_ok() || !signers.accepts(&p.signer) || p.owner != signers.owner {
             return;
         }
-        let Some(h) = self.held().get(&p.service).cloned() else { return };
+        let Some(h) = self.held().get(&p.copy()).cloned() else { return };
         if h.owner != p.owner || p.gen <= h.gen {
             return;
         }
         if !p.boxes.contains(&self.me) {
-            self.drop_copy(&p.service);
+            self.drop_copy(&p.copy());
         } else if p.cpu_millis <= h.cpu_millis && p.memory <= h.memory && p.mine_only == h.mine_only {
-            self.held().insert(p.service, p);
+            self.held().insert(p.copy(), p);
         } else {
             return;
         }
@@ -907,7 +934,7 @@ impl Copies {
             .into_iter()
             .map(|(f, at)| json!({ "name": f.name, "copies": at.iter().map(|k| hex(k)).collect::<Vec<_>>(), "runs": self.runs(&f.name), "reduced": reduced(f.want, &at) }))
             .collect();
-        let member: Vec<Value> = self.held().values().map(|p| json!({ "service": hex(&p.service), "gen": p.gen, "copies": p.boxes.iter().map(|k| hex(k)).collect::<Vec<_>>(), "reduced": reduced(p.want as usize, &p.boxes) })).collect();
+        let member: Vec<Value> = self.held().values().map(|p| json!({ "service": hex(&p.copy()), "gen": p.gen, "copies": p.boxes.iter().map(|k| hex(k)).collect::<Vec<_>>(), "reduced": reduced(p.want as usize, &p.boxes) })).collect();
         json!({ "fleet": fleet, "member": member })
     }
 }
@@ -966,7 +993,7 @@ pub fn place_member(
     };
     let mut why = String::from("no box has room for it");
     for round in 0..4u64 {
-        let at = member_copies(ask, &book, &keys, trusted, mine, held, now());
+        let at = member_copies(&owner, ask, &book, &keys, trusted, mine, held, now());
         if at.is_empty() {
             return Err(why);
         }
@@ -1111,17 +1138,17 @@ mod tests {
     fn member_copies_follow_the_choice_and_the_room() {
         let t = now();
         let mut book = two_homes(t);
-        with_room(&mut book, 3, 100, 1 << 20, false, &[], t);
+        with_room(&mut book, 3, 100, 1 << 20, false, &[], t + 1);
         let keys: Vec<Key> = (1..=5).map(pk).collect();
         let mine: BTreeSet<Key> = [pk(1), pk(2)].into();
         let ask = Ask { service: [7; 32], want: 2, cpu_millis: 500, memory: 1 << 30, mine_only: false };
-        let at = member_copies(&ask, &book, &keys, &keys, &mine, &[], t);
+        let at = member_copies(&[30; 32], &ask, &book, &keys, &keys, &mine, &[], t);
         assert_eq!(at.len(), 2);
         assert!(!at.contains(&pk(3)), "no room and no hosting for others");
         let homes = book.homes_of(&keys, &keys, t);
         assert_eq!(homes::homes_used(&at, &homes), 2);
         let only = Ask { mine_only: true, ..ask.clone() };
-        let at = member_copies(&only, &book, &keys, &keys, &mine, &[], t);
+        let at = member_copies(&[30; 32], &only, &book, &keys, &keys, &mine, &[], t);
         assert!(at.iter().all(|k| mine.contains(k)));
         // a placement as the device signs it
         let dev = k(20);
@@ -1167,6 +1194,7 @@ mod tests {
         let dev = k(41);
         let signers = Signers { owner: owner.verifying_key().to_bytes(), root: None, devices: vec![dev.verifying_key().to_bytes()] };
         let ask = Ask { service: [7; 32], want: 2, cpu_millis: 500, memory: 1 << 30, mine_only: false };
+        let seven = copy_id(&signers.owner, &[7; 32]);
         let mine = engine(1, vec![signers.owner], (4000, 8 << 30));
         let p = Placement::signed(&dev, signers.owner, &ask, 1, vec![pk(1), pk(2)], t);
         assert_eq!(mine.take(p.clone(), vec![], &signers), Answer::Runs);
@@ -1186,7 +1214,7 @@ mod tests {
         assert_eq!(theirs.take(p.clone(), vec![], &signers), Answer::Tokens(2, None));
         assert!(matches!(theirs.take(p.clone(), vec!["a".into()], &signers), Answer::Declined(_)));
         assert_eq!(theirs.take(p.clone(), vec!["a".into(), "b".into()], &signers), Answer::Runs);
-        assert!(theirs.placement(&[7; 32]).is_some());
+        assert!(theirs.placement(&seven).is_some());
         // a re-placement needing no more units rides on what was paid; one
         // needing more asks for the difference first
         let again = Placement::signed(&dev, signers.owner, &ask, 2, vec![pk(1), pk(2)], t);
@@ -1215,25 +1243,35 @@ mod tests {
         assert_eq!(costly.take(bigger.clone(), vec![], &signers), Answer::Tokens(3, Some([9; 32])), "only the difference, and never free");
         // nor through another copy: a larger placement passed on is not taken
         costly.newer(bigger.clone(), &signers);
-        assert_eq!(costly.placement(&[7; 32]).unwrap().memory, 1 << 30);
+        assert_eq!(costly.placement(&seven).unwrap().memory, 1 << 30);
         let fewer = Placement::signed(&dev, signers.owner, &Ask { memory: 1 << 29, ..ask.clone() }, 3, vec![pk(5)], t);
         costly.newer(fewer, &signers);
-        assert_eq!(costly.placement(&[7; 32]).unwrap().memory, 1 << 29);
+        assert_eq!(costly.placement(&seven).unwrap().memory, 1 << 29);
         let mine_now = Placement::signed(&dev, signers.owner, &Ask { memory: 1 << 29, mine_only: true, ..ask.clone() }, 4, vec![pk(5)], t);
         costly.newer(mine_now, &signers);
-        assert!(!costly.placement(&[7; 32]).unwrap().mine_only, "a changed choice passed on is not taken");
+        assert!(!costly.placement(&seven).unwrap().mine_only, "a changed choice passed on is not taken");
         assert_eq!(costly.take(bigger, vec!["c".into(), "d".into(), "e".into()], &signers), Answer::Declined("an older placement".into()));
         // tokens refused at the check: the copy goes, and the box declines
         theirs.round();
-        assert!(theirs.placement(&[7; 32]).is_none());
-        let first = theirs.listed.book().declines.iter().find(|d| d.service == [7; 32] && d.box_key == pk(2)).cloned().unwrap();
+        assert!(theirs.placement(&seven).is_none());
+        let first = theirs.listed.book().declines.iter().find(|d| d.service == seven && d.box_key == pk(2)).cloned().unwrap();
         // not signed again every round: only as it nears its end
         std::thread::sleep(std::time::Duration::from_millis(1100));
         theirs.round();
-        let again = theirs.listed.book().declines.iter().find(|d| d.service == [7; 32] && d.box_key == pk(2)).cloned().unwrap();
+        let again = theirs.listed.book().declines.iter().find(|d| d.service == seven && d.box_key == pk(2)).cloned().unwrap();
         assert_eq!(again.at, first.at);
         // and the refused copy is not taken back
         assert!(matches!(theirs.take(p.clone(), vec!["x".into(), "y".into()], &signers), Answer::Declined(_)));
+        // nor a new copy of the same member's under another id, while it stands
+        let dodge = Placement::signed(&dev, signers.owner, &Ask { service: [8; 32], ..ask.clone() }, 1, vec![pk(2)], t);
+        assert!(matches!(theirs.take(dodge, vec!["x".into(), "y".into()], &signers), Answer::Declined(_)));
+        // another member naming the same service id is a copy of its own,
+        // neither refused for the first member's tokens nor theirs to take
+        let other = k(43);
+        let others = Signers { owner: other.verifying_key().to_bytes(), root: None, devices: vec![other.verifying_key().to_bytes()] };
+        let same_id = Placement::signed(&other, others.owner, &ask, 1, vec![pk(2)], t);
+        assert_eq!(theirs.take(same_id, vec![], &others), Answer::Tokens(2, None));
+        assert_ne!(copy_id(&others.owner, &[7; 32]), seven);
         // one member pays for at most PAID_PER_OWNER copies on another's box
         let many = engine(7, vec![], (1_000_000, 1 << 50));
         let _ = many.payment.set(Arc::new(Pay(Mutex::new(vec![]))));
