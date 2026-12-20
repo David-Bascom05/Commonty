@@ -711,9 +711,8 @@ runner for nothing.
   not needed. A needed job that was skipped, a failed or cancelled one, or a
   push to main whose plan left anything out fails it; on main it also says
   "main is red": that commit's app cannot be released. The release gate
-  (`commonty releases checks`, `core/cli/src/releases/checks.rs`) holds to
-  the push-to-main runs, so it requires every system green on the released
-  commit.
+  (`.github/release/gate.py`) takes only the push-to-main runs of app, os,
+  proofs and deps, so every system is green on a released commit.
 - A newer push to a pull request cancels its older run (`concurrency`,
   `cancel-in-progress` for `pull_request` only); runs for main, tags and
   dispatches have one group per commit and are never cancelled.
