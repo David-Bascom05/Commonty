@@ -221,6 +221,17 @@ mod tests {
     }
 
     #[test]
+    fn a_server_left_alone_takes_its_games_defaults() {
+        let c = bundled();
+        let ark = Settings { game: Choice::Catalogue("ark-survival-evolved".into()), ..mc(&[]) };
+        let k = configure(&c, None, ark, &mut rng()).unwrap();
+        assert_eq!(spec(&c, &k, 16384).unwrap().auto_stop, AutoStop { enabled: true, after_secs: 1800 });
+        assert_eq!(shown(&c, &k).unwrap()["auto_stop"]["after_secs"], 1800);
+        let k = configure(&c, None, Settings { auto_stop_after_secs: Some(600), ..k.settings }, &mut rng()).unwrap();
+        assert_eq!(spec(&c, &k, 16384).unwrap().auto_stop.after_secs, 600);
+    }
+
+    #[test]
     fn settings_are_checked() {
         let c = bundled();
         assert!(configure(&c, None, Settings { game: Choice::Catalogue("no-such-game".into()), ..mc(&[]) }, &mut rng()).is_err());
