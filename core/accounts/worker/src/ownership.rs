@@ -106,6 +106,10 @@ impl Record {
         if !commonty_accounts_core::log::is_member(&now.names, &account) {
             return Err("ownership record names no member".into());
         }
+        // a declared account (a test account) owns no box (accounts.md, Declared accounts)
+        if signed.declared.declared_ever(&account) || now.declared.declared_ever(&account) {
+            return Err("a declared account owns no box".into());
+        }
         Ok(account)
     }
 

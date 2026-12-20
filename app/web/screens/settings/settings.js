@@ -206,12 +206,18 @@ function admin() {
     members.replaceChildren(...list.map((m) => {
       const row = el("c-row", {
         icon: "person", title: m.name,
-        badge: m.purged ? "Export ended" : m.exportDeadline ? "Export only" : m.owner ? "Owner" : m.admin ? "Admin" : m.proposed ? "Proposed" : undefined,
+        badge: m.kind === "test" ? "Test" : m.purged ? "Export ended" : m.exportDeadline ? "Export only" : m.owner ? "Owner" : m.admin ? "Admin" : m.proposed ? "Proposed" : undefined,
         badgeTone: m.owner ? "green" : m.admin ? "blue" : "amber",
       });
       // the owner is never made a member or removed; nobody acts on their own row
       if (m.owner || m.me) return row;
       if (m.purged) return row;
+      // a declared account: removed at once, never an admin
+      if (m.kind) {
+        row.update({ action: "Remove", danger: true, confirm: `Remove the test account ${m.name}? Its name stays held.` });
+        row.onaction = () => act("removeDeclared", m.key, () => `${m.name} is removed`);
+        return row;
+      }
       if (m.exportDeadline) {
         row.update({ meta: `Downloads until ${new Date(m.exportDeadline * 1000).toLocaleDateString()}`, action: "Extend 30 days" });
         row.onaction = async () => {

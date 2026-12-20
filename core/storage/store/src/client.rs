@@ -275,6 +275,10 @@ pub struct Client {
     // it from the checked log): a chain from a checkpoint is taken only from
     // this root or the root of the chain held, never for its length
     pub root_anchor: Option<Key>,
+    // the most bytes of sealed chunks this owner keeps, when its account has
+    // a fixed allowance (a declared account: accounts.md, Declared accounts);
+    // a save past it is refused before anything is written
+    pub limit: Option<u64>,
     // each box's word on taking chains from a checkpoint, by place
     checkpoint_caps: HashMap<u64, (Option<bool>, std::time::Instant)>,
     // what a sync last told each place of this device's catalog (its change
@@ -780,6 +784,7 @@ impl Client {
             held: false,
             stripped: false,
             root_anchor: None,
+            limit: None,
             checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
@@ -2936,7 +2941,22 @@ impl Client {
         Ok(id)
     }
 
+    // what this owner keeps: every bundle's sealed bytes, sent or not
+    pub fn kept_bytes(&self) -> u64 {
+        self.cat.bundles.values().fold(0u64, |t, b| t.saturating_add(b.len))
+    }
+
     fn append_chunks(&mut self, prepared: Vec<pipeline::Prepared>) -> Result<Vec<ChunkRef>, Error> {
+        if let Some(limit) = self.limit {
+            let adding = prepared
+                .iter()
+                .filter(|p| !self.has_chunk(&p.id))
+                .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
+                .fold(0u64, |t, n| t.saturating_add(n));
+            if self.kept_bytes().saturating_add(adding) > limit {
+                return Err(Error::Refused("this account's storage allowance is full".into()));
+            }
+        }
         let mut refs = Vec::with_capacity(prepared.len());
         let mut file: Option<(Hash, File)> = None;
         let mut touched: Vec<File> = Vec::new();

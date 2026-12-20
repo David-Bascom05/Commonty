@@ -425,7 +425,9 @@ impl Device {
         // in steps, the client back between them: a change the window asks
         // for waits for one step at most, never the whole of it (reads
         // never wait at all: reads.rs)
+        let limit = self.declared().map(|d| d.storage);
         let reached = self.with_client_away(|client| {
+            client.limit = limit;
             self.learn_boxes(client);
             self.net.connect(client);
             self.net.locate(client);

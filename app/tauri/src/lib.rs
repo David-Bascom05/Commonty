@@ -54,6 +54,7 @@ mod privnet;
 mod notify;
 mod frametest;
 mod headless;
+mod livecheck;
 mod smoke;
 mod testexit;
 mod titlebar;
@@ -246,6 +247,7 @@ pub fn run() {
     }
     smoke::start();
     agenttest::start();
+    livecheck::start();
     frametest::start();
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
@@ -342,7 +344,7 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
+            let device = if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             // crash reports: caught only while the setting is on, never in
@@ -356,7 +358,7 @@ pub fn run() {
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() {
+            if !walk::on() && !agenttest::on() && !livecheck::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
@@ -390,6 +392,7 @@ pub fn run() {
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
+            livecheck::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
             if !walk::on() {
