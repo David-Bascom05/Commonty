@@ -558,7 +558,10 @@ Built:
   owner, once, at most three at once and two per owner; it reads the
   sealed bytes from the owner's stripes as repair does (held to the
   owner's signed stripes, then to each chunk key's tag:
-  `RefReader::range_keyed`) and hands them by range over a unix socket to
+  `RefReader::chunk_keyed`), each chunk opened once per conversion and
+  kept (24 MB) while ffmpeg may come back to it, and after a run of reads
+  the next chunks (up to 8 MB ahead) read four at once before they are
+  asked; and hands them by range over a unix socket to
   the converter service (`commonty-movies-convert`, `os/services/movies`):
   its own user, no key, no storage, a read-only system, no home, loopback
   only, a memory and processor cap, no new privileges; each conversion's
@@ -568,8 +571,9 @@ Built:
   box takes at most eight orders being read at once (two per connection)
   and checks an order's head (this box, the connection's own device, a
   device of the owner named) before it reads the rest. The device asks the
-  storage Worker which boxes are the account's right before it signs an
-  order: a box removed meanwhile gets none. Pieces come back on
+  storage Worker which boxes are the account's while it dials the box, and
+  sends the order only once the Worker has said so: a box removed
+  meanwhile gets none. Pieces come back on
   the stream; the device appends them as its own. A box that refuses or
   sends nothing in four seconds is passed over for the next, then this
   computer. Nothing is written to the box's disk.

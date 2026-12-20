@@ -89,16 +89,26 @@ with subtest("somewhere new it waits until approved"):
     laptop.succeed("ip neigh flush dev eth1")
     power_cycle()
     waits_saying(box, "this box started somewhere new")
-    assert "WAITING at 203.0.113.9" in admin(laptop, "status")
+    status = admin(laptop, "status")
+    assert "WAITING: address new, router new, provider as at home" in status, status
+    assert "203.0.113.9" not in status
     admin(laptop, "approve box")
     up()
     unlocked_by("both halves")
     box.shutdown()
 
+with subtest("the service kept no address, router or provider"):
+    # docs/design/addresses.md, Unlock: only keyed hashes under the box's place
+    state = "/var/lib/unlock/state.json"
+    worker.succeed(f"test -s {state}")
+    worker.fail(f"grep -E '[0-9]{{1,3}}\\.[0-9]{{1,3}}\\.[0-9]{{1,3}}\\.[0-9]{{1,3}}' {state}")
+    worker.fail(f"grep -iE '([0-9a-f]{{2}}:){{5}}[0-9a-f]{{2}}' {state}")
+    worker.fail(f"grep -E '[\\\\]?\\\"(ip|mac|asn)[\\\\]?\\\"' {state}")
+
 with subtest("the disks in another machine open for nobody"):
     for name in ["empty0.qcow2", "empty1.qcow2"]:
         shutil.copy(box.state_dir / name, thief.state_dir / name)
     thief.start(allow_reboot=True)
-    waits_saying(thief, "the TPM will not sign under this boot")
+    waits_saying(thief, "the TPM will not open this box's half under this boot")
     assert "unlock: unlocked" not in thief.get_console_log()
     thief.crash()

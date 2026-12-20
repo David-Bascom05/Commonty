@@ -39,6 +39,12 @@ signed software.
   declared requirements and observed demand.
 - For services supporting multiple active copies, the default is at least
   two active instances, on different homes when eligible capacity exists.
+  Decided by David on 2026-12-19 ([addresses.md](addresses.md), Copies
+  across homes): what is spread over homes is placed by boxes and devices
+  from the reach book and the homes they compute, never by the controller,
+  so Cloudflare never learns where copies are. Copies talk box to box,
+  every box is a front door for public sites, and the controller keeps no
+  home for any box.
   Scale beyond that with demand. This is a service-specific default, not
   two copies of every daemon or two machines for every CI job.
 - Operate on one box when that is all that is available. Report reduced
@@ -274,8 +280,10 @@ These are implementation constraints, not a universal replica policy:
   is not a ready replica until it has the required data and valid signed
   repository state. The current implementation can serve older tips on a
   box that missed a push ([git.md](git.md)).
-- Mail is placed by the controller (David, 2026-12-07): at least two
-  fetchers on different homes where possible, one when only one box exists,
+- Mail fetchers are placed by the boxes (David, 2026-12-07; by boxes since
+  2026-12-19, [addresses.md](addresses.md)): at least two
+  fetchers on different homes where possible, reaching the hold through a
+  front box, one when only one box exists,
   reported as reduced redundancy, moved on box loss. Fetchers take sealed
   messages from the Worker's hold; placement preserves the durable-receipt
   conditions before the hold acknowledges and drops a message

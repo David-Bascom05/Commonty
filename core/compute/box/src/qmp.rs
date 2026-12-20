@@ -85,13 +85,26 @@ impl Line {
     }
 
     fn read(&mut self) -> Result<Vec<u8>, String> {
-        let mut buf = Vec::new();
         // a line never longer than this: the answers here are small
-        let got = (&mut self.lines).take(1 << 20).read_until(b'\n', &mut buf);
+        self.read_capped(1 << 20)
+    }
+
+    /// One line from the VM, at most `cap` bytes: a longer one is refused
+    pub fn read_capped(&mut self, cap: u64) -> Result<Vec<u8>, String> {
+        let mut buf = Vec::new();
+        let got = (&mut self.lines).take(cap + 1).read_until(b'\n', &mut buf);
         if got.is_err() || buf.is_empty() {
             return Err(self.quiet());
         }
+        if buf.len() as u64 > cap {
+            return Err("the VM's answer is too long".into());
+        }
         Ok(buf)
+    }
+
+    /// One line to the VM
+    pub fn send_line(&mut self, msg: &[u8]) -> Result<(), String> {
+        self.send(msg)
     }
 
     /// The answer to `msg`: its "return", or its "error" as Err; events
@@ -112,7 +125,7 @@ impl Line {
 }
 
 // standard base64 with padding, as the guest agent takes a file's bytes
-fn b64(bytes: &[u8]) -> String {
+pub fn b64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for c in bytes.chunks(3) {

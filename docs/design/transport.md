@@ -57,11 +57,14 @@ record names is closed with code 403 before it is handed on.
 
 ## Finding each other
 
-- Cloudflare is only for rendezvous and address exchange: a box publishes
-  its node address (direct addresses, its home relay) with its binding, as
-  it does its house addresses from 0.28; a peer reads it from the signed
-  boxes list. At most one Worker request per connection setup or refresh,
-  never one per frame.
+- Addresses never rest at Cloudflare (decided by David on 2026-12-19,
+  [addresses.md](addresses.md)). A box signs its own reach record (direct
+  addresses and its relay); boxes keep the reach book, every box's newest
+  record, and hand it to each other and to devices over the transport. A
+  device's or empty box's first book comes through a box's Cloudflare
+  mailbox, sealed to the asker. The storage Worker's boxes list names keys,
+  not addresses. Devices and boxes keep the book on disk, so they find each
+  other while Cloudflare is down.
 - Hole punching is iroh's own (QUIC, UDP). A box with a global IPv6
   address is reached on it directly.
 
@@ -133,7 +136,7 @@ to members, the fleet's boxes and guests.
   unique-local fc00::/7), at 443 and 7842, or at the unprivileged ports a
   router chose, recorded as its mapping (` mapped` in the record): never a
   low port of another service.
-- It is a relay only once a box of another home (by the signed `where`)
+- It is a relay only once a box of another home (storage.md, Placement)
   reaches it from outside: that box connects to it as a relay client over
   the pinned TLS, admitted as a box, then does address discovery on its UDP
   port, and tells it so on `commonty/relay-check/1`. No list is kept by
@@ -143,17 +146,17 @@ to members, the fleet's boxes and guests.
   offered now; a lying box costs devices a try at a dead relay, nothing
   more (`core/storage/net/src/relay_check.rs`).
 - The relay's address, its UDP port and the SHA-256 of its self-signed
-  certificate go in the box's signed record with its binding
-  (`commonty storage relay v1`, beside its addresses), marked checked or
-  not; the storage Worker returns it only to signed requests from members'
-  devices, the fleet's boxes, and guests with a valid pass (to guests the
-  relays alone, never a house address). It keeps one only at the address
-  the bind came from (as Cloudflare saw it), so a box names a relay at its
-  own address and never sends members to someone else's; and nodes use it
-  only once a box of another home reached that very relay, its pin at
-  those ports. Never public DNS, never Let's
-  Encrypt. A record older than three days is not used; boxes say theirs
-  again daily.
+  certificate go in the box's signed reach record (`commonty storage relay
+  v1`, beside its addresses), marked checked or not. Boxes give it to
+  members' devices, the fleet's boxes, and guests with a valid pass (to
+  guests the relays alone, never a house address). At bind the storage
+  Worker checks the relay names the address the bind came from and signs a
+  voucher (`commonty storage relay vouch v1`), keeping nothing; nodes use a
+  relay only with a voucher under 30 days old, so a box names a relay at
+  its own address and never sends members to someone else's, and only once
+  a box of another home reached that very relay, its pin at those ports.
+  Never public DNS, never Let's Encrypt. A record older than three days is
+  not used; boxes sign theirs again daily.
 - Devices and boxes check a relay's TLS by that pin alone: iroh 1.6 takes
   a custom server certificate verifier (`CaTlsConfig::
   custom_server_cert_verifier`), so the pin is looked up by the IP the
@@ -167,8 +170,12 @@ to members, the fleet's boxes and guests.
   the relay takes only the URLs it was started with (iroh-relay's V3
   signed URLs) and is started again when its address moves.
 - Zero new per-message Cloudflare traffic: one signed boxes list a box an
-  hour (as before), a binding when the relay or its check moves or once a
-  day; the checks and the relaying are box to box.
+  hour (as before), a binding when the relay moves or once a day (for its
+  voucher, nothing kept); the checks, the reach book and the relaying are
+  box to box.
+- Copies of one service talk box to box, directly or through box relays,
+  never through the Cloudflare relay ([addresses.md](addresses.md), Copies
+  across homes).
 
 ## Internal notes
 

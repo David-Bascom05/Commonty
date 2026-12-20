@@ -277,6 +277,15 @@ pub const VENDORED: &[Vendored] = &[
     },
 ];
 
+/// The app's own workers, which no frame can be: each file's one way of
+/// posting to its worker, or as the worker back to the page, as often as
+/// reviewed. Any other `postMessage` in the app's code still fails
+pub const OWN_WORKER_CALLS: &[(&str, &str, usize)] = &[
+    // the Photos grid's decoding worker (screens/photos/tiles.js), reviewed 2026-12-19
+    ("screens/photos/photos.js", "worker.postMessage(", 1),
+    ("screens/photos/tiles.js", "self.postMessage(", 3),
+];
+
 fn vendored(v: &Vendored, text: &str) -> Vec<String> {
     use sha2::{Digest, Sha256};
     let mut bad = Vec::new();
@@ -341,7 +350,13 @@ pub fn audit_page(html: &str, scripts: &[(&str, &str)]) -> Vec<String> {
         match VENDORED.iter().find(|v| v.name == *name) {
             Some(v) => vendored(v, text).into_iter().for_each(|why| no(true, why)),
             None => {
-                js.push_str(text);
+                let mut text = text.to_string();
+                for (file, call, reviewed) in OWN_WORKER_CALLS.iter().filter(|(f, _, _)| f == name) {
+                    let found = text.matches(call).count();
+                    no(found != *reviewed, format!("{file} makes {call} {found} times, reviewed {reviewed}"));
+                    text = text.replace(call, "");
+                }
+                js.push_str(&text);
                 js.push('\n');
             }
         }
@@ -546,6 +561,19 @@ window.addEventListener("message", (e) => { if (!e.source || e.source !== frame.
         use sha2::{Digest, Sha256};
         let sum: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         Vendored { name: "vendor/x.mjs", sha256: Box::leak(sum.into_boxed_str()), words }
+    }
+
+    // a worker of the app's own may be posted to, by the reviewed call
+    // alone, as often as reviewed; nothing else in its file or any other
+    #[test]
+    fn the_apps_own_worker_calls_are_held_to_their_review() {
+        let page = |name: &'static str, text: &'static str| audit_page(PAGE, &[("main.js", CODE), (name, text)]);
+        assert_eq!(page("screens/photos/photos.js", "worker.postMessage({ job });"), Vec::<String>::new());
+        assert_eq!(page("screens/photos/tiles.js", "self.postMessage(a); self.postMessage(b); self.postMessage(c, [c]);"), Vec::<String>::new());
+        assert!(!page("screens/photos/photos.js", "worker.postMessage(a); worker.postMessage(b);").is_empty(), "more than reviewed");
+        assert!(!page("screens/photos/photos.js", "worker.postMessage(a); frame.contentWindow.postMessage(x, '*');").is_empty());
+        assert!(!page("screens/photos/photos.js", "worker.postMessage(a); parent.postMessage(x, '*');").is_empty());
+        assert!(!page("screens/other.js", "worker.postMessage(a);").is_empty(), "another file");
     }
 
     #[test]

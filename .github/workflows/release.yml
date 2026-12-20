@@ -1,0 +1,306 @@
+# The release train (docs/internal/releases.md, The release train; threats in
+# docs/design/repository-ci.md, Continuous delivery). Nothing here runs for a
+# pull request, a fork or another branch, and nothing runs before every check
+# main's protection requires has passed on the push of that very commit to
+# main (.github/release/gate.py).
+#
+# - Workers: after a commit's checks pass, every Worker whose code or declared
+#   settings (fleet/workers.json) differ from what Cloudflare runs is deployed
+#   with all its bindings from the repository, then checked.
+# - Box OS: nightly, the newest commit that passed, built, signed with the CD
+#   release key and published when what boxes run changed; boxes take it in
+#   their 3-5 am window, in waves.
+# - The app: nightly, a Linux AppImage of that commit as an artifact, which the
+#   laptop's timer checks with the test account before installing it
+#   (app/nightly). Published app versions stay manual.
+# A dispatch is a dry run: it says what would happen and changes nothing.
+#
+# The CD key and the Cloudflare token are secrets of the environment
+# "release", which only main may use, and only the two jobs below that need
+# them name it. No step puts an event's text into a shell command: values
+# reach scripts through env.
+name: release
+
+on:
+  workflow_run:
+    workflows: [app, os, proofs, deps]
+    types: [completed]
+  # each hour from 23:15 to 02:15 in New York, before the boxes' 3-5 am
+  # window: the first whose main has passed its checks releases, the later
+  # ones find it done (one a night)
+  schedule:
+    - cron: "15 4 * * *"
+    - cron: "15 5 * * *"
+    - cron: "15 6 * * *"
+    - cron: "15 7 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  gate:
+    # only a completed, successful run for a push to main in this repository
+    # can start it; the gate then asks GitHub about every required check
+    if: >-
+      github.repository == 'David-Bascom05/Commonty' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == 'David-Bascom05/Commonty' &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      rev: ${{ steps.pick.outputs.rev }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: The train's own tests
+        run: python3 -m unittest discover -s .github/release -p 'test_*.py'
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          rev=
+          if [ "$EVENT" = workflow_run ]; then
+            # the other required workflows may still be running: then a later
+            # one's completion starts the train
+            if python3 .github/release/gate.py check "$RUN_SHA"; then rev=$RUN_SHA; fi
+          else
+            rev=$(python3 .github/release/gate.py newest --depth 30)
+          fi
+          # a full commit id, or nothing: it goes into checkout's ref below
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || rev=
+          echo "rev=$rev" | tee -a "$GITHUB_OUTPUT"
+          [ -n "$rev" ] || echo "nothing passed the gate: nothing is released" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  workers:
+    needs: gate
+    if: needs.gate.outputs.rev != '' && github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: release
+    # one deploy at a time; an older commit never lands over a newer one
+    # (workers.py refuses an ancestor of what is deployed)
+    concurrency:
+      group: release-workers
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.rev }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      # no binary cache but cache.nixos.org, whose paths are signed: a cache
+      # other workflows can write to could hand this job someone's build
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Deploy what changed, then check every Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+          REV: ${{ needs.gate.outputs.rev }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && '--dry-run' || '' }}
+        run: |
+          set -euo pipefail
+          if [ ! -f .github/release/workers.py ] || [ ! -f fleet/workers.json ]; then
+            echo "$REV predates the release train: no Worker deployed" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # shellcheck disable=SC2086 # DRY is one flag or nothing
+          python3 -u .github/release/workers.py deploy --rev "$REV" $DRY | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The box OS, built from the very commit the run is for (github.sha): GitHub's
+  # build provenance names that commit, and boxes take a release signed with
+  # the CD key only with provenance from this workflow, on main, for a
+  # schedule, in the environment "release", at the commit the release names
+  os:
+    needs: gate
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    environment: release
+    concurrency:
+      group: release-os
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if python3 .github/release/gate.py check "$GITHUB_SHA"; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main's newest commit has not passed its checks yet: no release this hour" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Room for every box's system
+        if: steps.gate.outputs.passed == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: steps.gate.outputs.passed == 'true'
+        with:
+          extra_nix_config: |
+            max-jobs = 2
+            cores = 2
+            fallback = true
+      - id: plan
+        if: steps.gate.outputs.passed == 'true'
+        run: |
+          set -euo pipefail
+          jq -r '.releaseProvenance.keys[0]' fleet/fleet.json > "$RUNNER_TEMP/cd-release.pub"
+          grep -q '^ssh-' "$RUNNER_TEMP/cd-release.pub" || { echo "fleet.json names no CD release key" >&2; exit 1; }
+          python3 .github/release/boxes.py plan --rev "$GITHUB_SHA" --key-pub "$RUNNER_TEMP/cd-release.pub" | tee -a "$GITHUB_STEP_SUMMARY"
+      # boxes' reports and repairs during a rollout cost Workers requests:
+      # none starts on a day already being burned (budget.py)
+      - id: budget
+        if: steps.plan.outputs.release == 'true' && github.event_name == 'schedule'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 .github/release/budget.py check | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" = 3 ]; then
+            echo "::warning title=release train::no release tonight: Cloudflare's free day is being burned"
+            echo "room=false" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 0 ]; then
+            echo "room=true" >> "$GITHUB_OUTPUT"
+          else
+            exit "$status"
+          fi
+      - name: Build and sign
+        id: build
+        if: steps.plan.outputs.release == 'true' && (github.event_name != 'schedule' || steps.budget.outputs.room == 'true')
+        env:
+          CD_KEY: ${{ secrets.CD_RELEASE_KEY }}
+          DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          set -euo pipefail
+          key=$RUNNER_TEMP/cd-release
+          ( umask 077
+            if [ "$DISPATCH" = true ]; then
+              # a dry run signs with a key made for this run, which no box trusts
+              ssh-keygen -q -t ed25519 -N '' -f "$key"
+            else
+              printf '%s\n' "$CD_KEY" > "$key"
+            fi )
+          if [ "$DISPATCH" != true ] && [ -z "$CD_KEY" ]; then
+            echo "::warning title=release train::no CD_RELEASE_KEY in the release environment: nothing released"
+            exit 0
+          fi
+          if [ "$DISPATCH" != true ] &&
+            [ "$(ssh-keygen -y -f "$key" | cut -d' ' -f1-2)" != "$(cut -d' ' -f1-2 "$RUNNER_TEMP/cd-release.pub")" ]; then
+            echo "the CD_RELEASE_KEY secret is not fleet.json's CD release key" >&2
+            exit 1
+          fi
+          nix build .#commonty -o "$RUNNER_TEMP/cli"
+          "$RUNNER_TEMP/cli/bin/commonty" release --repo . --key "$key" --yes --no-upload --out "$RUNNER_TEMP/release" 2>&1 | tail -n 40
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Build provenance for release.json
+        id: attest
+        if: steps.build.outputs.signed == 'true' && github.event_name == 'schedule'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/release.json
+      - name: Publish, log, tell the admin
+        if: steps.build.outputs.signed == 'true' && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" "$RUNNER_TEMP/release/release.json.sigstore.json"
+          # checks the provenance as a box will before anything goes up
+          "$RUNNER_TEMP/cli/bin/commonty" release --repo . --key "$RUNNER_TEMP/cd-release" \
+            --upload-from "$RUNNER_TEMP/release" 2>&1 | tail -n 40 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Forget the key
+        if: always()
+        run: shred -u "$RUNNER_TEMP/cd-release" 2>/dev/null || true
+
+  app:
+    needs: gate
+    # once a night, at the last slot, for the laptop's morning timer (app/nightly)
+    if: needs.gate.outputs.rev != '' && (github.event.schedule == '15 7 * * *' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      LINUX_DEPS: >-
+        libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+        libtss2-dev libssl-dev libudev-dev patchelf
+      LINUX_MEDIA: >-
+        gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+        gstreamer1.0-libav gstreamer1.0-vaapi
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.gate.outputs.rev }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # no Rust cache: a build for David's laptop reads nothing other runs wrote
+      - name: Linux libraries
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # one package per word
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
+      - run: cargo install --locked tauri-cli@^2
+      - name: The commands
+        run: |
+          cargo build --profile app -p commonty-agent -p commonty-git --bins
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          mkdir -p tauri/binaries
+          for c in commonty-cli git-remote-commonty git-lfs-commonty; do
+            cp "../target/app/$c" "tauri/binaries/$c-$triple"
+          done
+      - name: Build, with a key made for this run only
+        # Tauri makes no updater packages without a key; these signatures are
+        # thrown away: the laptop installs the AppImage itself
+        env:
+          REV: ${{ needs.gate.outputs.rev }}
+        run: |
+          key=$(mktemp -d)/throwaway.key
+          cargo tauri signer generate --ci -w "$key" -p ''
+          TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
+            cargo tauri build --bundles appimage --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
+          img=$(find ../target/app/bundle -name 'Commonty_*.AppImage' -not -path '*/tools/*')
+          [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
+          mkdir -p ../nightly
+          cp "$img" ../nightly/Commonty.AppImage
+          echo "$REV" > ../nightly/rev
+          (cd ../nightly && sha256sum Commonty.AppImage rev > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-app-linux-x86_64
+          path: nightly/
+          retention-days: 14
+          if-no-files-found: error

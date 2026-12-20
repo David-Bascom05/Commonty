@@ -216,6 +216,16 @@ impl RefReader {
         self.range_with(f, offset, len, false)
     }
 
+    /// Chunk `i` of a file a box converts, opened as `range_keyed` opens
+    /// each (the converter keeps those it reads, storage-net convert.rs).
+    pub fn chunk_keyed(&self, f: &SharedFile, i: usize) -> Result<Vec<u8>, Error> {
+        if f.signers.owner != self.owner {
+            return Err(Error::Tampered("a shared file of another owner"));
+        }
+        let c = f.chunks.get(i).ok_or(Error::Corrupt("chunk index"))?;
+        self.chunk_with(&f.signers, c, false)
+    }
+
     fn chunk(&self, signers: &Signers, c: &SharedChunk) -> Result<Vec<u8>, Error> {
         self.chunk_with(signers, c, true)
     }

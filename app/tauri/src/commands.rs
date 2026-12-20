@@ -96,8 +96,34 @@ pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String> {
 }
 
 #[tauri::command(async)]
-pub fn manage(device: State<'_, Device>, action: Manage) -> Result<Step, String> {
+pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String> {
     device.activity();
+    // everything in the account, downloaded into a folder the person picks
+    // in the system's dialog (accounts.md, Closing an account): the window
+    // never names where
+    if let Manage::ExportAll { pin } = &action {
+        // everything at once asks again, as revoking does, and only a
+        // closed account downloads everything; both before the dialog
+        device.may_export_all(pin)?;
+        #[cfg(not(target_os = "android"))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            let Some(dir) = app.dialog().file().set_title("Where to save everything").blocking_pick_folder() else {
+                return Ok(Step::default());
+            };
+            let (to, files) = device.export_to(&dir.into_path().map_err(|e| e.to_string())?)?;
+            return Ok(Step {
+                done: true,
+                pending: Some(format!("{files} file{} saved in {}", if files == 1 { "" } else { "s" }, to.display())),
+                ..Step::default()
+            });
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = &app;
+            return Err("downloading everything is done from a computer".into());
+        }
+    }
     device.manage(&action)
 }
 

@@ -842,28 +842,30 @@ Existing history behavior (subject to the retention requirement above):
   A disk is up while its pool says it is whole; one that fails is a place that
   is down: its pieces are repaired elsewhere (onto a disk holding none of the
   stripe, the box's own others included) and the box serves the rest.
-- A box's region is where Cloudflare sees its internet address, when the box
+- A box's region is where Cloudflare sees its connection, when the box
   connects to the storage Worker: a US Census region (northeast, midwest,
   south, west) in the US, the country elsewhere, never a city. A box cannot
-  set it.
-- Boxes that connect from the same address are one home, with a random id:
-  an IPv4 address, or an IPv6 /56 (the prefix providers usually give a
-  house, whose devices change addresses inside it). The address is kept only
-  as a keyed hash, to know it again. A box whose address the Worker did not
-  hear is in the shared unknown home, never one of its own. When an address
-  changes, the home follows its boxes: a box on a new address keeps its home
-  until a housemate is seen still at the old one, so boxes that move together
-  stay one home. Carrier-grade NAT can make two houses one home: that spreads
-  pieces less, never further than is true.
-- The owner can name a box's home itself, signed by one of its devices; that
-  wins. Other owners the boxes serve get the signed regions and homes they
-  place their own pieces by, not the owner's names or which device signed
-  them.
-- The Worker signs each box's region and home. Devices and boxes place pieces
-  only by what the Worker or the owner signed, checked with the keys they
-  hold. A box with no signed place yet counts as one unknown region and home,
-  shared with the other such boxes. The region and home in a box's or
-  device's settings count only offline and in tests.
+  set it. The Worker signs it, and keeps no address.
+- Homes are worked out by boxes and devices, never by a Worker, and nothing
+  about them reaches Cloudflare (decided by David on 2026-12-19,
+  [addresses.md](addresses.md), Homes). A box that takes a connection from
+  another box sees its address (an IPv4 address, or an IPv6 /56, the prefix
+  providers usually give a house), keeps it in memory for 24 hours, and
+  signs that two other boxes came from one address, or that a box reached
+  it from its own house network. No statement says boxes are apart: homes
+  are the linked groups of the last 14 days' statements, a box observed
+  alone is a home of its own, and a box nobody observed is in the shared
+  unknown home. A lying observer can only merge homes, which spreads pieces
+  less, never further than is true; a box cannot place itself.
+  Carrier-grade NAT can make two houses one home, the same way.
+- The fleet's owner can put a box in a home itself, signed by one of its
+  devices with an opaque id; that wins. The name stays on its devices.
+- Statements travel in the reach book (transport.md), box to box and box to
+  device, sealed whenever they pass through Cloudflare. Devices and boxes
+  place pieces by the regions the Worker signed and the homes they compute
+  from signed statements; a box with neither counts as the unknown region
+  and home, shared with the other such boxes. The region and home in a
+  box's or device's settings count only offline and in tests.
 - Reads come from the nearest pieces.
 - Large files (over about 64 MB) put one data piece on a box in the owner's
   own home, for speed, when that box has room: not if it is fuller than the
@@ -985,6 +987,41 @@ until independently verified retention authorization is available; see
   the per-member drain above. A physical box's departure or fleet revocation
   affects every member whose pieces it held (os.md, Removing a box).
 
+## Closing an account
+
+Decided 2026-12-19 (accounts.md, Closing an account); built
+(`net/src/closed.rs`, `store/src/time_evidence.rs`).
+
+- A closed account is served for reading and repair for 90 days and
+  refused every write (the users log's policy, as for a ban's download
+  time). Its own boxes leave the fleet at once.
+- A box erases the account's space on each of its disks (every piece,
+  record and catalog, so its files, their history and deleted versions, its
+  mail and its public Git copies) and the pieces other boxes sent for it
+  only when both hold: the users log it checks whole holds the account's
+  expiry, which the users Worker writes only once its log time passed the
+  deadline and after which nothing restores it; and signed time says 90
+  days passed since this box first saw the close.
+- Signed time is Roughtime from the pinned operators, with the same
+  operators, quorum, radius and checks as the retention design's signed
+  time (storage-retention, Verifiable retention time). When a box
+  first sees a close it writes it down (`closed.json`, beside the piece
+  store), then makes a fresh challenge: the operators' latest upper bound
+  is its start, no earlier than the close. Erasing needs a second fresh
+  challenge whose earliest lower bound is 90 days past the start. The
+  policy a close started under is kept with it, so a settings change cannot
+  shorten it. No quorum, disagreeing answers or operators it does not pin
+  erase nothing: the space waits and the round says why. The box's own
+  clock is never asked, and the users Worker's clock alone erases nothing.
+- A box that first sees a close late (it was off, or joined later) counts
+  from then; a restore drops the note, and a later close counts again.
+- storage-retention (not on main yet) holds deleted data 90 days in a
+  separate retention component with its own snapshots. Its erasure of an
+  account must go through that component with this same evidence (the
+  close as the retirement record): the account's 90 days are its deletion's
+  90 days, so retained copies and snapshots go with the space then and not
+  before.
+
 ## Repair
 
 - Each piece's stripe record carries a list of where its siblings are. What
@@ -1021,10 +1058,11 @@ until independently verified retention authorization is available; see
   once. The highest copy of a piece stays until its box fails.
 - Rebuilding is arithmetic on encrypted pieces: the box doing it reads nothing.
   It learns where an owner's pieces are and how large, not what is in them.
-- Boxes send each other encrypted pieces, to signed requests only. Today a
-  box names the addresses it answers on directly (its house address, and a
-  global IPv6 one) with its binding, signed with its key; devices and boxes
-  try those first, where the Noise handshake checks the box's key, and the
+- Boxes send each other encrypted pieces, to signed requests only. A box
+  signs the addresses it answers on directly (its house address, and a
+  global IPv6 one) in its reach record, which boxes hand to each other and
+  to devices (transport.md, Finding each other); devices and boxes try
+  those first, where the Noise handshake checks the box's key, and the
   Cloudflare relay only when none answers, so traffic inside a house costs
   no Cloudflare request per piece (docs/internal/cloudflare-budget.md).
   Next, direct connections between any two boxes or devices wherever they
@@ -1046,7 +1084,10 @@ until independently verified retention authorization is available; see
   boxes to prove they hold random pieces, grants the repair leases, and raises
   an alert when a box fails its checks or repair falls behind. It can read
   nothing, and it cannot get anything deleted: a Worker that lies can only
-  delay repair, waste work or raise false alerts. A check is answered with a random part of the piece and its path to
+  delay repair, waste work or raise false alerts. It never sees a stripe:
+  a piece is named to it only by an id derived from its signed fingerprint,
+  so it cannot tell which pieces belong together nor learn homes from which
+  boxes never share one ([addresses.md](addresses.md), Repair). A check is answered with a random part of the piece and its path to
   the piece's Merkle root, so a box that kept only fingerprints fails.
 
 ## Speed
@@ -1330,6 +1371,10 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   adds to a device's catalog at sign-in and every sync.
 - Removing a box from an account: the member's pieces drained off it, losing
   nothing (`Client::drain`, `mine::settle`).
+- Closing an account: a closed account's space erased on every disk once
+  the users log holds its expiry and signed time (Roughtime, pinned
+  operators) says 90 days passed since the box first saw the close
+  (`net/src/closed.rs`, `store/src/time_evidence.rs`).
 - The old removal policy: boxes read and check the names log, refuse the member at
   once and erase their pieces after 30 days (`net/src/removed.rs`); the
   storage Worker refuses them from the users Worker's signed table

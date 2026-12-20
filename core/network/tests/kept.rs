@@ -932,3 +932,35 @@ fn the_log_counts_only_up_to_a_head_the_worker_signed() {
     assert!(k.forked().unwrap().contains("two heads"));
     assert_eq!(k.take(&w.log(), now()).1.iter().filter(|r| **r == Refused::Forged).count(), w.log().len());
 }
+
+// A device's place at a game server, as the box decides who may ask what of
+// it (commonty-storage-net game.rs), from the same signed records
+#[test]
+fn a_devices_place_at_a_server_comes_from_the_signed_records() {
+    use commonty_games_core::access::Place;
+    use commonty_network::records::game_place as place_there;
+    let w = World::new();
+    let k = w.keeper();
+    k.take(&w.all(), now());
+    let craft = commonty_accounts_guests::game_thing(&w.alice.id(), "craft");
+    assert!(k.take(&[game_place(&w, &w.alice.id(), "craft", BOX2)], now()).1.is_empty());
+    let on = nk(&key(BOX2));
+    let at = |k: &Keeper, node: &str, d: &SigningKey| place_there(&k.facts(now()), &on, node, &nk(d));
+    assert_eq!(at(&k, "craft.alice", w.alice.device()), Place::Owner);
+    assert_eq!(at(&k, "craft.alice", w.bob.device()), Place::Nobody);
+    assert_eq!(place_there(&k.facts(now()), &nk(&key(BOX1)), "craft.alice", &nk(w.alice.device())), Place::Nobody, "not on that box");
+    let list = |v: u64, managers: Vec<Key>, invited: Vec<Key>| kept::Invites {
+        thing: craft.clone(),
+        version: v,
+        managers: managers.iter().map(hex::encode).collect(),
+        invited: invited.iter().map(hex::encode).collect(),
+    };
+    assert!(k.take(&[kept::sign_invites(w.alice.device(), &list(1, vec![], vec![w.bob.id()])).encode()], now()).1.is_empty());
+    assert_eq!(at(&k, "craft.alice", w.bob.device()), Place::Player);
+    assert!(k.take(&[kept::sign_invites(w.alice.device(), &list(2, vec![w.bob.id()], vec![])).encode()], now()).1.is_empty());
+    assert_eq!(at(&k, "craft.alice", w.bob.device()), Place::Manager);
+    // acme's server: alice has Manage over acme, bob is a member there
+    assert!(k.take(&[game_place(&w, &w.acme, "arena", BOX2)], now()).1.is_empty());
+    assert_eq!(at(&k, "arena.acme", w.alice.device()), Place::Manager);
+    assert_eq!(at(&k, "arena.acme", w.bob.device()), Place::Player);
+}

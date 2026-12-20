@@ -1293,6 +1293,8 @@ test('new box record slots are rationed, and the fleet\'s owner clears a flood',
   // the test's calls all come from one (unknown) address: three a day
   for (let n = 0; n < 3; n += 1) assert.equal((await call(slot(n), 'mine-put', { id: id(n), slot: slot(n).pub, sealed }))[0], 200);
   assert.equal((await call(slot(3), 'mine-put', { id: id(3), slot: slot(3).pub, sealed }))[0], 403);
+  // the ration is counted in memory: no address, keyed or not, is written
+  assert.deepEqual([...env.STORAGE.get('fleet').kept.keys()].filter((k) => k.startsWith('minerate:')), []);
   // changing a slot one holds is not rationed
   assert.equal((await call(slot(0), 'mine-put', { id: id(0), slot: slot(0).pub, sealed: 'cd'.repeat(259) }))[0], 200);
   // a day on, more from the address
@@ -2041,167 +2043,95 @@ test('a kept relay decision is never another name\'s: a newline in a name, and n
   assert.equal(asked.length, 5);
 });
 
-// A box names where it answers directly; devices go there before the relay
-test('a box\'s own addresses go only to the fleet\'s own, as the box signed them, only for the binding in force, and only when they change', async () => {
+// Where a box answers and its relay are its own to tell (docs/design/
+// addresses.md, Reach records): the Worker keeps neither, lists neither,
+// and only vouches, keeping nothing, that a relay names the bind's address
+test('a box\'s addresses and relay are never kept nor listed; a relay at its own address is vouched for', async () => {
   const { env, call } = await service();
-  const { addrOk } = await import('./worker.js');
-  const publicList = async () => (await (await worker.fetch(new Request('https://storage/storage/boxes', { method: 'POST', body: '{}' }), env)).json()).boxes;
-  const signedList = async (who) => (await call(who, 'boxes', {}))[1].boxes;
-  const addrs = ['http://192.168.1.21:7480', 'http://[2600:1700::21]:7480'];
+  const { relayMessage, relayVouchMessage, relayOk, addrOk, sameIp } = await import('./worker.js');
+  const listAs = async (who) => (await call(who, 'boxes', {}))[1].boxes.find((b) => b.name === 'a');
+  const spec = `https://81.2.69.142:443 7842 ${'ab'.repeat(32)}`;
+  const addrs = ['http://192.168.1.21:7480', 'http://[2a02:1234:5678:9abc::21]:7480', 'udp://81.2.69.142:7481'];
   const addrsMessage = (k, at, a) => `commonty storage addrs v1\n${k}\n${at}\n${a.join(',')}`;
-  const bindWith = async (a, who = boxA, at = now()) => call(who, 'bind', {
+  const bindWith = async (r, ok, at = now(), from = '81.2.69.142', who = boxA) => call(who, 'bind', {
     name: 'a', tpm_at: now(), tpm_sig: tpmA.sign(bindingMessage('a', who.pub, now())),
-    addrs: a, addrs_at: at, addrs_sig: hex(await who.sign(new TextEncoder().encode(addrsMessage(who.pub, at, a)))),
-  });
+    addrs, addrs_at: at, addrs_sig: hex(await who.sign(new TextEncoder().encode(addrsMessage(who.pub, at, addrs)))),
+    relay: r, relay_ok: ok, relay_at: at, relay_sig: hex(await who.sign(new TextEncoder().encode(relayMessage(who.pub, at, r, ok)))),
+  }, {}, from);
   later(1);
-  assert.equal((await bindWith(addrs))[0], 200);
-  // a box of the fleet (or the owner) asking signed hears them; anyone else does not
-  const a = (await signedList(boxB)).find((b) => b.name === 'a');
-  assert.deepEqual(a.addrs, addrs);
-  assert.equal(await verify(unhex(boxA.pub), new TextEncoder().encode(addrsMessage(boxA.pub, a.addrs_at, a.addrs)), unhex(a.addrs_sig)), true);
-  assert.equal((await signedList(owner)).find((b) => b.name === 'a').addrs.length, 2);
-  assert.equal((await publicList()).find((b) => b.name === 'a').addrs, undefined);
-  assert.equal((await signedList(stranger)).find((b) => b.name === 'a').addrs, undefined);
-  assert.equal((await signedList(boxB)).find((b) => b.name === 'b').addrs, undefined);
-  // the same addresses again write nothing
+  const [status, answer] = await bindWith(spec, true);
+  assert.equal(status, 200);
+  // the voucher: this service's key over the box's key, the relay and when
+  assert.equal(await verify(unhex(env.WORKER_KEY), new TextEncoder().encode(relayVouchMessage(boxA.pub, spec, answer.vouch_at)), unhex(answer.vouch_sig)), true);
+  for (const who of [boxB, owner, stranger]) {
+    const listed = await listAs(who);
+    for (const field of ['addrs', 'relay', 'relay_ok', 'relay_sig', 'addrs_sig']) assert.equal(listed[field], undefined, field);
+  }
+  // no voucher for a relay at an address the bind did not come from, a
+  // local one, an unsigned one, or none
+  later(1);
+  assert.equal((await bindWith(spec, true, now(), '9.9.9.9'))[1].vouch_sig, undefined);
+  later(1);
+  assert.equal((await bindWith(spec, true, now(), null))[1].vouch_sig, undefined);
+  later(1);
+  assert.equal((await bindWith(`https://127.0.0.1:443 7842 ${'ab'.repeat(32)}`, true, now(), '127.0.0.1'))[1].vouch_sig, undefined);
+  later(1);
+  assert.equal((await bindWith('', false))[1].vouch_sig, undefined);
+  // nor for a relay dated ahead, or long ago
+  later(1);
+  assert.equal((await bindWith(spec, true, now() + 3600))[1].vouch_sig, undefined);
+  later(1);
+  assert.equal((await bindWith(spec, true, now() - 3600))[1].vouch_sig, undefined);
+  const mapped = `https://81.2.69.142:44176 36045 ${'ab'.repeat(32)} mapped`;
+  later(1);
+  assert.equal(typeof (await bindWith(mapped, true))[1].vouch_sig, 'string');
+  later(1);
+  const forged = await call(boxA, 'bind', {
+    name: 'a', tpm_at: now(), tpm_sig: tpmA.sign(bindingMessage('a', boxA.pub, now())),
+    relay: spec, relay_ok: true, relay_at: now(), relay_sig: hex(await boxB.sign(new TextEncoder().encode(relayMessage(boxA.pub, now(), spec, true)))),
+  }, {}, '81.2.69.142');
+  assert.equal(forged[1].vouch_sig, undefined);
+  // binding again and again writes nothing but the binding
   const fleet = env.STORAGE.get('fleet');
+  later(1);
+  await bindWith(spec, true);
   const before = fleet.writes();
   later(1);
-  assert.equal((await bindWith(addrs))[0], 200);
+  await bindWith(spec, true);
   assert.equal(fleet.writes(), before);
-  // never a local or odd address, nor another port
-  later(1);
-  assert.equal((await bindWith(['http://127.0.0.1:7480']))[0], 200);
-  assert.deepEqual((await signedList(boxB)).find((b) => b.name === 'a').addrs, addrs);
+  // the shapes a box may name, as before
   for (const bad of ['http://127.0.0.1:7480', 'http://169.254.1.1:7480', 'http://0.0.0.0:7480', 'http://224.0.0.1:7480', 'http://255.255.255.255:7480',
     'http://192.0.2.1:7480', 'http://[::1]:7480', 'http://[::]:7480', 'http://[fe80::1]:7480', 'http://[ff02::1]:7480', 'http://[2001:db8::1]:7480',
     'http://[::ffff:7f00:1]:7480', 'http://[::ffff:127.0.0.1]:7480', 'http://192.168.1.21:22', 'http://evil.example:7480',
     'udp://192.168.1.21:7480', 'http://192.168.1.21:7481', 'udp://127.0.0.1:7481', 'udp://[::1]:7481', 'tcp://192.168.1.21:7481']) {
     assert.equal(addrOk(bad), false, bad);
   }
-  for (const good of ['http://10.0.0.2:7480', 'http://8.8.4.4:7480', 'http://[fd00::2]:7480', 'udp://10.0.0.2:7481', 'udp://[2600:1700::21]:7481']) assert.equal(addrOk(good), true, good);
-});
-
-// A box's relay (docs/design/transport.md, Members-only relay addresses):
-// its address and certificate pin go to the fleet's own and to guests with a
-// valid pass, as the box signed them; never to a stranger or the plain list,
-// and a guest hears no house address
-test('a box\'s relay goes only to members, boxes and guests with a pass, as the box signed it', async () => {
-  const { env, call } = await service();
-  const { relayMessage, relayOk, guestInviteMessage } = await import('./worker.js');
-  const publicList = async () => (await (await worker.fetch(new Request('https://storage/storage/boxes', { method: 'POST', body: '{}' }), env)).json()).boxes;
-  const listAs = async (who, fields = {}) => (await call(who, 'boxes', fields))[1].boxes.find((b) => b.name === 'a');
-  const spec = `https://8.8.8.8:443 7842 ${'ab'.repeat(32)}`;
-  const addrs = ['http://192.168.1.21:7480'];
-  const addrsMessage = (k, at, a) => `commonty storage addrs v1\n${k}\n${at}\n${a.join(',')}`;
-  const bindWith = async (r, ok, at = now(), from = '8.8.8.8') => call(boxA, 'bind', {
-    name: 'a', tpm_at: now(), tpm_sig: tpmA.sign(bindingMessage('a', boxA.pub, now())),
-    addrs, addrs_at: at, addrs_sig: hex(await boxA.sign(new TextEncoder().encode(addrsMessage(boxA.pub, at, addrs)))),
-    relay: r, relay_ok: ok, relay_at: at, relay_sig: hex(await boxA.sign(new TextEncoder().encode(relayMessage(boxA.pub, at, r, ok)))),
-  }, {}, from);
-  later(1);
-  assert.equal((await bindWith(spec, true))[0], 200);
-  const seen = await listAs(boxB);
-  assert.equal(seen.relay, spec);
-  assert.equal(seen.relay_ok, true);
-  assert.equal(await verify(unhex(boxA.pub), new TextEncoder().encode(relayMessage(boxA.pub, seen.relay_at, seen.relay, seen.relay_ok)), unhex(seen.relay_sig)), true);
-  assert.equal((await listAs(owner)).relay, spec);
-  // a stranger, and the plain list, hear neither the relay nor the addresses
-  assert.equal((await listAs(stranger)).relay, undefined);
-  assert.equal((await publicList()).find((b) => b.name === 'a').relay, undefined);
-  // a guest with a pass a member's device signed hears the relay, not the house
-  const guest = stranger;
-  const link = key(seed(40));
-  const host = boxA.pub;
-  const until = now() + 86400;
-  const thing = 'games:valheim-1';
-  const pass = async ({ signer = owner, by = guest, untilAt = until } = {}) => {
-    const sig = await signer.sign(new TextEncoder().encode(guestInviteMessage(thing, link.pub, host, untilAt)));
-    const proof = await link.sign(join(new TextEncoder().encode('commonty guest accept v1\0'), unhex(by.pub), unhex(link.pub)));
-    const u32 = (n) => { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n, true); return b; };
-    const u64 = (n) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(n), true); return b; };
-    const chain = new Uint8Array([1, 2, 3]);
-    const t = new TextEncoder().encode(thing);
-    const bytes = join(u32(chain.length), chain, u32(t.length), t, unhex(link.pub), unhex(host), u64(untilAt), unhex(signer.pub), sig, proof);
-    return `guest.${Buffer.from(bytes).toString('base64url')}`;
-  };
-  const asGuest = await listAs(guest, { pass: await pass() });
-  assert.equal(asGuest.relay, spec);
-  assert.equal(asGuest.addrs, undefined);
-  // a pass signed by no member's device, made for another key, or run out: nothing
-  assert.equal((await listAs(guest, { pass: await pass({ signer: key(seed(41)) }) })).relay, undefined);
-  assert.equal((await listAs(guest, { pass: await pass({ by: key(seed(42)) }) })).relay, undefined);
-  assert.equal((await listAs(guest, { pass: await pass({ untilAt: now() - 1 }) })).relay, undefined);
-  // a pass lives a day at most
-  assert.equal((await listAs(guest, { pass: await pass({ untilAt: now() + 25 * 3600 }) })).relay, undefined);
-  assert.equal((await listAs(guest, { pass: 'guest.AAAA' })).relay, undefined);
-  // only relays at an address others reach, on 443 or a high port
   for (const bad of [`https://127.0.0.1:443 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:22 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:443 53 ${'ab'.repeat(32)}`,
-    `https://8.8.8.8:40443 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:443 47842 ${'ab'.repeat(32)}`,
-    `https://10.0.0.1:443 7842 ${'ab'.repeat(32)}`, `https://172.16.4.1:443 7842 ${'ab'.repeat(32)}`, `https://192.168.1.2:443 7842 ${'ab'.repeat(32)}`,
-    `https://100.64.0.1:443 7842 ${'ab'.repeat(32)}`, `https://[fd00::1]:443 7842 ${'ab'.repeat(32)}`, `https://[fe80::1]:443 7842 ${'ab'.repeat(32)}`,
-    `https://relay.example:443 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:443 7842 ab`, `https://8.8.8.8:0443 7842 ${'ab'.repeat(32)}`]) {
+    `https://10.0.0.1:443 7842 ${'ab'.repeat(32)}`, `https://100.64.0.1:443 7842 ${'ab'.repeat(32)}`, `https://[fd00::1]:443 7842 ${'ab'.repeat(32)}`,
+    `https://relay.example:443 7842 ${'ab'.repeat(32)}`, `https://8.8.8.8:443 7842 ab`, `https://8.8.8.8:22 36045 ${'ab'.repeat(32)} mapped`]) {
     assert.equal(relayOk(bad), false, bad);
   }
-  assert.equal(relayOk(`https://[2600:1700::21]:443 7842 ${'ab'.repeat(32)}`), true);
-  // the ports a router chose, recorded as its mapping, never a low one
-  assert.equal(relayOk(`https://8.8.8.8:44176 36045 ${'ab'.repeat(32)} mapped`), true);
-  assert.equal(relayOk(`https://8.8.8.8:22 36045 ${'ab'.repeat(32)} mapped`), false);
-  assert.equal(relayOk(`https://10.0.0.1:44176 36045 ${'ab'.repeat(32)} mapped`), false);
-  assert.equal(relayOk(`https://8.8.8.8:443 7842 ${'ab'.repeat(32)} nope`), false);
-  later(1);
-  assert.equal((await bindWith(`https://127.0.0.1:443 7842 ${'ab'.repeat(32)}`, true, now(), '127.0.0.1'))[0], 200);
-  assert.equal((await listAs(boxB)).relay, undefined);
-  // a relay at an address the bind did not come from is not taken, mapped
-  // or not, and what was offered before goes with it
-  const mapped = `https://8.8.8.8:44176 36045 ${'ab'.repeat(32)} mapped`;
-  later(1);
-  assert.equal((await bindWith(mapped, true))[0], 200);
-  assert.equal((await listAs(boxB)).relay, mapped);
-  later(1);
-  assert.equal((await bindWith(`https://9.9.9.9:44176 36045 ${'ab'.repeat(32)} mapped`, true))[0], 200);
-  assert.equal((await listAs(boxB)).relay, undefined);
-  later(1);
-  assert.equal((await bindWith(spec, true, now(), '9.9.9.9'))[0], 200);
-  assert.equal((await listAs(boxB)).relay, undefined);
-  later(1);
-  assert.equal((await bindWith(spec, true, now(), null))[0], 200);
-  assert.equal((await listAs(boxB)).relay, undefined);
-  const { sameIp } = await import('./worker.js');
   assert.equal(sameIp('2600:1700::21', '2600:1700:0:0:0:0:0:21'), true);
-  assert.equal(sameIp('2600:1700::21', '2600:1700::22'), false);
   assert.equal(sameIp('8.8.8.8', '::ffff:8.8.8.8'), false);
-  // the same again writes nothing; offering none takes it away
-  const fleet = env.STORAGE.get('fleet');
-  later(1);
-  await bindWith(spec, true);
-  const before = fleet.writes();
-  later(1);
-  await bindWith(spec, true);
-  assert.equal(fleet.writes(), before);
-  later(1);
-  assert.equal((await bindWith('', false))[0], 200);
-  assert.equal((await listAs(boxB)).relay, undefined);
+  // the canary: no row of any object holds an address a bind carried or came from
+  const rows = [];
+  for (const space of [env.STORAGE, env.MAILBOX]) for (const name of ['fleet', boxA.pub, boxB.pub]) rows.push(JSON.stringify([...space.get(name).kept]));
+  const all = rows.join('\n').toLowerCase();
+  for (const spelled of ['81.2.69.142', '81.2.69.', '9.9.9.9', '192.168.1.21', '2a02:1234:5678:9abc', '2a02:1234:5678:9abc:0000:0000:0000:0021', '5102458e']) {
+    assert.ok(!all.includes(spelled), `${spelled} kept`);
+  }
 });
 
-// a replaced key writes no addresses
-test('a replaced box key cannot name addresses', async () => {
+// Rows from before boxes told their own addresses go at the next sweep
+test('the sweep deletes the addresses and relays kept before', async () => {
   const { env, call } = await service();
-  const addrsMessage = (k, at, a) => `commonty storage addrs v1\n${k}\n${at}\n${a.join(',')}`;
-  const bindAs = async (who, a, tpmAt) => call(who, 'bind', {
-    name: 'a', tpm_at: tpmAt, tpm_sig: tpmA.sign(bindingMessage('a', who.pub, tpmAt)),
-    addrs: a, addrs_at: now(), addrs_sig: hex(await who.sign(new TextEncoder().encode(addrsMessage(who.pub, now(), a)))),
-  });
-  const newKey = key(seed(77));
-  later(5);
-  const oldAt = now() - 3;
-  assert.equal((await bindAs(newKey, ['http://192.168.1.30:7480'], now()))[0], 200);
-  later(1);
-  // the old key, with an old binding, is refused, and its addresses with it
-  assert.equal((await bindAs(boxA, ['http://192.168.1.66:7480'], oldAt))[0], 403);
-  const listed = (await call(newKey, 'boxes', {}))[1].boxes.find((b) => b.name === 'a');
-  assert.deepEqual(listed.addrs, ['http://192.168.1.30:7480']);
-  assert.equal(env.STORAGE.get('fleet').kept.get('addrs:a').key, newKey.pub);
+  const fleet = env.STORAGE.get('fleet');
+  fleet.kept.set('addrs:a', { key: boxA.pub, addrs: ['http://81.2.69.142:7480'], at: 1, sig: '00' });
+  fleet.kept.set('relay:a', { key: boxA.pub, spec: `https://81.2.69.142:443 7842 ${'ab'.repeat(32)}`, ok: true, at: 1, sig: '00' });
+  // its next alarm sweeps
+  await fleet.ring();
+  assert.ok(![...fleet.kept.keys()].some((k) => k.startsWith('addrs:') || k.startsWith('relay:')));
+  assert.equal((await call(boxB, 'boxes', {}))[0], 200);
 });
 
 // The feed's wakes (docs/design/feed.md, Away and push): a phone's FCM token

@@ -20,12 +20,15 @@ commonty-transport = { path = "../../transport", features = ["relay"] }
 # the live change feed (docs/design/feed.md)
 commonty-feed = { path = "../../feed" }
 commonty-network = { path = "../../network" }
+commonty-games-core = { path = "../../games/core" }
 # converting a video for its owner (docs/design/movies.md, Playing)
 commonty-movies-convert = { path = "../../movies/convert" }
 hex = "0.4"
 base64 = "0.22"
 blake3 = "1"
 curve25519-dalek = "4"
+# the reach book sealed to its asker, as the feed seals signals (reach.rs)
+crypto_box = { version = "0.9", features = ["seal", "std"] }
 snow = "0.9"
 socket2 = "0.6"
 rustix = { version = "1", features = ["fs"] }

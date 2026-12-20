@@ -409,4 +409,31 @@ Built:
   has no servers until remote computers run on the fleet; the walk's are
   made up (`app/tauri/src/walk_games.rs`).
 
-Not yet: everything else.
+- A game server is a computer on a box (`core/compute/box` games.rs;
+  compute.md, Built and not yet and Interfaces for other services): the
+  `games` image, its runner on the game channel, the owner's settings kept
+  by the box and made into the runner's spec at each start
+  (`commonty_games_core::spec`: the catalogue's game or a custom one, its
+  checked settings, passwords made once and kept, update on start, auto-stop
+  on or off and its delay, the backup interval, each with the game's
+  default). The runner waits for its spec before installing, says `asleep`
+  when auto-stop stopped the game, and keeps its last three backups on the
+  VM's /home; the box lists them, takes one out and puts one back as a zip
+  archive, a piece at a time, and rolls back (the world as it was kept
+  first). An asleep server's VM is shut down by the box after its newest
+  backup is copied out, and `wake.sock` starts it again. `games-vm` drives
+  the runner over a real virtio-serial port, the spec first.
+- Wake on join from inside the game (David's decision of 2026-12-19): a
+  player's first packet to an asleep server's address, admitted by the
+  network, starts it through the box's `wake.sock`; that first try may
+  time out while it boots. The app reaches a server with
+  `commonty/game/1` (compute.md, Interfaces for other services), held to
+  each person's place by the records the box holds: owner and managers
+  (the invite list's, or Manage over the owning organisation) everything,
+  invited members, the organisation's Read and guests its status, players
+  and mods list; its credentials to the owner only.
+
+Not yet: the backups taken into the owner's storage with history (the app
+takes them over `commonty/game/1`), the app's server pages on real
+servers, the controller's game servers, mods larger than a request line (8 MiB on
+`game.sock`), and everything else.

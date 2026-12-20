@@ -49,6 +49,8 @@ fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64) -> std::i
     };
     let reply = {
         let mut s = service.lock().unwrap_or_else(|e| e.into_inner());
+        // closed accounts whose time is up expire first, on their own (closing.rs)
+        s.expire_due(now() + ahead.load(Ordering::SeqCst));
         s.handle_from(
             source.as_deref(),
             &method,

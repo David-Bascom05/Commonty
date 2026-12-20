@@ -231,12 +231,15 @@ pub fn fleet_and_relays(
     signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>,
 ) -> Result<(Vec<BoxRec>, Vec<commonty_transport::RelaySpec>), String> {
     let unknown = commonty_storage::locate::UNKNOWN.to_string();
-    // asked signed, the list carries where each box answers directly and its
-    // relay; a device the Worker does not know yet gets the plain list
-    let boxes = match signer {
+    // the list names keys only; where each box answers and its relay come
+    // from the boxes themselves (docs/design/addresses.md, Reach records)
+    let mut boxes = match signer.clone() {
         Some(s) => Worker::new(url, s).boxes_signed(key).or_else(|_| fleet_boxes(url, key))?,
         None => fleet_boxes(url, key)?,
     };
+    if let Some(s) = signer {
+        with_book(&mut boxes, url, key, s);
+    }
     let relays = boxes.iter().filter_map(|b| b.relay.as_ref().filter(|r| r.ok).map(|r| r.spec.clone())).collect();
     Ok((boxes
         .into_iter()
@@ -250,6 +253,59 @@ pub fn fleet_and_relays(
             name: b.name,
         })
         .collect(), relays))
+}
+
+// The reach book this run: every box's newest record, as the boxes signed
+// them. The catalog keeps each box's ways besides, so the boxes are found
+// while Cloudflare is down.
+// One book a storage Worker's fleet, by its address.
+static BOOK: std::sync::Mutex<std::collections::BTreeMap<String, commonty_storage_net::reach::Book>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The boxes with where each answers, from the book: asked of one box, those
+/// the book already says how to reach first, else through the Cloudflare
+/// relay, the answer sealed to this device's one-time key
+fn with_book(
+    boxes: &mut [commonty_storage_net::arbiter::FleetBox],
+    url: &str,
+    worker: &Key,
+    signer: Arc<dyn commonty_storage::keys::KeySigner>,
+) {
+    let book = BOOK.lock().unwrap_or_else(|e| e.into_inner()).get(url).cloned().unwrap_or_default();
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    // those it can reach directly first, the rest in a random order
+    let mut r = [0u8; 8];
+    let _ = getrandom::getrandom(&mut r);
+    let seed = u64::from_le_bytes(r);
+    order.sort_by_key(|&i| (!book.records.get(&boxes[i].key).is_some_and(|x| !x.addrs.is_empty()), (i as u64).wrapping_mul(seed | 1).rotate_left(17)));
+    let mut heard = None;
+    for i in order.into_iter().take(3) {
+        let b = &boxes[i];
+        let addrs = book.records.get(&b.key).map(|x| x.addrs.clone()).unwrap_or_default();
+        let store = commonty_storage_net::remote::RemoteStore::new(
+            b.key,
+            signer.clone(),
+            commonty_storage_net::remote::fleet_routes(&b.key, &addrs, url, &[]),
+        );
+        match commonty_storage_net::reach::ask(&store, worker) {
+            Ok(got) => {
+                heard = Some(got);
+                break;
+            }
+            Err(e) => eprintln!("the reach book, not from {}: {e}", b.name),
+        }
+    }
+    // only the boxes the signed list names: a box cannot fill the book with
+    // keys of its own making, and one gone from the list goes from it
+    let keys: Vec<Key> = boxes.iter().map(|b| b.key).collect();
+    let mut held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+    let book = held.entry(url.to_string()).or_default();
+    if let Some(mut got) = heard {
+        got.keep_only(&keys);
+        book.merge(got);
+    }
+    book.keep_only(&keys);
+    book.apply(boxes);
 }
 
 impl Net {
@@ -992,20 +1048,40 @@ mod tests {
     }
 
     // A box first known through the relay that later names its own
-    // addresses: a device takes them, first, and keeps the relay after
+    // addresses in its reach record: a device takes them, first, and keeps
+    // the relay after. The Worker's list never carries them, whatever it says.
     #[test]
     fn a_known_box_takes_the_addresses_it_names_later() {
         use commonty_storage_net::arbiter::{addrs_message, box_message};
+        use commonty_storage_net::reach::{Book, Record};
         use ed25519_dalek::Signer;
         let worker = SigningKey::from_bytes(&[21; 32]);
         let boxk = SigningKey::from_bytes(&[11; 32]);
         let key = boxk.verifying_key().to_bytes();
+        let signed_at = std::cell::Cell::new(commonty_storage_net::wire::now());
+        // the Worker's list (its addresses, if it carried any, ignored); the
+        // box's own record as the book holds it for that Worker's fleet
         let list = |addrs: &[&str]| {
             let sig = worker.sign(box_message("home1", &key, 7).as_bytes());
             let addrs: Vec<String> = addrs.iter().map(|a| a.to_string()).collect();
-            let asig = boxk.sign(addrs_message(&key, 3, &addrs).as_bytes());
+            let at = signed_at.get() + 1;
+            signed_at.set(at);
+            let asig = boxk.sign(addrs_message(&key, at, &addrs).as_bytes());
             serde_json::json!({ "boxes": [{ "name": "home1", "key": hex::encode(key), "at": 7, "sig": hex::encode(sig.to_bytes()),
-                "addrs": addrs, "addrs_at": 3, "addrs_sig": hex::encode(asig.to_bytes()) }] }).to_string()
+                "addrs": addrs.clone(), "addrs_at": at, "addrs_sig": hex::encode(asig.to_bytes()) }] }).to_string()
+        };
+        let worker_answering = |text: String, n: usize| {
+            let url = worker_answering(text.clone(), n);
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let e = &v["boxes"][0];
+            let addrs: Vec<String> = serde_json::from_value(e["addrs"].clone()).unwrap();
+            if !addrs.is_empty() {
+                let sig: [u8; 64] = hex::decode(e["addrs_sig"].as_str().unwrap()).unwrap().try_into().unwrap();
+                let mut book = Book::default();
+                book.take(Record { key, addrs, addrs_at: e["addrs_at"].as_u64().unwrap(), addrs_sig: Some(sig), relay: None });
+                BOOK.lock().unwrap().insert(url.clone(), book);
+            }
+            url
         };
         let tmp = tempfile::tempdir().unwrap();
         let (mut c, _) = Client::init(&tmp.path().join("d"), "d").unwrap();

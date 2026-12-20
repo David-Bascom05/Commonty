@@ -6,11 +6,17 @@
 // Which boxes exist, and every admin action, is a message signed with one of
 // the admin's SSH keys, so this code never changes to add a box.
 //
+// No address is kept (docs/design/addresses.md, Unlock): where a box was is
+// kept only as keyed hashes of its address, router and provider, under a key
+// the box gives with each request (its place, made from its TPM's half) and
+// this service never writes. Nobody holding these rows, Cloudflare included,
+// can tell an address from them.
+//
 // Bindings: STATE, a KV namespace; ADMIN_KEYS, SSH public keys, one a line.
-// KV: boxes {at, boxes: {name: key}}; share:<box>; home:<box> {ip, mac, asn, at};
-// pending:<box> {ip, mac, asn, at}; approved:<box> {ip, mac, asn, asked, until}; stolen:<box>;
-// seen:<box> the signed time of the last request a half was given to;
-// done:<action>:<box> the same for the admin's actions.
+// KV: boxes {at, boxes: {name: key}}; share:<box>; home:<box> {ipTag, macTag, asnTag, at};
+// pending:<box> {ipTag, macTag, asnTag, at, country}; approved:<box> {ipTag, macTag, asnTag,
+// asked, until}; stolen:<box>; seen:<box> the signed time of the last request a
+// half was given to; done:<action>:<box> the same for the admin's actions.
 
 const SKEW = 600;
 const APPROVAL = 15 * 60;
@@ -24,6 +30,11 @@ const NAMESPACE = 'commonty-unlock';
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const MAC = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/;
 const SHARE = /^[0-9a-f]{64}$/;
+const PLACE = /^[0-9a-f]{64}$/;
+const COUNTRY = /^[A-Z]{2}$/;
+// rows from before places were kept addresses: they count as nothing, and the
+// admin's forget-addresses order deletes them
+const PLACE_ROWS = ['home', 'pending', 'approved'];
 
 const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
@@ -215,24 +226,42 @@ const read = async (env, key) => {
   const value = await env.STATE.get(key);
   return value === null ? null : JSON.parse(value);
 };
+// a row of where a box was, or null for none or one from before places
+const readPlace = async (env, key) => {
+  const row = await read(env, key);
+  return row && !Object.hasOwn(row, 'ip') && typeof row.ipTag === 'string' ? row : null;
+};
 const write = (env, key, value) => env.STATE.put(key, JSON.stringify(value));
 
 // What a box asks, at boot and while running
 // Where a request came from: the address and the internet provider as
 // Cloudflare saw them, which the box cannot choose, and the router the box says
-// it sees, which it can
-const samePlace = (a, b) => a.ip === b.ip && a.mac === b.mac && a.asn === b.asn;
+// it sees, which it can. Each kept only as a MAC under the box's place: the
+// same value gives the same tag for that box, and the tag says nothing else.
+async function tags(place, { ip, mac, asn }) {
+  const key = await crypto.subtle.importKey(
+    'raw', Uint8Array.from(place.match(/../g), (h) => parseInt(h, 16)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+  );
+  const tag = async (kind, value) => {
+    if (value === '' || value === null || value === undefined) return '';
+    const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(`${kind}\0${value}`)));
+    return Array.from(mac, (b) => b.toString(16).padStart(2, '0')).join('');
+  };
+  return { ipTag: await tag('ip', ip), macTag: await tag('mac', mac), asnTag: await tag('asn', asn === null ? '' : String(asn)) };
+}
+
+const samePlace = (a, b) => a.ipTag === b.ipTag && a.macTag === b.macTag && a.asnTag === b.asnTag;
 
 // Home is the same address; or, for an address the provider has since changed,
 // the same router behind the same provider. The router alone says nothing: any
 // router can be given another's address.
 const isHome = (here, home) =>
-  Boolean(here.ip) && here.ip === home.ip
+  Boolean(here.ipTag) && here.ipTag === home.ipTag
     ? true
-    : Boolean(here.mac) && here.mac === home.mac && here.asn !== null && here.asn === home.asn;
+    : Boolean(here.macTag) && here.macTag === home.macTag && Boolean(here.asnTag) && here.asnTag === home.asnTag;
 
-async function fromBox(env, path, body, { ip, asn }) {
-  const { box, at, sig, mac = '', share } = body;
+async function fromBox(env, path, body, { ip, asn, country }) {
+  const { box, at, sig, mac = '', share, place } = body;
   const words = {
     '/api/unlock': 'unlock',
     '/api/unlock/checkin': 'unlock checkin',
@@ -247,8 +276,9 @@ async function fromBox(env, path, body, { ip, asn }) {
   if (!(await signedByBox(list.boxes[box], message, sig))) return text(403, 'not signed by that box');
   if (!fresh(at)) return text(403, 'stale');
   if (await env.STATE.get(`stolen:${box}`)) return text(403, 'marked stolen');
-  const here = { ip, asn, mac: MAC.test(mac) ? mac : '', at };
-  const home = await read(env, `home:${box}`);
+  if (typeof place !== 'string' || !PLACE.test(place)) return text(400, 'no place: this box needs a newer release');
+  const here = { ...(await tags(place, { ip, asn, mac: MAC.test(mac) ? mac : '' })), at };
+  const home = await readPlace(env, `home:${box}`);
 
   const kept = await env.STATE.get(`share:${box}`);
   if (path === '/api/unlock/checkin') {
@@ -267,7 +297,7 @@ async function fromBox(env, path, body, { ip, asn }) {
     if (kept !== null) return text(409, 'already kept');
     await env.STATE.put(`share:${box}`, share);
     // the router is not part of this request: the next check-in adds it
-    await write(env, `home:${box}`, { ip, asn, mac: home?.mac ?? '', at });
+    await write(env, `home:${box}`, { ...here, macTag: home?.macTag ?? '' });
     return text(200);
   }
 
@@ -276,21 +306,21 @@ async function fromBox(env, path, body, { ip, asn }) {
   if (at <= ((await read(env, `seen:${box}`)) ?? 0)) return text(403, 'stale');
   if (kept === null) return text(404, 'nothing kept');
   const atHome = home && isHome(here, home);
-  const approval = await read(env, `approved:${box}`);
+  const approval = await readPlace(env, `approved:${box}`);
   // asked after the request the admin saw and approved, from the same place
   const approved = approval && approval.until >= now() && at > approval.asked &&
     samePlace(approval, here);
-  const waiting = await read(env, `pending:${box}`);
+  const waiting = await readPlace(env, `pending:${box}`);
   if (!atHome && !approved) {
     if (!waiting || !samePlace(waiting, here) || at - waiting.at >= STILL_WAITING) {
-      await write(env, `pending:${box}`, here);
+      await write(env, `pending:${box}`, { ...here, country: COUNTRY.test(country ?? '') ? country : '' });
     }
     return text(202, 'waiting for approval');
   }
   await write(env, `seen:${box}`, at);
   await write(env, `home:${box}`, here);
   if (approval) await env.STATE.delete(`approved:${box}`);
-  if (waiting) await env.STATE.delete(`pending:${box}`);
+  if (await env.STATE.get(`pending:${box}`) !== null) await env.STATE.delete(`pending:${box}`);
   return text(200, kept);
 }
 
@@ -333,25 +363,53 @@ async function admin(env, body) {
   if (action === 'status') {
     const out = [];
     for (const name of Object.keys(list?.boxes ?? {}).sort()) {
+      const home = await readPlace(env, `home:${name}`);
+      const pending = await readPlace(env, `pending:${name}`);
+      // what the admin decides by: whether it is the address, router and
+      // provider of home, and the country; never an address
+      const same = (k) => (!pending?.[k] ? 'unknown' : home && pending[k] === home[k] ? 'home' : 'new');
       out.push({
         box: name,
         enrolled: (await env.STATE.get(`share:${name}`)) !== null,
-        lastHome: (await read(env, `home:${name}`))?.at ?? null,
-        waiting: await read(env, `pending:${name}`),
+        lastHome: home?.at ?? null,
+        waiting: pending && {
+          at: pending.at, address: same('ipTag'), router: same('macTag'), provider: same('asnTag'), country: pending.country ?? '',
+        },
         stolen: Boolean(await env.STATE.get(`stolen:${name}`)),
       });
     }
     return text(200, JSON.stringify(out));
+  }
+  if (action === 'forget-addresses') {
+    const done = 'done:forget-addresses';
+    if (at <= ((await read(env, done)) ?? 0)) return text(409, 'that order was already carried out');
+    let gone = 0;
+    for (const part of PLACE_ROWS) {
+      let cursor;
+      do {
+        const page = await env.STATE.list({ prefix: `${part}:`, cursor });
+        for (const { name } of page.keys) {
+          const row = await read(env, name);
+          if (row && Object.hasOwn(row, 'ip')) {
+            await env.STATE.delete(name);
+            gone += 1;
+          }
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+    }
+    await write(env, done, at);
+    return text(200, `${gone} rows from before places deleted`);
   }
   if (!['approve', 'stolen', 'found'].includes(action)) return text(400, 'no such action');
   if (!list || !Object.hasOwn(list.boxes, box)) return text(404, 'no such box');
   const done = `done:${action}:${box}`;
   if (at <= ((await read(env, done)) ?? 0)) return text(409, 'that order was already carried out');
   if (action === 'approve') {
-    const waiting = await read(env, `pending:${box}`);
+    const waiting = await readPlace(env, `pending:${box}`);
     if (!waiting) return text(409, 'that box is not waiting');
     await write(env, `approved:${box}`, {
-      ip: waiting.ip, mac: waiting.mac, asn: waiting.asn, asked: waiting.at, until: now() + APPROVAL,
+      ipTag: waiting.ipTag, macTag: waiting.macTag, asnTag: waiting.asnTag, asked: waiting.at, until: now() + APPROVAL,
     });
   } else if (action === 'stolen') {
     await env.STATE.put(`stolen:${box}`, '1');
@@ -379,7 +437,10 @@ export default {
       if (path === '/api/admin') return await admin(env, body);
       if (['/api/unlock', '/api/unlock/checkin', '/api/unlock/share'].includes(path)) {
         // set by Cloudflare on every request: a caller cannot name its own
-        const from = { ip: request.headers.get('cf-connecting-ip') ?? '', asn: request.cf?.asn ?? null };
+        // used for this request's tags only, never kept (tests/no-addresses.sh)
+        const from = {
+          ip: request.headers.get('cf-connecting-ip') ?? '', asn: request.cf?.asn ?? null, country: request.cf?.country ?? '',
+        };
         return await fromBox(env, path, body, from);
       }
     } catch (error) {

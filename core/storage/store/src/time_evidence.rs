@@ -1,6 +1,9 @@
-//! Independent signed-time evidence for retention, using RFC 10049 version 1.
-//! No local clock is consulted for expiry. Each retirement freezes its trust
-//! policy; changing configured authorities cannot shorten old obligations.
+//! Independent signed-time evidence, using RFC 10049 version 1 (and the
+//! pinned draft 19 operator): what a box goes by when time must not be its
+//! own clock's word (docs/design/storage.md, Verifiable retention time; a
+//! closed account's erasure, docs/design/accounts.md). No local clock is
+//! consulted for expiry. Each retirement freezes its trust policy; changing
+//! configured authorities cannot shorten old obligations.
 use crate::boxes::atomic_write;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -281,6 +284,60 @@ pub fn collect(policy: &Policy, nonce: &[u8;32]) -> io::Result<Evidence> {
         }
     }
     let evidence = Evidence { replies }; verify(policy,nonce,&evidence)?; Ok(evidence)
+}
+
+/// Stand-in authorities for tests elsewhere (boxes, the app's end-to-end
+/// tests): a policy of three operators whose keys come from fixed seeds, and
+/// evidence they sign for any time asked. Never in a running box's settings:
+/// a box takes its policy from its config, which defaults to the pinned
+/// public operators.
+#[doc(hidden)]
+pub mod fake {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    pub fn policy(seed: u8) -> Policy {
+        Policy { authorities: (0u8..3).map(|i| Authority {
+            protocol: Protocol::Rfc10049,
+            operator: format!("stand-in {i}"),
+            public_key: SigningKey::from_bytes(&[seed.wrapping_add(i); 32]).verifying_key().to_bytes(),
+            address: "127.0.0.1:1".into(),
+        }).collect(), quorum: 3, max_faulty: 1, max_radius_seconds: 10 }
+    }
+
+    fn sign(key: &SigningKey, context: &[u8], value: &[u8]) -> Vec<u8> {
+        let mut m = context.to_vec();
+        m.extend(value);
+        key.sign(&m).to_bytes().to_vec()
+    }
+
+    /// what the policy of `seed` answers to `nonce` at `time` (Unix seconds)
+    pub fn evidence(seed: u8, nonce: &[u8; 32], time: u64) -> Evidence {
+        let p = policy(seed);
+        Evidence { replies: p.authorities.iter().enumerate().map(|(i, a)| {
+            let root = SigningKey::from_bytes(&[seed.wrapping_add(i as u8); 32]);
+            let online = SigningKey::from_bytes(&[seed.wrapping_add(i as u8).wrapping_add(100); 32]);
+            let dele = encode(vec![(*b"PUBK", online.verifying_key().to_bytes().to_vec()),
+                (*b"MINT", 0u64.to_le_bytes().to_vec()), (*b"MAXT", u64::MAX.to_le_bytes().to_vec())]);
+            let cert = encode(vec![(*b"SIG\0", sign(&root, a.protocol.delegation(), &dele)), (*b"DELE", dele)]);
+            let mut leaf = vec![0];
+            leaf.extend(request(a, nonce));
+            let signed = encode(vec![(*b"VER\0", a.protocol.version().to_le_bytes().to_vec()), (*b"VERS", a.protocol.version().to_le_bytes().to_vec()),
+                (*b"MIDP", time.to_le_bytes().to_vec()), (*b"RADI", 1u32.to_le_bytes().to_vec()), (*b"ROOT", hash(&leaf).to_vec())]);
+            Reply { operator: a.operator.clone(), packet: frame(encode(vec![
+                (*b"TYPE", 1u32.to_le_bytes().to_vec()), (*b"NONC", nonce.to_vec()), (*b"CERT", cert),
+                (*b"SIG\0", sign(&online, a.protocol.response(), &signed)), (*b"SREP", signed), (*b"PATH", vec![]), (*b"INDX", 0u32.to_le_bytes().to_vec()),
+            ])) }
+        }).collect() }
+    }
+
+    #[test]
+    fn stand_ins_verify_only_under_their_own_policy() {
+        let e = evidence(7, &[1; 32], 5000);
+        assert_eq!(verify(&policy(7), &[1; 32], &e).unwrap(), Bounds { lower: 4999, upper: 5001 });
+        assert!(verify(&policy(8), &[1; 32], &e).is_err());
+        assert!(verify(&Policy::public_default(), &[1; 32], &e).is_err());
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

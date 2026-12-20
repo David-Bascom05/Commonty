@@ -66,8 +66,30 @@ struct Fleet {
     /// carries its release, checked against these
     #[serde(default)]
     release_keys: Vec<String>,
+    /// CI's release keys among them: kept apart, taken only for releases
+    /// announced by the release train (workers/alerts, /v1/release)
+    #[serde(default)]
+    release_provenance: Option<Value>,
     #[serde(default)]
     alerts_url: Option<String>,
+}
+
+impl Fleet {
+    /// (people's release keys, CI's)
+    fn split_release_keys(&self) -> (Vec<String>, Vec<String>) {
+        let ci: Vec<String> = self
+            .release_provenance
+            .as_ref()
+            .and_then(|p| p["keys"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|k| k.as_str())
+            .map(|k| k.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+            .collect();
+        self.release_keys.iter().cloned().partition(|k| {
+            !ci.contains(&k.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+        })
+    }
 }
 
 fn fleet(repo: &Path) -> Result<Fleet> {
@@ -239,8 +261,14 @@ fn deploy(args: &Deploy) -> Result<()> {
         }
     }
     let fleet = fleet(&args.repo)?;
+    let (people, _ci) = fleet.split_release_keys();
+    let rule = fleet
+        .release_provenance
+        .as_ref()
+        .map(|r| r.to_string())
+        .unwrap_or_default();
     let keys = fleet.admin_keys;
-    if fleet.release_keys.is_empty() {
+    if people.is_empty() {
         bail!("fleet.json names no release keys (releaseKeys)");
     }
     let token = fs::read_to_string(&args.token_file).context("reading the token")?;
@@ -280,11 +308,15 @@ fn deploy(args: &Deploy) -> Result<()> {
             { "type": "secret_text", "name": "OWNERS", "text": owners },
             { "type": "plain_text", "name": "FROM", "text": args.from },
             { "type": "plain_text", "name": "ADMIN_KEYS", "text": keys.join("\n") },
-            { "type": "plain_text", "name": "RELEASE_KEYS", "text": fleet.release_keys.join("\n") },
+            { "type": "plain_text", "name": "RELEASE_KEYS", "text": people.join("\n") },
+            { "type": "plain_text", "name": "CI_RELEASE_RULE", "text": rule },
         ],
         // secrets set by hand stay: USAGE_TOKEN and ACCOUNT_ID, for the
         // hourly usage check (docs/internal/cloudflare-budget.md)
         "keep_bindings": ["secret_text"],
+        // no request logs kept: Workers Logs and Logpush off
+        "observability": { "enabled": false },
+        "logpush": false,
     });
     if !made {
         metadata["migrations"] = json!({ "new_tag": "v1", "new_sqlite_classes": ["Box", "Fleet"] });

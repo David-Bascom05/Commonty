@@ -24,7 +24,16 @@ const WORDS = {
   running: ["Running", "ok"], starting: ["Starting", "wait"], stopping: ["Stopping", "wait"],
   stopped: ["Stopped", "off"], failed: ["Failed", "bad"], trash: ["In Trash", "off"], purging: ["Purging", "wait"],
 };
-const busy = (c) => ["starting", "stopping", "purging"].includes(c.state);
+// what this device asked a computer to do, by id, until the controller's
+// list shows it done: the page says so at once and all through (a restart
+// is stopping, then starting), however long its box takes to answer
+const doing = new Map(); // id -> { what, at, answered }
+const DOING = { start: "Starting…", stop: "Stopping…", restart: "Restarting…" };
+// past this, the page stops waiting and says so
+const DOING_MOST = 5 * 60_000;
+// what went wrong with the last change, by id, shown on its page until the next
+const failed = new Map();
+const busy = (c) => ["starting", "stopping", "purging"].includes(c.state) || doing.has(c.id);
 const gone = (c) => ["trash", "purging"].includes(c.state);
 const plural = (n, one) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
 const fmt = (n) => String(Math.round(n * 100) / 100);
@@ -40,6 +49,11 @@ function uptime(since) {
 }
 
 function pill(c, now) {
+  const d = doing.get(c.id);
+  if (d) {
+    return el("span", { className: "cp-pill wait", role: "status", ariaBusy: "true" },
+      el("span", { className: "c-spin", ariaHidden: "true" }), DOING[d.what]);
+  }
   const [label, tone] = WORDS[c.state] ?? [c.state, "off"];
   const up = c.state === "running" && now?.since ? ` · ${uptime(now.since)}` : "";
   return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up);
@@ -74,9 +88,55 @@ function copyButton(text, label = "Copy") {
   return b;
 }
 
+// A change asked for: shown at once, then the ask; its failure said on
+// the page and in a toast. `draw` draws what changed
+async function change(c, what, draw) {
+  if (doing.has(c.id)) return;
+  failed.delete(c.id);
+  const d = { what, at: Date.now(), answered: false };
+  doing.set(c.id, d);
+  draw();
+  try {
+    const now = await ask({ do: what, id: c.id });
+    if (doing.get(c.id) !== d) return;
+    d.answered = true;
+    known = (known ?? []).map((x) => (x.id === c.id ? now : x));
+    settle(now);
+  } catch (err) {
+    if (doing.get(c.id) === d) doing.delete(c.id);
+    failed.set(c.id, `Could not ${what} ${c.name}: ${err}`);
+    fail(failed.get(c.id));
+  }
+  draw();
+}
+
+// what the controller says of one with a change under way: done once its
+// box has answered every order (a restart is a stop, then a start), failed
+// if the box said why, or given up on after DOING_MOST. A failure kept from
+// before counts only once the box has answered: an answer clears it
+function settle(c) {
+  const d = doing.get(c.id);
+  if (!d?.answered) return;
+  if (!c.pending) {
+    doing.delete(c.id);
+    if (c.failed) {
+      failed.set(c.id, `Could not ${d.what} ${c.name}: ${c.failed}`);
+      fail(failed.get(c.id));
+    }
+  } else if (Date.now() - d.at > DOING_MOST) {
+    doing.delete(c.id);
+    failed.set(c.id, `${c.name} did not ${d.what} within ${DOING_MOST / 60_000} minutes: its box may be away`);
+    fail(failed.get(c.id));
+  }
+}
+
 async function load() {
   const r = await ask({ do: "list" });
   known = r.computers.filter((c) => (c.kind ?? "computer") === "computer");
+  for (const id of doing.keys()) {
+    const c = known.find((x) => x.id === id);
+    if (c) settle(c); else doing.delete(id);
+  }
   room = r.room ?? null;
   if (Array.isArray(r.images) && r.images.length) images = r.images;
   return known;
@@ -249,8 +309,8 @@ export const computers = {
     ticker = setInterval(() => {
       if (!page.isConnected) { clearInterval(ticker); return; }
       n += 1;
-      if (n % 6 === 0 || (known ?? []).some(busy)) again(); else looks();
-    }, 10000);
+      if (n % 12 === 0 || (known ?? []).some(busy)) again(); else if (n % 2 === 0) looks();
+    }, 5000);
     return page;
   },
   leave() { clearInterval(ticker); },
@@ -307,6 +367,20 @@ function menu(items) {
   return wrap;
 }
 
+// Open terminal: busy while the device finds and starts one (it waits a
+// moment to see the terminal did not fail), and what went wrong said
+function terminalButton(c) {
+  const b = el("button", { type: "button", className: "c-btn primary" }, icon("terminal", 16), "Open terminal");
+  b.onclick = async () => {
+    b.disabled = true;
+    b.ariaBusy = "true";
+    try { await ask({ do: "terminal", id: c.id }); } catch (err) { fail(`Could not open a terminal: ${err}`); }
+    b.disabled = false;
+    b.ariaBusy = null;
+  };
+  return b;
+}
+
 export const computer = {
   frame: "app",
   service: "Computers",
@@ -320,9 +394,12 @@ export const computer = {
       if (!c) { go("computers"); return; }
       last = c;
       const now = nows.get(c.id);
-      const act = (label, what, cls = "quiet") => el("button", { type: "button", className: `c-btn ${cls}`, text: label,
-        onclick: (e) => { e.currentTarget.disabled = true; ask({ do: what, id: c.id }).then(refresh, (err) => { fail(err); draw(c); }); } });
-      const on = c.state === "running" || c.state === "starting";
+      const d = doing.get(c.id);
+      // the one asked for busy with a spinner, the others held while it goes
+      const act = (label, what, cls = "quiet") => el("button", { type: "button", className: `c-btn ${cls}`, disabled: Boolean(d),
+        ariaBusy: d?.what === what ? "true" : undefined, onclick: () => change(c, what, () => draw(known?.find((x) => x.id === c.id) ?? last)) },
+      d?.what === what ? el("span", { className: "c-spin", ariaHidden: "true" }) : null, label);
+      const on = d ? d.what !== "start" : c.state === "running" || c.state === "starting";
       const actions = gone(c) ? [] : [
         on ? act("Restart", "restart") : null,
         on ? act("Stop", "stop") : act("Start", "start", "primary"),
@@ -345,14 +422,15 @@ export const computer = {
             el("div", { className: "cp-hero-title" }, el("h1", { text: c.name }), parts.pill),
             el("p", { className: "cp-spec mono", text: `${osName(c)} · ${plural(c.cores, "core")} · ${fmt(c.memory)} GB${c.box ? ` · on ${c.box}` : ""}` }),
             c.ours === false ? el("p", { className: "cp-warn", text: LESS_SECURE }) : null,
-            c.failed ? el("p", { className: "cp-why", text: c.failed }) : null),
+            failed.has(c.id) ? el("p", { className: "cp-why", role: "alert", text: failed.get(c.id) })
+              : c.failed ? el("p", { className: "cp-why", text: c.failed }) : null),
           el("div", { className: "cp-acts" }, ...actions)),
         el("div", { className: "cp-panels" },
           el("section", { className: "cp-connect", ariaLabel: "Connect" },
             el("h2", { text: "Connect" }),
             el("div", { className: "cp-cmd" }, el("code", { className: "mono" }, el("span", { className: "prompt", text: "$ " }), sshLine(c)), copyButton(sshLine(c))),
             el("div", { className: "cp-connect-acts" },
-              el("button", { type: "button", className: "c-btn primary", onclick: () => ask({ do: "terminal", id: c.id }).catch(fail) }, icon("terminal", 16), "Open terminal"),
+              terminalButton(c),
               el("button", { type: "button", className: "c-btn", disabled: true }, icon("code", 16), "Open in VS Code")),
             el("p", { className: "cp-addr mono", text: c.address })),
           parts.now,
@@ -380,7 +458,7 @@ export const computer = {
     ticker = setInterval(() => {
       if (!root.isConnected) { clearInterval(ticker); return; }
       n += 1;
-      if (last && busy(last) && n % 5 === 0) refresh();
+      if (last && busy(last)) refresh();
       lookNow();
     }, 4000);
     return root;

@@ -125,7 +125,19 @@ impl Users {
         Ok(serde_json::json!({ "record": p.record, "count": p.count, "changes": changes }).to_string())
     }
 
-    async fn store(&self, w: Writes) -> Result<()> {
+    async fn store(&self, mut w: Writes) -> Result<()> {
+        // the keys under each prefix to delete (an expired account's rows),
+        // listed first and deleted in the same transaction as the rest
+        for prefix in std::mem::take(&mut w.delete_prefix) {
+            let mut end = prefix.clone();
+            end.push('\u{10ffff}');
+            let map = self.state.storage().list_with_options(ListOptions::new().start(&prefix).end(&end)).await?;
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    w.delete.push(k);
+                }
+            }
+        }
         // One accepted action is one durable transaction: a crash cannot
         // save half an ordered policy change.
         self.state.storage().transaction(move |transaction| async move {
@@ -178,7 +190,11 @@ impl Users {
                 return Err(e);
             }
         }
-        let next = self.service.borrow().as_ref().and_then(|s| s.next_mail_at());
+        // the alarm rings for mail waiting and for the next closed account's expiry
+        let next = self.service.borrow().as_ref().and_then(|s| match (s.next_mail_at(), s.next_expiry_at()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        });
         let when = match (next, failed) {
             (_, true) => Some(now + 60),
             (Some(t), _) => Some(t.max(now + 1)),
@@ -214,6 +230,13 @@ fn mail_side(env: &Env) -> Option<MailSide> {
 impl DurableObject for Users {
     async fn alarm(&self) -> Result<Response> {
         self.load().await?;
+        // closed accounts whose time is up expire even when nobody asks
+        let now = Date::now().as_millis() / 1000;
+        let expired = self.service.borrow_mut().as_mut().map(|s| s.expire_due(now)).unwrap_or_default();
+        if let Err(e) = self.store(expired).await {
+            *self.service.borrow_mut() = None;
+            return Err(e);
+        }
         self.send_mail().await?;
         Response::ok("")
     }
@@ -237,6 +260,13 @@ impl DurableObject for Users {
         };
         let now = Date::now().as_millis() / 1000;
         let source = req.headers().get("CF-Connecting-IP").ok().flatten();
+        // closed accounts whose time is up expire first, stored on their own
+        // before the answer, which may be asked again (closing.rs)
+        let expired = self.service.borrow_mut().as_mut().map(|s| s.expire_due(now)).unwrap_or_default();
+        if let Err(e) = self.store(expired).await {
+            *self.service.borrow_mut() = None;
+            return Err(e);
+        }
         let mut rng = rand_core::OsRng;
         // an answer may first ask for what a cold start does not load (an
         // access record's snapshot, a listing): read, handed over, asked again

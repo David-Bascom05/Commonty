@@ -2,10 +2,13 @@
 # The runner installs and runs the server's egg as the `container` user in
 # /home/container, as the eggs expect, with the runtimes eggs reach for:
 # SteamCMD inside steam-run (a usual Linux's libraries), Wine with a virtual
-# display for Windows servers, Java, .NET, Mono, Python. The host hands the
-# spec in at /run/commonty-game/spec.json and speaks to the runner on
-# /run/commonty-game/control.sock; how they get there is the remote
-# computer's (docs/design/compute.md).
+# display for Windows servers, Java, .NET, Mono, Python. The box speaks to
+# the runner on the game channel, /dev/virtio-ports/commonty.game.0, and
+# hands it the spec there after each start (kept for the boot in
+# /run/commonty-game/spec.json, which a test may put there instead); the
+# VM's own use is /run/commonty-game/control.sock. The runner's state (its
+# backups) is on /home beside the server's folder, so a rebuild keeps both
+# (core/compute/images/games.nix, the image).
 {
   pkgs,
   lib,
@@ -104,11 +107,16 @@ in
   systemd.tmpfiles.rules = [
     "d /home/container 0750 container container -"
     "L+ /mnt/server - - - - /home/container"
-    "d /var/lib/commonty-game 0700 container container -"
+    "d /home/commonty-game 0700 container container -"
     "d /run/commonty-game 0750 container container -"
   ];
 
   environment.systemPackages = tools ++ [ runner ];
+
+  # the game channel is the runner's alone
+  services.udev.extraRules = ''
+    SUBSYSTEM=="virtio-ports", ATTR{name}=="commonty.game.0", OWNER="container", GROUP="container", MODE="0600"
+  '';
 
   systemd.services.commonty-game = {
     wantedBy = [ "multi-user.target" ];
@@ -117,7 +125,6 @@ in
       "local-fs.target"
     ];
     wants = [ "network-online.target" ];
-    unitConfig.ConditionPathExists = "/run/commonty-game/spec.json";
     path = tools;
     environment = lib.optionalAttrs cfg.runtimes {
       COMMONTY_GAME_WRAP = "steam-run";
@@ -128,7 +135,7 @@ in
     serviceConfig = {
       User = "container";
       Group = "container";
-      ExecStart = "${runner}/bin/commonty-game-runner /run/commonty-game/spec.json /var/lib/commonty-game /home/container /run/commonty-game/control.sock";
+      ExecStart = "${runner}/bin/commonty-game-runner --spec /run/commonty-game/spec.json --channel /dev/virtio-ports/commonty.game.0 /home/commonty-game /home/container /run/commonty-game/control.sock";
       # the game's stop takes up to a minute, then the save
       TimeoutStopSec = 120;
       KillMode = "mixed";
@@ -140,7 +147,7 @@ in
       ProtectSystem = "strict";
       ReadWritePaths = [
         "/home/container"
-        "/var/lib/commonty-game"
+        "/home/commonty-game"
         "/run/commonty-game"
       ];
       ProtectKernelTunables = true;

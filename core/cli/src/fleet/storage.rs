@@ -137,6 +137,9 @@ fn metadata(
         "main_module": "storage/worker.js",
         "compatibility_date": "2026-11-01",
         "bindings": bindings,
+        // no request logs kept: Workers Logs and Logpush off
+        "observability": { "enabled": false },
+        "logpush": false,
     });
     if seed.is_none() {
         // the service's own key never leaves Cloudflare after the first deploy

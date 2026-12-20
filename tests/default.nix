@@ -201,6 +201,12 @@ in
     python3 ${./docs-links.py} ${self} > $out
   '';
 
+  # no Worker reads the caller's address but where listed, and every Worker
+  # deploys with its logs off (docs/design/addresses.md)
+  no-addresses = pkgs.runCommand "no-addresses" { nativeBuildInputs = [ pkgs.gnugrep pkgs.gawk pkgs.findutils ]; } ''
+    bash ${./no-addresses.sh} ${self} > $out
+  '';
+
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 ${./cookies.py} ${self} > $out
@@ -246,6 +252,9 @@ in
     shellcheck --shell=bash ${./git/site-test.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
+    shellcheck --shell=bash ${./no-addresses.sh}
+    cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
+    shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
@@ -582,6 +591,8 @@ in
 
   # the admin's command and the box agent: their unit tests
   cli = pkgs.callPackage ../core/cli/package.nix { runTests = true; };
+  # GitHub's build provenance as boxes and the controller check it
+  provenance = pkgs.callPackage ../core/updates/provenance/package.nix { };
   # the app's crates' tests on Linux, and its configuration audit
   # (the sign-in test runs the admin's command beside the app's devices)
   app = pkgs.callPackage ../app/package.nix {
@@ -774,6 +785,8 @@ in
   # the remote computers' NixOS image, as a box that hosts computers builds
   # it (os/services/compute/images.nix, from core/compute/images/pin.json)
   compute-image-nixos = pkgs.callPackage ../core/compute/images { };
+  # a game server's: the game guest on a computer's image
+  compute-image-games = pkgs.callPackage ../core/compute/images { os = "games"; };
   ci-image-commonty = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/commonty.nix;
     diskSize = 12288;

@@ -67,7 +67,14 @@ function account() {
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
-    section("Recovery key", rows(recoveryRow(), a.rootAsk ? rootAskRow(a.rootAsk) : lostRow())));
+    section("Recovery key", rows(recoveryRow(), a.rootAsk ? rootAskRow(a.rootAsk) : lostRow())),
+    section("Close account", rows(closeRow())));
+}
+
+function closeRow() {
+  const row = el("c-row", { icon: "warn", title: "Close your account", action: "Close" });
+  row.onaction = () => go("closeAccount");
+  return row;
 }
 
 const removalWhen = (secs) => new Date(secs * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -1033,4 +1040,63 @@ export const devOn = {
     el("c-button", { label: "Turn on", type: "submit", full: true })));
   },
   back() { go("settings", { tab: "developer" }); return true; },
+};
+
+const day = (secs) => new Date(secs * 1000).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" });
+
+// Closing the account (docs/design/accounts.md, Closing an account): only the
+// recovery key closes it, so a stolen device cannot
+export const closeAccount = {
+  frame: "app",
+  service: "Settings",
+  sub: true,
+  render() {
+    return flow("Close your account", false, form(async () => {
+      await invoke("manage", { action: { do: "closeAccount", recovery: take("close-recovery"), pin: status.needsPin ? take("again") : null } });
+      await refresh();
+    },
+    el("p", { text: "For 90 days you can still restore it or download everything in it, from any of your devices. Then everything in it is erased from every box for good: files, photos, mail and their history." }),
+    el("p", { text: "Your username stays reserved, so nobody else can take it." }),
+    el("c-field", { id: "close-recovery", label: "Recovery key", placeholder: "CRK1-XXXXX-XXXXX-…", mono: true, autofocus: true }),
+    again(),
+    el("c-button", { label: "Close account", type: "submit", variant: "danger", full: true }),
+    el("button", { type: "button", className: "link", text: "Lost your recovery key? Get a new one first", onclick: () => go("askRecovery") })));
+  },
+  back,
+};
+
+// Signed in to a closed account: restoring it and downloading everything are
+// all it does (app.js keeps every other screen away)
+export const closedAccount = {
+  frame: "app",
+  service: "Commonty",
+  search: false,
+  render() {
+    const c = status.account?.closed;
+    if (!c) return el("div", {});
+    if (c.expired) {
+      return el("div", { className: "flow" }, el("div", { className: "card-in" },
+        el("h1", { text: "Your account was erased" }),
+        el("p", { text: `It was closed on ${day(c.since)}, and everything in it is erased. Its username stays reserved.` })));
+    }
+    const restore = form(async () => {
+      await invoke("manage", { action: { do: "restoreAccount", pin: status.needsPin ? take("again") : null } });
+      await refresh();
+      toast("Your account is open again");
+    },
+    again(),
+    el("div", { className: "two" },
+      el("c-button", { label: "Download everything", variant: "secondary", full: true, onclick: async (e) => {
+        e.preventDefault();
+        try {
+          const r = await invoke("manage", { action: { do: "exportAll", pin: status.needsPin ? take("again") : null } });
+          if (r.pending) toast(r.pending);
+        } catch (err) { fail(err); }
+      } }),
+      el("c-button", { label: "Restore account", type: "submit", full: true })));
+    return el("div", { className: "flow" }, el("div", { className: "card-in" },
+      el("h1", { text: "Your account is closed" }),
+      el("p", { text: `Until ${day(c.until)} you can still restore it or download everything in it. Then everything in it is erased for good.` }),
+      restore));
+  },
 };

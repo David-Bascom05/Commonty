@@ -2890,6 +2890,75 @@ fn a_box_converts_its_owners_video_from_the_stripes() {
     assert!(conv.serve_order(&signed(&long), t, &tx).unwrap_err().contains("longer"));
 }
 
+// A conversion's ranges come back to the same chunks (ffmpeg's probe reads
+// the head twice, and each range is answered in parts): each chunk is read
+// from the stripes and opened once, and a range again costs no read
+#[cfg(unix)]
+#[test]
+fn a_box_opens_each_chunk_of_a_conversion_once() {
+    use commonty_movies_convert::order::{self, Kind, Order};
+    use commonty_storage_net::convert::{Convert, Stores};
+    use std::sync::atomic::{AtomicU64, Ordering as O};
+    struct Counted(Arc<dyn PieceStore>, Arc<AtomicU64>);
+    impl PieceStore for Counted {
+        fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+        fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.1.fetch_add(1, O::SeqCst); self.0.get(n) }
+        fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.1.fetch_add(1, O::SeqCst); self.0.get_range(n, o, l) }
+        fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+        fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+        fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+        fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    }
+    let w = World::new(3);
+    let mut c = w.device("phone");
+    let body = data(3_000_000, 22);
+    c.put("movies/o/film", &body).unwrap();
+    c.sync().unwrap();
+    let file = commonty_storage::shared::encode(&c.keyed_file("movies/o/film").unwrap());
+    let sock_dir = TempDir::new().unwrap();
+    let sock = sock_dir.path().join("convert.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let reads = Arc::new(AtomicU64::new(0));
+    let (want, r2) = (body.clone(), reads.clone());
+    // the converter: a range, then it again and inside it, each checked;
+    // the store reads after the first are counted
+    let converter = std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+        let mut w = s;
+        let Some((Kind::Start, _)) = order::read_frame(&mut r).unwrap() else { panic!("start first") };
+        let mut after_first = 0;
+        for (id, at, len) in [(1u32, 0u64, 1000u64), (2, 0, 1000), (3, 500, 300), (4, 10, 900)] {
+            order::write_frame(&mut w, Kind::Range, &order::range_body(id, at, len)).unwrap();
+            let Some((Kind::Bytes, b)) = order::read_frame(&mut r).unwrap() else { panic!("bytes") };
+            let (got, bytes) = order::split_id(&b).unwrap();
+            assert_eq!((got, bytes), (id, &want[at as usize..(at + len) as usize]));
+            if id == 1 { after_first = r2.load(O::SeqCst); }
+        }
+        let again = r2.load(O::SeqCst) - after_first;
+        order::write_frame(&mut w, Kind::End, b"").unwrap();
+        (after_first, again)
+    });
+    let fleet = w.fleet(0);
+    let r3 = reads.clone();
+    let stores: Stores = Arc::new(move |_owner: &[u8; 32]| {
+        fleet.places.iter().zip(&fleet.stores).filter_map(|(p, s)| s.clone().map(|s| (p.id, Arc::new(Counted(s, r3.clone())) as Arc<dyn PieceStore>))).collect()
+    });
+    let me = w.boxes[0].key.verifying_key().to_bytes();
+    let conv = Convert::new(me, sock.clone(), vec![w.boxes[0].server.clone()], stores);
+    let dk = c.device_key();
+    let o = Order { to: me, owner: c.owner(), device: dk.public(), at: now(), nonce: [1; 16], container: "mkv".into(),
+        from_ms: 0, height: 720, kbps: 2500, copy: 0, burn: 255, skip: 0, total: body.len() as u64, file };
+    let wire = o.encode(&dk.sign(&o.signed_bytes()));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let work = std::thread::spawn(move || conv.serve_order(&wire, now(), &tx));
+    assert_eq!(rx.blocking_recv(), Some((Kind::End, vec![])));
+    work.join().unwrap().unwrap();
+    let (first, again) = converter.join().unwrap();
+    assert!(first > 0, "the first range read the stripes");
+    assert_eq!(again, 0, "a range again, or inside one, read the stripes again");
+}
+
 // A device that is no owner's opens many streams at once, each an order's
 // head naming itself, then a large body: the box takes at most a few at
 // once, checks each head before reading on, answers none of them and reads
@@ -3270,4 +3339,61 @@ fn one_daemon_shares_repair_state_and_separate_daemons_do_not() {
     let throttle = Arc::new(commonty_storage::repair::Throttle::new(cfg.repair_rate));
     let (a, b) = (a.sharing_daemon(&peers, &throttle), b.sharing_daemon(&peers, &throttle));
     assert!(Arc::ptr_eq(&a.throttle, &b.throttle) && Arc::ptr_eq(&a.peers, &b.peers));
+}
+
+// The reach book (docs/design/addresses.md, Reach records): a box answers it
+// to the boxes of the list and to members' devices, sealed to the asker's
+// one-time key, never to a stranger or the Worker; a box's repair pulls it
+// from another box and keeps what is newer
+#[test]
+fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
+    use commonty_storage_net::arbiter::addrs_message;
+    use commonty_storage_net::reach::{self, Book, Record};
+    let (w, listed) = World::listed(3);
+    let worker = key(99).verifying_key().to_bytes();
+    // box 1's own record, as its bind makes it
+    let b1 = &w.boxes[1];
+    let k1 = b1.key.verifying_key().to_bytes();
+    // a house address as a box signs it (one on this machine is no box's)
+    let addrs = vec!["http://192.168.1.21:7480".to_string()];
+    let at = now();
+    let mut book = Book::default();
+    book.take(Record {
+        key: k1,
+        addrs: addrs.clone(),
+        addrs_at: at,
+        addrs_sig: Some(KeySigner::sign(&b1.key, addrs_message(&k1, at, &addrs).as_bytes())),
+        relay: None,
+    });
+    assert_eq!(listed.take_book(book.clone()), 1);
+    // a member's device and another box of the list hear it
+    let owner = owner_signer(&w.keys);
+    assert_eq!(reach::ask(&w.remote(0, &owner), &worker).unwrap(), book);
+    assert_eq!(reach::ask(&w.remote(0, &w.boxes[2].key), &worker).unwrap(), book);
+    // a stranger and the Worker (the spot checker) do not
+    assert!(reach::ask(&w.remote(0, &key(77)), &worker).is_err());
+    assert!(reach::ask(&w.remote(0, &key(99)), &worker).is_err());
+    // the answer is sealed: what crosses the network names no address
+    let a = w.remote(0, &owner).call(Op::Reach, "", 0, 0, reach::asking().1).unwrap();
+    assert_eq!(a.status, Status::Ok);
+    assert!(!String::from_utf8_lossy(&a.body).contains("192.168"));
+    // box 2, knowing nothing yet, pulls the book from the others
+    let own = Arc::new(Listed::new(listed.boxes()));
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:0",
+        "data": w.boxes[2].disk.root(),
+        "key_file": w.dir.path().join("box2.key"),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())],
+        "name": "box2",
+        "worker_key": commonty_storage_net::wire::hex(&worker),
+    }))
+    .unwrap();
+    let r = Repairer::new(&cfg, &w.boxes[2].key, w.boxes[2].disk.clone()).unwrap().with_listed(own.clone());
+    assert!(own.book().records.is_empty());
+    // up to two boxes asked, each answering the same record: taken once
+    assert_eq!(r.pull_book(), 1);
+    assert_eq!(own.book(), book);
+    assert_eq!(r.pull_book(), 0, "nothing newer the second time");
+    // the list now carries where box 1 answers, from the book
+    assert_eq!(own.boxes().iter().find(|b| b.key == k1).unwrap().addrs, addrs);
 }

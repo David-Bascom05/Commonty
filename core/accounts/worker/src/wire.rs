@@ -7,6 +7,7 @@
 // keys (fleet.json, SSH keys) sign for it, with an SSH signature (`ssh`), and
 // only invites. The rules let it invite only before the first account.
 
+use crate::closing;
 use crate::sshsig;
 use commonty_accounts_core::policy;
 use commonty_accounts_core::log::{Action, Entry, Key};
@@ -59,6 +60,11 @@ pub enum Kind {
     // a member's invite of a guest, and a guest closing its account (games.md, Guests)
     InviteGuest,
     Close,
+    // an account closed by its recovery key, restored within the 90 days,
+    // and expired after them (closing.rs)
+    CloseAccount,
+    RestoreAccount,
+    ExpireAccount,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -87,6 +93,9 @@ pub const KINDS: &[Kind] = &[
     Kind::Found,
     Kind::InviteGuest,
     Kind::Close,
+    Kind::CloseAccount,
+    Kind::RestoreAccount,
+    Kind::ExpireAccount,
 ];
 
 impl Kind {
@@ -123,6 +132,9 @@ impl Kind {
             Kind::Found => "found",
             Kind::InviteGuest => "invite-guest",
             Kind::Close => "close",
+            Kind::CloseAccount => "close-account",
+            Kind::RestoreAccount => "restore-account",
+            Kind::ExpireAccount => "expire-account",
         }
     }
 
@@ -156,6 +168,9 @@ impl Kind {
             Kind::Found => 32,
             Kind::InviteGuest => 33,
             Kind::Close => 34,
+            Kind::CloseAccount => 43,
+            Kind::RestoreAccount => 44,
+            Kind::ExpireAccount => 45,
         }
     }
 
@@ -165,6 +180,11 @@ impl Kind {
                 policy::Change::Ban { .. } => Kind::Ban,
                 policy::Change::Extend { .. } => Kind::ExtendExport,
                 policy::Change::Purge { .. } => Kind::Purge,
+            },
+            Act::Closing(e) => match e.change {
+                closing::Change::Close => Kind::CloseAccount,
+                closing::Change::Restore => Kind::RestoreAccount,
+                closing::Change::Expire => Kind::ExpireAccount,
             },
             Act::Names(e) => match &e.action {
                 Action::Claim(_) => Kind::Claim,
@@ -202,6 +222,7 @@ impl Kind {
 #[derive(Clone, Debug)]
 pub enum Act {
     Policy(policy::Entry),
+    Closing(closing::Entry),
     Names(Entry),
     SignIn(Step),
 }
@@ -211,6 +232,7 @@ impl Act {
     pub fn signer(&self) -> Key {
         match self {
             Act::Policy(e) => e.signer,
+            Act::Closing(e) => e.account,
             Act::Names(e) => e.signer,
             Act::SignIn(s) => s.account,
         }
@@ -219,6 +241,7 @@ impl Act {
     pub fn seq(&self) -> u64 {
         match self {
             Act::Policy(e) => e.seq,
+            Act::Closing(e) => e.seq,
             Act::Names(e) => e.seq,
             Act::SignIn(s) => s.seq,
         }
@@ -319,7 +342,15 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
         return Err(Malformed::Action);
     }
     let signer = hex32(&s.signer)?;
+    let expiry = kind == Kind::ExpireAccount;
     let sig = match &s.ssh {
+        // an expiry is nobody's: the rules take it by the log's time alone
+        _ if expiry => {
+            if !s.signature.is_empty() || s.by.is_some() || s.ssh.is_some() {
+                return Err(Malformed::Signature);
+            }
+            Sig::Ed([0; 64])
+        }
         Some(armour) => {
             if !s.signature.is_empty() || s.by.is_some() {
                 return Err(Malformed::Signature);
@@ -365,6 +396,16 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
                 _ => policy::Change::Purge { at: time },
             };
             Act::Policy(policy::Entry { signer, target: key(&s.key)?, seq: s.seq, change })
+        }
+        Kind::CloseAccount | Kind::RestoreAccount | Kind::ExpireAccount => {
+            none(&s.name)?;
+            none(&s.key)?;
+            let change = match kind {
+                Kind::CloseAccount => closing::Change::Close,
+                Kind::RestoreAccount => closing::Change::Restore,
+                _ => closing::Change::Expire,
+            };
+            Act::Closing(closing::Entry { account: signer, by, seq: s.seq, change, at })
         }
         Kind::Heartbeat | Kind::Close => {
             none(&s.name)?;
@@ -639,6 +680,8 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
             let time = match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline };
             b.extend_from_slice(&time.to_be_bytes());
         }
+        // the header says it all: the account, who signs, the number, the kind
+        Act::Closing(_) => {}
         Act::Names(e) => match &e.action {
             Action::Claim(n) | Action::Rename(n) => {
                 b.push(n.bytes().len() as u8);
@@ -816,6 +859,7 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
             s.key = Some(hex::encode(e.target));
             s.policy_time = Some(match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline });
         }
+        Act::Closing(_) => {}
         Act::Names(e) => match &e.action {
             Action::Claim(n) | Action::Rename(n) => {
                 s.name = Some(String::from_utf8_lossy(n.bytes()).into_owned())
@@ -856,6 +900,8 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
         },
     }
     match sig {
+        // an expiry is signed by nobody
+        Sig::Ed(_) if matches!(act, Act::Closing(e) if e.change == closing::Change::Expire) => {}
         Sig::Ed(sig) => {
             s.signature = hex::encode(sig);
             if *by != act.signer() {
@@ -911,6 +957,13 @@ pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
             return false;
         }
     }
+    // an expiry carries no signature and gives nobody anything: the rules
+    // take it only once the log's time is past the account's deadline
+    if let Act::Closing(e) = &p.act {
+        if e.change == closing::Change::Expire {
+            return p.by == e.account && p.proofs.is_empty() && p.sig == Sig::Ed([0; 64]);
+        }
+    }
     let msg = signed_bytes(owner, &p.act, &p.by);
     match &p.sig {
         Sig::Ed(signature) => ed_ok(&p.by, &msg, signature),
@@ -923,6 +976,7 @@ pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
 fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
     let named: Vec<Key> = match &p.act {
         Act::Policy(e) => vec![e.target],
+        Act::Closing(_) => vec![],
         Act::Names(e) => match &e.action {
             Action::Invite(k)
             | Action::RequestInvite(k)

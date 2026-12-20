@@ -82,6 +82,30 @@ impl Folder {
         Ok(())
     }
 
+    /// A new file to write as it comes, replacing a plain file of that name;
+    /// a link at the name is refused.
+    pub fn create(&self, rel: &str) -> std::io::Result<cap_std::fs::File> {
+        let p = check(rel)?;
+        match self.dir.symlink_metadata(p) {
+            Ok(m) if !m.is_file() => return Err(refused("not a plain file")),
+            Ok(_) => self.dir.remove_file(p)?,
+            Err(_) => {}
+        }
+        if let Some(d) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+            self.dir.create_dir_all(d)?;
+        }
+        self.dir.open_with(p, OpenOptions::new().write(true).read(true).create_new(true))
+    }
+
+    /// A plain file opened as it is, to read or add to; never a link.
+    pub fn open_file(&self, rel: &str, append: bool) -> std::io::Result<cap_std::fs::File> {
+        let p = check(rel)?;
+        if !self.dir.symlink_metadata(p)?.is_file() {
+            return Err(refused("not a plain file"));
+        }
+        self.dir.open_with(p, OpenOptions::new().read(true).append(append))
+    }
+
     pub fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
         let (f, t) = (check(from)?, check(to)?);
         if let Some(d) = t.parent().filter(|d| !d.as_os_str().is_empty()) {

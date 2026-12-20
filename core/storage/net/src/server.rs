@@ -160,7 +160,7 @@ pub fn prefix_ok(prefix: &str) -> bool {
 
 fn shape_ok(req: &Request) -> bool {
     match req.op {
-        Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
+        Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
         Op::List | Op::ListPage => prefix_ok(&req.name),
         _ => name_ok(&req.name),
     }
@@ -646,7 +646,7 @@ impl PieceServer {
                         | Op::RetentionCapability | Op::ProtectionState | Op::RetentionAuthority | Op::RecoveryReceipt | Op::CapacityGrant | Op::ChargedUsage | Op::RetirementProof | Op::ProtectionReceipt => Purpose::ReadExisting,
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
-                    Op::Free | Op::Binding | Op::Disks => Purpose::CredentialMaintenance,
+                    Op::Free | Op::Binding | Op::Disks | Op::Reach => Purpose::CredentialMaintenance,
                     Op::Put | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
@@ -660,7 +660,7 @@ impl PieceServer {
         }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
-        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) && !join;
+        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::RetentionAuthority | Op::RetentionCapability) && !join;
         if outside && owner.is_none_or(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
@@ -684,6 +684,16 @@ impl PieceServer {
         }
         if !allowed(role, req.op, inner, &req.name) {
             return Answer::status(Status::Refused, "not allowed");
+        }
+        // where the fleet's boxes answer, as each signed it, sealed to the
+        // asker's one-time key: to the boxes of the list and members'
+        // devices, never the Worker (docs/design/addresses.md, Reach records)
+        if req.op == Op::Reach {
+            let book = self.listed.as_ref().map(|l| l.book()).unwrap_or_default();
+            return match crate::reach::sealed_answer(&book, &req.body) {
+                Some(sealed) => Answer::ok(sealed),
+                None => Answer::status(Status::Bad, "the body is the asker's one-time key"),
+            };
         }
         if req.op == Op::Binding {
             return match &self.binding {
@@ -830,7 +840,7 @@ impl PieceServer {
             Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
             Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -1264,6 +1274,9 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
     let data = under("pieces") || under("stripes") || under("receipts");
     match (role, op) {
         (Role::Owner, _) => true,
+        // the reach book: boxes of the list; never the Worker, never a stranger
+        (Role::Peer, Op::Reach) => true,
+        (_, Op::Reach) => false,
         (_, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) => true,
         (_, Op::Spot) => under("stripes"),
         // a box reads its siblings' keep records, to refuse an older one of its own

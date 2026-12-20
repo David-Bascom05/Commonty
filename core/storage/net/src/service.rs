@@ -181,6 +181,8 @@ pub struct Repairer {
     // the owners an admin removed, and where the box learns of them
     pub removed: Arc<Removed>,
     pub users: Option<Arc<UsersLog>>,
+    // accounts their owners closed, erased here after 90 days of signed time
+    pub closures: Option<Arc<crate::closed::Closures>>,
     // this box's other disks: each one's place and store, None while it is
     // down (commonty_storage_core::disks)
     pub own_disks: Vec<(u64, Option<Arc<dyn PieceStore>>)>,
@@ -313,6 +315,10 @@ impl Repairer {
             removed: Arc::new(Removed::load(cfg.state(), cfg.removed_grace)?),
             peers: Arc::new(crate::resource::PeerCache::default()),
             users: cfg.users_log()?.map(Arc::new),
+            closures: match cfg.users {
+                Some(_) => Some(Arc::new(crate::closed::Closures::load(&cfg.data, cfg.time_policy(), Box::new(crate::closed::Roughtime))?)),
+                None => None,
+            },
             own_disks: Vec::new(),
             peer_ways,
             own_key: Arc::new(key.clone()),
@@ -423,6 +429,31 @@ impl Repairer {
 
     // No local grace timer authorizes deletion. A terminal purge in the same
     // ordered log as extensions cannot be followed by an accepted extension.
+    // Closed accounts (closed.rs): noted when first seen, erased from this
+    // disk once the log holds the expiry and signed time says 90 days passed
+    pub fn erase_closed(&self) -> u64 {
+        let (Some(users), Some(c)) = (&self.users, &self.closures) else { return 0 };
+        let closed = match users.closures() {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("closed: the users log, not read: {e}");
+                return 0;
+            }
+        };
+        match c.pass(&self.cfg.data, &closed) {
+            Ok(n) => {
+                if n > 0 {
+                    eprintln!("closed: a closed account's space erased, {n} bytes");
+                }
+                n
+            }
+            Err(e) => {
+                eprintln!("closed: {e}");
+                0
+            }
+        }
+    }
+
     pub fn erase_removed(&self) -> u64 {
         let Some(users) = &self.users else { return 0 };
         let decisions = match users.purges() {
@@ -548,6 +579,38 @@ impl Repairer {
         Fleet { places, stores }
     }
 
+    // The reach book from up to two other boxes of the list, picked at
+    // random, merged into this box's (docs/design/addresses.md, Reach
+    // records): over the transport or a shared network where the book
+    // already says how, else through the Cloudflare relay, sealed. Returns
+    // how many records were newer.
+    pub fn pull_book(&self) -> usize {
+        let (Some(listed), Ok(Some(worker))) = (&self.listed, self.cfg.worker_key()) else {
+            return 0;
+        };
+        let me = self.own_key.verifying_key().to_bytes();
+        let mut others: Vec<_> = listed.boxes().into_iter().filter(|b| b.key != me).collect();
+        let mut taken = 0;
+        for _ in 0..2 {
+            if others.is_empty() {
+                break;
+            }
+            let mut r = [0u8; 8];
+            let _ = getrandom::getrandom(&mut r);
+            let b = others.swap_remove((u64::from_le_bytes(r) % others.len() as u64) as usize);
+            let routes = routes_to(&self.cfg, self.link.is_some(), &b.key, &b.addrs);
+            let mut store = RemoteStore::new(b.key, self.own_key.clone(), routes);
+            if let Some(l) = &self.link {
+                store = store.with_link(l.clone());
+            }
+            match crate::reach::ask(&store, &worker) {
+                Ok(book) => taken += listed.take_book(book),
+                Err(e) => eprintln!("reach book: not from {}: {e}", b.name),
+            }
+        }
+        taken
+    }
+
     // tells the Worker which network key is this box's, once it takes it,
     // and again whenever the addresses it answers on change
     pub fn bind(&self) {
@@ -568,7 +631,11 @@ impl Repairer {
             return;
         }
         match w.bind(&self.cfg.name, *at, sig, &addrs, relay.as_ref()) {
-            Ok(_) => {
+            Ok(own) => {
+                // this box's own record, for the book it hands out
+                if let Some(listed) = &self.listed {
+                    listed.take_own(own);
+                }
                 self.bound.store(true, Ordering::Relaxed);
                 *self.told.lock().unwrap_or_else(|e| e.into_inner()) = Some((addrs, relay, t));
             }
@@ -723,6 +790,7 @@ impl Repairer {
             }
         }
         self.erase_removed();
+        self.erase_closed();
         r
     }
 }

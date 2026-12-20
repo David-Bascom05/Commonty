@@ -538,7 +538,7 @@ once; each service says what its rungs mean and checks them at its edge.
 - Removing a person from the organisation, or their leaving, takes away
   their role, every grant and every team at once.
 - Ownership passes on by itself when no owner is left: the last owner's
-  account closed (after its 30 days), or no owner signed in for a year. It goes
+  account closed (after its 90 days), or no owner signed in for a year. It goes
   to the active admin who has been one longest, else the active member who has
   been one longest, never a guest or someone with grants only; with nobody
   active, the organisation closes as an account does (everyone may keep a
@@ -575,19 +575,102 @@ once; each service says what its rungs mean and checks them at its edge.
 
 ## Closing an account
 
-- The account's files and repositories are kept 30 days, then deleted for
-  good. Until then it can be cancelled from any of its devices, everything can
-  be downloaded at once, and any file, folder or repository can be handed to
-  someone.
-- Everyone it shared with is told what will go and when, and can keep a copy:
-  it becomes theirs and counts against their own limit. A copy gives nobody a
-  key they did not have.
-- Each service sets what happens to what was shared by default: copied to the
-  people it was shared with, handed to someone, offered, or deleted. The person
-  closing the account can change it for anything.
-- Contributions to other people's things (commits, comments) stay with those
-  things, under the old username.
-- The username stays reserved for good.
+Decided with David 2026-12-19 (for the privacy policy); built
+(`core/accounts/worker/src/closing.rs`, `core/storage/net/src/closed.rs`,
+the app's Settings, Account).
+
+- The owner closes the account in the app: Settings, Account, Close
+  account, which says what follows. For 90 days (`CLOSE_SECONDS`) they can
+  still restore it or download everything in it, from any of their devices.
+  After 90 days every piece of their data on every box is erased for good,
+  and every record about them that can be erased is.
+- Only the recovery key closes an account (chosen 2026-12-19). A device, a
+  passkey, a security key or a password never does, so a stolen device or a
+  guessed password cannot close an account for good. Someone who lost the
+  recovery key replaces it first the way a lost key always is (a device
+  asks, a week of log time every device can call off, an "Is this you?"
+  mail: Losing things), then closes with the new one: the device path is the
+  lost-key path with its wait, not a second way to close. Why the key and
+  not a device with a wait of its own: the key is the root that already
+  decides what a device cannot (a disputed removal, a held ask), a thief
+  with only a device has no way to it, and a wait on closing would be a
+  second waiting protocol to prove where the lost-key one already is. The
+  close is mailed at once ("Your account was closed": until when it can be
+  restored) to every address that would hear of a removal (the current one,
+  those left within the week, the sign-up one), and again to the current
+  one a week before the deadline, so a closer with a stolen recovery key is
+  noticed, and any device restores the account (which takes the reminder
+  back).
+- The steps are records in the users log, each with the account's next
+  closing number, so an old close is never taken again after a restore:
+  - `close-account`, signed by the root in force. Not for the fleet's owner
+    (the fleet needs one) or a banned account (a ban's end is the
+    admins').
+  - `restore-account`, by the root or any way of the account that may grant
+    (signin::may), while the log's time is before the deadline (the close's
+    log time plus 90 days).
+  - `expire-account`, signed by nobody: the rules take it only once the
+    log's time is at or past the deadline, so it gives nobody any power. The
+    users Worker writes it itself, at the first request or alarm after the
+    deadline, and stores it before answering anything. It is final: nothing
+    restores the account after it. A closed account an admin removed
+    meanwhile still expires, and is erased then.
+- While closed the account reads and downloads what it has (Download
+  everything asks for the device again, as revoking does, then writes every
+  file, its mail and photos included, to a folder the person picks; the app
+  offers it, and its backend allows it, only while the account is closed), keeps
+  its ways in (approving a device to download on,
+  removing a stolen one) and restores itself; everything else is refused
+  wherever the checked log is read: uploads and changes at the boxes, the
+  names log, access records, shared content, jobs and computers, mail in or
+  out. Its boxes leave the fleet at once, as at a ban; restored, it adds
+  them again. Its computers go to their boxes' Trash, each box noting by
+  signed time when it heard; restored, they come back, stopped. After the
+  expiry the control Worker orders them purged once its own clock is 90
+  days past when it first saw the close, and each box purges only once
+  signed time is 90 days past its note. Signed in to a closed account, the app shows only "Your
+  account is closed", with Restore and Download everything.
+- At expiry the account leaves the members (its names stay held, as a
+  removed account's) and its ways are dropped. The users Worker erases what
+  it keeps about it: its outside addresses (after one last notice, "Your
+  account was erased", to its current address, after which the mail side
+  drops that address from Cloudflare unless another account's current,
+  sign-up or still-hearing address is the same in any case, asked again
+  when it is sent), password file, mail key,
+  guess and sequence counts, asks held from email, notices waiting, its
+  ways' MLS key packages, its Git visibility rows and its own access record.
+  Its notices still waiting go, found by the account they are about, never
+  by an address. The tables the storage Worker and the mail side read say
+  it is purged, so they drop its account chain and its mail.
+- Boxes erase its space (every piece, record and catalog: its files, their
+  history and deleted versions, its mail, its public Git copies) and what
+  other boxes sent for it, on every disk, only when both hold: the log they
+  check whole holds the expiry, and signed time says 90 days passed since
+  that box first saw the close. Signed time is what storage's retention goes
+  by (storage.md, Closing an account; storage-retention's Verifiable
+  retention time): Roughtime from the three
+  pinned independent operators, all three answering a challenge the box
+  made, their intervals overlapping, the earliest lower bound taken for now
+  and the latest upper bound for the start. The users Worker's clock and the
+  box's own clock never erase anything: a Worker that stamps time early or a
+  box whose clock jumps only makes it wait. No answer erases nothing; the
+  space waits.
+- What stays, by design, is the minimum the append-only log cannot lose:
+  the account's key and names (so nobody else can take the username and
+  pose as them), its ways' public keys and the dates of its records
+  (claims, ways, heartbeats, the close and the expiry, none carrying more
+  than the account and its number). The close and expiry add no personal
+  data to the log. Boxes keep a note that the space was erased (the
+  storage name and the close's place in the log), and the storage Worker
+  its tombstones, so a removed root is never served again. Aliases stay
+  reserved, off, as the username does.
+- Everyone it shared with is told what will go and when, and can keep a
+  copy: it becomes theirs and counts against their own limit. A copy gives
+  nobody a key they did not have. (Not built yet: today what it shared
+  simply goes with it.)
+- Contributions to other people's things (commits, comments, shared
+  content in others' spaces) stay with those things, under the old
+  username.
 
 ## Privacy
 
@@ -596,9 +679,12 @@ box and a place together. Current admins have deliberate access to ownership
 for moderation, as specified below; this is an exception to the original
 owner-only privacy goal.
 
-- No box's internet address is shown to anyone. Boxes are reached through
-  Cloudflare tunnels and the relay; boxes only connect directly inside one
-  house.
+- No box's internet address is stored by any Worker, and none is shown to
+  anyone outside the fleet. Members' devices, the fleet's boxes and guests
+  with a pass learn the addresses boxes sign for themselves, from the boxes
+  ([addresses.md](addresses.md)). Cloudflare sees a box's address while it
+  is connected, like any network provider; it is never told which boxes
+  share a home or hold copies of the same thing.
 - A box's region is coarse ("US East"), never a city. A home's name is an
   opaque label.
 - Public pages never say which box served them or whose it is.
@@ -811,6 +897,15 @@ Built:
   Worker can see. Nor time: a member's records are written from their
   device's address, and all sealed again together after a revoke
   (proofs/model/README.md).
+- Closing an account (Closing an account): the three records and their
+  rules (`closing.rs`), the users Worker's expiry and what it erases, the
+  closed and erased notices (mail Worker `account-closed`,
+  `account-erased`), the boxes' erasure by signed time (storage's
+  `closed.rs`, `time_evidence.rs`), and the app's Close account, closed
+  screen and Download everything. Tested in the rules, at the users Worker
+  (`only_the_recovery_key_closes...`, `after_ninety_days...`,
+  `an_early_expiry_breaks_the_log`), on the boxes (`closed.rs`) and end to
+  end (`app/tauri/src/e2e_close.rs`). Not proved in Lean.
 - Proofs of items 1, 2, 3, 7 and 8, and of the sign-in rules: a held name is
   never taken by another while held and no hold outlives 30 minutes, a key
   speaks for one account, a revoked way never speaks again, the invite's key
@@ -832,7 +927,9 @@ Not yet:
   with those features.
 - The mail side that sends the invite and new-way emails (email.md).
 - Account fields: display name, photo, email.
-- Closing an account.
+- Closing an account: told to those it shared with, and their copies;
+  the control Worker's records of its game servers' placements and quota
+  counts; the Git box's kept access records (`<state>/kept/`).
 - Organisations in the app: on since 2026-12-07 (`ORGANISATIONS` in
   app/tauri/src/org.rs; the users Worker's access, content and /v1/mls
   routes, `orgs::ROUTES`, `mls::ROUTES`), once boxes stopped learning who
@@ -884,7 +981,8 @@ Not yet:
   sent with an account it would say whose the record is. Meanwhile new
   slots are rationed per sender only (16 a day from one IPv4 address or
   IPv6 /56, the place the rest of storage counts as one, so rotating /64s
-  gains nothing; spent only on a slot taken), with no count of everyone
+  gains nothing; spent only on a slot taken; counted in the object's memory
+  only, never written, so an eviction starts the day again), with no count of everyone
   together that one sender could use up. There are at most four slots per
   box and 64 more. A slot is proven once written again a day or more after
   it was made (members' devices write each of theirs again daily); with
