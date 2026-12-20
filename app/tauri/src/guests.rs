@@ -163,9 +163,10 @@ impl Device {
         held.guests.iter().find(|g| &g.key == account).map(|g| g.name.clone()).or_else(|| self.bound().map(|b| b.username)).unwrap_or_default()
     }
 
+    // a name the shown state lacks (a guest who signed up since) is read afresh, once
     fn username_of(&self, k: &Key) -> Option<String> {
-        let st = self.users().ok()?.display_state().0;
-        st.names.accounts.iter().find(|a| &a.key == k).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
+        let find = |st: &commonty_accounts_worker::service::State| st.names.accounts.iter().find(|a| &a.key == k).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned());
+        find(&self.users().ok()?.display_state().0).or_else(|| find(&self.fresh_state().ok()?))
     }
 
     /// A server's guests, by the ledger this device holds
