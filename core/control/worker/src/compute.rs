@@ -704,7 +704,8 @@ impl Computers {
                         // the sizes before are what its box keeps: put back
                         // (never more than was charged meanwhile, the larger
                         // of both, so nothing needs admitting again)
-                        "resize" => {
+                        // an unknown outcome keeps both sizes held
+                        "resize" if !d.unknown => {
                             if let Some(b) = k.resizing.take() {
                                 k.res = b.res;
                                 k.root_bytes = b.root_bytes;
