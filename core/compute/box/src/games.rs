@@ -172,6 +172,7 @@ impl Games {
     /// What an ask on a server holds, in this order: its place in the
     /// server's queue, the server's channel (waiting up to `wait`), then a
     /// place on the box, so one server's asks never take more than one
+    #[allow(clippy::type_complexity)] // three guards, dropped in reverse order
     pub fn places(&self, id: &str, wait: Duration) -> Result<(Counted<impl FnMut()>, Held, Counted<impl FnMut()>), String> {
         let queued = self.queue(id).ok_or("the server is busy")?;
         let held = self.channels.take(id, wait).ok_or("the server is busy")?;
