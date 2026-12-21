@@ -236,6 +236,8 @@ open StorageCore
 #print axioms AccountsCore.may_witness_not_asked_by_device
 #print axioms AccountsCore.may_disputed_asker_only_loses_remove
 #print axioms AccountsCore.may_finish_begun_before
+#print axioms AccountsCore.may_temporary_only_uses
+#print axioms AccountsCore.signin.temporary_way_spec
 #print axioms AccountsCore.may_ask_root_not_counted
 #print axioms AccountsCore.may_ask_own_count
 #print axioms AccountsCore.may_ask_bounded

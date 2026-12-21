@@ -11121,53 +11121,64 @@ def policy.apply
     Visibility: public -/
 @[global_simps, irreducible] def signin.PASSWORD : Std.U8 := 3#u8
 
+/-- [commonty_accounts_core::signin::TEMPORARY]
+    Source: 'core/accounts/core/src/signin.rs', lines 40:0-40:28
+    Visibility: public -/
+@[global_simps, irreducible] def signin.TEMPORARY : Std.U8 := 4#u8
+
+/-- [commonty_accounts_core::signin::TEMPORARY_LIFE]
+    Source: 'core/accounts/core/src/signin.rs', lines 41:0-41:42
+    Visibility: public -/
+@[global_simps, irreducible]
+def signin.TEMPORARY_LIFE : Result Std.U64 := 24#u64 * 3600#u64
+
 /-- [commonty_accounts_core::signin::MAX_WAYS]
-    Source: 'core/accounts/core/src/signin.rs', lines 39:0-39:31
+    Source: 'core/accounts/core/src/signin.rs', lines 44:0-44:31
     Visibility: public -/
 @[global_simps, irreducible] def signin.MAX_WAYS : Std.Usize := 32#usize
 
 /-- [commonty_accounts_core::signin::MAX_KEYS]
-    Source: 'core/accounts/core/src/signin.rs', lines 44:0-44:32
+    Source: 'core/accounts/core/src/signin.rs', lines 49:0-49:32
     Visibility: public -/
 @[global_simps, irreducible] def signin.MAX_KEYS : Std.Usize := 256#usize
 
 /-- [commonty_accounts_core::signin::MAX_ADDS]
-    Source: 'core/accounts/core/src/signin.rs', lines 45:0-45:30
+    Source: 'core/accounts/core/src/signin.rs', lines 50:0-50:30
     Visibility: public -/
 @[global_simps, irreducible] def signin.MAX_ADDS : Std.U64 := 256#u64
 
 /-- [commonty_accounts_core::signin::MAX_ROTATIONS]
-    Source: 'core/accounts/core/src/signin.rs', lines 49:0-49:34
+    Source: 'core/accounts/core/src/signin.rs', lines 54:0-54:34
     Visibility: public -/
 @[global_simps, irreducible] def signin.MAX_ROTATIONS : Std.U64 := 32#u64
 
 /-- [commonty_accounts_core::signin::WAIT]
-    Source: 'core/accounts/core/src/signin.rs', lines 54:0-54:36
+    Source: 'core/accounts/core/src/signin.rs', lines 59:0-59:36
     Visibility: public -/
 @[global_simps, irreducible]
 def signin.WAIT : Result Std.U64 := do let i ← 7#u64 * 24#u64
                                        i * 3600#u64
 
 /-- [commonty_accounts_core::signin::ASK_EVERY]
-    Source: 'core/accounts/core/src/signin.rs', lines 56:0-56:32
+    Source: 'core/accounts/core/src/signin.rs', lines 61:0-61:32
     Visibility: public -/
 @[global_simps, irreducible] def signin.ASK_EVERY : Std.U64 := 3600#u64
 
 /-- [commonty_accounts_core::signin::DAY]
-    Source: 'core/accounts/core/src/signin.rs', lines 59:0-59:31
+    Source: 'core/accounts/core/src/signin.rs', lines 64:0-64:31
     Visibility: public -/
 @[global_simps, irreducible]
 def signin.DAY : Result Std.U64 := 24#u64 * 3600#u64
 
 /-- [commonty_accounts_core::signin::SECOND]
-    Source: 'core/accounts/core/src/signin.rs', lines 62:0-62:39
+    Source: 'core/accounts/core/src/signin.rs', lines 67:0-67:39
     Visibility: public -/
 @[global_simps, irreducible]
 def signin.SECOND : Result Std.U64 := do let i ← 14#u64 * 24#u64
                                          i * 3600#u64
 
 /-- [commonty_accounts_core::signin::ROTATION_MOST]
-    Source: 'core/accounts/core/src/signin.rs', lines 65:0-65:45
+    Source: 'core/accounts/core/src/signin.rs', lines 70:0-70:45
     Visibility: public -/
 @[global_simps, irreducible]
 def signin.ROTATION_MOST : Result Std.U64 := do
@@ -11175,14 +11186,14 @@ def signin.ROTATION_MOST : Result Std.U64 := do
   i * 3600#u64
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::AskCount}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 68:9-68:14
+    Source: 'core/accounts/core/src/signin.rs', lines 73:9-73:14
     Visibility: public -/
 def signin.AskCount.Insts.CoreCloneClone.clone
   (self : signin.AskCount) : Result signin.AskCount := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::AskCount}]
-    Source: 'core/accounts/core/src/signin.rs', lines 68:9-68:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 73:9-73:14 -/
 @[reducible]
 def signin.AskCount.Insts.CoreCloneClone : core.clone.Clone signin.AskCount
   := {
@@ -11190,7 +11201,7 @@ def signin.AskCount.Insts.CoreCloneClone : core.clone.Clone signin.AskCount
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::AskCount}]
-    Source: 'core/accounts/core/src/signin.rs', lines 68:16-68:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 73:16-73:20 -/
 @[reducible]
 def signin.AskCount.Insts.CoreMarkerCopy : core.marker.Copy signin.AskCount
   := {
@@ -11198,7 +11209,7 @@ def signin.AskCount.Insts.CoreMarkerCopy : core.marker.Copy signin.AskCount
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::AskCount}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 68:22-68:27
+    Source: 'core/accounts/core/src/signin.rs', lines 73:22-73:27
     Visibility: public -/
 def signin.AskCount.Insts.CoreFmtDebug.fmt
   (self : signin.AskCount) (f : core.fmt.Formatter) :
@@ -11211,14 +11222,14 @@ def signin.AskCount.Insts.CoreFmtDebug.fmt
     dyn1
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::AskCount}]
-    Source: 'core/accounts/core/src/signin.rs', lines 68:22-68:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 73:22-73:27 -/
 @[reducible]
 def signin.AskCount.Insts.CoreFmtDebug : core.fmt.Debug signin.AskCount := {
   fmt := signin.AskCount.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::AskCount> for commonty_accounts_core::signin::AskCount}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 68:29-68:38
+    Source: 'core/accounts/core/src/signin.rs', lines 73:29-73:38
     Visibility: public -/
 def signin.AskCount.Insts.CoreCmpPartialEqAskCount.eq
   (self : signin.AskCount) (other : signin.AskCount) : Result Bool := do
@@ -11228,7 +11239,7 @@ def signin.AskCount.Insts.CoreCmpPartialEqAskCount.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::AskCount> for commonty_accounts_core::signin::AskCount}]
-    Source: 'core/accounts/core/src/signin.rs', lines 68:29-68:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 73:29-73:38 -/
 @[reducible]
 impl_def signin.AskCount.Insts.CoreCmpPartialEqAskCount : core.cmp.PartialEq
   signin.AskCount signin.AskCount := {
@@ -11238,21 +11249,21 @@ impl_def signin.AskCount.Insts.CoreCmpPartialEqAskCount : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::AskCount}]
-    Source: 'core/accounts/core/src/signin.rs', lines 68:29-68:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 73:29-73:38 -/
 @[reducible]
 def signin.AskCount.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.AskCount := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::AskCount}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 68:40-68:42
+    Source: 'core/accounts/core/src/signin.rs', lines 73:40-73:42
     Visibility: public -/
 def signin.AskCount.Insts.CoreCmpEq.assert_fields_are_eq
   (self : signin.AskCount) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::AskCount}]
-    Source: 'core/accounts/core/src/signin.rs', lines 68:40-68:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 73:40-73:42 -/
 @[reducible]
 def signin.AskCount.Insts.CoreCmpEq : core.cmp.Eq signin.AskCount := {
   partialEqInst := signin.AskCount.Insts.CoreCmpPartialEqAskCount
@@ -11260,28 +11271,28 @@ def signin.AskCount.Insts.CoreCmpEq : core.cmp.Eq signin.AskCount := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Pending}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 75:9-75:14
+    Source: 'core/accounts/core/src/signin.rs', lines 80:9-80:14
     Visibility: public -/
 def signin.Pending.Insts.CoreCloneClone.clone
   (self : signin.Pending) : Result signin.Pending := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Pending}]
-    Source: 'core/accounts/core/src/signin.rs', lines 75:9-75:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 80:9-80:14 -/
 @[reducible]
 def signin.Pending.Insts.CoreCloneClone : core.clone.Clone signin.Pending := {
   clone := signin.Pending.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::Pending}]
-    Source: 'core/accounts/core/src/signin.rs', lines 75:16-75:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 80:16-80:20 -/
 @[reducible]
 def signin.Pending.Insts.CoreMarkerCopy : core.marker.Copy signin.Pending := {
   cloneInst := signin.Pending.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Pending}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 75:22-75:27
+    Source: 'core/accounts/core/src/signin.rs', lines 80:22-80:27
     Visibility: public -/
 def signin.Pending.Insts.CoreFmtDebug.fmt
   (self : signin.Pending) (f : core.fmt.Formatter) :
@@ -11301,14 +11312,14 @@ def signin.Pending.Insts.CoreFmtDebug.fmt
     "Pending key since by wait contestable disputed") s
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Pending}]
-    Source: 'core/accounts/core/src/signin.rs', lines 75:22-75:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 80:22-80:27 -/
 @[reducible]
 def signin.Pending.Insts.CoreFmtDebug : core.fmt.Debug signin.Pending := {
   fmt := signin.Pending.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Pending> for commonty_accounts_core::signin::Pending}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 75:29-75:38
+    Source: 'core/accounts/core/src/signin.rs', lines 80:29-80:38
     Visibility: public -/
 def signin.Pending.Insts.CoreCmpPartialEqPending.eq
   (self : signin.Pending) (other : signin.Pending) : Result Bool := do
@@ -11334,7 +11345,7 @@ def signin.Pending.Insts.CoreCmpPartialEqPending.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Pending> for commonty_accounts_core::signin::Pending}]
-    Source: 'core/accounts/core/src/signin.rs', lines 75:29-75:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 80:29-80:38 -/
 @[reducible]
 impl_def signin.Pending.Insts.CoreCmpPartialEqPending : core.cmp.PartialEq
   signin.Pending signin.Pending := {
@@ -11344,21 +11355,21 @@ impl_def signin.Pending.Insts.CoreCmpPartialEqPending : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::Pending}]
-    Source: 'core/accounts/core/src/signin.rs', lines 75:29-75:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 80:29-80:38 -/
 @[reducible]
 def signin.Pending.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.Pending := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Pending}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 75:40-75:42
+    Source: 'core/accounts/core/src/signin.rs', lines 80:40-80:42
     Visibility: public -/
 def signin.Pending.Insts.CoreCmpEq.assert_fields_are_eq
   (self : signin.Pending) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Pending}]
-    Source: 'core/accounts/core/src/signin.rs', lines 75:40-75:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 80:40-80:42 -/
 @[reducible]
 def signin.Pending.Insts.CoreCmpEq : core.cmp.Eq signin.Pending := {
   partialEqInst := signin.Pending.Insts.CoreCmpPartialEqPending
@@ -11366,28 +11377,28 @@ def signin.Pending.Insts.CoreCmpEq : core.cmp.Eq signin.Pending := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::RootAsk}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 96:9-96:14
+    Source: 'core/accounts/core/src/signin.rs', lines 101:9-101:14
     Visibility: public -/
 def signin.RootAsk.Insts.CoreCloneClone.clone
   (self : signin.RootAsk) : Result signin.RootAsk := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::RootAsk}]
-    Source: 'core/accounts/core/src/signin.rs', lines 96:9-96:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 101:9-101:14 -/
 @[reducible]
 def signin.RootAsk.Insts.CoreCloneClone : core.clone.Clone signin.RootAsk := {
   clone := signin.RootAsk.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::RootAsk}]
-    Source: 'core/accounts/core/src/signin.rs', lines 96:16-96:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 101:16-101:20 -/
 @[reducible]
 def signin.RootAsk.Insts.CoreMarkerCopy : core.marker.Copy signin.RootAsk := {
   cloneInst := signin.RootAsk.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::RootAsk}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 96:22-96:27
+    Source: 'core/accounts/core/src/signin.rs', lines 101:22-101:27
     Visibility: public -/
 def signin.RootAsk.Insts.CoreFmtDebug.fmt
   (self : signin.RootAsk) (f : core.fmt.Formatter) :
@@ -11405,14 +11416,14 @@ def signin.RootAsk.Insts.CoreFmtDebug.fmt
     "RootAsk new by since old") dyn dyn1 dyn2 dyn3
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::RootAsk}]
-    Source: 'core/accounts/core/src/signin.rs', lines 96:22-96:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 101:22-101:27 -/
 @[reducible]
 def signin.RootAsk.Insts.CoreFmtDebug : core.fmt.Debug signin.RootAsk := {
   fmt := signin.RootAsk.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::RootAsk> for commonty_accounts_core::signin::RootAsk}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 96:29-96:38
+    Source: 'core/accounts/core/src/signin.rs', lines 101:29-101:38
     Visibility: public -/
 def signin.RootAsk.Insts.CoreCmpPartialEqRootAsk.eq
   (self : signin.RootAsk) (other : signin.RootAsk) : Result Bool := do
@@ -11435,7 +11446,7 @@ def signin.RootAsk.Insts.CoreCmpPartialEqRootAsk.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::RootAsk> for commonty_accounts_core::signin::RootAsk}]
-    Source: 'core/accounts/core/src/signin.rs', lines 96:29-96:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 101:29-101:38 -/
 @[reducible]
 impl_def signin.RootAsk.Insts.CoreCmpPartialEqRootAsk : core.cmp.PartialEq
   signin.RootAsk signin.RootAsk := {
@@ -11445,21 +11456,21 @@ impl_def signin.RootAsk.Insts.CoreCmpPartialEqRootAsk : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::RootAsk}]
-    Source: 'core/accounts/core/src/signin.rs', lines 96:29-96:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 101:29-101:38 -/
 @[reducible]
 def signin.RootAsk.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.RootAsk := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::RootAsk}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 96:40-96:42
+    Source: 'core/accounts/core/src/signin.rs', lines 101:40-101:42
     Visibility: public -/
 def signin.RootAsk.Insts.CoreCmpEq.assert_fields_are_eq
   (self : signin.RootAsk) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::RootAsk}]
-    Source: 'core/accounts/core/src/signin.rs', lines 96:40-96:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 101:40-101:42 -/
 @[reducible]
 def signin.RootAsk.Insts.CoreCmpEq : core.cmp.Eq signin.RootAsk := {
   partialEqInst := signin.RootAsk.Insts.CoreCmpPartialEqRootAsk
@@ -11467,28 +11478,28 @@ def signin.RootAsk.Insts.CoreCmpEq : core.cmp.Eq signin.RootAsk := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Way}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 105:9-105:14
+    Source: 'core/accounts/core/src/signin.rs', lines 110:9-110:14
     Visibility: public -/
 def signin.Way.Insts.CoreCloneClone.clone
   (self : signin.Way) : Result signin.Way := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Way}]
-    Source: 'core/accounts/core/src/signin.rs', lines 105:9-105:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 110:9-110:14 -/
 @[reducible]
 def signin.Way.Insts.CoreCloneClone : core.clone.Clone signin.Way := {
   clone := signin.Way.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::Way}]
-    Source: 'core/accounts/core/src/signin.rs', lines 105:16-105:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 110:16-110:20 -/
 @[reducible]
 def signin.Way.Insts.CoreMarkerCopy : core.marker.Copy signin.Way := {
   cloneInst := signin.Way.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Way}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 105:22-105:27
+    Source: 'core/accounts/core/src/signin.rs', lines 110:22-110:27
     Visibility: public -/
 def signin.Way.Insts.CoreFmtDebug.fmt
   (self : signin.Way) (f : core.fmt.Formatter) :
@@ -11501,14 +11512,14 @@ def signin.Way.Insts.CoreFmtDebug.fmt
     dyn1
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Way}]
-    Source: 'core/accounts/core/src/signin.rs', lines 105:22-105:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 110:22-110:27 -/
 @[reducible]
 def signin.Way.Insts.CoreFmtDebug : core.fmt.Debug signin.Way := {
   fmt := signin.Way.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Way> for commonty_accounts_core::signin::Way}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 105:29-105:38
+    Source: 'core/accounts/core/src/signin.rs', lines 110:29-110:38
     Visibility: public -/
 def signin.Way.Insts.CoreCmpPartialEqWay.eq
   (self : signin.Way) (other : signin.Way) : Result Bool := do
@@ -11519,7 +11530,7 @@ def signin.Way.Insts.CoreCmpPartialEqWay.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Way> for commonty_accounts_core::signin::Way}]
-    Source: 'core/accounts/core/src/signin.rs', lines 105:29-105:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 110:29-110:38 -/
 @[reducible]
 impl_def signin.Way.Insts.CoreCmpPartialEqWay : core.cmp.PartialEq signin.Way
   signin.Way := {
@@ -11529,29 +11540,115 @@ impl_def signin.Way.Insts.CoreCmpPartialEqWay : core.cmp.PartialEq signin.Way
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::Way}]
-    Source: 'core/accounts/core/src/signin.rs', lines 105:29-105:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 110:29-110:38 -/
 @[reducible]
 def signin.Way.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.Way := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Way}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 105:40-105:42
+    Source: 'core/accounts/core/src/signin.rs', lines 110:40-110:42
     Visibility: public -/
 def signin.Way.Insts.CoreCmpEq.assert_fields_are_eq
   (self : signin.Way) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Way}]
-    Source: 'core/accounts/core/src/signin.rs', lines 105:40-105:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 110:40-110:42 -/
 @[reducible]
 def signin.Way.Insts.CoreCmpEq : core.cmp.Eq signin.Way := {
   partialEqInst := signin.Way.Insts.CoreCmpPartialEqWay
   assert_fields_are_eq := signin.Way.Insts.CoreCmpEq.assert_fields_are_eq
 }
 
+/-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Temporary}::clone]:
+    Source: 'core/accounts/core/src/signin.rs', lines 117:9-117:14
+    Visibility: public -/
+def signin.Temporary.Insts.CoreCloneClone.clone
+  (self : signin.Temporary) : Result signin.Temporary := do
+  ok self
+
+/-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Temporary}]
+    Source: 'core/accounts/core/src/signin.rs', lines 117:9-117:14 -/
+@[reducible]
+def signin.Temporary.Insts.CoreCloneClone : core.clone.Clone signin.Temporary
+  := {
+  clone := signin.Temporary.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::Temporary}]
+    Source: 'core/accounts/core/src/signin.rs', lines 117:16-117:20 -/
+@[reducible]
+def signin.Temporary.Insts.CoreMarkerCopy : core.marker.Copy signin.Temporary
+  := {
+  cloneInst := signin.Temporary.Insts.CoreCloneClone
+}
+
+/-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Temporary}::fmt]:
+    Source: 'core/accounts/core/src/signin.rs', lines 117:22-117:27
+    Visibility: public -/
+def signin.Temporary.Insts.CoreFmtDebug.fmt
+  (self : signin.Temporary) (f : core.fmt.Formatter) :
+  Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+  := do
+  let dyn :=
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 32#usize core.fmt.DebugU8) self.key
+  let dyn1 := Dyn.mk _ (core.fmt.DebugShared core.fmt.DebugU64) self.until
+  core.fmt.Formatter.debug_struct_field2_finish f (toStr "Temporary key until")
+    dyn dyn1
+
+/-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Temporary}]
+    Source: 'core/accounts/core/src/signin.rs', lines 117:22-117:27 -/
+@[reducible]
+def signin.Temporary.Insts.CoreFmtDebug : core.fmt.Debug signin.Temporary := {
+  fmt := signin.Temporary.Insts.CoreFmtDebug.fmt
+}
+
+/-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Temporary> for commonty_accounts_core::signin::Temporary}::eq]:
+    Source: 'core/accounts/core/src/signin.rs', lines 117:29-117:38
+    Visibility: public -/
+def signin.Temporary.Insts.CoreCmpPartialEqTemporary.eq
+  (self : signin.Temporary) (other : signin.Temporary) : Result Bool := do
+  if self.until = other.until
+  then
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 self.key
+      other.key
+  else ok false
+
+/-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Temporary> for commonty_accounts_core::signin::Temporary}]
+    Source: 'core/accounts/core/src/signin.rs', lines 117:29-117:38 -/
+@[reducible]
+impl_def signin.Temporary.Insts.CoreCmpPartialEqTemporary : core.cmp.PartialEq
+  signin.Temporary signin.Temporary := {
+  eq := signin.Temporary.Insts.CoreCmpPartialEqTemporary.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    signin.Temporary.Insts.CoreCmpPartialEqTemporary
+}
+
+/-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::Temporary}]
+    Source: 'core/accounts/core/src/signin.rs', lines 117:29-117:38 -/
+@[reducible]
+def signin.Temporary.Insts.CoreMarkerStructuralPartialEq :
+  core.marker.StructuralPartialEq signin.Temporary := {
+}
+
+/-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Temporary}::assert_fields_are_eq]:
+    Source: 'core/accounts/core/src/signin.rs', lines 117:40-117:42
+    Visibility: public -/
+def signin.Temporary.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : signin.Temporary) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Temporary}]
+    Source: 'core/accounts/core/src/signin.rs', lines 117:40-117:42 -/
+@[reducible]
+def signin.Temporary.Insts.CoreCmpEq : core.cmp.Eq signin.Temporary := {
+  partialEqInst := signin.Temporary.Insts.CoreCmpPartialEqTemporary
+  assert_fields_are_eq := signin.Temporary.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Ways}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 111:9-111:14
+    Source: 'core/accounts/core/src/signin.rs', lines 123:9-123:14
     Visibility: public -/
 def signin.Ways.Insts.CoreCloneClone.clone
   (self : signin.Ways) : Result signin.Ways := do
@@ -11583,6 +11680,9 @@ def signin.Ways.Insts.CoreCloneClone.clone
   let o ←
     core.option.Option.Insts.CoreCloneClone.clone
       signin.RootAsk.Insts.CoreCloneClone self.root_ask
+  let v7 ←
+    alloc.vec.CloneVec.clone signin.Temporary.Insts.CoreCloneClone
+      self.temporary
   ok
     {
       account := a,
@@ -11600,18 +11700,19 @@ def signin.Ways.Insts.CoreCloneClone.clone
       endorsed := v4,
       contested := v5,
       asks := v6,
-      root_ask := o
+      root_ask := o,
+      temporary := v7
     }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Ways}]
-    Source: 'core/accounts/core/src/signin.rs', lines 111:9-111:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 123:9-123:14 -/
 @[reducible]
 def signin.Ways.Insts.CoreCloneClone : core.clone.Clone signin.Ways := {
   clone := signin.Ways.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Ways}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 111:16-111:21
+    Source: 'core/accounts/core/src/signin.rs', lines 123:16-123:21
     Visibility: public -/
 def signin.Ways.Insts.CoreFmtDebug.fmt
   (self : signin.Ways) (f : core.fmt.Formatter) :
@@ -11647,27 +11748,30 @@ def signin.Ways.Insts.CoreFmtDebug.fmt
   let dyn14 :=
     Dyn.mk _ (core.fmt.DebugVec signin.AskCount.Insts.CoreFmtDebug) self.asks
   let dyn15 :=
-    Dyn.mk _ (core.fmt.DebugShared (core.option.Option.Insts.CoreFmtDebug
-      signin.RootAsk.Insts.CoreFmtDebug)) self.root_ask
+    Dyn.mk _ (core.option.Option.Insts.CoreFmtDebug
+      signin.RootAsk.Insts.CoreFmtDebug) self.root_ask
+  let dyn16 :=
+    Dyn.mk _ (core.fmt.DebugShared (core.fmt.DebugVec
+      signin.Temporary.Insts.CoreFmtDebug)) self.temporary
   let s :=
     Array.to_slice
-      (Array.make 16#usize [
+      (Array.make 17#usize [
         dyn, dyn1, dyn2, dyn3, dyn4, dyn5, dyn6, dyn7, dyn8, dyn9, dyn10,
-        dyn11, dyn12, dyn13, dyn14, dyn15
+        dyn11, dyn12, dyn13, dyn14, dyn15, dyn16
         ])
   core.fmt.Formatter.debug_struct_fields_finish f (toStr
-    "Ways account root storage ways removed last vouched pending vouched_adds other_adds rotations asked_at endorsed contested asks root_ask")
+    "Ways account root storage ways removed last vouched pending vouched_adds other_adds rotations asked_at endorsed contested asks root_ask temporary")
     s
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Ways}]
-    Source: 'core/accounts/core/src/signin.rs', lines 111:16-111:21 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 123:16-123:21 -/
 @[reducible]
 def signin.Ways.Insts.CoreFmtDebug : core.fmt.Debug signin.Ways := {
   fmt := signin.Ways.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::SignIn}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 150:9-150:14
+    Source: 'core/accounts/core/src/signin.rs', lines 164:9-164:14
     Visibility: public -/
 def signin.SignIn.Insts.CoreCloneClone.clone
   (self : signin.SignIn) : Result signin.SignIn := do
@@ -11676,14 +11780,14 @@ def signin.SignIn.Insts.CoreCloneClone.clone
   ok { accounts := v }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::SignIn}]
-    Source: 'core/accounts/core/src/signin.rs', lines 150:9-150:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 164:9-164:14 -/
 @[reducible]
 def signin.SignIn.Insts.CoreCloneClone : core.clone.Clone signin.SignIn := {
   clone := signin.SignIn.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::SignIn}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 150:16-150:21
+    Source: 'core/accounts/core/src/signin.rs', lines 164:16-164:21
     Visibility: public -/
 def signin.SignIn.Insts.CoreFmtDebug.fmt
   (self : signin.SignIn) (f : core.fmt.Formatter) :
@@ -11695,35 +11799,35 @@ def signin.SignIn.Insts.CoreFmtDebug.fmt
   core.fmt.Formatter.debug_struct_field1_finish f (toStr "SignIn accounts") dyn
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::SignIn}]
-    Source: 'core/accounts/core/src/signin.rs', lines 150:16-150:21 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 164:16-164:21 -/
 @[reducible]
 def signin.SignIn.Insts.CoreFmtDebug : core.fmt.Debug signin.SignIn := {
   fmt := signin.SignIn.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Change}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 155:9-155:14
+    Source: 'core/accounts/core/src/signin.rs', lines 169:9-169:14
     Visibility: public -/
 def signin.Change.Insts.CoreCloneClone.clone
   (self : signin.Change) : Result signin.Change := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Change}]
-    Source: 'core/accounts/core/src/signin.rs', lines 155:9-155:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 169:9-169:14 -/
 @[reducible]
 def signin.Change.Insts.CoreCloneClone : core.clone.Clone signin.Change := {
   clone := signin.Change.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::Change}]
-    Source: 'core/accounts/core/src/signin.rs', lines 155:16-155:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 169:16-169:20 -/
 @[reducible]
 def signin.Change.Insts.CoreMarkerCopy : core.marker.Copy signin.Change := {
   cloneInst := signin.Change.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Change}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 155:22-155:27
+    Source: 'core/accounts/core/src/signin.rs', lines 169:22-169:27
     Visibility: public -/
 def signin.Change.Insts.CoreFmtDebug.fmt
   (self : signin.Change) (f : core.fmt.Formatter) :
@@ -11780,35 +11884,35 @@ def signin.Change.Insts.CoreFmtDebug.fmt
       __self_01
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Change}]
-    Source: 'core/accounts/core/src/signin.rs', lines 155:22-155:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 169:22-169:27 -/
 @[reducible]
 def signin.Change.Insts.CoreFmtDebug : core.fmt.Debug signin.Change := {
   fmt := signin.Change.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Step}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 181:9-181:14
+    Source: 'core/accounts/core/src/signin.rs', lines 195:9-195:14
     Visibility: public -/
 def signin.Step.Insts.CoreCloneClone.clone
   (self : signin.Step) : Result signin.Step := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Step}]
-    Source: 'core/accounts/core/src/signin.rs', lines 181:9-181:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 195:9-195:14 -/
 @[reducible]
 def signin.Step.Insts.CoreCloneClone : core.clone.Clone signin.Step := {
   clone := signin.Step.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::Step}]
-    Source: 'core/accounts/core/src/signin.rs', lines 181:16-181:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 195:16-195:20 -/
 @[reducible]
 def signin.Step.Insts.CoreMarkerCopy : core.marker.Copy signin.Step := {
   cloneInst := signin.Step.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Step}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 181:22-181:27
+    Source: 'core/accounts/core/src/signin.rs', lines 195:22-195:27
     Visibility: public -/
 def signin.Step.Insts.CoreFmtDebug.fmt
   (self : signin.Step) (f : core.fmt.Formatter) :
@@ -11828,21 +11932,21 @@ def signin.Step.Insts.CoreFmtDebug.fmt
     "Step account by seq change proven at") s
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Step}]
-    Source: 'core/accounts/core/src/signin.rs', lines 181:22-181:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 195:22-195:27 -/
 @[reducible]
 def signin.Step.Insts.CoreFmtDebug : core.fmt.Debug signin.Step := {
   fmt := signin.Step.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::SignInRefused}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 194:9-194:14
+    Source: 'core/accounts/core/src/signin.rs', lines 208:9-208:14
     Visibility: public -/
 def signin.SignInRefused.Insts.CoreCloneClone.clone
   (self : signin.SignInRefused) : Result signin.SignInRefused := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::SignInRefused}]
-    Source: 'core/accounts/core/src/signin.rs', lines 194:9-194:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 208:9-208:14 -/
 @[reducible]
 def signin.SignInRefused.Insts.CoreCloneClone : core.clone.Clone
   signin.SignInRefused := {
@@ -11850,7 +11954,7 @@ def signin.SignInRefused.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::SignInRefused}]
-    Source: 'core/accounts/core/src/signin.rs', lines 194:16-194:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 208:16-208:20 -/
 @[reducible]
 def signin.SignInRefused.Insts.CoreMarkerCopy : core.marker.Copy
   signin.SignInRefused := {
@@ -11858,7 +11962,7 @@ def signin.SignInRefused.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::SignInRefused}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 194:22-194:27
+    Source: 'core/accounts/core/src/signin.rs', lines 208:22-208:27
     Visibility: public -/
 def signin.SignInRefused.Insts.CoreFmtDebug.fmt
   (self : signin.SignInRefused) (f : core.fmt.Formatter) :
@@ -11867,67 +11971,71 @@ def signin.SignInRefused.Insts.CoreFmtDebug.fmt
   match self with
   | signin.SignInRefused.Replayed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       0#usize
   | signin.SignInRefused.NoAccount =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       9#usize
   | signin.SignInRefused.Registered =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       19#usize
   | signin.SignInRefused.NotRegistered =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       30#usize
   | signin.SignInRefused.NotSpeaker =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       44#usize
   | signin.SignInRefused.Taken =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       55#usize
   | signin.SignInRefused.NotListed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       61#usize
   | signin.SignInRefused.Itself =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       71#usize
   | signin.SignInRefused.BadKind =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       78#usize
   | signin.SignInRefused.TooManyWays =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       86#usize
   | signin.SignInRefused.NotProven =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       98#usize
   | signin.SignInRefused.Removed =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       108#usize
   | signin.SignInRefused.Waiting =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       116#usize
   | signin.SignInRefused.TooManyRotations =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       124#usize
   | signin.SignInRefused.Held =>
     core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
-      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held")
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
       141#usize
+  | signin.SignInRefused.Temporary =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Replayed NoAccount Registered NotRegistered NotSpeaker Taken NotListed Itself BadKind TooManyWays NotProven Removed Waiting TooManyRotations Held Temporary")
+      146#usize
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::SignInRefused}]
-    Source: 'core/accounts/core/src/signin.rs', lines 194:22-194:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 208:22-208:27 -/
 @[reducible]
 def signin.SignInRefused.Insts.CoreFmtDebug : core.fmt.Debug
   signin.SignInRefused := {
@@ -11935,7 +12043,7 @@ def signin.SignInRefused.Insts.CoreFmtDebug : core.fmt.Debug
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::SignInRefused> for commonty_accounts_core::signin::SignInRefused}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 194:29-194:38
+    Source: 'core/accounts/core/src/signin.rs', lines 208:29-208:38
     Visibility: public -/
 def signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused.eq
   (self : signin.SignInRefused) (other : signin.SignInRefused) :
@@ -11946,7 +12054,7 @@ def signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::SignInRefused> for commonty_accounts_core::signin::SignInRefused}]
-    Source: 'core/accounts/core/src/signin.rs', lines 194:29-194:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 208:29-208:38 -/
 @[reducible]
 impl_def signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused :
   core.cmp.PartialEq signin.SignInRefused signin.SignInRefused := {
@@ -11956,14 +12064,14 @@ impl_def signin.SignInRefused.Insts.CoreCmpPartialEqSignInRefused :
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::SignInRefused}]
-    Source: 'core/accounts/core/src/signin.rs', lines 194:29-194:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 208:29-208:38 -/
 @[reducible]
 def signin.SignInRefused.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.SignInRefused := {
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::SignInRefused}]
-    Source: 'core/accounts/core/src/signin.rs', lines 194:40-194:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 208:40-208:42 -/
 @[reducible]
 impl_def signin.SignInRefused.Insts.CoreCmpEq : core.cmp.Eq
   signin.SignInRefused := {
@@ -11973,24 +12081,24 @@ impl_def signin.SignInRefused.Insts.CoreCmpEq : core.cmp.Eq
 }
 
 /-- [commonty_accounts_core::signin::new_sign_in]:
-    Source: 'core/accounts/core/src/signin.rs', lines 221:0-225:1
+    Source: 'core/accounts/core/src/signin.rs', lines 237:0-241:1
     Visibility: public -/
 def signin.new_sign_in : Result signin.SignIn := do
   ok { accounts := (alloc.vec.Vec.new signin.Ways) }
 
 /-- [commonty_accounts_core::signin::kind_ok]:
-    Source: 'core/accounts/core/src/signin.rs', lines 227:0-229:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 243:0-245:1 -/
 def signin.kind_ok (k : Std.U8) : Result Bool := do
-  ok (k <= signin.PASSWORD)
+  ok (k <= signin.TEMPORARY)
 
 /-- [commonty_accounts_core::signin::way_is]:
-    Source: 'core/accounts/core/src/signin.rs', lines 231:0-233:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 247:0-249:1 -/
 def signin.way_is
   (w : signin.Way) (k : Array Std.U8 32#usize) : Result Bool := do
   log.same_key w.key k
 
 /-- [commonty_accounts_core::signin::listed]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 237:4-244:1
+    Source: 'core/accounts/core/src/signin.rs', lines 253:4-260:1
     Visibility: public -/
 @[rust_loop]
 def signin.listed_loop
@@ -12010,15 +12118,47 @@ def signin.listed_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::listed]:
-    Source: 'core/accounts/core/src/signin.rs', lines 235:0-244:1
+    Source: 'core/accounts/core/src/signin.rs', lines 251:0-260:1
     Visibility: public -/
 @[reducible]
 def signin.listed
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize) : Result Bool := do
   signin.listed_loop ways k 0#usize
 
+/-- [commonty_accounts_core::signin::temporary_way]: loop 0:
+    Source: 'core/accounts/core/src/signin.rs', lines 265:4-272:1
+    Visibility: public -/
+@[rust_loop]
+def signin.temporary_way_loop
+  (ways : Slice signin.Way) (k : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  let i1 := Slice.len ways
+  if i < i1
+  then
+    let w ← Slice.index_usize ways i
+    let b ← signin.way_is w k
+    if b
+    then
+      if w.kind = signin.TEMPORARY
+      then ok true
+      else let i2 ← i + 1#usize
+           signin.temporary_way_loop ways k i2
+    else let i2 ← i + 1#usize
+         signin.temporary_way_loop ways k i2
+  else ok false
+partial_fixpoint
+
+/-- [commonty_accounts_core::signin::temporary_way]:
+    Source: 'core/accounts/core/src/signin.rs', lines 263:0-272:1
+    Visibility: public -/
+@[reducible]
+def signin.temporary_way
+  (ways : Slice signin.Way) (k : Array Std.U8 32#usize) : Result Bool := do
+  signin.temporary_way_loop ways k 0#usize
+
 /-- [commonty_accounts_core::signin::find]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 249:4-256:1
+    Source: 'core/accounts/core/src/signin.rs', lines 277:4-284:1
     Visibility: public -/
 @[rust_loop]
 def signin.find_loop
@@ -12040,7 +12180,7 @@ def signin.find_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::find]:
-    Source: 'core/accounts/core/src/signin.rs', lines 247:0-256:1
+    Source: 'core/accounts/core/src/signin.rs', lines 275:0-284:1
     Visibility: public -/
 @[reducible]
 def signin.find
@@ -12050,7 +12190,7 @@ def signin.find
   signin.find_loop s account 0#usize
 
 /-- [commonty_accounts_core::signin::speaks]:
-    Source: 'core/accounts/core/src/signin.rs', lines 259:0-261:1
+    Source: 'core/accounts/core/src/signin.rs', lines 287:0-289:1
     Visibility: public -/
 def signin.speaks
   (w : signin.Ways) («by» : Array Std.U8 32#usize) : Result Bool := do
@@ -12061,7 +12201,7 @@ def signin.speaks
        signin.listed s «by»
 
 /-- [commonty_accounts_core::signin::uses]:
-    Source: 'core/accounts/core/src/signin.rs', lines 263:0-265:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 291:0-293:1 -/
 def signin.uses
   (w : signin.Ways) (k : Array Std.U8 32#usize) : Result Bool := do
   let b ← log.same_key w.account k
@@ -12075,7 +12215,7 @@ def signin.uses
          log.contains_key s k
 
 /-- [commonty_accounts_core::signin::taken]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 270:4-277:1
+    Source: 'core/accounts/core/src/signin.rs', lines 298:4-305:1
     Visibility: public -/
 @[rust_loop]
 def signin.taken_loop
@@ -12097,7 +12237,7 @@ def signin.taken_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::taken]:
-    Source: 'core/accounts/core/src/signin.rs', lines 268:0-277:1
+    Source: 'core/accounts/core/src/signin.rs', lines 296:0-305:1
     Visibility: public -/
 @[reducible]
 def signin.taken
@@ -12105,7 +12245,7 @@ def signin.taken
   signin.taken_loop s k 0#usize
 
 /-- [commonty_accounts_core::signin::speaker_ok]:
-    Source: 'core/accounts/core/src/signin.rs', lines 281:0-291:1
+    Source: 'core/accounts/core/src/signin.rs', lines 309:0-319:1
     Visibility: public -/
 def signin.speaker_ok
   (s : signin.SignIn) (names : log.Names) (signer : Array Std.U8 32#usize)
@@ -12126,13 +12266,13 @@ def signin.speaker_ok
       signin.speaks w «by»
 
 /-- [commonty_accounts_core::signin::request_names]:
-    Source: 'core/accounts/core/src/signin.rs', lines 293:0-295:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 321:0-323:1 -/
 def signin.request_names
   (r : log.Request) (k : Array Std.U8 32#usize) : Result Bool := do
   log.same_key r.key k
 
 /-- [commonty_accounts_core::signin::asked_for]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 300:4-307:1
+    Source: 'core/accounts/core/src/signin.rs', lines 328:4-335:1
     Visibility: public -/
 @[rust_loop]
 def signin.asked_for_loop
@@ -12154,7 +12294,7 @@ def signin.asked_for_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::asked_for]:
-    Source: 'core/accounts/core/src/signin.rs', lines 298:0-307:1
+    Source: 'core/accounts/core/src/signin.rs', lines 326:0-335:1
     Visibility: public -/
 @[reducible]
 def signin.asked_for
@@ -12162,7 +12302,7 @@ def signin.asked_for
   signin.asked_for_loop names k 0#usize
 
 /-- [commonty_accounts_core::signin::has_account]:
-    Source: 'core/accounts/core/src/signin.rs', lines 324:0-326:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 352:0-354:1 -/
 def signin.has_account
   (names : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
   let s := alloc.vec.Vec.deref names.accounts
@@ -12173,7 +12313,7 @@ def signin.has_account
   ok (¬ b)
 
 /-- [commonty_accounts_core::signin::named]:
-    Source: 'core/accounts/core/src/signin.rs', lines 310:0-321:1
+    Source: 'core/accounts/core/src/signin.rs', lines 338:0-349:1
     Visibility: public -/
 def signin.named
   (names : log.Names) (k : Array Std.U8 32#usize) : Result Bool := do
@@ -12192,7 +12332,7 @@ def signin.named
       else signin.has_account names k
 
 /-- [commonty_accounts_core::signin::fresh]:
-    Source: 'core/accounts/core/src/signin.rs', lines 330:0-332:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 358:0-360:1 -/
 def signin.fresh
   (s : signin.SignIn) (names : log.Names) (k : Array Std.U8 32#usize) :
   Result Bool
@@ -12208,7 +12348,7 @@ def signin.fresh
     | some _ => ok false
 
 /-- [commonty_accounts_core::signin::free_way]:
-    Source: 'core/accounts/core/src/signin.rs', lines 336:0-338:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 364:0-366:1 -/
 def signin.free_way
   (s : signin.SignIn) (names : log.Names) (k : Array Std.U8 32#usize) :
   Result Bool
@@ -12220,7 +12360,7 @@ def signin.free_way
        ok (¬ b1)
 
 /-- [commonty_accounts_core::signin::entry_power]:
-    Source: 'core/accounts/core/src/signin.rs', lines 755:0-760:1
+    Source: 'core/accounts/core/src/signin.rs', lines 803:0-808:1
     Visibility: public -/
 def signin.entry_power (a : log.Action) : Result signin.Power := do
   match a with
@@ -12240,7 +12380,7 @@ def signin.entry_power (a : log.Action) : Result signin.Power := do
   | log.Action.Close => ok signin.Power.Grant
 
 /-- [commonty_accounts_core::signin::held_is]:
-    Source: 'core/accounts/core/src/signin.rs', lines 560:0-562:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 589:0-591:1 -/
 def signin.held_is
   (h : signin.HoldRef) (p : signin.Pending) : Result Bool := do
   let b ← log.same_key h.key p.key
@@ -12253,7 +12393,7 @@ def signin.held_is
   else ok false
 
 /-- [commonty_accounts_core::signin::is_held]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 566:4-573:1
+    Source: 'core/accounts/core/src/signin.rs', lines 595:4-602:1
     Visibility: public -/
 @[rust_loop]
 def signin.is_held_loop
@@ -12273,7 +12413,7 @@ def signin.is_held_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::is_held]:
-    Source: 'core/accounts/core/src/signin.rs', lines 564:0-573:1
+    Source: 'core/accounts/core/src/signin.rs', lines 593:0-602:1
     Visibility: public -/
 @[reducible]
 def signin.is_held
@@ -12281,7 +12421,7 @@ def signin.is_held
   signin.is_held_loop holds p 0#usize
 
 /-- [commonty_accounts_core::signin::frozen]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 614:4-621:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 643:4-650:1 -/
 @[rust_loop]
 def signin.frozen_loop
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -12301,7 +12441,7 @@ def signin.frozen_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::frozen]:
-    Source: 'core/accounts/core/src/signin.rs', lines 612:0-621:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 641:0-650:1 -/
 @[reducible]
 def signin.frozen
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef) :
@@ -12310,7 +12450,7 @@ def signin.frozen
   signin.frozen_loop pending holds 0#usize
 
 /-- [commonty_accounts_core::signin::disputed_asker]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 602:4-609:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 631:4-638:1 -/
 @[rust_loop]
 def signin.disputed_asker_loop
   (pending : Slice signin.Pending) («by» : Array Std.U8 32#usize)
@@ -12334,7 +12474,7 @@ def signin.disputed_asker_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::disputed_asker]:
-    Source: 'core/accounts/core/src/signin.rs', lines 600:0-609:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 629:0-638:1 -/
 @[reducible]
 def signin.disputed_asker
   (pending : Slice signin.Pending) («by» : Array Std.U8 32#usize) :
@@ -12343,7 +12483,7 @@ def signin.disputed_asker
   signin.disputed_asker_loop pending «by» 0#usize
 
 /-- [commonty_accounts_core::signin::held_asker]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 590:4-597:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 619:4-626:1 -/
 @[rust_loop]
 def signin.held_asker_loop
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -12369,7 +12509,7 @@ def signin.held_asker_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::held_asker]:
-    Source: 'core/accounts/core/src/signin.rs', lines 588:0-597:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 617:0-626:1 -/
 @[reducible]
 def signin.held_asker
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -12379,7 +12519,7 @@ def signin.held_asker
   signin.held_asker_loop pending holds «by» 0#usize
 
 /-- [commonty_accounts_core::signin::held_target]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 578:4-585:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 607:4-614:1 -/
 @[rust_loop]
 def signin.held_target_loop
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -12405,7 +12545,7 @@ def signin.held_target_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::held_target]:
-    Source: 'core/accounts/core/src/signin.rs', lines 576:0-585:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 605:0-614:1 -/
 @[reducible]
 def signin.held_target
   (pending : Slice signin.Pending) (holds : Slice signin.HoldRef)
@@ -12415,13 +12555,13 @@ def signin.held_target
   signin.held_target_loop pending holds «by» 0#usize
 
 /-- [commonty_accounts_core::signin::pending_is]:
-    Source: 'core/accounts/core/src/signin.rs', lines 444:0-446:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 473:0-475:1 -/
 def signin.pending_is
   (p : signin.Pending) (k : Array Std.U8 32#usize) : Result Bool := do
   log.same_key p.key k
 
 /-- [commonty_accounts_core::signin::pending_of]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 495:4-502:1
+    Source: 'core/accounts/core/src/signin.rs', lines 524:4-531:1
     Visibility: public -/
 @[rust_loop]
 def signin.pending_of_loop
@@ -12442,7 +12582,7 @@ def signin.pending_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 493:0-502:1
+    Source: 'core/accounts/core/src/signin.rs', lines 522:0-531:1
     Visibility: public -/
 @[reducible]
 def signin.pending_of
@@ -12452,7 +12592,7 @@ def signin.pending_of
   signin.pending_of_loop pending k 0#usize
 
 /-- [commonty_accounts_core::signin::asked_not_contestable]:
-    Source: 'core/accounts/core/src/signin.rs', lines 518:0-523:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 547:0-552:1 -/
 def signin.asked_not_contestable
   (pending : Slice signin.Pending) (root : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) :
@@ -12468,7 +12608,7 @@ def signin.asked_not_contestable
          ok (¬ b)
 
 /-- [commonty_accounts_core::signin::asked_since]:
-    Source: 'core/accounts/core/src/signin.rs', lines 509:0-514:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 538:0-543:1 -/
 def signin.asked_since
   (pending : Slice signin.Pending) («by» : Array Std.U8 32#usize)
   (since : Std.U64) :
@@ -12480,7 +12620,7 @@ def signin.asked_since
   | some p => ok (p.since > since)
 
 /-- [commonty_accounts_core::signin::asked_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 504:0-506:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 533:0-535:1 -/
 def signin.asked_of
   (pending : Slice signin.Pending) («by» : Array Std.U8 32#usize) :
   Result Bool
@@ -12491,7 +12631,7 @@ def signin.asked_of
   | some _ => ok true
 
 /-- [commonty_accounts_core::signin::may]:
-    Source: 'core/accounts/core/src/signin.rs', lines 631:0-703:1
+    Source: 'core/accounts/core/src/signin.rs', lines 660:0-739:1
     Visibility: public -/
 def signin.may
   (w : signin.Ways) (holds : Slice signin.HoldRef)
@@ -12502,107 +12642,130 @@ def signin.may
   if b
   then ok (core.result.Result.Ok ())
   else
-    let s := alloc.vec.Vec.deref w.pending
-    let b1 ← signin.held_target s holds «by»
+    let s := alloc.vec.Vec.deref w.ways
+    let b1 ← signin.temporary_way s «by»
     if b1
     then
       match power with
-      | signin.Power.Use =>
-        ok (core.result.Result.Err signin.SignInRefused.Held)
-      | signin.Power.SignIn =>
-        ok (core.result.Result.Err signin.SignInRefused.Held)
-      | signin.Power.Contest => ok (core.result.Result.Ok ())
-      | signin.Power.Dispute =>
-        ok (core.result.Result.Err signin.SignInRefused.Held)
-      | signin.Power.Remove =>
-        ok (core.result.Result.Err signin.SignInRefused.Held)
-      | signin.Power.Finish _ =>
-        ok (core.result.Result.Err signin.SignInRefused.Held)
-      | signin.Power.Grant =>
-        ok (core.result.Result.Err signin.SignInRefused.Held)
-      | signin.Power.Redirect =>
-        ok (core.result.Result.Err signin.SignInRefused.Held)
-      | signin.Power.Witness =>
-        ok (core.result.Result.Err signin.SignInRefused.Held)
-    else
-      let s1 := alloc.vec.Vec.deref w.pending
-      let asked ← signin.asked_of s1 «by»
-      let s2 := alloc.vec.Vec.deref w.pending
-      let asked_hard ← signin.asked_not_contestable s2 w.root «by»
-      let s3 := alloc.vec.Vec.deref w.pending
-      let asker_held ← signin.held_asker s3 holds «by»
-      let s4 := alloc.vec.Vec.deref w.pending
-      let disputed ← signin.disputed_asker s4 «by»
-      match power with
       | signin.Power.Use => ok (core.result.Result.Ok ())
       | signin.Power.SignIn =>
-        if asked
-        then ok (core.result.Result.Err signin.SignInRefused.Waiting)
-        else ok (core.result.Result.Ok ())
-      | signin.Power.Contest => ok (core.result.Result.Ok ())
+        ok (core.result.Result.Err signin.SignInRefused.Temporary)
+      | signin.Power.Contest =>
+        ok (core.result.Result.Err signin.SignInRefused.Temporary)
       | signin.Power.Dispute =>
-        if asker_held
-        then ok (core.result.Result.Err signin.SignInRefused.Held)
-        else ok (core.result.Result.Ok ())
+        ok (core.result.Result.Err signin.SignInRefused.Temporary)
       | signin.Power.Remove =>
-        if asker_held
-        then ok (core.result.Result.Err signin.SignInRefused.Held)
-        else
+        ok (core.result.Result.Err signin.SignInRefused.Temporary)
+      | signin.Power.Finish _ =>
+        ok (core.result.Result.Err signin.SignInRefused.Temporary)
+      | signin.Power.Grant =>
+        ok (core.result.Result.Err signin.SignInRefused.Temporary)
+      | signin.Power.Redirect =>
+        ok (core.result.Result.Err signin.SignInRefused.Temporary)
+      | signin.Power.Witness =>
+        ok (core.result.Result.Err signin.SignInRefused.Temporary)
+    else
+      let s1 := alloc.vec.Vec.deref w.pending
+      let b2 ← signin.held_target s1 holds «by»
+      if b2
+      then
+        match power with
+        | signin.Power.Use =>
+          ok (core.result.Result.Err signin.SignInRefused.Held)
+        | signin.Power.SignIn =>
+          ok (core.result.Result.Err signin.SignInRefused.Held)
+        | signin.Power.Contest => ok (core.result.Result.Ok ())
+        | signin.Power.Dispute =>
+          ok (core.result.Result.Err signin.SignInRefused.Held)
+        | signin.Power.Remove =>
+          ok (core.result.Result.Err signin.SignInRefused.Held)
+        | signin.Power.Finish _ =>
+          ok (core.result.Result.Err signin.SignInRefused.Held)
+        | signin.Power.Grant =>
+          ok (core.result.Result.Err signin.SignInRefused.Held)
+        | signin.Power.Redirect =>
+          ok (core.result.Result.Err signin.SignInRefused.Held)
+        | signin.Power.Witness =>
+          ok (core.result.Result.Err signin.SignInRefused.Held)
+      else
+        let s2 := alloc.vec.Vec.deref w.pending
+        let asked ← signin.asked_of s2 «by»
+        let s3 := alloc.vec.Vec.deref w.pending
+        let asked_hard ← signin.asked_not_contestable s3 w.root «by»
+        let s4 := alloc.vec.Vec.deref w.pending
+        let asker_held ← signin.held_asker s4 holds «by»
+        let s5 := alloc.vec.Vec.deref w.pending
+        let disputed ← signin.disputed_asker s5 «by»
+        match power with
+        | signin.Power.Use => ok (core.result.Result.Ok ())
+        | signin.Power.SignIn =>
           if asked
           then ok (core.result.Result.Err signin.SignInRefused.Waiting)
+          else ok (core.result.Result.Ok ())
+        | signin.Power.Contest => ok (core.result.Result.Ok ())
+        | signin.Power.Dispute =>
+          if asker_held
+          then ok (core.result.Result.Err signin.SignInRefused.Held)
+          else ok (core.result.Result.Ok ())
+        | signin.Power.Remove =>
+          if asker_held
+          then ok (core.result.Result.Err signin.SignInRefused.Held)
+          else
+            if asked
+            then ok (core.result.Result.Err signin.SignInRefused.Waiting)
+            else
+              if disputed
+              then ok (core.result.Result.Err signin.SignInRefused.Waiting)
+              else ok (core.result.Result.Ok ())
+        | signin.Power.Finish since =>
+          if asker_held
+          then ok (core.result.Result.Err signin.SignInRefused.Held)
           else
             if disputed
             then ok (core.result.Result.Err signin.SignInRefused.Waiting)
-            else ok (core.result.Result.Ok ())
-      | signin.Power.Finish since =>
-        if asker_held
-        then ok (core.result.Result.Err signin.SignInRefused.Held)
-        else
-          if disputed
-          then ok (core.result.Result.Err signin.SignInRefused.Waiting)
-          else
-            if asked
-            then
-              let s5 := alloc.vec.Vec.deref w.pending
-              let b2 ← signin.asked_since s5 «by» since
-              if b2
-              then ok (core.result.Result.Ok ())
-              else ok (core.result.Result.Err signin.SignInRefused.Waiting)
-            else ok (core.result.Result.Ok ())
-      | signin.Power.Grant =>
-        if asker_held
-        then ok (core.result.Result.Err signin.SignInRefused.Held)
-        else
-          let s5 := alloc.vec.Vec.deref w.pending
-          let b2 ← signin.frozen s5 holds
-          if b2
+            else
+              if asked
+              then
+                let s6 := alloc.vec.Vec.deref w.pending
+                let b3 ← signin.asked_since s6 «by» since
+                if b3
+                then ok (core.result.Result.Ok ())
+                else ok (core.result.Result.Err signin.SignInRefused.Waiting)
+              else ok (core.result.Result.Ok ())
+        | signin.Power.Grant =>
+          if asker_held
           then ok (core.result.Result.Err signin.SignInRefused.Held)
           else
-            if asked
-            then ok (core.result.Result.Err signin.SignInRefused.Waiting)
-            else ok (core.result.Result.Ok ())
-      | signin.Power.Redirect =>
-        if asker_held
-        then ok (core.result.Result.Err signin.SignInRefused.Held)
-        else
-          let s5 := alloc.vec.Vec.deref w.pending
-          let b2 ← signin.frozen s5 holds
-          if b2
+            let s6 := alloc.vec.Vec.deref w.pending
+            let b3 ← signin.frozen s6 holds
+            if b3
+            then ok (core.result.Result.Err signin.SignInRefused.Held)
+            else
+              if asked
+              then ok (core.result.Result.Err signin.SignInRefused.Waiting)
+              else ok (core.result.Result.Ok ())
+        | signin.Power.Redirect =>
+          if asker_held
           then ok (core.result.Result.Err signin.SignInRefused.Held)
           else
-            if asked
+            let s6 := alloc.vec.Vec.deref w.pending
+            let b3 ← signin.frozen s6 holds
+            if b3
+            then ok (core.result.Result.Err signin.SignInRefused.Held)
+            else
+              if asked
+              then ok (core.result.Result.Err signin.SignInRefused.Waiting)
+              else ok (core.result.Result.Ok ())
+        | signin.Power.Witness =>
+          if asker_held
+          then ok (core.result.Result.Err signin.SignInRefused.Held)
+          else
+            if asked_hard
             then ok (core.result.Result.Err signin.SignInRefused.Waiting)
             else ok (core.result.Result.Ok ())
-      | signin.Power.Witness =>
-        if asker_held
-        then ok (core.result.Result.Err signin.SignInRefused.Held)
-        else
-          if asked_hard
-          then ok (core.result.Result.Err signin.SignInRefused.Waiting)
-          else ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::signin::may_in]:
-    Source: 'core/accounts/core/src/signin.rs', lines 706:0-711:1
+    Source: 'core/accounts/core/src/signin.rs', lines 742:0-747:1
     Visibility: public -/
 def signin.may_in
   (s : signin.SignIn) (account : Array Std.U8 32#usize)
@@ -12620,7 +12783,7 @@ def signin.may_in
     signin.may w holds «by» power
 
 /-- [commonty_accounts_core::signin::check_entry]:
-    Source: 'core/accounts/core/src/signin.rs', lines 342:0-371:1
+    Source: 'core/accounts/core/src/signin.rs', lines 370:0-399:1
     Visibility: public -/
 def signin.check_entry
   (s : signin.SignIn) (names : log.Names) (e : log.Entry)
@@ -12673,7 +12836,7 @@ def signin.check_entry
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_register]:
-    Source: 'core/accounts/core/src/signin.rs', lines 373:0-405:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 401:0-434:1 -/
 def signin.check_register
   (s : signin.SignIn) (names : log.Names) (st : signin.Step)
   (root : Array Std.U8 32#usize) (w : signin.Way) :
@@ -12694,25 +12857,28 @@ def signin.check_register
         let b3 ← signin.kind_ok w.kind
         if b3
         then
-          if st.proven
-          then
-            let b4 ← log.same_key root w.key
-            if b4
-            then ok (core.result.Result.Err signin.SignInRefused.Taken)
-            else
-              let b5 ← signin.free_way s names w.key
-              if b5
-              then
-                let b6 ← log.same_key root st.account
-                if b6
-                then ok (core.result.Result.Ok ())
-                else
-                  let b7 ← signin.free_way s names root
-                  if b7
+          if w.kind = signin.TEMPORARY
+          then ok (core.result.Result.Err signin.SignInRefused.BadKind)
+          else
+            if st.proven
+            then
+              let b4 ← log.same_key root w.key
+              if b4
+              then ok (core.result.Result.Err signin.SignInRefused.Taken)
+              else
+                let b5 ← signin.free_way s names w.key
+                if b5
+                then
+                  let b6 ← log.same_key root st.account
+                  if b6
                   then ok (core.result.Result.Ok ())
-                  else ok (core.result.Result.Err signin.SignInRefused.Taken)
-              else ok (core.result.Result.Err signin.SignInRefused.Taken)
-          else ok (core.result.Result.Err signin.SignInRefused.NotProven)
+                  else
+                    let b7 ← signin.free_way s names root
+                    if b7
+                    then ok (core.result.Result.Ok ())
+                    else ok (core.result.Result.Err signin.SignInRefused.Taken)
+                else ok (core.result.Result.Err signin.SignInRefused.Taken)
+            else ok (core.result.Result.Err signin.SignInRefused.NotProven)
         else ok (core.result.Result.Err signin.SignInRefused.BadKind)
       else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
     else ok (core.result.Result.Err signin.SignInRefused.Registered)
@@ -12732,32 +12898,36 @@ def signin.check_register
           let b4 ← signin.kind_ok w.kind
           if b4
           then
-            if st.proven
-            then
-              let b5 ← log.same_key root w.key
-              if b5
-              then ok (core.result.Result.Err signin.SignInRefused.Taken)
-              else
-                let b6 ← signin.free_way s names w.key
-                if b6
-                then
-                  let b7 ← log.same_key root st.account
-                  if b7
-                  then ok (core.result.Result.Ok ())
-                  else
-                    let b8 ← signin.free_way s names root
-                    if b8
+            if w.kind = signin.TEMPORARY
+            then ok (core.result.Result.Err signin.SignInRefused.BadKind)
+            else
+              if st.proven
+              then
+                let b5 ← log.same_key root w.key
+                if b5
+                then ok (core.result.Result.Err signin.SignInRefused.Taken)
+                else
+                  let b6 ← signin.free_way s names w.key
+                  if b6
+                  then
+                    let b7 ← log.same_key root st.account
+                    if b7
                     then ok (core.result.Result.Ok ())
-                    else ok (core.result.Result.Err signin.SignInRefused.Taken)
-                else ok (core.result.Result.Err signin.SignInRefused.Taken)
-            else ok (core.result.Result.Err signin.SignInRefused.NotProven)
+                    else
+                      let b8 ← signin.free_way s names root
+                      if b8
+                      then ok (core.result.Result.Ok ())
+                      else
+                        ok (core.result.Result.Err signin.SignInRefused.Taken)
+                  else ok (core.result.Result.Err signin.SignInRefused.Taken)
+              else ok (core.result.Result.Err signin.SignInRefused.NotProven)
           else ok (core.result.Result.Err signin.SignInRefused.BadKind)
         else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
       else ok (core.result.Result.Err signin.SignInRefused.Registered)
     else ok (core.result.Result.Err signin.SignInRefused.NoAccount)
 
 /-- [commonty_accounts_core::signin::check_add]:
-    Source: 'core/accounts/core/src/signin.rs', lines 407:0-442:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 436:0-471:1 -/
 def signin.check_add
   (s : signin.SignIn) (names : log.Names) (a : Std.Usize) (w : signin.Way)
   («by» : Array Std.U8 32#usize) (proven : Bool) :
@@ -12803,7 +12973,7 @@ def signin.check_add
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::pending_since]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 451:4-458:1
+    Source: 'core/accounts/core/src/signin.rs', lines 480:4-487:1
     Visibility: public -/
 @[rust_loop]
 def signin.pending_since_loop
@@ -12824,7 +12994,7 @@ def signin.pending_since_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_since]:
-    Source: 'core/accounts/core/src/signin.rs', lines 449:0-458:1
+    Source: 'core/accounts/core/src/signin.rs', lines 478:0-487:1
     Visibility: public -/
 @[reducible]
 def signin.pending_since
@@ -12834,7 +13004,7 @@ def signin.pending_since
   signin.pending_since_loop pending k 0#usize
 
 /-- [commonty_accounts_core::signin::asks_of]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 463:4-470:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 492:4-499:1 -/
 @[rust_loop]
 def signin.asks_of_loop
   (asks : Slice signin.AskCount) («by» : Array Std.U8 32#usize)
@@ -12854,7 +13024,7 @@ def signin.asks_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::asks_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 461:0-470:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 490:0-499:1 -/
 @[reducible]
 def signin.asks_of
   (asks : Slice signin.AskCount) («by» : Array Std.U8 32#usize) :
@@ -12863,7 +13033,7 @@ def signin.asks_of
   signin.asks_of_loop asks «by» 0#usize
 
 /-- [commonty_accounts_core::signin::counted]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 477:4-485:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 506:4-514:5 -/
 @[rust_loop]
 def signin.counted_loop
   (asks : Slice signin.AskCount) («by» : Array Std.U8 32#usize)
@@ -12889,7 +13059,7 @@ def signin.counted_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::counted]:
-    Source: 'core/accounts/core/src/signin.rs', lines 473:0-490:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 502:0-519:1 -/
 def signin.counted
   (asks : Slice signin.AskCount) («by» : Array Std.U8 32#usize) :
   Result (alloc.vec.Vec signin.AskCount)
@@ -12902,7 +13072,7 @@ def signin.counted
   else alloc.vec.Vec.push out ({ «by», n := 1#u64 } : signin.AskCount)
 
 /-- [commonty_accounts_core::signin::vouched_or_endorsed]:
-    Source: 'core/accounts/core/src/signin.rs', lines 526:0-528:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 555:0-557:1 -/
 def signin.vouched_or_endorsed
   (w : signin.Ways) (k : Array Std.U8 32#usize) : Result Bool := do
   let s := alloc.vec.Vec.deref w.vouched
@@ -12913,28 +13083,28 @@ def signin.vouched_or_endorsed
        log.contains_key s1 k
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::HoldRef}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 532:9-532:14
+    Source: 'core/accounts/core/src/signin.rs', lines 561:9-561:14
     Visibility: public -/
 def signin.HoldRef.Insts.CoreCloneClone.clone
   (self : signin.HoldRef) : Result signin.HoldRef := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 532:9-532:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 561:9-561:14 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreCloneClone : core.clone.Clone signin.HoldRef := {
   clone := signin.HoldRef.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 532:16-532:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 561:16-561:20 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreMarkerCopy : core.marker.Copy signin.HoldRef := {
   cloneInst := signin.HoldRef.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::HoldRef}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 532:22-532:27
+    Source: 'core/accounts/core/src/signin.rs', lines 561:22-561:27
     Visibility: public -/
 def signin.HoldRef.Insts.CoreFmtDebug.fmt
   (self : signin.HoldRef) (f : core.fmt.Formatter) :
@@ -12949,14 +13119,14 @@ def signin.HoldRef.Insts.CoreFmtDebug.fmt
     "HoldRef key by since") dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 532:22-532:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 561:22-561:27 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreFmtDebug : core.fmt.Debug signin.HoldRef := {
   fmt := signin.HoldRef.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::HoldRef> for commonty_accounts_core::signin::HoldRef}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 532:29-532:38
+    Source: 'core/accounts/core/src/signin.rs', lines 561:29-561:38
     Visibility: public -/
 def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef.eq
   (self : signin.HoldRef) (other : signin.HoldRef) : Result Bool := do
@@ -12973,7 +13143,7 @@ def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::HoldRef> for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 532:29-532:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 561:29-561:38 -/
 @[reducible]
 impl_def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef : core.cmp.PartialEq
   signin.HoldRef signin.HoldRef := {
@@ -12983,21 +13153,21 @@ impl_def signin.HoldRef.Insts.CoreCmpPartialEqHoldRef : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 532:29-532:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 561:29-561:38 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.HoldRef := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::HoldRef}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 532:40-532:42
+    Source: 'core/accounts/core/src/signin.rs', lines 561:40-561:42
     Visibility: public -/
 def signin.HoldRef.Insts.CoreCmpEq.assert_fields_are_eq
   (self : signin.HoldRef) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::HoldRef}]
-    Source: 'core/accounts/core/src/signin.rs', lines 532:40-532:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 561:40-561:42 -/
 @[reducible]
 def signin.HoldRef.Insts.CoreCmpEq : core.cmp.Eq signin.HoldRef := {
   partialEqInst := signin.HoldRef.Insts.CoreCmpPartialEqHoldRef
@@ -13005,28 +13175,28 @@ def signin.HoldRef.Insts.CoreCmpEq : core.cmp.Eq signin.HoldRef := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Power}::clone]:
-    Source: 'core/accounts/core/src/signin.rs', lines 540:9-540:14
+    Source: 'core/accounts/core/src/signin.rs', lines 569:9-569:14
     Visibility: public -/
 def signin.Power.Insts.CoreCloneClone.clone
   (self : signin.Power) : Result signin.Power := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::clone::Clone for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 540:9-540:14 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 569:9-569:14 -/
 @[reducible]
 def signin.Power.Insts.CoreCloneClone : core.clone.Clone signin.Power := {
   clone := signin.Power.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::Copy for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 540:16-540:20 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 569:16-569:20 -/
 @[reducible]
 def signin.Power.Insts.CoreMarkerCopy : core.marker.Copy signin.Power := {
   cloneInst := signin.Power.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Power}::fmt]:
-    Source: 'core/accounts/core/src/signin.rs', lines 540:22-540:27
+    Source: 'core/accounts/core/src/signin.rs', lines 569:22-569:27
     Visibility: public -/
 def signin.Power.Insts.CoreFmtDebug.fmt
   (self : signin.Power) (f : core.fmt.Formatter) :
@@ -13046,14 +13216,14 @@ def signin.Power.Insts.CoreFmtDebug.fmt
   | signin.Power.Witness => core.fmt.Formatter.write_str f (toStr "Witness")
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::fmt::Debug for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 540:22-540:27 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 569:22-569:27 -/
 @[reducible]
 def signin.Power.Insts.CoreFmtDebug : core.fmt.Debug signin.Power := {
   fmt := signin.Power.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Power> for commonty_accounts_core::signin::Power}::eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 540:29-540:38
+    Source: 'core/accounts/core/src/signin.rs', lines 569:29-569:38
     Visibility: public -/
 def signin.Power.Insts.CoreCmpPartialEqPower.eq
   (self : signin.Power) (other : signin.Power) : Result Bool := do
@@ -13085,7 +13255,7 @@ def signin.Power.Insts.CoreCmpPartialEqPower.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::PartialEq<commonty_accounts_core::signin::Power> for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 540:29-540:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 569:29-569:38 -/
 @[reducible]
 impl_def signin.Power.Insts.CoreCmpPartialEqPower : core.cmp.PartialEq
   signin.Power signin.Power := {
@@ -13095,29 +13265,43 @@ impl_def signin.Power.Insts.CoreCmpPartialEqPower : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::marker::StructuralPartialEq for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 540:29-540:38 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 569:29-569:38 -/
 @[reducible]
 def signin.Power.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq signin.Power := {
 }
 
 /-- [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Power}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 540:40-540:42
+    Source: 'core/accounts/core/src/signin.rs', lines 569:40-569:42
     Visibility: public -/
 def signin.Power.Insts.CoreCmpEq.assert_fields_are_eq
   (self : signin.Power) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::signin::{impl core::cmp::Eq for commonty_accounts_core::signin::Power}]
-    Source: 'core/accounts/core/src/signin.rs', lines 540:40-540:42 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 569:40-569:42 -/
 @[reducible]
 def signin.Power.Insts.CoreCmpEq : core.cmp.Eq signin.Power := {
   partialEqInst := signin.Power.Insts.CoreCmpPartialEqPower
   assert_fields_are_eq := signin.Power.Insts.CoreCmpEq.assert_fields_are_eq
 }
 
+/-- [commonty_accounts_core::signin::leaves]:
+    Source: 'core/accounts/core/src/signin.rs', lines 751:0-753:1
+    Visibility: public -/
+def signin.leaves
+  (w : signin.Ways) (k : Array Std.U8 32#usize)
+  («by» : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  let b ← log.same_key k «by»
+  if b
+  then let s := alloc.vec.Vec.deref w.ways
+       signin.temporary_way s k
+  else ok false
+
 /-- [commonty_accounts_core::signin::remove_power]:
-    Source: 'core/accounts/core/src/signin.rs', lines 714:0-725:1
+    Source: 'core/accounts/core/src/signin.rs', lines 756:0-767:1
     Visibility: public -/
 def signin.remove_power
   (w : signin.Ways) (k : Array Std.U8 32#usize)
@@ -13135,7 +13319,7 @@ def signin.remove_power
     else ok signin.Power.Remove
 
 /-- [commonty_accounts_core::signin::change_power]:
-    Source: 'core/accounts/core/src/signin.rs', lines 739:0-752:1
+    Source: 'core/accounts/core/src/signin.rs', lines 787:0-800:1
     Visibility: public -/
 def signin.change_power (c : signin.Change) : Result signin.Power := do
   match c with
@@ -13151,7 +13335,7 @@ def signin.change_power (c : signin.Change) : Result signin.Power := do
   | signin.Change.RootByDevice _ => ok signin.Power.Witness
 
 /-- [commonty_accounts_core::signin::step_power]:
-    Source: 'core/accounts/core/src/signin.rs', lines 728:0-736:1
+    Source: 'core/accounts/core/src/signin.rs', lines 770:0-784:1
     Visibility: public -/
 def signin.step_power
   (s : signin.SignIn) (st : signin.Step) : Result signin.Power := do
@@ -13166,7 +13350,10 @@ def signin.step_power
       let w ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice signin.Ways)
           s.accounts a
-      signin.remove_power w k st.by
+      let b ← signin.leaves w k st.by
+      if b
+      then ok signin.Power.Use
+      else signin.remove_power w k st.by
   | signin.Change.Root _ _ => signin.change_power st.change
   | signin.Change.Contest => signin.change_power signin.Change.Contest
   | signin.Change.Cancel _ => signin.change_power st.change
@@ -13176,7 +13363,7 @@ def signin.step_power
   | signin.Change.RootByDevice _ => signin.change_power st.change
 
 /-- [commonty_accounts_core::signin::only_asks]:
-    Source: 'core/accounts/core/src/signin.rs', lines 764:0-766:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 812:0-814:1 -/
 def signin.only_asks
   (w : signin.Ways) (k : Array Std.U8 32#usize) : Result Bool := do
   let s := alloc.vec.Vec.deref w.vouched
@@ -13191,7 +13378,7 @@ def signin.only_asks
   else ok false
 
 /-- [commonty_accounts_core::signin::device_way]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 774:4-781:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 822:4-829:1 -/
 @[rust_loop]
 def signin.device_way_loop
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize) (i : Std.Usize) :
@@ -13214,14 +13401,14 @@ def signin.device_way_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::device_way]:
-    Source: 'core/accounts/core/src/signin.rs', lines 772:0-781:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 820:0-829:1 -/
 @[reducible]
 def signin.device_way
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize) : Result Bool := do
   signin.device_way_loop ways k 0#usize
 
 /-- [commonty_accounts_core::signin::check_root]:
-    Source: 'core/accounts/core/src/signin.rs', lines 784:0-830:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 832:0-878:1 -/
 def signin.check_root
   (s : signin.SignIn) (names : log.Names) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (witness : Array Std.U8 32#usize)
@@ -13353,7 +13540,7 @@ def signin.check_root
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::ask_live]:
-    Source: 'core/accounts/core/src/signin.rs', lines 834:0-839:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 882:0-887:1 -/
 def signin.ask_live (w : signin.Ways) : Result Bool := do
   match w.root_ask with
   | none => ok false
@@ -13365,7 +13552,7 @@ def signin.ask_live (w : signin.Ways) : Result Bool := do
     else ok false
 
 /-- [commonty_accounts_core::signin::check_ask_root]:
-    Source: 'core/accounts/core/src/signin.rs', lines 844:0-863:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 892:0-911:1 -/
 def signin.check_ask_root
   (s : signin.SignIn) (names : log.Names) (a : Std.Usize)
   (k : Array Std.U8 32#usize) («by» : Array Std.U8 32#usize) (proven : Bool)
@@ -13411,7 +13598,7 @@ def signin.check_ask_root
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_cancel_root]:
-    Source: 'core/accounts/core/src/signin.rs', lines 866:0-875:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 914:0-923:1 -/
 def signin.check_cancel_root
   (s : signin.SignIn) (a : Std.Usize) («by» : Array Std.U8 32#usize) :
   Result (core.result.Result Unit signin.SignInRefused)
@@ -13438,7 +13625,7 @@ def signin.check_cancel_root
     else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_root_by_device]:
-    Source: 'core/accounts/core/src/signin.rs', lines 882:0-920:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 930:0-968:1 -/
 def signin.check_root_by_device
   (s : signin.SignIn) (names : log.Names) (a : Std.Usize)
   (k : Array Std.U8 32#usize) («by» : Array Std.U8 32#usize) (proven : Bool)
@@ -13514,7 +13701,7 @@ def signin.check_root_by_device
     else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::may_ask]:
-    Source: 'core/accounts/core/src/signin.rs', lines 968:0-989:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1019:0-1040:1 -/
 def signin.may_ask
   (w : signin.Ways) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) («at» : Std.U64) :
@@ -13587,7 +13774,7 @@ def signin.may_ask
               else ok (core.result.Result.Ok ())
 
 /-- [commonty_accounts_core::signin::completes]:
-    Source: 'core/accounts/core/src/signin.rs', lines 949:0-964:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1000:0-1015:1 -/
 def signin.completes
   (w : signin.Ways) (p : signin.Pending) («by» : Array Std.U8 32#usize)
   («at» : Std.U64) :
@@ -13639,7 +13826,7 @@ def signin.completes
         else ok (core.result.Result.Err signin.SignInRefused.Waiting)
 
 /-- [commonty_accounts_core::signin::check_remove]:
-    Source: 'core/accounts/core/src/signin.rs', lines 922:0-943:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 970:0-994:1 -/
 def signin.check_remove
   (s : signin.SignIn) (a : Std.Usize) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) («at» : Std.U64) :
@@ -13657,7 +13844,12 @@ def signin.check_remove
     then
       let b2 ← log.same_key k «by»
       if b2
-      then ok (core.result.Result.Err signin.SignInRefused.Itself)
+      then
+        let s2 := alloc.vec.Vec.deref w.ways
+        let b3 ← signin.temporary_way s2 k
+        if b3
+        then ok (core.result.Result.Ok ())
+        else ok (core.result.Result.Err signin.SignInRefused.Itself)
       else
         let s2 ← lift (Array.to_slice (Std.Array.empty signin.HoldRef))
         let p ← signin.remove_power w k «by»
@@ -13682,7 +13874,7 @@ def signin.check_remove
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_dispute]:
-    Source: 'core/accounts/core/src/signin.rs', lines 993:0-1010:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1044:0-1061:1 -/
 def signin.check_dispute
   (s : signin.SignIn) (a : Std.Usize) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) :
@@ -13729,7 +13921,7 @@ def signin.check_dispute
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_cancel]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1013:0-1021:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1064:0-1072:1 -/
 def signin.check_cancel
   (s : signin.SignIn) (a : Std.Usize) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) :
@@ -13752,7 +13944,7 @@ def signin.check_cancel
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::check_remove_first]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1024:0-1035:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1075:0-1086:1 -/
 def signin.check_remove_first
   (s : signin.SignIn) (a : Std.Usize) (k : Array Std.U8 32#usize)
   («by» : Array Std.U8 32#usize) :
@@ -13776,7 +13968,7 @@ def signin.check_remove_first
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::any_contestable]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1248:4-1255:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1299:4-1306:1 -/
 @[rust_loop]
 def signin.any_contestable_loop
   (pending : Slice signin.Pending) (i : Std.Usize) : Result Bool := do
@@ -13792,13 +13984,13 @@ def signin.any_contestable_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::any_contestable]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1246:0-1255:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1297:0-1306:1 -/
 @[reducible]
 def signin.any_contestable (pending : Slice signin.Pending) : Result Bool := do
   signin.any_contestable_loop pending 0#usize
 
 /-- [commonty_accounts_core::signin::check_contest]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1037:0-1046:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1088:0-1097:1 -/
 def signin.check_contest
   (s : signin.SignIn) (a : Std.Usize) («by» : Array Std.U8 32#usize) :
   Result (core.result.Result Unit signin.SignInRefused)
@@ -13818,7 +14010,7 @@ def signin.check_contest
   else ok (core.result.Result.Err signin.SignInRefused.NotSpeaker)
 
 /-- [commonty_accounts_core::signin::next_seq]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1050:0-1055:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1101:0-1106:1 -/
 def signin.next_seq (last : Std.U64) (seq : Std.U64) : Result Bool := do
   if last = core.num.U64.MAX
   then ok false
@@ -13826,12 +14018,12 @@ def signin.next_seq (last : Std.U64) (seq : Std.U64) : Result Bool := do
        ok (seq = i)
 
 /-- [commonty_accounts_core::signin::SIGNIN_CUTOVER]
-    Source: 'core/accounts/core/src/signin.rs', lines 1060:0-1060:34
+    Source: 'core/accounts/core/src/signin.rs', lines 1111:0-1111:34
     Visibility: public -/
 @[global_simps, irreducible] def signin.SIGNIN_CUTOVER : Std.U64 := 3#u64
 
 /-- [commonty_accounts_core::signin::seq_ok]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1063:0-1068:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1114:0-1119:1 -/
 def signin.seq_ok
   (last : Std.U64) (seq : Std.U64) (legacy : Bool) : Result Bool := do
   if legacy
@@ -13839,7 +14031,7 @@ def signin.seq_ok
   else signin.next_seq last seq
 
 /-- [commonty_accounts_core::signin::check_rules]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1074:0-1160:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1125:0-1211:1
     Visibility: public -/
 def signin.check_rules
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) (legacy : Bool) :
@@ -13952,7 +14144,7 @@ def signin.check_rules
         signin.check_root_by_device s names a k st.by st.proven st.at st.seq
 
 /-- [commonty_accounts_core::signin::check]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1070:0-1072:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1121:0-1123:1
     Visibility: public -/
 def signin.check
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) :
@@ -13961,7 +14153,7 @@ def signin.check
   signin.check_rules s names st false
 
 /-- [commonty_accounts_core::signin::without]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1165:4-1170:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1216:4-1221:5 -/
 @[rust_loop]
 def signin.without_loop
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize)
@@ -13982,7 +14174,7 @@ def signin.without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::without]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1162:0-1172:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1213:0-1223:1 -/
 @[reducible]
 def signin.without
   (ways : Slice signin.Way) (k : Array Std.U8 32#usize) :
@@ -13991,7 +14183,7 @@ def signin.without
   signin.without_loop ways k (alloc.vec.Vec.new signin.Way) 0#usize
 
 /-- [commonty_accounts_core::signin::add_way]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1174:0-1184:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1225:0-1235:1 -/
 def signin.add_way
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) (w : signin.Way)
   («by» : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -14033,7 +14225,7 @@ def signin.add_way
   else ok accounts
 
 /-- [commonty_accounts_core::signin::drop_unvouched]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1215:8-1223:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1266:8-1274:9 -/
 @[rust_loop]
 def signin.drop_unvouched_loop0
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
@@ -14073,7 +14265,7 @@ def signin.drop_unvouched_loop0
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::drop_unvouched]: loop 1:
-    Source: 'core/accounts/core/src/signin.rs', lines 1226:8-1229:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1277:8-1280:9 -/
 @[rust_loop]
 def signin.drop_unvouched_loop1
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
@@ -14097,7 +14289,7 @@ def signin.drop_unvouched_loop1
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::drop_unvouched]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1210:0-1231:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1261:0-1282:1 -/
 def signin.drop_unvouched
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) :
   Result (alloc.vec.Vec signin.Ways)
@@ -14116,7 +14308,7 @@ def signin.drop_unvouched
   else ok accounts
 
 /-- [commonty_accounts_core::signin::move_root]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1186:0-1208:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1237:0-1259:1 -/
 def signin.move_root
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (witness : Array Std.U8 32#usize) :
@@ -14193,7 +14385,7 @@ def signin.move_root
   else ok accounts
 
 /-- [commonty_accounts_core::signin::vouch]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1236:0-1244:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1287:0-1295:1 -/
 def signin.vouch
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) (w : signin.Way)
   («by» : Array Std.U8 32#usize) :
@@ -14209,24 +14401,27 @@ def signin.vouch
     let b ← log.contains_key s «by»
     if b
     then
-      let (w2, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          signin.Ways) accounts a
-      let v ← alloc.vec.Vec.push w2.endorsed w.key
-      if w.kind = signin.DEVICE
+      if w.kind != signin.TEMPORARY
       then
-        let accounts1 := index_mut_back { w2 with endorsed := v }
-        let (w3, index_mut_back1) ←
+        let (w2, index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            signin.Ways) accounts1 a
-        let v1 ← alloc.vec.Vec.push w3.vouched w.key
-        ok (index_mut_back1 { w3 with vouched := v1 })
-      else ok (index_mut_back { w2 with endorsed := v })
+            signin.Ways) accounts a
+        let v ← alloc.vec.Vec.push w2.endorsed w.key
+        if w.kind = signin.DEVICE
+        then
+          let accounts1 := index_mut_back { w2 with endorsed := v }
+          let (w3, index_mut_back1) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              signin.Ways) accounts1 a
+          let v1 ← alloc.vec.Vec.push w3.vouched w.key
+          ok (index_mut_back1 { w3 with vouched := v1 })
+        else ok (index_mut_back { w2 with endorsed := v })
+      else ok accounts
     else ok accounts
   else ok accounts
 
 /-- [commonty_accounts_core::signin::contest]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1265:8-1275:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1316:8-1326:9 -/
 @[rust_loop]
 def signin.contest_loop
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
@@ -14268,7 +14463,7 @@ def signin.contest_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::contest]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1261:0-1279:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1312:0-1330:1 -/
 def signin.contest
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   («by» : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -14299,7 +14494,7 @@ def signin.contest
   else ok accounts
 
 /-- [commonty_accounts_core::signin::ask_removal]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1281:0-1312:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1332:0-1363:1 -/
 def signin.ask_removal
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) («by» : Array Std.U8 32#usize)
@@ -14388,7 +14583,7 @@ def signin.ask_removal
   else ok accounts
 
 /-- [commonty_accounts_core::signin::dispute]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1318:8-1325:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1369:8-1376:9 -/
 @[rust_loop]
 def signin.dispute_loop
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
@@ -14416,7 +14611,7 @@ def signin.dispute_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::dispute]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1314:0-1329:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1365:0-1380:1 -/
 def signin.dispute
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -14439,7 +14634,7 @@ def signin.dispute
   else ok accounts
 
 /-- [commonty_accounts_core::signin::pending_without]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1354:4-1359:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1405:4-1410:5 -/
 @[rust_loop]
 def signin.pending_without_loop
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize)
@@ -14460,7 +14655,7 @@ def signin.pending_without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_without]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1351:0-1361:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1402:0-1412:1 -/
 @[reducible]
 def signin.pending_without
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize) :
@@ -14470,7 +14665,7 @@ def signin.pending_without
     0#usize
 
 /-- [commonty_accounts_core::signin::cancel]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1331:0-1337:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1382:0-1388:1 -/
 def signin.cancel
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -14495,7 +14690,7 @@ def signin.cancel
   else ok accounts
 
 /-- [commonty_accounts_core::signin::keys_without]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1342:4-1347:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1393:4-1398:5 -/
 @[rust_loop]
 def signin.keys_without_loop
   (keys : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
@@ -14516,7 +14711,7 @@ def signin.keys_without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::keys_without]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1339:0-1349:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1390:0-1400:1 -/
 @[reducible]
 def signin.keys_without
   (keys : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
@@ -14526,7 +14721,7 @@ def signin.keys_without
     0#usize
 
 /-- [commonty_accounts_core::signin::pending_free_of]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1369:4-1377:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1420:4-1428:5 -/
 @[rust_loop]
 def signin.pending_free_of_loop
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize)
@@ -14553,7 +14748,7 @@ def signin.pending_free_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::pending_free_of]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1366:0-1379:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1417:0-1430:1 -/
 @[reducible]
 def signin.pending_free_of
   (pending : Slice signin.Pending) (k : Array Std.U8 32#usize) :
@@ -14563,7 +14758,7 @@ def signin.pending_free_of
     0#usize
 
 /-- [commonty_accounts_core::signin::unvouch]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1383:0-1392:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1434:0-1443:1 -/
 def signin.unvouch
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) :
@@ -14602,7 +14797,7 @@ def signin.unvouch
   else ok accounts
 
 /-- [commonty_accounts_core::signin::ask_root]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1394:0-1400:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1445:0-1451:1 -/
 def signin.ask_root
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) («by» : Array Std.U8 32#usize)
@@ -14633,7 +14828,7 @@ def signin.ask_root
   else ok accounts
 
 /-- [commonty_accounts_core::signin::cancel_root_only]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1402:0-1406:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1453:0-1457:1 -/
 def signin.cancel_root_only
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) :
   Result (alloc.vec.Vec signin.Ways)
@@ -14648,7 +14843,7 @@ def signin.cancel_root_only
   else ok accounts
 
 /-- [commonty_accounts_core::signin::cancel_root]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1408:0-1413:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1459:0-1464:1 -/
 def signin.cancel_root
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) (seq : Std.U64) :
   Result (alloc.vec.Vec signin.Ways)
@@ -14667,7 +14862,7 @@ def signin.cancel_root
   else ok accounts
 
 /-- [commonty_accounts_core::signin::remove_way]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1415:0-1422:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1466:0-1473:1 -/
 def signin.remove_way
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
   (k : Array Std.U8 32#usize) (seq : Std.U64) :
@@ -14696,8 +14891,87 @@ def signin.remove_way
     ok (index_mut_back2 { w3 with last := seq })
   else ok accounts
 
+/-- [commonty_accounts_core::signin::temporary_is]:
+    Source: 'core/accounts/core/src/signin.rs', lines 1573:0-1575:1 -/
+def signin.temporary_is
+  (t : signin.Temporary) (k : Array Std.U8 32#usize) : Result Bool := do
+  log.same_key t.key k
+
+/-- [commonty_accounts_core::signin::temporary_without]: loop 0:
+    Source: 'core/accounts/core/src/signin.rs', lines 1580:4-1585:5 -/
+@[rust_loop]
+def signin.temporary_without_loop
+  (t : Slice signin.Temporary) (k : Array Std.U8 32#usize)
+  (out : alloc.vec.Vec signin.Temporary) (i : Std.Usize) :
+  Result (alloc.vec.Vec signin.Temporary)
+  := do
+  let i1 := Slice.len t
+  if i < i1
+  then
+    let t1 ← Slice.index_usize t i
+    let b ← signin.temporary_is t1 k
+    let out1 ← if b
+                 then ok out
+                 else alloc.vec.Vec.push out t1
+    let i2 ← i + 1#usize
+    signin.temporary_without_loop t k out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::signin::temporary_without]:
+    Source: 'core/accounts/core/src/signin.rs', lines 1577:0-1587:1 -/
+@[reducible]
+def signin.temporary_without
+  (t : Slice signin.Temporary) (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec signin.Temporary)
+  := do
+  signin.temporary_without_loop t k (alloc.vec.Vec.new signin.Temporary)
+    0#usize
+
+/-- [commonty_accounts_core::signin::forget_temporary]:
+    Source: 'core/accounts/core/src/signin.rs', lines 1589:0-1594:1 -/
+def signin.forget_temporary
+  (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
+  (k : Array Std.U8 32#usize) :
+  Result (alloc.vec.Vec signin.Ways)
+  := do
+  let i := alloc.vec.Vec.len accounts
+  if a < i
+  then
+    let w ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice signin.Ways)
+        accounts a
+    let s := alloc.vec.Vec.deref w.temporary
+    let t ← signin.temporary_without s k
+    let (w1, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        signin.Ways) accounts a
+    ok (index_mut_back { w1 with temporary := t })
+  else ok accounts
+
+/-- [commonty_accounts_core::signin::add_temporary]:
+    Source: 'core/accounts/core/src/signin.rs', lines 1564:0-1571:1 -/
+def signin.add_temporary
+  (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
+  (k : Array Std.U8 32#usize) («at» : Std.U64) :
+  Result (alloc.vec.Vec signin.Ways)
+  := do
+  let i := alloc.vec.Vec.len accounts
+  if a < i
+  then
+    let (w, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        signin.Ways) accounts a
+    let i1 ← signin.TEMPORARY_LIFE
+    let i2 ← lift (core.num.U64.saturating_add «at» i1)
+    let v ←
+      alloc.vec.Vec.push w.temporary ({ key := k, «until» := i2 } :
+        signin.Temporary)
+    ok (index_mut_back { w with temporary := v })
+  else ok accounts
+
 /-- [commonty_accounts_core::signin::effect]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1424:0-1506:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1475:0-1562:1 -/
 def signin.effect
   (s : signin.SignIn) (st : signin.Step) (legacy : Bool) :
   Result signin.SignIn
@@ -14729,7 +15003,8 @@ def signin.effect
            endorsed,
            contested := (alloc.vec.Vec.new (Array Std.U8 32#usize)),
            asks := (alloc.vec.Vec.new signin.AskCount),
-           root_ask := none
+           root_ask := none,
+           temporary := (alloc.vec.Vec.new signin.Temporary)
          } : signin.Ways)
     ok { accounts := v }
   | signin.Change.Add w =>
@@ -14740,7 +15015,11 @@ def signin.effect
       let v ← signin.add_way s.accounts a w st.by st.seq
       let v1 ← signin.vouch v a w st.by
       let v2 ← signin.contest v1 a st.by st.seq
-      ok { accounts := v2 }
+      if w.kind = signin.TEMPORARY
+      then
+        let v3 ← signin.add_temporary v2 a w.key st.at
+        ok { accounts := v3 }
+      else ok { accounts := v2 }
   | signin.Change.Remove k =>
     let o ← signin.find s st.account
     match o with
@@ -14751,7 +15030,8 @@ def signin.effect
         let v ← signin.remove_way s.accounts a k st.seq
         let v1 ← signin.unvouch v a k
         let v2 ← signin.contest v1 a st.by st.seq
-        ok { accounts := v2 }
+        let v3 ← signin.forget_temporary v2 a k
+        ok { accounts := v3 }
       else
         let w ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -14765,7 +15045,8 @@ def signin.effect
           let v ← signin.remove_way s.accounts a k st.seq
           let v1 ← signin.unvouch v a k
           let v2 ← signin.contest v1 a st.by st.seq
-          ok { accounts := v2 }
+          let v3 ← signin.forget_temporary v2 a k
+          ok { accounts := v3 }
   | signin.Change.Root k w =>
     let o ← signin.find s st.account
     match o with
@@ -14817,8 +15098,139 @@ def signin.effect
       let v1 ← signin.cancel_root_only v a
       ok { accounts := v1 }
 
+/-- [commonty_accounts_core::signin::expired]: loop 0:
+    Source: 'core/accounts/core/src/signin.rs', lines 1600:4-1605:5 -/
+@[rust_loop]
+def signin.expired_loop
+  (t : Slice signin.Temporary) («at» : Std.U64)
+  (out : alloc.vec.Vec (Array Std.U8 32#usize)) (i : Std.Usize) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  let i1 := Slice.len t
+  if i < i1
+  then
+    let t1 ← Slice.index_usize t i
+    let out1 ←
+      if t1.until <= «at»
+      then alloc.vec.Vec.push out t1.key
+      else ok out
+    let i2 ← i + 1#usize
+    signin.expired_loop t «at» out1 i2
+  else ok out
+partial_fixpoint
+
+/-- [commonty_accounts_core::signin::expired]:
+    Source: 'core/accounts/core/src/signin.rs', lines 1597:0-1607:1 -/
+@[reducible]
+def signin.expired
+  (t : Slice signin.Temporary) («at» : Std.U64) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  signin.expired_loop t «at» (alloc.vec.Vec.new (Array Std.U8 32#usize))
+    0#usize
+
+/-- [commonty_accounts_core::signin::expire_account]: loop 0:
+    Source: 'core/accounts/core/src/signin.rs', lines 1613:8-1625:9 -/
+@[rust_loop]
+def signin.expire_account_loop
+  (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize)
+  (gone : alloc.vec.Vec (Array Std.U8 32#usize)) (j : Std.Usize) :
+  Result (alloc.vec.Vec signin.Ways)
+  := do
+  let i := alloc.vec.Vec.len gone
+  if j < i
+  then
+    let k ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Array Std.U8
+        32#usize)) gone j
+    let w ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice signin.Ways)
+        accounts a
+    let s := alloc.vec.Vec.deref w.ways
+    let b ← signin.listed s k
+    let accounts1 ←
+      if b
+      then
+        do
+        let s1 := alloc.vec.Vec.deref w.ways
+        let rest ← signin.without s1 k
+        let (w1, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            signin.Ways) accounts a
+        let accounts2 := index_mut_back { w1 with ways := rest }
+        let (w2, index_mut_back1) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            signin.Ways) accounts2 a
+        let v ← alloc.vec.Vec.push w2.removed k
+        let accounts3 := index_mut_back1 { w2 with removed := v }
+        let w3 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            signin.Ways) accounts3 a
+        let s2 := alloc.vec.Vec.deref w3.pending
+        let p ← signin.pending_free_of s2 k
+        let (w4, index_mut_back2) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            signin.Ways) accounts3 a
+        ok (index_mut_back2 { w4 with pending := p })
+      else ok accounts
+    let w1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice signin.Ways)
+        accounts1 a
+    let s1 := alloc.vec.Vec.deref w1.temporary
+    let t ← signin.temporary_without s1 k
+    let (w2, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+        signin.Ways) accounts1 a
+    let j1 ← j + 1#usize
+    let accounts2 := index_mut_back { w2 with temporary := t }
+    signin.expire_account_loop accounts2 a gone j1
+  else ok accounts
+partial_fixpoint
+
+/-- [commonty_accounts_core::signin::expire_account]:
+    Source: 'core/accounts/core/src/signin.rs', lines 1609:0-1627:1 -/
+def signin.expire_account
+  (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) («at» : Std.U64) :
+  Result (alloc.vec.Vec signin.Ways)
+  := do
+  let i := alloc.vec.Vec.len accounts
+  if a < i
+  then
+    let w ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice signin.Ways)
+        accounts a
+    let s := alloc.vec.Vec.deref w.temporary
+    let gone ← signin.expired s «at»
+    signin.expire_account_loop accounts a gone 0#usize
+  else ok accounts
+
+/-- [commonty_accounts_core::signin::expire]: loop 0:
+    Source: 'core/accounts/core/src/signin.rs', lines 1635:4-1638:5
+    Visibility: public -/
+@[rust_loop]
+def signin.expire_loop
+  (s : signin.SignIn) («at» : Std.U64) (a : Std.Usize) :
+  Result (alloc.vec.Vec signin.Ways)
+  := do
+  let i := alloc.vec.Vec.len s.accounts
+  if a < i
+  then
+    let v ← signin.expire_account s.accounts a «at»
+    let a1 ← a + 1#usize
+    signin.expire_loop { accounts := v } «at» a1
+  else ok s.accounts
+partial_fixpoint
+
+/-- [commonty_accounts_core::signin::expire]:
+    Source: 'core/accounts/core/src/signin.rs', lines 1633:0-1639:1
+    Visibility: public -/
+def signin.expire
+  (s : signin.SignIn) («at» : Std.U64) : Result signin.SignIn := do
+  let v ← signin.expire_loop s «at» 0#usize
+  ok { accounts := v }
+
 /-- [commonty_accounts_core::signin::drop_all]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1513:8-1517:9 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1646:8-1650:9 -/
 @[rust_loop]
 def signin.drop_all_loop
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) (i : Std.Usize) :
@@ -14844,7 +15256,7 @@ def signin.drop_all_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::drop_all]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1510:0-1520:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1643:0-1653:1 -/
 def signin.drop_all
   (accounts : alloc.vec.Vec signin.Ways) (a : Std.Usize) :
   Result (alloc.vec.Vec signin.Ways)
@@ -14860,7 +15272,7 @@ def signin.drop_all
   else ok accounts
 
 /-- [commonty_accounts_core::signin::drop_ways]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1523:0-1528:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1656:0-1661:1
     Visibility: public -/
 def signin.drop_ways
   (s : signin.SignIn) (account : Array Std.U8 32#usize) :
@@ -14873,7 +15285,7 @@ def signin.drop_ways
               ok { accounts := v }
 
 /-- [commonty_accounts_core::signin::apply_rules]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1539:0-1543:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1672:0-1676:1 -/
 def signin.apply_rules
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) (legacy : Bool) :
   Result ((core.result.Result Unit signin.SignInRefused) × signin.SignIn)
@@ -14891,7 +15303,7 @@ def signin.apply_rules
     ok (r1, s)
 
 /-- [commonty_accounts_core::signin::apply]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1530:0-1532:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1663:0-1665:1
     Visibility: public -/
 def signin.apply
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) :
@@ -14900,7 +15312,7 @@ def signin.apply
   signin.apply_rules s names st false
 
 /-- [commonty_accounts_core::signin::apply_at]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1535:0-1537:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1668:0-1670:1
     Visibility: public -/
 def signin.apply_at
   (s : signin.SignIn) (names : log.Names) (st : signin.Step) (index : Std.U64)
@@ -14910,12 +15322,12 @@ def signin.apply_at
   signin.apply_rules s names st (index < signin.SIGNIN_CUTOVER)
 
 /-- [commonty_accounts_core::signin::counts]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1545:0-1547:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1678:0-1680:1 -/
 def signin.counts (w : signin.Way) : Result Bool := do
   ok (w.kind != signin.PASSWORD)
 
 /-- [commonty_accounts_core::signin::count_ways]: loop 0:
-    Source: 'core/accounts/core/src/signin.rs', lines 1552:4-1557:5 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1685:4-1690:5 -/
 @[rust_loop]
 def signin.count_ways_loop
   (ways : Slice signin.Way) (n : Std.Usize) (i : Std.Usize) :
@@ -14935,13 +15347,13 @@ def signin.count_ways_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::signin::count_ways]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1549:0-1559:1 -/
+    Source: 'core/accounts/core/src/signin.rs', lines 1682:0-1692:1 -/
 @[reducible]
 def signin.count_ways (ways : Slice signin.Way) : Result Std.Usize := do
   signin.count_ways_loop ways 0#usize 0#usize
 
 /-- [commonty_accounts_core::signin::ways_in]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1563:0-1568:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1696:0-1701:1
     Visibility: public -/
 def signin.ways_in
   (s : signin.SignIn) (account : Array Std.U8 32#usize) :
@@ -14958,7 +15370,7 @@ def signin.ways_in
     signin.count_ways s1
 
 /-- [commonty_accounts_core::signin::reminder]:
-    Source: 'core/accounts/core/src/signin.rs', lines 1570:0-1572:1
+    Source: 'core/accounts/core/src/signin.rs', lines 1703:0-1705:1
     Visibility: public -/
 def signin.reminder
   (s : signin.SignIn) (account : Array Std.U8 32#usize) : Result Bool := do

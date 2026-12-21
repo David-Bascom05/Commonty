@@ -540,14 +540,14 @@ inductive policy.Refused where
 | Purged : policy.Refused
 
 /-- [commonty_accounts_core::signin::AskCount]
-    Source: 'core/accounts/core/src/signin.rs', lines 69:0-72:1
+    Source: 'core/accounts/core/src/signin.rs', lines 74:0-77:1
     Visibility: public -/
 structure signin.AskCount where
   «by» : Array Std.U8 32#usize
   n : Std.U64
 
 /-- [commonty_accounts_core::signin::Pending]
-    Source: 'core/accounts/core/src/signin.rs', lines 76:0-91:1
+    Source: 'core/accounts/core/src/signin.rs', lines 81:0-96:1
     Visibility: public -/
 structure signin.Pending where
   key : Array Std.U8 32#usize
@@ -558,7 +558,7 @@ structure signin.Pending where
   disputed : Bool
 
 /-- [commonty_accounts_core::signin::RootAsk]
-    Source: 'core/accounts/core/src/signin.rs', lines 97:0-103:1
+    Source: 'core/accounts/core/src/signin.rs', lines 102:0-108:1
     Visibility: public -/
 structure signin.RootAsk where
   new : Array Std.U8 32#usize
@@ -567,14 +567,21 @@ structure signin.RootAsk where
   old : Array Std.U8 32#usize
 
 /-- [commonty_accounts_core::signin::Way]
-    Source: 'core/accounts/core/src/signin.rs', lines 106:0-109:1
+    Source: 'core/accounts/core/src/signin.rs', lines 111:0-114:1
     Visibility: public -/
 structure signin.Way where
   key : Array Std.U8 32#usize
   kind : Std.U8
 
+/-- [commonty_accounts_core::signin::Temporary]
+    Source: 'core/accounts/core/src/signin.rs', lines 118:0-121:1
+    Visibility: public -/
+structure signin.Temporary where
+  key : Array Std.U8 32#usize
+  «until» : Std.U64
+
 /-- [commonty_accounts_core::signin::Ways]
-    Source: 'core/accounts/core/src/signin.rs', lines 112:0-148:1
+    Source: 'core/accounts/core/src/signin.rs', lines 124:0-162:1
     Visibility: public -/
 structure signin.Ways where
   account : Array Std.U8 32#usize
@@ -593,15 +600,16 @@ structure signin.Ways where
   contested : alloc.vec.Vec (Array Std.U8 32#usize)
   asks : alloc.vec.Vec signin.AskCount
   root_ask : Option signin.RootAsk
+  temporary : alloc.vec.Vec signin.Temporary
 
 /-- [commonty_accounts_core::signin::SignIn]
-    Source: 'core/accounts/core/src/signin.rs', lines 151:0-153:1
+    Source: 'core/accounts/core/src/signin.rs', lines 165:0-167:1
     Visibility: public -/
 structure signin.SignIn where
   accounts : alloc.vec.Vec signin.Ways
 
 /-- [commonty_accounts_core::signin::Change]
-    Source: 'core/accounts/core/src/signin.rs', lines 156:0-179:1
+    Source: 'core/accounts/core/src/signin.rs', lines 170:0-193:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Change where
@@ -617,7 +625,7 @@ inductive signin.Change where
 | RootByDevice : Array Std.U8 32#usize → signin.Change
 
 /-- [commonty_accounts_core::signin::Step]
-    Source: 'core/accounts/core/src/signin.rs', lines 182:0-192:1
+    Source: 'core/accounts/core/src/signin.rs', lines 196:0-206:1
     Visibility: public -/
 structure signin.Step where
   account : Array Std.U8 32#usize
@@ -628,7 +636,7 @@ structure signin.Step where
   «at» : Std.U64
 
 /-- [commonty_accounts_core::signin::SignInRefused]
-    Source: 'core/accounts/core/src/signin.rs', lines 195:0-219:1
+    Source: 'core/accounts/core/src/signin.rs', lines 209:0-235:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.SignInRefused where
@@ -647,9 +655,10 @@ inductive signin.SignInRefused where
 | Waiting : signin.SignInRefused
 | TooManyRotations : signin.SignInRefused
 | Held : signin.SignInRefused
+| Temporary : signin.SignInRefused
 
 /-- [commonty_accounts_core::signin::Power]
-    Source: 'core/accounts/core/src/signin.rs', lines 541:0-558:1
+    Source: 'core/accounts/core/src/signin.rs', lines 570:0-587:1
     Visibility: public -/
 @[discriminant isize]
 inductive signin.Power where
@@ -664,7 +673,7 @@ inductive signin.Power where
 | Witness : signin.Power
 
 /-- [commonty_accounts_core::signin::HoldRef]
-    Source: 'core/accounts/core/src/signin.rs', lines 533:0-537:1
+    Source: 'core/accounts/core/src/signin.rs', lines 562:0-566:1
     Visibility: public -/
 structure signin.HoldRef where
   key : Array Std.U8 32#usize

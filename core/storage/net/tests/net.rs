@@ -1468,6 +1468,7 @@ fn boxes_refuse_a_revoked_device() {
 fn boxes_refuse_a_temporary_device_after_its_day() {
     use commonty_storage::account::TEMPORARY_LIFE;
     use commonty_storage::client::{finish_join_with, request_join, Access};
+    use commonty_storage::keys::FileDeviceKey;
     let w = World::new(2);
     let mut laptop = w.device("laptop");
     laptop.put("doc", &data(100_000, 3)).unwrap();
@@ -1483,7 +1484,8 @@ fn boxes_refuse_a_temporary_device_after_its_day() {
         name: "box0".into(),
     };
     let now = commonty_storage_net::wire::now();
-    // approved by the laptop as if at `at`: in until a day after
+    // approved by the laptop as if at `at`: in until a day after; the
+    // device's own key, as its join made it
     let usb_at = |name: &str, at: u64, laptop: &mut Client| {
         laptop.clock = Some(at);
         let d = w.dir.path().join(name);
@@ -1491,31 +1493,37 @@ fn boxes_refuse_a_temporary_device_after_its_day() {
         let code = request_join(&d, name, stranger.clone(), &rec).unwrap();
         let approved = laptop.approve_temporary(&code, None);
         laptop.clock = None;
-        approved.map(|_| {
-            let reopen = |a: Access| Some(Arc::new(w.space(0, a.signer)) as Arc<dyn PieceStore>);
-            finish_join_with(&d, stranger, &reopen).unwrap().0
-        })
+        approved.map(|_| (d, stranger))
     };
-    let mut fresh = usb_at("usb-fresh", now, &mut laptop).unwrap();
+    let device = |d: &std::path::Path| -> Arc<FileDeviceKey> {
+        let secret: [u8; 32] = std::fs::read(d.join("device-key")).unwrap().try_into().unwrap();
+        Arc::new(FileDeviceKey::from_secret(secret))
+    };
+    let (d, stranger) = usb_at("usb-fresh", now, &mut laptop).unwrap();
+    let reopen = |a: Access| Some(Arc::new(w.space(0, a.signer)) as Arc<dyn PieceStore>);
+    let mut fresh = finish_join_with(&d, stranger, &reopen).unwrap().0;
     w.attach(&mut fresh);
     fresh.sync().unwrap();
     assert_eq!(fresh.get("doc").unwrap(), data(100_000, 3));
-    // added a day and ten seconds ago: over by the boxes' clocks
-    let old = usb_at("usb-old", now - TEMPORARY_LIFE - 10, &mut laptop).unwrap();
+    // added a day and ten seconds ago: over by the boxes' clocks, so it
+    // cannot even finish joining
+    let (d, stranger) = usb_at("usb-old", now - TEMPORARY_LIFE - 10, &mut laptop).unwrap();
+    let old = device(&d);
+    assert!(finish_join_with(&d, stranger, &reopen).is_err());
     let owner = w.keys.owner();
     for b in &w.boxes {
         let s = b.server.signers(&owner);
         assert!(s.accepts(&fresh.device_key().public()));
-        assert!(!s.accepts(&old.device_key().public()));
+        assert!(!s.accepts(&old.public()));
         assert!(s.accepts(&laptop.device_key().public()));
     }
-    let old_box = w.space(1, old.device_key());
+    let old_box = w.space(1, old.clone());
     assert!(old_box.list("stripes/").is_err());
     assert!(old_box.put("pieces/ab/x", b"x").is_err());
     assert!(w.space(1, fresh.device_key()).list("stripes/").is_ok());
     // the laptop's next sync takes it out of the chain
     laptop.sync().unwrap();
-    assert!(laptop.account().member(&old.device_key().public()).is_none());
+    assert!(laptop.account().member(&old.public()).is_none());
     assert!(laptop.account().member(&fresh.device_key().public()).is_some());
     // a day from two days ahead: no box takes the chain
     assert!(usb_at("usb-long", now + 2 * TEMPORARY_LIFE, &mut laptop).is_err());

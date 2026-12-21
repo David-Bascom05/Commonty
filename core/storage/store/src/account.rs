@@ -929,9 +929,10 @@ impl Account {
             }
             _ => vec![],
         };
-        let mut temporary = self.carried(&devices);
-        let fresh: Vec<Temporary> = added.iter().filter(|t| temporary.iter().all(|c| c.sign != t.sign)).cloned().collect();
-        temporary.extend(fresh);
+        let carried = self.carried(&devices);
+        let mut temporary: Vec<Temporary> =
+            added.iter().filter(|t| carried.iter().all(|c| c.sign != t.sign)).copied().collect();
+        temporary.extend(carried);
         temporary.sort_by_key(|t| t.sign);
         let mut link = Link {
             gen,
