@@ -28,6 +28,7 @@ env:
   LINUX_DEPS: >-
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
     libtss2-dev libssl-dev libudev-dev patchelf
+    libasound2-dev libopus-dev
   # Photos' videos: what the AppImage carries inside it (Tauri's
   # bundleMediaFramework copies these from the builder), and what the walk
   # plays with

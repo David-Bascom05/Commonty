@@ -19,9 +19,10 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-music-core" ]
+    lib.getAttrs [ "commonty-music-core" "commonty-music-play" ]
       (rust.workspace {
         commonty-music-core = crate ./core [ ./core/tests ];
+        commonty-music-play = crate ./play [ ./play/tests ];
       }).workspaceMembers;
 in
 if runTests then
