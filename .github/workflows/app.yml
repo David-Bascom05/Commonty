@@ -290,7 +290,7 @@ jobs:
       - name: Linux libraries, a software TPM and a keyring for the tests
         if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update
+          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
       - if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
@@ -376,7 +376,7 @@ jobs:
       - name: Linux libraries, a software TPM and a keyring for the window
         if: env.MODE == 'test'
         run: |
-          sudo apt-get update
+          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
       # the commands Developer settings puts beside the app
@@ -558,7 +558,7 @@ jobs:
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
       - run: cargo install --locked tauri-cli@^2
@@ -622,7 +622,7 @@ jobs:
           path: bundle
       - name: Samples, made outside the containers
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          bash "$GITHUB_WORKSPACE/.github/apt-update.sh" && sudo apt-get install -y ffmpeg
           bash tests/photos/samples.sh ffmpeg samples
           ffmpeg -hide_banner -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart samples/walk-pixel.mp4
           ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov
