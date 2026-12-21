@@ -40,9 +40,11 @@ people's homes, so private things open only in code installed on the device.
   service saying this device is still the account's (at most 1.5 s; a slower
   answer comes behind Home and locks the app if it says removed). Home draws
   from what the device holds; the boxes are tried, synced and learnt behind
-  it, and a device the boxes say was dropped locks as at any sync. The
-  window's calls that need the files wait for them meanwhile; its status
-  never does.
+  it, and a device the boxes say was dropped locks as at any sync. No
+  screen waits for that sync, or for an upload: it draws from what the
+  device holds (storage.md, Reading on the device), the network refreshes it
+  behind, and the screen is told when something changed. A walk check
+  holds every screen to drawing before any box answers.
 - Idle, the app leaves storage alone (2026-12-09: a 30-second loop on one
   idle desktop, public CI's look at every pull request, listed and read
   David's whole space on two boxes, about 23,000 Cloudflare requests a day).
