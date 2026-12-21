@@ -4,7 +4,7 @@
 // side is proofs/model/Storage/LocalRead.lean and OneBox.lean.
 use commonty_storage::boxes::MemStore;
 use commonty_storage::client::{Client, KEEP_FILE_MAX, KEEP_TOTAL_MAX};
-use commonty_storage::keys::{DeviceKey as _, KeySigner as _, Keys};
+use commonty_storage::keys::Keys;
 use commonty_storage::stripe::piece_name;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -220,7 +220,7 @@ fn one_box_bad_piece_falls_back() {
     let first = reads(&w).iter().position(|n| *n > 0).unwrap();
     let st = r.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
     let mut changed = 0;
-    for p in 0..st.n() as u32 {
+    for p in 0..st.n() {
         if w.boxes[first].tamper(&piece_name(&st.bundle, st.k, st.m, p), 4096) {
             changed += 1;
         }

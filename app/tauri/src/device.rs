@@ -2145,7 +2145,6 @@ mod tests {
     // refresh stops before its next file
     #[test]
     fn lock_stops_reads_and_the_refresh_under_way() {
-        use commonty_storage::keys::{DeviceKey as _, KeySigner as _};
         let tmp = tempfile::tempdir().unwrap();
         old_device(tmp.path());
         let d = Arc::new(device(tmp.path()));
