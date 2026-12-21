@@ -1233,7 +1233,9 @@ fn reads_rank_boxes_by_measured_round_trips() {
     let _ = far.free();
     near.free().unwrap();
     assert!(n.latency.get(1).is_some());
-    assert_eq!(n.latency.get(2), None, "no answer, no measurement");
+    // no answer: behind the others until it answers (main's 4eaac357,
+    // storage.md, Reading on the device, rule 3)
+    assert!(n.distance(2) > n.distance(1), "a box that did not answer is not behind");
     // measured round trips move the order
     n.latency.note(2, 10);
     for _ in 0..50 {
