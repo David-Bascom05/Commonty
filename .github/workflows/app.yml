@@ -336,9 +336,9 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools
       - timeout-minutes: 60
-        run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
+        run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app -p commonty-loopback --all-targets -- -D warnings
       # the sign-in test runs the admin's command
       - name: The admin's command, for the sign-in test
         timeout-minutes: 45
@@ -360,7 +360,13 @@ jobs:
         run: cargo test $NORUN -p commonty-agent
       - name: Tests, the key store's and getting back in against a software TPM and a private keyring
         timeout-minutes: 60
+        # the loopback servers' trust stores against NSS and a real Chrome,
+        # and their walls refusing another user (sudo -u nobody): required here
+        env:
+          COMMONTY_TRUST_TEST: "1"
+          COMMONTY_OTHER_USER: "1"
         run: |
+          cargo test $NORUN -p commonty-loopback
           cargo test $NORUN -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
           sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore
           # getting back in with the device keys in software TPMs of its own
@@ -516,7 +522,7 @@ jobs:
       - name: Tests
         timeout-minutes: 60
         shell: bash
-        run: cargo test $NORUN -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
+        run: cargo test $NORUN -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app -p commonty-loopback
       - uses: ./.github/actions/cargo-cache
         with:
           job: platforms

@@ -65,7 +65,7 @@ dependency, (t) target-specific.
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
 | jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
-| libc | agent, compute-box, games-runner, movies-convert, network* | system calls | **Keep**: platform binding |
+| libc | agent, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls | **Keep**: platform binding |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
 | minisign (d), minisign-verify | app-core, app | release signatures | **Keep**: signatures (minisign only makes test keys) |
@@ -80,14 +80,14 @@ dependency, (t) target-specific.
 | rand_chacha (d) | control-worker | a seeded RNG for a test RSA key | **Keep**, at 0.10 (rsa 0.10's); 0.3 went with rsa 0.9 |
 | rand_core 0.6 | accounts, accounts-worker | `OsRng` for crypto_box and opaque-ke APIs | **Keep**: those APIs take it |
 | rayon | photos-store, storage | parallel encode/erasure of pieces | **Keep** |
-| rcgen | transport, network-testing, transport-testing, app (d) | self-signed certificates for QUIC/TLS | **Keep**: TLS |
+| rcgen | transport, network-testing, transport-testing, loopback, app (d) | self-signed certificates for QUIC/TLS | **Keep**: TLS |
 | reed-solomon-simd | storage | erasure coding | **Keep**: data loss |
 | regex | movies-core | parsing film and episode file names | **Keep** |
 | reqwest | app (t desktop) | the release list over the updater's TLS | **Keep**: tauri-plugin-updater brings it anyway (unavoidable with Tauri's updater) |
 | ring | app, control-worker, cli | Chromecast device auth, rustls provider; in cli, the ECDSA P-256 and P-384 checks of build provenance (shared/provenance.rs) | **Keep**: crypto |
 | rsa 0.10 | control-worker, app (d) | RS256 OIDC tokens in the control Worker; a test Chromecast key in the app | **Keep**, 0.10 in both (0.9 had Marvin, RUSTSEC-2023-0071). ring would need its C cross-compiled for the Worker's wasm; ring cannot make RSA keys for the app's test |
 | rustix | storage | `statvfs` | **Keep**: syscalls (storage-retention adds the `net` feature) |
-| rustls, rustls-webpki | app, git-testing, network-testing, storage-net, transport* | TLS, certificate chains | **Keep**: TLS |
+| rustls, rustls-webpki | app, git-testing, network-testing, loopback (rustls-webpki d), storage-net, transport* | TLS, certificate chains | **Keep**: TLS |
 | rustls-pki-types | transport | — | **Remove**: unused (rustls re-exports it) |
 | rustybuzz | photos-render | text shaping for words on photos | **Keep**: unmaintained, but Public Sans kerns only in GPOS, which ab_glyph does not read; without it an export no longer matches the editor (tests/text.rs). Listed in deny.toml |
 | secret-service, zvariant | app-keystore (t Linux) | the desktop keyring | **Keep**: platform binding (zbus_names/zvariant unmaintained warnings come with it) |
@@ -95,7 +95,7 @@ dependency, (t) target-specific.
 | serde | 32 crates | (de)serialisation | **Keep**: data; **Remove** from accounts client and network-testing (unused) |
 | serde_json | 37 crates | JSON | **Keep**: untrusted parser; at 1.0.157 (RUSTSEC-2026-0649, -0650, -0659 fixed) |
 | serde_yaml | ci-executor, ci-workflow | reading workflow YAML | **Replaced** by yaml_serde (the YAML organisation's continuation of serde_yaml: same parser, emitter and refusals); serde_yaml was deprecated and the input is untrusted |
-| sha1 0.10 | git | git object ids | **Keep**: crypto |
+| sha1 0.10 | git, loopback | git object ids; the SHA-1 NSS keeps beside a trusted certificate | **Keep**: crypto |
 | sha2 0.10 | 19 crates | SHA-256/512 | **Keep**: crypto |
 | smoltcp | network | userspace TCP/IP | **Keep**: network stack; at 0.14 (heapless 0.9) |
 | snow | storage-net | Noise handshake | **Keep**: crypto |
