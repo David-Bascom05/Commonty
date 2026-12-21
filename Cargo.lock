@@ -1340,6 +1340,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai-runtime"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "commonty-app"
 version = "0.13.0"
 dependencies = [
@@ -2113,6 +2127,16 @@ dependencies = [
 [[package]]
 name = "commonty-updates-core"
 version = "0.1.0"
+
+[[package]]
+name = "commonty-voice"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-runtime",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
 
 [[package]]
 name = "concurrent-queue"

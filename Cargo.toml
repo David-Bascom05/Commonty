@@ -17,6 +17,8 @@ members = [
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/ai/runtime",
+    "core/voice",
     "core/network",
     "core/network/testing",
     "core/accounts/core",

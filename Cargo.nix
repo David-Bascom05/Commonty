@@ -123,6 +123,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ai-runtime" = rec {
+      packageId = "commonty-ai-runtime";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ai-runtime";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app" = rec {
       packageId = "commonty-app";
       build = internal.buildRustCrateWithFeatures {
@@ -547,6 +557,16 @@ rec {
       packageId = "commonty-updates-core";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-updates-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice" = rec {
+      packageId = "commonty-voice";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice";
       };
 
       # Debug support which might change between releases.
@@ -4794,6 +4814,55 @@ rec {
         ];
 
       };
+      "commonty-ai-runtime" = rec {
+        crateName = "commonty-ai-runtime";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/runtime; };
+        libName = "commonty_ai_runtime";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-app" = rec {
         crateName = "commonty-app";
         version = "0.13.0";
@@ -7774,6 +7843,33 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/updates/core; };
         libName = "commonty_updates_core";
+
+      };
+      "commonty-voice" = rec {
+        crateName = "commonty-voice";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice; };
+        libName = "commonty_voice";
+        dependencies = [
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
 
       };
       "concurrent-queue" = rec {
