@@ -619,3 +619,13 @@ import Network
 #print axioms Compute.Box.users_never_shared
 #print axioms Compute.Box.disks_only_grow
 #print axioms Compute.Box.networks_one_nic_each
+#print axioms Storage.OneBox.read_verified
+#print axioms Storage.OneBox.read_available
+#print axioms Storage.OneBox.asks_only_until_good
+#print axioms Storage.LocalRead.inv_step
+#print axioms Storage.LocalRead.read_not_older
+#print axioms Storage.LocalRead.read_mono_reach
+#print axioms Storage.LocalRead.refresh_converges
+#print axioms Storage.LocalRead.read_finishes
+#print axioms Storage.LocalRead.never_stuck
+#print axioms Storage.LocalRead.old_read_starves
