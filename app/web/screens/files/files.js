@@ -260,7 +260,7 @@ export const files = {
       if (view === "search") {
         const q = (p.query ?? "").toLowerCase();
         return { title: p.query ?? "", none: "No files found",
-          rows: list.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 200).map((t) => fileRow(t, t.name)) };
+          rows: list.filter((t) => t.name.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 200).map((t) => fileRow(t, t.name)) };
       }
       if (view === "trash") {
         return { title: "Trash", none: "Trash is empty",
