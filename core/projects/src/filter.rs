@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(f.terms.len(), 7);
         assert_eq!(f.terms[3], (false, Term::Field { field: Field::Priority, op: Op::Ge, values: vec!["high".into()] }));
         assert_eq!(f.terms[5], (false, Term::Field { field: Field::Project, op: Op::Eq, values: vec!["House move".into()] }));
-        assert_eq!(f.terms[6].0, true);
+        assert!(f.terms[6].0);
         assert!(parse("label:>bug").is_err());
         assert!(parse("\"open").is_err());
         assert!(parse("status:").is_err());
