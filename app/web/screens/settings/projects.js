@@ -10,6 +10,7 @@ const ask = (action) => invoke("projects", { action });
 let teams = null;
 const metas = new Map();
 let picked = null;
+const follows = new Map(); // team id -> which Git steps its issues follow
 let root = null;
 
 function section(title, ...body) {
@@ -68,6 +69,15 @@ function body() {
       row("Guests may make issues (into triage)", toggle("Guests may make issues", m.guestIssues, (on) => set(m.id, "guestIssues", on))),
       row("Private: only people added", toggle("Private", m.private, (on) => set(m.id, "private", on)))),
     section("Cycles", row("Length", weeks), row("First cycle starts", start)),
+    section("Git", ...(follows.get(m.id) ? [
+      ["pushed", "A branch pushed or a draft opened starts the issue"],
+      ["review", "Review asked for moves it to In review"],
+      ["merged", "Merged into the default branch completes it"],
+    ].map(([step, label]) => row(label, toggle(label, follows.get(m.id)[step], async (on) => {
+      follows.get(m.id)[step] = on;
+      try { follows.set(m.id, await ask({ do: "setGitFollow", team: m.id, step, on })); } catch (e) { fail(e); }
+      draw();
+    }))) : [])),
     section("Statuses", ...m.statuses.map((s) => row(s.name,
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
@@ -91,7 +101,11 @@ async function load() {
     const h = await ask({ do: "home" });
     teams = h.teams;
     if (!picked || !teams.some((t) => t.id === picked)) picked = teams[0]?.id ?? null;
-    if (picked) metas.set(picked, await ask({ do: "team", team: picked }));
+    if (picked) {
+      const [m, f] = await Promise.all([ask({ do: "team", team: picked }), ask({ do: "gitFollow", team: picked })]);
+      metas.set(picked, m);
+      follows.set(picked, f);
+    }
   } catch (e) { fail(e); }
   draw();
 }
