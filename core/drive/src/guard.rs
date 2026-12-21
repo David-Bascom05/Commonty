@@ -3,9 +3,11 @@
 //! minutes, the drive stops committing those deletions and asks: "Delete
 //! them / Put them back". The count across all programs is what a program
 //! cannot dodge by renaming itself, starting a new process for each batch
-//! or running as several programs. Rewrites go on (history keeps the old
-//! versions) and are shown in the same notice when one program rewrites
-//! more than 200.
+//! or running as several programs. Each deletion has a number; a question
+//! covers the deletions up to one, its count is exactly those, and its
+//! answer settles exactly those: what comes after stays held and is asked
+//! about anew. Rewrites go on (history keeps the old versions) and are
+//! shown in the same notice when one program rewrites more than 200.
 use crate::store::Spot;
 use commonty_storage_core::index::VersionId;
 use std::collections::{HashMap, VecDeque};
@@ -16,20 +18,20 @@ pub const MOST: usize = 200;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Question {
     pub program: String,
+    /// the deletions held and covered, exactly those an answer settles
     pub deletions: usize,
     pub rewrites: usize,
+    /// the last deletion it covers: an answer goes up to it and no further
+    pub upto: u64,
 }
 
 #[derive(Clone, Debug, Default)]
 struct Seen {
     deletes: VecDeque<u64>,
     rewrites: VecDeque<u64>,
-    holding: bool,
-    // told "Delete them": its deletions go on until then
-    allowed_until: u64,
-    // told "Delete them" at this time: what it deleted until then goes,
-    // even while all programs together are held
-    answered: Option<u64>,
+    // over the line on its own, or caught in all programs together: its
+    // deletions not answered yet are held
+    held: bool,
     // deletions committed within the window, put back with the rest
     committed: Vec<(Spot, VersionId, u64)>,
 }
@@ -44,7 +46,7 @@ impl Seen {
             self.rewrites.pop_front();
         }
         // kept while the question waits, however long, to be put back
-        if !self.holding {
+        if !self.held {
             self.committed.retain(|c| c.2 >= from);
         }
     }
@@ -53,38 +55,46 @@ impl Seen {
 #[derive(Clone, Debug, Default)]
 pub struct Guard {
     programs: HashMap<String, Seen>,
-    // every deletion of every program not answered yet, in the window
-    all: VecDeque<(u64, String)>,
+    // every deletion not answered yet: its number, when, and whose
+    log: VecDeque<(u64, u64, String)>,
     // all programs together went over the line: held until each is answered
     all_holding: bool,
+    next: u64,
 }
 
 impl Guard {
-    fn trim_all(&mut self, now: u64) {
-        // kept while held, however long, so nothing ages out of the question
+    // deletions of programs not held age out of the window; held ones stay
+    // however long, so nothing ages out of a question
+    fn trim_log(&mut self, now: u64) {
         if self.all_holding {
             return;
         }
         let from = now.saturating_sub(WINDOW);
-        while self.all.front().is_some_and(|(t, _)| *t < from) {
-            self.all.pop_front();
-        }
+        let programs = &self.programs;
+        self.log.retain(|(_, t, p)| *t >= from || programs.get(p).is_some_and(|s| s.held));
     }
 
-    /// A program deleted a file: whether its deletions are held now
-    pub fn deleted(&mut self, program: &str, now: u64) -> bool {
-        self.trim_all(now);
-        self.all.push_back((now, program.to_string()));
-        if self.all.len() > MOST {
+    fn unanswered(&self, program: &str) -> impl Iterator<Item = u64> + '_ {
+        let program = program.to_string();
+        self.log.iter().filter(move |(_, _, p)| *p == program).map(|(id, _, _)| *id)
+    }
+
+    /// A program deleted a file: the deletion's number
+    pub fn deleted(&mut self, program: &str, now: u64) -> u64 {
+        self.trim_log(now);
+        self.next += 1;
+        let id = self.next;
+        self.log.push_back((id, now, program.to_string()));
+        if self.log.len() > MOST {
             self.all_holding = true;
         }
         let s = self.programs.entry(program.to_string()).or_default();
         s.trim(now);
         s.deletes.push_back(now);
-        if s.deletes.len() > MOST && now >= s.allowed_until {
-            s.holding = true;
+        if s.deletes.len() > MOST {
+            s.held = true;
         }
-        s.holding || self.all_holding
+        id
     }
 
     /// A program rewrote a file: counted and reported, never held
@@ -100,77 +110,80 @@ impl Guard {
         s.committed.push((at, version, now));
     }
 
-    /// Whether the program's deletions are held
+    /// Whether the program's deletions are held now
     pub fn holding(&self, program: &str) -> bool {
-        self.holds(program, u64::MAX)
+        self.all_holding || self.programs.get(program).is_some_and(|s| s.held)
     }
 
-    /// Whether a deletion the program recorded at `at` is held: the
-    /// program is over the line, or all programs together are and it was
-    /// not answered for since
-    pub fn holds(&self, program: &str, at: u64) -> bool {
-        let s = self.programs.get(program);
-        s.is_some_and(|s| s.holding) || (self.all_holding && !s.and_then(|s| s.answered).is_some_and(|a| at <= a))
+    /// Whether deletion number `id` of the program is held: not answered
+    /// yet, and the program or all programs together are over the line
+    pub fn holds(&self, program: &str, id: u64) -> bool {
+        self.holding(program) && self.log.iter().any(|(i, _, p)| *i == id && p == program)
     }
 
-    /// The questions to ask now: each program held, each program with
-    /// deletions waiting while all programs together are held, and
+    /// The questions to ask now: each program with deletions held, and
     /// programs whose rewrites are over the line (reported in the same
     /// notice)
     pub fn questions(&mut self, now: u64) -> Vec<Question> {
-        self.trim_all(now);
-        let waiting: std::collections::HashSet<&String> = if self.all_holding { self.all.iter().map(|(_, p)| p).collect() } else { Default::default() };
-        let mut q: Vec<Question> = self
-            .programs
-            .iter_mut()
-            .filter_map(|(p, s)| {
-                s.trim(now);
-                (s.holding || waiting.contains(p) || s.rewrites.len() > MOST).then(|| Question { program: p.clone(), deletions: s.deletes.len(), rewrites: s.rewrites.len() })
-            })
-            .collect();
+        self.trim_log(now);
+        let all = self.all_holding;
+        let mut held: HashMap<&str, (usize, u64)> = HashMap::new();
+        for (id, _, p) in &self.log {
+            if all || self.programs.get(p).is_some_and(|s| s.held) {
+                let e = held.entry(p.as_str()).or_default();
+                e.0 += 1;
+                e.1 = e.1.max(*id);
+            }
+        }
+        let mut q: Vec<Question> = Vec::new();
+        for (p, s) in &self.programs {
+            let (deletions, upto) = held.get(p.as_str()).copied().unwrap_or_default();
+            let rewrites = s.rewrites.iter().filter(|t| **t >= now.saturating_sub(WINDOW)).count();
+            if deletions > 0 || rewrites > MOST {
+                q.push(Question { program: p.clone(), deletions, rewrites, upto });
+            }
+        }
         q.sort_by(|a, b| a.program.cmp(&b.program));
         q
     }
 
-    // a program answered: its deletions leave the count of all programs,
-    // which is no longer held once none waits
-    fn answered(&mut self, program: &str) {
-        self.all.retain(|(_, p)| p != program);
-        if self.all.is_empty() {
+    // the program's deletions up to `upto` answered: they leave the log; a
+    // program with none left waiting is no longer held, nor are all
+    // programs once none waits
+    fn settle(&mut self, program: &str, upto: u64) {
+        self.log.retain(|(id, _, p)| !(p == program && *id <= upto));
+        if self.unanswered(program).next().is_none() {
+            if let Some(s) = self.programs.get_mut(program) {
+                s.held = false;
+                s.deletes.clear();
+            }
+        }
+        if self.log.is_empty() {
             self.all_holding = false;
         }
     }
 
-    /// "Delete them": what the program deleted so far goes; on its own
-    /// count its deletions go on for the window, but while all programs
-    /// together are held its next ones wait for the next answer
-    pub fn allow(&mut self, program: &str, now: u64) {
-        if let Some(s) = self.programs.get_mut(program) {
-            s.holding = false;
-            s.allowed_until = now + WINDOW;
-            s.answered = Some(now);
-        }
-        self.answered(program);
+    /// The newest deletion of a program not answered yet
+    pub fn last(&self, program: &str) -> u64 {
+        self.unanswered(program).max().unwrap_or(0)
     }
 
-    /// "Delete these ones", for a program that cannot be told apart from
-    /// another: the deletions held go, the count starts again, and its next
-    /// ones are held past the line as before
-    pub fn allow_held(&mut self, program: &str, now: u64) {
-        if let Some(s) = self.programs.get_mut(program) {
-            s.holding = false;
-            s.deletes.clear();
-            s.rewrites.clear();
-            s.answered = Some(now);
-        }
-        self.answered(program);
+    /// "Delete them": the program's deletions up to `upto` go; the ones
+    /// after stay held and are asked about anew
+    pub fn allow(&mut self, program: &str, upto: u64) {
+        self.settle(program, upto);
     }
 
-    /// "Put them back": the count starts again, and the deletions already
-    /// committed within the window come back to be restored
-    pub fn put_back(&mut self, program: &str) -> Vec<(Spot, VersionId)> {
-        self.answered(program);
-        let Some(s) = self.programs.remove(program) else { return vec![] };
-        s.committed.into_iter().map(|(a, v, _)| (a, v)).collect()
+    /// "Put them back" for the deletions up to `upto`: they leave the
+    /// count, and those already committed within the window come back to
+    /// be restored
+    pub fn put_back(&mut self, program: &str, upto: u64) -> Vec<(Spot, VersionId)> {
+        self.settle(program, upto);
+        let Some(s) = self.programs.get_mut(program) else { return vec![] };
+        let back = std::mem::take(&mut s.committed);
+        if !s.held {
+            self.programs.remove(program);
+        }
+        back.into_iter().map(|(a, v, _)| (a, v)).collect()
     }
 }

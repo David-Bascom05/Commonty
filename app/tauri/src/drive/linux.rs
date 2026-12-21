@@ -591,8 +591,8 @@ pub(crate) fn status(device: &Device) -> Value {
 }
 
 /// "Delete them" or "Put them back", for a program the drive stopped
-pub(crate) fn answer(program: &str, delete: bool) -> Result<Value, String> {
+pub(crate) fn answer(program: &str, delete: bool, upto: u64) -> Result<Value, String> {
     let l = LINUX.get().ok_or("the drive is not running")?;
-    let back = l.fs.answer(program, delete);
+    let back = l.fs.answer(program, delete, upto);
     Ok(json!({ "putBack": back.len() }))
 }

@@ -246,7 +246,7 @@ fn threat_ransomware_mass_delete_stops_and_asks() {
     }
     let r = s.commit(&t, &mut store, T0 + 120);
     assert_eq!(store.deletions(), 0, "not one deletion committed");
-    assert_eq!(r.questions, [Question { program: "evil.exe".into(), deletions: 300, rewrites: 0 }]);
+    assert_eq!(r.questions, [Question { program: "evil.exe".into(), deletions: 300, rewrites: 0, upto: 300 }]);
     let back = s.answer(&t, "evil.exe", false, T0 + 130);
     assert_eq!(back.len(), 300);
     assert_eq!(s.deletions(), 0);
@@ -357,7 +357,7 @@ fn mass_rewrites_go_on_and_are_reported() {
     }
     let r = s.commit(&t, &mut store, T0 + SETTLE);
     assert_eq!(r.committed.len(), 250);
-    assert_eq!(r.questions, [Question { program: "evil.exe".into(), deletions: 0, rewrites: 250 }]);
+    assert_eq!(r.questions, [Question { program: "evil.exe".into(), deletions: 0, rewrites: 250, upto: 0 }]);
     assert!(store.history.values().all(|h| h.len() == 2 && h[0].2 == b"x"));
 }
 
@@ -481,35 +481,62 @@ fn wrote_on_an_old_version_is_a_conflict() {
 }
 
 // Over the line across all programs together: two programs deleting 120
-// each are held, as one deleting 240 would be; an answer for one lifts
-// what it deleted so far, never its next ones while the rest wait
+// each are held, as one deleting 240 would be. A question's count is
+// exactly what its answer settles; deletions after it stay held and are
+// asked about anew
 #[test]
 fn threat_ransomware_all_programs_together_are_counted() {
     use commonty_drive::guard::Guard;
     let mut g = Guard::default();
+    let mut ids = (Vec::new(), Vec::new());
     for i in 0..120 {
-        g.deleted("tool-a", T0 + i);
-        g.deleted("tool-b", T0 + i);
+        ids.0.push(g.deleted("tool-a", T0 + i));
+        ids.1.push(g.deleted("tool-b", T0 + i));
     }
-    assert!(g.holds("tool-a", T0) && g.holds("tool-b", T0), "240 together: held");
+    assert!(g.holds("tool-a", ids.0[0]) && g.holds("tool-b", ids.1[0]), "240 together: held");
     let q = g.questions(T0 + 130);
-    assert_eq!(q.iter().map(|q| q.program.as_str()).collect::<Vec<_>>(), ["tool-a", "tool-b"]);
-    g.allow("tool-a", T0 + 130);
-    assert!(!g.holds("tool-a", T0 + 100), "its batch goes");
-    g.deleted("tool-a", T0 + 140);
-    assert!(g.holds("tool-a", T0 + 140), "its next ones wait while the rest are held");
-    assert!(g.holds("tool-b", T0 + 50));
-    g.put_back("tool-b");
-    g.put_back("tool-a");
-    assert!(!g.holds("tool-a", T0 + 150) && !g.holds("tool-b", T0 + 150), "all answered");
+    assert_eq!(q.iter().map(|q| (q.program.as_str(), q.deletions)).collect::<Vec<_>>(), [("tool-a", 120), ("tool-b", 120)]);
+    // a deletion made after the question was shown
+    let late = g.deleted("tool-a", T0 + 135);
+    g.allow("tool-a", q[0].upto);
+    assert!(ids.0.iter().all(|id| !g.holds("tool-a", *id)), "the 120 shown go");
+    assert!(g.holds("tool-a", late), "the one after stays held");
+    let again = g.questions(T0 + 140);
+    assert_eq!((again[0].program.as_str(), again[0].deletions, again[0].upto), ("tool-a", 1, late), "and is asked about anew");
+    assert!(g.holds("tool-b", ids.1[5]));
+    assert!(g.put_back("tool-b", q[1].upto).is_empty());
+    g.allow("tool-a", late);
+    assert!(g.questions(T0 + 150).is_empty(), "all answered");
+    assert!(!g.holding("tool-a") && !g.holding("tool-b"));
     // a normal mix under the line goes
     let mut g = Guard::default();
-    for i in 0..120 {
-        g.deleted("nautilus", T0 + i);
-    }
-    for i in 0..60 {
-        g.deleted("rm", T0 + i);
-    }
-    assert!(!g.holds("nautilus", T0) && !g.holds("rm", T0));
+    let a: Vec<u64> = (0..120).map(|i| g.deleted("nautilus", T0 + i)).collect();
+    let b: Vec<u64> = (0..60).map(|i| g.deleted("rm", T0 + i)).collect();
+    assert!(!g.holds("nautilus", a[0]) && !g.holds("rm", b[0]));
     assert!(g.questions(T0 + 200).is_empty());
+}
+
+// Through the stage: "Delete them" for a question settles what it showed,
+// and a deletion recorded after it was shown is not committed
+#[test]
+fn threat_ransomware_an_answer_covers_only_what_it_showed() {
+    let mut store = MemStore::default();
+    for i in 0..230 {
+        store.seed(&Spot::own(&format!("f{i:03}")), b"x");
+    }
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    for i in 0..229 {
+        s.record(&t, deleted(&format!("f{i:03}")), "evil.exe", T0).unwrap();
+    }
+    let q = s.commit(&t, &mut store, T0 + SETTLE_DELETE).questions;
+    assert_eq!(store.deletions(), 0);
+    assert_eq!(q[0].deletions, 229);
+    s.record(&t, deleted("f229"), "evil.exe", T0 + 61).unwrap();
+    s.answer_upto(&t, "evil.exe", true, q[0].upto, T0 + 62);
+    let r = s.commit(&t, &mut store, T0 + 62 + SETTLE_DELETE);
+    assert_eq!(store.deletions(), 229, "exactly the ones shown");
+    assert!(store.files.contains_key(&Spot::own("f229")), "the late one held");
+    assert_eq!(r.questions.len(), 1);
+    assert_eq!(r.questions[0].deletions, 1);
 }
