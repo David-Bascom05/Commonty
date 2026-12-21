@@ -472,8 +472,11 @@ once; each service says what its rungs mean and checks them at its edge.
   grant on one thing, the same mechanism.
 - Each account has a kind: a person, an organisation, or a guest. A guest
   is someone a member invites by link to particular things, game servers
-  first; it has no storage, no mail, creates nothing and invites nobody,
-  and loses access the moment it is revoked (games.md, Guests). A guest
+  first; it has no storage, no mail and invites nobody, and loses access
+  the moment it is revoked (games.md, Guests). It creates nothing, with one
+  exception (David, 2026-12-20): issues in a Projects project it was added
+  to, which land in triage and count against the project owner's storage,
+  not its own (projects.md, People, roles and guests). A guest
   takes a normal username from the names log (Names), on the member's
   invite alone, and keeps its account until it closes it or an admin
   removes it.
@@ -864,7 +867,9 @@ protocols need their own proofs and tests before these claims hold for them.
    keeps sealed copies, never an account-to-box directory. Live traffic is
    not in scope (Ownership and moderation).
 7. No account stores more than its limit.
-8. A guest can read and never change anything; someone who left an
+8. A guest can read and never change anything, but for the issues it
+   creates in a Projects project it was added to (into triage, the
+   project owner's storage; a target, not yet proved); someone who left an
    organisation cannot open what it writes after they left.
 9. No single device silences the others: a removal one way asks leaves every
    other way speaking, and completes only after its wait, by the way that

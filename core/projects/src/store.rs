@@ -1,0 +1,1024 @@
+//! The engine-neutral store (docs/design/projects.md, Build plan): a team's
+//! changes, each one register write signed by a device, merged by the same
+//! rule on every device. A register keeps the counted write with the
+//! highest stamp (Lamport time, then peer), so different fields of one issue
+//! both stay and one field keeps the later; labels are a register each, so
+//! adding and removing merge per label; relations, comments and links are
+//! records keyed by their own id. Which writes count is judged here, from
+//! the signer's rung at the change's access position and the team's roles
+//! (P3); the sub-issue tree never holds a loop.
+//!
+//! Until the store is on Pages' crates, `Log` is kept in memory (`MemoryLog`).
+//! The engine's documents, update objects and boundaries take its place
+//! later; nothing above this module changes.
+use crate::model::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Stamp {
+    pub lamport: u64,
+    pub peer: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Entity {
+    Team,
+    Status,
+    Label,
+    Role,
+    Person,
+    Issue,
+    Relation,
+    Project,
+    Milestone,
+    Update,
+    Cycle,
+    View,
+    Comment,
+    Template,
+}
+
+impl Entity {
+    /// Registers that judging reads: a change to one judges everything again
+    fn settles(self) -> bool {
+        matches!(self, Entity::Team | Entity::Status | Entity::Label | Entity::Role | Entity::Person | Entity::Template)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Key {
+    pub entity: Entity,
+    pub id: String,
+    pub field: String,
+}
+
+impl Key {
+    pub fn new(entity: Entity, id: &str, field: &str) -> Key {
+        Key { entity, id: id.into(), field: field.into() }
+    }
+}
+
+/// One register write, as a device signed it. The store layer under it has
+/// checked the signature and that `device` is `author`'s; `position` is the
+/// access record change the write is judged at (accounts.md, The access
+/// record), never one the signer picks
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub stamp: Stamp,
+    pub author: String,
+    pub device: String,
+    /// the writer's clock, seconds since 1970
+    pub at: i64,
+    pub position: u64,
+    pub key: Key,
+    pub value: Value,
+}
+
+impl Change {
+    fn digest(&self) -> [u8; 32] {
+        *blake3::hash(&serde_json::to_vec(self).unwrap_or_default()).as_bytes()
+    }
+}
+
+/// A device's peer number in a team: made from its key and the team, so a
+/// change counts only under the peer of the device that signed it (as Pages'
+/// T5)
+pub fn peer_of(device: &str, team: &str) -> u64 {
+    let mut h = blake3::Hasher::new_derive_key("commonty projects peer v1");
+    h.update(device.as_bytes());
+    h.update(&[0]);
+    h.update(team.as_bytes());
+    let b = h.finalize();
+    u64::from_le_bytes(b.as_bytes()[..8].try_into().unwrap_or([0; 8]))
+}
+
+/// A person the team's access record names
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub account: String,
+    pub name: String,
+    pub kind: Kind,
+}
+
+/// What the access record says (accounts.md, Access): a person's rung at a
+/// position of the team's record, their kind, and who is in the team
+pub trait Access: Send + Sync {
+    fn rung(&self, account: &str, position: u64) -> Rung;
+    fn kind(&self, account: &str) -> Kind;
+    fn people(&self) -> Vec<Person>;
+    /// whether the account's newest chain lists the device
+    fn holds(&self, account: &str, device: &str) -> bool;
+}
+
+/// The users Worker's signature on a block of numbers (Numbers)
+pub trait BlockCheck: Send + Sync {
+    fn valid(&self, block: &crate::numbers::Block) -> bool;
+}
+
+pub enum Inserted {
+    New(usize),
+    Known,
+    /// a peer signed two changes with one stamp: the one with the lower
+    /// digest is kept on every device
+    Replaced(usize),
+}
+
+/// Where a team's changes are kept
+pub trait Log: Send {
+    fn insert(&mut self, c: Change) -> Inserted;
+    fn changes(&self) -> &[Change];
+    /// The change a stamp names
+    fn find(&self, stamp: Stamp) -> Option<&Change>;
+}
+
+#[derive(Default)]
+pub struct MemoryLog {
+    changes: Vec<Change>,
+    at: HashMap<Stamp, usize>,
+}
+
+impl Log for MemoryLog {
+    fn insert(&mut self, c: Change) -> Inserted {
+        if let Some(&i) = self.at.get(&c.stamp) {
+            if self.changes[i] == c || self.changes[i].digest() <= c.digest() {
+                return Inserted::Known;
+            }
+            self.changes[i] = c;
+            return Inserted::Replaced(i);
+        }
+        self.at.insert(c.stamp, self.changes.len());
+        self.changes.push(c);
+        Inserted::New(self.changes.len() - 1)
+    }
+    fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+    fn find(&self, stamp: Stamp) -> Option<&Change> {
+        self.at.get(&stamp).map(|&i| &self.changes[i])
+    }
+}
+
+/// How an issue came to be: made by its creator (its id from their account
+/// and a nonce), or a recurring issue (its id from its template and day)
+enum Create {
+    Own,
+    Occurrence { author: String, position: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reg {
+    pub stamp: Stamp,
+    pub value: Value,
+    pub author: String,
+    pub device: String,
+    pub at: i64,
+    pub position: u64,
+}
+
+/// The longest a writer's clock may be ahead of the reader's (P15)
+pub const SKEW: i64 = 300;
+
+/// One line of an issue's activity
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Activity {
+    pub who: String,
+    pub field: String,
+    pub from: Value,
+    pub to: Value,
+    pub at: i64,
+}
+
+/// A team: its changes, the registers they make, and the issues read from
+/// them
+pub struct Team {
+    pub id: String,
+    log: Box<dyn Log>,
+    access: Arc<dyn Access>,
+    blocks: Arc<dyn BlockCheck>,
+    regs: BTreeMap<Key, Reg>,
+    by_entity: HashMap<(Entity, String), Vec<usize>>,
+    received: Vec<i64>,
+    lamport: u64,
+    issues: HashMap<String, Issue>,
+    numbers: HashMap<u64, HashSet<String>>,
+    parents: std::cell::RefCell<Option<Arc<HashMap<String, String>>>>,
+    /// moves on with every change taken, for the window's caches
+    pub version: u64,
+}
+
+impl Team {
+    pub fn new(id: &str, log: Box<dyn Log>, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>) -> Team {
+        let mut t = Team {
+            id: id.into(),
+            log,
+            access,
+            blocks,
+            regs: BTreeMap::new(),
+            by_entity: HashMap::new(),
+            received: Vec::new(),
+            lamport: 0,
+            issues: HashMap::new(),
+            numbers: HashMap::new(),
+            parents: Default::default(),
+            version: 0,
+        };
+        t.received = vec![0; t.log.changes().len()];
+        t.rebuild();
+        t
+    }
+
+    pub fn access(&self) -> &Arc<dyn Access> {
+        &self.access
+    }
+
+    pub fn changes(&self) -> &[Change] {
+        self.log.changes()
+    }
+
+    /// Writes made on this device: stamped after everything it holds
+    pub fn write(&mut self, device: &str, author: &str, position: u64, at: i64, writes: Vec<(Key, Value)>) -> Vec<Change> {
+        let peer = peer_of(device, &self.id);
+        let mut out = Vec::with_capacity(writes.len());
+        for (key, value) in writes {
+            self.lamport += 1;
+            let c = Change { stamp: Stamp { lamport: self.lamport, peer }, author: author.into(), device: device.into(), at, position, key, value };
+            out.push(c.clone());
+            self.take(c, at);
+        }
+        out
+    }
+
+    /// Changes from elsewhere, taken at the reader's clock `now`
+    pub fn receive(&mut self, changes: impl IntoIterator<Item = Change>, now: i64) {
+        for c in changes {
+            self.take(c, now);
+        }
+    }
+
+    fn take(&mut self, c: Change, now: i64) {
+        match self.log.insert(c) {
+            Inserted::Known => {}
+            Inserted::Replaced(_) => {
+                self.rebuild();
+            }
+            Inserted::New(i) => {
+                self.received.push(now);
+                self.version += 1;
+                let c = self.log.changes()[i].clone();
+                self.lamport = self.lamport.max(c.stamp.lamport);
+                self.by_entity.entry((c.key.entity, c.key.id.clone())).or_default().push(i);
+                if !self.allowed(&c) {
+                    return;
+                }
+                if !self.put(&c) {
+                    return;
+                }
+                if c.key.entity.settles() {
+                    self.rebuild();
+                } else if c.key.field == "created" {
+                    // the entity's other writes are judged again with its
+                    // creator known (and its creating device, whose number
+                    // counts)
+                    self.rebuild_entity(c.key.entity, &c.key.id.clone());
+                } else {
+                    self.touched(&c.key);
+                }
+            }
+        }
+    }
+
+    // the register write if it is the newest counted one; for `created`
+    // the oldest counted one: the first create stands, never a later one
+    fn put(&mut self, c: &Change) -> bool {
+        if let Some(r) = self.regs.get(&c.key) {
+            let first_stands = c.key.field == "created";
+            if (first_stands && r.stamp <= c.stamp) || (!first_stands && r.stamp >= c.stamp) {
+                return false;
+            }
+        }
+        self.regs.insert(
+            c.key.clone(),
+            Reg { stamp: c.stamp, value: c.value.clone(), author: c.author.clone(), device: c.device.clone(), at: c.at, position: c.position },
+        );
+        true
+    }
+
+    fn touched(&mut self, key: &Key) {
+        self.version += 1;
+        match key.entity {
+            Entity::Issue => {
+                if key.field == "parent" || key.field == "deleted" || key.field == "created" {
+                    self.parents.replace(None);
+                }
+                self.materialize(&key.id.clone());
+            }
+            _ => {}
+        }
+    }
+
+    /// Everything judged and merged again from the changes (settings,
+    /// statuses or roles changed, or a stamp was signed twice)
+    fn rebuild(&mut self) {
+        self.regs.clear();
+        self.by_entity.clear();
+        self.issues.clear();
+        self.numbers.clear();
+        self.parents.replace(None);
+        self.version += 1;
+        let all: Vec<Change> = self.log.changes().to_vec();
+        self.received.resize(all.len(), 0);
+        for (i, c) in all.iter().enumerate() {
+            self.lamport = self.lamport.max(c.stamp.lamport);
+            self.by_entity.entry((c.key.entity, c.key.id.clone())).or_default().push(i);
+        }
+        // settings first (judged by the access record alone), then who
+        // created what, then the rest
+        let phase = |c: &Change| {
+            if c.key.entity == Entity::Template {
+                1
+            } else if c.key.entity.settles() {
+                0
+            } else if c.key.field == "created" {
+                2
+            } else {
+                3
+            }
+        };
+        // roles and people are judged by the access record only, so their
+        // order among themselves does not matter; statuses and team settings
+        // are judged the same way
+        for p in 0..4 {
+            for c in all.iter().filter(|c| phase(c) == p) {
+                if self.allowed(c) {
+                    self.put(c);
+                }
+            }
+        }
+        let ids: Vec<String> = self.regs.keys().filter(|k| k.entity == Entity::Issue).map(|k| k.id.clone()).collect::<HashSet<_>>().into_iter().collect();
+        for id in ids {
+            self.materialize(&id);
+        }
+    }
+
+    fn rebuild_entity(&mut self, entity: Entity, id: &str) {
+        let lo = Key::new(entity, id, "");
+        let keys: Vec<Key> = self.regs.range(lo..).take_while(|(k, _)| k.entity == entity && k.id == id).map(|(k, _)| k.clone()).collect();
+        for k in keys {
+            if k.field != "created" {
+                self.regs.remove(&k);
+            }
+        }
+        let idx = self.by_entity.get(&(entity, id.to_string())).cloned().unwrap_or_default();
+        let all = self.log.changes();
+        let cs: Vec<Change> = idx.iter().map(|&i| all[i].clone()).filter(|c| c.key.field != "created").collect();
+        for c in cs {
+            if self.allowed(&c) {
+                self.put(&c);
+            }
+        }
+        self.touched(&Key::new(entity, id, "created"));
+    }
+
+    pub fn reg(&self, key: &Key) -> Option<&Reg> {
+        self.regs.get(key)
+    }
+
+    /// An entity's registers, field by field
+    pub fn fields(&self, entity: Entity, id: &str) -> impl Iterator<Item = (&str, &Reg)> {
+        let lo = Key::new(entity, id, "");
+        let id = id.to_string();
+        self.regs.range(lo..).take_while(move |(k, _)| k.entity == entity && k.id == id).map(|(k, r)| (k.field.as_str(), r))
+    }
+
+    /// The ids of an entity kind that have any register
+    pub fn ids(&self, entity: Entity) -> Vec<String> {
+        let lo = Key::new(entity, "", "");
+        let mut out: Vec<String> = Vec::new();
+        for (k, _) in self.regs.range(lo..).take_while(|(k, _)| k.entity == entity) {
+            if out.last() != Some(&k.id) {
+                out.push(k.id.clone());
+            }
+        }
+        out
+    }
+
+    fn val(&self, entity: Entity, id: &str, field: &str) -> Option<&Value> {
+        self.regs.get(&Key::new(entity, id, field)).map(|r| &r.value).filter(|v| !v.is_null())
+    }
+
+    fn text(&self, entity: Entity, id: &str, field: &str) -> String {
+        self.val(entity, id, field).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    }
+
+    // ---- judging (P3) ----
+
+    pub fn settings(&self) -> Settings {
+        let mut s = Settings::default();
+        for (f, r) in self.fields(Entity::Team, "") {
+            let v = &r.value;
+            match f {
+                "name" => s.name = v.as_str().unwrap_or("").into(),
+                "prefix" => s.prefix = v.as_str().unwrap_or("").into(),
+                "estimates" => s.estimates = serde_json::from_value(v.clone()).unwrap_or_default(),
+                "cycleWeeks" => s.cycle_weeks = v.as_u64().unwrap_or(0).min(8) as u32,
+                "cycleStart" => s.cycle_start = serde_json::from_value(v.clone()).ok(),
+                "calendar" => s.calendar = serde_json::from_value(v.clone()).unwrap_or_default(),
+                "guestIssues" => s.guest_issues = v.as_bool().unwrap_or(true),
+                "private" => s.private = v.as_bool().unwrap_or(false),
+                "branch" => s.branch = v.as_str().unwrap_or("").into(),
+                "archiveMonths" => s.archive_months = v.as_u64().unwrap_or(3).clamp(1, 120) as u32,
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn roles(&self) -> Vec<Role> {
+        let mut out = default_roles();
+        for id in self.ids(Entity::Role) {
+            let Some(v) = self.val(Entity::Role, &id, "role") else {
+                out.retain(|r| r.id != id);
+                continue;
+            };
+            if let Ok(mut r) = serde_json::from_value::<Role>(v.clone()) {
+                r.id = id.clone();
+                out.retain(|x| x.id != id);
+                out.push(r);
+            }
+        }
+        out
+    }
+
+    /// The role a person holds: theirs if set and still defined, else the
+    /// default for their rung
+    pub fn role_of(&self, account: &str, rung: Rung) -> Role {
+        let roles = self.roles();
+        if let Some(id) = self.val(Entity::Person, account, "role").and_then(|v| v.as_str()) {
+            if let Some(r) = roles.iter().find(|r| r.id == id) {
+                return r.clone();
+            }
+        }
+        let id = match rung {
+            Rung::Owner | Rung::Manage => "admin",
+            Rung::Write => "member",
+            Rung::Comment => "commenter",
+            _ => "viewer",
+        };
+        roles.into_iter().find(|r| r.id == id).unwrap_or_else(|| Role { id: id.into(), name: id.into(), rung, limits: vec![] })
+    }
+
+    pub fn statuses(&self) -> Vec<Status> {
+        let mut out: Vec<Status> = self
+            .ids(Entity::Status)
+            .into_iter()
+            .filter(|id| self.val(Entity::Status, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter_map(|id| {
+                let kind = StatusKind::parse(&self.text(Entity::Status, &id, "kind"))?;
+                Some(Status {
+                    name: self.text(Entity::Status, &id, "name"),
+                    order: self.text(Entity::Status, &id, "order"),
+                    wip: self.val(Entity::Status, &id, "wip").and_then(|v| v.as_u64()).map(|n| n.min(10_000) as u32),
+                    kind,
+                    id,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.order.cmp(&b.order)).then(a.id.cmp(&b.id)));
+        out
+    }
+
+    pub fn status_kind(&self, id: &str) -> Option<StatusKind> {
+        StatusKind::parse(&self.text(Entity::Status, id, "kind"))
+    }
+
+    pub fn triage_status(&self) -> Option<String> {
+        self.statuses().into_iter().find(|s| s.kind == StatusKind::Triage).map(|s| s.id)
+    }
+
+    /// A person's rung here as their role narrows it
+    pub fn rung_of(&self, account: &str, position: u64) -> (Rung, Role) {
+        let rung = self.access.rung(account, position);
+        let role = self.role_of(account, rung);
+        (rung.min(role.rung.max(Rung::Read)).min(rung), role)
+    }
+
+    pub fn allowed(&self, c: &Change) -> bool {
+        if c.stamp.peer != peer_of(&c.device, &self.id) || !self.access.holds(&c.author, &c.device) {
+            return false;
+        }
+        let base = self.access.rung(&c.author, c.position);
+        if base < Rung::Read {
+            return false;
+        }
+        let (rung, role) = self.rung_of(&c.author, c.position);
+        let may = |need: Rung, limit: Option<Limit>| rung >= need && limit.is_none_or(|l| !role.forbids(l));
+        let guest = self.access.kind(&c.author) == Kind::Guest;
+        match c.key.entity {
+            Entity::Team | Entity::Status | Entity::Label | Entity::Role | Entity::Person => !guest && base >= Rung::Manage,
+            // a template's fields are what its author may set: its status
+            // closes nothing their role may not close
+            // only its author, or someone with Manage, writes a template: its
+            // id is made from its author's account and a nonce it carries
+            Entity::Template => {
+                let closing = c.value.get("status").and_then(|s| s.as_str()).and_then(|s| self.status_kind(s)).is_some_and(|k| k.closed());
+                let owner = match (c.value.get("author").and_then(|a| a.as_str()), c.value.get("nonce").and_then(|n| n.as_str())) {
+                    (Some(a), Some(n)) if crate::rules::template_id(a, n) == c.key.id => a,
+                    _ => return false,
+                };
+                !guest && may(Rung::Write, None) && (owner == c.author || base >= Rung::Manage) && !(closing && role.forbids(Limit::Complete))
+            }
+            Entity::View => !guest && may(Rung::Write, Some(Limit::ManageViews)),
+            Entity::Cycle => !guest && may(Rung::Write, Some(Limit::EditCycles)),
+            Entity::Project | Entity::Milestone => !guest && may(Rung::Write, Some(Limit::EditProjects)),
+            Entity::Update => !guest && may(Rung::Write, None),
+            Entity::Relation => !guest && may(Rung::Write, None),
+            Entity::Comment => {
+                if rung < Rung::Comment {
+                    return false;
+                }
+                let creator = self.reg(&Key::new(Entity::Comment, &c.key.id, "created")).map(|r| r.author.as_str());
+                match c.key.field.as_str() {
+                    // a comment's id is made from its author: nobody else's
+                    // create counts for it
+                    "created" => c.value.get("nonce").and_then(|n| n.as_str()).is_some_and(|n| crate::rules::comment_id(&c.author, n) == c.key.id),
+                    "deleted" => creator == Some(&c.author) || rung >= Rung::Manage,
+                    _ => creator == Some(&c.author),
+                }
+            }
+            Entity::Issue => self.issue_allowed(c, rung, &role, guest),
+        }
+    }
+
+    fn issue_allowed(&self, c: &Change, rung: Rung, role: &Role, guest: bool) -> bool {
+        let created = self.reg(&Key::new(Entity::Issue, &c.key.id, "created"));
+        let own = self.creator(&c.key.id).is_some_and(|(a, _)| a == c.author);
+        let may = |limit: Option<Limit>| rung >= Rung::Write && !guest && limit.is_none_or(|l| !role.forbids(l));
+        let others = if own { None } else { Some(Limit::EditOthers) };
+        let field = c.key.field.as_str();
+        match field {
+            // an issue's id is made from its creator (or, for a recurring
+            // issue, its template and day): nobody else's create counts
+            "created" => match self.create_kind(&c.key.id, &c.author, c.position, c.at, &c.value) {
+                Some(Create::Own) => may(None) || (rung >= Rung::Comment && self.settings().guest_issues),
+                Some(Create::Occurrence { .. }) => rung >= Rung::Write && !guest,
+                None => false,
+            },
+            // a guest's own words, and nothing else of the issue
+            "title" | "description" => may(others) || (own && rung >= Rung::Comment),
+            // the creating device's number, from its block
+            "number" => created.is_some_and(|r| r.device == c.device),
+            "status" => {
+                let closing = c.value.as_str().and_then(|s| self.status_kind(s)).is_some_and(|k| k.closed());
+                may(others) && (!closing || !role.forbids(Limit::Complete))
+            }
+            "deleted" => may(Some(Limit::DeleteIssues)) && (own || !role.forbids(Limit::EditOthers)),
+            "accepted" | "declineReason" | "snoozed" => may(Some(Limit::Triage)),
+            "archived" => may(None),
+            "start" | "finish" | "duration" | "notBefore" | "mode" => may(Some(Limit::EditSchedule)),
+            _ => may(others),
+        }
+    }
+
+    /// The one check of a create, for judging it and for reading who made
+    /// the issue: a nonce (a string, with no template or day beside it) that
+    /// makes this id from the writer's account, or a recurring issue
+    fn create_kind(&self, id: &str, author: &str, position: u64, at: i64, v: &Value) -> Option<Create> {
+        let o = v.as_object()?;
+        let occurrence = o.contains_key("template") || o.contains_key("day") || o.contains_key("version");
+        match (o.get("nonce"), occurrence) {
+            (Some(Value::String(n)), false) => (crate::rules::issue_id(author, n) == id).then_some(Create::Own),
+            (None, true) => self.occurrence(id, position, at, v).map(|(author, position)| Create::Occurrence { author, position }),
+            _ => None,
+        }
+    }
+
+    /// A recurring issue's author: its create names a template version (the
+    /// template register's write, by stamp) that counted, a day that version
+    /// comes on and that is not after the create, an id made from the two,
+    /// and a copy of that version's fields. Its author must be allowed to
+    /// make issues at the create's access position: a device running the
+    /// rule lends it no authority of its own, and a later edit of the
+    /// template changes neither its author nor its fields
+    fn occurrence(&self, id: &str, position: u64, at: i64, v: &Value) -> Option<(String, u64)> {
+        let tpl_id = v.get("template")?.as_str()?;
+        let day = crate::date::Date::parse(v.get("day")?.as_str()?)?;
+        if crate::rules::occurrence_id(tpl_id, day) != id {
+            return None;
+        }
+        let stamp: Stamp = serde_json::from_value(v.get("version")?.clone()).ok()?;
+        let ch = self.log.find(stamp)?;
+        if ch.key != Key::new(Entity::Template, tpl_id, "template") || !self.allowed(ch) {
+            return None;
+        }
+        let t: Template = serde_json::from_value(ch.value.clone()).ok()?;
+        if day > crate::date::Date::from_unix(at) || !crate::rules::on_schedule(&t, day) {
+            return None;
+        }
+        let copy = crate::rules::occurrence_copy(&t);
+        if ["title", "status", "assignee", "labels"].iter().any(|f| v.get(*f) != copy.get(*f)) {
+            return None;
+        }
+        let (rung, _) = self.rung_of(&t.author, position);
+        (rung >= Rung::Write && self.access.kind(&t.author) != Kind::Guest).then_some((t.author, position))
+    }
+
+    /// Who made an issue, and at what access position
+    pub fn creator(&self, id: &str) -> Option<(String, u64)> {
+        let r = self.reg(&Key::new(Entity::Issue, id, "created"))?;
+        match self.create_kind(id, &r.author, r.position, r.at, &r.value)? {
+            Create::Own => Some((r.author.clone(), r.position)),
+            Create::Occurrence { author, position } => Some((author, position)),
+        }
+    }
+
+    // ---- reading issues ----
+
+    fn materialize(&mut self, id: &str) {
+        if let Some(old) = self.issues.remove(id) {
+            if let Some(n) = old.number {
+                if let Some(s) = self.numbers.get_mut(&n) {
+                    s.remove(id);
+                }
+            }
+        }
+        let Some(issue) = self.read_issue(id) else {
+            return;
+        };
+        if let Some(n) = issue.number {
+            self.numbers.entry(n).or_default().insert(id.to_string());
+        }
+        self.issues.insert(id.to_string(), issue);
+    }
+
+    fn read_issue(&self, id: &str) -> Option<Issue> {
+        let created = self.reg(&Key::new(Entity::Issue, id, "created"))?.clone();
+        let (creator, creator_at) = self.creator(id)?;
+        let mut i = Issue {
+            id: id.into(),
+            number: None,
+            clash: false,
+            title: String::new(),
+            description: String::new(),
+            status: String::new(),
+            assignee: None,
+            priority: Priority(0),
+            labels: vec![],
+            estimate: None,
+            parent: None,
+            project: None,
+            milestone: None,
+            cycle: None,
+            due: None,
+            order: String::new(),
+            custom: BTreeMap::new(),
+            from_triage: self.access.rung(&creator, creator_at) < Rung::Write || self.access.kind(&creator) == Kind::Guest,
+            creator,
+            created: created.at,
+            closed: None,
+            accepted: false,
+            snoozed: None,
+            archived: None,
+            deleted: false,
+            decline_reason: None,
+            template: None,
+            updated: created.at,
+        };
+        // a recurring issue starts from the copy of its template version
+        // its create holds (checked in `occurrence`), never the live template
+        if let Some(t) = created.value.get("template").and_then(|t| t.as_str()) {
+            let v = &created.value;
+            i.template = Some(t.to_string());
+            i.title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").into();
+            i.status = v.get("status").and_then(|x| x.as_str()).unwrap_or("").into();
+            i.assignee = v.get("assignee").and_then(|x| x.as_str()).map(|x| x.to_string());
+            i.labels = v.get("labels").and_then(|x| x.as_array()).into_iter().flatten().filter_map(|x| x.as_str().map(|x| x.to_string())).collect();
+            i.due = v.get("day").and_then(|d| d.as_str()).and_then(crate::date::Date::parse);
+        }
+        let s = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(|s| s.to_string());
+        let mut status_at = 0;
+        for (f, r) in self.fields(Entity::Issue, id) {
+            i.updated = i.updated.max(r.at);
+            let v = &r.value;
+            match f {
+                "title" => i.title = v.as_str().unwrap_or("").into(),
+                "description" => i.description = v.as_str().unwrap_or("").into(),
+                "status" => {
+                    i.status = v.as_str().unwrap_or("").into();
+                    status_at = r.at;
+                }
+                "assignee" => i.assignee = s(v),
+                "priority" => i.priority = Priority(v.as_u64().unwrap_or(0).min(4) as u8),
+                "estimate" => i.estimate = v.as_u64().map(|n| n.min(10_000) as u32),
+                "project" => i.project = s(v),
+                "milestone" => i.milestone = s(v),
+                "cycle" => i.cycle = s(v),
+                "due" => i.due = v.as_str().and_then(crate::date::Date::parse),
+                "order" => i.order = v.as_str().filter(|k| crate::order::valid(k)).unwrap_or("").into(),
+                "accepted" => i.accepted = v.as_bool().unwrap_or(false),
+                "snoozed" => i.snoozed = v.as_str().and_then(crate::date::Date::parse),
+                "archived" => i.archived = s(v),
+                "deleted" => i.deleted = v.as_bool().unwrap_or(false),
+                "declineReason" => i.decline_reason = s(v),
+                "number" => i.number = self.number_of(v, r),
+                _ => {
+                    if let Some(l) = f.strip_prefix("label:") {
+                        i.labels.retain(|x| x != l);
+                        if v.as_bool() == Some(true) {
+                            i.labels.push(l.to_string());
+                        }
+                    } else if let Some(cf) = f.strip_prefix("custom:") {
+                        if !v.is_null() {
+                            i.custom.insert(cf.to_string(), v.clone());
+                        }
+                    }
+                }
+            }
+        }
+        // labels the team no longer has are left out
+        let defined: HashSet<String> = self.ids(Entity::Label).into_iter().filter(|l| self.val(Entity::Label, l, "deleted").and_then(|v| v.as_bool()) != Some(true)).collect();
+        i.labels.retain(|l| defined.contains(l));
+        if self.status_kind(&i.status).is_none() {
+            i.status = self.statuses().into_iter().find(|s| s.kind == StatusKind::Backlog || s.kind == StatusKind::Unstarted).map(|s| s.id).unwrap_or_default();
+        }
+        // P2b: an issue from someone without Write shows at triage, with
+        // nobody on it, until someone with Write accepts it
+        if i.from_triage && !i.accepted {
+            if let Some(t) = self.triage_status() {
+                i.status = t;
+            }
+            i.assignee = None;
+        }
+        if self.status_kind(&i.status).is_some_and(|k| k.closed()) {
+            i.closed = Some(status_at.max(i.created));
+        }
+        Some(i)
+    }
+
+    fn number_of(&self, v: &Value, r: &Reg) -> Option<u64> {
+        let n = v.get("n")?.as_u64()?;
+        let block: crate::numbers::Block = serde_json::from_value(v.get("block")?.clone()).ok()?;
+        (block.team == self.id && block.device == r.device && block.first <= n && n <= block.last && self.blocks.valid(&block)).then_some(n)
+    }
+
+    /// Every issue the team holds that is not deleted, archived ones
+    /// included, with clashes marked
+    pub fn issues(&self) -> Vec<Issue> {
+        self.issues.values().filter(|i| !i.deleted).map(|i| self.with_parent(i)).collect()
+    }
+
+    pub fn issue(&self, id: &str) -> Option<Issue> {
+        self.issues.get(id).map(|i| self.with_parent(i))
+    }
+
+    /// The highest manual order key any issue holds
+    pub fn last_order(&self) -> Option<String> {
+        self.issues.values().map(|i| i.order.as_str()).filter(|o| !o.is_empty()).max().map(|o| o.to_string())
+    }
+
+    pub fn issue_count(&self) -> usize {
+        self.issues.len()
+    }
+
+    fn with_parent(&self, i: &Issue) -> Issue {
+        let tree = self.tree();
+        let mut i = i.clone();
+        i.clash = i.number.is_some_and(|n| self.numbers.get(&n).is_some_and(|s| s.len() > 1));
+        i.parent = tree.get(&i.id).cloned();
+        i
+    }
+
+    /// The sub-issue tree: moves taken in stamp order, a move that would
+    /// put an issue under itself left out, the same on every device
+    pub fn parent_of(&self, id: &str) -> Option<String> {
+        self.tree().get(id).cloned()
+    }
+
+    pub fn tree(&self) -> Arc<HashMap<String, String>> {
+        if let Some(p) = self.parents.borrow().as_ref() {
+            return p.clone();
+        }
+        let t = Arc::new(self.compute_tree());
+        self.parents.replace(Some(t.clone()));
+        t
+    }
+
+    fn compute_tree(&self) -> HashMap<String, String> {
+        let mut moves: Vec<(Stamp, &str, Option<&str>)> = self
+            .regs
+            .iter()
+            .filter(|(k, _)| k.entity == Entity::Issue && k.field == "parent")
+            .map(|(k, r)| (r.stamp, k.id.as_str(), r.value.as_str().filter(|s| !s.is_empty())))
+            .collect();
+        moves.sort();
+        let mut eff: HashMap<String, String> = HashMap::new();
+        for (_, child, parent) in moves {
+            match parent {
+                None => {
+                    eff.remove(child);
+                }
+                Some(p) => {
+                    if !self.issues.get(p).is_some_and(|i| !i.deleted) {
+                        continue;
+                    }
+                    // p must not be child or under it
+                    let mut at = Some(p.to_string());
+                    let mut looped = false;
+                    let mut steps = 0;
+                    while let Some(x) = at {
+                        if x == child || steps > eff.len() {
+                            looped = true;
+                            break;
+                        }
+                        at = eff.get(&x).cloned();
+                        steps += 1;
+                    }
+                    if !looped {
+                        eff.insert(child.to_string(), p.to_string());
+                    }
+                }
+            }
+        }
+        eff
+    }
+
+    pub fn number_taken(&self, n: u64) -> bool {
+        self.numbers.get(&n).is_some_and(|s| !s.is_empty())
+    }
+
+    /// An issue's activity, oldest first: who changed what from what to
+    /// what, at times held to the reader's clock plus five minutes and never
+    /// before the change before them (P15)
+    pub fn activity(&self, id: &str) -> Vec<Activity> {
+        let Some(idx) = self.by_entity.get(&(Entity::Issue, id.to_string())) else {
+            return vec![];
+        };
+        let all = self.log.changes();
+        let mut cs: Vec<(usize, &Change)> = idx.iter().map(|&i| (i, &all[i])).filter(|(_, c)| self.allowed(c)).collect();
+        cs.sort_by_key(|(_, c)| c.stamp);
+        let mut last: HashMap<&str, Value> = HashMap::new();
+        let mut prev_t = i64::MIN;
+        let mut out = Vec::new();
+        for (i, c) in cs {
+            let recv = self.received.get(i).copied().unwrap_or(c.at);
+            let t = c.at.min(recv + SKEW).max(prev_t);
+            prev_t = t;
+            let from = last.insert(c.key.field.as_str(), c.value.clone()).unwrap_or(Value::Null);
+            out.push(Activity { who: c.author.clone(), field: c.key.field.clone(), from, to: c.value.clone(), at: t });
+        }
+        out
+    }
+
+    // ---- other records ----
+
+    pub fn labels(&self) -> Vec<Label> {
+        let mut out: Vec<Label> = self
+            .ids(Entity::Label)
+            .into_iter()
+            .filter(|id| self.val(Entity::Label, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .map(|id| Label { name: self.text(Entity::Label, &id, "name"), color: self.text(Entity::Label, &id, "color"), id })
+            .collect();
+        out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
+        out
+    }
+
+    pub fn relations(&self) -> Vec<Relation> {
+        self.ids(Entity::Relation)
+            .into_iter()
+            .filter(|id| self.val(Entity::Relation, id, "removed").and_then(|v| v.as_bool()) != Some(true))
+            .filter_map(|id| {
+                let v = self.val(Entity::Relation, &id, "relation")?;
+                let mut r: Relation = serde_json::from_value(v.clone()).ok()?;
+                r.id = id;
+                (r.from != r.to).then_some(r)
+            })
+            .collect()
+    }
+
+    pub fn projects(&self) -> Vec<Project> {
+        let mut out: Vec<Project> = self
+            .ids(Entity::Project)
+            .into_iter()
+            .filter(|id| self.val(Entity::Project, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter(|id| self.val(Entity::Project, id, "name").is_some())
+            .map(|id| Project {
+                name: self.text(Entity::Project, &id, "name"),
+                icon: self.text(Entity::Project, &id, "icon"),
+                lead: Some(self.text(Entity::Project, &id, "lead")).filter(|s| !s.is_empty()),
+                state: self.val(Entity::Project, &id, "state").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+                start: self.val(Entity::Project, &id, "start").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
+                target: self.val(Entity::Project, &id, "target").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
+                description: self.text(Entity::Project, &id, "description"),
+                order: self.text(Entity::Project, &id, "order"),
+                id,
+            })
+            .collect();
+        out.sort_by(|a, b| a.order.cmp(&b.order).then(a.name.cmp(&b.name)).then(a.id.cmp(&b.id)));
+        out
+    }
+
+    pub fn milestones(&self) -> Vec<Milestone> {
+        let mut out: Vec<Milestone> = self
+            .ids(Entity::Milestone)
+            .into_iter()
+            .filter(|id| self.val(Entity::Milestone, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter_map(|id| {
+                Some(Milestone {
+                    project: self.val(Entity::Milestone, &id, "project")?.as_str()?.to_string(),
+                    name: self.text(Entity::Milestone, &id, "name"),
+                    date: self.val(Entity::Milestone, &id, "date").and_then(|v| v.as_str()).and_then(crate::date::Date::parse),
+                    id,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.date.cmp(&b.date).then(a.name.cmp(&b.name)));
+        out
+    }
+
+    pub fn updates(&self, project: &str) -> Vec<Update> {
+        let mut out: Vec<Update> = self
+            .ids(Entity::Update)
+            .into_iter()
+            .filter_map(|id| {
+                let r = self.reg(&Key::new(Entity::Update, &id, "update"))?;
+                let v = &r.value;
+                (v.get("project")?.as_str()? == project).then(|| Update {
+                    project: project.into(),
+                    health: v.get("health").and_then(|h| serde_json::from_value(h.clone()).ok()).unwrap_or(Health::OnTrack),
+                    text: v.get("text").and_then(|t| t.as_str()).unwrap_or("").into(),
+                    by: r.author.clone(),
+                    at: r.at,
+                    id,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| b.at.cmp(&a.at).then(b.id.cmp(&a.id)));
+        out
+    }
+
+    pub fn cycles(&self) -> Vec<Cycle> {
+        let mut out: Vec<Cycle> = self
+            .ids(Entity::Cycle)
+            .into_iter()
+            .filter_map(|id| {
+                let v = self.val(Entity::Cycle, &id, "cycle")?;
+                let mut c: Cycle = serde_json::from_value(v.clone()).ok()?;
+                c.id = id;
+                (c.end >= c.start).then_some(c)
+            })
+            .collect();
+        out.sort_by_key(|c| (c.start, c.number));
+        out
+    }
+
+    pub fn comments(&self, issue: &str) -> Vec<Comment> {
+        let mut out: Vec<Comment> = self
+            .ids(Entity::Comment)
+            .into_iter()
+            .filter_map(|id| {
+                let created = self.reg(&Key::new(Entity::Comment, &id, "created"))?;
+                if created.value.get("issue")?.as_str()? != issue {
+                    return None;
+                }
+                let text = self.reg(&Key::new(Entity::Comment, &id, "text"));
+                Some(Comment {
+                    issue: issue.into(),
+                    text: text.and_then(|t| t.value.as_str()).or_else(|| created.value.get("text").and_then(|t| t.as_str())).unwrap_or("").into(),
+                    by: created.author.clone(),
+                    at: created.at,
+                    edited: text.is_some(),
+                    deleted: self.val(Entity::Comment, &id, "deleted").and_then(|v| v.as_bool()) == Some(true),
+                    id,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+        out
+    }
+
+    pub fn views(&self) -> Vec<View> {
+        self.ids(Entity::View)
+            .into_iter()
+            .filter(|id| self.val(Entity::View, id, "deleted").and_then(|v| v.as_bool()) != Some(true))
+            .filter_map(|id| {
+                let mut v: View = serde_json::from_value(self.val(Entity::View, &id, "view")?.clone()).ok()?;
+                v.id = id;
+                Some(v)
+            })
+            .collect()
+    }
+
+    pub fn templates(&self) -> Vec<Template> {
+        self.ids(Entity::Template)
+            .into_iter()
+            .filter_map(|id| {
+                let mut t: Template = serde_json::from_value(self.val(Entity::Template, &id, "template")?.clone()).ok()?;
+                t.id = id;
+                Some(t)
+            })
+            .collect()
+    }
+}

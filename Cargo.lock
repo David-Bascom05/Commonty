@@ -1381,6 +1381,7 @@ dependencies = [
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
+ "commonty-projects",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -2273,6 +2274,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-projects"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

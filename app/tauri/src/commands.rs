@@ -742,3 +742,17 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         _ => Err("no such network action".into()),
     }
 }
+
+/// Projects (docs/design/projects.md): lists, boards, issues, triage,
+/// cycles, projects and the roadmap, from the device's copy; in memory
+/// until the store is on Pages' engine
+#[tauri::command(async)]
+pub fn projects(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    let status = device.status();
+    if !status.unlocked {
+        return Err("unlock first".into());
+    }
+    let who = status.username.ok_or("sign in first")?;
+    crate::projects::handle(&who, "this-device", &action)
+}
