@@ -279,6 +279,9 @@ function confirmed(label, sure, action, done) {
   return wrap;
 }
 
+// each server's guests as last read, by server id
+const guestLists = new Map();
+
 // a server's thing as the guests command names it
 const thingOf = (s) => (s.thing ? { thing: s.thing } : { name: s.name });
 
@@ -302,13 +305,15 @@ function playersSection(s, again) {
   const drawGuests = (list) => {
     invited.querySelectorAll("li.guest").forEach((n) => n.remove());
     for (const g of list) {
-      const li = row(g, () => guests({ do: "revoke", ...thingOf(s), guest: g.id }).then((r) => drawGuests(r.guests), fail));
+      const li = row(g, () => guests({ do: "revoke", ...thingOf(s), guest: g.id }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }, fail));
       li.classList.add("guest");
       invited.append(li);
     }
     empty.hidden = members.length + list.length > 0;
   };
-  if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => drawGuests(r.guests)).catch(() => {});
+  // the last list at once, so a redraw never drops the guests for a moment
+  if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
+  if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
   const link = el("div", { className: "invite-link" });
   return el("div", {},
     el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
@@ -476,7 +481,9 @@ function serverPage(s, again, tab, pick) {
     const t = body.dataset.tab;
     const a = document.activeElement;
     const busy = body.contains(a) && a.matches("input, select, textarea");
-    if (t === "console" || t === "settings" || busy) return;
+    // a guest link just made stays until the page is left
+    const linkShown = body.querySelector(".invite-link .copy");
+    if (t === "console" || t === "settings" || busy || linkShown) return;
     body.replaceChildren(bodies[t](n, again));
   };
   return page;
