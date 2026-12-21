@@ -214,6 +214,19 @@ pub fn stored_from_new(local: &str) -> Result<String, String> {
 mod tests {
     use super::*;
 
+    // NTFS compares names by one capital per character (its upcase table,
+    // Unicode's simple mappings): never a mapping that grows
+    #[test]
+    fn threat_hostile_names_windows_compares_as_ntfs() {
+        let w = |a: &str, b: &str| System::Windows.key(a) == System::Windows.key(b);
+        assert!(w("\u{1C5}", "\u{1C4}"), "Dž and DŽ are one name");
+        assert!(w("\u{3C3}", "\u{3A3}") && w("\u{3C2}", "\u{3A3}") && w("\u{3C3}", "\u{3C2}"), "σ, ς and Σ are one name");
+        assert!(!w("\u{DF}", "\u{1E9E}") && !w("\u{DF}", "SS"), "ß has no simple capital: it stays itself");
+        assert!(!w("\u{FB01}", "FI") && !w("\u{149}", "\u{2BC}N") && !w("\u{1F0}", "J\u{30C}"), "no mapping that grows");
+        assert!(!w("\u{130}", "i\u{307}") && !w("\u{130}", "I") && w("\u{130}", "\u{130}"));
+        assert!(w("Report.PDF", "report.pdf"));
+    }
+
     #[test]
     fn windows_forbidden_and_reserved() {
         let w = |s: &str| shown(s.as_bytes(), System::Windows).0;

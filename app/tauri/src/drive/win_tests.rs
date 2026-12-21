@@ -847,3 +847,33 @@ fn threat_switching_the_drive_off_leaves_no_plaintext_and_names_what_stays() {
     commit_with(&w.drive.local, &mut w.c, &mut Through { mem: &mut w.space, drive: &w.drive }, now);
     assert!(w.space.files.keys().any(|k| k.root == at.root && w.space.bytes(k) == Some(&marker[..])), "the change still commits");
 }
+
+// The drive's rule for names that are one on Windows, checked against NTFS
+// itself: every character the rule gives a capital is found by it on the
+// disk, and every one it leaves alone (a capital that would grow, as ß's
+// "SS") is not one name with that capital
+#[test]
+fn threat_hostile_names_the_drive_and_ntfs_agree_on_which_names_are_one() {
+    use commonty_drive::names::{upcase, System};
+    let dir = TempDir::new().unwrap();
+    let mut disagree = Vec::new();
+    for c in (0x20u32..0xFFFF).filter_map(char::from_u32).filter(|c| !c.is_control() && !"<>:\"/\\|?*".contains(*c)) {
+        let u = upcase(c);
+        let grows: String = c.to_uppercase().collect();
+        if u == c && grows.chars().count() < 2 {
+            continue;
+        }
+        let a = dir.path().join(format!("n{c}.t"));
+        if std::fs::write(&a, b"x").is_err() {
+            continue;
+        }
+        let other = if u != c { u.to_string() } else { grows };
+        let ntfs_one = dir.path().join(format!("n{other}.t")).exists();
+        let ours_one = System::Windows.key(&format!("n{c}.t")) == System::Windows.key(&format!("n{other}.t"));
+        if ntfs_one != ours_one {
+            disagree.push(format!("U+{:04X}", c as u32));
+        }
+        let _ = std::fs::remove_file(&a);
+    }
+    assert!(disagree.is_empty(), "NTFS and the drive disagree on: {disagree:?}");
+}
