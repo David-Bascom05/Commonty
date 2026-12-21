@@ -490,6 +490,15 @@ the tracks most likely next, downloads and the smart cache.
   with delete; anything else is ignored
   and the window says who tried. The rights are folded by the same rules
   on every device.
+- Lyrics, looked-up details and the library's settings are signed and
+  folded the same way: lyrics and details need edit (a file's own lyrics
+  come with the add that brought it), the settings an owner or admin. An
+  object missing from storage removes nothing; freeing leaves the entry's
+  signed tombstone, taken only from an owner. Until storage records an
+  ingest position of its own, `core/music/store` uses the newest record
+  position the device knew when it first saw a version, and folds nothing
+  while its view of the access record is more than a day old
+  (`RECORD_LAG`).
 - Storage's Write is still needed for any of them (the box gate checks
   that). A member who has Write but not the music right can write objects
   no honest device will take; they cannot destroy anything, because

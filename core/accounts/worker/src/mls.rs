@@ -126,6 +126,7 @@ pub fn place_from(b: &[u8]) -> Option<Where> {
         1 => Some(commonty_accounts_core::access::Service::Git),
         2 => Some(commonty_accounts_core::access::Service::Photos),
         3 => Some(commonty_accounts_core::access::Service::Movies),
+        4 => Some(commonty_accounts_core::access::Service::Music),
         _ => None,
     };
     match b {
