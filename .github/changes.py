@@ -16,7 +16,7 @@ import tomllib
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py"]
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
