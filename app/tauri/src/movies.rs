@@ -813,7 +813,16 @@ impl Device {
             .filter(|(_, at)| at.elapsed() < std::time::Duration::from_secs(60)).map(|(p, _)| p).ok_or("nothing was dropped")?;
         // a folder dropped is a show's, as Add a show picks one
         let show = paths.len() == 1 && paths[0].is_dir();
-        self.movies_import_picked(paths, show)
+        #[cfg(not(target_os = "android"))]
+        {
+            self.movies_import_picked(paths, show)
+        }
+        // nothing is dropped on a phone's window
+        #[cfg(target_os = "android")]
+        {
+            let _ = (paths, show);
+            Err("nothing was dropped".into())
+        }
     }
 
     pub(crate) fn movies_import_state(&self) -> Value {

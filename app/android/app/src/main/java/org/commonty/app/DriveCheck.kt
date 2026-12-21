@@ -102,7 +102,7 @@ object DriveCheck {
                 }
             }
             must(roots.size == 1 && roots[0].first == Drive.ROOT, "roots $roots")
-            must(roots[0].second and Root.FLAG_SUPPORTS_IS_CHILD != 0, "no IS_CHILD")
+            must((roots[0].second and Root.FLAG_SUPPORTS_IS_CHILD) != 0, "no IS_CHILD")
             pass("Commonty, one root")
 
             step = "listing reads no chunk"
@@ -164,9 +164,9 @@ object DriveCheck {
             val space = hook("readOnly").getString("space")
             val acme = kids(r, "f:").single { it.id == space }
             val changes = Document.FLAG_SUPPORTS_WRITE or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_MOVE or Document.FLAG_DIR_SUPPORTS_CREATE
-            must(acme.flags and changes == 0, "Acme's flags ${acme.flags}")
+            must((acme.flags and changes) == 0, "Acme's flags ${acme.flags}")
             val plan = kids(r, space).single()
-            must(plan.name == "plan.txt" && plan.flags and changes == 0, "plan.txt's flags ${plan.flags}")
+            must(plan.name == "plan.txt" && (plan.flags and changes) == 0, "plan.txt's flags ${plan.flags}")
             refused<Exception>("a new file") { DocumentsContract.createDocument(r, doc(space), "text/plain", "x.txt") }
             refused<Exception>("a write") { r.openFileDescriptor(doc(plan.id), "w") }
             refused<Exception>("a deletion") { DocumentsContract.deleteDocument(r, doc(plan.id)) }

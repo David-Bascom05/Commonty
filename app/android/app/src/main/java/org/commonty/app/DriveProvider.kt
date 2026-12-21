@@ -120,7 +120,7 @@ class DriveProvider : DocumentsProvider() {
             .add(Root.COLUMN_TITLE, "Commonty")
             .add(Root.COLUMN_SUMMARY, if (held) null else a.optString("summary"))
             .add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
-            .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_IS_CHILD or if (held) Root.FLAG_SUPPORTS_CREATE else 0)
+            .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_IS_CHILD or (if (held) Root.FLAG_SUPPORTS_CREATE else 0))
             .add(Root.COLUMN_MIME_TYPES, "*/*")
         c.setNotificationUri(context?.contentResolver, DocumentsContract.buildRootsUri(Drive.AUTHORITY))
         return c

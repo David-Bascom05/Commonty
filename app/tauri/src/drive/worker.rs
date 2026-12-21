@@ -135,6 +135,7 @@ fn tell(app: &AppHandle, n: Notice) {
     if let Some(w) = app.get_webview_window("main") {
         if n == Notice::Unlock {
             let _ = w.show();
+            #[cfg(not(target_os = "android"))]
             let _ = w.unminimize();
             let _ = w.set_focus();
         }
