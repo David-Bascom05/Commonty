@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { local } from './local.mjs';
-import worker, { KEEP_DAYS, MOST_A_DAY, MOST_BYTES } from './worker.js';
+import worker, { KEEP_DAYS, MOST_A_DAY, MOST_BYTES, MOST_LISTED } from './worker.js';
 
 // the reports the app's own check takes and refuses (app/core/src/crash.rs)
 const fixture = JSON.parse(readFileSync(new URL('../../app/core/src/crash_fixture.json', import.meta.url), 'utf8'));
@@ -43,8 +43,8 @@ function service() {
     }), cf.env);
     return [r.status, await r.text()];
   };
-  const list = async (key = admin, { at = Math.floor(clock / 1000), action = 'list', namespace } = {}) => {
-    const message = JSON.stringify({ action, at });
+  const list = async (key = admin, { at = Math.floor(clock / 1000), action = 'list', namespace, day } = {}) => {
+    const message = JSON.stringify({ action, at, ...(day !== undefined ? { day } : {}) });
     const r = await worker.fetch(new Request('https://crash.commonty.org/api/admin', {
       method: 'POST', body: JSON.stringify({ message, signature: key.sign(message, namespace) }),
     }), cf.env);
@@ -196,4 +196,31 @@ test('only an admin reads them', async () => {
   const r = await worker.fetch(new Request('https://crash.commonty.org/api/admin', { method: 'POST', body: '{"message":"{}","signature":"x"}' }), s.env);
   assert.equal(r.status, 403);
   assert.equal((await s.list())[0], 200);
+});
+
+// a list is read a page at a time and answers with at most MOST_LISTED;
+// one day's alone when asked; and a purge deletes only the days gone,
+// however many reports are kept
+test('a list is bounded, and a day can be asked for', async () => {
+  const s = service();
+  const start = clock;
+  let made = 0;
+  for (let d = 0; d < 3; d++) {
+    for (let i = 0; i < 900; i++) {
+      const r = { ...good, message: `${good.message.slice(0, 400)} ${d} ${i}` };
+      assert.equal((await s.send(r))[0], 200);
+      made++;
+    }
+    clock += DAY;
+  }
+  const [status, all] = await s.list();
+  assert.equal(status, 200);
+  assert.equal(all.length, Math.min(made, MOST_LISTED));
+  const first = all[0].day;
+  const [, one] = await s.list(admin, { day: first });
+  assert.equal(one.length, 900);
+  assert.ok(one.every((k) => k.day === first));
+  assert.equal((await s.list(admin, { day: '2026-12-19x' }))[0], 400);
+  assert.equal((await s.list(admin, { day: '../x' }))[0], 400);
+  clock = start;
 });

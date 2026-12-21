@@ -25,6 +25,10 @@ const DAY = 24 * 60 * 60 * 1000;
 // none is kept 90 days
 export const KEEP_DAYS = 89;
 export const MOST_A_DAY = 1000;
+// the most one list answers with, read a page at a time: the object never
+// holds every report at once, however many are kept
+export const MOST_LISTED = 2000;
+const PAGE = 256;
 export const MOST_BYTES = 16 * 1024;
 const MOST_MESSAGE = 500;
 const MOST_FRAMES = 64;
@@ -103,7 +107,7 @@ export class Reports {
     const url = new URL(request.url);
     const order = await request.json();
     if (url.pathname === '/take') return this.take(order);
-    if (url.pathname === '/list') return Response.json(await this.list());
+    if (url.pathname === '/list') return Response.json(await this.list(order));
     return text(404);
   }
 
@@ -120,11 +124,20 @@ export class Reports {
     return text(200, 'ok');
   }
 
-  async list() {
+  // oldest day first; one day's alone when `day` is given
+  async list({ day: only } = {}) {
     await this.purge(Date.now());
     const out = [];
-    for (const [key, value] of await this.storage.list({ prefix: 'r:' })) {
-      out.push({ day: key.slice(2, 12), count: value.count, report: JSON.parse(value.report) });
+    const prefix = only ? `r:${only}:` : 'r:';
+    let after;
+    while (out.length < MOST_LISTED) {
+      const page = await this.storage.list({ prefix, limit: PAGE, ...(after ? { startAfter: after } : {}) });
+      for (const [key, value] of page) {
+        if (out.length >= MOST_LISTED) break;
+        out.push({ day: key.slice(2, 12), count: value.count, report: JSON.parse(value.report) });
+        after = key;
+      }
+      if (page.size < PAGE) break;
     }
     return out;
   }
@@ -138,15 +151,17 @@ export class Reports {
 
   async purge(now) {
     const oldest = daysBefore(now, KEEP_DAYS - 1);
-    const gone = [];
-    for (const key of (await this.storage.list({ prefix: 'r:' })).keys()) {
-      if (key.slice(2, 12) < oldest) gone.push(key);
+    let gone = 0;
+    // the keys are by day: only those before the oldest kept are read, a page at a time
+    for (const kind of ['r:', 'n:']) {
+      for (;;) {
+        const keys = [...(await this.storage.list({ prefix: kind, end: `${kind}${oldest}`, limit: 128 })).keys()];
+        if (!keys.length) break;
+        await this.storage.delete(keys);
+        gone += keys.length;
+      }
     }
-    for (const key of (await this.storage.list({ prefix: 'n:' })).keys()) {
-      if (key.slice(2, 12) < oldest) gone.push(key);
-    }
-    for (let i = 0; i < gone.length; i += 128) await this.storage.delete(gone.slice(i, i + 128));
-    return gone.length;
+    return gone;
   }
 
   async alarm() {
@@ -194,7 +209,8 @@ async function admin(request, env) {
   const at = said?.at;
   if (!Number.isInteger(at) || Math.abs(Date.now() / 1000 - at) > SKEW) return text(403, 'stale: check the clock, and sign again');
   if (said.action !== 'list') return text(400, 'no such action');
-  return object(env).fetch('https://reports/list', { method: 'POST', body: '{}' });
+  if (said.day !== undefined && !(typeof said.day === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(said.day))) return text(400, 'not a day');
+  return object(env).fetch('https://reports/list', { method: 'POST', body: JSON.stringify(said.day ? { day: said.day } : {}) });
 }
 
 export default {

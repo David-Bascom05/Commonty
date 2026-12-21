@@ -11,8 +11,18 @@ const NAMESPACE: &str = "commonty-crash";
 
 #[derive(clap::Subcommand)]
 pub enum Crash {
-    /// Every report kept (each at most 90 days), oldest day first
-    List(Signed),
+    /// The reports kept (each at most 90 days), oldest day first: at most
+    /// 2,000 at a time; one day's with --day
+    List(List),
+}
+
+#[derive(clap::Args)]
+pub struct List {
+    #[command(flatten)]
+    signed: Signed,
+    /// Only this day's reports (YYYY-MM-DD, UTC)
+    #[arg(long)]
+    day: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -24,7 +34,11 @@ struct Kept {
 
 pub fn run(command: &Crash) -> Result<()> {
     match command {
-        Crash::List(args) => {
+        Crash::List(List { signed: args, day }) => {
+            if let Some(d) = day {
+                let ok = d.len() == 10 && d.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() });
+                anyhow::ensure!(ok, "{d} is not a day (YYYY-MM-DD)");
+            }
             let url = match &args.url {
                 Some(u) => u.clone(),
                 None => {
@@ -33,7 +47,7 @@ pub fn run(command: &Crash) -> Result<()> {
                     fleet["crashUrl"].as_str().context("fleet.json names no crash service (crashUrl)")?.to_string()
                 }
             };
-            let answer = unlock::post(args, &url, NAMESPACE, "admin", json!({ "action": "list" }))?;
+            let answer = unlock::post(args, &url, NAMESPACE, "admin", match day { Some(d) => json!({ "action": "list", "day": d }), None => json!({ "action": "list" }) })?;
             print!("{}", table(&answer)?);
             Ok(())
         }

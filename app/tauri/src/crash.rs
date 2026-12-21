@@ -715,6 +715,10 @@ pub fn command(device: &Device, action: &Value) -> Result<Value, String> {
             Ok(json!({ "left": w.count() }))
         }
         "always" => {
+            // offered only once a report has been shown (settings.rs)
+            if !device.settings().crash_seen {
+                return Err("Always send is offered once a report has been shown".into());
+            }
             device.change_settings(|s| {
                 s.crash_seen = true;
                 s.crash_always = true;

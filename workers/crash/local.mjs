@@ -16,8 +16,12 @@ export function local(settings = {}) {
     delete: async (k) => {
       for (const key of Array.isArray(k) ? k : [k]) kept.delete(key);
     },
-    list: async ({ prefix = '', limit = Infinity } = {}) => {
-      const keys = [...kept.keys()].filter((key) => key.startsWith(prefix)).sort().slice(0, limit);
+    // as Durable Object storage lists: by key, from after startAfter (or
+    // from start) up to end, not included, at most limit
+    list: async ({ prefix = '', start, startAfter, end, limit = Infinity } = {}) => {
+      const keys = [...kept.keys()].filter((key) => key.startsWith(prefix)
+        && (start === undefined || key >= start) && (startAfter === undefined || key > startAfter)
+        && (end === undefined || key < end)).sort().slice(0, limit);
       return new Map(keys.map((key) => [key, structuredClone(kept.get(key))]));
     },
     getAlarm: async () => alarm,
