@@ -704,4 +704,31 @@ For David:
 
 ## Built and not yet
 
-Nothing built yet.
+Built:
+
+- Step 1, storage for the drive (What storage needs for it):
+  - Renames and moves as one change (`Client::rename`, `rename_folder`):
+    the new name points at the same chunks, the old one is deleted in the
+    same log record, and a folder with everything in it is one record. The
+    new name's history reaches back through the old one; a rename onto an
+    existing file is a new version of it, so editors' saves by rename keep
+    one history.
+  - Saves on a known version (`put_on`, `put_reader_on`, `rename_on`): a
+    name that moved on gets the new bytes beside it as a conflict.
+  - Empty folders (`make_folder`, `folders`, `delete_folder`): an entry of
+    their own that syncs, merges and deletes like a file, restorable.
+  - Names with `..`, `.`, empty parts, backslashes or NUL refused by every
+    drive write (`safe_name`, for the tree too).
+  - A Photos original read by range from its kept form (`kept::Original`):
+    a streamable video's index rebuilt in memory and only the media covering
+    the range read; Lepton decoded whole once.
+  - Big saves staged while the client is out (`staging.rs`): sealed to the
+    account's inbox key segment by segment, never plaintext on the disk,
+    whole only once finished, taken in with the inbox as a save on their
+    base (`take_staged`).
+  - Tests: core/storage/store/tests/drive.rs (a crash at every step of a
+    rename, conflicts across two devices, the hostile-name threat, staging
+    across a quit), core/photos/core/tests/range.rs and the Lepton test
+    (property tests against the original's bytes).
+
+Not yet: steps 2 to 7.
