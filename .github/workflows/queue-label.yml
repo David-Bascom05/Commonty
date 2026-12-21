@@ -1,5 +1,5 @@
 # Adding the `queue` label starts the merge queue's driver (queue.yml, on
-# main). This runs a pull request's own copy with no secret and may only
+# main) and cancels the pull request's own app runs still going. This runs a pull request's own copy with no secret and may only
 # start workflows: at worst a driver starts early, and it reads nothing from
 # the pull request. pull_request_target is refused for public repositories
 # by GitHub's default policy (docs/design/ci.md, Merge queue).
@@ -22,3 +22,16 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run queue.yml --repo "$GITHUB_REPOSITORY" --ref main
+      # the pull request's own app runs from before the label: the queue's run
+      # is the one that counts, and theirs would take Mac runners from it
+      # (changes.py, queued, skips them in later runs)
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow app.yml --event pull_request --branch "$BRANCH" \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            echo "cancel app run $id"
+            gh run cancel --repo "$GITHUB_REPOSITORY" "$id" || true
+          done
