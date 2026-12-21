@@ -24,7 +24,7 @@ fn index() -> (DocsIndex, HashEmbedder) {
 fn only_pages_marked_help_enter_the_bundle() {
     let b = bundle();
     let ids: Vec<&str> = b.pages.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["devices", "family", "files", "photos", "tricky"]);
+    assert_eq!(ids, ["devices", "family", "files", "photos", "recovery", "tricky"]);
     assert!(b.chunks.iter().all(|c| !c.text.contains("zebracorn") && !c.text.contains("narwhalbridge")));
 }
 
@@ -111,6 +111,7 @@ fn passages_carry_page_section_version_and_the_show_me_routine() {
     let c = p.citation();
     assert_eq!((c.page.as_str(), c.anchor.as_str(), c.version.as_str()), ("devices", "add-a-device", "0.99"));
     assert_eq!(c.label, "Devices > Add a device");
+    assert_eq!(c.url(), "/docs/devices/#add-a-device");
     assert_eq!(c.routine.as_deref(), Some("settings.add-device-tour"));
 }
 

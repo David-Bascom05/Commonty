@@ -13,6 +13,8 @@ pub const FORMAT: u32 = 1;
 pub struct PageInfo {
     pub id: String,
     pub title: String,
+    pub section: String,
+    pub description: String,
     pub routine: Option<String>,
 }
 
@@ -58,7 +60,13 @@ impl Bundle {
         }
         let infos = pages
             .iter()
-            .map(|p| PageInfo { id: p.id.clone(), title: p.title.clone(), routine: p.routine.clone() })
+            .map(|p| PageInfo {
+                id: p.id.clone(),
+                title: p.title.clone(),
+                section: p.section.clone(),
+                description: p.description.clone(),
+                routine: p.routine.clone(),
+            })
             .collect();
         let chunks = pages.iter().flat_map(|p| chunk_page(p, max_chunk_bytes)).collect();
         let mut b = Bundle { format: FORMAT, version: version.to_string(), pages: infos, chunks, hash: String::new() };
@@ -75,7 +83,8 @@ impl Bundle {
         for f in files {
             let text = std::fs::read_to_string(&f).map_err(|e| BundleError::Io(format!("{}: {e}", f.display())))?;
             let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            match parse_page(stem, &text) {
+            let in_guide = f.parent().and_then(|d| d.file_name()).is_some_and(|n| n == "guide");
+            match parse_page(stem, &text, in_guide) {
                 Ok(Some(p)) => pages.push(p),
                 Ok(None) => {}
                 Err(e) => return Err(BundleError::Format(format!("{}: {e}", f.display()))),
@@ -96,6 +105,8 @@ impl Bundle {
         for p in &self.pages {
             put(&p.id);
             put(&p.title);
+            put(&p.section);
+            put(&p.description);
             put(p.routine.as_deref().unwrap_or(""));
         }
         put("--chunks--");

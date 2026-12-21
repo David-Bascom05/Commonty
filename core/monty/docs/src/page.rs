@@ -9,13 +9,17 @@
 //! ---
 //! ```
 //!
-//! Pages without `help: true` (the design pages) never enter the bundle (monty.md, Docs knowledge).
+//! The website's own docs (`docs/guide/*.md`, whose headers carry `title`, `section`, `order` and
+//! `description`) are help by where they live; any other page is help only with `help: true`. The design
+//! pages are neither and never enter the bundle (monty.md, Docs knowledge).
 
 /// What the header said, and the page's text after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
     pub id: String,
     pub title: String,
+    pub section: String,
+    pub description: String,
     /// The routine id "Show me" starts, as the manifest publishes it (checked in the Help manifest, not here).
     pub routine: Option<String>,
     pub body: String,
@@ -23,13 +27,14 @@ pub struct Page {
 
 /// `Ok(None)` when the file is not marked as help; `Err` when it is but cannot be used (a bad id), so the
 /// build fails instead of quietly dropping a help page.
-pub fn parse_page(file_stem: &str, text: &str) -> Result<Option<Page>, String> {
+pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<Page>, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines();
     if lines.next().map(str::trim_end) != Some("---") {
         return Ok(None);
     }
-    let (mut help, mut title, mut id, mut routine) = (false, None, None, None);
+    let (mut help, mut title, mut id, mut routine) = (in_guide, None, None, None);
+    let (mut section, mut description) = (String::new(), String::new());
     let mut closed = false;
     let mut header_bytes = text.lines().next().map_or(0, str::len) + 1;
     for line in lines {
@@ -45,6 +50,8 @@ pub fn parse_page(file_stem: &str, text: &str) -> Result<Option<Page>, String> {
                 "help" => help = v == "true",
                 "title" => title = Some(v),
                 "id" => id = Some(v),
+                "section" => section = v,
+                "description" => description = v,
                 "routine" => routine = Some(v).filter(|r| !r.is_empty()),
                 _ => {}
             }
@@ -53,7 +60,7 @@ pub fn parse_page(file_stem: &str, text: &str) -> Result<Option<Page>, String> {
     if !closed || !help {
         return Ok(None);
     }
-    let body = text.get(header_bytes.min(text.len())..).unwrap_or("").to_string();
+    let body = strip_placeholders(text.get(header_bytes.min(text.len())..).unwrap_or(""));
     let id = id.unwrap_or_else(|| file_stem.to_string());
     if !valid_id(&id) {
         return Err(format!("help page id {id:?} must be lower-case letters, digits, '-', '.' or '_' (give `id:` in its header)"));
@@ -62,7 +69,7 @@ pub fn parse_page(file_stem: &str, text: &str) -> Result<Option<Page>, String> {
         .filter(|t| !t.is_empty())
         .or_else(|| first_heading(&body))
         .unwrap_or_else(|| id.clone());
-    Ok(Some(Page { id, title, routine, body }))
+    Ok(Some(Page { id, title, section, description, routine, body }))
 }
 
 /// Ids appear in links and in citations: lower-case letters, digits, `-`, `.`, `_`.
@@ -77,4 +84,29 @@ fn first_heading(body: &str) -> Option<String> {
         .find_map(|l| l.strip_prefix("# "))
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
+}
+
+/// The website fills `{{name}}` with release values (file names, versions) when it renders; the bundle has
+/// no release, so a placeholder reads as `<name>`, never as a literal `{{name}}`.
+fn strip_placeholders(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("{{") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        match after.find("}}") {
+            Some(j) if after[..j].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => {
+                out.push('<');
+                out.push_str(&after[..j]);
+                out.push('>');
+                rest = &after[j + 2..];
+            }
+            _ => {
+                out.push_str("{{");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }

@@ -60,6 +60,7 @@ pub fn chunk_page(page: &Page, max_bytes: usize) -> Vec<Chunk> {
             while path.last().is_some_and(|(l, _)| *l >= level) {
                 path.pop();
             }
+            let title = plain(&title);
             path.push((level, title.clone()));
             cur_path = std::iter::once(page.title.clone())
                 .chain(path.iter().map(|(_, t)| t.clone()).filter(|t| *t != page.title))
@@ -83,17 +84,41 @@ fn heading(line: &str) -> Option<(usize, String)> {
     (!t.is_empty()).then(|| (hashes, t.to_string()))
 }
 
-/// GitHub-style: lower-case, letters and digits kept, runs of anything else one `-`.
+/// The website's own rule (workers/site/build.mjs `slug`): lower-case, every run of anything but a-z and 0-9
+/// one `-`, none at the ends; markdown links, code marks and emphasis are dropped first, as its renderer does.
 pub fn slug(title: &str) -> String {
+    let t = plain(title).to_lowercase();
     let mut s = String::new();
-    for c in title.chars() {
-        if c.is_alphanumeric() {
-            s.extend(c.to_lowercase());
+    for c in t.chars() {
+        if c.is_ascii_alphanumeric() {
+            s.push(c);
         } else if !s.ends_with('-') && !s.is_empty() {
             s.push('-');
         }
     }
     s.trim_end_matches('-').to_string()
+}
+
+/// A heading's words without its Markdown: `[text](url)` is `text`; `*`, `_` and backticks go.
+pub fn plain(t: &str) -> String {
+    let mut out = String::new();
+    let mut rest = t;
+    while let Some(i) = rest.find('[') {
+        let after = &rest[i + 1..];
+        match (after.find("]("), after.find(')')) {
+            (Some(a), Some(b)) if a < b => {
+                out.push_str(&rest[..i]);
+                out.push_str(&after[..a]);
+                rest = &after[b + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=i]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.chars().filter(|c| !matches!(c, '*' | '`')).collect::<String>().replace("__", "")
 }
 
 fn unique(base: String, seen: &mut Vec<String>) -> String {

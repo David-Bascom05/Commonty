@@ -105,6 +105,16 @@
       ]
     },
     {
+      "id": "recovery",
+      "question": "where should I keep my recovery key",
+      "retrieve": [
+        "recovery#keep-your-recovery-key"
+      ],
+      "facts": [
+        "lose every device"
+      ]
+    },
+    {
       "id": "none-1",
       "question": "what is the capital of France",
       "none": true

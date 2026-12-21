@@ -26,6 +26,13 @@ pub struct Citation {
     pub routine: Option<String>,
 }
 
+impl Citation {
+    /// The website's page for it, which is also what the Help place opens (`workers/site/build.mjs`).
+    pub fn url(&self) -> String {
+        if self.anchor.is_empty() { format!("/docs/{}/", self.page) } else { format!("/docs/{}/#{}", self.page, self.anchor) }
+    }
+}
+
 impl Passage {
     pub fn citation(&self) -> Citation {
         let anchor = self.chunk_id.split_once('#').map(|(_, a)| a).unwrap_or("");
