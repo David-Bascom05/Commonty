@@ -141,16 +141,13 @@ fn a_revoked_devices_later_updates_are_refused() {
     assert_eq!(chk(&stranger, DocKind::Page, b"a", &own(5), false, &r), Err(Refusal::NotListed));
 }
 
-// a lowered device cannot write at the position where it still had edit,
-// once it has written anything newer, nor claim a position not yet reached
+// a device never claims a position older than one it already used, nor one
+// the receiver has not reached
 #[test]
 fn positions_never_go_back_and_never_run_ahead() {
-    let mut r = rec(&[]);
-    r.levels.insert(dk(6), vec![(0, Level::Edit, Kind::Person), (50, Level::View, Kind::Person)]);
+    let r = rec(&[(6, Level::Edit, Kind::Person)]);
     let mut l = Ledger::default();
     let read = Read { peers: &own(6), creates_pages: false };
-    let comment = seal(DOC, DocKind::Page, 1, 60, b"x", &key(6));
-    assert_eq!(check(&comment, &DOC, DocKind::Page, b"x", &read, &r, &l), Err(Refusal::BelowLevel));
     let ok = seal(DOC, DocKind::Page, 1, 40, b"y", &key(6));
     assert_eq!(check(&ok, &DOC, DocKind::Page, b"y", &read, &r, &l), Ok(()));
     l.took(&ok.header);
@@ -161,12 +158,30 @@ fn positions_never_go_back_and_never_run_ahead() {
     assert_eq!(check(&ahead, &DOC, DocKind::Page, b"v", &read, &r, &l), Err(Refusal::Ahead));
 }
 
+// a device lowered to view cannot write by naming a position from before,
+// even one it never used
+#[test]
+fn a_lowered_device_cannot_write_at_an_old_position() {
+    let mut r = rec(&[]);
+    r.levels.insert(dk(6), vec![(0, Level::Edit, Kind::Person), (50, Level::View, Kind::Person)]);
+    let l = Ledger::default();
+    let read = Read { peers: &own(6), creates_pages: false };
+    for at in [1, 40, 49, 50, 99] {
+        let s = seal(DOC, DocKind::Page, 9, at, b"x", &key(6));
+        assert_eq!(check(&s, &DOC, DocKind::Page, b"x", &read, &r, &l), Err(Refusal::BelowLevel), "at {at}");
+    }
+    // lowered to comment: comments still go through
+    r.levels.insert(dk(6), vec![(0, Level::Edit, Kind::Person), (50, Level::Comment, Kind::Person)]);
+    let c = seal(DOC, DocKind::Comments, 9, 20, b"c", &key(6));
+    assert_eq!(check(&c, &DOC, DocKind::Comments, b"c", &read, &r, &l), Ok(()));
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
-    // T20: whatever position and sequence number a revoked device claims, no
-    // update it had not already sent before the revoke is taken
+    #![proptest_config(ProptestConfig::with_cases(128))]
+    // T20: whatever position, sequence number and content a revoked device
+    // sends, nothing of it is taken
     #[test]
-    fn a_revoked_device_gets_nothing_new_accepted(sent in 1u64..20, revoke in 1u64..100, at in 0u64..200, seq in 1u64..60) {
+    fn a_revoked_device_gets_nothing_accepted(sent in 0u64..20, revoke in 1u64..100, at in 0u64..200, seq in 1u64..60, body in proptest::collection::vec(any::<u8>(), 0..32)) {
         let mut r = rec(&[(7, Level::Full, Kind::Person)]);
         r.now = 200;
         let mut l = Ledger::default();
@@ -174,12 +189,25 @@ proptest! {
             l.took(&seal(DOC, DocKind::Page, q, 0, b"old", &key(7)).header);
         }
         r.revoked.insert(dk(7), revoke);
+        let s = seal(DOC, DocKind::Page, seq, at, &body, &key(7));
+        let res = check(&s, &DOC, DocKind::Page, &body, &Read { peers: &own(7), creates_pages: false }, &r, &l);
+        prop_assert_eq!(res, Err(Refusal::AfterRevoke));
+        // and with the revoke known only from this receiver's own ledger
+        r.revoked.clear();
         l.revoked(&dk(7));
-        let s = seal(DOC, DocKind::Page, seq, at, b"new", &key(7));
-        let res = check(&s, &DOC, DocKind::Page, b"new", &Read { peers: &own(7), creates_pages: false }, &r, &l);
-        if seq > sent || at >= revoke {
-            prop_assert_eq!(res, Err(Refusal::AfterRevoke));
-        }
+        let res = check(&s, &DOC, DocKind::Page, &body, &Read { peers: &own(7), creates_pages: false }, &r, &l);
+        prop_assert_eq!(res, Err(Refusal::AfterRevoke));
+    }
+
+    // a device lowered below edit gets no page content taken, at any position
+    #[test]
+    fn a_lowered_device_gets_no_content_accepted(lowered in 1u64..100, to in 0usize..2, at in 0u64..=100, seq in 1u64..60, creates: bool) {
+        let mut r = rec(&[]);
+        let level = [Level::View, Level::Comment][to];
+        r.levels.insert(dk(8), vec![(0, Level::Full, Kind::Person), (lowered, level, Kind::Person)]);
+        let s = seal(DOC, DocKind::Page, seq, at, b"edit", &key(8));
+        let res = check(&s, &DOC, DocKind::Page, b"edit", &Read { peers: &own(8), creates_pages: creates }, &r, &Ledger::default());
+        prop_assert_eq!(res, Err(Refusal::BelowLevel));
     }
 }
 
