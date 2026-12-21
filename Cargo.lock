@@ -1768,6 +1768,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-git-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
 name = "commonty-git-testing"
 version = "0.1.0"
 dependencies = [

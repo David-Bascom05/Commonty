@@ -341,22 +341,23 @@ Three pull requests at most (monty.md, W5 to W9):
 
 ## Handoff
 
-Status, 2026-12-21: this page is the whole of pull request 1's first
-milestone. No Rust yet.
+Status, 2026-12-21:
 
-- Blocked on W2: `commonty-monty-api` has no branch or pull request. The
-  manifests are written in its types, so code starts when its types land
-  (W2 PR 1). Until then this page is the spec to review; no stand-in types
-  are copied into the repository, so nothing needs to be unpicked.
-- Waiting on other pull requests: Projects (357, 368, 364) and Pages (363)
-  have no agent.md request names for their actions; the manifest actions above
-  are the list they will be asked to add. The Git collaboration requests
-  (issues, pull requests, reviews, merge) are in git.md but not in
-  agent.md; Git's pull request and issue actions wait for them.
-- Public links for Pages are not built (pages.md, Publishing).
-- Questions for the coordinator: none that stop the work. One for the
-  Projects session: Projects' index should expose the issue key as its own
-  field, so the shortlist can match `ENG-42` exactly.
-- Next: when W2 PR 1 lands, rebase, add the Git manifest, state, index and
-  contract test (core/git), then Projects and Pages manifests as their pull
-  requests merge or expose their types.
+- Stacked on `monty-w2` (PR 378): `commonty-monty-api` is not on main yet, so this
+  branch carries W2's commit. Retarget to main (or rebase) once 378 merges.
+- Done: `core/git/monty` (`commonty-git-monty`): Git's manifest (12 places, 7
+  controls, 6 actions over agent.md's git requests, 4 routines, state schema,
+  index of repositories and branches), the `MontyApp` implementation and 12
+  contract tests (W2's kit, foreign text, spaces, no push, no loseMissing,
+  version pinned). `cargo test -p commonty-git-monty` passes.
+- Not done, needed before ready:
+  - Nix wiring: `Cargo.nix` is not regenerated (run `nix run .#cargo-nix`),
+    and `core/git/monty` has no `package.nix` entry or `tests/default.nix` line
+    (the monty-api ones are the pattern). CI will fail the cargo-nix check until then.
+  - gitleaks was not run (not installed in the cloud VM).
+  - Projects and Pages manifests: their crates (357, 368, 364, 363) are not on
+    main, and their actions need request names in agent.md. They join as those land.
+  - Git pull request and issue actions and index kinds wait for their requests
+    in agent.md. No phrasings in `tests/monty/` yet (W3's set, PR 380).
+- Next: regenerate Cargo.nix and wire package.nix on the laptop, run gitleaks,
+  add phrasings, then Projects and Pages manifests; then mark ready and add `queue`.
