@@ -42,6 +42,15 @@ pub struct Workspace {
     /// gives this device a block of numbers while it is online (the users
     /// Worker, once the store is on Pages' engine; in memory, the device)
     pub give_block: GiveBlock,
+    /// Git, Pages, Files and Photos as this device holds them (links.rs)
+    pub git: Arc<dyn crate::links::GitView>,
+    pub library: Arc<dyn crate::links::Library>,
+    /// the person's own file: subscriptions, inbox, settings (notify.rs)
+    pub personal: crate::notify::Personal,
+    pub personal_file: Box<dyn crate::notify::PersonalFile>,
+    pub(crate) seen: HashMap<String, crate::notify::Seen>,
+    /// preview notes this device's changes call for, for the feed to seal
+    pub outbox: Vec<crate::notify::Preview>,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -65,26 +74,36 @@ fn today(now: i64) -> Date {
 
 impl Workspace {
     pub fn new(me: &str, device: &str, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, ids: Box<dyn FnMut() -> String + Send>) -> Workspace {
-        Workspace { me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None) }
+        Workspace {
+            me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None),
+            git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
+            personal_file: Box::new(crate::notify::MemoryFile::default()), seen: HashMap::new(), outbox: vec![],
+        }
     }
 
-    fn new_id(&mut self) -> String {
+    pub(crate) fn new_id(&mut self) -> String {
         (self.ids)()
     }
 
-    fn at(&self, team: &str) -> Result<usize, String> {
+    pub(crate) fn at(&self, team: &str) -> Result<usize, String> {
         self.teams.iter().position(|e| e.team.id == team).ok_or_else(|| "no such team".to_string())
     }
 
     /// The team an issue is in
-    fn find(&self, issue: &str) -> Result<usize, String> {
+    pub(crate) fn find(&self, issue: &str) -> Result<usize, String> {
         self.teams.iter().position(|e| e.team.issue(issue).is_some()).ok_or_else(|| "no such issue".to_string())
     }
 
-    fn write(&mut self, t: usize, now: i64, w: Vec<(Key, Value)>) {
+    pub(crate) fn write(&mut self, t: usize, now: i64, w: Vec<(Key, Value)>) {
         let (me, dev) = (self.me.clone(), self.device.clone());
         let pos = 0;
-        self.teams[t].team.write(&dev, &me, pos, now, w);
+        let cs = self.teams[t].team.write(&dev, &me, pos, now, w);
+        // a phone preview for whom this assigns or mentions (notify.rs)
+        let prefix = self.teams[t].team.settings().prefix;
+        let label = |i: &Issue| format!("{}: {}", numbers::label(&prefix, i.number), i.title);
+        let p = crate::notify::previews(&self.teams[t].team, &cs, &me, &label);
+        self.outbox.extend(p);
+        self.outbox.truncate(1000);
     }
 
     /// A new team in a space, its statuses Linear's
@@ -121,10 +140,27 @@ impl Workspace {
         Ok(id)
     }
 
+    /// A team this device was given (its changes, from another device)
+    pub fn join(&mut self, id: &str, space: &str, changes: Vec<crate::store::Change>, now: i64) {
+        let mut team = Team::new(id, Box::new(MemoryLog::default()), self.access.clone(), self.blocks.clone());
+        team.receive(changes, now);
+        self.teams.push(Entry { team, space: space.into(), keeper: Keeper::default(), indexed: 0 });
+    }
+
+    /// Changes from another device, taken in
+    pub fn receive(&mut self, team: &str, changes: Vec<crate::store::Change>, now: i64) -> Result<(), String> {
+        let t = self.at(team)?;
+        self.teams[t].team.receive(changes, now);
+        Ok(())
+    }
+
     /// Timer rules this device runs when it notices: cycles, archiving,
     /// recurring issues (P14), and numbers for issues made while out
     pub fn tick(&mut self, now: i64) {
         let day = today(now);
+        // Git's records followed, and what changed told to the person
+        self.sync_git(now);
+        self.notice();
         for t in 0..self.teams.len() {
             let team = &self.teams[t].team;
             let (rung, _) = team.rung_of(&self.me, 0);
@@ -186,15 +222,15 @@ impl Workspace {
 
     // ---- reading ----
 
-    fn people(&self) -> Vec<Person> {
+    pub(crate) fn people(&self) -> Vec<Person> {
         self.access.people()
     }
 
-    fn name_of(&self, account: &str) -> String {
+    pub(crate) fn name_of(&self, account: &str) -> String {
         self.people().into_iter().find(|p| p.account == account).map(|p| p.name).unwrap_or_else(|| account.to_string())
     }
 
-    fn key(&self, t: usize, i: &Issue) -> String {
+    pub(crate) fn key(&self, t: usize, i: &Issue) -> String {
         numbers::label(&self.teams[t].team.settings().prefix, i.number)
     }
 
@@ -398,7 +434,7 @@ impl Workspace {
                 Ok(json!({ "id": id }))
             }
             "template" => self.template(a, now),
-            other => Err(format!("no projects action {other}")),
+            other => self.handle_more(other, a, now),
         }
     }
 
@@ -427,7 +463,7 @@ impl Workspace {
             })
             .collect();
         let mine: usize = (0..self.teams.len()).map(|t| self.select(t, "mine", &Filter::default(), now).len()).sum();
-        json!({ "me": self.me, "teams": teams, "mine": mine, "guest": self.access.kind(&self.me) == Kind::Guest })
+        json!({ "me": self.me, "teams": teams, "mine": mine, "guest": self.access.kind(&self.me) == Kind::Guest, "unread": self.personal.unread(now) })
     }
 
     fn list(&mut self, a: &Value, now: i64) -> Result<Value, String> {
@@ -651,8 +687,12 @@ impl Workspace {
         }
         let nonce = self.new_id();
         let id = rules::comment_id(&self.me, &nonce);
+        // mentioned people who cannot read the team: the writer is asked
+        // whether to add them, and nothing is sent for them
+        let people: Vec<String> = self.people().into_iter().map(|p| p.account.to_ascii_lowercase()).collect();
+        let cannot: Vec<String> = crate::words::mentions(&text).into_iter().filter(|m| !people.contains(m)).collect();
         self.write(t, now, vec![(Key::new(Entity::Comment, &id, "created"), json!({ "issue": issue, "text": text, "nonce": nonce }))]);
-        Ok(json!({ "id": id }))
+        Ok(json!({ "id": id, "cannotRead": cannot }))
     }
 
     fn edit_comment(&mut self, a: &Value, now: i64, delete: bool) -> Result<Value, String> {

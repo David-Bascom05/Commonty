@@ -1,0 +1,584 @@
+//! Notifications (docs/design/projects.md, Notifications): made on the
+//! recipient's device from the changes it merges, never from the person's
+//! own. Subscriptions, the inbox's read, snoozed and archived states and the
+//! person's settings are in `Personal`, their own file (a sealed file in
+//! their personal storage once the store is on Pages' engine; kept in
+//! memory with a serialisable format until then), never in a team's
+//! records, so teammates do not learn who watches what (P12). Settings are
+//! applied by the recipient's device to what it makes and to the preview
+//! notes writers' devices seal for it (P20)
+use crate::model::{Kind, Limit, Rung, StatusKind};
+use crate::rules::made_id;
+use crate::store::{Change, Entity, Key, Team};
+use crate::words;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// What a notification is about: each person chooses per kind
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteKind {
+    /// assigned to them, or taken off
+    Assigned,
+    Mentioned,
+    /// a comment on an issue they subscribe to
+    Comments,
+    /// a status change on an issue they subscribe to
+    Status,
+    /// a new sub-issue under an issue they subscribe to
+    SubIssues,
+    /// their issue's dates moved by scheduling (the extras' pull request
+    /// makes these)
+    Dates,
+    /// an issue blocking theirs was closed
+    Blocker,
+    /// an update on a project they lead or subscribe to
+    Updates,
+    /// a guest's issue in triage, for those who triage
+    Triage,
+    /// their due dates, as local alarms
+    Due,
+}
+
+pub const KINDS: [NoteKind; 10] = [
+    NoteKind::Assigned, NoteKind::Mentioned, NoteKind::Comments, NoteKind::Status, NoteKind::SubIssues,
+    NoteKind::Dates, NoteKind::Blocker, NoteKind::Updates, NoteKind::Triage, NoteKind::Due,
+];
+
+/// Where a kind reaches the person
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reach {
+    Off,
+    Inbox,
+    /// the inbox and a pop-up
+    Popup,
+}
+
+/// A team, a project or one issue, to mute or to turn a kind off in
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "on", content = "id", rename_all = "lowercase")]
+pub enum Scope {
+    Team(String),
+    Project(String),
+    Issue(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    /// made from what it is about, so two devices of one person make one
+    pub id: String,
+    pub kind: NoteKind,
+    /// "assigned", "unassigned", "mentioned", "comment", "status", "subIssue",
+    /// "blocker", "update", "triage"
+    pub what: String,
+    pub team: String,
+    pub project: Option<String>,
+    pub issue: Option<String>,
+    /// who did it
+    pub by: String,
+    pub at: i64,
+    /// a status id, a comment's first words, an update's health
+    pub detail: String,
+    pub popup: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteState {
+    pub read: bool,
+    pub snoozed: Option<i64>,
+    pub archived: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sub {
+    pub on: bool,
+    /// chosen by the person, not from creating, being assigned, commenting
+    /// or being mentioned
+    pub manual: bool,
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub reach: BTreeMap<NoteKind, Reach>,
+    pub muted: BTreeSet<Scope>,
+    /// a kind turned off within a team, a project or an issue
+    pub off: BTreeSet<(Scope, NoteKind)>,
+    pub at: i64,
+}
+
+impl Settings {
+    pub fn reach_of(&self, k: NoteKind) -> Reach {
+        self.reach.get(&k).copied().unwrap_or(match k {
+            NoteKind::Assigned | NoteKind::Mentioned | NoteKind::Due => Reach::Popup,
+            _ => Reach::Inbox,
+        })
+    }
+
+    /// How a note about this reaches the person, muting and kinds within
+    /// scopes applied
+    pub fn decide(&self, k: NoteKind, team: &str, project: Option<&str>, issue: Option<&str>) -> Reach {
+        let mut scopes = vec![Scope::Team(team.to_string())];
+        if let Some(p) = project {
+            scopes.push(Scope::Project(p.to_string()));
+        }
+        if let Some(i) = issue {
+            scopes.push(Scope::Issue(i.to_string()));
+        }
+        if scopes.iter().any(|s| self.muted.contains(s) || self.off.contains(&(s.clone(), k))) {
+            return Reach::Off;
+        }
+        self.reach_of(k)
+    }
+}
+
+/// The most notes the inbox keeps
+pub const MAX_NOTES: usize = 2000;
+/// The largest personal file read back
+pub const MAX_FILE: usize = 8 << 20;
+
+/// A person's own Projects file: subscriptions, inbox and settings
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Personal {
+    pub v: u32,
+    /// issue id -> subscription
+    pub subs: BTreeMap<String, Sub>,
+    /// project id -> subscription
+    pub projects: BTreeMap<String, Sub>,
+    /// newest last
+    pub inbox: Vec<Note>,
+    pub state: BTreeMap<String, NoteState>,
+    pub settings: Settings,
+}
+
+impl Default for Personal {
+    fn default() -> Self {
+        Personal { v: 1, subs: BTreeMap::new(), projects: BTreeMap::new(), inbox: vec![], state: BTreeMap::new(), settings: Settings::default() }
+    }
+}
+
+impl Personal {
+    pub fn subscribed(&self, issue: &str) -> bool {
+        self.subs.get(issue).is_some_and(|s| s.on)
+    }
+
+    /// Subscribed for creating, being assigned, commenting or being
+    /// mentioned, unless they chose otherwise before
+    pub fn auto_sub(&mut self, issue: &str, at: i64) {
+        self.subs.entry(issue.to_string()).or_insert(Sub { on: true, manual: false, at });
+    }
+
+    pub fn set_sub(&mut self, issue: &str, on: bool, at: i64) {
+        self.subs.insert(issue.to_string(), Sub { on, manual: true, at });
+    }
+
+    pub fn set_project_sub(&mut self, project: &str, on: bool, at: i64) {
+        self.projects.insert(project.to_string(), Sub { on, manual: true, at });
+    }
+
+    /// A note, when the settings let it through; kept once
+    pub fn push(&mut self, mut n: Note) -> bool {
+        let reach = self.settings.decide(n.kind, &n.team, n.project.as_deref(), n.issue.as_deref());
+        if reach == Reach::Off || self.inbox.iter().any(|x| x.id == n.id) {
+            return false;
+        }
+        n.popup = reach == Reach::Popup;
+        self.inbox.push(n);
+        if self.inbox.len() > MAX_NOTES {
+            let gone: Vec<String> = self.inbox.drain(..self.inbox.len() - MAX_NOTES).map(|n| n.id).collect();
+            for g in gone {
+                self.state.remove(&g);
+            }
+        }
+        true
+    }
+
+    /// The inbox, newest first: what is not archived and not snoozed past
+    /// `now`, or everything archived
+    pub fn shown(&self, now: i64, archived: bool) -> Vec<(&Note, NoteState)> {
+        let mut out: Vec<(&Note, NoteState)> = self
+            .inbox
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (i, n, self.state.get(&n.id).cloned().unwrap_or_default()))
+            .filter(|(_, _, s)| if archived { s.archived } else { !s.archived && s.snoozed.is_none_or(|t| t <= now) })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(|(_, n, s)| (n, s))
+            .collect();
+        // newest first; among one second's, the later made first
+        out.sort_by_key(|x| std::cmp::Reverse(x.0.at));
+        out
+    }
+
+    pub fn unread(&self, now: i64) -> usize {
+        self.shown(now, false).iter().filter(|(_, s)| !s.read).count()
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).unwrap_or_default()
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Result<Personal, String> {
+        if b.len() > MAX_FILE {
+            return Err("the Projects file is too large".into());
+        }
+        let p: Personal = serde_json::from_slice(b).map_err(|e| format!("not a Projects file: {e}"))?;
+        if p.v != 1 {
+            return Err(format!("a Projects file of version {}", p.v));
+        }
+        Ok(p)
+    }
+
+    /// Another device's copy of the file taken in: notes kept once, a note
+    /// read or archived on either stays so, subscriptions and settings the
+    /// later one's
+    pub fn merge(&mut self, other: &Personal) {
+        for n in &other.inbox {
+            if !self.inbox.iter().any(|x| x.id == n.id) {
+                self.inbox.push(n.clone());
+            }
+        }
+        self.inbox.sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+        for (id, s) in &other.state {
+            let e = self.state.entry(id.clone()).or_default();
+            e.read |= s.read;
+            e.archived |= s.archived;
+            e.snoozed = e.snoozed.max(s.snoozed);
+        }
+        for (mine, theirs) in [(&mut self.subs, &other.subs), (&mut self.projects, &other.projects)] {
+            for (id, s) in theirs {
+                if mine.get(id).is_none_or(|m| m.at < s.at) {
+                    mine.insert(id.clone(), s.clone());
+                }
+            }
+        }
+        if other.settings.at > self.settings.at {
+            self.settings = other.settings.clone();
+        }
+    }
+
+    /// A preview note a writer's device sealed, as this person's phone
+    /// takes it: shown only if it names them and their settings let it
+    /// through (P20)
+    pub fn take_preview(&self, me: &str, p: &Preview) -> Option<Reach> {
+        if p.who != me {
+            return None;
+        }
+        let kind = if p.what == "assigned" { NoteKind::Assigned } else { NoteKind::Mentioned };
+        match self.settings.decide(kind, &p.team, p.project.as_deref(), Some(&p.issue)) {
+            Reach::Off => None,
+            r => Some(r),
+        }
+    }
+}
+
+/// Where the personal file is kept: a sealed file in personal storage, once
+/// the store is on Pages' engine; in memory until then
+pub trait PersonalFile: Send {
+    fn load(&self) -> Option<Vec<u8>>;
+    fn save(&mut self, bytes: Vec<u8>);
+}
+
+#[derive(Default)]
+pub struct MemoryFile(pub Option<Vec<u8>>);
+
+impl PersonalFile for MemoryFile {
+    fn load(&self) -> Option<Vec<u8>> {
+        self.0.clone()
+    }
+    fn save(&mut self, bytes: Vec<u8>) {
+        self.0 = Some(bytes);
+    }
+}
+
+// ---- made from what the device merged ----
+
+#[derive(Debug, Clone, Default)]
+struct Was {
+    assignee: Option<String>,
+    status: String,
+    closed: bool,
+    parent: Option<String>,
+    mentions: Vec<String>,
+}
+
+/// What this device last saw of a team, to tell what changed since. Kept
+/// on the device; the first look notes nothing
+#[derive(Debug, Clone, Default)]
+pub struct Seen {
+    ready: bool,
+    version: u64,
+    issues: HashMap<String, Was>,
+    comments: HashSet<String>,
+    updates: HashSet<String>,
+}
+
+fn note_id(kind: &str, team: &str, about: &str, at: &str) -> String {
+    made_id("commonty projects note v1", &[kind, team, about, at])
+}
+
+fn stamp_of(team: &Team, entity: Entity, id: &str, field: &str) -> (String, i64) {
+    team.reg(&Key::new(entity, id, field)).map_or((String::new(), 0), |r| (r.author.clone(), r.at))
+}
+
+fn stamp_str(team: &Team, id: &str, field: &str) -> String {
+    team.reg(&Key::new(Entity::Issue, id, field)).map_or(String::new(), |r| format!("{}.{}", r.stamp.lamport, r.stamp.peer))
+}
+
+fn excerpt(text: &str) -> String {
+    let mut s: String = text.chars().take(140).collect();
+    if text.chars().count() > 140 {
+        s.push('…');
+    }
+    s
+}
+
+/// The notes a team's merged changes make for `me` since this device last
+/// looked, added to their inbox where their settings let them through;
+/// their automatic subscriptions kept up on the way
+pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Note> {
+    if seen.ready && seen.version == team.version {
+        return vec![];
+    }
+    let me_l = me.to_ascii_lowercase();
+    let issues = team.issues();
+    let (rung, role) = team.rung_of(me, 0);
+    let triages = rung >= Rung::Write && !role.forbids(Limit::Triage) && team.access().kind(me) != Kind::Guest;
+    let first = !seen.ready;
+    let mut made: Vec<Note> = Vec::new();
+    let tid = team.id.clone();
+    let note = |kind: NoteKind, what: &str, issue: &crate::model::Issue, by: &str, at: i64, about: String, detail: String| Note {
+        id: note_id(what, &tid, &issue.id, &about),
+        kind,
+        what: what.into(),
+        team: tid.clone(),
+        project: issue.project.clone(),
+        issue: Some(issue.id.clone()),
+        by: by.into(),
+        at,
+        detail,
+        popup: false,
+    };
+    let mut now_seen: HashMap<String, Was> = HashMap::with_capacity(issues.len());
+    let mut newly_closed: Vec<String> = Vec::new();
+    for i in &issues {
+        let closed = team.status_kind(&i.status).is_some_and(|k| k.closed());
+        let mentions = words::mentions(&i.description);
+        let was = seen.issues.get(&i.id);
+        if i.creator == me {
+            p.auto_sub(&i.id, i.created);
+        }
+        if i.assignee.as_deref() == Some(me) {
+            p.auto_sub(&i.id, i.updated);
+        }
+        if mentions.contains(&me_l) {
+            p.auto_sub(&i.id, i.updated);
+        }
+        if !first {
+            let (a_by, a_at) = stamp_of(team, Entity::Issue, &i.id, "assignee");
+            let before = was.and_then(|w| w.assignee.as_deref());
+            if i.assignee.as_deref() == Some(me) && before != Some(me) && a_by != me && !(was.is_none() && i.creator == me) {
+                made.push(note(NoteKind::Assigned, "assigned", i, &a_by, a_at, stamp_str(team, &i.id, "assignee"), String::new()));
+            }
+            if before == Some(me) && i.assignee.as_deref() != Some(me) && a_by != me {
+                made.push(note(NoteKind::Assigned, "unassigned", i, &a_by, a_at, stamp_str(team, &i.id, "assignee"), String::new()));
+            }
+            let (d_by, d_at) = stamp_of(team, Entity::Issue, &i.id, "description");
+            if mentions.contains(&me_l) && !was.is_some_and(|w| w.mentions.contains(&me_l)) && d_by != me && !d_by.is_empty() {
+                made.push(note(NoteKind::Mentioned, "mentioned", i, &d_by, d_at, stamp_str(team, &i.id, "description"), excerpt(&i.description)));
+            }
+            match was {
+                Some(w) => {
+                    let (s_by, s_at) = stamp_of(team, Entity::Issue, &i.id, "status");
+                    if w.status != i.status && s_by != me && p.subscribed(&i.id) {
+                        made.push(note(NoteKind::Status, "status", i, &s_by, s_at, stamp_str(team, &i.id, "status"), i.status.clone()));
+                    }
+                    if closed && !w.closed {
+                        newly_closed.push(i.id.clone());
+                    }
+                    if i.parent != w.parent {
+                        if let Some(par) = i.parent.as_ref() {
+                            let (by, at) = stamp_of(team, Entity::Issue, &i.id, "parent");
+                            if by != me && p.subscribed(par) {
+                                if let Some(pi) = issues.iter().find(|x| &x.id == par) {
+                                    made.push(note(NoteKind::SubIssues, "subIssue", pi, &by, at, i.id.clone(), i.id.clone()));
+                                }
+                            }
+                        }
+                    }
+                }
+                None => {
+                    if let Some(par) = i.parent.as_ref() {
+                        if i.creator != me && p.subscribed(par) {
+                            if let Some(pi) = issues.iter().find(|x| &x.id == par) {
+                                made.push(note(NoteKind::SubIssues, "subIssue", pi, &i.creator, i.created, i.id.clone(), i.id.clone()));
+                            }
+                        }
+                    }
+                    let triage = team.status_kind(&i.status) == Some(StatusKind::Triage) && i.from_triage && !i.accepted;
+                    if triage && triages && i.creator != me && team.access().kind(&i.creator) == Kind::Guest {
+                        made.push(note(NoteKind::Triage, "triage", i, &i.creator, i.created, String::new(), String::new()));
+                    }
+                }
+            }
+        }
+        now_seen.insert(i.id.clone(), Was { assignee: i.assignee.clone(), status: i.status.clone(), closed, parent: i.parent.clone(), mentions });
+    }
+    // a blocking issue closed: told to those on the issue it blocked
+    if !newly_closed.is_empty() {
+        for r in team.relations().into_iter().filter(|r| r.kind == crate::model::RelationKind::Blocks && newly_closed.contains(&r.from)) {
+            let (Some(blocker), Some(blocked)) = (issues.iter().find(|i| i.id == r.from), issues.iter().find(|i| i.id == r.to)) else { continue };
+            let (by, at) = stamp_of(team, Entity::Issue, &blocker.id, "status");
+            if by != me && (p.subscribed(&blocked.id) || blocked.assignee.as_deref() == Some(me)) {
+                made.push(note(NoteKind::Blocker, "blocker", blocked, &by, at, format!("{}:{}", blocker.id, stamp_str(team, &blocker.id, "status")), blocker.id.clone()));
+            }
+        }
+    }
+    // comments
+    let mut comments_now = HashSet::new();
+    for i in &issues {
+        for c in team.comments(&i.id) {
+            comments_now.insert(c.id.clone());
+            if seen.comments.contains(&c.id) || c.deleted {
+                continue;
+            }
+            let mentioned = words::mentions(&c.text).contains(&me_l);
+            if c.by == me {
+                p.auto_sub(&i.id, c.at);
+                continue;
+            }
+            if mentioned {
+                p.auto_sub(&i.id, c.at);
+            }
+            if first {
+                continue;
+            }
+            if mentioned {
+                made.push(note(NoteKind::Mentioned, "mentioned", i, &c.by, c.at, c.id.clone(), excerpt(&c.text)));
+            } else if p.subscribed(&i.id) {
+                made.push(note(NoteKind::Comments, "comment", i, &c.by, c.at, c.id.clone(), excerpt(&c.text)));
+            }
+        }
+    }
+    // project updates, for its lead and those who subscribe
+    let mut updates_now = HashSet::new();
+    for pr in team.projects() {
+        let lead = pr.lead.as_deref() == Some(me);
+        let subbed = p.projects.get(&pr.id).map(|s| s.on).unwrap_or(lead);
+        for u in team.updates(&pr.id) {
+            updates_now.insert(u.id.clone());
+            if first || seen.updates.contains(&u.id) || u.by == me || !subbed {
+                continue;
+            }
+            made.push(Note {
+                id: note_id("update", &tid, &u.id, ""),
+                kind: NoteKind::Updates,
+                what: "update".into(),
+                team: tid.clone(),
+                project: Some(pr.id.clone()),
+                issue: None,
+                by: u.by.clone(),
+                at: u.at,
+                detail: excerpt(&u.text),
+                popup: false,
+            });
+        }
+    }
+    seen.issues = now_seen;
+    seen.comments = comments_now;
+    seen.updates = updates_now;
+    seen.ready = true;
+    seen.version = team.version;
+    made.into_iter().filter(|n| p.push(n.clone())).collect()
+}
+
+// ---- previews for phones ----
+
+/// What a writer's device seals for a phone when its change assigns or
+/// mentions someone: `{who, what, issue}` and enough to apply the
+/// recipient's settings. Sealing it to the space's preview key and its tag
+/// are the feed's (feed.md, Notify-only key), not built here
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preview {
+    pub who: String,
+    /// "assigned" or "mentioned"
+    pub what: String,
+    pub team: String,
+    pub project: Option<String>,
+    pub issue: String,
+    /// `ENG-42: Fix the gate`
+    pub label: String,
+    pub by: String,
+}
+
+/// The preview notes a writer's changes call for: each person they assign
+/// or mention, never the writer, and only people of the team
+pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&crate::model::Issue) -> String) -> Vec<Preview> {
+    let people: Vec<String> = team.access().people().into_iter().map(|p| p.account).collect();
+    let mut out: Vec<Preview> = Vec::new();
+    let mut add = |who: &str, what: &str, issue_id: &str| {
+        let Some(who) = people.iter().find(|p| p.eq_ignore_ascii_case(who)) else { return };
+        if who == writer || out.iter().any(|x| &x.who == who && x.what == what && x.issue == issue_id) {
+            return;
+        }
+        let Some(i) = team.issue(issue_id) else { return };
+        out.push(Preview { who: who.clone(), what: what.into(), team: team.id.clone(), project: i.project.clone(), issue: i.id.clone(), label: label(&i), by: writer.into() });
+    };
+    for c in changes.iter().filter(|c| c.author == writer && team.allowed(c)) {
+        match (c.key.entity, c.key.field.as_str()) {
+            (Entity::Issue, "assignee") => {
+                if let Some(a) = c.value.as_str().filter(|a| !a.is_empty()) {
+                    add(a, "assigned", &c.key.id);
+                }
+            }
+            (Entity::Issue, "description") => {
+                for m in words::mentions(c.value.as_str().unwrap_or("")) {
+                    add(&m, "mentioned", &c.key.id);
+                }
+            }
+            (Entity::Comment, "created") => {
+                if let Some(issue) = c.value.get("issue").and_then(|i| i.as_str()) {
+                    for m in words::mentions(c.value.get("text").and_then(|t| t.as_str()).unwrap_or("")) {
+                        add(&m, "mentioned", issue);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_round_trips_and_refuses_junk() {
+        let mut p = Personal::default();
+        p.set_sub("i1", false, 5);
+        p.settings.muted.insert(Scope::Project("p".into()));
+        p.settings.off.insert((Scope::Team("t".into()), NoteKind::Comments));
+        p.settings.reach.insert(NoteKind::Status, Reach::Off);
+        let b = p.to_bytes();
+        assert_eq!(Personal::from_bytes(&b).unwrap(), p);
+        assert!(Personal::from_bytes(b"{\"v\":2}").is_err());
+        assert!(Personal::from_bytes(&vec![b' '; MAX_FILE + 1]).is_err());
+    }
+
+    #[test]
+    fn settings_decide() {
+        let mut s = Settings::default();
+        assert_eq!(s.decide(NoteKind::Assigned, "t", None, Some("i")), Reach::Popup);
+        assert_eq!(s.decide(NoteKind::Comments, "t", None, Some("i")), Reach::Inbox);
+        s.off.insert((Scope::Project("p".into()), NoteKind::Comments));
+        assert_eq!(s.decide(NoteKind::Comments, "t", Some("p"), Some("i")), Reach::Off);
+        assert_eq!(s.decide(NoteKind::Comments, "t", Some("q"), Some("i")), Reach::Inbox);
+        s.muted.insert(Scope::Issue("i".into()));
+        assert_eq!(s.decide(NoteKind::Assigned, "t", None, Some("i")), Reach::Off);
+    }
+}

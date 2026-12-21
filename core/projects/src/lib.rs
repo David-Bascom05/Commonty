@@ -9,9 +9,17 @@
 //! - `filter`, `search`: the filter language and the word index
 //! - `views`: lists, groups and boards
 //! - `workspace`: a person's teams on one device, and the window's actions
+//! - `links`, `words`: links to Git, Pages, Files and Photos, and the words
+//!   that make them
+//! - `notify`, `inbox`: notifications made on the device, the person's own
+//!   file, and the window's actions for them and for links
 //! - `local`: in-memory stand-ins until the store is on Pages' crates
 pub mod date;
 pub mod filter;
+pub mod inbox;
+pub mod links;
+pub mod notify;
+pub mod words;
 pub mod local;
 pub mod model;
 pub mod numbers;

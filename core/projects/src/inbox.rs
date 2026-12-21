@@ -1,0 +1,498 @@
+//! The window's actions for links and notifications (docs/design/projects.md,
+//! Integrations and Notifications): the inbox and its states, subscriptions,
+//! each person's settings, due-date alarms, links on issues and projects,
+//! the pickers that make them, and following Git. Everything personal is
+//! written to the person's own file, never to a team's records (P12)
+use crate::links::{self, From, Link, To};
+use crate::model::*;
+use crate::notify::{NoteKind, Reach, Scope, KINDS};
+use crate::store::{Entity, Key};
+use crate::workspace::Workspace;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+fn on(v: &Value) -> bool {
+    v.get("on").and_then(|x| x.as_bool()).unwrap_or(true)
+}
+
+impl Workspace {
+    pub(crate) fn handle_more(&mut self, what: &str, a: &Value, now: i64) -> Result<Value, String> {
+        match what {
+            "inbox" => {
+                self.tick(now);
+                Ok(self.inbox(now, a.get("archived").and_then(|x| x.as_bool()).unwrap_or(false)))
+            }
+            "note" => self.note(a, now),
+            "readAll" => {
+                let ids: Vec<String> = self.personal.shown(now, false).iter().map(|(n, _)| n.id.clone()).collect();
+                for id in ids {
+                    self.personal.state.entry(id).or_default().read = true;
+                }
+                self.save_personal();
+                Ok(self.inbox(now, false))
+            }
+            "subscribe" => {
+                let id = s(a, "issue");
+                self.find(&id)?;
+                self.personal.set_sub(&id, on(a), now);
+                self.save_personal();
+                Ok(json!({ "subscribed": self.personal.subscribed(&id) }))
+            }
+            "subscribeProject" => {
+                let id = s(a, "project");
+                self.project_at(&id)?;
+                self.personal.set_project_sub(&id, on(a), now);
+                self.save_personal();
+                Ok(json!({}))
+            }
+            "mute" => self.mute(a, now),
+            "setReach" => {
+                let kind: NoteKind = serde_json::from_value(a.get("kind").cloned().unwrap_or(Value::Null)).map_err(|_| "not a kind of notification")?;
+                let reach: Reach = serde_json::from_value(a.get("reach").cloned().unwrap_or(Value::Null)).map_err(|_| "off, inbox or popup")?;
+                self.personal.settings.reach.insert(kind, reach);
+                self.personal.settings.at = now;
+                self.save_personal();
+                Ok(self.notify_settings())
+            }
+            "notifySettings" => Ok(self.notify_settings()),
+            "alarms" => Ok(self.alarms(now)),
+            "issueLinks" => self.issue_links(&s(a, "id")),
+            "projectLinks" => self.project_links(&s(a, "id")),
+            "link" => self.link(a, now),
+            "unlink" | "setCloses" => {
+                let id = s(a, "id");
+                let t = self.teams.iter().position(|e| links::links(&e.team).iter().any(|l| l.id == id)).ok_or("no such link")?;
+                let w = if what == "unlink" {
+                    (Key::new(Entity::Link, &id, "removed"), json!(true))
+                } else {
+                    (Key::new(Entity::Link, &id, "closes"), json!(a.get("closes").and_then(|c| c.as_bool()).unwrap_or(false)))
+                };
+                self.write(t, now, vec![w]);
+                Ok(json!({}))
+            }
+            "gitRepos" => Ok(json!({ "repos": self.git.repos().into_iter().map(|r| json!({ "id": r.id, "name": r.name })).collect::<Vec<_>>() })),
+            "gitPulls" => self.git_pulls(a),
+            "gitIssues" => {
+                let (t, i) = self.issue_ref(&s(a, "issue")).ok_or("no such issue")?;
+                let mut out = vec![];
+                for r in links::acting(&links::links(&self.teams[t].team), &i) {
+                    let Some(repo) = self.git.repo(&r) else { continue };
+                    for g in self.git.issues(&r) {
+                        out.push(json!({ "repo": r, "repoName": repo.name, "number": g.number, "title": g.title, "open": g.open }));
+                    }
+                }
+                Ok(json!({ "issues": out }))
+            }
+            "library" => Ok(json!({ "items": self.library.offer().into_iter().map(|(id, title, kind)| json!({ "id": id, "title": title, "kind": kind })).collect::<Vec<_>>() })),
+            "pickIssues" => Ok(self.pick_issues(&s(a, "text"))),
+            "linkFromGit" => self.link_from_git(a, now),
+            "gitFollow" => {
+                let t = self.at(&s(a, "team"))?;
+                Ok(json!(links::follow_of(&self.teams[t].team)))
+            }
+            "setGitFollow" => {
+                let t = self.at(&s(a, "team"))?;
+                let field = match s(a, "step").as_str() {
+                    "pushed" => "gitPushed",
+                    "review" => "gitReview",
+                    "merged" => "gitMerged",
+                    _ => return Err("pushed, review or merged".into()),
+                };
+                self.write(t, now, vec![(Key::new(Entity::Team, "", field), json!(on(a)))]);
+                Ok(json!(links::follow_of(&self.teams[t].team)))
+            }
+            "followGit" => {
+                self.sync_git(now);
+                Ok(json!({}))
+            }
+            "mergedHere" => self.merged_here(a, now),
+            "previews" => Ok(json!({ "previews": std::mem::take(&mut self.outbox) })),
+            other => Err(format!("no projects action {other}")),
+        }
+    }
+
+    pub(crate) fn save_personal(&mut self) {
+        let b = self.personal.to_bytes();
+        self.personal_file.save(b);
+    }
+
+    /// The person's file read back from where it is kept
+    pub fn load_personal(&mut self) -> Result<(), String> {
+        if let Some(b) = self.personal_file.load() {
+            self.personal = crate::notify::Personal::from_bytes(&b)?;
+        }
+        Ok(())
+    }
+
+    fn project_at(&self, id: &str) -> Result<usize, String> {
+        self.teams.iter().position(|e| e.team.projects().iter().any(|p| p.id == id)).ok_or_else(|| "no such project".to_string())
+    }
+
+    /// What every team's merged changes tell the person since last looked
+    pub fn notice(&mut self) {
+        let me = self.me.clone();
+        let mut changed = false;
+        for e in &self.teams {
+            let seen = self.seen.entry(e.team.id.clone()).or_default();
+            let before = self.personal.inbox.len();
+            let subs = self.personal.subs.len();
+            crate::notify::scan(&e.team, &me, seen, &mut self.personal);
+            changed |= self.personal.inbox.len() != before || self.personal.subs.len() != subs;
+        }
+        if changed {
+            self.save_personal();
+        }
+    }
+
+    /// Git's records this device holds, followed: links for the issues
+    /// linked repositories name and the statuses they move to (P8, P9).
+    /// Only with Write, signed as this person's own
+    pub fn sync_git(&mut self, now: i64) {
+        let git = self.git.clone();
+        for t in 0..self.teams.len() {
+            if !Arc::ptr_eq(self.teams[t].team.git(), &git) {
+                self.teams[t].team.set_git(git.clone());
+            }
+            let (rung, _) = self.teams[t].team.rung_of(&self.me, 0);
+            if rung < Rung::Write || self.access_kind() == Kind::Guest {
+                continue;
+            }
+            // links first; the statuses of what they link on the second pass
+            for _ in 0..2 {
+                let w = links::git_writes(&self.teams[t].team, git.as_ref());
+                if w.is_empty() {
+                    break;
+                }
+                self.write(t, now, w);
+            }
+        }
+    }
+
+    fn access_kind(&self) -> Kind {
+        self.teams.first().map_or(Kind::Person, |e| e.team.access().kind(&self.me))
+    }
+
+    fn issue_ref(&self, issue: &str) -> Option<(usize, Issue)> {
+        let t = self.find(issue).ok()?;
+        Some((t, self.teams[t].team.issue(issue)?))
+    }
+
+    fn inbox(&self, now: i64, archived: bool) -> Value {
+        let notes: Vec<Value> = self
+            .personal
+            .shown(now, archived)
+            .into_iter()
+            .map(|(n, st)| {
+                let team = self.teams.iter().find(|e| e.team.id == n.team).map(|e| &e.team);
+                let issue = n.issue.as_ref().and_then(|i| self.issue_ref(i));
+                let project = n.project.as_ref().and_then(|p| team.and_then(|t| t.projects().into_iter().find(|x| &x.id == p)));
+                let detail = match n.what.as_str() {
+                    "status" => team.and_then(|t| t.statuses().into_iter().find(|x| x.id == n.detail)).map(|x| x.name).unwrap_or_default(),
+                    "subIssue" | "blocker" => self.issue_ref(&n.detail).map(|(t, i)| format!("{} {}", self.key(t, &i), i.title)).unwrap_or_default(),
+                    _ => n.detail.clone(),
+                };
+                json!({
+                    "id": n.id, "kind": n.kind, "what": n.what, "team": n.team, "teamName": team.map(|t| t.settings().name),
+                    "issue": n.issue, "key": issue.as_ref().map(|(t, i)| self.key(*t, i)), "title": issue.as_ref().map(|(_, i)| i.title.clone()),
+                    "project": n.project, "projectName": project.map(|p| p.name), "by": n.by, "byName": self.name_of(&n.by),
+                    "at": n.at, "detail": detail, "popup": n.popup, "read": st.read, "snoozed": st.snoozed, "archived": st.archived,
+                })
+            })
+            .collect();
+        json!({ "notes": notes, "unread": self.personal.unread(now) })
+    }
+
+    fn note(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let ids: Vec<String> = match a.get("ids").and_then(|v| v.as_array()) {
+            Some(l) => l.iter().filter_map(|x| x.as_str().map(String::from)).take(MAX_PICK).collect(),
+            None => vec![s(a, "id")],
+        };
+        for id in &ids {
+            if !self.personal.inbox.iter().any(|n| &n.id == id) {
+                return Err("no such notification".into());
+            }
+        }
+        for id in ids {
+            let st = self.personal.state.entry(id).or_default();
+            match s(a, "action").as_str() {
+                "read" => st.read = true,
+                "unread" => st.read = false,
+                "archive" => {
+                    st.archived = true;
+                    st.read = true;
+                }
+                "unarchive" => st.archived = false,
+                "snooze" => {
+                    let until = a.get("until").and_then(|u| u.as_i64()).unwrap_or(now + 3 * 3600);
+                    st.snoozed = Some(until.clamp(now, now + 365 * 86_400));
+                }
+                "unsnooze" => st.snoozed = None,
+                _ => return Err("read, unread, archive, unarchive, snooze or unsnooze".into()),
+            }
+        }
+        self.save_personal();
+        Ok(self.inbox(now, a.get("archived").and_then(|x| x.as_bool()).unwrap_or(false)))
+    }
+
+    fn mute(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let scope: Scope = serde_json::from_value(a.get("scope").cloned().unwrap_or(Value::Null)).map_err(|_| "a team, project or issue")?;
+        match &scope {
+            Scope::Team(t) => self.at(t).map(|_| ())?,
+            Scope::Project(p) => self.project_at(p).map(|_| ())?,
+            Scope::Issue(i) => self.find(i).map(|_| ())?,
+        }
+        let kind: Option<NoteKind> = match a.get("kind").filter(|k| !k.is_null()) {
+            Some(k) => Some(serde_json::from_value(k.clone()).map_err(|_| "not a kind of notification")?),
+            None => None,
+        };
+        let st = &mut self.personal.settings;
+        match (kind, on(a)) {
+            (None, true) => {
+                st.muted.insert(scope);
+            }
+            (None, false) => {
+                st.muted.remove(&scope);
+            }
+            (Some(k), true) => {
+                st.off.insert((scope, k));
+            }
+            (Some(k), false) => {
+                st.off.remove(&(scope, k));
+            }
+        }
+        st.at = now;
+        self.save_personal();
+        Ok(self.notify_settings())
+    }
+
+    fn scope_name(&self, sc: &Scope) -> String {
+        match sc {
+            Scope::Team(t) => self.teams.iter().find(|e| &e.team.id == t).map(|e| e.team.settings().name).unwrap_or_else(|| "A team".into()),
+            Scope::Project(p) => self.teams.iter().flat_map(|e| e.team.projects()).find(|x| &x.id == p).map(|x| x.name).unwrap_or_else(|| "A project".into()),
+            Scope::Issue(i) => self.issue_ref(i).map(|(t, x)| format!("{} {}", self.key(t, &x), x.title)).unwrap_or_else(|| "An issue".into()),
+        }
+    }
+
+    fn notify_settings(&self) -> Value {
+        let st = &self.personal.settings;
+        json!({
+            "kinds": KINDS.iter().map(|k| json!({ "kind": k, "reach": st.reach_of(*k) })).collect::<Vec<_>>(),
+            "muted": st.muted.iter().map(|sc| json!({ "scope": sc, "name": self.scope_name(sc) })).collect::<Vec<_>>(),
+            "off": st.off.iter().map(|(sc, k)| json!({ "scope": sc, "kind": k, "name": self.scope_name(sc) })).collect::<Vec<_>>(),
+            "teams": self.teams.iter().map(|e| json!({ "id": e.team.id, "name": e.team.settings().name,
+                "projects": e.team.projects().into_iter().map(|p| json!({ "id": p.id, "name": p.name,
+                    "subscribed": self.personal.projects.get(&p.id).map(|s| s.on).unwrap_or(p.lead.as_deref() == Some(self.me.as_str())) })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Due dates as local alarms: the person's open issues (assigned or
+    /// subscribed) due within a week or overdue, each to ring on its day;
+    /// nothing is sent
+    pub fn alarms(&self, now: i64) -> Value {
+        let today = crate::date::Date::from_unix(now);
+        let mut out: Vec<(crate::date::Date, Value)> = Vec::new();
+        for (t, e) in self.teams.iter().enumerate() {
+            for i in e.team.issues() {
+                let Some(due) = i.due else { continue };
+                let mine = i.assignee.as_deref() == Some(self.me.as_str()) || self.personal.subscribed(&i.id);
+                if !mine || i.archived.is_some() || e.team.status_kind(&i.status).is_some_and(|k| k.closed()) || due > today.add_days(7) {
+                    continue;
+                }
+                if self.personal.settings.decide(NoteKind::Due, &e.team.id, i.project.as_deref(), Some(&i.id)) == Reach::Off {
+                    continue;
+                }
+                out.push((due, json!({ "issue": i.id, "key": self.key(t, &i), "title": i.title, "due": due, "overdue": due < today,
+                                       "popup": self.personal.settings.reach_of(NoteKind::Due) == Reach::Popup })));
+            }
+        }
+        out.sort_by_key(|x| x.0);
+        json!({ "alarms": out.into_iter().map(|x| x.1).collect::<Vec<_>>() })
+    }
+
+    // ---- links ----
+
+    fn links_json(&self, ls: &[Link]) -> Vec<Value> {
+        let mut out: Vec<Value> = ls.iter().map(|l| {
+            let mut v = links::shown(l, self.git.as_ref(), self.library.as_ref());
+            v["byName"] = json!(self.name_of(&l.by));
+            v
+        }).collect();
+        out.sort_by(|a, b| a["kind"].as_str().cmp(&b["kind"].as_str()).then(a["at"].as_i64().cmp(&b["at"].as_i64())));
+        out
+    }
+
+    fn issue_links(&self, id: &str) -> Result<Value, String> {
+        let (t, i) = self.issue_ref(id).ok_or("no such issue")?;
+        let team = &self.teams[t].team;
+        let ls = links::links(team);
+        let mine: Vec<Link> = ls.iter().filter(|l| l.from == From::Issue(id.into())).cloned().collect();
+        let acting: Vec<Value> = links::acting(&ls, &i).into_iter().map(|r| json!({ "id": r, "name": self.git.repo(&r).map(|x| x.name) })).collect();
+        let st = &self.personal.settings;
+        Ok(json!({
+            "links": self.links_json(&mine), "repos": acting, "subscribed": self.personal.subscribed(id),
+            "muted": st.muted.contains(&Scope::Issue(id.into())),
+            "rung": team.rung_of(&self.me, 0).0,
+        }))
+    }
+
+    fn project_links(&self, id: &str) -> Result<Value, String> {
+        let t = self.project_at(id)?;
+        let team = &self.teams[t].team;
+        let ls = links::links(team);
+        let mine: Vec<Link> = ls.iter().filter(|l| l.from == From::Project(id.into())).cloned().collect();
+        // the linked repositories' pull requests, for those who read them
+        let mut pulls: Vec<Value> = Vec::new();
+        for l in &mine {
+            if let To::Repo { repo } = &l.to {
+                if let Some(r) = self.git.repo(repo) {
+                    for p in self.git.pulls(repo).into_iter().filter(|p| !matches!(p.state, links::PullState::Closed)).take(50) {
+                        pulls.push(json!({ "repo": r.name, "number": p.number, "title": p.title, "state": p.state, "branch": p.branch, "checks": p.checks }));
+                    }
+                }
+            }
+        }
+        let lead = team.projects().into_iter().find(|p| p.id == id).and_then(|p| p.lead);
+        Ok(json!({
+            "links": self.links_json(&mine), "pulls": pulls,
+            "subscribed": self.personal.projects.get(id).map(|s| s.on).unwrap_or(lead.as_deref() == Some(self.me.as_str())),
+            "muted": self.personal.settings.muted.contains(&Scope::Project(id.into())),
+            "rung": team.rung_of(&self.me, 0).0,
+        }))
+    }
+
+    /// A link added by hand. Linking needs Read on the other side, which
+    /// only this device can tell, so it is checked here; the rung on the
+    /// team is judged on every device (store.rs)
+    fn link(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let from: From = serde_json::from_value(a.get("from").cloned().unwrap_or(Value::Null)).map_err(|_| "link from a team, project or issue")?;
+        let to_v = a.get("to").cloned().unwrap_or(Value::Null);
+        // a branch comes by name and is kept as its keyed hash
+        let to: To = if to_v.get("kind").and_then(|k| k.as_str()) == Some("branch") {
+            let repo = s(&to_v, "repo");
+            let name = s(&to_v, "name");
+            if !self.git.branches(&repo).contains(&name) {
+                return Err("no such branch".into());
+            }
+            To::Branch { branch: links::branch_key(&repo, &name), repo }
+        } else {
+            serde_json::from_value(to_v).map_err(|_| "not something to link")?
+        };
+        if !links::fits(&from, &to) {
+            return Err("that cannot be linked there".into());
+        }
+        if let Some(repo) = to.repo() {
+            if !self.git.readable(repo) {
+                return Err("you cannot read that repository".into());
+            }
+        }
+        match &to {
+            To::Page { page } if self.library.page_title(page).is_none() => return Err("you cannot open that page".into()),
+            To::File { file, photo } if self.library.file_name(file, *photo).is_none() => return Err("you cannot open that file".into()),
+            _ => {}
+        }
+        let t = match &from {
+            From::Team => self.at(&s(a, "team"))?,
+            From::Project(p) => self.project_at(p)?,
+            From::Issue(i) => self.find(i)?,
+        };
+        let need = links::needs(&from, &to);
+        if self.teams[t].team.rung_of(&self.me, 0).0 < need {
+            return Err(if need == Rung::Manage { "linking a repository takes Manage on the team".into() } else { "linking takes Write on the team".into() });
+        }
+        let closes = a.get("closes").and_then(|c| c.as_bool()).unwrap_or(false);
+        self.write(t, now, links::add(&from, &to, closes));
+        self.sync_git(now);
+        Ok(json!({ "id": links::link_id(&from, &to) }))
+    }
+
+    /// "Link pull request" offers the pull requests of the repositories
+    /// that act on the issue (or a project's)
+    fn git_pulls(&self, a: &Value) -> Result<Value, String> {
+        let repos: Vec<String> = if let Some(issue) = a.get("issue").and_then(|i| i.as_str()) {
+            let (t, i) = self.issue_ref(issue).ok_or("no such issue")?;
+            links::acting(&links::links(&self.teams[t].team), &i).into_iter().collect()
+        } else {
+            vec![s(a, "repo")]
+        };
+        let mut out = vec![];
+        for r in repos {
+            let Some(repo) = self.git.repo(&r) else { continue };
+            for p in self.git.pulls(&r) {
+                out.push(json!({ "repo": r, "repoName": repo.name, "number": p.number, "title": p.title, "state": p.state, "branch": p.branch }));
+            }
+        }
+        Ok(json!({ "pulls": out }))
+    }
+
+    fn pick_issues(&mut self, text: &str) -> Value {
+        let rows = if text.trim().is_empty() {
+            let mut v = vec![];
+            for (t, e) in self.teams.iter().enumerate() {
+                let mut is: Vec<Issue> = e.team.issues().into_iter().filter(|i| i.archived.is_none() && !e.team.status_kind(&i.status).is_some_and(|k| k.closed())).collect();
+                is.sort_by_key(|i| std::cmp::Reverse(i.updated));
+                for i in is.into_iter().take(100) {
+                    v.push(json!({ "id": i.id, "key": self.key(t, &i), "title": i.title, "team": e.team.id }));
+                }
+            }
+            v
+        } else {
+            self.search(text, 0)["rows"].as_array().cloned().unwrap_or_default().into_iter().map(|r| json!({ "id": r["id"], "key": r["key"], "title": r["title"], "team": r["team"] })).collect()
+        };
+        json!({ "issues": rows })
+    }
+
+    /// "Link issue" from a pull request's page in Git, named there by
+    /// `owner/name`
+    fn link_from_git(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let name = s(a, "repo");
+        let repo = self.git.repos().into_iter().find(|r| r.name == name || r.id == name).ok_or("you cannot read that repository")?;
+        let pull = a.get("pull").and_then(|p| p.as_u64()).ok_or("which pull request")?;
+        let issue = s(a, "issue");
+        let r = self.link(&json!({ "from": { "on": "issue", "id": issue }, "to": { "kind": "pull", "repo": repo.id, "pull": pull }, "closes": a.get("closes") }), now)?;
+        let (t, i) = self.issue_ref(&issue).ok_or("no such issue")?;
+        let acting = links::acting(&links::links(&self.teams[t].team), &i).contains(&repo.id);
+        Ok(json!({ "id": r["id"], "key": self.key(t, &i), "acting": acting }))
+    }
+
+    /// A pull request merged on this device: the issues it closes are
+    /// closed at once, signed as the merger's own, when they have Write
+    fn merged_here(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let name = s(a, "repo");
+        let repo = self.git.repos().into_iter().find(|r| r.name == name || r.id == name).ok_or("you cannot read that repository")?;
+        let pull = a.get("pull").and_then(|p| p.as_u64()).ok_or("which pull request")?;
+        let git = self.git.clone();
+        let mut closed = 0;
+        for t in 0..self.teams.len() {
+            if !Arc::ptr_eq(self.teams[t].team.git(), &git) {
+                self.teams[t].team.set_git(git.clone());
+            }
+            if self.teams[t].team.rung_of(&self.me, 0).0 < Rung::Write {
+                continue;
+            }
+            for _ in 0..2 {
+                let w = links::merged_now(&self.teams[t].team, git.as_ref(), &repo.id, pull);
+                if w.is_empty() {
+                    break;
+                }
+                closed += w.iter().filter(|(k, _)| k.entity == Entity::Issue).count();
+                self.write(t, now, w);
+            }
+        }
+        Ok(json!({ "closed": closed }))
+    }
+
+    /// The rows a Pages database whose source is a team shows (P11): only
+    /// from teams this device opens, each read only without Write
+    pub fn database_rows(&self, team: &str) -> Vec<Value> {
+        let Ok(t) = self.at(team) else { return vec![] };
+        let e = &self.teams[t].team;
+        let write = e.rung_of(&self.me, 0).0 >= Rung::Write;
+        e.issues().into_iter().filter(|i| i.archived.is_none()).map(|i| json!({ "id": i.id, "key": self.key(t, &i), "title": i.title, "status": i.status, "readOnly": !write })).collect()
+    }
+}
+
+const MAX_PICK: usize = 5000;
