@@ -5,6 +5,9 @@
 //! (pinned) count against none of it.
 use crate::device::Device;
 use commonty_drive::cache::{default_budget, MB};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 /// Which cache asks for its share
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,9 +26,17 @@ pub(crate) fn budget(device: &Device) -> u64 {
     device.settings().recent_mb.map_or_else(|| default_mb(device) * MB, |mb| mb.saturating_mul(MB))
 }
 
-/// The budget's default here, in MB
+/// The budget's default here, in MB: the disk's size read once a run, so
+/// the status (read every few seconds) asks the disk nothing
 pub(crate) fn default_mb(device: &Device) -> u64 {
-    let total = commonty_storage::boxes::disk_space(&device.dir).map_or(0, |s| s.1);
+    static TOTALS: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+    let totals = TOTALS.get_or_init(Default::default);
+    let known = totals.lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).copied();
+    let total = known.unwrap_or_else(|| {
+        let t = commonty_storage::boxes::disk_space(&device.dir).map_or(0, |s| s.1);
+        totals.lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), t);
+        t
+    });
     default_budget(total) / MB
 }
 

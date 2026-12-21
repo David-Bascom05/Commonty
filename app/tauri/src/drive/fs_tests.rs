@@ -3,7 +3,7 @@
 // Tests, and each Threats row Linux touches)
 use super::bookmarks::{self, Places};
 use super::fs::{chrono_like, Backend, Fs, Key, Notice, Res, Snap, KEEP};
-use super::linux::{commit_with, drop_staged, invalidations, keep_staged, snapshot, snapshot_with, Spaces};
+use super::linux::{cache_turn as turn_cache, commit_with, drop_staged, invalidations, keep_staged, refused_notice, snapshot, snapshot_with, tell_waiting, Spaces};
 use super::read::{Chunked, ReadErr};
 use commonty_drive::store::{DriveStore, MemStore as SpaceStore, Root, Spot};
 use super::scratch::Scratch;
@@ -285,9 +285,14 @@ fn threat_kept_chunks_changed_on_disk_are_never_served() {
     let body = data(1_200_000, 4);
     w.put_up(&[("a.bin", &body)]);
     assert_eq!(w.read_all(&["Files", "a.bin"]).unwrap(), body);
+    // the kept chunks themselves (never a write still on its way in), once
+    // the read-ahead has written what it fetched
     let chunks = w.dir.path().join("dev").join("drive").join("chunks");
-    let mut kept = Vec::new();
-    walk(&chunks, &mut kept);
+    let kept_chunks = || {
+        w.fs.kept.quiet();
+        std::fs::read_dir(&chunks).unwrap().flatten().filter(|e| e.file_type().unwrap().is_file()).map(|e| (e.path(), std::fs::read(e.path()).unwrap())).collect::<Vec<_>>()
+    };
+    let kept = kept_chunks();
     assert!(!kept.is_empty());
     for (p, mut b) in kept {
         b[40] ^= 1;
@@ -295,9 +300,7 @@ fn threat_kept_chunks_changed_on_disk_are_never_served() {
     }
     // a changed chunk is fetched again from the boxes
     assert_eq!(w.read_all(&["Files", "a.bin"]).unwrap(), body);
-    let mut kept = Vec::new();
-    walk(&chunks, &mut kept);
-    for (p, mut b) in kept {
+    for (p, mut b) in kept_chunks() {
         b[40] ^= 1;
         std::fs::write(p, b).unwrap();
     }
@@ -730,6 +733,7 @@ fn threat_stolen_laptop_and_names_on_disk_nothing_plain() {
     body[1000..1000 + marker.len()].copy_from_slice(marker);
     w.put_up(&[("secret-name-xyz.txt", &body)]);
     assert_eq!(w.read_all(&["Files", "secret-name-xyz.txt"]).unwrap(), body);
+    w.fs.kept.quiet();
     // written, closed, and sealed as a staged save, not committed yet
     w.write_new(&["Files"], "another-secret-name.txt", &body);
     keep_staged(&w.fs, &w.dir.path().join("dev"), T0);
@@ -840,6 +844,7 @@ fn threat_revoked_device_keeps_nothing() {
     let body = data(300_000, 10);
     w.put_up(&[("a.bin", &body)]);
     w.read_all(&["Files", "a.bin"]).unwrap();
+    w.fs.kept.quiet();
     let mut kept = Vec::new();
     walk(&w.dir.path().join("dev").join("drive").join("chunks"), &mut kept);
     assert!(!kept.is_empty());
@@ -1244,4 +1249,141 @@ fn threat_kept_chunks_never_shared_across_spaces_nor_deleted_from_under() {
     assert!(at.exists());
     let offline = Env { kept: &kept, offline: &|| true, deadline: Instant::now() + Duration::from_secs(5) };
     assert_eq!(chunk(&offline, &src(&a2), 0).unwrap(), same, "healed, kept for the others");
+}
+
+// the chunk files the drive keeps on the disk now
+fn chunk_files(w: &World) -> usize {
+    w.fs.kept.quiet();
+    std::fs::read_dir(w.dir.path().join("dev").join("drive").join("chunks")).map_or(0, |d| d.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).count())
+}
+
+// "Free up space" takes a file's kept chunks off the disk at once; one open,
+// or with a change not committed, keeps them until that ends, and then they
+// go at the worker's next turn (files-drive.md, The cache, eviction and pinning)
+#[test]
+fn free_up_space_takes_kept_chunks_off_now_or_when_closed_and_committed() {
+    let mut w = world();
+    let (a, b, c) = (data(700_000, 21), data(500_000, 22), data(400_000, 23));
+    w.put_up(&[("a.bin", &a), ("b.bin", &b), ("c.bin", &c)]);
+    for n in ["a.bin", "b.bin", "c.bin"] {
+        w.read_all(&["Files", n]).unwrap();
+    }
+    let id = |n: &str| Id::own(n.as_bytes(), false);
+    let before = chunk_files(&w);
+    assert!(w.fs.kept.bytes_of(&id("a.bin")) > 0 && before >= 3);
+    // nothing holds it: off the disk now
+    assert_eq!(w.fs.free_up(&[id("a.bin")]), [id("a.bin")]);
+    assert_eq!(w.fs.kept.bytes_of(&id("a.bin")), 0);
+    assert!(chunk_files(&w) < before, "its chunks left the disk");
+    w.fake.offline.store(true, Ordering::SeqCst);
+    assert_eq!(w.read_all(&["Files", "a.bin"]), Err(Errno::EIO), "no copy left to open offline");
+    w.fake.offline.store(false, Ordering::SeqCst);
+    // open: kept until it is closed
+    let (fh, _) = w.fs.open(w.ino(&["Files", "b.bin"]), 0, 0).unwrap();
+    assert!(w.fs.free_up(&[id("b.bin")]).is_empty());
+    assert!(w.fs.kept.bytes_of(&id("b.bin")) > 0, "open: still here");
+    assert!(w.fs.freed_later(&|_| false).is_empty());
+    w.fs.release(fh).unwrap();
+    let room = Room { free: 1 << 40, total: 1 << 41 };
+    let snap = w.fs.snap();
+    turn_cache(&w.fs, &mut w.fake.cache.lock().unwrap(), &snap, room, 0);
+    assert_eq!(w.fs.kept.bytes_of(&id("b.bin")), 0, "closed: gone at the next turn");
+    assert!(!w.fake.cache.lock().unwrap().is_kept(&id("b.bin")), "and no longer counted");
+    // a change not committed: kept until it is
+    let (fh, _) = w.fs.open(w.ino(&["Files", "c.bin"]), WRITE, 0).unwrap();
+    w.fs.write(fh, 0, b"changed").unwrap();
+    w.fs.release(fh).unwrap();
+    assert!(w.fs.free_up(&[id("c.bin")]).is_empty());
+    assert!(w.fs.freed_later(&|_| false).is_empty(), "not committed yet");
+    assert!(w.fs.kept.bytes_of(&id("c.bin")) > 0);
+    w.commit(SETTLE + 1);
+    assert_eq!(w.fs.freed_later(&|_| false), [id("c.bin")]);
+    assert_eq!(w.fs.kept.bytes_of(&id("c.bin")), 0);
+    // kept again before it was let go: it stays
+    let (fh, _) = w.fs.open(w.ino(&["Files", "b.bin"]), 0, 0).unwrap();
+    w.fs.read(fh, 0, 4096).unwrap();
+    assert!(w.fs.free_up(&[id("b.bin")]).is_empty());
+    w.fs.release(fh).unwrap();
+    assert!(w.fs.freed_later(&|_| true).is_empty());
+    assert!(w.fs.kept.bytes_of(&id("b.bin")) > 0, "pinned again: kept");
+}
+
+// The rows' notes from the Linux layer (drive_notes.rs): a closed change
+// waiting to upload, its percent while it goes up, then nothing; a change
+// in a view-only space refused at once, and one the edge refused kept here
+// marked view only
+#[test]
+fn rows_say_waiting_syncing_and_view_only() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut was = std::collections::HashSet::new();
+    w.write_new(&["Files"], "up.bin", &data(600_000, 31));
+    tell_waiting(&w.fs, &mut was);
+    let at = Spot::own("up.bin");
+    assert!(w.fake.told.lock().unwrap().contains(&Notice::Waiting(at.clone(), true)), "waiting to upload");
+    w.fake.told.lock().unwrap().clear();
+    w.commit(SETTLE + 1);
+    let told = std::mem::take(&mut *w.fake.told.lock().unwrap());
+    let pcts: Vec<Option<u8>> = told
+        .iter()
+        .filter_map(|n| match n {
+            Notice::Syncing(s, p) if *s == at => Some(*p),
+            _ => None,
+        })
+        .collect();
+    assert!(pcts.len() >= 2, "{pcts:?}");
+    assert_eq!(pcts[pcts.len() - 2], Some(100), "{pcts:?}");
+    assert_eq!(pcts.last(), Some(&None), "done: no longer syncing");
+    assert!(pcts.windows(2).all(|p| p[1].is_none() || p[0] <= p[1]), "{pcts:?}");
+    assert_eq!(w.stored("up.bin").map(|b| b.len()), Some(600_000));
+    tell_waiting(&w.fs, &mut was);
+    assert_eq!(*w.fake.told.lock().unwrap(), [Notice::Waiting(at, false)], "up: no longer waiting");
+    // a view-only space: refused at once, and said
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Read));
+    w.fake.told.lock().unwrap().clear();
+    let acme = w.ino(&["Files", "Acme"]);
+    assert_eq!(w.fs.create(acme, OsStr::new("x.txt"), 0).err(), Some(Errno::EROFS));
+    let plan = w.ino(&["Files", "Acme", "plan.txt"]);
+    assert_eq!(w.fs.open(plan, WRITE, 0).err(), Some(Errno::EROFS));
+    assert_eq!(w.fs.unlink(acme, OsStr::new("plan.txt"), 0), Err(Errno::EROFS));
+    let (x, p) = (Spot::space(ACME, "x.txt"), Spot::space(ACME, "plan.txt"));
+    assert_eq!(*w.fake.told.lock().unwrap(), [Notice::ViewOnly(x, false), Notice::ViewOnly(p.clone(), false), Notice::ViewOnly(p, false)]);
+    // the edge refusing a change, or the space read only by now: kept here,
+    // marked view only; anything else is a sync error
+    let ro = commonty_drive::stage::Refused::ReadOnly.to_string();
+    let f = Spot::space(ACME, "f.txt");
+    assert_eq!(refused_notice(f.clone(), ro.clone()), Notice::ViewOnly(f.clone(), true));
+    assert_eq!(refused_notice(f.clone(), "this member may only read".into()), Notice::ViewOnly(f.clone(), true));
+    assert_eq!(refused_notice(Spot::own("f.txt"), ro.clone()), Notice::Refused(Spot::own("f.txt"), ro));
+    assert_eq!(refused_notice(f.clone(), "too many files".into()), Notice::Refused(f, "too many files".into()));
+}
+
+// A pinned file's download says how far it is, then nothing
+#[test]
+fn a_pinned_download_says_its_percent() {
+    use super::linux::fetch_pinned;
+    let mut w = world();
+    w.put_up(&[("big.bin", &data(3_000_000, 32))]);
+    let ino = w.ino(&["Files", "big.bin"]);
+    w.fs.setxattr(ino, OsStr::new(KEEP), b"1").unwrap();
+    let snap = w.fs.snap();
+    let room = Room { free: 1 << 40, total: 1 << 41 };
+    let fetch = turn_cache(&w.fs, &mut w.fake.cache.lock().unwrap(), &snap, room, 0);
+    w.fake.told.lock().unwrap().clear();
+    assert_eq!(fetch_pinned(&w.fs, &snap, &fetch, &|| false).len(), 1);
+    let at = Spot::own("big.bin");
+    let pcts: Vec<Option<u8>> = w
+        .fake
+        .told
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|n| match n {
+            Notice::Syncing(s, p) if *s == at => Some(*p),
+            _ => None,
+        })
+        .collect();
+    assert!(pcts.len() >= 3, "{pcts:?}");
+    assert_eq!(&pcts[pcts.len() - 2..], [Some(100), None]);
 }

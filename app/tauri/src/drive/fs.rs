@@ -52,7 +52,14 @@ pub(crate) enum Notice {
     /// a file not on this device opened while no box answers
     Offline(String),
     /// a change kept on this device, and why
-    Refused(String, String),
+    Refused(Spot, String),
+    /// a file uploading or downloading, how far; None once done
+    Syncing(Spot, Option<u8>),
+    /// a change made here waiting to upload, or not any more
+    Waiting(Spot, bool),
+    /// a change in a space the person may only view: kept on this device
+    /// (true: the edge refused it), or refused at once (false)
+    ViewOnly(Spot, bool),
     /// "A program deleted 1,240 files in Commonty"
     Question(Question),
 }
@@ -215,6 +222,9 @@ pub(crate) struct Fs {
     // the version each inode last opened at: the kernel's page cache is
     // kept while it is unchanged
     seen: Mutex<HashMap<u64, Option<VersionId>>>,
+    // "Free up space" on files open or with a change not committed: their
+    // kept chunks go when that ends
+    freeing: Mutex<std::collections::HashSet<Id>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -338,6 +348,7 @@ impl Fs {
             uid: me.as_ref().map_or(0, |m| m.uid()),
             gid: me.as_ref().map_or(0, |m| m.gid()),
             seen: Mutex::new(HashMap::new()),
+            freeing: Mutex::new(Default::default()),
         }
     }
 
@@ -372,6 +383,16 @@ impl Fs {
                 *src = None;
             }
         }
+    }
+
+    // a change refused in a space the person may only view: the window told
+    fn view_only(&self, at: &Key) -> Errno {
+        if let Key::Store(s) = at {
+            if matches!(s.root, Root::Space(_)) {
+                self.backend.tell(Notice::ViewOnly(s.clone(), false));
+            }
+        }
+        Errno::EROFS
     }
 
     fn offline_fn(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
@@ -688,7 +709,7 @@ impl Fs {
         let write = flags & O_ACCMODE != 0;
         let truncate = flags & O_TRUNC != 0 && write;
         if (write || truncate) && e.read_only {
-            return Err(Errno::EROFS);
+            return Err(self.view_only(&k));
         }
         let body = match &e.body {
             Body::None => HBody::Empty,
@@ -796,7 +817,7 @@ impl Fs {
         }
         let Key::Store(dir) = pk else { return Err(if pk == Key::Root { Errno::EPERM } else { Errno::EROFS }) };
         if pe.read_only {
-            return Err(Errno::EROFS);
+            return Err(self.view_only(&Key::Store(dir.child(name))));
         }
         let Target::Store(spot) = Target::Store(dir).child(name).map_err(errno)? else { return Err(Errno::EINVAL) };
         Ok((spot, pe))
@@ -854,7 +875,7 @@ impl Fs {
             return Err(Errno::EPERM);
         }
         if e.read_only {
-            return Err(Errno::EROFS);
+            return Err(self.view_only(&e.key));
         }
         let Key::Store(spot) = e.key.clone() else { return Err(Errno::EROFS) };
         let snap = self.snap();
@@ -889,6 +910,9 @@ impl Fs {
         if from.fixed {
             return Err(Errno::EPERM);
         }
+        if from.read_only {
+            return Err(self.view_only(&from.key));
+        }
         let Key::Store(a) = from.key.clone() else { return Err(Errno::EROFS) };
         let over = self.named(newparent, newname).ok();
         let b = match &over {
@@ -908,7 +932,7 @@ impl Fs {
                     return Err(Errno::EPERM);
                 }
                 if o.read_only {
-                    return Err(Errno::EROFS);
+                    return Err(self.view_only(&o.key));
                 }
                 if o.kind == Kind::Folder && !self.children_in(&self.snap(), &lock(&self.stage), &o.key).is_empty() {
                     return Err(Errno::ENOTEMPTY);
@@ -951,7 +975,7 @@ impl Fs {
             return Err(Errno::EISDIR);
         }
         if e.read_only {
-            return Err(Errno::EROFS);
+            return Err(self.view_only(&k));
         }
         let (fh, own) = match fh.filter(|f| self.handle(*f).is_ok_and(|h| h.write)) {
             Some(f) => (f, false),
@@ -1069,6 +1093,50 @@ impl Fs {
             return Err(Errno::EPERM);
         }
         self.setxattr(ino, name, b"0")
+    }
+
+    /// A file a program has open, or with a change not committed yet
+    pub fn busy(&self, id: &Id) -> bool {
+        if lock(&self.handles).values().any(|h| h.id.as_ref() == Some(id)) {
+            return true;
+        }
+        let tree = self.snap().tree.clone();
+        let Some(Key::Store(at)) = tree.get(id).map(key_of) else { return false };
+        matches!(lock(&self.stage).staged(&at), Some(Staged::File { .. }))
+    }
+
+    /// "Free up space": each file's kept chunks leave the disk now, but a
+    /// file open or with a change not committed keeps them until that ends
+    /// (`freed_later`). The files freed now
+    pub fn free_up(&self, ids: &[Id]) -> Vec<Id> {
+        let mut now = Vec::new();
+        for id in ids {
+            if self.busy(id) {
+                lock(&self.freeing).insert(id.clone());
+            } else {
+                lock(&self.freeing).remove(id);
+                self.kept.drop_file(id);
+                now.push(id.clone());
+            }
+        }
+        now
+    }
+
+    /// The files freed up while busy whose kept chunks go now: no longer
+    /// open or changing, and not kept again since (`pinned`)
+    pub fn freed_later(&self, pinned: &dyn Fn(&Id) -> bool) -> Vec<Id> {
+        let waiting: Vec<Id> = lock(&self.freeing).iter().cloned().collect();
+        let mut out = Vec::new();
+        for id in waiting {
+            if pinned(&id) {
+                lock(&self.freeing).remove(&id);
+            } else if !self.busy(&id) {
+                lock(&self.freeing).remove(&id);
+                self.kept.drop_file(&id);
+                out.push(id);
+            }
+        }
+        out
     }
 
     /// Every staged file's bytes still waited on or written now; the rest go

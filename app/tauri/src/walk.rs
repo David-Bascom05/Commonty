@@ -300,11 +300,18 @@ fn things() -> Value {
 // the app's own (drive_notes.rs), told by the walk's world
 #[derive(Default)]
 struct WalkDrive {
-    pins: Vec<(String, bool)>,
+    // each pin: its name, whether a folder, and its space (None: one's own)
+    pins: Vec<(String, bool, Option<String>)>,
     local: Vec<String>,
     folders: Vec<String>,
     gone: Vec<(String, u64, u64)>,
     renamed: Vec<(String, String)>,
+    // the acme space's files renamed and deleted, its folders made here,
+    // and whether the person may only view it now
+    space_renamed: Vec<(String, String)>,
+    space_gone: Vec<String>,
+    space_folders: Vec<String>,
+    space_read_only: bool,
 }
 static DRIVE: Mutex<Option<WalkDrive>> = Mutex::new(None);
 const DRIVE_FREE: u64 = 12_000_000_000;
@@ -312,7 +319,7 @@ const DRIVE_FREE: u64 = 12_000_000_000;
 fn with_drive<T>(f: impl FnOnce(&mut WalkDrive) -> T) -> T {
     let mut d = DRIVE.lock().unwrap_or_else(|e| e.into_inner());
     f(d.get_or_insert_with(|| WalkDrive {
-        pins: vec![("budget.xlsx".into(), false), ("Taxes 2026".into(), true)],
+        pins: vec![("budget.xlsx".into(), false, None), ("Taxes 2026".into(), true, None)],
         local: vec!["notes.txt".into(), "report.pdf".into(), "report (conflict from phone).pdf".into(), "scan-0412.jpg".into(), "Photos/lake-sunset.jpg".into()],
         ..Default::default()
     }))
@@ -344,10 +351,36 @@ fn own_things() -> Vec<Value> {
     list
 }
 
-// the person's own empty folders: none in a space, none in an empty account
+// the empty folders shown: one's own, or those made in the space here;
+// none in an empty account
 fn own_folders(d: &WalkDrive) -> Vec<String> {
     let w = world();
-    if w.empty || w.space.as_deref().is_some_and(|s| !s.is_empty()) { vec![] } else { d.folders.clone() }
+    if w.empty {
+        vec![]
+    } else if w.space.as_deref().is_some_and(|s| !s.is_empty()) {
+        d.space_folders.clone()
+    } else {
+        d.folders.clone()
+    }
+}
+
+// the acme space's files, as the drive's changes left them
+fn acme_things() -> Vec<Value> {
+    let mut list = vec![json!({ "name": "Design/overview.txt", "namespace": "d1".repeat(32), "size": 24, "time": now() })];
+    with_drive(|d| {
+        list.retain(|x| !d.space_gone.iter().any(|g| x["name"].as_str().is_some_and(|n| n == g || n.starts_with(&format!("{g}/")))));
+        for x in &mut list {
+            for (from, to) in &d.space_renamed {
+                let n = x["name"].as_str().unwrap_or_default().to_string();
+                if n == *from {
+                    x["name"] = json!(to);
+                } else if let Some(rest) = n.strip_prefix(&format!("{from}/")) {
+                    x["name"] = json!(format!("{to}/{rest}"));
+                }
+            }
+        }
+    });
+    list
 }
 
 fn walk_drive(action: &Value) -> Result<Value, String> {
@@ -360,55 +393,103 @@ fn walk_drive(action: &Value) -> Result<Value, String> {
         "answer" => return crate::drive_notes::answer(app, &text("answer"), action["space"].as_str().map(String::from), action["name"].as_str().map(String::from)),
         _ => {}
     }
-    let list = own_things();
-    let size_of = |name: &str, folder: bool| -> u64 {
+    let space = world().space.clone().filter(|s| !s.is_empty());
+    let (own, acme) = (own_things(), acme_things());
+    let size_of = |name: &str, folder: bool, root: &Option<String>| -> u64 {
+        let list = if root.is_some() { &acme } else { &own };
         list.iter().filter(|x| x["name"].as_str().is_some_and(|n| if folder { n.starts_with(&format!("{name}/")) } else { n == name })).map(|x| x["size"].as_u64().unwrap_or(0)).sum()
     };
+    // every space's kept files; the rows' pins those of the space shown
     let kept = |d: &WalkDrive| {
-        let items: Vec<Value> = d.pins.iter().map(|(n, f)| json!({ "name": n, "folder": f, "size": size_of(n, *f) })).collect();
+        let items: Vec<Value> = d.pins.iter().map(|(n, f, r)| json!({ "name": n, "folder": f, "size": size_of(n, *f, r), "space": r })).collect();
         let bytes: u64 = items.iter().map(|i| i["size"].as_u64().unwrap_or(0)).sum();
-        json!({ "items": items, "bytes": bytes, "pins": d.pins.iter().map(|(n, f)| json!({ "name": n, "folder": f })).collect::<Vec<_>>(),
-            "local": d.local, "folders": own_folders(d), "free": DRIVE_FREE, "total": 512_000_000_000_u64, "recent": 3_100_000_000_u64,
+        let pins: Vec<Value> = d.pins.iter().filter(|p| p.2 == space).map(|(n, f, _)| json!({ "name": n, "folder": f })).collect();
+        json!({ "items": items, "bytes": bytes, "pins": pins,
+            "local": if space.is_some() { vec![] } else { d.local.clone() }, "folders": own_folders(d), "free": DRIVE_FREE, "total": 512_000_000_000_u64, "recent": 3_100_000_000_u64,
             "budget": world().recent_mb << 20, "on": true })
+    };
+    // a change in the space the person may only view: refused, and said
+    let refused = |d: &WalkDrive, name: &str| -> Option<Value> {
+        let r = space.as_deref()?;
+        if !d.space_read_only {
+            return None;
+        }
+        crate::drive_notes::view_only_refused(app, r, "acme", name);
+        Some(json!({ "viewOnly": true }))
     };
     with_drive(|d| match action["do"].as_str().unwrap_or_default() {
         "kept" => Ok(kept(d)),
         "keep" => {
             let (name, folder) = (text("name"), action["folder"] == true);
+            let root = match action["root"].as_str() {
+                Some("") => None,
+                Some(r) => Some(r.to_string()),
+                None => space.clone(),
+            };
             if action["on"] == true {
-                let needed = size_of(&name, folder);
+                let needed = size_of(&name, folder, &root);
                 if needed > DRIVE_FREE {
                     let mut v = kept(d);
                     v["noRoom"] = json!({ "kept": v["bytes"], "free": DRIVE_FREE, "needed": needed });
                     return Ok(v);
                 }
-                d.pins.retain(|p| p.0 != name);
-                d.pins.push((name.clone(), folder));
-                if !folder && !d.local.contains(&name) {
+                d.pins.retain(|p| p.0 != name || p.2 != root);
+                d.pins.push((name.clone(), folder, root.clone()));
+                if !folder && root.is_none() && !d.local.contains(&name) {
                     d.local.push(name);
                 }
             } else {
                 // "Free up space": the pin goes, and the copy with it
-                d.pins.retain(|p| p.0 != name);
-                d.local.retain(|l| *l != name && !l.starts_with(&format!("{name}/")));
+                d.pins.retain(|p| p.0 != name || p.2 != root);
+                if root.is_none() {
+                    d.local.retain(|l| *l != name && !l.starts_with(&format!("{name}/")));
+                }
             }
             Ok(kept(d))
         }
         "rename" => {
-            d.renamed.push((text("name"), text("to")));
+            let (name, to) = (text("name"), text("to"));
+            if let Some(v) = refused(d, &name) {
+                return Ok(v);
+            }
+            if space.is_some() {
+                // its pin follows, as the drive's does
+                for p in d.pins.iter_mut().filter(|p| p.0 == name && p.2 == space) {
+                    p.0 = to.clone();
+                }
+                for f in d.space_folders.iter_mut().filter(|f| **f == name) {
+                    *f = to.clone();
+                }
+                d.space_renamed.push((name, to));
+            } else {
+                d.renamed.push((name, to));
+            }
             Ok(Value::Null)
         }
         "delete" => {
             let name = text("name");
-            let size = size_of(&name, false);
-            d.gone.push((name, size, now()));
+            if let Some(v) = refused(d, &name) {
+                return Ok(v);
+            }
+            if space.is_some() {
+                d.space_folders.retain(|f| *f != name);
+                d.pins.retain(|p| p.0 != name || p.2 != space);
+                d.space_gone.push(name);
+            } else {
+                let size = size_of(&name, false, &None);
+                d.gone.push((name, size, now()));
+            }
             Ok(Value::Null)
         }
         "newFolder" => {
-            d.folders.push(text("name"));
+            let name = text("name");
+            if let Some(v) = refused(d, &name) {
+                return Ok(v);
+            }
+            if space.is_some() { d.space_folders.push(name) } else { d.folders.push(name) }
             Ok(Value::Null)
         }
-        "trash" => Ok(json!(d.gone.iter().rev().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t })).collect::<Vec<_>>())),
+        "trash" => Ok(json!(if space.is_some() { vec![] } else { d.gone.iter().rev().map(|(n, s, t)| json!({ "name": n, "size": s, "time": t })).collect::<Vec<_>>() })),
         "putBack" => {
             let name = text("name");
             d.gone.retain(|g| g.0 != name);
@@ -442,6 +523,9 @@ fn drive_world(app: &tauri::AppHandle, v: &Value) {
             Some("allowInSettings") => Some(n::Setup::AllowInSettings),
             _ => None,
         });
+    }
+    if let Some(x) = v.get("driveSpaceReadOnly") {
+        with_drive(|d| d.space_read_only = x == true);
     }
     if let Some(x) = v.get("driveViewOnly") {
         n::view_only(app, &s(&x[0]), &s(&x[1]), &s(&x[2]));
@@ -673,7 +757,7 @@ fn list_things(space: Option<&str>) -> Value {
     let picked = world().space.clone();
     match space.or(picked.as_deref()).filter(|s| !s.is_empty()) {
         None => json!(own_things()),
-        Some(id) if id == "b1".repeat(32) => json!([{ "name": "Design/overview.txt", "namespace": "d1".repeat(32), "size": 24, "time": now() }]),
+        Some(id) if id == "b1".repeat(32) => json!(acme_things()),
         Some(_) => json!([]),
     }
 }
@@ -1549,6 +1633,8 @@ fn desktop() -> Vec<Step> {
         // Files (docs/design/files-drive.md, David 2026-12-20): a sidebar of
         // places, Files settings and the storage meter
         s("FilesSidebar", "__w.click('.viewer-bar .back-link')", "=[...document.querySelectorAll('.files c-sidebar .sb-items button[role=tab] .label')].filter((l) => !l.parentElement.querySelector('.dot')).map((b) => b.textContent).join() === 'My files,Recent,Shared with me,Kept on this device,Trash' && document.querySelector('.files c-sidebar [aria-selected=true] .label')?.textContent === 'My files' && document.querySelector('.files c-sidebar .top c-button')?.textContent === 'New' && [...document.querySelectorAll('.files c-sidebar .side-link')].some((b) => b.textContent === 'Files settings') && document.querySelector('.side-meter')?.textContent === '4.1 GB of 189.0 GB' && [...document.querySelectorAll('.files c-sidebar .sb-items button')].find((b) => b.textContent.startsWith('Kept on this device'))?.querySelector('.end')?.textContent === '944 KB'"),
+        // each place's name whole beside its size, never cut short
+        s("FilesSidebarFits", "", "=(window.__note = [...document.querySelectorAll('.files c-sidebar .sb-items button .label')].filter((l) => l.scrollWidth > l.clientWidth + 1).map((l) => l.textContent).join()) === '' && document.querySelector('.files c-sidebar .sb-items button[data-key=kept] .end')?.textContent"),
         // quiet status: nothing on a file here, grey when online only, a pin
         // when kept; only syncing, waiting and errors say so on the row; no
         // status column
@@ -1581,12 +1667,25 @@ fn desktop() -> Vec<Step> {
         s("FilesViewOnly", "__w.world({ driveViewOnly: ['b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1', 'Acme', 'Design/overview.txt'] })", "=document.querySelector('.fnotes c-notice.warn')?.textContent === 'You can only view Acme. Your copy of overview.txt is kept on this device.Show'"),
         s("FilesViewOnlyPane", "__w.click('.fnotes c-notice c-button button', 'Show')", "=document.querySelector('.fpane .dname h2')?.textContent === 'overview.txt' && document.querySelector('.fpane c-badge')?.textContent === 'View only' && [...document.querySelectorAll('.fpane .dnote c-button')].some((b) => b.textContent === 'Save to my Files')"),
         s("FilesSaveMine", "__w.click('.fpane .dnote c-button button', 'Save to my Files')", "=document.querySelector('#toast')?.textContent === 'Saved to Files' && !document.querySelector('.fpane .dnote') && !document.querySelector('.fpane c-badge')"),
+        // a space the person may write in: kept, renamed, a new folder and deleted from Files
+        s("FilesSpaceKeep", "import('./app.js').then((m) => { m.go('files'); setTimeout(() => { document.querySelector('.ftable .frow[data-name=\"Design\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); setTimeout(() => __w.click('.c-menu [role=menuitem]', 'Keep on this device'), 300); }, 600); })", "=document.querySelector('.ftable .frow[data-name=\"Design\"] .fmark.kept')"),
+        s("FilesSpaceRename", "document.querySelector('.ftable .frow[data-name=\"Design\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Rename'); setTimeout(() => { __w.type('.ftable .frow .rename', 'Design 2026'); __w.click('.ftable .fact.save'); }, 300)", "=document.querySelector('.ftable .frow[data-name=\"Design 2026\"] .fmark.kept') && !document.querySelector('.ftable .frow[data-name=\"Design\"]')"),
+        s("FilesSpaceNewFolder", "__w.click('.files c-sidebar .top c-button button'); setTimeout(() => { __w.click('.c-menu [role=menuitem]', 'Folder'); setTimeout(() => { __w.type('.ftable .frow .rename', 'Drafts'); __w.click('.ftable .fact.save'); }, 300); }, 300)", ".ftable .frow[data-name=\"Drafts\"]"),
+        // a space the person may only view: refused, with its note, nothing changed
+        s("FilesSpaceViewOnly", "__w.world({ driveSpaceReadOnly: true }).then(() => { document.querySelector('.ftable .frow[data-name=\"Drafts\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Rename'); setTimeout(() => { __w.type('.ftable .frow .rename', 'Plans'); __w.click('.ftable .fact.save'); }, 300); })", "=document.querySelector('.fnotes c-notice.warn')?.textContent === 'You can only view acme.' && document.querySelector('.ftable .frow[data-name=\"Drafts\"]') && !document.querySelector('.ftable .frow[data-name=\"Plans\"]') && !document.querySelector('#toast:not([hidden])')?.textContent.includes('Plans')"),
+        s("FilesSpaceViewOnlySeen", "__w.click('.fnotes c-notice .nx'); __w.world({ driveSpaceReadOnly: false })", "=!document.querySelector('.fnotes c-notice')"),
+        s("FilesSpaceDelete", "document.querySelector('.ftable .frow[data-name=\"Drafts\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 })); __w.click('.c-menu [role=menuitem]', 'Delete'); setTimeout(() => __w.click('.ftable .fact.danger', 'Delete'), 300)", "=!document.querySelector('.ftable .frow[data-name=\"Drafts\"]') && document.querySelector('#toast')?.textContent === 'Drafts deleted'"),
         // Files settings: Settings, This device, one column, Back to Files
-        s("FilesSettings", "__w.click('.files c-sidebar .sb-items button', 'My files'); setTimeout(() => __w.click('.files c-sidebar .side-link', 'Files settings'), 600)", "=(() => { const page = document.querySelector('.settings > .page'); const xs = [...page.querySelectorAll('.tab > .sect')].map((s) => Math.round(s.getBoundingClientRect().left)); return document.querySelector('.settings c-sidebar .back')?.textContent === 'Back to Files' && document.querySelector('.settings c-sidebar [aria-selected=true] .label')?.textContent === 'This device' && [...page.querySelectorAll('.tab > .sect > h2')].map((h) => h.textContent).slice(0, 3).join() === 'Files,Kept on this device,Running' && new Set(xs).size === 1 && getComputedStyle(page.querySelector('.tab')).flexDirection === 'column' && document.querySelector('.files-card .room .legend')?.textContent === 'Kept 880 KB · Recent 3.1 GB · Free 12 GB' && [...document.querySelectorAll('.kept-list c-row .act')].map((b) => b.textContent).join() === 'Free up space' && document.querySelector('.kept-list c-row .title .text')?.textContent === 'Taxes 2026'; })()"),
+        s("FilesSettings", "__w.click('.files c-sidebar .sb-items button', 'My files'); setTimeout(() => __w.click('.files c-sidebar .side-link', 'Files settings'), 600)", "=(() => { const page = document.querySelector('.settings > .page'); const xs = [...page.querySelectorAll('.tab > .sect')].map((s) => Math.round(s.getBoundingClientRect().left)); return document.querySelector('.settings c-sidebar .back')?.textContent === 'Back to Files' && document.querySelector('.settings c-sidebar [aria-selected=true] .label')?.textContent === 'This device' && [...page.querySelectorAll('.tab > .sect > h2')].map((h) => h.textContent).slice(0, 3).join() === 'Files,Kept on this device,Running' && new Set(xs).size === 1 && getComputedStyle(page.querySelector('.tab')).flexDirection === 'column' && document.querySelector('.files-card .room .legend')?.textContent === 'Kept 880 KB · Recent 3.1 GB · Free 12 GB' && [...document.querySelectorAll('.kept-list c-row .act')].map((b) => b.textContent).join() === 'Free up space,Free up space' && [...document.querySelectorAll('.kept-list c-row')].map((r) => `${r.querySelector('.title .text')?.textContent}:${r.querySelector('.meta')?.textContent ?? ''}`).join() === 'Taxes 2026:,Design 2026:acme'; })()"),
         // one budget for recent things, everything's: chosen here, kept files outside it
         s("SettingsRecentBudget", "(() => { const b = [...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Space for recent things'); window.__budget = [...b.options].map((o) => o.textContent).join(); b.value = '2000'; b.dispatchEvent(new Event('change')); setTimeout(() => window.__TAURI__.core.invoke('status').then((s) => { window.__recent = s.settings.recentMb; }), 600); })()", "=(window.__note = `${window.__budget}; now ${window.__recent}`) && window.__budget === 'Nothing,500 MB,1 GB,2 GB,5 GB,10 GB,20 GB,50 GB' && window.__recent === 2000 && !document.body.textContent.includes('Keep recently viewed') && !document.body.textContent.includes('Keep recently opened')"),
-        s("SettingsFreeUpSpace", "__w.click('.kept-list c-row .act', 'Free up space')", "=!document.querySelector('.kept-list c-row') && document.querySelector('.kept-list .empty')?.textContent === 'Nothing kept'"),
+        s("SettingsFreeUpSpace", "__w.click('.kept-list c-row .act', 'Free up space')", "=[...document.querySelectorAll('.kept-list c-row .title .text')].map((t) => t.textContent).join() === 'Design 2026'"),
+        // another space's: freed from here too
+        s("SettingsFreeUpSpaceSpace", "__w.click('.kept-list c-row .act', 'Free up space')", "=!document.querySelector('.kept-list c-row') && document.querySelector('.kept-list .empty')?.textContent === 'Nothing kept'"),
         s("SettingsBackToFiles", "__w.click('.settings c-sidebar .back')", "=document.querySelector('.files .ftable .frow') && document.querySelector('c-header .home .name')?.textContent === 'Files'"),
+        // the header's search inside Files searches files
+        s("FilesSearch", "(() => { const i = document.querySelector('c-header input[type=search]'); window.__ph = i.placeholder; i.value = 'report'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()", "=(window.__note = window.__ph) && window.__ph === 'Search files' && document.querySelector('.files-top h1')?.textContent === 'report' && [...document.querySelectorAll('.ftable .frow')].map((r) => r.dataset.name).join() === 'report (conflict from phone).pdf,report.pdf'"),
+        s("FilesSearchDone", "import('./app.js').then((m) => m.go('files'))", ".ftable .frow[data-name=\"plan 2.docx\"]"),
         // instant: Files and This device drawn from what was read last on a
         // slow network, under 100 ms
         s("FilesSlowNetwork", "__w.world({ netSlow: 800 }).then(() => __w.click('c-header .home'))", ".home-page .apps"),

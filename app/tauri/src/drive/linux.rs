@@ -58,6 +58,8 @@ pub(crate) struct Linux {
     found: AtomicBool,
     told: Mutex<Vec<commonty_drive::guard::Question>>,
     spaces: HeldSpaces,
+    // the files told as waiting to upload
+    waiting: Mutex<std::collections::HashSet<Spot>>,
 }
 
 static LINUX: OnceLock<Arc<Linux>> = OnceLock::new();
@@ -110,6 +112,15 @@ impl Backend for AppBackend {
             },
             true,
         );
+        // the attribute off is "Free up space": the kept chunks go now
+        if !on && r.is_some() {
+            if let Some(l) = LINUX.get() {
+                let ids: Vec<Id> = tree.files_in(id).iter().map(|n| n.id.clone()).collect();
+                for f in l.fs.free_up(&ids) {
+                    super::held_cache(&device.dir, |c| c.freed(&f), false);
+                }
+            }
+        }
         match r {
             Some(Ok(())) => Ok(()),
             Some(Err(_)) => Err(Errno::ENOSPC),
@@ -138,8 +149,38 @@ fn tell(app: &AppHandle, n: Notice) {
     match n {
         Notice::Unlock => notes::open_locked(app, Some("")),
         Notice::Offline(name) => notes::offline_open(app, &name),
-        Notice::Refused(name, why) => notes::sync_error(app, None, &name, Some(&why)),
+        Notice::Refused(at, why) => notes::sync_error(app, record_of(&at), &at.path, Some(&why)),
+        Notice::Syncing(at, pct) => notes::syncing(app, record_of(&at), &at.path, pct),
+        Notice::Waiting(at, on) => notes::waiting(app, record_of(&at), &at.path, on),
+        Notice::ViewOnly(at, kept) => {
+            let Some(record) = record_of(&at) else { return };
+            let name = LINUX.get().and_then(|l| l.spaces.get().spaces.iter().find(|s| s.record == record).map(|s| s.name.clone())).unwrap_or_default();
+            if kept {
+                notes::view_only(app, record, &name, &at.path);
+            } else {
+                notes::view_only_refused(app, record, &name, &at.path);
+            }
+        }
         Notice::Question(q) => notes::mass(app, Some(notes::Mass { program: q.program, deleted: q.deletions as u64, changed: q.rewrites as u64, upto: q.upto })),
+    }
+}
+
+// the space a place is in, None for the person's own files
+fn record_of(at: &Spot) -> Option<&str> {
+    match &at.root {
+        Root::Own => None,
+        Root::Space(r) => Some(r),
+    }
+}
+
+/// A refusal a space's edge gave, or the stage's own for a space now read
+/// only: the change stays on this device, marked view only
+pub(crate) fn refused_notice(at: Spot, why: String) -> Notice {
+    let view_only = why == commonty_drive::stage::Refused::ReadOnly.to_string() || why.contains("may only read");
+    if view_only && matches!(at.root, Root::Space(_)) {
+        Notice::ViewOnly(at, true)
+    } else {
+        Notice::Refused(at, why)
     }
 }
 
@@ -606,6 +647,7 @@ impl Linux {
         }
         self.tell_kernel();
         self.keep_staged(device);
+        tell_waiting(&self.fs, &mut lock(&self.waiting));
         if device.session().is_none() {
             return;
         }
@@ -690,13 +732,14 @@ impl Linux {
         self.take(snap);
         if let Some(r) = report {
             for (s, why) in r.refused {
-                fs.backend().tell(Notice::Refused(s.path, why));
+                fs.backend().tell(refused_notice(s, why));
             }
             if let Some(e) = r.later {
                 eprintln!("drive: committing later: {e}");
             }
         }
         self.drop_staged(device);
+        tell_waiting(fs, &mut lock(&self.waiting));
     }
 
     // the spaces read again every few minutes while unlocked (a grant taken
@@ -753,6 +796,10 @@ impl Linux {
 /// chunks, pinned or not), and the pinned files still to fetch
 pub(crate) fn cache_turn(fs: &Fs, c: &mut commonty_drive::cache::Cache, snap: &Snap, room: commonty_drive::cache::Room, others: u64) -> Vec<Id> {
     c.set_others(others);
+    // freed up while open or changing: gone now that it is not
+    for id in fs.freed_later(&|id| c.pinned(id)) {
+        c.freed(&id);
+    }
     let gone = c.arrived(&snap.tree).drop;
     let out = c.evict(room);
     for id in out.iter().chain(&gone) {
@@ -773,9 +820,29 @@ pub(crate) fn fetch_pinned(fs: &Fs, snap: &Snap, ids: &[Id], offline: &dyn Fn() 
             _ => None,
         };
         let Some(reader) = reader else { continue };
+        let at = match &n.home {
+            tree::Home::Own(p) => std::str::from_utf8(p).ok().map(Spot::own),
+            tree::Home::Space { record, path } => std::str::from_utf8(path).ok().map(|p| Spot::space(record, p)),
+            _ => None,
+        };
         let src = Source::new(reader, id.clone());
         let env = Env { kept: &fs.kept, offline, deadline: Instant::now() + fs.deadline };
-        if (0..plan_len(&src)).all(|i| read::chunk(&env, &src, i).is_ok()) {
+        let total = plan_len(&src);
+        let tell = |pct| {
+            if let Some(at) = &at {
+                fs.backend().tell(Notice::Syncing(at.clone(), pct));
+            }
+        };
+        let mut whole = true;
+        for i in 0..total {
+            if read::chunk(&env, &src, i).is_err() {
+                whole = false;
+                break;
+            }
+            tell(Some(((i + 1) * 100 / total.max(1)) as u8));
+        }
+        tell(None);
+        if whole {
             out.push((id.clone(), fs.kept.bytes_of(id)));
         }
     }
@@ -824,9 +891,7 @@ fn own_only(op: &Op) -> bool {
 
 /// The own files' calls, with the client lent
 pub(crate) fn run_own(fs: &Fs, batch: &mut Batch, client: &mut Client) {
-    let staged = |id: StageId| -> std::io::Result<Box<dyn std::io::Read>> {
-        fs.scratch(id).map(|s| Box::new(s.reader()) as Box<dyn std::io::Read>).ok_or_else(|| std::io::Error::other("no staged bytes"))
-    };
+    let staged = staged_reader(fs);
     batch.run_where(&mut Own { client, staged: &staged }, &own_only);
 }
 
@@ -836,9 +901,67 @@ pub(crate) fn run_spaces(batch: &mut Batch, spaces: &mut dyn DriveStore) {
     batch.run_where(spaces, &|op| !own_only(op));
 }
 
-/// The bytes a scratch holds, for a store to read
+/// The bytes a scratch holds, for a store to read: how far it has read
+/// told as the file's syncing percent, done when the store lets it go
 pub(crate) fn staged_reader(fs: &Fs) -> impl Fn(StageId) -> std::io::Result<Box<dyn std::io::Read>> + '_ {
-    move |id| fs.scratch(id).map(|s| Box::new(s.reader()) as Box<dyn std::io::Read>).ok_or_else(|| std::io::Error::other("no staged bytes"))
+    move |id| {
+        let s = fs.scratch(id).ok_or_else(|| std::io::Error::other("no staged bytes"))?;
+        let at = lock(&fs.stage).staged_files().into_iter().find(|f| f.1 == id).map(|f| f.0);
+        let r = Box::new(s.reader()) as Box<dyn std::io::Read>;
+        Ok(match at {
+            Some(at) => Box::new(Uploading { inner: r, at, read: 0, size: s.size(), told: None, backend: fs.backend().clone() }),
+            None => r,
+        })
+    }
+}
+
+// a staged file read by the store that uploads it, its percent told as it goes
+struct Uploading {
+    inner: Box<dyn std::io::Read>,
+    at: Spot,
+    read: u64,
+    size: u64,
+    told: Option<u8>,
+    backend: Arc<dyn super::fs::Backend>,
+}
+
+impl std::io::Read for Uploading {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read += n as u64;
+        let pct = (self.read.saturating_mul(100) / self.size.max(1)).min(100) as u8;
+        if self.told != Some(pct) {
+            self.told = Some(pct);
+            self.backend.tell(Notice::Syncing(self.at.clone(), Some(pct)));
+        }
+        Ok(n)
+    }
+}
+
+impl Drop for Uploading {
+    fn drop(&mut self) {
+        if self.told.is_some() {
+            self.backend.tell(Notice::Syncing(self.at.clone(), None));
+        }
+    }
+}
+
+/// Each closed file with a change not committed yet told as waiting to
+/// upload, and each told before that has gone up since told no longer
+pub(crate) fn tell_waiting(fs: &Fs, was: &mut std::collections::HashSet<Spot>) {
+    let now: std::collections::HashSet<Spot> = lock(&fs.stage)
+        .staged_files()
+        .into_iter()
+        .filter(|(at, id, _)| !commonty_drive::stage::litter(at.name(), false) && fs.scratch(*id).is_some_and(|s| s.writers() == 0))
+        .map(|f| f.0)
+        .collect();
+    for at in now.difference(was) {
+        fs.backend().tell(Notice::Waiting(at.clone(), true));
+    }
+    for at in was.difference(&now) {
+        fs.backend().tell(Notice::Waiting(at.clone(), false));
+    }
+    *was = now;
 }
 
 /// Each file closed and not committed yet sealed to the account as a
@@ -925,6 +1048,7 @@ pub(crate) fn start(app: &AppHandle) {
         found: AtomicBool::new(false),
         told: Mutex::new(Vec::new()),
         spaces: HeldSpaces::default(),
+        waiting: Mutex::new(Default::default()),
     });
     if LINUX.set(l.clone()).is_err() {
         return;
@@ -977,6 +1101,17 @@ pub(crate) fn status(device: &Device) -> Value {
         }
         None => json!({ "on": on, "mounted": false, "path": mount_point(), "problem": Value::Null }),
     }
+}
+
+/// "Free up space" from the Files screen or Settings: the files' kept
+/// chunks leave the disk now, or when they are closed and committed. The
+/// files freed now
+pub(crate) fn free_up(ids: &[Id]) -> Vec<Id> {
+    LINUX.get().map_or_else(Vec::new, |l| {
+        let out = l.fs.free_up(ids);
+        l.kick();
+        out
+    })
 }
 
 /// "Delete them" or "Put them back", for a program the drive stopped

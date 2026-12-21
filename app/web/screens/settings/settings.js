@@ -10,6 +10,7 @@ import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
 import { networkTab } from "./network.js";
 import { mineOn } from "../../apps.js";
+import { spaceList } from "../../space.js";
 
 let lastTab = "account";
 // on a phone the sections are a list until one is opened (a tab asked for)
@@ -472,6 +473,8 @@ function crashReports(s, toggle) {
     s.crashReports && s.crashAlways
       ? el("c-row", { icon: "upload", title: "Send without asking", end: toggle("Send without asking", true, "crashAlways") })
       : null));
+}
+
 // This device's Files (docs/design/files-drive.md): the drive on or off,
 // "Space for recent things", the one budget for everything opened or viewed
 // lately (the drive's files, Photos, Movies, the map, Git), what it and the
@@ -512,10 +515,12 @@ function filesSections(s) {
     kept.replaceChildren(...(d.items.length ? d.items.map((k) => {
       const free = el("button", { type: "button", className: "act", text: "Free up space", onclick: async () => {
         free.disabled = true;
-        try { driveSeen = await invoke("drive", { action: { do: "keep", name: k.name, folder: k.folder, on: false } }); draw(driveSeen); }
+        try { driveSeen = await invoke("drive", { action: { do: "keep", name: k.name, folder: k.folder, on: false, root: k.space ?? "" } }); draw(driveSeen); }
         catch (e) { fail(e); free.disabled = false; }
       } });
-      return el("c-row", { icon: k.folder ? "folder" : "file", title: k.name, end: el("span", { className: "kept-end" }, el("span", { className: "mono", text: size(k.size) }), free) });
+      // every space's kept files, each named with its space but one's own
+      const where = k.space ? spaceList().find((x) => x.id === k.space)?.title : null;
+      return el("c-row", { icon: k.folder ? "folder" : "file", title: k.name, meta: where ?? undefined, end: el("span", { className: "kept-end" }, el("span", { className: "mono", text: size(k.size) }), free) });
     }) : [el("div", { className: "empty", text: "Nothing kept" })]));
   };
   draw(driveSeen);

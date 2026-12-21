@@ -80,7 +80,9 @@ function state(drive, notes, space) {
 export const files = {
   frame: "app",
   service: "Files",
-  sub: (p) => Boolean(p.sel) || ["recent", "shared", "kept", "trash", "errors"].includes(p.view),
+  placeholder: "Search files",
+  sub: (p) => Boolean(p.sel) || ["recent", "shared", "kept", "trash", "errors", "search"].includes(p.view),
+  onSearch(q) { go("files", { view: "search", query: q }); },
   render(p) {
     const view = p.view ?? "mine";
     const folder = view === "mine" ? p.folder ?? "" : "";
@@ -112,19 +114,22 @@ export const files = {
       invoke("drive", { action: { do: "status" } }).then(() => readNotes(), () => {}),
     ]).then(draw);
 
+    // a change; in a space the person may only view, refused with the
+    // view-only note instead of the toast
     const write = async (action, done) => {
       try {
-        await invoke("drive", { action });
-        if (done) toast(done);
+        const r = await invoke("drive", { action });
+        if (done && !r?.viewOnly) toast(done);
       } catch (e) { fail(e); }
       asking = null;
       await readAll();
     };
 
-    const keep = async (name, folderish, on) => {
+    // `root`: "" one's own, a space's id, or none for the space shown
+    const keep = async (name, folderish, on, root) => {
       noRoom = null;
       try {
-        const d = await invoke("drive", { action: { do: "keep", name, folder: folderish, on } });
+        const d = await invoke("drive", { action: { do: "keep", name, folder: folderish, on, root } });
         if (d.noRoom) noRoom = { name, ...d.noRoom };
         seen.drive.set(space, d);
         readDrive().then(draw);
@@ -146,11 +151,9 @@ export const files = {
         ? { label: "Free up space", icon: "kept", onclick: () => keep(name, folderish, false) }
         : { label: "Keep on this device", icon: "kept", onclick: () => keep(name, folderish, true) });
       if (s.error(name)) items.push({ label: "Retry", icon: "upload", onclick: () => answer("retry", { name, space: space || null }) });
-      if (own) {
-        items.push("-",
-          { label: "Rename", icon: "label", onclick: () => { asking = { name, mode: "rename", folder: folderish }; draw(); } },
-          { label: "Delete", icon: "trash", danger: true, onclick: () => { asking = { name, mode: "delete", folder: folderish }; draw(); } });
-      }
+      items.push("-",
+        { label: "Rename", icon: "label", onclick: () => { asking = { name, mode: "rename", folder: folderish }; draw(); } },
+        { label: "Delete", icon: "trash", danger: true, onclick: () => { asking = { name, mode: "delete", folder: folderish }; draw(); } });
       menu({ x: e.clientX, y: e.clientY }, items);
     };
 
@@ -202,7 +205,7 @@ export const files = {
         if (a?.mode === "delete") {
           acts = el("span", { className: "fmark asking" }, el("span", { className: "ask", text: `Delete ${label}?` }),
             small("Keep", "", () => { asking = null; draw(); }),
-            small("Delete", "danger", () => write({ do: "delete", name, folder: folderish }, `${label} in Trash`)));
+            small("Delete", "danger", () => write({ do: "delete", name, folder: folderish }, own ? `${label} in Trash` : `${label} deleted`)));
         }
       }
       const r = el("div", { className: cls.join(" "), role: "button", tabIndex: 0, dataset: { name },
@@ -240,10 +243,24 @@ export const files = {
             onclick: () => pickSpace(s.id).then(() => go("files")) })) };
       }
       if (view === "kept") {
+        // what is kept of every space; one of another space opens there
         const items = drive()?.items ?? [];
+        const title = (id) => spaceList().find((x) => x.id === id)?.title ?? "";
+        const there = (k, then) => ((k.space ?? "") === space ? then() : pickSpace(k.space ?? null).then(then));
         return { title: "Kept on this device", none: "Nothing kept",
-          rows: items.map((k) => (k.folder ? row({ name: k.name, label: k.name, folderish: true, kind: "folder", sz: size(k.size), onclick: () => go("files", { view: "mine", folder: k.name }) })
-            : fileRow({ ...(thing(k.name) ?? { name: k.name, time: 0 }), size: k.size }, k.name))) };
+          rows: items.map((k) => {
+            const pills = (k.space ?? "") === space ? [] : [el("c-badge", { text: k.space ? title(k.space) : "My files", tone: "grey" })];
+            const open = () => there(k, () => go("files", k.folder ? { view: "mine", folder: k.name } : { view: "mine", folder: parent(k.name), sel: k.name }));
+            if (k.folder) return row({ name: k.name, label: k.name, folderish: true, kind: "folder", sz: size(k.size), pills, onclick: open });
+            if ((k.space ?? "") !== space) return row({ name: k.name, label: k.name, folderish: false, kind: "file", sz: size(k.size), pills, onclick: open,
+              end: el("span", { className: "fmark kept", title: "Kept on this device" }, icon("kept")) });
+            return fileRow({ ...(thing(k.name) ?? { name: k.name, time: 0 }), size: k.size }, k.name);
+          }) };
+      }
+      if (view === "search") {
+        const q = (p.query ?? "").toLowerCase();
+        return { title: p.query ?? "", none: "No files found",
+          rows: list.filter((t) => t.name.toLowerCase().includes(q)).slice(0, 200).map((t) => fileRow(t, t.name)) };
       }
       if (view === "trash") {
         return { title: "Trash", none: "Trash is empty",
@@ -300,10 +317,14 @@ export const files = {
       if (n?.setup === "allowInSettings") out.push(note("wait", "Allow Commonty in System Settings to see it in Finder", [["Open System Settings", () => answer("openSettings")]]));
       if (n?.restoring) out.push(note("wait", `Putting kept files back: ${n.restoring.done} of ${n.restoring.total}`));
       for (const v of n?.viewOnly ?? []) {
+        if (v.why === "refused") continue;
         if (sel === v.name && (v.space ?? "") === space) continue;
         out.push(note("warn", `You can only view ${v.spaceName}. Your copy of ${base(v.name)} is kept on this device.`,
           [["Show", () => pickSpace(v.space).then(() => go("files", { view: "mine", folder: parent(v.name), sel: v.name }))]]));
       }
+      // a change refused at once: said once for the space, nothing kept
+      const refused = [...new Map((n?.viewOnly ?? []).filter((v) => v.why === "refused").map((v) => [v.space, v])).values()];
+      for (const v of refused) out.push(note("warn", `You can only view ${v.spaceName}.`, [], () => answer("dismissViewOnly")));
       for (const name of n?.notPhoto ?? []) out.push(note("warn", `${name} isn't a photo or video. Photos didn't take it.`, [], () => answer("dismissNotPhoto")));
       return out;
     };
@@ -332,9 +353,8 @@ export const files = {
         { key: "kept", label: "Kept on this device", icon: "kept", end: d ? short(d.bytes ?? 0) : "", gap: true },
         { key: "trash", label: "Trash", icon: "trash" },
       ];
-      const newB = el("c-button", { label: "New", icon: "plus", full: true, disabled: !own });
+      const newB = el("c-button", { label: "New", icon: "plus", full: true });
       newB.addEventListener("click", () => {
-        if (!own) return;
         menu(newB, [{ label: "Folder", icon: "folder", onclick: () => {
           if (view !== "mine") { go("files", { view: "mine", folder }); return; }
           asking = { name: "\u0000new", mode: "new" };

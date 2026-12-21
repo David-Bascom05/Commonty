@@ -922,6 +922,26 @@ Built:
     Files, the one budget, Free up space there, the locked screen naming a
     file; Files and This device drawn under 100 ms on an 800 ms network);
     the settings' move to one budget; Trash in storage.
+  - Finished for PR 388: the Linux layer says syncing (a staged file's
+    upload by how much of it the store has read, a pinned file's download
+    by chunk), waiting to upload (each closed change not committed) and
+    view only (a change refused at once in a space the person may only
+    view, and one the edge or a rung taken back refused, kept here) through
+    `drive_notes`. "Free up space" (the Files screen, Settings, or the
+    `user.commonty.keep` attribute off) takes the file's kept chunks off the
+    disk at once; a file open or with a change not committed keeps them
+    until that ends, and the worker's next turn takes them (`Fs::free_up`,
+    `freed_later`, `Cache::freed`). Settings' and Files' "Kept on this
+    device" list every space's kept files and one's own together, each
+    freed in its own root. The Files screen renames, deletes and makes
+    folders in a space the person may write in, through that space's shared
+    content (each namespace one commit), and in a space they may only view
+    is refused with the view-only note. Inside Files the header searches
+    files ("Search files"). Tests: free_up_space_takes_kept_chunks_off_now_or_when_closed_and_committed,
+    rows_say_waiting_syncing_and_view_only, a_pinned_download_says_its_percent,
+    a_space_change_is_edits_in_each_namespace_it_touches,
+    kept_lists_every_space_and_ones_own, and the walk's FilesSpace* steps,
+    FilesSettings with both roots, SettingsFreeUpSpaceSpace and FilesSearch.
 
 Not yet:
 
@@ -933,14 +953,10 @@ Not yet:
   sandbox, which has no /dev/fuse), and one would build the whole app a
   second time. The kernel mount is tested by the app's own test where
   /dev/fuse is (a_real_mount_serves_the_kernel), and says so where not.
-- The Files screen renames, deletes and makes folders in the person's own
-  files only (the drive's folder does spaces too).
-- Kept on this device in Settings lists the space shown in Files, not every
-  space at once; Free up space takes the pin off and leaves the copy to the
-  recent budget.
-- Syncing, waiting to upload, view-only and not-a-photo notes have their
-  calls (`drive_notes::syncing`, `waiting`, `view_only`, `not_photo`,
-  `open_at_lock`, `restoring`), which no layer makes yet.
+- `drive_notes::not_photo`, `open_at_lock` and `restoring` have no caller
+  on Linux: they are the Photos folder's (step 6) and Windows' and macOS's.
+- A folder made from the Files screen in a space shows for the sitting
+  only until a file is in it: a space keeps no empty folders.
 - macOS compares names without Unicode normalization; two names APFS takes
   for one only by their normalization are not told apart yet.
 - Steps 4 to 7.

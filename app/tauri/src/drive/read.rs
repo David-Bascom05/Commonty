@@ -57,6 +57,8 @@ pub(crate) struct Kept {
     dir: PathBuf,
     index: Mutex<Index>,
     flights: Arc<Mutex<HashMap<Name, Arc<Flight>>>>,
+    // read-ahead threads still writing chunks
+    ahead: Arc<(Mutex<usize>, Condvar)>,
 }
 
 #[derive(Default)]
@@ -67,7 +69,7 @@ struct Flight {
 
 impl Kept {
     pub fn new(dir: &Path) -> Kept {
-        Kept { dir: dir.to_path_buf(), index: Mutex::new(Index::default()), flights: Arc::new(Mutex::new(HashMap::new())) }
+        Kept { dir: dir.to_path_buf(), index: Mutex::new(Index::default()), flights: Arc::new(Mutex::new(HashMap::new())), ahead: Arc::default() }
     }
 
     fn index(&self) -> std::sync::MutexGuard<'_, Index> {
@@ -147,6 +149,16 @@ impl Kept {
             if name.len() == 64 && !known.contains(&name) {
                 let _ = std::fs::remove_file(e.path());
             }
+        }
+    }
+
+    /// Once no read-ahead is still fetching and writing chunks
+    #[cfg(test)]
+    pub fn quiet(&self) {
+        let (n, cv) = &*self.ahead;
+        let mut g = n.lock().unwrap_or_else(|e| e.into_inner());
+        while *g > 0 {
+            g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
 
@@ -358,13 +370,17 @@ pub(crate) fn ahead(kept: Arc<Kept>, src: Arc<Source>, after: u64, offline: Arc<
     if todo.is_empty() || offline() {
         return;
     }
+    *kept.ahead.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
     std::thread::spawn(move || {
         for i in todo {
             let env = Env { kept: &kept, offline: &*offline, deadline: Instant::now() + deadline };
             if chunk(&env, &src, i).is_err() {
-                return;
+                break;
             }
         }
+        let (n, cv) = &*kept.ahead;
+        *n.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        cv.notify_all();
     });
 }
 

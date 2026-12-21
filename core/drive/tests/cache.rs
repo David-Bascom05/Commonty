@@ -73,6 +73,22 @@ fn a_shared_budget_takes_what_others_hold() {
     assert!(c.is_kept(&id("p")));
 }
 
+// "Free up space": unpinned and its bytes taken off now, counted by none
+#[test]
+fn freed_up_is_no_longer_kept_or_counted() {
+    let t = tree(&[("p", 400 * MB), ("q", 100 * MB)]);
+    let mut c = Cache::new(GB, Pins::default());
+    c.pin(&t, &id("p"), Room { free: 500 * GB, total: 1000 * GB }).unwrap();
+    c.fetched(&id("p"), 400 * MB);
+    c.opened(&id("q"), 100 * MB);
+    c.closed(&id("q"));
+    c.unpin(&t, &id("p"));
+    assert_eq!(c.recent_bytes(), 500 * MB, "unpinned: in the budget until freed");
+    c.freed(&id("p"));
+    assert!(!c.is_kept(&id("p")) && c.is_kept(&id("q")));
+    assert_eq!((c.recent_bytes(), c.kept_bytes()), (100 * MB, 100 * MB));
+}
+
 #[test]
 fn a_pin_that_does_not_fit_says_so() {
     let t = tree(&[("Big/a.mov", 60 * GB), ("Big/b.mov", 50 * GB), ("small.txt", MB)]);

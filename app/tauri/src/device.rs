@@ -1632,6 +1632,14 @@ mod tests {
         assert!(d.inner().client.is_none());
     }
 
+    // how long this thread has waited for a CPU, from the scheduler's own
+    // count (/proc/thread-self/schedstat, its second field); none where
+    // the system does not say
+    fn waited_for_cpu() -> std::time::Duration {
+        let ns = std::fs::read_to_string("/proc/thread-self/schedstat").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok());
+        std::time::Duration::from_nanos(ns.unwrap_or(0))
+    }
+
     // The status, read every few seconds, comes from memory: under a disk
     // kept busy by another thread and a sync behind Home, each read is
     // quick on any machine (2026-12-09: 144 ms on a Windows runner)
@@ -1662,17 +1670,24 @@ mod tests {
             let d = d.clone();
             std::thread::spawn(move || d.after_unlock())
         };
-        let mut slowest = Duration::ZERO;
+        // the status's own time: what it took, less what this thread spent
+        // waiting for a CPU while every other test ran beside it (Linux
+        // counts that; elsewhere all of it counts)
+        let (mut slowest, mut slowest_wall) = (Duration::ZERO, Duration::ZERO);
         for _ in 0..50 {
+            let queued = waited_for_cpu();
             let t = Instant::now();
             assert!(d.status().unlocked);
-            slowest = slowest.max(t.elapsed());
+            let wall = t.elapsed();
+            let own = wall.saturating_sub(waited_for_cpu().saturating_sub(queued));
+            slowest = slowest.max(own);
+            slowest_wall = slowest_wall.max(wall);
             std::thread::sleep(Duration::from_millis(5));
         }
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
         busy.join().unwrap();
         behind.join().unwrap();
-        assert!(slowest < Duration::from_millis(20), "the slowest status took {slowest:?}");
+        assert!(slowest < Duration::from_millis(20), "the slowest status took {slowest:?} of its own ({slowest_wall:?} with waiting for a CPU)");
     }
 
     #[test]

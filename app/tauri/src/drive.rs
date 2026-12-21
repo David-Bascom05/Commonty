@@ -35,11 +35,18 @@ mod fs_tests;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 pub enum Action {
-    /// what is kept on this device, and the room it takes
+    /// what is kept on this device, of every space, and the room it takes
     Kept,
-    /// "Keep on this device" on a file or folder of the space shown, or off
-    /// ("Free up space")
-    Keep { name: String, folder: bool, on: bool },
+    /// "Keep on this device" on a file or folder, or off ("Free up space"):
+    /// of `root` ("" the person's own, else a space's record), or the
+    /// space shown
+    Keep {
+        name: String,
+        folder: bool,
+        on: bool,
+        #[serde(default)]
+        root: Option<String>,
+    },
     /// the folder in the file manager: on, mounted, why not, and whether
     /// its first run is still to be said
     Status,
@@ -47,11 +54,11 @@ pub enum Action {
     Notes,
     /// the person's answer to one of them
     Answer { answer: String, space: Option<String>, name: Option<String> },
-    /// a file or folder of the person's own renamed or moved
+    /// a file or folder of the space shown renamed or moved
     Rename { name: String, to: String, folder: bool },
-    /// a file or folder of the person's own deleted: kept in Trash
+    /// a file or folder of the space shown deleted (one's own: kept in Trash)
     Delete { name: String, folder: bool },
-    /// a new, empty folder of the person's own
+    /// a new, empty folder in the space shown
     NewFolder { name: String },
     /// what was deleted, newest first
     Trash,
@@ -260,6 +267,7 @@ pub(crate) fn forget(dir: &Path) {
         *locks().lock().unwrap_or_else(|e| e.into_inner()).entry(dir.to_path_buf()).or_default() += 1;
         all.remove(dir);
     }
+    space_folders().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != dir);
     #[cfg(target_os = "linux")]
     linux::locked();
 }
@@ -279,26 +287,51 @@ pub(crate) fn recent_held(device: &Device) -> u64 {
     held().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map_or(0, |h| h.cache.recent_bytes())
 }
 
-// the tree of the space the Files screen shows
-fn tree(device: &Device) -> Result<(Tree, Option<String>), String> {
-    let sys = System::here();
-    match device.settings().space {
+// a space's files as the drive builds them
+fn space_of(device: &Device, record: &str) -> Result<Space, String> {
+    let files = device
+        .shared_things(record)?
+        .into_iter()
+        .map(|t| File { path: t.name.into_bytes(), version: None, size: t.size, time: t.time, conflict: false })
+        .collect();
+    Ok(Space { record: record.into(), name: "space".into(), rung: commonty_accounts_core::access::Rung::Read, files_hidden: false, files, folders: vec![] })
+}
+
+// the tree of one root (None: the person's own files) and of each space in
+// `also` beside it; a space in `also` that cannot be read now is left out
+fn tree_of(device: &Device, root: Option<&str>, also: &[String]) -> Result<Tree, String> {
+    let mut sources = Sources::default();
+    match root {
         None => {
             let (files, folders) = device.with_client(|c| {
                 Ok((c.list().into_iter().map(commonty_drive::client::file).collect(), c.folders().into_iter().map(String::into_bytes).collect()))
             })?;
-            Ok((tree::build(&Sources { files, folders, ..Default::default() }, sys), None))
+            sources.files = files;
+            sources.folders = folders;
         }
-        Some(record) => {
-            let files = device
-                .shared_things(&record)?
-                .into_iter()
-                .map(|t| File { path: t.name.into_bytes(), version: None, size: t.size, time: t.time, conflict: false })
-                .collect();
-            let space = Space { record: record.clone(), name: "space".into(), rung: commonty_accounts_core::access::Rung::Read, files_hidden: false, files, folders: vec![] };
-            Ok((tree::build(&Sources { spaces: vec![space], ..Default::default() }, sys), Some(record)))
+        Some(record) => sources.spaces.push(space_of(device, record)?),
+    }
+    for record in also.iter().filter(|r| Some(r.as_str()) != root) {
+        match space_of(device, record) {
+            Ok(s) => sources.spaces.push(s),
+            Err(e) => eprintln!("drive: a space's kept files not listed now: {e}"),
         }
     }
+    Ok(tree::build(&sources, System::here()))
+}
+
+// the spaces something is pinned in
+fn pinned_spaces(pins: &Pins) -> Vec<String> {
+    let mut out: Vec<String> = pins.files.iter().chain(&pins.folders).filter_map(|id| space_record(id).map(String::from)).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+// the space a node is in, None for the person's own files
+fn space_record(id: &Id) -> Option<&str> {
+    let rest = id.0.strip_prefix("s:")?;
+    rest.split([':', '~']).next()
 }
 
 fn id_of(space: &Option<String>, name: &str, folder: bool) -> Id {
@@ -316,15 +349,18 @@ fn name_of(t: &Tree, id: &Id) -> Option<String> {
     }
 }
 
-// what is kept: each pinned folder, and each pinned file not in one, with
-// the room the pins take
-fn kept(t: &Tree, cache: &Cache) -> Value {
+// what is kept: each pinned folder, and each pinned file not in one, of
+// every root in the tree (each with its space, null for one's own), and
+// the room the pins take; for the rows of the root shown, every name
+// pinned and every name whose bytes are here
+fn kept(t: &Tree, cache: &Cache, shown: Option<&str>) -> Value {
     let folders: Vec<&Id> = cache.pins().folders.iter().filter(|f| t.get(f).is_some()).collect();
+    let item = |id: &Id, name: String, folder: bool, size: u64| json!({ "name": name, "folder": folder, "size": size, "space": space_record(id) });
     let mut items: Vec<Value> = folders
         .iter()
         .filter_map(|f| {
             let size: u64 = t.files_in(f).iter().map(|n| n.size).sum();
-            Some(json!({ "name": name_of(t, f)?, "folder": true, "size": size }))
+            Some(item(f, name_of(t, f)?, true, size))
         })
         .collect();
     for id in &cache.pins().files {
@@ -332,15 +368,16 @@ fn kept(t: &Tree, cache: &Cache) -> Value {
             continue;
         }
         if let (Some(n), Some(name)) = (t.get(id), name_of(t, id)) {
-            items.push(json!({ "name": name, "folder": n.kind == Kind::Folder, "size": n.size }));
+            items.push(item(id, name, n.kind == Kind::Folder, n.size));
         }
     }
-    items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    // every name pinned, and every name whose bytes are here, for the rows
+    items.sort_by(|a, b| (a["space"].as_str(), a["name"].as_str()).cmp(&(b["space"].as_str(), b["name"].as_str())));
+    let here = |id: &Id| space_record(id) == shown;
     let pins: Vec<Value> = cache.pins().folders.iter().chain(&cache.pins().files)
+        .filter(|id| here(id))
         .filter_map(|id| Some(json!({ "name": name_of(t, id)?, "folder": t.get(id)?.kind == Kind::Folder })))
         .collect();
-    let local: Vec<String> = cache.kept().iter().filter_map(|(id, _, _)| name_of(t, id)).collect();
+    let local: Vec<String> = cache.kept().iter().filter(|(id, _, _)| here(id)).filter_map(|(id, _, _)| name_of(t, id)).collect();
     json!({ "items": items, "bytes": cache.pinned_bytes(t), "pins": pins, "local": local })
 }
 
@@ -356,19 +393,24 @@ fn with_room(device: &Device, mut v: Value) -> Value {
     v
 }
 
-// the person's own empty folders, which no file names
+// the empty folders shown: the person's own, which no file names; a space
+// keeps none (one shows while it has files), so those made in it here show
+// for the sitting
 fn own_folders(device: &Device, space: &Option<String>) -> Result<Vec<String>, String> {
-    if space.is_some() {
-        return Ok(vec![]);
+    match space {
+        Some(r) => Ok(space_folders().lock().unwrap_or_else(|e| e.into_inner()).get(&(device.dir.clone(), r.clone())).cloned().unwrap_or_default()),
+        None => device.with_client(|c| Ok(c.folders())),
     }
-    device.with_client(|c| Ok(c.folders()))
 }
 
-// a write to the person's own files, saved; a space's waits for its own storage
-fn own_write<T>(device: &Device, space: &Option<String>, f: impl FnOnce(&mut commonty_storage::client::Client) -> Result<T, commonty_storage::Error>) -> Result<T, String> {
-    if space.is_some() {
-        return Err("changes in a space are made in its own storage".into());
-    }
+// the folders made in each space in this sitting, gone at the lock
+fn space_folders() -> &'static Mutex<HashMap<(PathBuf, String), Vec<String>>> {
+    static F: OnceLock<Mutex<HashMap<(PathBuf, String), Vec<String>>>> = OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+// a write to the person's own files, saved
+fn own_write<T>(device: &Device, f: impl FnOnce(&mut commonty_storage::client::Client) -> Result<T, commonty_storage::Error>) -> Result<T, String> {
     device.with_client_mut(|c| {
         let out = f(c).map_err(|e| e.to_string())?;
         c.save().map_err(|e| e.to_string())?;
@@ -384,7 +426,98 @@ fn checked(name: &str) -> Result<(), String> {
     }
 }
 
+/// A change the Files screen asks of a space, through its own shared
+/// content (the drive's folder commits the same way, linux.rs SpaceStore)
+#[derive(Debug, PartialEq)]
+pub(crate) enum SpaceChange {
+    Rename { name: String, to: String, folder: bool },
+    Delete { name: String, folder: bool },
+}
+
+/// The space's own edits for a change: by each shared namespace, the
+/// moves (from, to) and removals in it. A name that is there already is
+/// never written over
+pub(crate) fn space_edits(things: &[commonty_app_core::commands::Thing], change: &SpaceChange) -> Result<Vec<(String, Vec<(String, String)>, Vec<String>)>, String> {
+    let (name, folder) = match change {
+        SpaceChange::Rename { name, folder, .. } | SpaceChange::Delete { name, folder } => (name, *folder),
+    };
+    let inside = |n: &str| if folder { n.starts_with(&format!("{name}/")) } else { n == name };
+    let hit: Vec<&commonty_app_core::commands::Thing> = things.iter().filter(|t| inside(&t.name)).collect();
+    if hit.is_empty() {
+        return Err("no such file".into());
+    }
+    let mut out: Vec<(String, Vec<(String, String)>, Vec<String>)> = Vec::new();
+    for t in hit {
+        let ns = t.namespace.clone().ok_or("missing shared namespace")?;
+        let at = match out.iter().position(|e| e.0 == ns) {
+            Some(i) => i,
+            None => {
+                out.push((ns, vec![], vec![]));
+                out.len() - 1
+            }
+        };
+        match change {
+            SpaceChange::Rename { to, .. } => {
+                let moved = format!("{to}{}", &t.name[name.len()..]);
+                if things.iter().any(|x| x.name == moved) {
+                    return Err(format!("{moved} is there already"));
+                }
+                out[at].1.push((t.name.clone(), moved));
+            }
+            SpaceChange::Delete { .. } => out[at].2.push(t.name.clone()),
+        }
+    }
+    Ok(out)
+}
+
+// an edge refusing a change to a space the person may only view
+fn refused_view_only(e: &str) -> bool {
+    ["may only read", "may not", "not allowed"].iter().any(|r| e.contains(r))
+}
+
 impl Device {
+    // the space's name, and whether the person may change its files
+    fn space_rung(&self, record: &str) -> Result<(String, bool), String> {
+        let orgs = self.org(&commonty_app_core::org::Org::List)?;
+        let o = orgs.as_array().into_iter().flatten().find(|o| o["id"] == record).ok_or("not in that space")?;
+        Ok((o["title"].as_str().unwrap_or_default().to_string(), o["filesWrite"] == true))
+    }
+
+    // a change to a space's files from the Files screen: refused at once in
+    // a space the person may only view (the view-only note says so), else
+    // committed through each shared namespace it touches
+    fn space_change(&self, app: &tauri::AppHandle, record: &str, change: Option<SpaceChange>, name: &str) -> Result<Value, String> {
+        let (title, write) = self.space_rung(record)?;
+        let refuse = || {
+            crate::drive_notes::view_only_refused(app, record, &title, name);
+            Ok(json!({ "viewOnly": true }))
+        };
+        if !write {
+            return refuse();
+        }
+        let Some(change) = change else { return Ok(Value::Null) };
+        let edits = space_edits(&self.shared_things(record)?, &change)?;
+        for (thing, moves, removes) in edits {
+            let ns = commonty_accounts_worker::content::Namespace { record: record.into(), service: "files".into(), thing };
+            let done = self.with_shared(ns, true, |c| {
+                for (from, to) in &moves {
+                    let bytes = c.get(from)?;
+                    c.put(to, &bytes, crate::device::now())?;
+                    c.remove(from)?;
+                }
+                for r in &removes {
+                    c.remove(r)?;
+                }
+                c.commit().map(|_| ())
+            });
+            match done {
+                Err(e) if refused_view_only(&e) => return refuse(),
+                other => other?,
+            }
+        }
+        Ok(Value::Null)
+    }
+
     pub fn drive(&self, app: &tauri::AppHandle, action: Action) -> Result<Value, String> {
         // the notes need no unlock: names only, held in memory
         match action {
@@ -393,30 +526,73 @@ impl Device {
             Action::Answer { answer, space, name } => return crate::drive_notes::answer(app, &answer, space, name),
             _ => {}
         }
-        let (t, space) = tree(self)?;
+        let space = self.settings().space;
         match action {
             Action::Notes | Action::Answer { .. } | Action::Status => Ok(Value::Null),
             Action::Kept => {
-                let mut v = with_room(self, with_cache(self, |c| kept(&t, c), false)?);
+                // every space something is kept in, beside the one shown
+                let pinned = with_cache(self, |c| pinned_spaces(c.pins()), false)?;
+                let t = tree_of(self, space.as_deref(), &pinned)?;
+                let mut v = with_room(self, with_cache(self, |c| kept(&t, c, space.as_deref()), false)?);
                 v["folders"] = json!(own_folders(self, &space)?);
                 Ok(v)
             }
             Action::Rename { name, to, folder } => {
                 checked(&to)?;
-                own_write(self, &space, |c| if folder { c.rename_folder(&name, &to).map(|_| ()) } else { c.rename(&name, &to).map(|_| ()) })?;
+                match &space {
+                    None => own_write(self, |c| if folder { c.rename_folder(&name, &to).map(|_| ()) } else { c.rename(&name, &to).map(|_| ()) })?,
+                    Some(r) => {
+                        let v = self.space_change(app, r, Some(SpaceChange::Rename { name: name.clone(), to: to.clone(), folder }), &name)?;
+                        if !v.is_null() {
+                            return Ok(v);
+                        }
+                    }
+                }
                 // its pin and what is kept of it follow
                 let (from, into) = (id_of(&space, &name, folder), id_of(&space, &to, folder));
                 with_cache(self, |c| c.renamed(&from, &into), true)?;
                 Ok(Value::Null)
             }
-            Action::Delete { name, folder } => {
-                own_write(self, &space, |c| if folder { c.delete_folder(&name).map(|_| ()) } else { c.delete(&name) })?;
-                Ok(Value::Null)
-            }
+            Action::Delete { name, folder } => match &space {
+                None => {
+                    own_write(self, |c| if folder { c.delete_folder(&name).map(|_| ()) } else { c.delete(&name) })?;
+                    Ok(Value::Null)
+                }
+                Some(r) => {
+                    // a folder made here this sitting may hold nothing yet
+                    let key = (self.dir.clone(), r.clone());
+                    let made = folder && space_folders().lock().unwrap_or_else(|e| e.into_inner()).get(&key).is_some_and(|f| f.contains(&name));
+                    let v = match self.space_change(app, r, Some(SpaceChange::Delete { name: name.clone(), folder }), &name) {
+                        Err(e) if made && e == "no such file" => Value::Null,
+                        other => other?,
+                    };
+                    if v.is_null() {
+                        if let Some(f) = space_folders().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key) {
+                            f.retain(|x| *x != name && !x.starts_with(&format!("{name}/")));
+                        }
+                    }
+                    Ok(v)
+                }
+            },
             Action::NewFolder { name } => {
                 checked(&name)?;
-                own_write(self, &space, |c| c.make_folder(&name).map(|_| ()))?;
-                Ok(Value::Null)
+                match &space {
+                    None => {
+                        own_write(self, |c| c.make_folder(&name).map(|_| ()))?;
+                        Ok(Value::Null)
+                    }
+                    Some(r) => {
+                        let v = self.space_change(app, r, None, &name)?;
+                        if v.is_null() {
+                            let mut f = space_folders().lock().unwrap_or_else(|e| e.into_inner());
+                            let made = f.entry((self.dir.clone(), r.clone())).or_default();
+                            if !made.contains(&name) {
+                                made.push(name);
+                            }
+                        }
+                        Ok(v)
+                    }
+                }
             }
             Action::Trash => {
                 if space.is_some() {
@@ -428,36 +604,66 @@ impl Device {
                 })
             }
             Action::PutBack { name } => {
+                if space.is_some() {
+                    return Err("not in Trash".into());
+                }
                 let version = self.with_client(|c| c.deleted().into_iter().find(|l| l.name == name).map(|l| l.version).ok_or_else(|| "not in Trash".to_string()))?;
-                own_write(self, &space, |c| c.restore(&name, version).map(|_| ()))?;
+                own_write(self, |c| c.restore(&name, version).map(|_| ()))?;
                 Ok(Value::Null)
             }
-            Action::Keep { name, folder, on } => {
+            Action::Keep { name, folder, on, root } => {
+                // of the root named ("" one's own), else of the space shown
+                let space = match root {
+                    Some(r) if r.is_empty() => None,
+                    Some(r) => Some(r),
+                    None => space,
+                };
+                let pinned = with_cache(self, |c| pinned_spaces(c.pins()), false)?;
+                let t = tree_of(self, space.as_deref(), &pinned)?;
                 let id = id_of(&space, &name, folder);
                 if t.get(&id).is_none() {
                     return Err("no such file".into());
                 }
                 let room = room(self);
-                let v = with_cache(
+                let shown = self.settings().space;
+                let no_room = with_cache(
                     self,
                     |c| {
-                        // a pin that does not fit says how much is kept and free
                         if on {
-                            if let Err(no) = c.pin(&t, &id, room) {
-                                let mut v = kept(&t, c);
-                                v["noRoom"] = json!({ "kept": no.pinned, "free": no.free, "needed": no.needed });
-                                return v;
-                            }
+                            c.pin(&t, &id, room).err()
                         } else {
                             c.unpin(&t, &id);
+                            None
                         }
-                        kept(&t, c)
                     },
                     true,
                 )?;
+                // "Free up space": the kept bytes leave this device now (a
+                // file open or with a change not committed, once that ends)
+                if !on {
+                    let ids: Vec<Id> = t.files_in(&id).iter().map(|n| n.id.clone()).collect();
+                    let freed = free_up(&ids);
+                    with_cache(self, |c| freed.iter().for_each(|f| c.freed(f)), false)?;
+                }
+                let mut v = with_cache(self, |c| kept(&t, c, shown.as_deref()), false)?;
+                // a pin that does not fit says how much is kept and free
+                if let Some(no) = no_room {
+                    v["noRoom"] = json!({ "kept": no.pinned, "free": no.free, "needed": no.needed });
+                }
                 Ok(with_room(self, v))
             }
         }
+    }
+}
+
+// the files' kept bytes off this device now, by the system's layer
+fn free_up(ids: &[Id]) -> Vec<Id> {
+    #[cfg(target_os = "linux")]
+    return linux::free_up(ids);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = ids;
+        Vec::new()
     }
 }
 
@@ -481,6 +687,51 @@ mod tests {
         assert!(held().lock().unwrap().contains_key(&dir));
         forget(&dir);
         assert!(!held().lock().unwrap().contains_key(&dir));
+    }
+
+    fn thing(name: &str, ns: &str) -> commonty_app_core::commands::Thing {
+        commonty_app_core::commands::Thing { namespace: Some(ns.into()), name: name.into(), size: 1, time: 0, conflict: false }
+    }
+
+    // the Files screen's changes in a space: each shared namespace's moves
+    // and removals, a folder's files in whichever namespace each is, and
+    // never over a name that is there
+    #[test]
+    fn a_space_change_is_edits_in_each_namespace_it_touches() {
+        let things = [thing("Design/a.txt", "n1"), thing("Design/b/c.txt", "n2"), thing("Design.txt", "n1"), thing("Other/d.txt", "n1")];
+        let rename = |name: &str, to: &str, folder| space_edits(&things, &SpaceChange::Rename { name: name.into(), to: to.into(), folder });
+        assert_eq!(rename("Design", "Design 2026", true).unwrap(), [
+            ("n1".to_string(), vec![("Design/a.txt".to_string(), "Design 2026/a.txt".to_string())], vec![]),
+            ("n2".to_string(), vec![("Design/b/c.txt".to_string(), "Design 2026/b/c.txt".to_string())], vec![]),
+        ]);
+        assert_eq!(rename("Design.txt", "Plan.txt", false).unwrap(), [("n1".to_string(), vec![("Design.txt".to_string(), "Plan.txt".to_string())], vec![])]);
+        assert!(rename("Design/a.txt", "Other/d.txt", false).is_err(), "never over a file that is there");
+        assert!(rename("Gone", "x", true).is_err());
+        let gone = space_edits(&things, &SpaceChange::Delete { name: "Design".into(), folder: true }).unwrap();
+        assert_eq!(gone, [("n1".to_string(), vec![], vec!["Design/a.txt".to_string()]), ("n2".to_string(), vec![], vec!["Design/b/c.txt".to_string()])]);
+    }
+
+    // Settings lists what is kept of every space and one's own at once,
+    // each with its space; the rows' pins are the root shown's only
+    #[test]
+    fn kept_lists_every_space_and_ones_own() {
+        let file = |p: &str| File { path: p.as_bytes().to_vec(), version: None, size: 10, time: 0, conflict: false };
+        let space = |r: &str, files| Space { record: r.into(), name: r.into(), rung: commonty_accounts_core::access::Rung::Read, files_hidden: false, files, folders: vec![] };
+        let t = tree::build(&Sources { files: vec![file("mine.txt"), file("Taxes/a.pdf")], spaces: vec![space("aa", vec![file("plan.txt")]), space("bb", vec![file("Design/x.png"), file("Design/y.png")])], ..Default::default() }, System::Linux);
+        let mut c = Cache::new(0, Pins::default());
+        let room = Room { free: 1 << 40, total: 1 << 41 };
+        for id in [Id::own(b"mine.txt", false), Id::space("aa", b"plan.txt", false), Id::space("bb", b"Design", true)] {
+            c.pin(&t, &id, room).unwrap();
+        }
+        assert_eq!(pinned_spaces(c.pins()), ["aa", "bb"]);
+        let v = kept(&t, &c, None);
+        let items: Vec<(Option<&str>, &str, u64)> = v["items"].as_array().unwrap().iter().map(|i| (i["space"].as_str(), i["name"].as_str().unwrap(), i["size"].as_u64().unwrap())).collect();
+        assert_eq!(items, [(None, "mine.txt", 10), (Some("aa"), "plan.txt", 10), (Some("bb"), "Design", 20)]);
+        assert_eq!(v["bytes"], 40);
+        assert_eq!(v["pins"], json!([{ "name": "mine.txt", "folder": false }]), "the rows: the root shown");
+        assert_eq!(kept(&t, &c, Some("bb"))["pins"], json!([{ "name": "Design", "folder": true }, { "name": "Design/x.png", "folder": false }, { "name": "Design/y.png", "folder": false }]));
+        assert_eq!(space_record(&Id::space("bb", b"Design", true)), Some("bb"));
+        assert_eq!(space_record(&Id::own(b"s:x", false)), None);
     }
 
     // the drive never shows what the Files screen hides: one filter for both

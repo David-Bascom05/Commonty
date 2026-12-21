@@ -250,6 +250,12 @@ impl Cache {
         Ok(fetch)
     }
 
+    /// A file's kept bytes taken off this device outside the budget
+    /// ("Free up space"): no longer counted
+    pub fn freed(&mut self, id: &Id) {
+        self.kept.remove(id);
+    }
+
     /// The pin taken off: what is kept stays, now within the budget
     pub fn unpin(&mut self, tree: &Tree, id: &Id) {
         for f in tree.files_in(id) {

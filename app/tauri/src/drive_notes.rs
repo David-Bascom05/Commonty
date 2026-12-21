@@ -181,6 +181,15 @@ pub fn view_only(app: &AppHandle, space: &str, space_name: &str, name: &str) {
     });
 }
 
+/// A change refused at once in a space the person may only view (a
+/// rename, a deletion, a new folder or file): nothing of it is kept
+pub fn view_only_refused(app: &AppHandle, space: &str, space_name: &str, name: &str) {
+    change(app, |n| {
+        n.view_only.retain(|i| !same(i, Some(space), name));
+        n.view_only.push(Item { space_name: Some(space_name.into()), why: Some("refused".into()), ..item(Some(space), name) });
+    });
+}
+
 /// A file dropped into Photos that is not a photo or video
 pub fn not_photo(app: &AppHandle, name: &str) {
     change(app, |n| {
@@ -269,6 +278,10 @@ pub fn answer(app: &AppHandle, what: &str, space: Option<String>, name: Option<S
             }
             "dismissOffline" => {
                 n.offline.clear();
+                None
+            }
+            "dismissViewOnly" => {
+                n.view_only.retain(|i| i.why.is_none());
                 None
             }
             "dismissNotPhoto" => {

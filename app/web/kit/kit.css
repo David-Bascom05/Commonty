@@ -419,7 +419,7 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 
 /* c-sidebar: an app's left column (sidebar.js) */
 .i-kept { --i: url(icons/kept.svg); } .i-gear { --i: url(icons/gear.svg); } .i-home { --i: url(icons/home.svg); }
-c-sidebar { width: 248px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px; padding: 16px 12px; background: var(--paper); border-right: 1px solid var(--line); overflow-y: auto; }
+c-sidebar { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px; padding: 16px 12px; background: var(--paper); border-right: 1px solid var(--line); overflow-y: auto; }
 c-sidebar .top { display: flex; flex-direction: column; margin-bottom: 12px; }
 c-sidebar .back { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--paper); font: 700 14px var(--sans); color: var(--green); cursor: pointer; text-align: left; flex-shrink: 0; }
 c-sidebar .back:hover { background: var(--panel); color: var(--green-dark); }
