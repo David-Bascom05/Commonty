@@ -58,6 +58,7 @@ mod privnet;
 mod notify;
 mod frametest;
 mod headless;
+mod livecheck;
 mod smoke;
 mod testexit;
 mod titlebar;
@@ -66,6 +67,7 @@ mod updater;
 #[cfg(target_os = "android")]
 mod android;
 mod walk;
+mod crash;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
@@ -73,6 +75,7 @@ mod walk_games;
 mod games;
 mod games_worlds;
 mod walk_computers;
+mod walk_crash;
 mod computers;
 mod images;
 mod walk_movies;
@@ -125,6 +128,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::crash,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -250,6 +254,7 @@ pub fn run() {
     }
     smoke::start();
     agenttest::start();
+    livecheck::start();
     frametest::start();
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
@@ -348,16 +353,21 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
+            let device = if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // crash reports: caught only while the setting is on, never in
+            // the walk or the tests' made-up devices
+            if !walk::on() && !agenttest::on() && !frametest::on() {
+                crash::start(&dir, &settings);
+            }
             app.manage(device);
             app.manage(agent::Agent::default());
             agent::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() {
+            if !walk::on() && !agenttest::on() && !livecheck::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
@@ -391,6 +401,7 @@ pub fn run() {
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
+            livecheck::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
             if !walk::on() {

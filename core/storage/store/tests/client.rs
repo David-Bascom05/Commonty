@@ -963,3 +963,22 @@ fn a_budgeted_flush_goes_a_bundle_at_a_time() {
     }
 }
 
+
+// an account with a fixed allowance (a declared account): a save past it is
+// refused before anything is written, one within it and one already kept are not
+#[test]
+fn a_save_past_the_allowance_is_refused_and_writes_nothing() {
+    let mut w = world(3);
+    let first = data(2_000_000, 7);
+    w.c.put("a.bin", &first).unwrap();
+    let kept = w.c.kept_bytes();
+    w.c.limit = Some(kept + 1_000_000);
+    // the same bytes again cost nothing
+    w.c.put("again.bin", &first).unwrap();
+    assert!(w.c.put("b.bin", &data(3_000_000, 8)).is_err());
+    assert_eq!(w.c.kept_bytes(), kept);
+    assert!(w.c.get("b.bin").is_err());
+    w.c.put("c.bin", &data(200_000, 9)).unwrap();
+    w.c.limit = None;
+    w.c.put("b.bin", &data(3_000_000, 8)).unwrap();
+}

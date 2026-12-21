@@ -38,6 +38,7 @@ pub const COMMANDS: &[&str] = &[
     "guests",
     "network",
     "computers",
+    "crash",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -105,6 +106,9 @@ pub struct Status {
     /// the users service showed two histories, each signed (accounts.md,
     /// Names: copies): why, in words
     pub users_forked: Option<String>,
+    /// crash reports waiting for the person to send or not (crash reports
+    /// on and Always send off; docs/design/app.md, Crash reports)
+    pub crash_waiting: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -151,6 +155,9 @@ pub struct AccountView {
     /// closed with the recovery key (accounts.md, Closing an account): it
     /// only restores or downloads now, until `until`
     pub closed: Option<ClosedView>,
+    /// declared in the fleet's config: "test" (accounts.md, Declared accounts)
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -507,6 +514,9 @@ pub enum Admin {
     /// Ban uploads/jobs, revoke fleet participation, retain thirty-day export.
     Remove { key: String },
     ExtendExport { key: String, deadline: u64 },
+    /// a declared (test) account removed at once: its name stays held, it
+    /// acts no more (accounts.md, Declared accounts)
+    RemoveDeclared { key: String },
 }
 
 /// An open invite, for admins
@@ -533,6 +543,9 @@ pub struct Member {
     pub me: bool,
     pub export_deadline: Option<u64>,
     pub purged: bool,
+    /// declared in the fleet's config (accounts.md, Declared accounts): "test"
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -556,8 +569,9 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 30);
+        assert_eq!(COMMANDS.len(), 31);
         assert!(COMMANDS.contains(&"guests"));
+        assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
         assert!(COMMANDS.contains(&"apps"));

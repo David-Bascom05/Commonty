@@ -253,6 +253,19 @@ impl Device {
         }
     }
 
+    /// This device's account as the fleet's config declares it, if it is
+    /// declared (accounts.md, Declared accounts): it owns no box and keeps
+    /// no more than its declared storage
+    pub(crate) fn declared(&self) -> Option<commonty_accounts_worker::declared::Declared> {
+        let account = self.bound()?.key()?;
+        let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        if st.declared.declared_ever(&account) && st.declared.of(&account).is_none() {
+            // ended: nothing more, as a removed account
+            return None;
+        }
+        st.declared.of(&account).cloned()
+    }
+
     /// The account as the checked log last showed it, for the window
     pub(crate) fn account_view(&self) -> Option<AccountView> {
         let b = self.bound().filter(|b| !b.joining)?;
@@ -338,6 +351,7 @@ impl Device {
             checkpoint_due: self.with_client(|c| Ok(c.account().checkpoint_due())).unwrap_or(false),
             old_boxes: self.with_client(|c| Ok(c.old_boxes())).unwrap_or_default(),
             admin: st.current_admin(&account),
+            kind: st.declared_kind(&account).map(String::from),
             recovery_check_due: self.recovery_check_due(now()),
             root_ask: st.signin.accounts[i].root_ask.map(|r| commonty_app_core::commands::RootAskView {
                 by: names.iter().find(|(k, _)| *k == r.by).map(|(_, n)| n.clone()).unwrap_or_else(|| "a device".into()),
@@ -392,6 +406,7 @@ impl Device {
                             commonty_accounts_core::policy::Status::Export { deadline, .. } => Some(deadline), _ => None,
                         },
                         purged: matches!(commonty_accounts_core::policy::current(&st.policies, &m.key).status, commonty_accounts_core::policy::Status::Purged { .. }),
+                        kind: st.declared_kind(&m.key).map(String::from),
                     })
                     .collect();
                 Ok(serde_json::json!(members))
@@ -421,6 +436,15 @@ impl Device {
             }
             Admin::MakeMember { key } => {
                 users.make_member(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
+                let _ = self.fresh_state();
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            Admin::RemoveDeclared { key } => {
+                let target = hex_key(key)?;
+                if st.declared.of(&target).is_none() {
+                    return Err("only a declared account is removed this way".into());
+                }
+                users.remove_member(&account, &Speak(me.as_ref()), &target)?;
                 let _ = self.fresh_state();
                 Ok(serde_json::json!({ "ok": true }))
             }
@@ -931,6 +955,7 @@ impl Device {
         crate::movies::keep_keys(&self.dir, &client, inner.lock.epoch());
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
+        crate::computers::keep_key(&self.dir, &client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         let epoch = inner.lock.epoch();

@@ -327,8 +327,15 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    which Tauri's code generation draws at random in every build (61
    bytes); everything else is the same. A bit-for-bit match needs a patch
    to Tauri that draws them from the sources instead.
-3. Offline, sign each updater package so that its trusted comment names the
-   version: the app refuses a package whose signature does not
+   Linux's bundle (`app-linux-x86_64`) holds only our three packages,
+   `appimage/Commonty_0.N.0_amd64.AppImage`, `deb/Commonty_0.N.0_amd64.deb`
+   and `rpm/Commonty-0.N.0-1.x86_64.rpm` (never linuxdeploy's own AppImages
+   in `appimage/tools`); `linux-clean` fails a bundle with anything else.
+   No bundle carries signatures: CI's, made with a key for that run only,
+   are deleted.
+3. Offline, sign each updater package, and from 0.13 the two Mac disk
+   images (`.dmg`, taken from CI's artifacts) too, so that its trusted
+   comment names the file and the version: the app refuses a package whose signature does not
    (`requireSignedVersion`). Tauri's key file is a minisign secret key in
    base64:
 
@@ -357,8 +364,10 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
 4. Write `update.json` with the version, and each platform's package address
    and `.sig` contents; Android's is `android-aarch64`, the signed
-   `commonty-0.N.apk`. Publish `app-v0.N` with all of it, never as latest:
-   `gh release create app-v0.N --latest=false ...`.
+   `commonty-0.N.apk`. Make `app-v0.N` with all of it as a DRAFT, never as
+   latest: `gh release create app-v0.N --draft --latest=false ...`. It is
+   published at step 6, once `SHA256SUMS` is on it too: a published release
+   can never be added to (Immutable releases, below).
 5. Write `app.json` and sign it the same way (any trusted comment):
 
    ```
@@ -369,6 +378,25 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    Upload it, the file first and its signature second:
    `gh release upload index app.json --clobber`, then the same for
    `app.json.sig`.
+6. Sign the release's `SHA256SUMS` offline with the same key:
+   `app/sign-sums.sh <folder of the files> 0.N <update.key>` writes it for
+   every file commonty.org offers (installers, packages, the Mac disk
+   images, the APK) and `SHA256SUMS.sig` with `file:SHA256SUMS
+   version:0.N.0` in the trusted comment; upload both to the `app-v0.N`
+   draft, check its files, then publish it:
+   `gh release edit app-v0.N --draft=false --latest=false`. It
+   signs nothing blind: every file, the disk images included, must carry
+   its own signature from step 3 that verifies with the update key for its
+   own name and version, and it shows the files, sizes and hashes and
+   signs only on "y".
+   From 0.13 (`SUMS_SINCE` in `workers/site/release.mjs`) the site's deploy
+   refuses a release without it, or with a file it does not name. Releases
+   before had none: for them the site checks each file's own updater
+   signature, and offers a Mac the signed `.app.tar.gz` instead of the disk
+   image, which nothing signed.
+7. Deploy commonty.org (`workers/site/deploy.sh <account id> <zone id>
+   <workers token file>`): the download page is built from the release
+   `app.json` names, checked as the app checks it, at deploy time.
 
 The app accepts `app.json` only if it names exactly that tag and address for a
 version newer than its own. It builds `update.json`'s address itself.
@@ -393,3 +421,20 @@ The new agent also falls back to `latest/download` when it cannot download
 (`release::latest` in `core/cli/src/shared/release.rs`, its use in `locate`, and in
 `previous` in `core/cli/src/releases/publish.rs`). After that, OS releases no longer
 need to be marked latest.
+
+## Immutable releases
+
+The repository has GitHub's immutable releases on (2026-12-21): once a
+release is published its files can never be changed, removed or added to.
+So every release is made whole as a draft and published last: the OS
+release train's `v0.N` stays a draft until every file is there and checked
+(`core/cli/src/releases/github.rs`, which refuses to touch a published
+release whose files differ), and an app release is published only after
+its `SHA256SUMS` (App releases, steps 4 and 6). Assets of published
+releases cannot be swapped later, which the download page relies on.
+
+The rolling releases, `index` and `map`, are changed in place with each
+release. They were published before immutability was turned on, so they
+stay mutable. Never delete or remake them: a new one would be immutable,
+and the publisher refuses an immutable one before uploading anything. If one
+is lost, immutable releases have to be turned off while it is made again.

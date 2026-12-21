@@ -122,7 +122,7 @@ pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32
     let _ = pid.set(c.id());
     let out = c.stdout.take().ok_or("no output")?;
     *child.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
-    let mut s = Segments::new(out);
+    let mut s = if plan::retimes(start.from_ms as f64 / 1000.0, order::burn_of(start.burn), copy) { Segments::retimed(out) } else { Segments::new(out) };
     let began = std::time::Instant::now();
     let mut sent = 0usize;
     let ended = loop {

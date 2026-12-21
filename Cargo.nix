@@ -4959,6 +4959,11 @@ rec {
             target = { target, features }: ("android" == target."os" or null);
           }
           {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
             name = "ndk-context";
             packageId = "ndk-context";
             target = { target, features }: ("android" == target."os" or null);
@@ -7402,6 +7407,10 @@ rec {
             packageId = "windows-sys 0.61.2";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_Storage_FileSystem" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
           {
             name = "zstd";

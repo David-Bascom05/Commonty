@@ -33,6 +33,7 @@
     "allow-games",
     "allow-guests",
     "allow-network",
-    "allow-computers"
+    "allow-computers",
+    "allow-crash"
   ]
 }

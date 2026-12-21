@@ -714,12 +714,17 @@ impl Device {
 /// GStreamer's order for decoding videos on Linux (photos.md, Browsing):
 /// the computer's hardware decoders first (VA-API, NVIDIA: the drivers'
 /// licensed decoders), FFmpeg's software ones in gst-libav only when none
-/// can. Set before the window starts GStreamer; a person's own setting wins.
+/// can. VA-API before NVIDIA's NVDEC, which starts slowly: each of its
+/// decoders makes a CUDA context of its own (about 100 ms) and its plugin
+/// probes every codec when it loads (1.7 s), so a laptop with both missed
+/// HEVC's 300 ms. A computer with only NVIDIA still decodes on it, above
+/// every decoder's own rank (PRIMARY + 1 at most).
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) const DECODER_RANKS: &str = "vah264dec:MAX,vah265dec:MAX,vaav1dec:MAX,vavp9dec:MAX,\
-vaapih264dec:MAX,vaapih265dec:MAX,nvh264dec:MAX,nvh265dec:MAX,nvh264sldec:MAX,nvh265sldec:MAX,\
+vaapih264dec:300,vaapih265dec:300,nvh264dec:290,nvh265dec:290,nvh264sldec:290,nvh265sldec:290,\
 avdec_h264:MARGINAL,avdec_h265:MARGINAL";
 
+/// Set before the window starts GStreamer; a person's own setting wins.
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) fn decoders_first() {
     if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() {
@@ -752,4 +757,31 @@ pub(crate) fn fit_size(dims: &str) -> Option<(u32, u32)> {
     let (w, h) = dims.split_once('x')?;
     let ok = |s: &str| s.parse::<u32>().ok().filter(|n| (1..=commonty_photos_render::MOST_FIT).contains(n) && !s.starts_with('0'));
     Some((ok(w)?, ok(h)?))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    // GStreamer's reading of GST_PLUGIN_FEATURE_RANK: the last rank given for a name
+    fn ranks(s: &str) -> std::collections::HashMap<&str, u32> {
+        s.split(',').filter_map(|e| e.split_once(':')).map(|(name, r)| (name, match r {
+            "NONE" => 0, "MARGINAL" => 64, "SECONDARY" => 128, "PRIMARY" => 256, "MAX" => i32::MAX as u32,
+            n => n.parse().unwrap(),
+        })).collect()
+    }
+
+    #[test]
+    fn display_gpu_decodes_before_nvdec_and_software_last() {
+        let r = ranks(DECODER_RANKS);
+        for codec in ["h264", "h265"] {
+            let [va, vaapi, nv, nvsl, sw] = [
+                format!("va{codec}dec"), format!("vaapi{codec}dec"), format!("nv{codec}dec"),
+                format!("nv{codec}sldec"), format!("avdec_{codec}"),
+            ].map(|n| r[n.as_str()]);
+            assert!(va > vaapi && vaapi > nv && nv == nvsl, "{codec}: {r:?}");
+            // above every decoder's own rank (PRIMARY + 1); FFmpeg's MARGINAL
+            assert!(nv > 257 && sw == 64, "{codec}: {r:?}");
+        }
+    }
 }

@@ -641,7 +641,8 @@ Decided 2026-12-09. `app.yml`, `os.yml` and `proofs.yml` start on every pull
 request and merge, with no path filter. Their `changes` job
 (`.github/changes.py`) says which jobs the change needs, and one gate job is
 the result of the whole workflow: it passes when every job passed or was
-skipped, so a change a workflow has nothing to do for still gets a green gate.
+skipped as not needed, so a change a workflow has nothing to do for still gets
+a green gate. A run for main needs everything (Linux first, below).
 A newer push to a pull request cancels its older run; merges to main, tags and
 dispatches are never cancelled. Rust and Lean caches are written by main's
 runs only and read by every run. All of them must fit in the 10 GB GitHub
@@ -677,6 +678,295 @@ gh api 'repos/David-Bascom05/Commonty/commits/<head-sha>/check-runs?per_page=100
   --jq '.check_runs[] | select((.name | endswith("-required")) or .name == "cargo-deny")
         | [.name, .status, .conclusion] | @tsv'
 ```
+
+### Linux first, and only what a change needs
+
+Decided by David 2026-12-20: "Linux first, and gate tests by what actually
+needs to run." Mac runners are few and main requires up-to-date branches, so
+every merge restarts every other pull request's run; a Mac or Windows run a
+change does not need, or one a Linux failure makes pointless, holds a scarce
+runner for nothing.
+
+- Linux first. In `app.yml` Linux's cargo tests (`linux`), the walk (`walk`)
+  and the Android build (`android`) start at once, side by side. Windows and
+  the two Macs (`platforms`) `needs:` all three and start only if they
+  passed. The walk failed 12 of the 14 failed pull request runs of
+  2026-12-18 to 20, and Windows and the Macs ran to the end for nothing.
+- A pull request runs `platforms` only when `.github/changes.py` says the
+  change needs it (`platforms=true`); main always runs it.
+- Every run for main (a push, or a dispatch on main) runs every job of
+  `app.yml`, `os.yml` and `proofs.yml`, whatever changed: `changes.py`
+  returns everything for a push or dispatch on `refs/heads/main`, base or
+  none. A queue branch's run (`queue/<n>`, with a base and `CHANGES_TREE`)
+  picks its jobs as a pull request does. Main also bundles
+  Linux's packages and installs them clean (`bundle`, `linux-clean`), as a
+  pull request that changes the packaging does. Tags and dispatches run
+  everything too.
+- Proven trees are per job: each passing job of a run on main or on a queue
+  branch leaves a `proven-app-<tree>-<job>` artifact (`linux`, `walk`,
+  `platforms`, `android`; `.github/proven.py` checks the run behind it).
+  Main's run of a tree proven for a job builds that job's tests without
+  running them (cache mode); other runs off main skip it. A queue run that
+  ran Linux alone proves Linux alone: main runs Windows and the Macs in
+  full.
+- `app-required` is the run's result. A job counts when it passed, or when
+  it was skipped and the changes job's plan (`run_<job>=false`) said it was
+  not needed. A needed job that was skipped, a failed or cancelled one, or a
+  run for main whose plan left anything out fails it; on main it also says
+  "main is red": that commit's app cannot be released. The release gate
+  (`.github/release/gate.py`) takes only main's own runs of app, os, proofs
+  and deps, so every system is green on a released commit.
+- A newer push to a pull request, or a queue branch built again, cancels
+  its older run (`concurrency`, `cancel-in-progress` for those only); runs
+  for main, tags and other dispatches have one group per commit and are
+  never cancelled.
+
+- Drafts run nothing (David, 2026-12-20). Every workflow's `pull_request`
+  trigger takes `opened`, `synchronize`, `reopened` and `ready_for_review`;
+  on a draft the `changes` job, and so every job after it, is skipped, and
+  each gate (`app-required`, `os-required`, `proofs-required`, `cargo-deny`)
+  fails with "a draft pull request is not checked", so a draft can never
+  pass. Marking it ready starts the full run. Pushes to main and dispatches
+  are unaffected. Agents open pull requests as drafts and push freely while
+  the security review runs on each push, fixing what it finds. A pull
+  request stays a draft until its agent is ready to merge it: feature
+  complete, tests passing locally, security review clean. Marking it ready
+  starts CI. The security review runs in the coordinating session on every
+  commit and push and speaks only when it finds something; its findings are
+  relayed to the pull request's agent. A push with no findings about ten
+  minutes after it counts as reviewed clean.
+
+What a pull request needs (`.github/changes.py`, tests in
+`.github/tests/test_changes.py`, run by every app run's changes job):
+
+```
+no app job    docs (*.md), Workers other than mail, box-only files (os/,
+              *.nix outside app/): app, platforms, android and packaging
+              all skip
+Linux only    app/web, app/isolation, app/site (pages, styles, scripts,
+              the same bytes everywhere; only Linux drives a window),
+              app/check-native-ui.sh, app/tauri/src/walk_layout.js,
+              the walk's Rust (app/tauri/src/walk*.rs) unless a file of it
+              has code for Linux, Windows or macOS alone,
+              fleet/fleet.json (compiled in as it is), workers/mail (the
+              e2e test runs it under node), app/clean-linux-video.sh,
+              app/package.nix, app/git-site.nix, app/android*
+every system  .github/changes.py and its tests, .github/workflows/app.yml,
+              Cargo.toml and Cargo.lock, all of app/tauri but the walk,
+              any crate's Cargo.toml or build.rs, any other non-Rust file
+              in a crate the app builds (a fixture may be read with other
+              line endings), any path not listed here
+Rust in the   every system when, before or after the change:
+app's other     - the crate has code for one desktop system anywhere
+crates            (cfg windows/unix/target_os linux|macos|windows/...;
+                  cfg android or desktop is the same on all three)
+                - the file uses the file system, paths, processes, the
+                  environment, sockets, clocks, line endings, unsafe or
+                  foreign code (std::fs, Path, Command, env::, tempfile,
+                  Instant, "\r", ...)
+                - a changed line declares something other crates use
+                  (pub, impl, #[derive], macro_rules!): one system's code
+                  elsewhere may call it
+              otherwise Linux only
+android       the Android crates' closure (the window's crate too), all of app/, Cargo files, app.yml
+packaging     tauri.conf.json, app/tauri/Cargo.toml,
+              app/clean-linux-video.sh, app.yml
+```
+
+The rules lean to running: a path they do not know needs every system. What
+they can still miss (a pure crate's body change that only one system's tests
+show) fails on main, loudly, before any release.
+
+## Merge queue of this repository
+
+Decided 2026-12-17 (David). GitHub's own merge queue is for organisations;
+this repository belongs to a user, so the queue is ours: `.github/queue.py`,
+run by `.github/workflows/queue.yml`, tested by `tests/ci/queue.sh`
+(`checks.x86_64-linux.merge-queue`).
+
+Why: with "branches must be up to date", every merge to main sent every
+other pull request back through an hour of checks, one at a time. The queue
+tests the pull requests waiting together, against main as it will be, and
+merges them in order.
+
+To merge a pull request, queue it, never merge it yourself:
+
+```
+gh pr edit <n> --add-label queue
+python3 .github/queue.py status        # the queue, from a checkout
+```
+
+It is merged when its turn passes, or labelled `queue-failed` with a
+comment linking what failed. Fix it and add `queue` again; `queue-failed`
+goes by itself.
+
+How it works:
+
+- Order is when `queue` was added (last added, last served).
+- One driver at a time (concurrency group `queue`), started by the label,
+  by a push to or the closing of a queued pull request, by hand, and hourly
+  in case one died. It polls every 90 seconds until the queue is empty and
+  hands over to a new run before GitHub's six hours.
+- The first four queued pull requests A, B, C, D are built as merges on
+  throwaway branches: `queue/A` is main+A, `queue/B` is main+A+B, and so on.
+  Each commit says what it holds (`Queue-PR`, `Queue-Head`, `Queue-At`), so
+  the driver keeps no state: the labels, the branches and their runs are
+  all of it.
+- The four gated workflows (`app.yml`, `os.yml`, `proofs.yml`, `deps.yml`)
+  are dispatched on each branch at once, with `base` the main they are built
+  on. `changes.py` picks the jobs from the difference between main's tree and
+  the branch's (`CHANGES_TREE`), so each combination runs what all its pull
+  requests together need. A newer build of a branch cancels the runs of the
+  older one.
+- A combination passes when, for each workflow, the latest run the queue
+  dispatched on that exact commit succeeded and that run's own gate check
+  (`app-required`, `os-required`, `proofs-required`, `cargo-deny`, from
+  GitHub Actions, in the run's check suite) is green. A run is the queue's
+  only by its id as GitHub's dispatch answer names it
+  (`return_run_details`); a dispatch answered without one stops the driver
+  rather than guess which run on the branch is its own. The ids are kept by
+  the driver, and written in a `queue-runs` check on the commit for the next
+  driver, but that record is only a hint: every run it names is read back
+  from GitHub and counts only if it is that workflow, on that branch and
+  commit, a `workflow_dispatch` by GitHub Actions' own token, with the
+  commit's `Queue-Base` in its run name (each gated workflow's `run-name`
+  carries its `base` input), from this repository. A run anyone else
+  dispatches on the branch, with another base or by hand, counts for
+  nothing. A cancelled run is asked for again: a cancel is not a result.
+- When the combinations up to some pull request have all passed, those pull
+  requests merge, in order, each with a merge commit, as soon as they pass;
+  the ones still running carry on, since their base is the same tree.
+- Before each merge, the merge of main as it is now with the tested head
+  (the two commits GitHub's merge joins, the head pinned by `sha`) must be
+  the tree the queue tested; if not, the branch is built again on main and
+  tested again. After it, main's new commit must have exactly those parents
+  and that tree; a merged tree that differs (which only a bug in GitHub or
+  here could cause) stops the queue with a `queue/stop` branch until someone
+  has looked and deleted it. GitHub's own test merge (`refs/pull/<n>/merge`)
+  is not used: it is not made again after a merge by GitHub's own token, so
+  in the trial it still stood on the old main minutes later.
+- The first failing combination, once everything before it passed, takes
+  its pull request out (`queue-failed`, a comment with the failed run) and
+  the ones behind are built again without it. A failure behind a
+  combination still running waits: the one in front may be the cause.
+  Nothing is retried: a flaky test is a bug, fixed before anything else.
+- A push to a queued pull request: its tests were of the old head, so the
+  ones behind it are built again without it, and it is queued again, at the
+  back, with the new head.
+- Main moved by anything but the queue: every combination is built again on
+  it.
+- A tree already proven is not tested again (`.github/proven.py`): a
+  `proven-app-<tree>-<job>` artifact counts only from a successful run of
+  `app.yml` on main, or on a queue branch dispatched by the queue (GitHub
+  Actions' own token), whose commit is that very tree. An artifact of that
+  name from any other workflow, branch, dispatcher, failed run or tree
+  proves nothing. A pull request's own runs prove nothing either: they test
+  a merge GitHub made, not a commit, and can change `app.yml`.
+- After merging, main's runs: merges by GitHub's own token start no push
+  runs, so the driver dispatches the four workflows on main once, measured
+  from the main before. Their trees are proven, so app only builds its tests
+  for the cache and android is skipped; os, proofs and cargo-deny take
+  minutes and run as before, keeping Lean's caches current.
+
+### How a merge is allowed
+
+Main requires one check, `queue-tested`, from GitHub Actions (app 15368),
+and no longer requires branches to be up to date. The driver creates it on
+a pull request's head only after the comparison above, just before merging,
+and turns it red if the merge then fails, or if it finds one left green by a
+driver that stopped in between. So a pull request can merge only as the
+queue merges it, onto the main it tested against.
+
+It is as strict as before: then, main required its checks on the pull
+request's merge with an up-to-date main, which is the tree that landed.
+Now each merge on main is the tree a combination passed, checked before and
+after merging. Weighed and not taken:
+
+- Pushing the tested commit to main (a fast-forward, the tested commit
+  itself): main requires a pull request, and a user's repository cannot let
+  a workflow's token bypass that.
+- Keeping the gate checks required on the pull request's head: they would
+  be of the pull request's own run, against a main since moved, and would
+  hold merges back on runs the queue already repeated.
+- A commit status: anyone with write access can set one with a personal
+  token; a check run with an app pinned can only come from a workflow here.
+
+### Tokens and threat model
+
+The repository's default workflow token is read-only (Settings, Actions:
+`default_workflow_permissions: read`). What each workflow on main asks for:
+
+```
+app.yml      contents: read; its changes job also actions: read (proofs)
+os.yml       contents: read
+proofs.yml   contents: read
+deps.yml     contents: read
+check.yml    contents: read
+queue.yml    nothing at the top; its one job: contents, pull-requests,
+             issues, actions and checks write. Optional QUEUE_TOKEN secret
+```
+
+- The driver runs main's own `queue.yml` and `queue.py`
+  (`pull_request_target`, schedule, dispatch), never a pull request's: it
+  checks out main and only reads pull requests' commits with git
+  (`merge-tree`, `commit-tree`); nothing from a pull request runs with its
+  token. A `pull_request_target` event from a pull request not aimed at main
+  does not start it.
+- It queues only pull requests from this repository's own branches, opened
+  by the owner, aimed at main and not drafts. Anyone else's is labelled
+  `queue-failed` and never built: a fork's code never reaches a queue branch
+  or a token, and a fork's runs get no write token and no secret.
+- The gated workflows' runs on a queue branch are those of the combination's
+  own workflow files with their own permissions (`contents: read`); no
+  secret reaches them.
+- GitHub's own token may not push or merge a change to `.github/workflows`.
+  A `QUEUE_TOKEN` secret (a fine-grained token for this repository only:
+  contents, pull requests and workflows, read and write) lets the queue take
+  those too; it is used only to push queue branches and to merge, and its
+  merges start main's push runs themselves. Without it the queue takes such
+  a pull request out, saying so, and the owner merges it past protection
+  the old way: up to date with main, every gate green on it.
+- The release train (`.github/release/gate.py`) counts only push runs on
+  main: a dispatch's inputs are chosen by whoever dispatches it. Merges by
+  GitHub's own token start no push runs, so without `QUEUE_TOKEN` a commit
+  the queue merged is never released; the next merge with push runs (by
+  `QUEUE_TOKEN` or the owner) releases everything before it.
+
+What the queue checks, so that nothing but its own runs passes a tree:
+
+- Its runs: named by GitHub's dispatch answer, then each read back from
+  GitHub (workflow, branch, commit, event, dispatcher, base in its run name,
+  repository) before it counts, and the gate check bound to that run's
+  suite. Forged `queue-runs` records, runs dispatched by hand or by another
+  workflow with another base, and runs found on the branch are ignored.
+- Proofs (`.github/proven.py`): only from a successful `app.yml` run on main
+  or on a queue branch dispatched by GitHub Actions' own token, whose commit
+  is that tree. An artifact of the name from any other run proves nothing.
+- The merge: main with the head, and then main itself, must be the tested
+  tree; otherwise nothing merges, or the queue stops at `queue/stop`.
+
+What a same-repository branch can still do, and why that is no weaker than
+before the queue:
+
+- A branch's own `pull_request` runs use the branch's own workflow files,
+  and GitHub lets those ask for write permissions on a branch of this
+  repository (not a fork's), the default notwithstanding. Such a workflow
+  could post a green `queue-tested` (or any check) from GitHub Actions on
+  its own head, or dispatch a run with the right base. Before the queue the
+  same branch could make its gates pass by editing them. Either way it is a
+  change to `.github/workflows` in the pull request's own diff, in plain
+  sight, by the owner's own agents; the gates guard against mistakes, not
+  against the owner.
+- A dispatched run with the right base on the right commit is a genuine run
+  of that combination's own workflows: if it counted, it would test the
+  same tree the same way. It does not count anyway: the dispatcher must be
+  the queue's.
+- Closing the first gap needs `queue-tested` from an identity no workflow
+  on a branch can hold: a GitHub App of our own whose key is kept in an
+  environment open to main only, with main's protection pinning that app.
+  Not built: a new GitHub App is David's decision.
+- The owner, an administrator, can merge past protection; that is outside
+  what the queue guards.
 
 ## VM tests of this repository
 

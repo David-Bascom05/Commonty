@@ -518,6 +518,73 @@ once; each service says what its rungs mean and checks them at its edge.
   set reads what came before, through the epoch chain. Lowering a rung without losing Read changes no keys: writes are
   checked against the signed access record, not against keys.
 
+## Declared accounts
+
+Decided with David 2026-12-20. An account the fleet's config declares joins
+without an invite: today the `test` kind, the account agents check app
+builds with ([test account](../internal/test-account.md)); a resettable
+public demo account is meant to be another kind of the same mechanism.
+
+- `fleet/accounts.json`, committed beside fleet.json, lists them: the
+  fleet's key, a serial, and for each its kind, its username, its key
+  (`account`) and the
+  bytes of files it may keep. `fleet/accounts.json.sig` is the file's SSH
+  signature by a release key under its own namespace,
+  `commonty-declared-accounts` (`commonty account declare`, `undeclare`).
+- `commonty account publish-declared` puts the file and its signature, as
+  committed, into the users log as one `declare` record. Every reader of the
+  log (the Worker, devices, boxes, the controller) checks the signature
+  against fleet.json's admin keys (the keys every reader already trusts for
+  the log's first invite), the serial against the last, and the rules below,
+  on its own replay (`core/accounts/worker/src/declared.rs`). Every admin key
+  must be a release key (the `fleet-keys` check; today both lists are the
+  same two keys), and `declare` signs only with a key in both.
+- The key is an invite's key: `declare` makes an invite code and writes it to
+  a file of its own, never printed. Sign-up is the app's own, with that code;
+  a declared key may claim only its declared name.
+- Visible: the log names the kind, so every device sees it; the admin page
+  shows it as Test and offers Remove.
+- Restricted: a declared account never invites (members, guests or invite
+  requests), renames, founds an organisation or becomes an admin; admins'
+  checks of box ownership refuse a record naming it, and its app adds no
+  box; its storage is the declared allowance, which its app enforces
+  (fleet-wide limits are not enforced by boxes for anyone yet, Storage
+  limits). It reads only what is shared with it, as any member.
+- Removable: an admin removes it from the app at once (a names-log
+  removal: the name stays held). A later file that leaves it out ends it the
+  same way when published; one never signed up loses its way in.
+
+Threats, each with its test in `core/accounts/worker/tests/declared.rs`:
+
+- A forged declaration (another key, the users log's own namespace, text
+  changed after signing, another fleet, an Ed25519 record in its place):
+  refused (`a_forged_declaration_is_refused`).
+- A replayed or older declaration, to undo an end: the serial must grow
+  (`a_replayed_or_older_declaration_is_refused`).
+- A declaration removed, then added again (the same key, or the name for a
+  new key): an ended key never returns and a declared name stays its key's
+  (`a_declaration_removed_then_added_again_does_not_come_back`,
+  `a_declaration_ended_before_sign_up_takes_its_way_in_away`).
+- A test account trying to invite, ask for invites, invite guests, rename,
+  found an organisation, propose an admin or be made one: refused, and a
+  log that holds such a record does not replay
+  (`a_test_account_cannot_invite_become_admin_or_grow`).
+- A test account adding a box: its ownership record does not check out
+  (`a_test_account_owns_no_box`).
+- Name squatting: nobody else holds, claims or renames to a declared name;
+  a declared key takes no other name; a name or key already in use, or held
+  for 30 minutes by another invite, is never declared
+  (`nobody_squats_a_declared_name`).
+- A declared account becoming the fleet's owner: refused before the first
+  account (`a_declaration_before_the_owner_is_refused`).
+- An admin's removal undone by a later file still listing it: it stays
+  removed (`the_owner_removes_a_test_account_at_any_time`).
+
+What this does not add: the release keys already sign every app and box
+release, which can change any rule; a declaration grants them nothing they
+could not ship. Readers built before `declare` existed refuse a log holding
+one, so the app and boxes that know it go out before the first is published.
+
 ## Organisations
 
 - Anyone with an account can create an organisation. An organisation is an

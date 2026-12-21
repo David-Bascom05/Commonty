@@ -1382,6 +1382,7 @@ dependencies = [
  "hex",
  "image",
  "jni 0.21.1",
+ "libc",
  "minisign",
  "ndk-context",
  "num-bigint 0.5.1",
@@ -1467,6 +1468,7 @@ dependencies = [
  "tss-esapi",
  "windows",
  "windows-future",
+ "zbus",
  "zeroize",
  "zvariant",
 ]
@@ -2027,6 +2029,7 @@ dependencies = [
  "ssh-key",
  "tempfile",
  "windows-sys 0.61.2",
+ "zeroize",
  "zstd",
 ]
 
