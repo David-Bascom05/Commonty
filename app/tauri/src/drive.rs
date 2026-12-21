@@ -339,7 +339,12 @@ impl Device {
             #[cfg(windows)]
             Action::Answer { program, delete, upto } => windows::answer(&program, delete, upto),
             #[cfg(not(any(target_os = "linux", windows)))]
-            Action::Status | Action::Answer { .. } => Ok(json!({ "on": self.settings().drive, "mounted": false })),
+            Action::Status => Ok(json!({ "on": self.settings().drive, "mounted": false })),
+            #[cfg(not(any(target_os = "linux", windows)))]
+            Action::Answer { program, delete, upto } => {
+                let _ = (program, delete, upto);
+                Ok(json!({ "on": self.settings().drive, "mounted": false }))
+            }
         }
     }
 }
