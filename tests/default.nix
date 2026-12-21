@@ -623,6 +623,10 @@ in
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
+  # device backups' engine: snapshots, trees, image streams, used-block maps
+  # checked against each filesystem's own tools, retention, checks, the erase
+  # permit (docs/design/device-backups.md)
+  backup = pkgs.callPackage ../core/backup/package.nix { runTests = true; };
 
   # accounts: the core's unit and property tests, the Worker's logic, the client
   accounts = pkgs.callPackage ../core/accounts/package.nix { runTests = true; };
