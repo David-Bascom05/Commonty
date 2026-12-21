@@ -14,6 +14,8 @@ pub struct Server {
     pub port: u16,
     pub cache_prompt: bool,
     pub n_probs: usize,
+    /// send the grammar (the protocol also runs without it)
+    pub grammar: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -35,7 +37,7 @@ impl Server {
             // the prompt holds a member's screen: the benchmark never sends it off the machine
             return Err("the server must be on this machine (127.0.0.1)".into());
         }
-        Ok(Server { host: host.into(), port: port.parse().map_err(|_| "bad port")?, cache_prompt: true, n_probs: 5 })
+        Ok(Server { host: host.into(), port: port.parse().map_err(|_| "bad port")?, cache_prompt: true, n_probs: 5, grammar: true })
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Vec<u8>, String> {
@@ -60,7 +62,7 @@ impl Server {
             "prompt": prompt, "temperature": 0, "seed": seed, "n_predict": n_predict,
             "cache_prompt": self.cache_prompt, "n_probs": self.n_probs, "stream": false
         });
-        if !grammar.is_empty() {
+        if self.grammar && !grammar.is_empty() {
             body["grammar"] = Value::String(grammar.to_string());
         }
         let raw = self.post("/completion", &body)?;
