@@ -167,6 +167,9 @@ pub(crate) fn root_id(account: &str) -> String {
 /// app's icon, files on demand (partial hydration), every placeholder made
 /// by the app (full population), pins allowed
 pub(crate) fn register(root: &Path, id: &str, name: &str, icon: &str) -> Result<(), String> {
+    // one registration at a time: Explorer's list of sync roots is one
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let e = |e: windows::core::Error| e.to_string();
     let folder = StorageFolder::GetFolderFromPathAsync(&wide(root)).map_err(e)?.join().map_err(e)?;
     let info = StorageProviderSyncRootInfo::new().map_err(e)?;
@@ -228,7 +231,12 @@ static CALLBACKS: [CF_CALLBACK_REGISTRATION; 6] = [
 
 /// The callbacks connected for a registered sync root
 pub(crate) fn connect(root: &Path, cb: Arc<dyn Callbacks>) -> Result<Connection, String> {
-    let ctx = Box::into_raw(Box::new(Ctx { cb, root: root.to_string_lossy().into_owned() }));
+    // the filter names paths in full, never by a short (8.3) name: the root
+    // is compared in the same form
+    let long = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let long = long.to_string_lossy();
+    let long = long.strip_prefix(r"\\?\").unwrap_or(&long).to_string();
+    let ctx = Box::into_raw(Box::new(Ctx { cb, root: long }));
     let flags = CF_CONNECT_FLAG_REQUIRE_PROCESS_INFO | CF_CONNECT_FLAG_REQUIRE_FULL_FILE_PATH;
     match unsafe { CfConnectSyncRoot(&wide(root), CALLBACKS.as_ptr(), Some(ctx as *const c_void), flags) } {
         Ok(key) => Ok(Connection { key, ctx }),
