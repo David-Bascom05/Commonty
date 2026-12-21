@@ -20,6 +20,8 @@ pattern = re.compile(b"|".join(PATTERNS))
 # the scan finds what it looks for (a block made here, so no key is written in the repository)
 assert pattern.search(b"-----BEGIN " + b"PRIVATE KEY-----\n" + b"A" * 70 + b"\n-----END " + b"PRIVATE KEY-----\n")
 assert not pattern.search(b"-----BEGIN " + b"PRIVATE KEY-----\x00")
+# GnuTLS carries its FIPS self-tests' known-answer keys, published in its source: nobody's
+PUBLIC_TEST_KEYS = re.compile(r"-gnutls-[0-9.]+/lib/libgnutls\.so[0-9.]*$")
 NAMES = re.compile(r"(^|/)(ssh_host_[a-z0-9]+_key|authorized_keys|commonty-ticket|device-key|recovery-pending|shadow)$")
 
 # the fleet's secret files, and each line of them long enough to be a value
@@ -43,9 +45,11 @@ for top in (stick, store):
             if NAMES.search(rel):
                 bad.append(f"{rel}: a file of that name")
             data = open(path, "rb").read()
-            m = pattern.search(data)
-            if m:
-                bad.append(f"{rel}: {m.group(0).decode(errors='replace')}")
+            for m in pattern.finditer(data):
+                if m.group(0).startswith(b"-----BEGIN PRIVATE KEY") and PUBLIC_TEST_KEYS.search(rel):
+                    continue
+                bad.append(f"{rel}: {m.group(0)[:40].decode(errors='replace')}")
+                break
             if hashlib.sha256(data).hexdigest() in secret_hashes:
                 bad.append(f"{rel}: a copy of a fleet secret")
 
