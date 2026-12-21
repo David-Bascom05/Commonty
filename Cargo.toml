@@ -50,6 +50,7 @@ members = [
     "core/updates/core",
     "core/updates/provenance",
     "app/core",
+    "app/backup",
     "app/keystore",
     "app/authn",
     "app/tauri",

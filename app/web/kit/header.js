@@ -34,7 +34,7 @@ class Header extends Kit {
         this.searchField.focus();
       } }, icon("search", 22));
     const item = (label, name) => el("button", { type: "button", role: "menuitem", text: label, onclick: () => { this.close(); fire(name); } });
-    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), item("Lock", "lock"));
+    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), item("Backups", "backups"), item("Lock", "lock"));
     this.meButton = el("button", { type: "button", className: "me", ariaLabel: this.opt("name", "Account"), ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });

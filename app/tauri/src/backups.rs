@@ -1,0 +1,751 @@
+//! Device backups in the app (docs/design/device-backups.md): the window's
+//! `backups` command, the running backup and its progress events, folder
+//! backups and restores, the schedule. The page draws from what this device
+//! holds (`view` answers from memory and starts a fresh read behind it, told
+//! by `commonty-backups` when done); a running backup never holds the window
+//! or the storage client: the client is lent for one step at a time
+//! (app/backup's store) and handed back between.
+use crate::device::Device;
+use commonty_app_backup::engine::snapshot::{self as snap, Snapshot};
+use commonty_app_backup::engine::store::BackupStore;
+use commonty_app_backup::folders::{self, Plan};
+use commonty_app_backup::progress::{mono, Progress};
+use commonty_app_backup::schedule::{self, Power, Start};
+use commonty_app_backup::settings::{self, DeviceInfo, Shared};
+use commonty_app_backup::store::{backup_id, ClientStore, Lend};
+use commonty_app_backup::{restore, view};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use tauri::Manager;
+
+// how often the schedule is looked at while unlocked
+pub(crate) const EVERY: std::time::Duration = std::time::Duration::from_secs(300);
+// files searched for at most, per search
+const SEARCH_MOST: usize = 200;
+
+struct Job {
+    kind: &'static str,
+    progress: Arc<Progress>,
+    // stops a commit still waiting on its last bundles
+    halt: Arc<AtomicBool>,
+    // how it ended: done (the backup's id and what it left out) or the error
+    ended: Option<Result<(String, Vec<(String, String)>), String>>,
+}
+
+#[derive(Default)]
+struct Cache {
+    me: Option<String>,
+    shared: Shared,
+    // committed backups as the table shows them, by id
+    rows: BTreeMap<String, Value>,
+    deleted: Vec<Value>,
+    // (id, name, retired) of every device the account has known
+    devices: Vec<(String, String, bool)>,
+    usage: Option<(u64, u64)>,
+    reading: bool,
+}
+
+fn job() -> &'static Mutex<Option<Job>> {
+    static J: std::sync::OnceLock<Mutex<Option<Job>>> = std::sync::OnceLock::new();
+    J.get_or_init(Default::default)
+}
+
+fn cache() -> &'static Mutex<Cache> {
+    static C: std::sync::OnceLock<Mutex<Cache>> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn tell(app: &tauri::AppHandle, event: &str, detail: &Value) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.eval(format!("window.dispatchEvent(new CustomEvent({event:?}, {{ detail: {detail} }}));"));
+    }
+}
+
+fn lend(app: &tauri::AppHandle) -> Lend {
+    let h = app.clone();
+    Arc::new(move |f: &mut dyn FnMut(&mut commonty_storage::client::Client)| {
+        h.state::<Device>().with_client_lent(|c| {
+            f(c);
+            Ok(())
+        })
+    })
+}
+
+fn system() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "macos",
+        "windows" => "windows",
+        "android" => "android",
+        _ => "linux",
+    }
+}
+
+fn meta() -> String {
+    match system() {
+        "linux" => std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())))
+            .unwrap_or_else(|| "Linux".into()),
+        "macos" => "macOS".into(),
+        "windows" => "Windows".into(),
+        _ => "Android".into(),
+    }
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+// The shared settings, read from the space
+fn read_shared(c: &commonty_storage::client::Client) -> Shared {
+    c.get(settings::PATH).map(|b| Shared::parse(&b)).unwrap_or_default()
+}
+
+impl Device {
+    /// The window's `backups` command
+    pub fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
+        self.unlocked_now()?;
+        match action["do"].as_str().unwrap_or_default() {
+            "view" => {
+                refresh_behind(app);
+                Ok(self.backups_view())
+            }
+            "estimate" => self.backups_estimate(),
+            "start" => self.backups_start(app, action["confirm"] == true, false),
+            "pause" => set_flag(|p| p.paused.store(true, Relaxed)),
+            "resume" => set_flag(|p| p.paused.store(false, Relaxed)),
+            "cancel" => {
+                if let Some(j) = lock(job()).as_ref() {
+                    j.halt.store(true, Relaxed);
+                }
+                set_flag(|p| p.stop.store(true, Relaxed))?;
+                Ok(json!({ "ok": true }))
+            }
+            "dismiss" => {
+                let mut j = lock(job());
+                if j.as_ref().is_some_and(|j| j.ended.is_some()) {
+                    *j = None;
+                }
+                Ok(self.backups_view())
+            }
+            "browse" => self.backups_browse(app, action),
+            "search" => self.backups_search(app, action),
+            "versions" => self.backups_versions(app, action),
+            "restore" => self.backups_restore(app, action),
+            "phone" => {
+                let (store, s) = open_backup(app, action["id"].as_str().unwrap_or_default())?;
+                let cat = action["cat"].as_str().unwrap_or("messages");
+                Ok(json!({ "counts": view::phone_counts(&s), "items": view::phone_category(&store, &s, cat).map_err(err)? }))
+            }
+            "delete" => {
+                let id = parse_id(action["id"].as_str().unwrap_or_default())?;
+                self.with_client_lent(|c| c.backup_delete(&id, &id.to_string()).map_err(err))?;
+                after_change(app);
+                Ok(self.backups_view())
+            }
+            "undelete" => {
+                let id = parse_id(action["id"].as_str().unwrap_or_default())?;
+                self.with_client_lent(|c| c.backup_undelete(&id).map_err(err))?;
+                after_change(app);
+                Ok(self.backups_view())
+            }
+            "pin" => {
+                let id = action["id"].as_str().unwrap_or_default().to_string();
+                parse_id(&id)?;
+                let on = action["on"] == true;
+                self.write_shared(|s| {
+                    if on {
+                        s.pinned.insert(id.clone());
+                    } else {
+                        s.pinned.remove(&id);
+                    }
+                    Ok(())
+                })?;
+                if let Some(r) = lock(cache()).rows.get_mut(&id) {
+                    r["pinned"] = json!(on);
+                }
+                Ok(self.backups_view())
+            }
+            "settings" => {
+                let device = action["device"].as_str().unwrap_or_default().to_string();
+                let change: settings::Change = serde_json::from_value(action["change"].clone()).map_err(|_| "not a settings change")?;
+                self.write_shared(|s| settings::apply(s, &device, &change))?;
+                Ok(self.backups_view())
+            }
+            #[cfg(desktop)]
+            "addFolders" => {
+                use tauri_plugin_dialog::DialogExt;
+                let picked = app.dialog().file().set_title("Folders to back up").blocking_pick_folders().unwrap_or_default();
+                let paths: Vec<PathBuf> = picked.into_iter().filter_map(|p| p.into_path().ok()).collect();
+                if paths.is_empty() {
+                    return Ok(self.backups_view());
+                }
+                let me = self.backup_me()?;
+                self.write_shared(|s| settings::add_folders(s, &me, &paths))?;
+                Ok(self.backups_view())
+            }
+            other => Err(format!("{other:?}: not a backups action")),
+        }
+    }
+
+    fn backup_me(&self) -> Result<String, String> {
+        if let Some(me) = lock(cache()).me.clone() {
+            return Ok(me);
+        }
+        let me = self.with_client_lent(|c| {
+            c.devices().into_iter().find(|d| d.3).map(|d| format!("{:016x}", d.0)).ok_or_else(|| "this device is not in the account".to_string())
+        })?;
+        lock(cache()).me = Some(me.clone());
+        Ok(me)
+    }
+
+    // read, change and write the shared settings in one step with the client
+    fn write_shared(&self, f: impl FnOnce(&mut Shared) -> Result<(), String>) -> Result<(), String> {
+        let shared = self.with_client_lent(|c| {
+            let mut s = read_shared(c);
+            f(&mut s)?;
+            c.put(settings::PATH, &s.bytes()).map_err(err)?;
+            Ok(s)
+        })?;
+        lock(cache()).shared = shared;
+        Ok(())
+    }
+
+    fn backups_view(&self) -> Value {
+        let c = lock(cache());
+        let me = c.me.clone().unwrap_or_default();
+        let mut ids: Vec<String> = c.devices.iter().map(|d| d.0.clone()).collect();
+        for id in c.shared.devices.keys().chain(c.rows.values().filter_map(|r| r["device"].as_str().map(String::from)).collect::<Vec<_>>().iter()) {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        let devices: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                let info = c.shared.devices.get(id).cloned().unwrap_or_default();
+                let known = c.devices.iter().find(|d| &d.0 == id);
+                let name = if info.name.is_empty() { known.map(|d| d.1.clone()).unwrap_or_else(|| id.clone()) } else { info.name.clone() };
+                let mut backups: Vec<&Value> = c.rows.values().filter(|r| r["device"] == id.as_str()).collect();
+                backups.sort_by_key(|r| std::cmp::Reverse(r["time"].as_u64()));
+                json!({
+                    "id": id, "name": name, "kind": info.kind, "system": info.system, "meta": info.meta,
+                    "here": *id == me, "old": known.is_none_or(|d| d.2),
+                    "folders": info.folders, "schedule": info.schedule, "keep": settings::KINDS.iter().map(|k| (k.to_string(), json!(c.shared.keep(id, k)))).collect::<serde_json::Map<_, _>>(),
+                    "backups": backups,
+                })
+            })
+            .collect();
+        let j = lock(job());
+        json!({
+            "me": me,
+            "system": system(),
+            "devices": devices,
+            "deleted": c.deleted,
+            "usage": c.usage.map(|(used, limit)| json!({ "used": used, "limit": limit })),
+            "job": j.as_ref().map(job_view),
+            "reading": c.reading,
+        })
+    }
+
+    fn folder_plan(&self) -> Result<Plan, String> {
+        let me = self.backup_me()?;
+        let folders: Vec<PathBuf> = lock(cache()).shared.devices.get(&me).map(|d| d.folders.iter().map(PathBuf::from).collect()).unwrap_or_default();
+        let folders = if folders.is_empty() { home().into_iter().collect() } else { folders };
+        Ok(Plan { folders, exclude: vec![self.dir.clone()], mac: system() == "macos", home: home() })
+    }
+
+    // the size first: what the chosen folders hold and what a backup takes
+    fn backups_estimate(&self) -> Result<Value, String> {
+        let plan = self.folder_plan()?;
+        let scanned = folders::scan(&plan, &Progress::default());
+        let sample = folders::sample(&scanned, commonty_app_backup::engine::estimate::SAMPLE_BYTES);
+        let pieces: Vec<&[u8]> = sample.chunks(commonty_app_backup::engine::estimate::SAMPLE_PIECE as usize).collect();
+        let ratio = if pieces.is_empty() { 1.0 } else { commonty_app_backup::engine::estimate::compression_ratio(&pieces) };
+        let factor = self.with_client_lent(|c| Ok(c.backup_estimate(1 << 20, &[], &Default::default())))?;
+        let usage = self.storage_usage().ok().map(|u| (u.used, u.limit));
+        if let Some(u) = usage {
+            lock(cache()).usage = Some(u);
+        }
+        let (used, limit) = usage.unwrap_or((0, 0));
+        let likely = (scanned.bytes as f64 * ratio).ceil() as u64;
+        let takes = (likely as u128 * factor.on_boxes.max(1) as u128 / factor.stored.max(1) as u128) as u64;
+        let free = limit.saturating_sub(used);
+        Ok(json!({
+            "folders": plan.folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>(),
+            "files": scanned.files, "used": scanned.bytes, "likely": likely, "takes": takes,
+            "stored": used, "limit": limit, "short": takes.saturating_sub(free), "leftAfter": free.saturating_sub(takes),
+            "unreadable": scanned.unreadable.len(),
+            "fullDiskAccess": system() == "macos" && !scanned.unreadable.is_empty(),
+        }))
+    }
+
+    fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String> {
+        if lock(job()).as_ref().is_some_and(|j| j.ended.is_none()) {
+            return Err("a backup is already running".into());
+        }
+        match schedule::may_start(&power(), scheduled) {
+            Start::Go => {}
+            Start::Ask(q) if !confirmed => return Ok(json!({ "ask": q })),
+            Start::Ask(_) => {}
+            Start::Wait(why) => return Err(format!("Not now: {why}")),
+        }
+        let plan = self.folder_plan()?;
+        let me = self.backup_me()?;
+        let progress = Arc::new(Progress::default());
+        let halt = Arc::new(AtomicBool::new(false));
+        *lock(job()) = Some(Job { kind: "folders", progress: progress.clone(), halt: halt.clone(), ended: None });
+        let parent_id = lock(cache())
+            .rows
+            .values()
+            .filter(|r| r["device"] == me.as_str() && r["kind"] == "folders")
+            .max_by_key(|r| r["time"].as_u64())
+            .and_then(|r| r["id"].as_str().map(String::from));
+        let h = app.clone();
+        std::thread::spawn(move || {
+            let ended = run_folders(&h, &me, &plan, parent_id.as_deref(), !scheduled, &progress, halt);
+            if let Err(e) = &ended {
+                eprintln!("backups: {e}");
+            }
+            if let Some(j) = lock(job()).as_mut() {
+                j.ended = Some(ended);
+            }
+            after_change(&h);
+        });
+        let h = app.clone();
+        std::thread::spawn(move || ticker(&h));
+        Ok(self.backups_view())
+    }
+
+    fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String> {
+        let (store, s) = open_backup(app, a["id"].as_str().unwrap_or_default())?;
+        let names = names_of(&a["names"]);
+        let Some(i) = a["root"].as_u64() else {
+            let roots: Vec<Value> = s.roots.iter().enumerate().map(|(i, r)| json!({ "root": i, "path": String::from_utf8_lossy(&r.path), "files": r.files, "bytes": r.bytes })).collect();
+            return Ok(json!({ "roots": roots, "kind": view::kind_name(s.kind) }));
+        };
+        let root = s.roots.get(i as usize).ok_or("no such folder in this backup")?;
+        let list = folders::list_dir(&store, root, &names).map_err(err)?;
+        Ok(json!({ "entries": view::listing(list) }))
+    }
+
+    fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String> {
+        let device = a["device"].as_str().unwrap_or_default();
+        let q = a["q"].as_str().unwrap_or_default().trim();
+        if q.is_empty() {
+            return Ok(json!({ "hits": [] }));
+        }
+        let ids = backups_of(device);
+        let mut hits = Vec::new();
+        for id in ids.iter().take(10) {
+            let (store, s) = open_backup(app, id)?;
+            for mut h in view::search(&store, &s, q, SEARCH_MOST).map_err(err)? {
+                h["id"] = json!(id);
+                h["path"] = json!(format!("{}/{}", String::from_utf8_lossy(&s.roots[h["root"].as_u64().unwrap_or(0) as usize].path).trim_end_matches('/'), h["names"].as_array().map(|n| n.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("/")).unwrap_or_default()));
+                hits.push(h);
+            }
+            if hits.len() >= SEARCH_MOST {
+                break;
+            }
+        }
+        Ok(json!({ "hits": hits }))
+    }
+
+    fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String> {
+        let (_, here) = open_backup(app, a["id"].as_str().unwrap_or_default())?;
+        let root = here.roots.get(a["root"].as_u64().unwrap_or(0) as usize).ok_or("no such folder")?.path.clone();
+        let names = names_of(&a["names"]);
+        let mut out = Vec::new();
+        for id in backups_of(&here.device) {
+            let Ok((store, s)) = open_backup(app, &id) else { continue };
+            let Some(r) = s.roots.iter().position(|r| r.path == root) else { continue };
+            if let Ok(Some(e)) = folders::find(&store, &s.roots[r], &names) {
+                out.push(json!({ "id": id, "root": r, "time": s.time.parse::<u64>().unwrap_or(0), "size": e.size, "mtime": e.mtime_ns / 1_000_000_000 }));
+            }
+        }
+        Ok(json!({ "versions": out }))
+    }
+
+    fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String> {
+        let (store, s) = open_backup(app, a["id"].as_str().unwrap_or_default())?;
+        let root = s.roots.get(a["root"].as_u64().unwrap_or(0) as usize).ok_or("no such folder")?;
+        let picks: Vec<Vec<Vec<u8>>> = a["picks"].as_array().map(|p| p.iter().map(names_of).collect()).unwrap_or_default();
+        if picks.is_empty() {
+            return Err("pick a file or folder".into());
+        }
+        let mut done = restore::Restored::default();
+        match a["to"].as_str().unwrap_or_default() {
+            "origin" => {
+                if s.device != self.backup_me()? {
+                    return Err("only on the device it came from".into());
+                }
+                for p in &picks {
+                    let e = folders::find(&store, root, p).map_err(err)?.ok_or("not in this backup")?;
+                    let (dir, name) = restore::origin(&root.path, p).map_err(err)?;
+                    restore::restore_entry(&store, &e, &dir, &name, &mut done).map_err(err)?;
+                }
+            }
+            #[cfg(desktop)]
+            "folder" => {
+                use tauri_plugin_dialog::DialogExt;
+                let Some(dir) = app.dialog().file().set_title("Save to folder").blocking_pick_folder().and_then(|p| p.into_path().ok()) else {
+                    return Ok(json!({ "cancelled": true }));
+                };
+                for p in &picks {
+                    let e = folders::find(&store, root, p).map_err(err)?.ok_or("not in this backup")?;
+                    let name = restore::free_name(&dir, p.last().ok_or("pick a file")?);
+                    restore::restore_entry(&store, &e, &dir, &name, &mut done).map_err(err)?;
+                }
+                return Ok(json!({ "files": done.files, "bytes": done.bytes, "skipped": done.skipped.len(), "where": dir.display().to_string() }));
+            }
+            "files" => {
+                // into Files under "Restored": a file of the member's own
+                // chunks stores no bytes again (dedup in the space)
+                for p in &picks {
+                    let e = folders::find(&store, root, p).map_err(err)?.ok_or("not in this backup")?;
+                    self.save_to_files(&store, &e, "Restored", &mut done)?;
+                }
+            }
+            _ => return Err("restore where?".into()),
+        }
+        Ok(json!({ "files": done.files, "bytes": done.bytes, "skipped": done.skipped.len() }))
+    }
+
+    fn save_to_files(&self, store: &ClientStore, e: &commonty_app_backup::engine::tree::Entry, dir: &str, done: &mut restore::Restored) -> Result<(), String> {
+        use commonty_app_backup::engine::tree::{read_tree, Content, Kind};
+        commonty_app_backup::engine::paths::check_name(&e.name).map_err(err)?;
+        let path = format!("{dir}/{}", String::from_utf8_lossy(&e.name));
+        match (&e.kind, &e.content) {
+            (Kind::File, _) => {
+                let mut bytes = Vec::with_capacity(e.size as usize);
+                if matches!(e.content, Content::Chunks(_)) {
+                    commonty_app_backup::engine::tree::read_file(store, e, &mut bytes).map_err(err)?;
+                }
+                self.with_client_lent(|c| c.put(&path, &bytes).map(|_| ()).map_err(err))?;
+                done.files += 1;
+                done.bytes += e.size;
+            }
+            (Kind::Dir, Content::Tree(refs)) => {
+                for c in read_tree(store, refs).map_err(err)? {
+                    self.save_to_files(store, &c, &path, done)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The schedule, looked at every few minutes while unlocked: a due
+    /// scheduled backup starts when the machine is on power and not metered
+    pub(crate) fn backups_tick(&self, app: &tauri::AppHandle) {
+        if self.unlocked_now().is_err() || system() == "android" {
+            return;
+        }
+        let Ok(me) = self.backup_me() else { return };
+        refresh(app);
+        let info = lock(cache()).shared.devices.get(&me).cloned();
+        let Some(info) = info else { return };
+        let Some(slot) = schedule::due(&info.schedule, info.last_scheduled, crate::device::now()) else { return };
+        if self.backups_start(app, false, true).is_ok() {
+            let _ = self.write_shared(|s| {
+                if let Some(d) = s.devices.get_mut(&me) {
+                    d.last_scheduled = slot;
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+fn names_of(v: &Value) -> Vec<Vec<u8>> {
+    v.as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(|s| s.as_bytes().to_vec())).collect()).unwrap_or_default()
+}
+
+fn parse_id(id: &str) -> Result<commonty_storage::backup::BackupId, String> {
+    let (d, t) = id.split_once('/').ok_or("not a backup")?;
+    backup_id(d, t).map_err(err)
+}
+
+fn backups_of(device: &str) -> Vec<String> {
+    let c = lock(cache());
+    let mut v: Vec<(u64, String)> = c.rows.values().filter(|r| r["device"] == device).filter_map(|r| Some((r["time"].as_u64()?, r["id"].as_str()?.to_string()))).collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.0));
+    v.into_iter().map(|x| x.1).collect()
+}
+
+// a committed backup's record, and a store that can read its chunks
+fn open_backup(app: &tauri::AppHandle, id: &str) -> Result<(ClientStore, Snapshot), String> {
+    let bid = parse_id(id)?;
+    let store = ClientStore::new(lend(app));
+    store.open(&bid).map_err(err)?;
+    let s = snap::load(&store, &bid.device, &bid.time.to_string()).map_err(err)?;
+    Ok((store, s))
+}
+
+fn set_flag(f: impl FnOnce(&Progress)) -> Result<Value, String> {
+    let j = lock(job());
+    let j = j.as_ref().filter(|j| j.ended.is_none()).ok_or("no backup is running")?;
+    f(&j.progress);
+    Ok(job_view(j))
+}
+
+fn job_view(j: &Job) -> Value {
+    let mut v = j.progress.view(j.kind);
+    match &j.ended {
+        None => {}
+        Some(Ok((id, skipped))) => {
+            v["done"] = json!(id);
+            v["skipped"] = json!(skipped.iter().take(50).map(|(p, w)| json!({ "path": p, "why": w })).collect::<Vec<_>>());
+        }
+        Some(Err(e)) => v["failed"] = json!(e),
+    }
+    v
+}
+
+// once a second while a backup runs: the speeds, the battery, the page told
+fn ticker(app: &tauri::AppHandle) {
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let view = {
+            let j = lock(job());
+            let Some(j) = j.as_ref() else { return };
+            j.progress.tick(mono());
+            j.progress.power_paused.store(schedule::must_pause(&power()), Relaxed);
+            let v = job_view(j);
+            if j.ended.is_some() {
+                tell(app, "commonty-backup", &v);
+                return;
+            }
+            v
+        };
+        tell(app, "commonty-backup", &view);
+    }
+}
+
+fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&str>, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>) -> Result<(String, Vec<(String, String)>), String> {
+    progress.set_phase(0);
+    let scanned = folders::scan(plan, progress);
+    if progress.stop.load(Relaxed) {
+        return Err("Stopped".into());
+    }
+    let mut store = ClientStore::new(lend(app));
+    store.stop = halt;
+    let parent = match parent {
+        Some(id) => {
+            let bid = parse_id(id)?;
+            store.open(&bid).map_err(err)?;
+            snap::load(&store, &bid.device, &bid.time.to_string()).ok()
+        }
+        None => None,
+    };
+    let time = crate::device::now();
+    let out = folders::back_up(&mut store, me, time, &scanned, parent.as_ref(), on_demand, progress).map_err(err)?;
+    let id = format!("{me}/{time}");
+    // the chunks it added, read back from the boxes
+    progress.set_phase(3);
+    let mut s = out.snapshot;
+    let plan_rb = commonty_app_backup::engine::check::plan_for(&s, false);
+    if let Ok(ids) = commonty_app_backup::engine::check::chunks_to_read(&store, &s, plan_rb, parent.as_ref()) {
+        if let Ok(rb) = commonty_app_backup::engine::check::read_back(&store, &ids) {
+            let kind = match plan_rb {
+                commonty_app_backup::engine::check::ReadBackPlan::Full => snap::CheckKind::Full,
+                commonty_app_backup::engine::check::ReadBackPlan::Added => snap::CheckKind::Added,
+            };
+            if let Err(e) = commonty_app_backup::engine::check::record_check(&mut store, &mut s, kind, &rb, crate::device::now()) {
+                eprintln!("backups: the check of {id} was not recorded: {e}");
+            }
+        }
+    }
+    Ok((id, out.skipped))
+}
+
+// what the page shows read again behind it, then the page told
+fn refresh_behind(app: &tauri::AppHandle) {
+    {
+        let mut c = lock(cache());
+        if c.reading {
+            return;
+        }
+        c.reading = true;
+    }
+    let h = app.clone();
+    std::thread::spawn(move || {
+        refresh(&h);
+        tell(&h, "commonty-backups", &json!({}));
+    });
+}
+
+fn after_change(app: &tauri::AppHandle) {
+    lock(cache()).reading = false;
+    refresh_behind(app);
+}
+
+fn refresh(app: &tauri::AppHandle) {
+    let device = app.state::<Device>();
+    let read = device.with_client_lent(|c| {
+        let devices: Vec<(String, String, bool)> = c.devices().into_iter().map(|d| (format!("{:016x}", d.0), d.1, d.2)).collect();
+        let me = c.devices().into_iter().find(|d| d.3).map(|d| format!("{:016x}", d.0));
+        let mut shared = read_shared(c);
+        // this device says what it is, once and when that changes
+        if let Some(me) = &me {
+            let name = devices.iter().find(|d| &d.0 == me).map(|d| d.1.clone()).unwrap_or_default();
+            let kind = if system() == "android" { "phone" } else { "computer" };
+            let info = shared.devices.entry(me.clone()).or_insert_with(DeviceInfo::default);
+            if info.name != name || info.kind != kind || info.system != system() || info.meta != meta() {
+                (info.name, info.kind, info.system, info.meta) = (name, kind.into(), system().into(), meta());
+                if let Err(e) = c.put(settings::PATH, &shared.bytes()) {
+                    eprintln!("backups: this device's line not saved: {e}");
+                }
+            }
+        }
+        Ok((devices, me, shared, c.backup_list(), c.backup_deleted()))
+    });
+    let Ok((devices, me, shared, listed, deleted)) = read else {
+        lock(cache()).reading = false;
+        return;
+    };
+    {
+        let mut c = lock(cache());
+        c.devices = devices;
+        c.me = me;
+        c.shared = shared.clone();
+        let live: std::collections::HashSet<String> = listed.iter().map(|e| e.id.to_string()).collect();
+        c.rows.retain(|k, _| live.contains(k));
+    }
+    let store = ClientStore::new(lend(app));
+    for e in &listed {
+        let id = e.id.to_string();
+        if lock(cache()).rows.contains_key(&id) {
+            continue;
+        }
+        let bid = e.id.clone();
+        let rec = store.with(|c| c.backup_get(&bid));
+        let Ok(rec) = rec else { continue };
+        let s = store.get_record(&e.id.device, &e.id.time.to_string()).ok().and_then(|b| Snapshot::decode(&b).ok());
+        let Some(s) = s else { continue };
+        let row = view::row(&id, &s, rec.bytes, shared.is_pinned(&id), None);
+        lock(cache()).rows.insert(id, row);
+    }
+    // what deleting each would free, newest first, a few at a time
+    for e in listed.iter().take(20) {
+        let id = e.id.to_string();
+        if lock(cache()).rows.get(&id).is_some_and(|r| r["frees"].is_u64()) {
+            continue;
+        }
+        let bid = e.id.clone();
+        if let Ok(size) = store.with(|c| c.backup_size(&bid)) {
+            if let Some(r) = lock(cache()).rows.get_mut(&id) {
+                r["frees"] = json!(size.freed);
+            }
+        }
+    }
+    let now = crate::device::now();
+    let gone: Vec<Value> = deleted
+        .iter()
+        .map(|e| {
+            let left = e.deleted.unwrap_or(now).saturating_add(commonty_storage::backup::RECENTLY_DELETED).saturating_sub(now);
+            let name = shared.devices.get(&e.id.device).map(|d| d.name.clone()).unwrap_or_else(|| e.id.device.clone());
+            json!({ "id": e.id.to_string(), "device": e.id.device, "name": name, "time": e.id.time, "daysLeft": left.div_ceil(86_400) })
+        })
+        .collect();
+    let usage = device.storage_usage().ok().map(|u| (u.used, u.limit));
+    let mut c = lock(cache());
+    c.deleted = gone;
+    if usage.is_some() {
+        c.usage = usage;
+    }
+    c.reading = false;
+}
+
+// battery and network as the system says
+pub(crate) fn power() -> Power {
+    #[cfg(target_os = "linux")]
+    {
+        linux_power()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        mac_power()
+    }
+    #[cfg(windows)]
+    {
+        windows_power()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        Power::default()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_power() -> Power {
+    let mut p = Power::default();
+    let mut mains = None;
+    if let Ok(dir) = std::fs::read_dir("/sys/class/power_supply") {
+        for e in dir.flatten() {
+            let read = |f: &str| std::fs::read_to_string(e.path().join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
+            match read("type").as_str() {
+                "Mains" => mains = Some(mains.unwrap_or(false) || read("online") == "1"),
+                "Battery" if read("scope") != "Device" => {
+                    p.battery = read("capacity").parse().ok().or(p.battery);
+                    if read("status") == "Discharging" {
+                        p.on_battery = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if mains == Some(true) {
+        p.on_battery = false;
+    }
+    // NetworkManager's metered flag: yes (1) or guessed yes (3)
+    p.metered = (|| -> Option<bool> {
+        let conn = zbus::blocking::Connection::system().ok()?;
+        let proxy = zbus::blocking::Proxy::new(&conn, "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager").ok()?;
+        let m: u32 = proxy.get_property("Metered").ok()?;
+        Some(m == 1 || m == 3)
+    })()
+    .unwrap_or(false);
+    p
+}
+
+#[cfg(target_os = "macos")]
+fn mac_power() -> Power {
+    // pmset's own words: "Now drawing from 'Battery Power'", " 54%;"
+    let out = std::process::Command::new("/usr/bin/pmset").args(["-g", "batt"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let battery = out.split_whitespace().find_map(|w| w.trim_end_matches(';').strip_suffix('%')?.parse().ok());
+    Power { on_battery: out.contains("'Battery Power'"), battery, metered: false }
+}
+
+#[cfg(windows)]
+fn windows_power() -> Power {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s = SYSTEM_POWER_STATUS::default();
+    // SAFETY: a plain out parameter
+    let ok = unsafe { GetSystemPowerStatus(&mut s) }.is_ok();
+    let metered = (|| -> windows::core::Result<bool> {
+        use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
+        let profile = NetworkInformation::GetInternetConnectionProfile()?;
+        let cost = profile.GetConnectionCost()?;
+        let t = cost.NetworkCostType()?;
+        Ok(t == NetworkCostType::Fixed || t == NetworkCostType::Variable || cost.Roaming()? || cost.OverDataLimit()?)
+    })()
+    .unwrap_or(false);
+    Power {
+        on_battery: ok && s.ACLineStatus == 0,
+        battery: (ok && s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent),
+        metered,
+    }
+}
