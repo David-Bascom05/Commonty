@@ -18,6 +18,9 @@
    }
   },
   "ark-survival-ascended": {
+   "auto_stop": {
+    "after_secs": 1800
+   },
    "cores": 4,
    "memory_mib": 16384,
    "ports": {
@@ -28,6 +31,9 @@
    ]
   },
   "ark-survival-evolved": {
+   "auto_stop": {
+    "after_secs": 1800
+   },
    "cores": 4,
    "memory_mib": 16384,
    "ports": {

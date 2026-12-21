@@ -92,10 +92,19 @@ Decided with David 2026-12-06; not implemented yet.
   David): `invite-guest` (a member's, no admin, for the key a link's secret
   makes, open 7 days and only while the member is one), then the guest's
   own claim. A guest's names are linked to no email: the names table marks
-  them, and the mail Worker refuses mail to and from them. A member has at
-  most 20 live guests and open guest invites together, and at most 20 guest
-  accounts made in any 30 days, closed and removed ones counted. `close` is the
+  them, and the mail Worker refuses mail to and from them. There is no cap
+  on a member's guests or guest invites (decided 2026-12-19, David). A
+  guest invite holds no name: the name is taken only by the guest's claim,
+  when sign-up completes, and is held for good from then. Guest claims are
+  paced per inviting member and per source address in the users Worker's
+  memory only (like password sign-in tries), never stored; a member's
+  count is spent only by claims taken, failed tries count against their
+  source and key. `close` is the
   guest's own end of its account; an admin's remove works as for anyone.
+  The guest's sign-up in the app takes the name with the link's key (held
+  as for a member's invite), registers the device as the one way in under a
+  root made on the device and never shown, and asks for no password,
+  recovery key or email (games.md, Guests).
   Either way the names stay held. A Worker that lies can
   refuse or delay a claim, never give a name to another key.
 - Limits, so nobody squats names or grows the log: an account renames at most
@@ -897,8 +906,12 @@ Built:
 - Guests' names in the names log (`InviteGuest`, a guest's claim, `Close`;
   the account's kind `Guest`, by its inviter), at the users Worker
   (`invite-guest`, `close`) with no address kept for a guest, guests
-  marked in the names table and refused by the mail Worker. The guests'
-  things ledger (`core/accounts/guests`) is not wired to the Worker yet.
+  marked in the names table and refused by the mail Worker; guest claims
+  paced in the Worker's memory (`limits.rs`, inside the batch that applies
+  them). The guests' things ledger (`core/accounts/guests`) at the users
+  Worker (`guestbook.rs`, `POST /v1/guests`, `POST /v1/guests/read`): each
+  open invite and each grant in a row of its own, gone rows deleted, the
+  ledger signed whole by the names key; only an accept waits for room.
 - Access records at the users Worker (`core/accounts/worker/src/orgs.rs`,
   `POST /v1/access`, `GET /v1/access/<id>`, `POST /v1/access/mine`):
   checked with the same rules, each change signed with the names log's place

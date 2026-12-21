@@ -146,8 +146,8 @@ pub fn set_setting(
     if name.starts_with("crash") {
         crate::crash::set(&settings);
     }
-    // one budget for Photos' and Movies' recent pictures, the map's tiles and Git's copies
-    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); }
+    // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
+    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); crate::games_covers::recap(&device); }
     Ok(settings)
 }
 
@@ -351,17 +351,33 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
     device.org(&action)
 }
 
-/// Game servers (docs/design/games.md). The library is part of the page
-/// (screens/games); servers run on remote computers, which this fleet does
-/// not run yet: until then a device has none, and starting one says so
+/// Game servers (docs/design/games.md): the library is part of the page
+/// (screens/games), its covers fetched by games_covers.rs; the servers,
+/// their state and their running are games.rs
 #[tauri::command(async)]
-pub fn games(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
-    match action["do"].as_str() {
-        Some("servers") => Ok(serde_json::json!({ "mine": [], "invited": [] })),
-        Some(_) => Err("Game servers start once this fleet runs remote computers".into()),
-        None => Err("not a games action".into()),
+    // a kept world saved where the person picks
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "download" {
+        use tauri_plugin_dialog::DialogExt;
+        let name = format!("{}-world.zip", action["name"].as_str().unwrap_or("server").replace(['/', '\\'], "-"));
+        let Some(place) = app.dialog().file().set_title("Save the world").set_file_name(&name).blocking_save_file() else {
+            return Ok(serde_json::json!({ "saved": false }));
+        };
+        let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
+        let id = action["id"].as_str().unwrap_or_default();
+        return crate::games::live().download(&crate::games::Live(app.clone()), id, &action, &path);
     }
+    crate::games::live().handle(std::sync::Arc::new(crate::games::Live(app)), &action)
+}
+
+/// Guests at game servers (docs/design/games.md, Guests): a link made,
+/// taken back, opened by a guest already here, a server left
+#[tauri::command(async)]
+pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.guests(&action)
 }
 
 /// Remote computers (docs/design/compute.md): made, listed, started,

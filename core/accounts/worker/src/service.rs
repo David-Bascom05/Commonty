@@ -39,6 +39,8 @@ pub enum Failure {
     Corrupt(u64),
     // an access record's rules refused the change (orgs.rs)
     Access(String),
+    // paced: too many of something in a while (limits.rs)
+    TooMany(String),
 }
 
 impl Failure {
@@ -48,6 +50,7 @@ impl Failure {
             Failure::BadSignature => 403,
             Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) | Failure::Held | Failure::Access(_) => 409,
             Failure::Corrupt(_) => 500,
+            Failure::TooMany(_) => 429,
         }
     }
 
@@ -61,6 +64,7 @@ impl Failure {
             Failure::Held => "refused: Held".into(),
             Failure::Corrupt(i) => format!("stored log does not replay at {i}"),
             Failure::Access(r) => format!("refused: {r}"),
+            Failure::TooMany(r) => r.clone(),
         }
     }
 }
@@ -659,6 +663,9 @@ pub struct Service {
     // closed accounts whose expiry the rules refused (never expected): not
     // asked again until a restart, so the alarm does not ring for them
     stuck: std::collections::BTreeSet<Key>,
+    // the source of the request in hand (handle_from), for those counts;
+    // never stored
+    source: Option<String>,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -717,6 +724,7 @@ impl Service {
             guestbook: crate::guestbook::Book::default(),
             limits: Default::default(),
             stuck: Default::default(),
+            source: None,
         }
     }
 
@@ -838,6 +846,11 @@ impl Service {
         self.visibility.supply(key, value.clone());
         self.guestbook.supply(key, value.clone());
         self.access.supply(key, value);
+    }
+
+    // the guests' rows, keys and values, from one listing (guestbook.rs)
+    pub fn guestbook_rows(&mut self, rows: Vec<(String, String)>) {
+        self.guestbook.supply_rows(rows);
     }
 
     // the keys under a prefix an answer asked to list
@@ -1033,6 +1046,8 @@ impl Service {
         let mut head = self.head;
         let mut made = Vec::new();
         let mut acts = Vec::new();
+        // the inviters of the guests this batch signs up
+        let mut signed_up: Vec<Key> = Vec::new();
         for signed in &b.entries {
             let raw = serde_json::to_vec(signed).map_err(|_| Failure::Malformed(Malformed::Json))?;
             let (_, p) = parse(&self.owner, &raw, at).map_err(Failure::Malformed)?;
@@ -1112,6 +1127,21 @@ impl Service {
                         if signed_at > now || now - signed_at > 60 { return Err(Failure::Access("policy timestamp is not current".into())); }
                     }
                     policy::Change::Extend { .. } => {}
+                }
+            }
+            // a guest's sign-up (a claim through an open guest invite, as the
+            // batch has left the state so far): each one paced per inviter
+            // and per source; one over refuses the whole batch
+            if let Act::Names(e) = &p.act {
+                if matches!(e.action, Action::Claim(_)) {
+                    if let Some(i) = log::guest_invite_of(&state.names.guest_invites, &e.signer) {
+                        let inviter = state.names.guest_invites[i].by;
+                        let pending = signed_up.iter().filter(|k| **k == inviter).count() as u32;
+                        if !self.limits.guest_sign_up(&inviter, &e.signer, self.source.as_deref(), pending, now) {
+                            return Err(Failure::TooMany("too many guest sign-ups: wait a while and try again".into()));
+                        }
+                        signed_up.push(inviter);
+                    }
                 }
             }
             state.apply_at(&p.act, &p.by, self.len() + made.len() as u64)?;
@@ -1574,6 +1604,9 @@ impl Service {
             w.put.insert("s:dir".into(), "1".into());
         }
         let holds_changed = holds.len() != self.holds.len();
+        for inviter in &signed_up {
+            self.limits.guest_signed_up(inviter, now);
+        }
         self.state = state;
         self.holds = holds;
         self.head = head;
@@ -2308,7 +2341,11 @@ impl Service {
                 return Reply::error(429, "too many sign-in tries: wait a while and try again");
             }
         }
-        self.handle(method, path, query, body, now, rng)
+        // guest sign-ups are paced in batch(), by this source (limits.rs)
+        self.source = source.map(str::to_string);
+        let r = self.handle(method, path, query, body, now, rng);
+        self.source = None;
+        r
     }
 
     // The answer to one request. Closed accounts whose time is up are not

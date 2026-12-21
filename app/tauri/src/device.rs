@@ -268,6 +268,7 @@ impl Device {
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
         let (holding, joining) = self.pending_view();
+        let guest = self.bound().is_some_and(|b| b.guest);
         let crash_waiting = crate::crash::waiting(&settings);
         Status {
             set_up: self.set_up(),
@@ -289,7 +290,8 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::org::ORGANISATIONS,
             developer: cfg!(desktop),
-            apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
+            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
+            guest,
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
@@ -712,19 +714,27 @@ impl Device {
         Ok(())
     }
 
+    /// The keeper of the private networks' records, made once with the
+    /// fleet's signers
+    pub(crate) fn privnet_keeper(&self) -> Option<Arc<commonty_network::kept::Keeper>> {
+        let fleet = crate::privnet::control_key();
+        let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
+        self.privnet.keeper(&self.dir, signers)
+    }
+
     /// The private networks after each sync: the keeper made with the
     /// fleet's signers, the guests ledger read when due, what this device
     /// reads offered to its box, and the router on the transport following
     fn privnet_turn(&self, client: &Client) {
-        let fleet = crate::privnet::control_key();
-        let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
-        let Some(keeper) = self.privnet.keeper(&self.dir, signers) else { return };
+        let Some(keeper) = self.privnet_keeper() else { return };
         self.feed.set_keeper(Some(keeper.clone()));
         if let Ok(users) = self.users() {
             // the boxes' copy of the users log, read beside the Worker and
             // alone while it cannot be reached
             users.set_copy(keeper.clone());
-            if self.privnet.ledger_due() {
+            // a guest's ledger comes with its steps and from its box: the
+            // users Worker reads it to members' devices only
+            if self.privnet.ledger_due() && !self.bound().is_some_and(|b| b.guest) {
                 let device = client.device_key();
                 match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device.as_ref()))) {
                     Ok(v) => self.privnet.set_ledger(&v, true),

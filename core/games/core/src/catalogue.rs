@@ -2,6 +2,8 @@
 //! with its egg's recipe, made by `core/games/catalogue/resolve.py` into
 //! `catalogue.json` beside this file and committed. A custom egg a member brings is read into the same shape and held
 //! to the same checks, so nothing in one reaches a path or a shell unchecked.
+use crate::idle::AutoStop;
+use crate::spec::{AUTO_STOP_MAX, AUTO_STOP_MIN, BACKUP_EVERY, BACKUP_MAX, BACKUP_MIN};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -54,13 +56,22 @@ pub struct Game {
     // ports a game opens by itself at SERVER_PORT plus an offset
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub implicit_ports: BTreeMap<String, u16>,
+    // a new server's auto-stop and backup period, until its owner changes them
+    #[serde(default)]
+    pub auto_stop: AutoStop,
+    #[serde(default = "backup_secs")]
+    pub backup_secs: u64,
+}
+
+fn backup_secs() -> u64 {
+    BACKUP_EVERY
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Steam {
     // the dedicated server's app, what SteamCMD installs
     pub app: Option<u32>,
-    // the game's own store id, for its cover
+    // the game's own store id, for its cover (fetched by the app from Steam)
     pub game: Option<u32>,
 }
 
@@ -251,6 +262,9 @@ pub fn check_game(g: &Game) -> Result<(), Invalid> {
     if g.memory_mib < 128 || g.memory_mib > 256 * 1024 || g.cores == 0 || g.cores > 64 {
         return bad("its memory or cores");
     }
+    if !(AUTO_STOP_MIN..=AUTO_STOP_MAX).contains(&g.auto_stop.after_secs) || !(BACKUP_MIN..=BACKUP_MAX).contains(&g.backup_secs) {
+        return bad("its auto-stop delay or backup period");
+    }
     if g.recipe.startup.trim().is_empty() {
         return bad("no startup line");
     }
@@ -312,6 +326,32 @@ mod tests {
             assert!(c.game(id).is_some(), "{id} is missing");
         }
         assert!(c.games.iter().filter(|g| g.cover).count() > 80);
+        assert!(c.games.iter().all(|g| g.cover <= g.steam.game.is_some()));
+        assert!(c.games.iter().filter(|g| g.auto_stop == AutoStop::default() && g.backup_secs == BACKUP_EVERY).count() > 100);
+    }
+
+    #[test]
+    fn an_older_catalogue_takes_the_defaults() {
+        let mut v: serde_json::Value = serde_json::from_str(BUNDLED).unwrap();
+        for g in v["games"].as_array_mut().unwrap() {
+            let g = g.as_object_mut().unwrap();
+            g.remove("auto_stop");
+            g.remove("backup_secs");
+        }
+        let c = parse(&v.to_string()).unwrap();
+        assert!(c.games.iter().all(|g| g.auto_stop == AutoStop::default() && g.backup_secs == BACKUP_EVERY));
+    }
+
+    #[test]
+    fn periods_stay_sane() {
+        let mut g = bundled().game("terraria").unwrap().clone();
+        g.backup_secs = 5;
+        assert!(check_game(&g).is_err());
+        g.backup_secs = BACKUP_EVERY;
+        g.auto_stop.after_secs = 365 * 24 * 3600;
+        assert!(check_game(&g).is_err());
+        g.auto_stop = AutoStop { enabled: false, after_secs: 600 };
+        assert!(check_game(&g).is_ok());
     }
 
     #[test]

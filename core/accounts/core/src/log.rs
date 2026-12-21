@@ -32,15 +32,6 @@ pub const RENAME_GAP: u64 = 30 * 24 * 60 * 60;
 pub const HEARTBEAT_GAP: u64 = 24 * 60 * 60;
 // organisations one account may found, ever: names are never freed
 pub const MAX_FOUNDED: usize = 5;
-// guests one member may have brought in at once: live guest accounts their
-// invites made (not closed or removed) and their open guest invites together,
-// so no member hoards names through guests
-pub const MAX_GUESTS: usize = 20;
-// and at most MAX_GUESTS guest accounts made by one member's invites in any
-// GUEST_WINDOW of log time, closed and removed ones counted, so closing and
-// inviting again squats no names (a guest's `seen` is its claim: guests send
-// no heartbeats)
-pub const GUEST_WINDOW: u64 = 30 * 24 * 60 * 60;
 // seconds of log time a guest invite stays open
 pub const GUEST_INVITE_LIFE: u64 = 7 * 24 * 60 * 60;
 
@@ -191,8 +182,6 @@ pub enum Refused {
     KeyInUse,
     // MAX_FOUNDED organisations already
     TooManyFounded,
-    // MAX_GUESTS guests and open guest invites already
-    TooManyGuests,
     // the guest invite is past GUEST_INVITE_LIFE
     Expired,
     // only a guest closes its own account
@@ -374,53 +363,6 @@ pub fn guest_invite_of(v: &[GuestInvite], k: &Key) -> Option<usize> {
         i += 1;
     }
     None
-}
-
-// guest invites `by` has open at time `at`
-pub fn open_guest_invites(v: &[GuestInvite], by: &Key, at: u64) -> usize {
-    let mut n = 0;
-    let mut i = 0;
-    while i < v.len() {
-        if guest_invite_by(&v[i], by) && at < v[i].until {
-            n += 1;
-        }
-        i += 1;
-    }
-    n
-}
-
-// live guest accounts `by`'s invites made: guests, not closed or removed
-pub fn guests_of(s: &Names, by: &Key) -> usize {
-    let mut n = 0;
-    let mut i = 0;
-    while i < s.accounts.len() {
-        if guest_by(&s.accounts[i], by) && !is_removed(s, &s.accounts[i].key) {
-            n += 1;
-        }
-        i += 1;
-    }
-    n
-}
-
-// guest accounts `by`'s invites made in the GUEST_WINDOW before `at`, closed
-// and removed ones included
-pub fn recent_guests(s: &Names, by: &Key, at: u64) -> usize {
-    let mut n = 0;
-    let mut i = 0;
-    while i < s.accounts.len() {
-        if guest_by(&s.accounts[i], by) && at < s.accounts[i].seen.saturating_add(GUEST_WINDOW) {
-            n += 1;
-        }
-        i += 1;
-    }
-    n
-}
-
-fn guest_by(a: &Account, by: &Key) -> bool {
-    match a.kind {
-        Kind::Guest(b) => same_key(&b, by),
-        _ => false,
-    }
 }
 
 // the guest invites `by` did not make, in order
@@ -640,9 +582,9 @@ fn check_invite(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     Ok(())
 }
 
-// a member's own invite is enough for a guest: no admin, at most
-// MAX_GUESTS live guests and open invites, each for a key nobody uses
-fn check_invite_guest(s: &Names, signer: &Key, k: &Key, at: u64) -> Result<(), Refused> {
+// a member's own invite is enough for a guest: no admin and no cap on how
+// many, each for a key nobody uses
+fn check_invite_guest(s: &Names, signer: &Key, k: &Key) -> Result<(), Refused> {
     if !is_member(s, signer) {
         if is_removed(s, signer) {
             return Err(Refused::Removed);
@@ -651,21 +593,6 @@ fn check_invite_guest(s: &Names, signer: &Key, k: &Key, at: u64) -> Result<(), R
     }
     if key_in_log(s, k) {
         return Err(Refused::KeyInUse);
-    }
-    let brought = guests_of(s, signer);
-    if brought >= MAX_GUESTS {
-        return Err(Refused::TooManyGuests);
-    }
-    let open = open_guest_invites(&s.guest_invites, signer, at);
-    if open >= MAX_GUESTS - brought {
-        return Err(Refused::TooManyGuests);
-    }
-    let recent = recent_guests(s, signer, at);
-    if recent >= MAX_GUESTS {
-        return Err(Refused::TooManyGuests);
-    }
-    if open >= MAX_GUESTS - recent {
-        return Err(Refused::TooManyGuests);
     }
     Ok(())
 }
@@ -856,7 +783,7 @@ pub fn check(s: &Names, e: &Entry) -> Result<(), Refused> {
         Action::Demote(k) => check_demote(s, &e.signer, k),
         Action::Remove(k) => check_remove(s, &e.signer, k),
         Action::Found(n, k) => check_found(s, &e.signer, n, k),
-        Action::InviteGuest(k) => check_invite_guest(s, &e.signer, k, e.at),
+        Action::InviteGuest(k) => check_invite_guest(s, &e.signer, k),
         Action::Close => check_close(s, &e.signer),
     }
 }

@@ -76,7 +76,7 @@ pub fn device(dir: &Path) -> Device {
             let _ = std::fs::remove_file(storage.join(f));
         }
         std::fs::write(storage.join("key"), keys.master()).unwrap_or_else(|e| fail(e.to_string()));
-        let bound = crate::signin::Bound { username: "ann".into(), account: String::new(), joining: false };
+        let bound = crate::signin::Bound { username: "ann".into(), account: String::new(), joining: false, guest: false };
         crate::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
     }
     let store = commonty_app_keystore::FileStore::new(dir.join("keys"));

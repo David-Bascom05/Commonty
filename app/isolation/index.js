@@ -29,6 +29,7 @@ const allowed = new Set([
   "movies",
   "apps",
   "games",
+  "guests",
   "network",
   "computers",
   "crash",

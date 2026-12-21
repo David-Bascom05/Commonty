@@ -57,6 +57,7 @@
   "compute": {
     "pinPercent": 60,
     "alwaysOn": { "cpuMillis": 2000, "memory": 4294967296 },
+    "gamesElsewhere": 1,
     "metered": { "cpuMinutes": 172800, "memoryMibMinutes": 176947200, "atOnce": { "cpuMillis": 8000, "memory": 17179869184 } },
     "uploadCapPercent": 20,
     "sitesDomain": "commonty.org",

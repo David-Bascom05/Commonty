@@ -23,8 +23,8 @@ pub struct Watch {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decision {
     KeepRunning,
-    // save the world, then stop
-    SaveAndStop,
+    // back the world up, then stop
+    BackUpAndStop,
 }
 
 impl Watch {
@@ -42,7 +42,7 @@ impl Watch {
             }
         }
         if rule.enabled && now.saturating_sub(self.since) >= rule.after_secs {
-            Decision::SaveAndStop
+            Decision::BackUpAndStop
         } else {
             Decision::KeepRunning
         }
@@ -59,7 +59,7 @@ mod tests {
         let mut w = Watch::started(0);
         assert_eq!(w.look(600, Some(0), rule), Decision::KeepRunning);
         assert_eq!(w.look(899, Some(0), rule), Decision::KeepRunning);
-        assert_eq!(w.look(900, Some(0), rule), Decision::SaveAndStop);
+        assert_eq!(w.look(900, Some(0), rule), Decision::BackUpAndStop);
     }
 
     #[test]
@@ -70,7 +70,7 @@ mod tests {
         assert_eq!(w.look(1600, Some(0), rule), Decision::KeepRunning);
         assert_eq!(w.look(1700, None, rule), Decision::KeepRunning);
         assert_eq!(w.look(2599, Some(0), rule), Decision::KeepRunning);
-        assert_eq!(w.look(2600, Some(0), rule), Decision::SaveAndStop);
+        assert_eq!(w.look(2600, Some(0), rule), Decision::BackUpAndStop);
     }
 
     #[test]

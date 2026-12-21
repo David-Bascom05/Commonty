@@ -76,7 +76,7 @@ export const home = {
     return el("div", { className: "home-page" },
       warn, askNote, check,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
-      el("label", { className: "big-search" }, icon("search", 20), query),
+      status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
   },
 };
