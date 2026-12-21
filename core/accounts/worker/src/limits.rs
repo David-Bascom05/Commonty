@@ -7,6 +7,10 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
+fn hex(k: &[u8; 32]) -> String {
+    k.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Password logins one account takes in a window
 pub const ACCOUNT_TRIES: u32 = 10;
 pub const ACCOUNT_WINDOW: u64 = 10 * 60;
@@ -18,6 +22,12 @@ pub const SOURCE_WINDOW: u64 = 60 * 60;
 /// with every count such a one, new sources share OVERFLOW_TRIES a window
 pub const MOST_KEPT: usize = 10_000;
 pub const OVERFLOW_TRIES: u32 = 30;
+/// Guest sign-ups (a guest's claim of its name) one inviter's links take in
+/// a window, and tries one source or one guest key makes: a pace against scripted squatting of
+/// names, never a cap on how many guests a member has (games.md, Guests)
+pub const INVITER_SIGNUPS: u32 = 10;
+pub const SOURCE_SIGNUPS: u32 = 5;
+pub const SIGNUP_WINDOW: u64 = 60 * 60;
 
 #[derive(Default)]
 pub struct Limits {
@@ -26,6 +36,12 @@ pub struct Limits {
     sources: HashMap<String, (u64, u32)>,
     // what new sources share while every kept count is a live, limited one
     overflow: (u64, u32),
+    // guest sign-ups per inviting member (as many as there are members) and
+    // per source, the same way; the source's count goes with its window
+    inviters: HashMap<[u8; 32], (u64, u32)>,
+    signup_sources: HashMap<String, (u64, u32)>,
+    signup_guests: HashMap<String, (u64, u32)>,
+    signup_overflow: (u64, u32),
 }
 
 // one try in a fixed window that began at the first try
@@ -74,6 +90,44 @@ impl Limits {
         take(self.accounts.entry(name).or_insert((now, 0)), now, ACCOUNT_WINDOW, ACCOUNT_TRIES)
     }
 
+    /// Whether a guest's sign-up through `inviter`'s link, by the guest key
+    /// `guest`, from `source`, may go ahead now, `pending` more of the
+    /// inviter's being in the same batch. Every try is counted against the
+    /// source and the guest key, taken or not; the inviter's count only once
+    /// it is taken (`guest_signed_up`), so nobody spends a member's
+    /// sign-ups with claims that fail
+    pub fn guest_sign_up(&mut self, inviter: &[u8; 32], guest: &[u8; 32], source: Option<&str>, pending: u32, now: u64) -> bool {
+        let mut ok = true;
+        if let Some(src) = source {
+            ok &= Self::kept_try(&mut self.signup_sources, &mut self.signup_overflow, source_key(src), now);
+        }
+        ok &= Self::kept_try(&mut self.signup_guests, &mut self.signup_overflow, hex(guest), now);
+        let used = self.inviters.get(inviter).filter(|e| now < e.0.saturating_add(SIGNUP_WINDOW)).map_or(0, |e| e.1);
+        ok && used + pending < INVITER_SIGNUPS
+    }
+
+    /// A guest's sign-up through `inviter`'s link was taken
+    pub fn guest_signed_up(&mut self, inviter: &[u8; 32], now: u64) {
+        let e = self.inviters.entry(*inviter).or_insert((now, 0));
+        if now >= e.0.saturating_add(SIGNUP_WINDOW) {
+            *e = (now, 0);
+        }
+        e.1 += 1;
+    }
+
+    fn kept_try(map: &mut HashMap<String, (u64, u32)>, overflow: &mut (u64, u32), key: String, now: u64) -> bool {
+        if let Some(e) = map.get_mut(&key) {
+            return take(e, now, SIGNUP_WINDOW, SOURCE_SIGNUPS);
+        }
+        if map.len() >= MOST_KEPT {
+            map.retain(|_, e| now < e.0.saturating_add(SIGNUP_WINDOW));
+        }
+        if map.len() >= MOST_KEPT {
+            return take(overflow, now, SIGNUP_WINDOW, SOURCE_SIGNUPS);
+        }
+        take(map.entry(key).or_insert((now, 0)), now, SIGNUP_WINDOW, SOURCE_SIGNUPS)
+    }
+
     fn source_try(&mut self, key: String, now: u64) -> bool {
         if let Some(e) = self.sources.get_mut(&key) {
             return take(e, now, SOURCE_WINDOW, SOURCE_TRIES);
@@ -92,6 +146,54 @@ impl Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_burst_of_guest_sign_ups_is_paced_per_inviter_and_per_source() {
+        let mut l = Limits::default();
+        let (ann, bob) = ([1; 32], [2; 32]);
+        let g = |i: u32| { let mut k = [7; 32]; k[..4].copy_from_slice(&i.to_le_bytes()); k };
+        // one inviter's links, from many sources: counted once taken
+        for i in 0..INVITER_SIGNUPS {
+            assert!(l.guest_sign_up(&ann, &g(i), Some(&format!("10.1.0.{i}")), 0, 100));
+            l.guest_signed_up(&ann, 100);
+        }
+        assert!(!l.guest_sign_up(&ann, &g(99), Some("10.1.9.9"), 0, 100));
+        // a window on, again: a pace, not a cap
+        assert!(l.guest_sign_up(&ann, &g(98), Some("10.1.9.8"), 0, 100 + SIGNUP_WINDOW));
+        // one source, through many inviters' links
+        for i in 0..SOURCE_SIGNUPS {
+            assert!(l.guest_sign_up(&[10 + i as u8; 32], &g(200 + i), Some("2001:db8:5:6::1"), 0, 100));
+        }
+        assert!(!l.guest_sign_up(&bob, &g(300), Some("2001:db8:5:6:ffff::2"), 0, 100));
+        // a batch's pending sign-ups count against the inviter
+        assert!(!l.guest_sign_up(&bob, &g(301), Some("10.3.0.1"), INVITER_SIGNUPS, 100));
+    }
+
+    // claims that fail spend nothing of the inviter's: they are paced by
+    // their source and their guest key instead
+    #[test]
+    fn junk_claims_do_not_spend_a_members_sign_ups() {
+        let mut l = Limits::default();
+        let ann = [1; 32];
+        let junk = [9; 32];
+        for i in 0..SOURCE_SIGNUPS {
+            assert!(l.guest_sign_up(&ann, &junk, Some(&format!("10.4.0.{i}")), 0, 100));
+        }
+        assert!(!l.guest_sign_up(&ann, &junk, Some("10.4.1.1"), 0, 100), "one guest key's tries are paced");
+        for i in 0..SOURCE_SIGNUPS {
+            let mut k = [8; 32];
+            k[0] = i as u8;
+            l.guest_sign_up(&ann, &k, Some("10.5.0.1"), 0, 100);
+        }
+        assert!(!l.guest_sign_up(&ann, &[6; 32], Some("10.5.0.1"), 0, 100), "one source's tries are paced");
+        // ann's own guests still sign up: none of those tries was hers
+        for i in 0..INVITER_SIGNUPS {
+            let mut k = [5; 32];
+            k[0] = i as u8;
+            assert!(l.guest_sign_up(&ann, &k, Some(&format!("10.6.0.{i}")), 0, 100));
+            l.guest_signed_up(&ann, 100);
+        }
+    }
 
     #[test]
     fn an_account_takes_so_many_tries_a_window() {

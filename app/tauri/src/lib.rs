@@ -11,7 +11,9 @@ mod commands;
 mod control;
 mod device;
 mod devkey;
+mod games_covers;
 mod git;
+mod guests;
 mod gitworld;
 mod mail;
 mod map;
@@ -42,6 +44,8 @@ mod e2e_git;
 #[cfg(all(test, unix))]
 mod e2e_org;
 #[cfg(all(test, unix))]
+mod e2e_guests;
+#[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]
 mod e2e_close;
@@ -68,6 +72,8 @@ mod crash;
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod games;
+mod games_worlds;
 mod walk_computers;
 mod walk_crash;
 mod computers;
@@ -115,6 +121,7 @@ fn handler() -> Handler {
         commands::scan_code,
         commands::org,
         commands::games,
+        commands::guests,
         commands::photos,
         commands::movies,
         commands::apps,
@@ -214,6 +221,9 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // a device's caps on the Cloudflare relay, before any request
+    // (docs/internal/cloudflare-budget.md, Per path caps)
+    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE);
     // the private networks' helper, run as root by pkexec once the person
     // approves an interface (privnet.rs): nothing else of the app starts
     #[cfg(target_os = "linux")]
@@ -312,8 +322,10 @@ pub fn run() {
                     if let Ok(a) = answer { responder.respond(a); }
                     return;
                 }
-                // Movies' pictures (movies.rs): posters, backdrops, stills
-                let found = if walk::on() { walk::photo(&path) }
+                // Movies' pictures (movies.rs): posters, backdrops, stills;
+                // Games' covers, fetched from Steam here (games_covers.rs)
+                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
+                    else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
@@ -483,6 +495,14 @@ pub fn run() {
                 // the map's weekly check, on computers, while unlocked
                 if device.with_client(|_| Ok(())).is_ok() {
                     map::weekly(&device, device::now());
+                }
+                // game servers' new backups into the owner's storage (games_worlds.rs)
+                if device.with_client(|_| Ok(())).is_ok() && !walk::on() {
+                    let g = games::live();
+                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(handle.clone()));
+                    if g.load_for(&*src).is_ok() && g.worlds_due(device::now()) {
+                        std::thread::spawn(move || g.worlds_pass(&src, None));
+                    }
                 }
                 if synced {
                     new_mail(&handle, &device);

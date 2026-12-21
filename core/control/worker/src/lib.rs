@@ -23,6 +23,7 @@ pub mod enrollment;
 pub mod fallback;
 pub mod entitlement;
 pub mod fleet;
+pub mod games;
 pub mod jobs;
 pub mod network;
 pub mod oidc;

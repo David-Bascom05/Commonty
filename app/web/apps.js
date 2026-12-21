@@ -79,6 +79,8 @@ export async function setHidden(space, key, hidden) {
 
 // the screen's app, by its header name: a screen of an app turned off is not shown
 export function screenOn(service) {
+  // a guest's account has Games and nothing else (docs/design/games.md, Guests)
+  if (status?.guest) return service === "Games" || service === "Commonty";
   const a = catalog.find((x) => x.service === service);
   return !a || appOn(a.key);
 }

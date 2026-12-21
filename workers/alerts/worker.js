@@ -928,16 +928,18 @@ export class Fleet {
     const told = (await this.storage.get('usage-told')) ?? { date: '', limits: [] };
     const already = told.date === date ? told.limits : [];
     const limit = (k) => k.replace(/:pace$/, '');
-    const fresh = over.filter(([k]) => Object.hasOwn(FREE, limit(k)) && !already.includes(k));
+    const fresh = over.filter(([k]) => (Object.hasOwn(FREE, limit(k)) || k === 'quiet') && !already.includes(k));
     if (!fresh.length) return text(200);
+    const quiet = over.find(([k]) => k === 'quiet');
     const lines = [
       `Cloudflare's free plan, ${date} (UTC) so far:`,
-      ...over.map(([k, share, pace]) => `${LIMIT_NAMES[limit(k)] ?? k}: ${Math.round(totals[limit(k)])} of ${FREE[limit(k)]} (${Math.round(share * 100)}%)${pace ? `, on pace for ${Math.round(pace * 100)}% by midnight` : ''}`),
+      ...over.filter(([k]) => k !== 'quiet').map(([k, share, pace]) => `${LIMIT_NAMES[limit(k)] ?? k}: ${Math.round(totals[limit(k)])} of ${FREE[limit(k)]} (${Math.round(share * 100)}%)${pace ? `, on pace for ${Math.round(pace * 100)}% by midnight` : ''}`),
+      ...(quiet ? [`Quiet mode until ${new Date(quiet[2] * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC: boxes and apps use the Cloudflare relay for urgent traffic only and stretch their rounds; the controller is slow. Unlock keeps the rest of the day.`] : []),
       'At 100% that part of Commonty stops until midnight UTC. What costs what: docs/internal/cloudflare-budget.md.',
     ];
-    const half = fresh.filter(([k]) => !k.endsWith(':pace')).map(([k]) => LIMIT_NAMES[k] ?? k);
+    const half = fresh.filter(([k]) => k !== 'quiet' && !k.endsWith(':pace')).map(([k]) => LIMIT_NAMES[k] ?? k);
     const pace = fresh.filter(([k]) => k.endsWith(':pace')).map(([k]) => LIMIT_NAMES[limit(k)] ?? k);
-    const subject = [half.length ? `past half: ${half.join(', ')}` : '', pace.length ? `on pace to run out today: ${pace.join(', ')}` : ''].filter(Boolean).join('; ');
+    const subject = [fresh.some(([k]) => k === 'quiet') ? 'quiet mode on' : '', half.length ? `past half: ${half.join(', ')}` : '', pace.length ? `on pace to run out today: ${pace.join(', ')}` : ''].filter(Boolean).join('; ');
     await this.notify('budget', `Cloudflare usage ${subject}`, lines);
     await this.storage.put('usage-told', { date, limits: [...already, ...fresh.map(([k]) => k)] });
     return text(200);
@@ -1110,7 +1112,8 @@ export class Fleet {
 
 // ---- Cloudflare usage (docs/internal/cloudflare-budget.md)
 //
-// Every hour (a cron trigger) the account's usage so far today is read from
+// Every 15 minutes (a cron trigger; hourly until 2026-12-20, when an hour
+// was all a flood needed) the account's usage so far today is read from
 // Cloudflare's GraphQL analytics with USAGE_TOKEN (Account Analytics: Read
 // only) for ACCOUNT_ID, and the owners are mailed once a day for each free
 // limit past half. Without the token, nothing is asked.
@@ -1132,17 +1135,36 @@ export const USAGE_WARN = 0.5;
 // watchdog reads; the value is when slow mode ends, UTC seconds
 export const USAGE_BRAKE = 0.7;
 export const SLOW_KEY = 'slow';
+// The fleet's quiet mode (2026-12-20: the relay alone ran the day's Durable
+// Object requests out in an hour): past this share of the day's Worker or
+// Durable Object requests, the requests every Worker shares, the brake goes
+// on sooner, and the same KV namespace says `quiet` until midnight UTC. The
+// storage Worker reads it (bound as CONTROL too) and says it on its answers;
+// boxes and apps then send the relay urgent frames only, at the quiet caps,
+// and stretch their rounds (core/storage/net/src/relay_budget.rs). What is
+// left of the day, 40%, is the unlock Worker's reserve, which nothing else
+// may spend: boxes rebooting must always reach it
+// (docs/internal/cloudflare-budget.md, The fleet's guard).
+export const USAGE_QUIET = 0.6;
+export const QUIET_KEY = 'quiet';
+export const QUIET_LIMITS = ['workerRequests', 'objectRequests'];
+const brakeAt = (k) => (QUIET_LIMITS.includes(k) ? USAGE_QUIET : USAGE_BRAKE);
 // the limits past the brake
-export const overBrake = (totals) => Object.entries(FREE).filter(([k, limit]) => (totals[k] ?? 0) / limit >= USAGE_BRAKE).map(([k]) => k);
-// sets the brake until the next midnight UTC, once: a KV write a day at most
+export const overBrake = (totals) => Object.entries(FREE).filter(([k, limit]) => (totals[k] ?? 0) / limit >= brakeAt(k)).map(([k]) => k);
+// sets the brake and quiet mode until the next midnight UTC, once: a KV
+// write each a day at most
 export async function brake(env, totals, at = new Date()) {
   const over = overBrake(totals);
   if (!over.length || !env.CONTROL) return null;
   const until = String(Math.floor(at.getTime() / 86_400_000 + 1) * 86_400);
-  if ((await env.CONTROL.get(SLOW_KEY)) !== until) {
-    await env.CONTROL.put(SLOW_KEY, until, { expirationTtl: 2 * 86_400 });
-    console.log(`brake: slow mode until ${until} (${over.join(', ')} past ${USAGE_BRAKE * 100}%)`);
+  let fresh = false;
+  for (const key of [SLOW_KEY, QUIET_KEY]) {
+    if ((await env.CONTROL.get(key)) !== until) {
+      await env.CONTROL.put(key, until, { expirationTtl: 2 * 86_400 });
+      fresh = true;
+    }
   }
+  if (fresh) console.log(`brake: slow and quiet until ${until} (${over.join(', ')} past ${over.map((k) => brakeAt(k) * 100).join('/')}%)`);
   return { until: Number(until), over };
 }
 const LIMIT_NAMES = {
@@ -1208,8 +1230,10 @@ export async function checkUsage(env, at = new Date()) {
   const totals = usageTotals(body.data);
   // the brake first: it must not wait on the Fleet object, which may be out
   // of rows written itself
-  await brake(env, totals, at);
+  const braked = await brake(env, totals, at);
   const over = overHalf(totals, at);
+  // quiet mode is told to the owners once a day, with the limits past it
+  if (braked) over.push(['quiet', Math.max(...braked.over.map((k) => totals[k] / FREE[k])), braked.until, braked.over]);
   if (over.length) {
     const told = await tell(env.FLEET, 'fleet', '/usage', { date, over, totals });
     if (!told.ok) throw new Error(`usage warning not sent: ${told.status} ${(await told.text()).slice(0, 200)}`);

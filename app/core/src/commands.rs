@@ -35,6 +35,7 @@ pub const COMMANDS: &[&str] = &[
     "movies",
     "apps",
     "games",
+    "guests",
     "network",
     "computers",
     "crash",
@@ -93,8 +94,11 @@ pub struct Status {
     /// Developer settings is offered: a computer, whose terminal can use the
     /// app (docs/design/agent.md); phones have none
     pub developer: bool,
-    /// the apps this build has (apps::BUILT), for Settings, Apps
+    /// the apps this build has (apps::BUILT), for Settings, Apps; a guest's
+    /// account has Games alone
     pub apps: Vec<String>,
+    /// the account is a guest's (docs/design/games.md, Guests)
+    pub guest: bool,
     /// what this device still has to upload, and why it waits, if it does
     pub uploads: Uploads,
     /// a phone: Settings shows its lock screen's previews
@@ -224,6 +228,8 @@ pub struct WayView {
 pub struct Holding {
     pub name: String,
     pub until: u64,
+    /// held for a guest's link (docs/design/games.md, Guests)
+    pub guest: bool,
 }
 
 /// What a new device shows for a device already in to approve: the code to
@@ -327,6 +333,10 @@ pub enum SignIn {
     /// sign-up, last: the groups typed back, then this device and the
     /// recovery key become the ways in
     Create { pin: Option<Zeroizing<String>>, check: Zeroizing<String> },
+    /// a guest's sign-up, after the link's username is held: a display name
+    /// and this device the one way in; no recovery key, no email, no
+    /// password (docs/design/games.md, Guests), then the server the link is for
+    Guest { display: String, pin: Option<Zeroizing<String>> },
     /// a new device of an account: a code (and QR code) for a device already in
     Join { name: String, pin: Option<Zeroizing<String>> },
     /// whether the device already in approved it yet
@@ -573,7 +583,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 30);
+        assert_eq!(COMMANDS.len(), 31);
+        assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));

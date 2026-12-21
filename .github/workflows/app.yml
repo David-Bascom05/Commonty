@@ -79,7 +79,9 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - name: The rules' own tests
-        run: python3 -B .github/tests/test_changes.py
+        run: |
+          python3 -B .github/tests/test_changes.py
+          python3 -B .github/tests/test_cache.py
       # a pull request's own changes, or a merge queue run's against the main
       # it is built on; everything else (main, tags, other dispatches) runs
       # everything
@@ -90,12 +92,14 @@ jobs:
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
-      # every system's bundles for a tag or a dispatch by hand; a pull request
-      # that changes the packaging, and every push to main, bundle Linux's
-      # only, for linux-clean; the merge queue's dispatches (with a base) none
+      # every system's bundles for a tag, a dispatch by hand and every push
+      # to main (which keeps each system's packages' cache warm,
+      # docs/design/ci.md, Caches from main); a pull request that changes the
+      # packaging bundles Linux's only, for linux-clean; the merge queue's
+      # dispatches (with a base) none
       - id: bundles
         env:
-          ALL: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.base == '') }}
+          ALL: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.base == '') || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: |
           linux='{"os":"ubuntu-24.04","platform":"linux-x86_64"}'
           others='{"os":"windows-latest","platform":"windows-x86_64"},{"os":"macos-latest","platform":"darwin-aarch64"},{"os":"macos-15-intel","platform":"darwin-x86_64"}'
@@ -248,6 +252,28 @@ jobs:
           path: ${{ runner.temp }}/tree
           retention-days: 90
 
+  # Main's caches after a merge: each job's and system's newest kept, the
+  # ones it replaces deleted, and what no workflow writes any more (the old
+  # rust-cache keys, magic-nix-cache's store paths) cleared a few hundred at
+  # a time (.github/actions/cargo-cache/cache.py tidy). Main only, and the
+  # only job that may delete caches
+  caches:
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [linux, walk, platforms, android, bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions/cargo-cache
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/actions/cargo-cache/cache.py tidy
+
   # Linux's cargo tests. On a tree proven for it: a tag skips the job; main,
   # when its cache missed, runs the same steps with nothing run (MODE cache,
   # NORUN), so the cache holds exactly what a pull request's tests build
@@ -286,40 +312,27 @@ jobs:
           [profile.dev.build-override]
           debug = false
           EOF
-      # written by main's runs only, read by every run: pull requests' own
-      # copies pushed main's out of the 10 GB the repository is given
-      - id: cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # main's build, our crates included, written after every merge and
+      # read by every run (.github/actions/cargo-cache): a change rebuilds
+      # only the crates it touches. The walk reads this job's cache too
+      - uses: ./.github/actions/cargo-cache
         with:
-          # the debug info setting above is not in the key rust-cache makes;
-          # "steps": saved since main builds with the tests' own steps (the
-          # caches saved before held another build, Windows' a failed one).
-          # The same key as the one test job before Linux, the walk and the
-          # other systems were split: one cache a system, shared by Linux's two
-          key: deps-nodebug-steps-test
-          add-job-id-key: false
-          # A failing assertion must still rerun, but need not rebuild dependencies.
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the tests
-        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
-      - if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
-        timeout-minutes: 60
+      - timeout-minutes: 60
         run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
       # the sign-in test runs the admin's command
       - name: The admin's command, for the sign-in test
         timeout-minutes: 45
-        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         run: cargo build -p commonty
       # the git test pushes with stock git, which finds git-remote-commonty on
       # PATH, answered by the test agent (keys in files, tests only)
       - name: The bundled commands and the test agent
         timeout-minutes: 45
-        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cargo build -p commonty-git -p commonty-agent --bins
@@ -329,12 +342,10 @@ jobs:
       # another user refused (sudo -u nobody), choosing the program
       - name: The agent
         timeout-minutes: 30
-        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: cargo test $NORUN -p commonty-agent
       - name: Tests, the key store's and getting back in against a software TPM and a private keyring
         timeout-minutes: 60
-        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         run: |
           cargo test $NORUN -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
           sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore
@@ -344,8 +355,12 @@ jobs:
       # cache main writes here holds the walk's build too
       - name: The window, for the walk's cache
         timeout-minutes: 45
-        if: github.ref == 'refs/heads/main' && (env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true')
+        if: github.ref == 'refs/heads/main'
         run: cargo build -p commonty-app
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: linux-test
+          save: true
 
   # The window, loaded and driven (the walk), beside Linux's tests. It reads
   # Linux's cache and never writes one: main's linux job writes it, from a
@@ -382,11 +397,9 @@ jobs:
           debug = false
           EOF
       - if: env.MODE == 'test'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: ./.github/actions/cargo-cache
         with:
-          key: deps-nodebug-steps-test
-          add-job-id-key: false
-          save-if: false
+          job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the window
         if: env.MODE == 'test'
         run: |
@@ -461,25 +474,19 @@ jobs:
           [profile.dev.build-override]
           debug = false
           EOF
-      - id: cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # each system's own, from main (.github/actions/cargo-cache)
+      - uses: ./.github/actions/cargo-cache
         with:
-          # each system's own cache, under the key of the one test job before
-          key: deps-nodebug-steps-test
-          add-job-id-key: false
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
-        timeout-minutes: 60
+          job: platforms
+      - timeout-minutes: 60
         run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app --all-targets -- -D warnings
       # the sign-in test runs the admin's command (the Macs)
       - name: The admin's command, for the sign-in test
         timeout-minutes: 45
-        if: (env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true') && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         run: cargo build -p commonty
       - name: The bundled commands and the test agent
         timeout-minutes: 45
-        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           cargo build -p commonty-git -p commonty-agent --bins
@@ -490,14 +497,16 @@ jobs:
       # refused (sudo -u nobody, Mac), choosing the program
       - name: The agent
         timeout-minutes: 30
-        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: cargo test $NORUN -p commonty-agent
       - name: Tests
         timeout-minutes: 60
-        if: env.MODE == 'test' || steps.cache.outputs.cache-hit != 'true'
         shell: bash
         run: cargo test $NORUN -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-app
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: platforms
+          save: true
 
   android:
     needs: changes
@@ -519,9 +528,9 @@ jobs:
           toolchain: stable
           targets: aarch64-linux-android
           components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: ./.github/actions/cargo-cache
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          job: android
       # the window's crate too, as app/android.nix's lint build checks it: an
       # app change that did not build for Android merged once (movies.rs,
       # movies_import_picked, 2026-12-19). The runner's own NDK compiles the
@@ -538,6 +547,10 @@ jobs:
           export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
           cargo clippy --no-deps --target aarch64-linux-android --lib \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: android
+          save: true
 
   # only from a tree tested here or proven by an earlier run; a pull request
   # that changes the packaging, and every push to main, bundle Linux's for
@@ -556,6 +569,12 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.bundles) }}
     runs-on: ${{ matrix.os }}
+    env:
+      # what ships to other people (app-v* tags) is whole-program optimised;
+      # every other build is not, and is rebuilt from main's cache
+      # (Cargo.toml, profile.app and profile.quick)
+      PROFILE: ${{ startsWith(github.ref, 'refs/tags/app-v') && 'app' || 'quick' }}
+      TAURI_CLI: 2.13.1
     defaults:
       run:
         working-directory: app
@@ -565,27 +584,44 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      # a tag's cache is never read again
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # main's packages' build of this system, written after every merge
+      # (.github/actions/cargo-cache): a change rebuilds the crates it touches
+      # and links. A tag restores none: a public release (app-v*) builds
+      # whole-program optimised (profile app) from its own commit alone
+      - uses: ./.github/actions/cargo-cache
         with:
-          save-if: false
+          job: bundle
+      # Tauri's command, built once a version and system; a release (a tag)
+      # builds its own and trusts no cache
+      - id: tauri-cli
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-tauri*
+          key: tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.TAURI_CLI }}
       - name: Linux libraries
         if: runner.os == 'Linux'
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
-      - run: cargo install --locked tauri-cli@^2
+      - if: steps.tauri-cli.outputs.cache-hit != 'true'
+        run: cargo install --locked "tauri-cli@$TAURI_CLI"
+      - if: steps.tauri-cli.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-tauri*
+          key: tauri-cli-${{ runner.os }}-${{ runner.arch }}-${{ env.TAURI_CLI }}
       # the commands Developer settings puts on PATH, bundled beside the app
       # (Tauri's sidecars: named for the target here, plain in the bundle)
       - name: The commands
         run: |
-          cargo build --profile app -p commonty-agent -p commonty-git --bins
+          cargo build --profile "$PROFILE" -p commonty-agent -p commonty-git --bins
           triple=$(rustc -vV | sed -n 's/^host: //p')
           ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
           mkdir -p tauri/binaries
           for c in commonty-cli git-remote-commonty git-lfs-commonty; do
-            cp "../target/app/$c$ext" "tauri/binaries/$c-$triple$ext"
+            cp "../target/$PROFILE/$c$ext" "tauri/binaries/$c-$triple$ext"
           done
       - name: Build, with a key made for this run only
         # Tauri will not make updater packages without a key to sign them;
@@ -594,13 +630,13 @@ jobs:
           key=$(mktemp -d)/throwaway.key
           cargo tauri signer generate --ci -w "$key" -p ''
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
-            cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile app
-          find ../target/app/bundle -name '*.sig' -delete
+            cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile "$PROFILE"
+          find "../target/$PROFILE/bundle" -name '*.sig' -delete
       # Linux's: our three packages, never linuxdeploy's own AppImages
       # (appimage/tools) nor the trees they were packed from
       - name: One of each Linux package
         if: runner.os == 'Linux'
-        working-directory: target/app/bundle
+        working-directory: target/${{ env.PROFILE }}/bundle
         run: |
           for p in 'appimage/Commonty_*.AppImage' 'deb/Commonty_*.deb' 'rpm/Commonty-*.rpm'; do
             n=$(compgen -G "$p" | wc -l)
@@ -611,17 +647,22 @@ jobs:
         with:
           name: app-${{ matrix.platform }}
           path: |
-            target/app/bundle/appimage/Commonty_*.AppImage
-            target/app/bundle/deb/Commonty_*.deb
-            target/app/bundle/rpm/Commonty-*.rpm
+            target/${{ env.PROFILE }}/bundle/appimage/Commonty_*.AppImage
+            target/${{ env.PROFILE }}/bundle/deb/Commonty_*.deb
+            target/${{ env.PROFILE }}/bundle/rpm/Commonty-*.rpm
           if-no-files-found: error
       - if: runner.os != 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-${{ matrix.platform }}
           path: |
-            target/app/bundle/**/*
+            target/${{ env.PROFILE }}/bundle/**/*
           if-no-files-found: error
+      # for the next run of this system; the packages themselves are left out
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: bundle
+          save: true
 
   # Photos' videos on a Linux with nothing for them installed: the .deb and
   # the AppImage, each in a fresh ubuntu:24.04 (app/clean-linux-video.sh)

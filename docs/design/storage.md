@@ -1067,7 +1067,12 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   no Cloudflare request per piece (docs/internal/cloudflare-budget.md).
   Next, direct connections between any two boxes or devices wherever they
   can be made ([transport](transport.md)), the Cloudflare relay as the last
-  resort. A connection carries nothing new to trust: the peer's key is
+  resort, and only within its hard budget: a box 10 frames a minute and 200
+  a day, a device 10 and 100, urgent frames only while the fleet is quiet
+  (docs/internal/cloudflare-budget.md, Per path caps). A request the budget
+  holds back counts as the box not asked, never as a piece lost: repair
+  leaves that stripe for a later round and rebuilds nothing for it.
+  A connection carries nothing new to trust: the peer's key is
   checked against the signed boxes list or the account, and every request
   and answer is still signed and every piece encrypted by its owner.
 - A request is taken once (its nonce) and only within two minutes of the

@@ -73,7 +73,9 @@ record names is closed with code 403 before it is handed on.
 - Relays run on our own boxes (iroh-relay over HTTPS, on a box that accepts
   inbound connections on a forwarded port), never n0's public relays. They
   see only encrypted QUIC.
-- The Cloudflare relay stays as the last resort, with frames batched.
+- The Cloudflare relay stays as the last resort, with frames batched, and
+  capped on both sides: each box and device, each sender at the Worker and
+  each box's mailbox (docs/internal/cloudflare-budget.md, Per path caps).
 - A node dials only relays in its own set: those the signed boxes list says
   passed (Members-only relay addresses, below), and fleet.json
   `transportRelays` if any. Before a path is chosen iroh tries every relay
@@ -106,12 +108,14 @@ record names is closed with code 403 before it is handed on.
   thing, the link's public key, the box hosting it, until when, at most a
   day), and the link key's signature over the guest's own key. Served
   while the inviter is a member, the signing device is in the newest chain
-  held for the inviter's account, and the pass has not run out; one key per
-  invite, at most 20 guest keys per inviter at once, and the per-client
-  byte rate as for everyone. The inviter's device signs the pass again
-  while the grant holds, so a guest taken off or a link withdrawn stops
-  being served within the day; where the guests ledger is read
-  (`GuestLedger`), its word counts at once and the sweep closes the guest. The relay cannot hold a guest to the box it
+  held for the inviter's account, the pass has not run out, and the guests
+  ledger the box holds (signed by the users Worker's names key, kept by
+  the box's network keeper) grants the pass's thing to a guest whose
+  newest chain lists the key; one key per invite, and the per-client byte
+  rate as for everyone. A relay with no ledger serves no guest. The
+  ledger's word counts at once: a guest taken off is closed at the next
+  sweep. The inviter's device signs the pass again while the grant holds,
+  at most a day ahead. The relay cannot hold a guest to the box it
   was invited to: iroh's relay forwards to any key and has no hook per
   packet (only `on_connect`). What keeps a guest to its server is end to
   end: the host box's own check of the guest's key; any other box refuses

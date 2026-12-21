@@ -652,7 +652,8 @@ dispatches are never cancelled. Rust and Lean caches are written by main's
 runs only and read by every run. All of them must fit in the 10 GB GitHub
 gives the repository, or the least used one is evicted: the Rust caches hold
 dependencies built without debug info, and Mathlib comes from its own cache
-(`lake exe cache get`), never ours.
+(`lake exe cache get`), never ours. How the Rust caches work: Caches from
+main, below.
 
 Branch protection on main requires checks by name, from any workflow, and a
 gate job's check does not exist until the jobs it needs have finished. So
@@ -782,6 +783,55 @@ packaging     tauri.conf.json, app/tauri/Cargo.toml,
 The rules lean to running: a path they do not know needs every system. What
 they can still miss (a pure crate's body change that only one system's tests
 show) fails on main, loudly, before any release.
+
+### Caches from main
+
+Decided by David 2026-12-20: "cache the build of each OS and thing that is
+currently on main, and update when PRs merge to main so that they always
+build against most recent", and "an hour for an app build is insane".
+
+- One cargo cache a job and system (`.github/actions/cargo-cache`):
+  `linux-test` (Linux's tests and the walk's window), `platforms` (Windows
+  and each Mac), `android`, `bundle` (each system's packages). It holds the
+  registry and the whole target folder, so the third-party crates come
+  prebuilt and so do this repository's own. Main saves each after every
+  merge; pull requests and dispatches restore main's newest and never save.
+  A tag restores none: what a release ships (and anything signed for boxes
+  or people) is built from its own commit alone, never from a cache, whose
+  contents nothing checks. App.yml's `caches` job, on main only and the only
+  job allowed to delete caches, then deletes the ones they replace, and
+  what no workflow writes any more, so the 10 GB holds one cache a job and
+  system.
+- Cargo decides what to rebuild of our own crates by file times, and a
+  checkout makes every file new: that rebuilt all of them on every run, so
+  the old caches held the dependencies alone. The restore now sets each
+  tracked file's time from the commit the cache was built at (written beside
+  it): unchanged since then, older than its build; changed, now. Cargo then
+  rebuilds only the crates a change touches and the crates above them.
+  Third-party crates are not keyed by time, so they always come from the
+  cache.
+- Left out of a saved cache: incremental state, test and program
+  executables, and the packages a bundle made; all are made again in
+  seconds from what is kept.
+- Not sccache or a Nix binary cache on GitHub's cache: both write one cache
+  entry a compiled crate or store path, thousands of them, which the 10 GB
+  cannot hold and which pushed main's own caches out. `check.yml` (ghbuild's
+  lane) used magic-nix-cache that way: 4,347 of the 4,351 caches on
+  2026-12-20. It no longer does; caching our own Nix outputs waits for
+  David's choice of where.
+- Packages: what ships to other people, a public release (`app-v*` tags),
+  is built with `profile.app` (whole-program optimisation, one codegen unit,
+  never cached). Everything else, the packages of every pull request and
+  every push to main and `nix build .#commonty-app` on our own computers,
+  uses `profile.quick` (release optimisation, 16 codegen units, no
+  whole-program optimisation), from main's `bundle` cache. Nothing built
+  from a cache is signed for boxes or published to people. Main bundles
+  every system on every push, so each system's cache is main's newest.
+  Tauri's command is built once a version and system and kept
+  (`TAURI_CLI`, `tauri-cli-<os>-<arch>-<version>`).
+- A run that restores no cache (the first after a toolchain or
+  `Cargo.lock` change falls back to the newest of its job, then to nothing)
+  builds everything, and main's next save is warm again.
 
 ## Merge queue of this repository
 

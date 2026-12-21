@@ -201,6 +201,10 @@ pub struct Repairer {
     // turn fell since (FullCheck)
     scan: Mutex<Option<Scan>>,
     startup_cycles: std::sync::atomic::AtomicU8,
+    last_round: Mutex<Option<u64>>,
+    // the Cloudflare relay's budget the stores made from the list count
+    // against: this process's (relay_budget::global) unless given
+    relay_budget: Option<Arc<crate::relay_budget::RelayBudget>>,
 }
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -241,8 +245,12 @@ fn routes_to(cfg: &BoxConfig, linked: bool, pk: &Key, addrs: &[String]) -> Vec<R
     routes
 }
 
-fn remote_store(key: &SigningKey, link: &Option<Arc<crate::link::Link>>, pk: &Key, routes: Vec<Route>) -> Arc<dyn PieceStore> {
+fn remote_store(key: &SigningKey, link: &Option<Arc<crate::link::Link>>, pk: &Key, routes: Vec<Route>, budget: Option<&Arc<crate::relay_budget::RelayBudget>>) -> Arc<dyn PieceStore> {
     let remote = RemoteStore::new(*pk, Arc::new(key.clone()), routes);
+    let remote = match budget {
+        Some(b) => remote.with_budget(b.clone()),
+        None => remote,
+    };
     Arc::new(match link {
         Some(l) => remote.with_link(l.clone()),
         None => remote,
@@ -277,7 +285,7 @@ impl Repairer {
             names.push(p.name.clone());
             let pk = p.key()?;
             let routes = routes_to(cfg, link.is_some(), &pk, &p.addrs);
-            stores.push(remote_store(key, &link, &pk, routes.clone()));
+            stores.push(remote_store(key, &link, &pk, routes.clone(), None));
             peer_ways.push((pk, routes));
             places.push(place_for(&pk, &p.region, &p.home, &p.name));
         }
@@ -330,7 +338,22 @@ impl Repairer {
             listed_stores: Mutex::new(HashMap::new()),
             scan: Mutex::new(None),
             startup_cycles: std::sync::atomic::AtomicU8::new(1),
+            last_round: Mutex::new(None),
+            relay_budget: None,
         })
+    }
+
+    // the stores made from the list count against `budget` (a test's)
+    pub fn with_relay_budget(mut self, budget: Arc<crate::relay_budget::RelayBudget>) -> Repairer {
+        self.relay_budget = Some(budget);
+        self
+    }
+
+    fn budgeted(&self, r: RemoteStore) -> RemoteStore {
+        match &self.relay_budget {
+            Some(b) => r.with_budget(b.clone()),
+            None => r,
+        }
     }
 
     // the other boxes the storage Worker signs for, besides the settings' peers
@@ -365,7 +388,7 @@ impl Repairer {
             let store = match cache.get(&b.key) {
                 Some((r, st)) if *r == routes => st.clone(),
                 _ => {
-                    let st = remote_store(self.own_key.as_ref(), &self.link, &b.key, routes.clone());
+                    let st = remote_store(self.own_key.as_ref(), &self.link, &b.key, routes.clone(), self.relay_budget.as_ref());
                     cache.insert(b.key, (routes.clone(), st.clone()));
                     st
                 }
@@ -549,7 +572,7 @@ impl Repairer {
                 for (d, ..) in disks.iter().filter(|x| x.0 > 0 && x.0 < MAX_DISKS) {
                     known.entry((*pk, *d)).or_insert_with(|| {
                         Arc::new({
-                            let r = RemoteStore::new(*pk, self.own_key.clone(), routes.clone()).on_disk(*d);
+                            let r = self.budgeted(RemoteStore::new(*pk, self.own_key.clone(), routes.clone()).on_disk(*d));
                             match &self.link {
                                 Some(l) => r.with_link(l.clone()),
                                 None => r,
@@ -601,7 +624,9 @@ impl Repairer {
             let _ = getrandom::getrandom(&mut r);
             let b = others.swap_remove((u64::from_le_bytes(r) % others.len() as u64) as usize);
             let routes = routes_to(&self.cfg, self.link.is_some(), &b.key, &b.addrs);
-            let mut store = RemoteStore::new(b.key, self.own_key.clone(), routes);
+            // first contact may go through the Cloudflare relay: urgent, as
+            // the book is what takes this box's traffic off it
+            let mut store = self.budgeted(RemoteStore::new(b.key, self.own_key.clone(), routes)).urgency(crate::relay_budget::Urgency::Urgent);
             if let Some(l) = &self.link {
                 store = store.with_link(l.clone());
             }

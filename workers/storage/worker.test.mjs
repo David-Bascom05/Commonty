@@ -299,6 +299,243 @@ test('the relay carries signed requests to a connected box and its answers back'
   assert.equal(await connecting(await url(stranger, stranger), env), null);
 });
 
+// 2026-12-20: one box's repair went through the relay at 40 frames a second
+// (docs/internal/cloudflare-budget.md, Per path caps). Every sender and
+// every box is held to its caps; a refused frame asks no object, and a
+// refusal says when to come back
+test('the relay holds every sender and every box to its budget, refusing before any object', async () => {
+  const { RELAY_BOX, RELAY_FROM, RELAY_SHARE, budgetRefusal, relayCount, relayHold, relayHeld, relayCountsFor } = await import('./worker.js');
+  const { env } = await service();
+  fakeBox(env, boxA, honest);
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  let asked = 0;
+  const fetch = mailbox.fetch;
+  mailbox.fetch = (url, init) => {
+    asked += 1;
+    return fetch(url, init);
+  };
+  const send = async (who) => {
+    const { frame } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, who.sign, unhex(who.pub));
+    return worker.fetch(new Request(`https://storage/relay/send/${boxA.pub}`, { method: 'POST', body: frame }), env);
+  };
+  // start of a minute, so the minute's window is the whole of it
+  later(60 - (now() % 60));
+  // one sender's share of this box's minute: then its mailbox refuses it,
+  // and only it: another sender still reaches the box
+  const minuteShare = Math.ceil(RELAY_BOX.minute * RELAY_SHARE);
+  for (let i = 0; i < minuteShare; i += 1) assert.equal((await send(owner)).status, 200);
+  const over = await send(owner);
+  assert.equal(over.status, 429);
+  assert.ok(Number(over.headers.get('retry-after')) >= 1 && Number(over.headers.get('retry-after')) <= 60);
+  assert.equal((await send(boxB)).status, 200, 'one sender\'s share spent holds no one else back');
+  // a sender's own caps, across every box, kept in the Worker: no object
+  const t = now();
+  for (let i = 0; i < RELAY_FROM.minute; i += 1) assert.equal(relayCount(env, 'someone', null, t), null);
+  assert.equal(relayCount(env, 'someone', null, t).status, 429);
+  // the whole box spent: its refusal is kept for members' devices, which
+  // then ask no object; the fleet's boxes and the owner's devices still go
+  // to the mailbox, which counts their reserve itself
+  relayHold(relayCountsFor(env).holds, boxA.pub, t + 30, t);
+  const held = relayHeld(env, boxA.pub, false, null, t);
+  assert.equal(held.status, 429);
+  assert.equal(held.headers.get('x-commonty-spent'), 'box');
+  assert.equal(relayHeld(env, boxA.pub, true, null, t), null);
+  const before = asked;
+  assert.equal((await send(boxB)).status, 200, 'a box of the fleet is never held by others\' traffic');
+  assert.equal(asked, before + 1);
+  // a new minute: both may send again
+  later(60);
+  assert.equal((await send(owner)).status, 200);
+  assert.equal(budgetRefusal(0.2, 'x').headers.get('retry-after'), '1');
+});
+
+// Spraying made-up sender keys (each signs its own frame) resets nobody's
+// count: a stranger is refused before it is counted, and a full map of
+// senders lets the one heard from longest ago go, never all of them
+test('made-up senders can neither reset a real sender\'s count nor be counted', async () => {
+  const { RELAY_BOX, RELAY_SHARE, relayTake, relayCountsFor } = await import('./worker.js');
+  const { env } = await service();
+  fakeBox(env, boxA, honest);
+  const send = async (who) => {
+    const { frame } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, who.sign, unhex(who.pub));
+    return worker.fetch(new Request(`https://storage/relay/send/${boxA.pub}`, { method: 'POST', body: frame }), env);
+  };
+  later(60 - (now() % 60));
+  for (let i = 0; i < Math.ceil(RELAY_BOX.minute * RELAY_SHARE); i += 1) assert.equal((await send(owner)).status, 200);
+  assert.equal((await send(owner)).status, 429);
+  for (let i = 0; i < 50; i += 1) assert.equal((await send(key(seed(0x80 + i)))).status, 403);
+  assert.equal(relayCountsFor(env).senders.size, 1, 'strangers are never counted');
+  assert.equal((await send(owner)).status, 429, 'the owner is still over its minute');
+  // a full map: the oldest goes, the one still sending stays
+  const counts = new Map();
+  const caps = { minute: 1, day: 10 };
+  const t = now();
+  assert.equal(relayTake(counts, 'real', caps, t), 0);
+  assert.ok(relayTake(counts, 'real', caps, t) > 0);
+  for (let i = 0; i < 20_000; i += 1) {
+    relayTake(counts, `fake${i}`, caps, t);
+    if (i % 1000 === 0) assert.ok(relayTake(counts, 'real', caps, t) > 0, 'reset by the spray');
+  }
+  assert.ok(counts.size <= 10_000);
+  assert.ok(relayTake(counts, 'real', caps, t) > 0);
+});
+
+test('a box\'s mailbox counts a day of frames, kept across an eviction with a row per ten', async () => {
+  const { RELAY_BOX, RELAY_SAVE_EVERY } = await import('./worker.js');
+  const { env } = await service();
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  later(86400 - (now() % 86400));
+  // from many boxes of the fleet, so no one sender's share is reached
+  let k = 0;
+  const send = () => mailbox.fetch('https://mailbox/send', {
+    method: 'POST', body: new Uint8Array(8),
+    headers: { 'x-commonty-relayed': '1', 'x-commonty-relay-from': `box${(k += 1) % 8}`, 'x-commonty-relay-class': 'reserved' },
+  });
+  let sent = 0;
+  let rows = 0;
+  const put = mailbox.kept.set.bind(mailbox.kept);
+  mailbox.kept.set = (k, v) => {
+    rows += 1;
+    return put(k, v);
+  };
+  // not connected: each counts all the same (502), as a frame a box never answers would
+  for (let minute = 0; sent < RELAY_BOX.day; minute += 1) {
+    for (let i = 0; i < RELAY_BOX.minute && sent < RELAY_BOX.day; i += 1) {
+      assert.equal((await send()).status, 502);
+      sent += 1;
+    }
+    // evicted now and then: the count comes back from the row
+    if (minute === 7) mailbox.restart();
+    later(60);
+  }
+  const done = await send();
+  assert.equal(done.status, 429);
+  const wait = Number(done.headers.get('retry-after'));
+  assert.equal(now() + wait, (Math.floor(now() / 86400) + 1) * 86400, 'until midnight UTC');
+  assert.ok(rows <= RELAY_BOX.day / RELAY_SAVE_EVERY, `${rows} rows written`);
+  assert.deepEqual([...mailbox.kept.keys()].filter((k) => k !== 'connected'), ['relay']);
+  later(wait);
+  assert.equal((await send()).status, 502, 'a new day');
+});
+
+// One noisy sender cannot starve a box: no sender gets more than its share
+// of the box's day or minute, and other members' devices cannot spend the
+// part kept for the fleet's boxes and the owner's devices
+test('one noisy sender cannot spend a box\'s mailbox budget for everyone', async () => {
+  const { RELAY_BOX, RELAY_SHARE, RELAY_RESERVED } = await import('./worker.js');
+  const { env } = await service();
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  later(86400 - (now() % 86400));
+  const send = (from, cls) => mailbox.fetch('https://mailbox/send', {
+    method: 'POST', body: new Uint8Array(8),
+    headers: { 'x-commonty-relayed': '1', 'x-commonty-relay-from': from, 'x-commonty-relay-class': cls },
+  });
+  const share = Math.floor(RELAY_BOX.day * RELAY_SHARE);
+  const minuteShare = Math.ceil(RELAY_BOX.minute * RELAY_SHARE);
+  // a noisy device: its minute's share, then its day's share, then nothing
+  let sent = 0;
+  for (let minute = 0; sent < share; minute += 1) {
+    for (let i = 0; i < minuteShare && sent < share; i += 1) {
+      assert.equal((await send('noisy', 'member')).status, 502);
+      sent += 1;
+    }
+    assert.equal((await send('noisy', 'member')).status, 429, 'past its minute share');
+    // another sender in the same minute is not shut out by it
+    assert.equal((await send(`quiet${minute}`, 'member')).status, 502);
+    later(60);
+  }
+  assert.equal((await send('noisy', 'member')).status, 429, 'past its day share');
+  // many members' devices together stop short of the reserve
+  const open = RELAY_BOX.day - Math.floor(RELAY_BOX.day * RELAY_RESERVED);
+  let used = sent + Math.ceil(share / minuteShare);
+  for (let i = 0; used < open; i += 1) {
+    const r = await send(`member${i % 3}`, 'member');
+    if (r.status === 429) {
+      later(60);
+      continue;
+    }
+    used += 1;
+  }
+  assert.equal((await send('member-new', 'member')).status, 429, 'members never spend the reserve');
+  // a box of the fleet, or the owner's device, still gets through
+  assert.equal((await send('boxB', 'reserved')).status, 502);
+  assert.equal((await send('owner-phone', 'reserved')).status, 502);
+});
+
+// The reserve holds within each minute too: members' devices fill at most
+// what is not kept, refused for themselves ('sender'); 'box', which the
+// Worker holds for every member's device, only once reserved senders used
+// the rest
+test('members\' devices cannot fill a box\'s minute and lock out its reserve', async () => {
+  const { RELAY_BOX, RELAY_SHARE, RELAY_RESERVED } = await import('./worker.js');
+  const { env } = await service();
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  later(60 - (now() % 60));
+  const send = (from, cls) => mailbox.fetch('https://mailbox/send', {
+    method: 'POST', body: new Uint8Array(8),
+    headers: { 'x-commonty-relayed': '1', 'x-commonty-relay-from': from, 'x-commonty-relay-class': cls },
+  });
+  const open = RELAY_BOX.minute - Math.floor(RELAY_BOX.minute * RELAY_RESERVED);
+  const share = Math.ceil(RELAY_BOX.minute * RELAY_SHARE);
+  let n = 0;
+  for (let i = 0; n < open; i += 1) if ((await send(`member${Math.floor(i / share)}`, 'member')).status === 502) n += 1;
+  const r = await send('member-late', 'member');
+  assert.equal(r.status, 429);
+  assert.equal(r.headers.get('x-commonty-spent'), 'sender', 'members past their part are refused alone');
+  for (let i = open; i < RELAY_BOX.minute; i += 1) assert.equal((await send(`box${i}`, 'reserved')).status, 502, 'the reserve is there');
+  const full = await send('box-last', 'reserved');
+  assert.equal(full.status, 429);
+  assert.equal(full.headers.get('x-commonty-spent'), 'box', 'the whole box, only now');
+});
+
+test('while the fleet is quiet only urgent frames go, at the quiet caps, and every answer says so', async () => {
+  const { RELAY_QUIET_FROM, BUDGET_HEADER, QUIET_KEY, QUIET_KEPT, fleetQuiet } = await import('./worker.js');
+  const { env, call } = await service();
+  fakeBox(env, boxA, honest);
+  const until = (Math.floor(now() / 86400) + 1) * 86400;
+  let reads = 0;
+  let quiet = null;
+  env.CONTROL = { get: async (k) => (reads += 1, k === QUIET_KEY ? quiet : null) };
+  assert.equal(await fleetQuiet(env), null);
+  quiet = String(until);
+  later(QUIET_KEPT);
+  assert.deepEqual(await fleetQuiet(env), { until });
+  assert.deepEqual(await fleetQuiet(env), { until });
+  assert.equal(reads, 2, 'one KV read an isolate every QUIET_KEPT seconds');
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  let asked = 0;
+  const fetch = mailbox.fetch;
+  mailbox.fetch = (url, init) => {
+    asked += 1;
+    return fetch(url, init);
+  };
+  const send = async (urgent) => {
+    const { frame } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, owner.sign, unhex(owner.pub));
+    const headers = urgent ? { 'x-commonty-urgent': '1' } : {};
+    return worker.fetch(new Request(`https://storage/relay/send/${boxA.pub}`, { method: 'POST', headers, body: frame }), env);
+  };
+  later(60 - (now() % 60));
+  const background = await send(false);
+  assert.equal(background.status, 429);
+  assert.equal(background.headers.get(BUDGET_HEADER), `quiet ${until}`);
+  assert.equal(Number(background.headers.get('retry-after')), until - now());
+  assert.equal(asked, 0, 'background frames ask no object while quiet');
+  for (let i = 0; i < RELAY_QUIET_FROM.minute; i += 1) {
+    const a = await send(true);
+    assert.equal(a.status, 200);
+    assert.equal(a.headers.get(BUDGET_HEADER), `quiet ${until}`);
+  }
+  assert.equal((await send(true)).status, 429, 'the quiet minute');
+  // the storage paths say it too, so boxes hear it on their hourly list
+  const boxes = await worker.fetch(new Request('https://storage/storage/boxes', { method: 'POST', body: '{}' }), env);
+  assert.equal(boxes.headers.get(BUDGET_HEADER), `quiet ${until}`);
+  const [status] = await call(boxA, 'report', { report: { stripes: 0 } });
+  assert.ok(status === 200 || status === 400);
+  // quiet ends at its time
+  later(until - now() + QUIET_KEPT);
+  assert.equal(await fleetQuiet(env), null);
+});
+
 test('spot checks: a box that holds its piece passes, one that does not fails and is mailed once', async () => {
   // only the box holding place 100 of the fixture's stripe is in the fleet
   const { env, mail, call } = await service({ only: ['a'] });

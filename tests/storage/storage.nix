@@ -387,6 +387,9 @@ in
           NAMES_KEY = namesKey;
           REMOVED_EVERY = "2";
           REMOVED_GRACE = "60";
+          # this relay bills nobody, and the test sends whole files and
+          # repairs every five seconds through it (the caps: worker.js RELAY_BOX)
+          RELAY_SCALE = "1000";
           FAKE_CF = builtins.toJSON (
             lib.mapAttrs' (_: b: lib.nameValuePair b.ip seenAs.${toString b.home}) boxes
           );
