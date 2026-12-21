@@ -33,6 +33,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 static JVM: OnceLock<(JavaVM, GlobalRef)> = OnceLock::new();
 // the emulator test's drive, in place of the worker's (android_check.rs)
 static CHECKED: RwLock<Option<Arc<Fs>>> = RwLock::new(None);
+// the emulator test standing in for a process started for the provider alone
+static ENDED: AtomicBool = AtomicBool::new(false);
 // each calling app's packages, as the system resolves its uid
 static CALLERS: OnceLock<Mutex<HashMap<u32, String>>> = OnceLock::new();
 
@@ -43,6 +45,9 @@ fn callers_map() -> MutexGuard<'static, HashMap<u32, String>> {
 /// The drive the provider answers from: none while the app has not run in
 /// this process
 fn drive() -> Option<Arc<Fs>> {
+    if ENDED.load(Ordering::SeqCst) {
+        return None;
+    }
     if let Some(fs) = CHECKED.read().unwrap_or_else(|e| e.into_inner()).clone() {
         return Some(fs);
     }
@@ -180,7 +185,8 @@ pub extern "system" fn Java_org_commonty_app_Drive_nativeCall<'l>(mut env: JNIEn
     let mut v = provider::call(fs.as_deref(), &op, &a, uid);
     if op == "root" {
         // the switch: off, no root; the process started for the provider alone shows it
-        v["shown"] = json!(worker::running().is_none_or(|w| w.surface.shown()) || CHECKED.read().is_ok_and(|c| c.is_some()));
+        let alone = worker::running().is_none() || ENDED.load(Ordering::SeqCst);
+        v["shown"] = json!(alone || worker::running().is_some_and(|w| w.surface.shown()) || CHECKED.read().is_ok_and(|c| c.is_some()));
     }
     answer(&mut env, v)
 }
@@ -249,10 +255,15 @@ pub extern "system" fn Java_org_commonty_app_Drive_nativeCheck<'l>(mut env: JNIE
     answer(&mut env, v)
 }
 
-/// The test's drive in place of the worker's, or none (as after the
-/// process ended)
+/// The test's drive in place of the worker's
 fn set_checked(fs: Option<Arc<Fs>>) {
     *CHECKED.write().unwrap_or_else(|e| e.into_inner()) = fs;
+}
+
+/// The test's process as one the system started for the provider alone:
+/// no drive held, the worker's either
+fn set_ended(ended: bool) {
+    ENDED.store(ended, Ordering::SeqCst);
 }
 
 // the root and every folder told, as after an unlock

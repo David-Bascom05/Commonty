@@ -227,11 +227,11 @@ pub(super) fn call(a: &Value) -> Result<Value, String> {
         }
         // the app's process ended: the provider holds nothing
         "forget" => {
-            super::set_checked(None);
+            super::set_ended(true);
             json!({})
         }
         "hold" => {
-            super::set_checked(Some(w.fs.clone()));
+            super::set_ended(false);
             json!({})
         }
         "offline" => {
