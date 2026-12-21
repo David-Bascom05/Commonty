@@ -2350,6 +2350,7 @@ impl Client {
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc: Mutex::new(None),
             recovery_admission: None,
+            observed: self.observed.clone(),
             local: self.local,
             cat: self.cat.clone(),
             stores: self.stores.clone(),
