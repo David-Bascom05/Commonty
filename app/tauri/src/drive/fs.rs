@@ -931,10 +931,12 @@ impl Fs {
         if from.fixed {
             return Err(Errno::EPERM);
         }
-        if from.read_only {
+        let Key::Store(a) = from.key.clone() else { return Err(Errno::EROFS) };
+        // nothing moves within a space the person may only view; out of it
+        // the move is a copy, and the space keeps its file
+        if from.read_only && self.entry(&self.key(newparent)?).is_none_or(|e| e.read_only) {
             return Err(self.view_only(&from.key));
         }
-        let Key::Store(a) = from.key.clone() else { return Err(Errno::EROFS) };
         let over = self.named(newparent, newname).ok();
         let b = match &over {
             Some(o) => {
