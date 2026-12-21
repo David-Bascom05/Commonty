@@ -1,16 +1,48 @@
-//! Monty's side of Files, Photos and Movies (docs/design/monty.md, W5).
-//!
-//! `standin` holds the doc's registration types until W2's crate
-//! (`commonty-monty-api`) lands; then `standin` becomes a re-export of it,
-//! each service's module moves beside its client as `monty.rs`, and this
-//! crate goes away. Nothing outside `standin` knows the difference.
-pub mod standin;
+//! Monty's side of Files, Photos and Movies (docs/design/monty.md, W5),
+//! written against W2's `commonty-monty-api`. Each module is what the
+//! service's own `monty.rs` will be; they sit together here until the
+//! services' crates take the dependency.
 pub mod files;
-pub mod photos;
 pub mod movies;
+pub mod phrasings;
+pub mod photos;
 
-/// Every manifest this crate publishes, as the contract tests and the
-/// debug command see them
-pub fn manifests() -> Vec<standin::Manifest> {
+use commonty_monty_api::manifest::{Action, Control, Manifest, Param, ParamType, Place, ScreenRoute};
+
+pub(crate) fn place(id: &str, title: &str, description: &str, say: &[&str], screen: &str, params: Vec<Param>, needs: &str) -> Place {
+    Place {
+        id: id.into(),
+        title: title.into(),
+        description: description.into(),
+        say: say.iter().map(|s| s.to_string()).collect(),
+        route: ScreenRoute { screen: screen.into() },
+        params,
+        needs: Some(needs.into()),
+    }
+}
+
+pub(crate) fn control(id: &str, place: &str, label: &str) -> Control {
+    Control { id: id.into(), place: place.into(), label: label.into() }
+}
+
+pub(crate) fn item(name: &str, kind: &str) -> Param {
+    Param::new(name, ParamType::Item { kind: kind.into() })
+}
+
+pub(crate) fn action(id: &str, title: &str, description: &str, params: Vec<Param>, effect: commonty_monty_api::Effect, request: &str, undo: Option<&str>, needs: &str) -> Action {
+    Action {
+        id: id.into(),
+        title: title.into(),
+        description: description.into(),
+        params,
+        effect,
+        request: request.into(),
+        undo: undo.map(str::to_string),
+        needs: Some(needs.into()),
+    }
+}
+
+/// Every manifest this crate publishes
+pub fn manifests() -> Vec<Manifest> {
     vec![files::manifest(), photos::manifest(), movies::manifest()]
 }

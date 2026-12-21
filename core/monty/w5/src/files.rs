@@ -1,16 +1,20 @@
-//! Files for Monty (monty.md, W5). Built on what the app has on main: a
-//! flat list of named things whose slashes are folders, the Files screen
-//! and one file's viewer. Trash, restore and sharing are not in the app yet
+//! Files for Monty (monty.md, W5), on what the app has on main: a flat list
+//! of named things whose slashes are folders, the Files screen and one
+//! file's viewer. Trash, restore and sharing are not in the app yet
 //! (files-drive.md is in flux): no place or action is published for them
-//! until they are (see Gaps in the handoff).
-use crate::standin::*;
+//! until they are.
+use crate::phrasings::{p, Phrasing};
+use crate::{action, control, item, place};
+use commonty_monty_api::manifest::{Effect, Manifest, Param, ParamType, Routine, Step, WaitEvent};
+use commonty_monty_api::state::{AppState, FieldSpec, ItemRef, Origin, Share, StateSchema};
+use commonty_monty_api::{IndexItem, IndexProvider, IndexSpec, MontyApp};
 use std::collections::BTreeMap;
 
 /// One entry of `list_things`
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thing {
     pub name: String,
-    pub time: i64,
+    pub time: u64,
     pub size: u64,
     /// None: the member's own; Some: a space someone else shares
     pub namespace: Option<String>,
@@ -19,80 +23,85 @@ pub struct Thing {
 /// A path as Monty may name it: no `..`, no leading slash, no empty
 /// segment, no backslash or control character (Threats, 3)
 pub fn normalise(path: &str) -> Option<String> {
-    if path.is_empty() || path.len() > 1024 {
+    if path.is_empty() || path.len() > 1024 || path.chars().any(|c| c == '\\' || c.is_control()) {
         return None;
     }
-    if path.chars().any(|c| c == '\\' || c.is_control()) {
-        return None;
-    }
-    let ok = path.split('/').all(|s| !s.is_empty() && s != "." && s != "..");
-    ok.then(|| path.to_string())
-}
-
-fn place(id: &str, title: &str, description: &str, say: &[&str], screen: &str, params: &[(&str, Param)], route: &[(&str, &str)]) -> Place {
-    Place {
-        id: id.into(),
-        title: title.into(),
-        description: description.into(),
-        say: say.iter().map(|s| s.to_string()).collect(),
-        route: ScreenRoute { screen: screen.into(), params: route.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() },
-        params: params.iter().map(|(n, p)| (n.to_string(), p.clone())).collect(),
-        needs: "files".into(),
-    }
+    path.split('/').all(|s| !s.is_empty() && s != "." && s != "..").then(|| path.to_string())
 }
 
 pub fn manifest() -> Manifest {
+    let say = |text: &str| Step::Say { text: text.into() };
     Manifest {
         app: "files".into(),
         version: 1,
         places: vec![
-            place("files.home", "Files", "Your files by folder, with search by name", &["files", "my files", "documents"], "files", &[], &[]),
+            place("files.home", "Files", "Your files by folder, with search by name", &["files", "my files", "documents"], "files/home", vec![], "files"),
             place(
                 "files.folder",
                 "A folder",
                 "One folder of your files, opened from the top or from the folder you name",
                 &["open folder", "go to the folder"],
+                "files/folder",
+                vec![item("folder", "folder")],
                 "files",
-                &[("folder", Param::Item("folder".into()))],
-                &[("folder", "$folder")],
             ),
             place(
                 "files.file",
                 "A file",
                 "One file, shown in the app, as text when it is text",
                 &["open file", "show me the file"],
-                "file",
-                &[("file", Param::Item("file".into()))],
-                &[("name", "$file")],
+                "files/file",
+                vec![item("file", "file")],
+                "files",
             ),
         ],
-        routines: vec![Routine {
-            id: "files.tour".into(),
-            title: "Tour of Files".into(),
-            description: "A short tour of the Files page: folders, search and opening a file".into(),
-            needs: "files".into(),
-            steps: vec![
-                Step::Go("files.home".into()),
-                Step::Say("These are your files. Folders come first, then files, each with when it changed and its size.".into()),
-                Step::Point { control: "files.search".into(), text: "Type here to find a file by name.".into() },
-                Step::Point { control: "files.table".into(), text: "Click a folder to open it, or a file to read it.".into() },
-                Step::End,
-            ],
-        }],
-        controls: vec![
-            Control { id: "files.search".into(), place: "files.home".into(), label: "Search".into() },
-            Control { id: "files.table".into(), place: "files.home".into(), label: "The files table".into() },
+        controls: vec![control("files.search", "files.home", "Search"), control("files.table", "files.home", "The files table")],
+        actions: vec![action(
+            "files.list",
+            "List files",
+            "List the files and folders under a folder, or every file when no folder is given",
+            vec![Param::new("prefix", ParamType::Path)],
+            Effect::Read,
+            "files.list",
+            None,
+            "files",
+        )],
+        routines: vec![
+            Routine {
+                id: "files.tour".into(),
+                title: "Tour of Files".into(),
+                description: "A short tour of the Files page: folders, search and opening a file".into(),
+                params: vec![],
+                needs_service: Some("files".into()),
+                needs_place: None,
+                steps: vec![
+                    Step::Go { place: "files.home".into(), params: Default::default() },
+                    say("These are your files. Folders come first, then files, each with when it changed and its size."),
+                    Step::Point { control: "files.search".into(), text: "Type here to find a file by name.".into() },
+                    Step::Point { control: "files.table".into(), text: "Click a folder to open it, or a file to read it.".into() },
+                    Step::End,
+                ],
+            },
+            Routine {
+                id: "files.where-search".into(),
+                title: "Where to search files".into(),
+                description: "Points at the search box of the Files page".into(),
+                params: vec![],
+                needs_service: Some("files".into()),
+                needs_place: None,
+                steps: vec![
+                    Step::Go { place: "files.home".into(), params: Default::default() },
+                    Step::Point { control: "files.search".into(), text: "Search by name here.".into() },
+                    Step::Wait { event: WaitEvent::Clicked { control: "files.search".into() }, timeout_secs: 60 },
+                    Step::End,
+                ],
+            },
         ],
-        actions: vec![Action {
-            id: "files.list".into(),
-            title: "List files".into(),
-            description: "List the files and folders under a folder, or every file when no folder is given".into(),
-            params: vec![("prefix".into(), Param::Path)],
-            effect: Effect::Read,
-            request: "files.list".into(),
-            undo: None,
-        }],
-        index_kinds: vec!["folder".into(), "file".into()],
+        index: IndexSpec { kinds: vec!["folder".into(), "file".into()], default_on: true },
+        state: StateSchema {
+            shares: true,
+            fields: vec![FieldSpec { name: "folder".into(), origin: Origin::Member, share: Share::Decide }],
+        },
     }
 }
 
@@ -104,94 +113,115 @@ fn last(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Folders and files the member might want to go to. Names and counts only,
-/// never contents. Anything from a space someone else shares is `foreign`
-pub fn index(things: &[Thing]) -> Vec<IndexItem> {
-    let mut folders: BTreeMap<String, (u64, i64, bool)> = BTreeMap::new();
-    let mut out = Vec::new();
-    for t in things {
-        let Some(name) = normalise(&t.name) else { continue };
-        let foreign = t.namespace.is_some();
-        let mut dir = parent(&name);
-        while !dir.is_empty() {
-            let e = folders.entry(dir.to_string()).or_default();
-            e.0 += 1;
-            e.1 = e.1.max(t.time);
-            e.2 |= foreign;
-            dir = parent(dir);
-        }
-        let dir = parent(&name);
-        out.push(IndexItem {
-            id: format!("file:{name}"),
-            kind: "file".into(),
-            title: last(&name).to_string(),
-            description: if dir.is_empty() { "In your files".into() } else { format!("In {dir}") },
-            place: "files.file".into(),
-            origin: if foreign { Origin::Foreign } else { Origin::Member },
-            updated: t.time,
-        });
-    }
-    for (path, (n, time, foreign)) in folders {
-        out.push(IndexItem {
-            id: format!("folder:{path}"),
-            kind: "folder".into(),
-            title: last(&path).to_string(),
-            description: format!("{path}, {n} file{}", if n == 1 { "" } else { "s" }),
-            place: "files.folder".into(),
-            origin: if foreign { Origin::Foreign } else { Origin::Member },
-            updated: time,
-        });
-    }
-    out
+/// The Files screen as Monty sees it: what is in the account, the folder
+/// open, and what is selected
+pub struct Files {
+    pub things: Vec<Thing>,
+    pub folder: String,
+    pub selected: Vec<String>,
 }
 
-/// What the Files screen says about itself. `selected` are file names (the
-/// screen has no multi-select on main, so it is at most the open file)
-pub fn state(folder: &str, things: &[Thing], selected: &[String]) -> AppState {
-    let folder = normalise(folder).unwrap_or_default();
-    let pre = if folder.is_empty() { String::new() } else { format!("{folder}/") };
-    let mut here: Vec<ItemRef> = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut files = 0usize;
-    for t in things.iter().filter(|t| t.name.starts_with(&pre)) {
-        let rest = &t.name[pre.len()..];
-        match rest.find('/') {
-            Some(i) => {
-                if seen.insert(rest[..i].to_string()) {
-                    here.push(ItemRef { id: format!("folder:{pre}{}", &rest[..i]), kind: "folder".into(), title: rest[..i].to_string() });
+impl IndexProvider for Files {
+    /// Folders and files the member might want to go to: names and counts
+    /// only, never contents. Anything from a space someone else shares is
+    /// `foreign`
+    fn items(&self, _space: &str) -> Vec<IndexItem> {
+        let mut folders: BTreeMap<String, (u64, u64, bool)> = BTreeMap::new();
+        let mut out = Vec::new();
+        for t in &self.things {
+            let Some(name) = normalise(&t.name) else { continue };
+            let foreign = t.namespace.is_some();
+            let mut dir = parent(&name);
+            while !dir.is_empty() {
+                let e = folders.entry(dir.to_string()).or_default();
+                e.0 += 1;
+                e.1 = e.1.max(t.time);
+                e.2 |= foreign;
+                dir = parent(dir);
+            }
+            let dir = parent(&name);
+            out.push(IndexItem {
+                id: format!("files:file:{name}"),
+                kind: "file".into(),
+                title: last(&name).to_string(),
+                description: if dir.is_empty() { "In your files".into() } else { format!("In {dir}") },
+                place: "files.file".into(),
+                origin: if foreign { Origin::Foreign } else { Origin::Member },
+                updated: t.time,
+            });
+        }
+        for (path, (n, time, foreign)) in folders {
+            out.push(IndexItem {
+                id: format!("files:folder:{path}"),
+                kind: "folder".into(),
+                title: last(&path).to_string(),
+                description: format!("{path}, {n} file{}", if n == 1 { "" } else { "s" }),
+                place: "files.folder".into(),
+                origin: if foreign { Origin::Foreign } else { Origin::Member },
+                updated: time,
+            });
+        }
+        out
+    }
+}
+
+impl MontyApp for Files {
+    fn manifest(&self) -> Manifest {
+        manifest()
+    }
+
+    fn state(&self) -> Option<AppState> {
+        let folder = normalise(&self.folder).unwrap_or_default();
+        let pre = if folder.is_empty() { String::new() } else { format!("{folder}/") };
+        let origin = |t: &Thing| if t.namespace.is_some() { Origin::Foreign } else { Origin::Member };
+        let mut here: Vec<ItemRef> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut files = 0usize;
+        for t in self.things.iter().filter(|t| t.name.starts_with(&pre) && normalise(&t.name).is_some()) {
+            let rest = &t.name[pre.len()..];
+            match rest.find('/') {
+                Some(i) => {
+                    if seen.insert(rest[..i].to_string()) {
+                        here.push(ItemRef { id: format!("files:folder:{pre}{}", &rest[..i]), kind: "folder".into(), title: rest[..i].to_string(), origin: origin(t) });
+                    }
+                }
+                None => {
+                    files += 1;
+                    here.push(ItemRef { id: format!("files:file:{}", t.name), kind: "file".into(), title: rest.to_string(), origin: origin(t) });
                 }
             }
-            None => {
-                files += 1;
-                here.push(ItemRef { id: format!("file:{}", t.name), kind: "file".into(), title: rest.to_string() });
-            }
         }
-    }
-    let folders = seen.len();
-    let s = |n: usize| if n == 1 { "" } else { "s" };
-    AppState {
-        app: "files".into(),
-        place: if folder.is_empty() { "files.home" } else { "files.folder" }.into(),
-        title: if folder.is_empty() { "Files".into() } else { last(&folder).to_string() },
-        summary: format!(
-            "Files, {}, {folders} folder{}, {files} file{}",
-            if folder.is_empty() { "the top".to_string() } else { format!("folder {folder}") },
-            s(folders),
-            s(files)
-        ),
-        selection: selected
+        let folders = seen.len();
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        let selection = self
+            .selected
             .iter()
             .filter_map(|n| normalise(n))
-            .map(|n| ItemRef { id: format!("file:{n}"), kind: "file".into(), title: last(&n).to_string() })
-            .collect(),
-        visible: here,
-        fields: vec![Field { name: "folder".into(), value: folder, origin: Origin::Member, share: Share::Decide }],
+            .map(|n| {
+                let foreign = self.things.iter().any(|t| t.name == n && t.namespace.is_some());
+                ItemRef { id: format!("files:file:{n}"), kind: "file".into(), title: last(&n).to_string(), origin: if foreign { Origin::Foreign } else { Origin::Member } }
+            })
+            .collect();
+        Some(AppState {
+            app: "files".into(),
+            place: if folder.is_empty() { "files.home" } else { "files.folder" }.into(),
+            title: if folder.is_empty() { "Files".into() } else { last(&folder).to_string() },
+            summary: format!(
+                "Files, {}, {folders} folder{}, {files} file{}",
+                if folder.is_empty() { "the top".to_string() } else { format!("folder {folder}") },
+                s(folders),
+                s(files)
+            ),
+            selection,
+            visible: here,
+            fields: vec![commonty_monty_api::Field { name: "folder".into(), value: folder, origin: Origin::Member, share: Share::Decide }],
+            control_in_focus: None,
+        })
     }
-    .capped()
-}
 
-fn p(target: &'static str, text: &'static str) -> Phrasing {
-    Phrasing { target, text }
+    fn index(&self) -> Option<&dyn IndexProvider> {
+        Some(self)
+    }
 }
 
 pub fn phrasings() -> Vec<Phrasing> {
@@ -218,6 +248,11 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("files.tour", "tour of files"),
         p("files.tour", "what can I do in files"),
         p("files.tour", "explain this page"),
+        p("files.where-search", "where do I search my files"),
+        p("files.where-search", "where is the search box"),
+        p("files.where-search", "how do I find a file by name"),
+        p("files.where-search", "point at search"),
+        p("files.where-search", "show me where to look for a file"),
         p("files.list", "list my files"),
         p("files.list", "what files do I have in taxes"),
         p("files.list", "list everything in the receipts folder"),

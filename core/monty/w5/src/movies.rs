@@ -1,144 +1,159 @@
 //! Movies for Monty (monty.md, W5): the library's tabs as places, its
 //! titles as the index. agent.md has no Movies request (nothing in the CLI
 //! or the agent edge reaches Movies), so Movies publishes places, routines
-//! and an index and no actions; that is a gap, not an omission (handoff).
-use crate::standin::*;
+//! and an index and no actions; that is a gap, not an omission.
+use crate::phrasings::{p, Phrasing};
+use crate::{control, item, place};
+use commonty_monty_api::manifest::{Manifest, Routine, Step, WaitEvent};
+use commonty_monty_api::state::{AppState, Field, FieldSpec, ItemRef, Origin, Share, StateSchema};
+use commonty_monty_api::{IndexItem, IndexProvider, IndexSpec, MontyApp};
 use commonty_movies_core::library::{Kind, Library};
 
-fn place(id: &str, title: &str, description: &str, say: &[&str], route: &[(&str, &str)], params: &[(&str, Param)]) -> Place {
-    Place {
+pub fn manifest() -> Manifest {
+    let go = |p: &str| Step::Go { place: p.into(), params: Default::default() };
+    let point = |c: &str, t: &str| Step::Point { control: c.into(), text: t.into() };
+    let routine = |id: &str, title: &str, description: &str, steps: Vec<Step>| Routine {
         id: id.into(),
         title: title.into(),
         description: description.into(),
-        say: say.iter().map(|s| s.to_string()).collect(),
-        route: ScreenRoute { screen: "movies".into(), params: route.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() },
-        params: params.iter().map(|(n, p)| (n.to_string(), p.clone())).collect(),
-        needs: "movies".into(),
-    }
-}
-
-pub fn manifest() -> Manifest {
-    let point = |c: &str, t: &str| Step::Point { control: c.into(), text: t.into() };
+        params: vec![],
+        needs_service: Some("movies".into()),
+        needs_place: None,
+        steps,
+    };
     Manifest {
         app: "movies".into(),
         version: 1,
         places: vec![
-            place("movies.all", "Movies & TV", "Your films and shows together, with what to continue watching", &["movies", "tv", "my library"], &[], &[]),
-            place("movies.films", "Films", "Only your films", &["films", "movies only"], &[("tab", "films")], &[]),
-            place("movies.shows", "Shows", "Only your shows and their episodes", &["shows", "tv shows", "series"], &[("tab", "shows")], &[]),
+            place("movies.all", "Movies & TV", "Your films and shows together, with what to continue watching", &["movies", "tv", "my library"], "movies/all", vec![], "movies"),
+            place("movies.films", "Films", "Only your films", &["films", "movies only"], "movies/films", vec![], "movies"),
+            place("movies.shows", "Shows", "Only your shows and their episodes", &["shows", "tv shows", "series"], "movies/shows", vec![], "movies"),
             place(
                 "movies.title",
                 "A film or show",
                 "One film or show, to play it or pick its episode and subtitles",
                 &["play", "watch"],
-                &[("title", "$title")],
-                &[("title", Param::Item("title".into()))],
+                "movies/title",
+                vec![item("title", "title")],
+                "movies",
             ),
         ],
+        controls: vec![
+            control("movies.tabs", "movies.all", "All, Films, Shows"),
+            control("movies.import", "movies.all", "Import"),
+            control("movies.downloads", "movies.all", "Downloads"),
+        ],
+        actions: vec![],
         routines: vec![
-            Routine {
-                id: "movies.tour".into(),
-                title: "Tour of Movies".into(),
-                description: "A short tour of Movies: continue watching, the tabs and Import".into(),
-                needs: "movies".into(),
-                steps: vec![
-                    Step::Go("movies.all".into()),
-                    Step::Say("Your films and shows live here, with what you were watching at the top.".into()),
+            routine(
+                "movies.tour",
+                "Tour of Movies",
+                "A short tour of Movies: continue watching, the tabs and Import",
+                vec![
+                    go("movies.all"),
+                    Step::Say { text: "Your films and shows live here, with what you were watching at the top.".into() },
                     point("movies.tabs", "All, Films and Shows switch what you see."),
                     point("movies.import", "Import adds films and shows from this device."),
                     Step::End,
                 ],
-            },
-            Routine {
-                id: "movies.where-import".into(),
-                title: "Where to import films".into(),
-                description: "Points at where films and shows are added".into(),
-                needs: "movies".into(),
-                steps: vec![Step::Go("movies.all".into()), point("movies.import", "Import is here."), Step::Wait { control: "movies.import".into() }, Step::End],
-            },
-            Routine {
-                id: "movies.where-subtitles".into(),
-                title: "Where the subtitles are".into(),
-                description: "Says where subtitles are chosen: while a film or episode plays".into(),
-                needs: "movies".into(),
-                steps: vec![
-                    Step::Go("movies.all".into()),
-                    Step::Say("Subtitles are chosen while something plays: open a film or an episode, then the subtitles button in the player.".into()),
+            ),
+            routine(
+                "movies.where-import",
+                "Where to import films",
+                "Points at where films and shows are added",
+                vec![go("movies.all"), point("movies.import", "Import is here."), Step::Wait { event: WaitEvent::Clicked { control: "movies.import".into() }, timeout_secs: 60 }, Step::End],
+            ),
+            routine(
+                "movies.where-subtitles",
+                "Where the subtitles are",
+                "Says where subtitles are chosen: while a film or episode plays",
+                vec![
+                    go("movies.all"),
+                    Step::Say { text: "Subtitles are chosen while something plays: open a film or an episode, then the subtitles button in the player.".into() },
                     Step::End,
                 ],
-            },
+            ),
         ],
-        controls: vec![
-            Control { id: "movies.tabs".into(), place: "movies.all".into(), label: "All, Films, Shows".into() },
-            Control { id: "movies.import".into(), place: "movies.all".into(), label: "Import".into() },
-            Control { id: "movies.downloads".into(), place: "movies.all".into(), label: "Downloads".into() },
-        ],
-        actions: vec![],
-        index_kinds: vec!["film".into(), "show".into()],
+        // titles come from TMDB or a file's name: other people's words
+        index: IndexSpec { kinds: vec!["film".into(), "show".into()], default_on: true },
+        state: StateSchema { shares: true, fields: vec![FieldSpec { name: "tab".into(), origin: Origin::App, share: Share::Decide }] },
     }
 }
 
-/// Films and shows that have a file and are not in the Trash. The title and
-/// year come from TMDB or from a file's name: other people's words, so
-/// `foreign`. Never file bodies, never the file names of single videos
-pub fn index(lib: &Library) -> Vec<IndexItem> {
-    let mut out = Vec::new();
-    for t in lib.titles() {
-        if lib.videos_of(&t.id).next().is_none() {
-            continue;
-        }
-        let (kind, description) = match t.kind {
-            Kind::Film => ("film", match t.year {
-                Some(y) => format!("Film, {y}"),
-                None => "Film".to_string(),
-            }),
-            Kind::Show => {
-                let n = lib.seasons(&t.id).len();
-                ("show", format!("Show, {n} season{}", if n == 1 { "" } else { "s" }))
+/// The Movies screen as Monty sees it. `visible` are title ids
+pub struct Movies {
+    pub lib: Library,
+    pub tab: String,
+    pub visible: Vec<String>,
+}
+
+impl IndexProvider for Movies {
+    /// Films and shows that have a file and are not in the Trash. The title
+    /// and year come from TMDB or from a file's name: `foreign`. Never file
+    /// bodies, never the names of single videos
+    fn items(&self, _space: &str) -> Vec<IndexItem> {
+        let lib = &self.lib;
+        let mut out = Vec::new();
+        for t in lib.titles() {
+            if lib.videos_of(&t.id).next().is_none() {
+                continue;
             }
+            let (kind, description) = match t.kind {
+                Kind::Film => ("film", t.year.map_or("Film".to_string(), |y| format!("Film, {y}"))),
+                Kind::Show => {
+                    let n = lib.seasons(&t.id).len();
+                    ("show", format!("Show, {n} season{}", if n == 1 { "" } else { "s" }))
+                }
+            };
+            out.push(IndexItem {
+                id: format!("movies:title:{}", t.id),
+                kind: kind.into(),
+                title: t.name.clone(),
+                description,
+                place: "movies.title".into(),
+                origin: Origin::Foreign,
+                updated: t.added.max(0) as u64,
+            });
+        }
+        out
+    }
+}
+
+impl MontyApp for Movies {
+    fn manifest(&self) -> Manifest {
+        manifest()
+    }
+
+    fn state(&self) -> Option<AppState> {
+        let lib = &self.lib;
+        let place = match self.tab.as_str() {
+            "films" => "movies.films",
+            "shows" => "movies.shows",
+            _ => "movies.all",
         };
-        out.push(IndexItem {
-            id: format!("title:{}", t.id),
-            kind: kind.into(),
-            title: t.name.clone(),
-            description,
-            place: "movies.title".into(),
-            origin: Origin::Foreign,
-            updated: t.added,
-        });
+        let (films, shows) = (lib.films().len(), lib.shows().len());
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        let visible = self
+            .visible
+            .iter()
+            .filter_map(|id| lib.titles.get(id).filter(|t| t.trashed.is_none()))
+            .map(|t| ItemRef { id: format!("movies:title:{}", t.id), kind: if t.kind == Kind::Film { "film" } else { "show" }.into(), title: t.name.clone(), origin: Origin::Foreign })
+            .collect();
+        Some(AppState {
+            app: "movies".into(),
+            place: place.into(),
+            title: "Movies & TV".into(),
+            summary: format!("Movies & TV, {}, {films} film{}, {shows} show{}", self.tab, s(films), s(shows)),
+            selection: vec![],
+            visible,
+            fields: vec![Field { name: "tab".into(), value: self.tab.clone(), origin: Origin::App, share: Share::Decide }],
+            control_in_focus: None,
+        })
     }
-    out
-}
 
-/// The screen's state: the tab and how much there is. The titles on screen
-/// are `foreign` text in their names, so they go in `visible` as refs only
-pub fn state(tab: &str, lib: &Library, visible: &[String]) -> AppState {
-    let place = match tab {
-        "films" => "movies.films",
-        "shows" => "movies.shows",
-        _ => "movies.all",
-    };
-    let films = lib.films().len();
-    let shows = lib.shows().len();
-    let refs = visible
-        .iter()
-        .filter_map(|id| lib.titles.get(id).filter(|t| t.trashed.is_none()))
-        .map(|t| ItemRef { id: format!("title:{}", t.id), kind: if t.kind == Kind::Film { "film" } else { "show" }.into(), title: t.name.clone() })
-        .collect();
-    AppState {
-        app: "movies".into(),
-        place: place.into(),
-        title: "Movies & TV".into(),
-        summary: format!("Movies & TV, {tab}, {films} film{}, {shows} show{}", if films == 1 { "" } else { "s" }, if shows == 1 { "" } else { "s" }),
-        selection: vec![],
-        visible: refs,
-        fields: vec![Field { name: "tab".into(), value: tab.into(), origin: Origin::App, share: Share::Decide }],
+    fn index(&self) -> Option<&dyn IndexProvider> {
+        Some(self)
     }
-    .capped()
-}
-
-fn p(target: &'static str, text: &'static str) -> Phrasing {
-    Phrasing { target, text }
 }
 
 pub fn phrasings() -> Vec<Phrasing> {
