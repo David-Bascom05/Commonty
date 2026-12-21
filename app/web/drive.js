@@ -15,13 +15,13 @@ export function driveNotes() { return notes; }
 export function onDriveNotes(fn) { watchers.add(fn); return () => watchers.delete(fn); }
 
 export async function answer(what, extra = {}) {
-  try { take(await invoke("drive", { action: { do: "answer", answer: what, ...extra } })); }
+  try { got(await invoke("drive", { action: { do: "answer", answer: what, ...extra } })); }
   catch (e) { fail(e); }
 }
 
 const count = (n) => n.toLocaleString();
 
-function take(n) {
+function got(n) {
   notes = n;
   banner();
   if (n?.offline?.length) {
@@ -33,7 +33,7 @@ function take(n) {
 }
 
 export async function readNotes() {
-  try { take(await invoke("drive", { action: { do: "notes" } })); }
+  try { got(await invoke("drive", { action: { do: "notes" } })); }
   catch { /* the app's drive is not there yet */ }
 }
 
