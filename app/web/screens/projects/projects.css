@@ -220,6 +220,7 @@
 
 @media (max-width: 1100px) {
   .pj-row .labels, .pj-row .due { display: none; }
+  .pj-row { grid-template-columns: 34px 78px 16px minmax(0, 1fr) 32px auto; }
   .pj-project-row { grid-template-columns: minmax(0, 1fr) 100px 90px 160px; }
   .pj-project-row > :nth-child(n+5) { display: none; }
 }
@@ -246,7 +247,7 @@
 }
 
 /* Settings, Projects: one column under Settings' sidebar */
-.pj-settings { display: flex; flex-direction: column; gap: var(--s4); max-width: 760px; }
+.pj-settings { max-width: 760px; }
 .pj-set { display: flex; flex-direction: column; gap: 2px; }
 .pj-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); min-height: 40px; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
 .pj-set-row input, .pj-set-row select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--paper); }
