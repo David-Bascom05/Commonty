@@ -503,8 +503,11 @@ fn a_save_over_a_version_that_moved_on_is_a_conflict_beside_it() {
     let mut w = world();
     w.put_up(&[("report.txt", b"mine before")]);
     std::fs::write(w.p("Files\\report.txt"), b"mine after!").unwrap();
-    // another device's version arrives before this save is committed
+    // another device's version arrives before this save is committed; it is
+    // the newer by time, so it keeps the plain name
+    w.c.clock = Some(T0 + 100);
     w.c.put("report.txt", b"theirs").unwrap();
+    w.c.clock = Some(T0);
     w.refresh();
     w.until("the save staged", |w| w.staged() > 0);
     w.commit(SETTLE + 1);
@@ -526,7 +529,9 @@ fn threat_a_conflicts_copy_is_never_in_sync_until_its_bytes_are_off() {
     let mut w = world();
     w.put_up(&[("report.txt", b"mine before")]);
     std::fs::write(w.p("Files\\report.txt"), b"mine after!").unwrap();
+    w.c.clock = Some(T0 + 100);
     w.c.put("report.txt", b"theirs").unwrap();
+    w.c.clock = Some(T0);
     w.refresh();
     w.until("the save staged", |w| w.staged() > 0);
     w.drive.fail_dehydrates.store(2, Ordering::SeqCst);
@@ -604,8 +609,6 @@ fn threat_view_only_space_refuses_rename_and_delete_and_keeps_a_forced_change_lo
     cmd(&["rd", "/S", "/Q", &w.p("Files\\Acme").display().to_string()]);
     assert!(plan.exists());
     assert_eq!(std::fs::read(&plan).unwrap(), b"the plan");
-    assert!(std::fs::write(&plan, b"no").is_err(), "writing refused by the attribute");
-    assert!(plan.exists());
     // the attribute cleared by hand and the file changed anyway: kept here, marked
     let mut perm = std::fs::metadata(&plan).unwrap().permissions();
     #[allow(clippy::permissions_set_readonly_false)]
@@ -920,18 +923,28 @@ fn threat_hostile_names_the_drive_and_ntfs_agree_on_which_names_are_one() {
     for c in (0x20u32..0xFFFF).filter_map(char::from_u32).filter(|c| !c.is_control() && !"<>:\"/\\|?*".contains(*c)) {
         let u = upcase(c);
         let grows: String = c.to_uppercase().collect();
-        if u == c && grows.chars().count() < 2 {
+        if u == c && grows.chars().count() < 2 && c.to_lowercase().eq(std::iter::once(c)) {
             continue;
         }
         let a = dir.path().join(format!("n{c}.t"));
         if std::fs::write(&a, b"x").is_err() {
             continue;
         }
-        let other = if u != c { u.to_string() } else { grows };
-        let ntfs_one = dir.path().join(format!("n{other}.t")).exists();
-        let ours_one = System::Windows.key(&format!("n{c}.t")) == System::Windows.key(&format!("n{other}.t"));
-        if ntfs_one != ours_one {
-            disagree.push(format!("U+{:04X}", c as u32));
+        // each name the character could be one with: its capital by the
+        // drive's rule, its full capital, and its small letter
+        let mut others = vec![if u != c { u.to_string() } else { grows }];
+        let low: Vec<char> = c.to_lowercase().collect();
+        if low.len() == 1 && low[0] != c {
+            others.push(low[0].to_string());
+        }
+        for other in others {
+            let ntfs_one = dir.path().join(format!("n{other}.t")).exists();
+            let ours_one = System::Windows.key(&format!("n{c}.t")) == System::Windows.key(&format!("n{other}.t"));
+            // the drive may take two names for one that NTFS keeps apart (a
+            // name gets a "(2)"), never the reverse (two nodes NTFS merges)
+            if ntfs_one && !ours_one {
+                disagree.push(format!("U+{:04X} and {other:?}", c as u32));
+            }
         }
         let _ = std::fs::remove_file(&a);
     }

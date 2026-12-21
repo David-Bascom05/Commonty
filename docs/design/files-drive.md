@@ -973,6 +973,17 @@ Built:
     its new identity, its bytes dehydrated if hydrated, downloaded again at
     once when pinned; removed ones deleted when in sync.
   - A revoked device: the sealed chunks and the placeholders in sync go.
+  - Found on the way: the filter tells the provider of no delete or rename
+    the provider's own process makes (the app never deletes in the folder
+    but its own placeholders), and a write to a read-only placeholder is not
+    refused by its attribute, so a read-only space's guarantee is the delete
+    and rename callbacks plus every change kept local. Names: two names are
+    one on Windows when each character's one simple capital matches
+    (, Unicode's simple mappings); checked against NTFS on
+    the runner for every character with a case, NTFS keeps some apart that
+    this rule joins (µ, ı, ſ, ς, ǅ, newer Georgian and Cherokee small
+    letters and others), which then show with a "(2)" — never two names NTFS
+    would take for one.
   - Tests: app/tauri/src/drive/win_tests.rs on a real sync root on GitHub's
     windows-latest (listing and Explorer's columns read no chunk; a partial
     read fetches the covering chunks only; a bad box falls back and all bad
@@ -981,8 +992,7 @@ Built:
     the unlock restores pins with the boxes offline and no read; a change
     elsewhere updates the placeholder; a new file committed and marked in
     sync; a conflict on a moved version; Word's save by rename; litter; a
-    read-only space refuses delete, rename and writes and keeps a forced
-    change local; a mass delete held and put back; hostile names mapped;
+    read-only space refuses delete and rename and keeps any change local; a mass delete held and put back; hostile names mapped;
     no call waits on a held client; the ACL; links refused; Explorer's pin
     and Free up space; a revoked device; 2,500 placeholders in batches) and
     win.rs's own (identities, fetch ranges, whole blocks, batches, places
