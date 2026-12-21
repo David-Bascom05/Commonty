@@ -7,9 +7,11 @@ crate::agent: impl Agent :: pub fn asked(&self) -> Vec<String>
 crate::agent: impl Agent :: pub fn set_level(&self, app: &AppHandle, key: &str, name: &str, level: &str) -> Result<(), String>
 crate::agent: impl Agent :: pub fn set_service(&self, app: &AppHandle, name: &str, on: bool) -> Result<(), String>
 crate::agent: impl Agent :: pub fn state(&self, app: &AppHandle) -> Value
+crate::agent: impl Agent :: pub fn state_now(&self, app: &AppHandle) -> Value
 crate::agent: impl Agent :: pub fn stop(&self, app: &AppHandle, key: &str) -> Result<bool, String>
 crate::agent: impl AppKeep<'_>
 crate::agent: impl Backend for AppBackend
+crate::agent: impl Shown
 crate::agent: impl Switched
 crate::agent: impl agent_kept::Keep for AppKeep<'_>
 crate::agent: pub fn start(app: &AppHandle)
@@ -24,17 +26,19 @@ crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, 
 crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub levels: BTreeMap<Service, Level>
 crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub path: PathBuf
 crate::agent_kept: #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)] pub struct KeptProgram :: pub services: BTreeMap<Service, Option<Grant>>
+crate::agent_kept: impl Drop for Changed<'_>
 crate::agent_kept: impl Kept
+crate::agent_kept: impl Kept :: pub fn changes(&self) -> u64
 crate::agent_kept: impl Kept :: pub fn clear(&self, k: &dyn Keep) -> Result<(), String>
 crate::agent_kept: impl Kept :: pub fn forget(&self, k: &dyn Keep, key: &str) -> Result<bool, String>
 crate::agent_kept: impl Kept :: pub fn level(&self, k: &dyn Keep, p: &Program, s: Service) -> Level
 crate::agent_kept: impl Kept :: pub fn program(&self, k: &dyn Keep, key: &str) -> Option<Program>
 crate::agent_kept: impl Kept :: pub fn remember(&self, k: &dyn Keep, p: &Program, s: Service, g: Option<&Grant>, level: Level) -> Result<(), String>
 crate::agent_kept: impl Kept :: pub fn remembered(&self, k: &dyn Keep, p: &Program, s: Service) -> Option<Option<Grant>>
-crate::agent_kept: impl Kept :: pub fn rows(&self, k: &dyn Keep) -> Vec<Row>
 crate::agent_kept: impl Kept :: pub fn set_level(&self, k: &dyn Keep, p: &Program, s: Service, level: Level) -> Result<(), String>
 crate::agent_kept: impl Kept :: pub fn set_switches(&self, k: &dyn Keep, on: Vec<String>) -> Result<(), String>
 crate::agent_kept: impl Kept :: pub fn switches(&self, k: &dyn Keep) -> Option<Option<Vec<String>>>
+crate::agent_kept: impl Kept :: pub fn try_rows(&self, k: &dyn Keep) -> Result<Vec<Row>, String>
 crate::agent_kept: impl KeptProgram
 crate::agent_kept: impl KeptProgram :: pub fn program(&self) -> Program
 crate::agent_kept: pub const MOST_KEPT: usize
@@ -66,6 +70,7 @@ crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Valu
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
@@ -134,6 +139,11 @@ crate::walk: pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), S
 crate::walk: pub fn run(app: tauri::AppHandle)
 crate::walk: pub fn start()
 crate::walk: pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::photos::Played, String>
+crate::walk_crash: pub fn crash(action: &Value) -> Result<Value, String>
+crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value, String>>
+crate::walk_crash: pub fn settings() -> (bool, bool)
+crate::walk_crash: pub fn waiting() -> usize
+crate::walk_crash: pub fn world(v: &Value)
 crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn movies(action: &Value) -> Result<Value, String>

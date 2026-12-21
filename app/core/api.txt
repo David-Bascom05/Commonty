@@ -3,6 +3,7 @@ crate: pub mod agent
 crate: pub mod apps
 crate: pub mod audit
 crate: pub mod commands
+crate: pub mod crash
 crate: pub mod git
 crate: pub mod lock
 crate: pub mod message
@@ -224,6 +225,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub account: Option<AccountView>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub apps: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub can_scan: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub crash_waiting: usize
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub developer: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub git_read_only: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub holding: Option<Holding>
@@ -267,6 +269,43 @@ crate::commands: pub const VIEW_LIMIT: usize
 crate::commands: pub fn permission(command: &str) -> String
 crate::commands: pub fn scanned_code(text: &str) -> Option<String>
 crate::commands: pub fn view(name: &str, bytes: &[u8]) -> View
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub app: String
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub arch: String
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub at: String
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub commit: String
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub frames: Vec<String>
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub kind: String
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub message: String
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub os: String
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub platform: String
+crate::crash: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Report :: pub v: u64
+crate::crash: impl Waiting
+crate::crash: impl Waiting :: pub fn adopt_native(&self, at: u128)
+crate::crash: impl Waiting :: pub fn count(&self) -> usize
+crate::crash: impl Waiting :: pub fn dir(&self) -> &Path
+crate::crash: impl Waiting :: pub fn drop_all(&self)
+crate::crash: impl Waiting :: pub fn keep(&self, r: &Report, at: u128) -> Result<String, String>
+crate::crash: impl Waiting :: pub fn list(&self) -> Vec<(String, Report)>
+crate::crash: impl Waiting :: pub fn new(dir: &Path) -> Waiting
+crate::crash: impl Waiting :: pub fn remove(&self, name: &str)
+crate::crash: pub const ARCHES: &[&str]
+crate::crash: pub const FORMAT: u64
+crate::crash: pub const KINDS: &[&str]
+crate::crash: pub const MOST_FRAMES: usize
+crate::crash: pub const MOST_MESSAGE: usize
+crate::crash: pub const MOST_WAITING: usize
+crate::crash: pub const NATIVE: &str
+crate::crash: pub const PLATFORMS: &[&str]
+crate::crash: pub fn check(r: &Report) -> Result<(), String>
+crate::crash: pub fn java_frame(class: &str, method: &str, line: i64) -> Option<String>
+crate::crash: pub fn kernel_version(release: &str) -> String
+crate::crash: pub fn message_ok(m: &str) -> bool
+crate::crash: pub fn os_name(text: &str) -> String
+crate::crash: pub fn scrub(message: &str, fixed: bool) -> String
+crate::crash: pub fn shown(r: &Report) -> String
+crate::crash: pub fn source_path(file: &str) -> String
+crate::crash: pub struct Waiting
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionAdd { repo: String, uses: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionUpdate { repo: String, uses: String, to: String }
@@ -492,6 +531,9 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub autostart: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub background: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub cache_mb: u64
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_always: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_reports: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_seen: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub developer: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub home_order: crate::apps::Order
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub idle_minutes: u64

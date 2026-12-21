@@ -9,6 +9,7 @@ crate: pub mod movies_convert
 crate: pub mod prelude
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn close_libraries(device: &Device)
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn keys_kept(dir: &std::path::Path) -> bool
+crate::movies: #[cfg(not(target_os = "android"))] pub fn dropped(paths: Vec<PathBuf>)
 crate::movies: #[derive(Default)] pub struct Importing
 crate::movies: impl Blobs for InShared<'_, '_>
 crate::movies: impl Blobs for Lazy<'_>
@@ -22,7 +23,6 @@ crate::movies: impl MoviesExt for Device
 crate::movies: impl commonty_movies_core::probe::At for LocalFile
 crate::movies: impl<R: std::io::Read> std::io::Read for Counted<R>
 crate::movies: pub fn copy_of(tracks: &[library::Track], how: &str) -> Option<(commonty_movies_convert::plan::Copy, String)>
-crate::movies: pub fn dropped(paths: Vec<PathBuf>)
 crate::movies: pub fn family(record: &str) -> Result<Namespace, String>
 crate::movies: pub fn forget(device: &Device)
 crate::movies: pub fn forget_keys(dir: &std::path::Path)
@@ -31,6 +31,7 @@ crate::movies: pub fn recap(device: &Device)
 crate::movies: pub fn recent_held(device: &Device) -> u64
 crate::movies: pub struct LocalFile(std::fs::File, u64)
 crate::movies: pub trait MoviesExt
+crate::movies: pub trait MoviesExt :: #[cfg(not(target_os = "android"))] fn movies_import_dropped(&self) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: #[cfg(not(target_os = "android"))] fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: fn forget_tmdb_token(&self)
 crate::movies: pub trait MoviesExt :: fn movie_art(&self, path: &str) -> Result<Vec<u8>, String>
@@ -42,7 +43,6 @@ crate::movies: pub trait MoviesExt :: fn movie_range(&self, video: &str, at: u64
 crate::movies: pub trait MoviesExt :: fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate::movies: pub trait MoviesExt :: fn movies(&self, action: &Value) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: fn movies_download(&self, action: &Value)
-crate::movies: pub trait MoviesExt :: fn movies_import_dropped(&self) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: fn movies_import_note(&self, f: impl FnOnce(&mut Importing))
 crate::movies: pub trait MoviesExt :: fn movies_import_run(&self, action: &Value) -> Result<(), String>
 crate::movies: pub trait MoviesExt :: fn movies_import_state(&self) -> Value

@@ -14,7 +14,6 @@ mod tell;
 mod testexit;
 mod titlebar;
 mod walk;
-mod crash;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
@@ -27,7 +26,7 @@ mod walk_movies;
 // the names the shell has always used for them
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::android;
-pub(crate) use commonty_app_device::{control, device, net, privnet, signin};
+pub(crate) use commonty_app_device::{control, crash, device, net, privnet};
 pub(crate) use commonty_app_photos::{map, photos, photos_backup};
 pub(crate) use commonty_app_movies::{movies, movies_convert};
 #[cfg(any(desktop, target_os = "android"))]
@@ -309,6 +308,8 @@ pub fn run() {
             let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // the commit reports name (app/tauri/build.rs)
+            crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
             // the walk or the tests' made-up devices
             if !walk::on() && !agenttest::on() && !frametest::on() {

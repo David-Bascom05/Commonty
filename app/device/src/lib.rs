@@ -10,6 +10,7 @@ pub mod android;
 pub mod apps;
 pub mod boxes;
 pub mod control;
+pub mod crash;
 pub mod device;
 pub mod devkey;
 pub mod feed;

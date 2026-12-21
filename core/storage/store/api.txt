@@ -2,6 +2,7 @@
 crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: BadRatio
 crate: #[derive(Debug)] pub enum Error :: BadRecoveryKey
+crate: #[derive(Debug)] pub enum Error :: BoxesAway { asked: usize }
 crate: #[derive(Debug)] pub enum Error :: Corrupt(&'static str)
 crate: #[derive(Debug)] pub enum Error :: Crypto
 crate: #[derive(Debug)] pub enum Error :: Io(std::io::Error)
@@ -417,6 +418,8 @@ crate::client: impl Client :: pub fn init(dir: &Path, device_name: &str) -> Resu
 crate::client: impl Client :: pub fn init_keys_with(dir: &Path, device_name: &str, keys: &Keys, device: Arc<dyn DeviceKey>) -> Result<Client, Error>
 crate::client: impl Client :: pub fn init_with(dir: &Path, device_name: &str, device: Arc<dyn DeviceKey>) -> Result<(Client, String), Error>
 crate::client: impl Client :: pub fn is_copy(&self) -> bool
+crate::client: impl Client :: pub fn is_here(&self, name: &str) -> bool
+crate::client: impl Client :: pub fn is_revoked(&self) -> bool
 crate::client: impl Client :: pub fn kept_kind(&self, path: &[u8], size: u64) -> bool
 crate::client: impl Client :: pub fn kept_missing(&self) -> Vec<String>
 crate::client: impl Client :: pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error>
@@ -486,7 +489,9 @@ crate::client: impl Client :: pub fn take_where(&mut self, seen: Vec<locate::See
 crate::client: impl Client :: pub fn thin_history(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
 crate::client: impl Client :: pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)>
+crate::client: impl DeviceKey for RevokedKey
 crate::client: impl JoinRequest
+crate::client: impl KeySigner for RevokedKey
 crate::client: impl Ranker for Flat
 crate::client: pub const HAND_OVER_RETRY: u64
 crate::client: pub const HISTORY_ALERT_BYTES: u64
@@ -523,6 +528,7 @@ crate::client: pub struct Client :: pub flush_budget: Option<std::time::Duration
 crate::client: pub struct Client :: pub keep_prefixes: Vec<String>
 crate::client: pub struct Client :: pub own_home: Option<String>
 crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
+crate::client: pub struct Client :: pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>
 crate::client: pub struct Client :: pub root_anchor: Option<Key>
 crate::client: pub struct Client :: pub stripped: bool
 crate::client: pub struct Client :: pub throttle: Arc<repair::Throttle>
@@ -626,6 +632,7 @@ crate::keys: #[derive(Clone, PartialEq, Eq)] pub struct GenKeys :: pub data: Key
 crate::keys: #[derive(Clone, PartialEq, Eq)] pub struct GenKeys :: pub index: Key
 crate::keys: #[derive(Clone, PartialEq, Eq)] pub struct GenKeys :: pub naming: Key
 crate::keys: impl DeviceKey for FileDeviceKey
+crate::keys: impl Drop for GenKeys
 crate::keys: impl FileDeviceKey
 crate::keys: impl FileDeviceKey :: pub fn from_secret(secret: [u8; 32]) -> FileDeviceKey
 crate::keys: impl FileDeviceKey :: pub fn signing_key(&self) -> SigningKey

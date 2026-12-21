@@ -90,6 +90,7 @@ crate::plan: pub const SEGMENT_SECONDS: u32
 crate::plan: pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>) -> Result<Vec<String>, String>
 crate::plan: pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>, copy: Copy) -> Result<Vec<String>, String>
 crate::plan: pub fn demuxer(container: &str) -> Option<&'static str>
+crate::plan: pub fn retimes(from: f64, burn: Option<u32>, copy: Copy) -> bool
 crate::sandbox: #[cfg(all(unix, not(target_os = "linux")))] pub fn as_user(ffmpeg: &str, args: &[String], _uid: u32, _gid: u32) -> Command
 crate::sandbox: #[cfg(not(target_os = "linux"))] pub fn handed(_peer: std::net::SocketAddr, _session_port: u16) -> bool
 crate::sandbox: #[cfg(target_os = "linux")] pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command
@@ -123,6 +124,7 @@ crate::segments: #[derive(Debug, PartialEq, Eq)] pub enum Piece :: Media(Vec<u8>
 crate::segments: impl<R: Read> Segments<R>
 crate::segments: impl<R: Read> Segments<R> :: pub fn new(r: R) -> Self
 crate::segments: impl<R: Read> Segments<R> :: pub fn next_piece(&mut self) -> std::io::Result<Option<Piece>>
+crate::segments: impl<R: Read> Segments<R> :: pub fn retimed(r: R) -> Self
 crate::segments: pub const MOST_BOX: u64
 crate::segments: pub struct Segments<R>
 crate::serve: #[cfg(not(target_os = "linux"))] pub fn owned_by(_pid: u32, _peer_port: u16, _our_port: u16) -> bool

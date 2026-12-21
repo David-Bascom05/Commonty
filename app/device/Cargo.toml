@@ -47,6 +47,10 @@ tempfile = { version = "3", optional = true }
 # a box's mail fetcher, for the tests' boxes (account.rs, testing)
 commonty-mail-box = { path = "../../core/mail/box", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# crash reports' signal handlers (crash.rs)
+libc = "0.2"
+
 [features]
 # what the end-to-end tests of the device and its services share (testing.rs)
 testing = ["dep:tempfile", "dep:commonty-mail-box"]

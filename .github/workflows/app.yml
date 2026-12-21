@@ -586,7 +586,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/project/app" "$RUNNER_TEMP/kotlin"
           export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
           cargo clippy --no-deps --target aarch64-linux-android --lib \
-            -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
+            -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
+            -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-mail \
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-games -p commonty-app-updater -- -D warnings
       - uses: ./.github/actions/cargo-cache
         with:
           job: android

@@ -2,8 +2,6 @@
 //! the setting on, the app's panics and native crashes are written here as
 //! reports (core's crash.rs says what one may hold), shown at the next start
 //! and sent only as the person says. Off, nothing is caught, written or sent
-#[allow(unused_imports)]
-use crate::services::prelude::*;
 use crate::device::Device;
 use commonty_app_core::crash::{self, Report, Waiting};
 use commonty_app_core::settings::Settings;
@@ -20,7 +18,15 @@ static HOOKED: AtomicBool = AtomicBool::new(false);
 // the app's own program in memory: frames are kept as offsets into it
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static SIZE: AtomicUsize = AtomicUsize::new(0);
-const COMMIT: &str = env!("COMMONTY_COMMIT");
+// the commit the app was built from: the window's crate's build script
+// knows it (app/tauri/build.rs) and says it at start (`set_commit`), so the
+// device's crates never rebuild for a new commit
+static COMMIT: OnceLock<&'static str> = OnceLock::new();
+
+/// The commit reports name, said once by the app at start
+pub fn set_commit(commit: &'static str) {
+    let _ = COMMIT.set(commit);
+}
 
 /// Where reports go: fleet.json's `crashUrl`, as the app was built
 fn url() -> Option<String> {
@@ -53,8 +59,8 @@ fn arch() -> &'static str {
 pub fn template() -> Report {
     Report {
         v: crash::FORMAT,
-        app: env!("CARGO_PKG_VERSION").to_string(),
-        commit: COMMIT.to_string(),
+        app: env!("COMMONTY_APP_VERSION").to_string(),
+        commit: COMMIT.get().copied().unwrap_or("unknown").to_string(),
         platform: platform().to_string(),
         arch: arch().to_string(),
         os: Some(crash::os_name(&os()).trim().to_string()).filter(|o| !o.is_empty()).unwrap_or_else(|| platform().into()),
@@ -925,7 +931,7 @@ mod tests {
         for theirs in ["ann", "Budapest", "Films", "mkv", "example"] {
             assert!(!text.contains(theirs), "{theirs} in {text}");
         }
-        assert!(r.at.starts_with("app/tauri/src/crash.rs:") || r.at.starts_with("src/crash.rs:"), "{}", r.at);
+        assert!(r.at.starts_with("app/device/src/crash.rs:") || r.at.starts_with("src/crash.rs:"), "{}", r.at);
         assert!(!r.frames.is_empty(), "the stack, as offsets");
         let (status, d) = run_child("panic", false);
         assert!(!status.success());
