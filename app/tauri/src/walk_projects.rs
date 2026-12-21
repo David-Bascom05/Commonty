@@ -127,8 +127,8 @@ fn extras(w: &mut Workspace) {
         ask(w, json!({ "do": "relate", "kind": "follows", "from": ids[11], "to": ids[5] }));
     }
     for (k, id) in ids.iter().take(6).enumerate() {
-        for d in 0..3 {
-            ask(w, json!({ "do": "logTime", "issue": id, "hours": 1.5 + (k + d) as f64 % 3.0, "date": monday.add_days(d * 2 + k as i32).to_string(), "note": ["Read the logs", "Wrote the test", "Review"][d as usize] }));
+        for d in 0..3_i32 {
+            ask(w, json!({ "do": "logTime", "issue": id, "hours": 1.5 + (k as i32 + d) as f64 % 3.0, "date": monday.add_days(d * 2 + k as i32).to_string(), "note": (["Read the logs", "Wrote the test", "Review"][d as usize]) }));
         }
         if k % 2 == 0 {
             ask(w, json!({ "do": "logTime", "issue": id, "person": "ann", "hours": 2, "date": monday.add_days(k as i32 + 1).to_string(), "note": "Pairing" }));
