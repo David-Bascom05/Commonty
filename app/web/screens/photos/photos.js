@@ -830,6 +830,10 @@ export const photo = {
       list = i >= 0 ? entries : [{ id: p.id, media: p.media ?? 0 }];
       show(Math.max(0, i));
     });
+    // built: this function done; task: the opening's whole task done (the
+    // grid taken out, the viewer put in and laid out)
+    phase("built");
+    queueMicrotask(() => phase("task"));
     return wrap;
   },
 };
