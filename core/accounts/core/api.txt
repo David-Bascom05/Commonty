@@ -248,7 +248,6 @@ crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Rep
 crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: SameName
 crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Stale
 crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyFounded
-crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyGuests
 crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyNames
 crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyRequests
 crate::log: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooSoon
@@ -291,10 +290,8 @@ crate::log: #[derive(Clone, Debug)] pub struct Names :: pub proposed: Vec<Key>
 crate::log: #[derive(Clone, Debug)] pub struct Names :: pub removed: Vec<Key>
 crate::log: #[derive(Clone, Debug)] pub struct Names :: pub requests: Vec<Request>
 crate::log: pub const GUEST_INVITE_LIFE: u64
-crate::log: pub const GUEST_WINDOW: u64
 crate::log: pub const HEARTBEAT_GAP: u64
 crate::log: pub const MAX_FOUNDED: usize
-crate::log: pub const MAX_GUESTS: usize
 crate::log: pub const MAX_OLD_NAMES: usize
 crate::log: pub const MAX_OPEN_REQUESTS: usize
 crate::log: pub const RENAME_GAP: u64
@@ -308,7 +305,6 @@ crate::log: pub fn founded(accounts: &[Account], k: &Key) -> usize
 crate::log: pub fn fresh(e: &Entry) -> Result<(), Refused>
 crate::log: pub fn fresh_at(e: &Entry, index: u64) -> Result<(), Refused>
 crate::log: pub fn guest_invite_of(v: &[GuestInvite], k: &Key) -> Option<usize>
-crate::log: pub fn guests_of(s: &Names, by: &Key) -> usize
 crate::log: pub fn holder(accounts: &[Account], n: &[u8]) -> Option<usize>
 crate::log: pub fn holds(a: &Account, n: &[u8]) -> bool
 crate::log: pub fn is_admin(s: &Names, k: &Key) -> bool
@@ -320,9 +316,7 @@ crate::log: pub fn is_removed(s: &Names, k: &Key) -> bool
 crate::log: pub fn key_in_log(s: &Names, k: &Key) -> bool
 crate::log: pub fn last_seq(counters: &[Counter], k: &Key) -> u64
 crate::log: pub fn new_names(owner: Key) -> Names
-crate::log: pub fn open_guest_invites(v: &[GuestInvite], by: &Key, at: u64) -> usize
 crate::log: pub fn open_requests(v: &[Request], by: &Key) -> usize
-crate::log: pub fn recent_guests(s: &Names, by: &Key, at: u64) -> usize
 crate::log: pub fn replay(owner: Key, entries: &[Entry]) -> Result<Names, (usize, Refused)>
 crate::log: pub fn same_key(a: &Key, b: &Key) -> bool
 crate::log: pub type Key = [u8; 32]

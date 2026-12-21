@@ -275,6 +275,10 @@ pub struct Client {
     // it from the checked log): a chain from a checkpoint is taken only from
     // this root or the root of the chain held, never for its length
     pub root_anchor: Option<Key>,
+    // the most bytes of sealed chunks this owner keeps, when its account has
+    // a fixed allowance (a declared account: accounts.md, Declared accounts);
+    // a save past it is refused before anything is written
+    pub limit: Option<u64>,
     // each box's word on taking chains from a checkpoint, by place
     checkpoint_caps: HashMap<u64, (Option<bool>, std::time::Instant)>,
     // what a sync last told each place of this device's catalog (its change
@@ -780,6 +784,7 @@ impl Client {
             held: false,
             stripped: false,
             root_anchor: None,
+            limit: None,
             checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
@@ -2161,6 +2166,7 @@ impl Client {
             held: self.held,
             stripped: self.stripped,
             root_anchor: self.root_anchor,
+            limit: self.limit,
             checkpoint_caps: self.checkpoint_caps.clone(),
             told: self.told.clone(),
             taken: self.taken.clone(),
@@ -2936,7 +2942,22 @@ impl Client {
         Ok(id)
     }
 
+    // what this owner keeps: every bundle's sealed bytes, sent or not
+    pub fn kept_bytes(&self) -> u64 {
+        self.cat.bundles.values().fold(0u64, |t, b| t.saturating_add(b.len))
+    }
+
     fn append_chunks(&mut self, prepared: Vec<pipeline::Prepared>) -> Result<Vec<ChunkRef>, Error> {
+        if let Some(limit) = self.limit {
+            let adding = prepared
+                .iter()
+                .filter(|p| !self.has_chunk(&p.id))
+                .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
+                .fold(0u64, |t, n| t.saturating_add(n));
+            if self.kept_bytes().saturating_add(adding) > limit {
+                return Err(Error::Refused("this account's storage allowance is full".into()));
+            }
+        }
         let mut refs = Vec::with_capacity(prepared.len());
         let mut file: Option<(Hash, File)> = None;
         let mut touched: Vec<File> = Vec::new();
@@ -3742,6 +3763,16 @@ impl Client {
 
     pub fn reader(&self, name: &str) -> Result<crate::reader::FileReader<'_>, Error> {
         let v = self.resolve(name)?;
+        crate::reader::FileReader::new(self, v)
+    }
+
+    /// One of a path's versions, as its history names it, opened for reading
+    pub fn reader_of(&self, name: &str, version: VersionId) -> Result<crate::reader::FileReader<'_>, Error> {
+        let path = clean_path(name)?;
+        let v = self.cat.index.versions[self.path_range(&path)]
+            .iter()
+            .find(|v| v.id == version && !v.deleted && !contains_id(&self.cat.index.forgotten, &v.id))
+            .ok_or_else(|| Error::NotFound(format!("{name} at {}", show_version(&version))))?;
         crate::reader::FileReader::new(self, v)
     }
 

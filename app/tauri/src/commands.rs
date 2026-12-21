@@ -14,6 +14,7 @@ pub fn status(device: State<'_, Device>) -> Status {
     crate::smoke::seen_status();
     crate::frametest::seen_status();
     crate::agenttest::seen_status();
+    crate::livecheck::seen_status();
     device.status()
 }
 
@@ -138,13 +139,17 @@ pub fn set_setting(
 ) -> Result<Settings, String> {
     // `--frame-test` only: the page's report (frametest.rs), which exits
     crate::frametest::verdict(&name, &value);
+    // `--live-check` only: the page's answers (livecheck.rs)
+    if crate::livecheck::said(&name, &value) {
+        return Ok(device.settings());
+    }
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
     if name.starts_with("crash") {
         crate::crash::set(&settings);
     }
-    // one budget for Photos' and Movies' recent pictures, the map's tiles and Git's copies
-    if name == "cacheMb" { commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); }
+    // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
+    if name == "cacheMb" { commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
     Ok(settings)
 }
 
@@ -348,13 +353,33 @@ pub fn org(device: State<'_, Device>, action: commonty_app_core::org::Org) -> Re
     device.org(&action)
 }
 
-/// Game servers (docs/design/games.md). The library is part of the page
-/// (screens/games); servers run on remote computers, which this fleet does
-/// not run yet: until then a device has none, and starting one says so
+/// Game servers (docs/design/games.md): the library is part of the page
+/// (screens/games), its covers fetched by games_covers.rs; the servers,
+/// their state and their running are games.rs
 #[tauri::command(async)]
-pub fn games(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
-    commonty_app_games::games::answer(&action)
+    // a kept world saved where the person picks
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "download" {
+        use tauri_plugin_dialog::DialogExt;
+        let name = format!("{}-world.zip", action["name"].as_str().unwrap_or("server").replace(['/', '\\'], "-"));
+        let Some(place) = app.dialog().file().set_title("Save the world").set_file_name(&name).blocking_save_file() else {
+            return Ok(serde_json::json!({ "saved": false }));
+        };
+        let path = place.into_path().map_err(|e| format!("saving here is not built on this system: {e}"))?;
+        let id = action["id"].as_str().unwrap_or_default();
+        return crate::games::live().download(&crate::games::Live(app.clone()), id, &action, &path);
+    }
+    crate::games::live().handle(std::sync::Arc::new(crate::games::Live(app)), &action)
+}
+
+/// Guests at game servers (docs/design/games.md, Guests): a link made,
+/// taken back, opened by a guest already here, a server left
+#[tauri::command(async)]
+pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.guests(&action)
 }
 
 /// Remote computers (docs/design/compute.md): made, listed, started,
@@ -628,6 +653,8 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // files dropped on the window (lib.rs keeps their paths)
         #[cfg(not(target_os = "android"))]
         Some("importDropped") => device.movies_import_dropped(),
+        // `--live-check` only: the window's picture against the recipe's film
+        Some("liveFrame") if crate::livecheck::on() => crate::livecheck::frame(&action),
         // converting on this computer (movies_convert.rs)
         Some("convert") => device.movie_convert(&app, &action),
         // a TV on the home network (movies_cast.rs)

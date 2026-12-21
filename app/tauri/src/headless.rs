@@ -11,7 +11,29 @@ use std::path::{Path, PathBuf};
 
 /// The test asked for, if any
 pub fn wanted(args: &[String]) -> Option<&'static str> {
+    if args.iter().any(|a| a.starts_with("--live-check")) {
+        return Some("--live-check");
+    }
     ["--walk", "--frame-test", "--agent-test"].into_iter().find(|t| args.iter().any(|a| a == t))
+}
+
+/// `--live-check`'s folders: the account's own, kept between runs, named by
+/// COMMONTY_LIVE_HOME, an absolute folder that exists and holds neither the
+/// person's home nor their app data (livecheck.rs)
+pub fn live_root(home: Option<OsString>, person_home: Option<OsString>, person_data: Option<OsString>) -> Result<PathBuf, String> {
+    let root = PathBuf::from(home.ok_or("set COMMONTY_LIVE_HOME to the test account's own folder")?);
+    if !root.is_absolute() || !root.is_dir() {
+        return Err(format!("COMMONTY_LIVE_HOME {} is not an absolute folder that exists", root.display()));
+    }
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let person_home = person_home.map(PathBuf::from).and_then(|p| p.canonicalize().ok());
+    let data = person_data.map(PathBuf::from).or_else(|| person_home.as_ref().map(|h| h.join(".local/share"))).map(|d| d.join("org.commonty.app"));
+    for theirs in person_home.iter().chain(data.iter()) {
+        if theirs.starts_with(&root) || root.starts_with(theirs) && theirs.ends_with("org.commonty.app") || &root == theirs {
+            return Err(format!("COMMONTY_LIVE_HOME {} holds or is the person's own folders", root.display()));
+        }
+    }
+    Ok(root)
 }
 
 /// Why a walk may not run with compositing off: its videos' frames then
@@ -114,7 +136,11 @@ pub fn isolate() -> Option<PathBuf> {
     if let Some(why) = uncomposited(test, std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE")) {
         refuse(why);
     }
-    let root = fresh_root().unwrap_or_else(|e| refuse(e));
+    let root = if test == "--live-check" {
+        live_root(std::env::var_os("COMMONTY_LIVE_HOME"), std::env::var_os("HOME"), std::env::var_os("XDG_DATA_HOME")).unwrap_or_else(|e| refuse(e))
+    } else {
+        fresh_root().unwrap_or_else(|e| refuse(e))
+    };
     let moved = folders(&root);
     for (_, dir) in &moved {
         if let Err(e) = std::fs::create_dir_all(dir) {
@@ -132,6 +158,32 @@ pub fn isolate() -> Option<PathBuf> {
     }
     std::env::remove_var("WAYLAND_DISPLAY");
     std::env::remove_var("WAYLAND_SOCKET");
+    // `--live-check` runs in the account's own folder, kept between runs, so
+    // it alone is also kept from the person's session bus (their keyring) and
+    // from sound: its keys are in its own file store, and nothing it plays is
+    // heard. The walk and the other tests keep the environment they were
+    // started in (their timings are measured in it)
+    if test == "--live-check" {
+        std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
+        std::env::set_var("PULSE_SERVER", "unix:/nonexistent");
+        let silent = root.join("asound.conf");
+        if std::fs::write(&silent, "pcm.!default { type null }\nctl.!default { type hw card 0 }\n").is_ok() {
+            std::env::set_var("ALSA_CONFIG_PATH", &silent);
+        }
+        // Open terminal's stand-in (livecheck.rs): it runs what the app hands
+        // a terminal, its input two lines, and logs what came back
+        #[cfg(unix)]
+        {
+            let bin = root.join("home/live-bin");
+            let term = bin.join("live-terminal");
+            let script = "#!/bin/sh\n[ \"$1\" = -e ] && shift\n( printf 'echo live-terminal-ok\\nexit\\n' | \"$@\" >> \"$HOME/live-terminal.log\" 2>&1 ) &\nexit 0\n";
+            if std::fs::create_dir_all(&bin).is_ok() && std::fs::write(&term, script).is_ok() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&term, std::fs::Permissions::from_mode(0o755));
+                std::env::set_var("TERMINAL", &term);
+            }
+        }
+    }
     eprintln!("{test}: on Xvfb {display}, data in {}", root.display());
     Some(root)
 }
@@ -161,6 +213,7 @@ mod tests {
         assert_eq!(wanted(&a(&["app", "--frame-test"])), Some("--frame-test"));
         assert_eq!(wanted(&a(&["app", "--agent-test"])), Some("--agent-test"));
         assert_eq!(wanted(&a(&["app", "--smoke"])), None);
+        assert_eq!(wanted(&a(&["app", "--live-check=check"])), Some("--live-check"));
         assert_eq!(wanted(&a(&["app"])), None);
     }
 
@@ -208,5 +261,24 @@ mod tests {
             assert!(within(dir, root));
             assert!(real.iter().all(|r| !within(dir, r) && !within(r, dir)), "{}", dir.display());
         }
+    }
+
+    // the test account's folder is never the person's home or app data
+    #[test]
+    fn a_live_check_keeps_out_of_the_persons_folders() {
+        let base = std::env::temp_dir().join(format!("live-root-{}", std::process::id()));
+        let home = base.join("home");
+        let mine = base.join("data/test-account-home");
+        std::fs::create_dir_all(home.join(".local/share/org.commonty.app")).unwrap();
+        std::fs::create_dir_all(&mine).unwrap();
+        let o = |p: &Path| Some(p.as_os_str().to_os_string());
+        assert_eq!(live_root(o(&mine), o(&home), None).unwrap(), mine.canonicalize().unwrap());
+        assert!(live_root(None, o(&home), None).is_err());
+        assert!(live_root(Some("relative".into()), o(&home), None).is_err());
+        assert!(live_root(o(&home), o(&home), None).is_err());
+        assert!(live_root(o(&base), o(&home), None).is_err());
+        assert!(live_root(o(&home.join(".local/share/org.commonty.app")), o(&home), None).is_err());
+        assert!(live_root(o(&home.join(".local/share")), o(&home), None).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

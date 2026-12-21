@@ -207,15 +207,18 @@ export const recovery = {
   },
 };
 
+// a guest's invite is a link, a member's a code: either goes here
+const isGuestLink = (t) => t.includes("/guest#");
+
 export const join = {
   frame: "gate",
   render(p) {
-    const invite = el("c-field", { id: "invite", label: "Invite code", placeholder: "From your invite", mono: true, autofocus: true });
+    const invite = el("c-field", { id: "invite", label: "Invite code or link", placeholder: "From your invite", mono: true, autofocus: true });
     invite.value = p.invite ?? "";
     const f = form(async () => {
       const code = invite.value.trim();
       if (!code) throw new Error("Type the code from your invite.");
-      go("pickName", { invite: code });
+      go("pickName", { invite: code, guest: isGuestLink(code) });
     },
     el("c-steps", { step: 1, of: steps() }),
     el("h1", { text: "Join Commonty" }),
@@ -225,10 +228,12 @@ export const join = {
   },
 };
 
-// the username is held for the invite, then this device and the recovery key
+// the username is held for the invite, then this device and the recovery
+// key; a guest's, then a display name and this device alone
 export const pickName = {
   frame: "gate",
   render(p) {
+    const guest = Boolean(p.guest ?? status.holding?.guest);
     const name = el("c-field", { id: "new-name", label: "Username", autocomplete: "username", autofocus: true });
     name.value = p.name ?? status.holding?.name ?? "";
     const held = el("c-notice", { tone: "ok", hidden: true });
@@ -249,15 +254,37 @@ export const pickName = {
         await refresh();
         shown();
       }
-      await prepare();
+      if (guest) go("guestName", { invite: p.invite });
+      else await prepare();
     },
-    el("c-steps", { step: 2, of: steps() }),
+    el("c-steps", { step: 2, of: guest ? 3 : steps() }),
     el("h1", { text: "Choose a username" }),
     name, held,
     el("c-button", { label: "Continue", type: "submit", full: true }),
-    el("p", { className: "hint" }, "Your mail address will be ", address));
+    guest ? null : el("p", { className: "hint" }, "Your mail address will be ", address));
     shown();
     return gate(card(f), [el("div", { className: "out" }, el("button", { type: "button", className: "link", text: "Back", onclick: () => go("join", { invite: p.invite }) }))]);
+  },
+};
+
+// a guest's sign-up, last: the name players see, and this device
+export const guestName = {
+  frame: "gate",
+  render(p) {
+    const display = el("c-field", { id: "guest-display", label: "Display name", autocomplete: "nickname", autofocus: true });
+    const f = form(async () => {
+      const d = display.value.trim();
+      if (!d) throw new Error("Type the name players see.");
+      await invoke("sign_in", { way: { way: "guest", display: d, pin: needsPin() ? take("guest-pin") : null } });
+      await refresh();
+      go("games");
+    },
+    el("c-steps", { step: 3, of: 3 }),
+    el("h1", { text: "Your name in games" }),
+    display,
+    needsPin() ? el("c-pin", { id: "guest-pin", label: "Set a device PIN" }) : null,
+    el("c-button", { label: "Join", type: "submit", full: true }));
+    return gate(card(f), [el("div", { className: "out" }, el("button", { type: "button", className: "link", text: "Back", onclick: () => go("pickName", { invite: p.invite, guest: true }) }))]);
   },
 };
 

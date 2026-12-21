@@ -268,6 +268,7 @@ impl Device {
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
         let (holding, joining) = self.pending_view();
+        let guest = self.bound().is_some_and(|b| b.guest);
         let crash_waiting = crate::crash::waiting(&settings);
         Status {
             set_up: self.set_up(),
@@ -289,7 +290,8 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
-            apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
+            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
+            guest,
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
@@ -424,7 +426,9 @@ impl Device {
         // in steps, the client back between them: a change the window asks
         // for waits for one step at most, never the whole of it (reads
         // never wait at all: reads.rs)
+        let limit = self.declared().map(|d| d.storage);
         let reached = self.with_client_away(|client| {
+            client.limit = limit;
             self.learn_boxes(client);
             self.net.connect(client);
             self.net.locate(client);
@@ -706,19 +710,27 @@ impl Device {
         Ok(())
     }
 
+    /// The keeper of the private networks' records, made once with the
+    /// fleet's signers
+    pub fn privnet_keeper(&self) -> Option<Arc<commonty_network::kept::Keeper>> {
+        let fleet = crate::privnet::control_key();
+        let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
+        self.privnet.keeper(&self.dir, signers)
+    }
+
     /// The private networks after each sync: the keeper made with the
     /// fleet's signers, the guests ledger read when due, what this device
     /// reads offered to its box, and the router on the transport following
     fn privnet_turn(&self, client: &Client) {
-        let fleet = crate::privnet::control_key();
-        let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
-        let Some(keeper) = self.privnet.keeper(&self.dir, signers) else { return };
+        let Some(keeper) = self.privnet_keeper() else { return };
         self.feed.set_keeper(Some(keeper.clone()));
         if let Ok(users) = self.users() {
             // the boxes' copy of the users log, read beside the Worker and
             // alone while it cannot be reached
             users.set_copy(keeper.clone());
-            if self.privnet.ledger_due() {
+            // a guest's ledger comes with its steps and from its box: the
+            // users Worker reads it to members' devices only
+            if self.privnet.ledger_due() && !self.bound().is_some_and(|b| b.guest) {
                 let device = client.device_key();
                 match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device.as_ref()))) {
                     Ok(v) => self.privnet.set_ledger(&v, true),
@@ -744,7 +756,8 @@ impl Device {
             let jitter = inner.synced.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;
             let in_front = self.in_front.load(std::sync::atomic::Ordering::SeqCst);
             let following = self.feed.following().is_some();
-            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter, following).sync {
+            let quiet = commonty_storage_net::relay_budget::quiet_now();
+            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter, following, quiet).sync {
                 return false;
             }
             changed
@@ -755,7 +768,9 @@ impl Device {
         // tried before the client is held: the window waits on no away box
         self.net.probe();
         // the client out while it syncs: the window's status never waits on it
-        let Some(result) = self.sync_steps() else {
+        // background work: through the Cloudflare relay only within its
+        // budget, and not at all while the fleet is quiet (relay_budget.rs)
+        let Some(result) = commonty_storage_net::relay_budget::background(|| self.sync_steps()) else {
             return false;
         };
         {
@@ -791,7 +806,7 @@ impl Device {
         // a signal of shared spaces only leaves this account's own alone
         let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
         if own {
-            let Some(took) = self.with_client_away(|client| client.sync_take()) else {
+            let Some(took) = commonty_storage_net::relay_budget::background(|| self.with_client_away(|client| client.sync_take())) else {
                 return false;
             };
             match took {

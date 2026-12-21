@@ -715,6 +715,10 @@ Built:
   placed there, and one a quarter core or a MiB larger is not (tested).
   `computer-change` also takes `restart` (a stop and a start) and
   `rebuild` (a new system disk, /home kept).
+- Game servers (built 2026-12-19, games.md, Built and not yet): placed by
+  the same controller on the `games` image, from the same allowance; what
+  a member chipped in to another's server leaves their own allowance, for
+  computers too.
 - What a computer is doing now (built 2026-12-15): the device dials the
   box its computer runs on with ALPN `commonty/compute-now/1`
   (`commonty-storage-net` `compute_now.rs`) and names its node. The box
@@ -752,8 +756,9 @@ Built:
   settings and the copy are sealed (XChaCha20-Poly1305, each copy's piece
   alone, bound to its server, save and place) under a key derived from the
   computer's disk key, and opened only to make a spec or serve a piece; a
-  rebuild that wipes, or leaves `games`, removes them: the owner's word stays running, so it keeps its
-  room, but a box restart does not start it. A wake starts it (`woke`); an
+  rebuild that wipes, or leaves `games`, removes them first and fails,
+  with no disk touched, if one cannot be removed. Asleep, the owner's word
+  stays running, so it keeps its room, but a box restart does not start it. A wake starts it (`woke`); an
   owner's stop or start clears asleep.
 
 - Wake on a player's packet and the app's way to a game server (built
@@ -815,6 +820,36 @@ stable, and changes are noted here.
   `site`, `database` or `game-server`; `box_key` the box's key at the
   controller) when it starts or moves, `remove(owner, name, now)` when it
   stops for good. The box hears at once (`net-v2`).
+- The controller's game servers (`core/control/worker`, games.rs), each a
+  device-signed client request, paced and checked against the names log as
+  the computers' are:
+  - `game-create`: `{"id": 16 hex, "name": a label, "game": the catalogue
+    id, "cpuMillis", "memory", "disk": bytes (whole GiB, from 9; a quarter,
+    8 to 32 GiB, the system's), "where": "any" | "myHardwareOnly",
+    "sshKeys": the creating device's}`, answered with the server as
+    `games` lists it.
+  - `game-change`: `{"id", "do": "start" | "stop" | "restart" | "delete" |
+    "restore" | "purge" | "resize"}`, a resize with `"cpuMillis",
+    "memory", "disk"`; answered with the server.
+  - `game-chip-in`: `{"server": "game:<owner hex>:<name>", "cpuMillis",
+    "memory", "invites": {"body", "by", "sig"}}`, the amount the asker
+    gives it from now (0 and 0 takes it all back). Giving more needs the
+    server's invite list as `commonty_network::kept::sign_invites` made it
+    (a device of its owner, naming the asker as invited or managing);
+    taking back needs nothing but having given. Anyone else, and anyone
+    not invited, is answered `no such game server`, as for one that is not
+    there. Answered `{"server", "name", "running",
+    "stopped", "mine", "chipped"}`: the total only.
+  - `games`: `{"games": [{"id", "name", "game", "cpuMillis", "memory",
+    "disk", "rootBytes", "homeBytes", "where", "running", "trashed", "box",
+    "boxKey", "ours", "unmade", "purging", "failed", "pending", "address":
+    "<name>.<member>.internal", "thing", "chipIns": [{"account",
+    "cpuMillis", "memory"}], "chipped"}], "chippedIn": [{"server", "name",
+    "owner", "running", "mine", "chipped"}], "room": {"any", "mine"},
+    "elsewhere": {"running", "most", "free"}}`.
+  Computers' requests never list or change a game server, nor Games' a
+  computer. The box's order for one is a computer's, with OS `games`, the
+  login `owner` and two networks.
 - The users Worker's `POST /v1/guests` and `/v1/guests/read`
   (`commonty_accounts_worker::guestbook`; the client's `Users::guest_step`
   and `guests_ledger`, both signed by a device): guest invites to a game
@@ -848,7 +883,9 @@ stable, and changes are noted here.
   `{"node":"name.owner","req":<runner request>}`, passed to that server's
   runner (any request but `spec`; `status` of a server whose VM is off is
   the box's: `vm`, `asleep`, `want_running`; a running one's says `vm` and,
-  without settings, `waiting: "no settings yet"`), or
+  without settings, `waiting: "no settings yet"`; either names the `game`,
+  the catalogue's id, `custom` or null before settings, so a player's app
+  shows its cover and how to join), or
   `{"node":"name.owner","box":<verb>}` with `{"do":"configure","settings":<commonty_games_core::spec::Settings>}`
   (checked, kept; answers what `settings` does), `{"do":"settings"}` (the
   form's values, the server's credentials apart in `secrets` for its owner
@@ -857,7 +894,9 @@ stable, and changes are noted here.
   `{"do":"backup-put","offset":O,"bytes_b64":...,"end":B}`. An asleep
   server's backups are the copy the box took out, read at offsets that are
   whole pieces. Per server one ask under way and one waiting, the rest
-  refused; 8 under way on the box; a line at most 8 MiB. Who may ask what is the caller's to decide
+  refused; 8 under way on the box, a place there taken only by the ask
+  that holds its server's channel, so one server's asks never take more
+  than one; a line at most 8 MiB. Who may ask what is the caller's to decide
   (commonty-games-core's access); the socket is its group's only.
 - `commonty_network::Router::set_wake(Wake)`: called with `name.owner` of
   a local node with no port when a packet for it arrives (throttled per

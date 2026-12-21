@@ -130,6 +130,7 @@ let
   publicFiles = [
     "fleet/fleet.json"
   ]
+  ++ pkgs.lib.optional (builtins.pathExists ../fleet/accounts.json) "fleet/accounts.json"
   ++ map (f: "fleet/boxes/${f}") (builtins.attrNames (builtins.readDir ../fleet/boxes));
 in
 {
@@ -176,6 +177,21 @@ in
     else
       pkgs.writeText "public-facts" (builtins.concatStringsSep "\n" publicFiles);
 
+  # every admin key is a release key: readers of the users log check a
+  # declared account (fleet/accounts.json) against adminKeys, and only a
+  # release key may declare one (docs/design/accounts.md, Declared accounts)
+  fleet-keys =
+    let
+      fleet = builtins.fromJSON (builtins.readFile ../fleet/fleet.json);
+      id = k: builtins.concatStringsSep " " (pkgs.lib.take 2 (pkgs.lib.splitString " " k));
+      releases = map id fleet.releaseKeys;
+      stray = builtins.filter (k: !(builtins.elem (id k) releases)) fleet.adminKeys;
+    in
+    if stray != [ ] then
+      throw "fleet.json: admin keys that are no release key: ${toString stray}"
+    else
+      pkgs.writeText "fleet-keys" (builtins.concatStringsSep "\n" releases);
+
   # the box report's "only box storing": the storage Worker's signed list
   # decides (commonty-storage-box peers checks each entry); anything that
   # cannot be checked keeps the alert
@@ -205,6 +221,23 @@ in
   no-addresses = pkgs.runCommand "no-addresses" { nativeBuildInputs = [ pkgs.gnugrep pkgs.gawk pkgs.findutils ]; } ''
     bash ${./no-addresses.sh} ${self} > $out
   '';
+
+  # the merge queue's logic against a stand-in GitHub (docs/design/ci.md,
+  # Merge queue)
+  merge-queue =
+    pkgs.runCommand "merge-queue"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.git
+          pkgs.jq
+        ];
+      }
+      ''
+        bash ${./ci/queue.sh} ${../.github/queue.py} ${./ci/queue-github.py} ${../.github/proven.py} > log
+        cat log
+        mv log $out
+      '';
 
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
@@ -252,10 +285,12 @@ in
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
+    shellcheck --shell=bash ${./test-account/live.sh} ${./fixtures/test-library/make.sh}
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
     shellcheck --shell=bash ${../workers/site/deploy.sh}
     shellcheck --shell=bash ${../app/sign-sums.sh}
+    shellcheck --shell=bash ${./ci/queue.sh}
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
@@ -518,7 +553,8 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/tauri/src repo/app/core/src repo/workers/storage
+          repo/app/tauri/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
         cp ${../workers/budget/budget.test.mjs} budget/budget.test.mjs
@@ -528,6 +564,7 @@ in
         cp ${../core/accounts/worker/src/guestbook.rs} repo/core/accounts/worker/src/guestbook.rs
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
+        cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
@@ -538,6 +575,10 @@ in
         cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
+        cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
+        cp ${../workers/unlock/worker.js} repo/workers/unlock/worker.js
+        cp ${../fleet/workers.json} repo/fleet/workers.json
+        cp ${../docs/internal/cloudflare-budget.md} repo/docs/internal/cloudflare-budget.md
         HOME=$TMPDIR REPO=$PWD/repo node --test budget/budget.test.mjs
         # the app's asset links, beside the file the Worker must match
         mkdir -p links/workers/assetlinks links/app/android links/app/authn/src

@@ -4,6 +4,7 @@ crate: pub mod answers
 crate: pub mod blobs
 crate: pub mod closing
 crate: pub mod content
+crate: pub mod declared
 crate: pub mod fleet
 crate: pub mod guestbook
 crate: pub mod held
@@ -262,6 +263,40 @@ crate::content: pub const STORED: &str
 crate::content: pub const TICKET_FOR: u64
 crate::content: pub fn entry_policy(owner: &Key, names_key: &Key, admins: &[String], names: &[crate::wire::Record], changes: &[orgs::Stored], namespace: &Namespace, account: &Key, by: &Key, at: u64, head: &Head, bytes: &[u8], signature: &str) -> Result<(), Failure>
 crate::content: pub fn entry_signature(by: &Key, bytes: &[u8], signature: &str) -> Result<(), Failure>
+crate::declared: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::declared: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Test
+crate::declared: #[derive(Clone, Debug)] pub struct Declared
+crate::declared: #[derive(Clone, Debug)] pub struct Declared :: pub key: Key
+crate::declared: #[derive(Clone, Debug)] pub struct Declared :: pub kind: Kind
+crate::declared: #[derive(Clone, Debug)] pub struct Declared :: pub name: Name
+crate::declared: #[derive(Clone, Debug)] pub struct Declared :: pub storage: u64
+crate::declared: #[derive(Clone, Debug)] pub struct File
+crate::declared: #[derive(Clone, Debug)] pub struct File :: pub accounts: Vec<Declared>
+crate::declared: #[derive(Clone, Debug)] pub struct File :: pub fleet: Key
+crate::declared: #[derive(Clone, Debug)] pub struct File :: pub serial: u64
+crate::declared: #[derive(Clone, Debug, Default)] pub struct Book
+crate::declared: #[derive(Clone, Debug, Default)] pub struct Book :: pub current: Vec<Declared>
+crate::declared: #[derive(Clone, Debug, Default)] pub struct Book :: pub ended: Vec<Key>
+crate::declared: #[derive(Clone, Debug, Default)] pub struct Book :: pub ever: Vec<Declared>
+crate::declared: #[derive(Clone, Debug, Default)] pub struct Book :: pub serial: u64
+crate::declared: impl Book
+crate::declared: impl Book :: pub fn declared_ever(&self, k: &Key) -> bool
+crate::declared: impl Book :: pub fn kind_of(&self, k: &Key) -> Option<Kind>
+crate::declared: impl Book :: pub fn name_for(&self, n: &[u8]) -> Option<Key>
+crate::declared: impl Book :: pub fn of(&self, k: &Key) -> Option<&Declared>
+crate::declared: impl Book :: pub fn take(&mut self, f: &File, change: &Change)
+crate::declared: impl File
+crate::declared: impl File :: pub fn fresh(&self) -> bool
+crate::declared: impl File :: pub fn parse(text: &str) -> Result<File, String>
+crate::declared: impl Kind
+crate::declared: impl Kind :: pub fn parse(s: &str) -> Option<Kind>
+crate::declared: impl Kind :: pub fn word(self) -> &'static str
+crate::declared: pub const MOST: usize
+crate::declared: pub const NAMESPACE: &str
+crate::declared: pub fn plan(book: &Book, names: &log::Names, owner: &Key, f: &File, taken: impl Fn(&Key) -> bool) -> Result<Change, String>
+crate::declared: pub struct Change
+crate::declared: pub struct Change :: pub added: Vec<Key>
+crate::declared: pub struct Change :: pub ended: Vec<Key>
 crate::fleet: #[derive(Clone)] pub struct AuthorityCache
 crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminCommand
 crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminCommand :: pub account: Key
@@ -310,16 +345,20 @@ crate::guestbook: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 crate::guestbook: #[derive(Default, Debug)] pub struct Book
 crate::guestbook: impl Book
 crate::guestbook: impl Book :: pub fn supply(&mut self, key: &str, value: Option<String>)
+crate::guestbook: impl Book :: pub fn supply_rows(&mut self, rows: Vec<(String, String)>)
 crate::guestbook: impl Service
 crate::guestbook: impl Service :: pub fn guests_read(&mut self, body: &[u8], now: u64) -> Reply
 crate::guestbook: impl Service :: pub fn guests_step(&mut self, body: &[u8], now: u64) -> Reply
 crate::guestbook: impl rules::Facts for Facts<'_>
+crate::guestbook: pub const GRANTS: &str
+crate::guestbook: pub const INVITES: &str
 crate::guestbook: pub const KEY: &str
 crate::guestbook: pub const LEDGER_DOMAIN: &[u8]
-crate::guestbook: pub const MOST: usize
+crate::guestbook: pub const MOST_KEPT_BYTES: usize
 crate::guestbook: pub const RATE: u32
 crate::guestbook: pub const READ_DOMAIN: &[u8]
 crate::guestbook: pub const READ_EVERY: u64
+crate::guestbook: pub const ROWS: &str
 crate::guestbook: pub const SKEW: u64
 crate::guestbook: pub const STEP_DOMAIN: &[u8]
 crate::guestbook: pub fn read_bytes(fleet: &Key, account: &Key, by: &Key, time: u64) -> Vec<u8>
@@ -355,11 +394,16 @@ crate::held::hexkey: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Resu
 crate::held::hexkey: pub fn serialize<S: Serializer>(k: &Key, s: S) -> Result<S::Ok, S::Error>
 crate::limits: #[derive(Default)] pub struct Limits
 crate::limits: impl Limits
+crate::limits: impl Limits :: pub fn guest_sign_up(&mut self, inviter: &[u8; 32], guest: &[u8; 32], source: Option<&str>, pending: u32, now: u64) -> bool
+crate::limits: impl Limits :: pub fn guest_signed_up(&mut self, inviter: &[u8; 32], now: u64)
 crate::limits: impl Limits :: pub fn sign_in(&mut self, name: &str, source: Option<&str>, now: u64) -> bool
 crate::limits: pub const ACCOUNT_TRIES: u32
 crate::limits: pub const ACCOUNT_WINDOW: u64
+crate::limits: pub const INVITER_SIGNUPS: u32
 crate::limits: pub const MOST_KEPT: usize
 crate::limits: pub const OVERFLOW_TRIES: u32
+crate::limits: pub const SIGNUP_WINDOW: u64
+crate::limits: pub const SOURCE_SIGNUPS: u32
 crate::limits: pub const SOURCE_TRIES: u32
 crate::limits: pub const SOURCE_WINDOW: u64
 crate::limits: pub fn source_key(source: &str) -> String
@@ -641,6 +685,8 @@ crate::removed: pub fn removed_roots(st: &State) -> Vec<Key>
 crate::removed: pub fn roots_by_storage(st: &State) -> std::collections::BTreeMap<Key, Key>
 crate::service: #[derive(Clone, Debug)] pub struct State
 crate::service: #[derive(Clone, Debug)] pub struct State :: pub closing: Vec<crate::closing::Closing>
+crate::service: #[derive(Clone, Debug)] pub struct State :: pub declared: crate::declared::Book
+crate::service: #[derive(Clone, Debug)] pub struct State :: pub fleet: Key
 crate::service: #[derive(Clone, Debug)] pub struct State :: pub names: Names
 crate::service: #[derive(Clone, Debug)] pub struct State :: pub policies: Vec<policy::Policy>
 crate::service: #[derive(Clone, Debug)] pub struct State :: pub policy_positions: BTreeMap<Key, u64>
@@ -700,6 +746,7 @@ crate::service: #[derive(Debug, PartialEq, Eq)] pub enum Failure :: Hold(HoldRef
 crate::service: #[derive(Debug, PartialEq, Eq)] pub enum Failure :: Malformed(Malformed)
 crate::service: #[derive(Debug, PartialEq, Eq)] pub enum Failure :: Refused(Refused)
 crate::service: #[derive(Debug, PartialEq, Eq)] pub enum Failure :: SignIn(SignInRefused)
+crate::service: #[derive(Debug, PartialEq, Eq)] pub enum Failure :: TooMany(String)
 crate::service: impl Failure
 crate::service: impl Failure :: pub fn message(&self) -> String
 crate::service: impl Failure :: pub fn status(&self) -> u16
@@ -708,6 +755,7 @@ crate::service: impl Service
 crate::service: impl Service :: pub fn ack_one(&mut self, n: u64) -> Writes
 crate::service: impl Service :: pub fn batch(&mut self, body: &[u8], now: u64) -> Result<Reply, Failure>
 crate::service: impl Service :: pub fn expire_due(&mut self, now: u64) -> Writes
+crate::service: impl Service :: pub fn guestbook_rows(&mut self, rows: Vec<(String, String)>)
 crate::service: impl Service :: pub fn handle<R: RngCore + CryptoRng>(&mut self, method: &str, path: &str, query: Option<&str>, body: &[u8], now: u64, rng: &mut R) -> Reply
 crate::service: impl Service :: pub fn handle_from<R: RngCore + CryptoRng>(&mut self, source: Option<&str>, method: &str, path: &str, query: Option<&str>, body: &[u8], now: u64, rng: &mut R) -> Reply
 crate::service: impl Service :: pub fn head(&self) -> Hash
@@ -734,6 +782,7 @@ crate::service: impl State :: pub fn apply(&mut self, act: &Act, by: &Key) -> Re
 crate::service: impl State :: pub fn apply_at(&mut self, act: &Act, by: &Key, index: u64) -> Result<(), Failure>
 crate::service: impl State :: pub fn closed(&self, account: &Key) -> crate::closing::Status
 crate::service: impl State :: pub fn current_admin(&self, account: &Key) -> bool
+crate::service: impl State :: pub fn declared_kind(&self, account: &Key) -> Option<&'static str>
 crate::service: impl State :: pub fn member_named(&self, name: &str) -> Option<Key>
 crate::service: impl State :: pub fn new(owner: Key) -> State
 crate::service: impl State :: pub fn username(&self, account: &Key) -> Option<String>
@@ -797,6 +846,7 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Claim
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Close
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: CloseAccount
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Contest
+crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Declare
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: DeclineRequest
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Demote
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: DisputeRemoval
@@ -818,12 +868,18 @@ crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RootB
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RotateRoot
 crate::wire: #[derive(Clone, Debug)] pub enum Act
 crate::wire: #[derive(Clone, Debug)] pub enum Act :: Closing(closing::Entry)
+crate::wire: #[derive(Clone, Debug)] pub enum Act :: Declare(Declaration)
 crate::wire: #[derive(Clone, Debug)] pub enum Act :: Names(Entry)
 crate::wire: #[derive(Clone, Debug)] pub enum Act :: Policy(policy::Entry)
 crate::wire: #[derive(Clone, Debug)] pub enum Act :: SignIn(Step)
+crate::wire: #[derive(Clone, Debug)] pub struct Declaration
+crate::wire: #[derive(Clone, Debug)] pub struct Declaration :: pub file: crate::declared::File
+crate::wire: #[derive(Clone, Debug)] pub struct Declaration :: pub signer: Key
+crate::wire: #[derive(Clone, Debug)] pub struct Declaration :: pub text: String
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub action: String
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub by: Option<String>
+crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub declaration: Option<String>
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub key: Option<String>
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub name: Option<String>
 crate::wire: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub policy_time: Option<u64>

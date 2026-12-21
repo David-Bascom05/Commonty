@@ -5,6 +5,7 @@
 /// Every extension the services add to the device
 pub mod prelude {
     pub use commonty_app_computers::prelude::*;
+    pub use commonty_app_games::prelude::*;
     pub use commonty_app_git::prelude::*;
     pub use commonty_app_mail::prelude::*;
     pub use commonty_app_movies::prelude::*;
@@ -13,11 +14,13 @@ pub mod prelude {
 }
 
 /// Each service told what the device does, in the order the device calls
-/// them: Photos and its map, Movies, remote computers, Git, the updater
+/// them: Photos and its map, Movies, remote computers, Git, Games' covers,
+/// the updater
 pub fn register() {
     commonty_app_photos::register();
     commonty_app_movies::register();
     commonty_app_computers::register();
     commonty_app_git::register();
+    commonty_app_games::register();
     commonty_app_updater::register();
 }

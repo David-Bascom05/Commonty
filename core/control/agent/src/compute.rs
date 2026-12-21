@@ -16,11 +16,13 @@ const WORK: Duration = Duration::from_secs(600);
 
 /// The OS images ready here, sorted
 pub fn images(dir: &Path) -> Vec<String> {
-    commonty_control_worker::compute::OSES
+    let mut ready: Vec<String> = commonty_control_worker::compute::OSES
         .iter()
         .filter(|os| dir.join(format!("{os}.qcow2")).exists())
         .map(|os| os.to_string())
-        .collect()
+        .collect();
+    ready.sort();
+    ready
 }
 
 fn ask(socket: &Path, line: &str) -> Result<serde_json::Value, String> {
@@ -200,6 +202,10 @@ mod tests {
         std::fs::write(dir.join("nixos.qcow2"), b"").unwrap();
         std::fs::write(dir.join("nixos.qcow2.next"), b"").unwrap();
         assert_eq!(images(&dir), vec!["nixos"]);
+        // sorted, as the controller takes them (protocol::Observed)
+        std::fs::write(dir.join("games.qcow2"), b"").unwrap();
+        std::fs::write(dir.join("ubuntu.qcow2"), b"").unwrap();
+        assert_eq!(images(&dir), vec!["games", "nixos", "ubuntu"]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -280,6 +280,25 @@ mod tests {
         assert!(may_send(&g, bob, srv) && !may_send(&g, bob, al));
     }
 
+    // An organisation's game server: everyone its ladder gives Read joins
+    // (a member's devices on the game network), nobody outside it does
+    #[test]
+    fn an_orgs_read_joins_its_game_server() {
+        use commonty_accounts_core::access::{act, new_access, Kind as AKind, Op};
+        use commonty_accounts_core::org::Role as ORole;
+        let mut a = new_access([1; 32], AKind::Work, 0);
+        act(&mut a, &[1; 32], &Op::Add([5; 32], ORole::Guest), 1, &[]).unwrap();
+        let mut f = facts();
+        f.people.push(person(5, "olga", false));
+        f.orgs.push(Org { key: [9; 32], name: "Acme".into(), access: a });
+        let arena = commonty_accounts_guests::game_thing(&[9; 32], "arena");
+        f.hosted.push(Hosted { owner: [9; 32], name: "arena".into(), kind: HostedKind::GameServer, carrier: NodeKey([53; 32]), thing: arena.clone() });
+        let nets = networks(&f);
+        let g = nets.iter().find(|n| n.id == NetId::of("game", arena.as_bytes())).unwrap();
+        assert!(g.carries(&NodeKey([105; 32])) && g.carries(&NodeKey([101; 32])));
+        assert!(!g.carries(&NodeKey([102; 32])) && !g.carries(&NodeKey([103; 32])));
+    }
+
     #[test]
     fn org_members_by_the_ladder() {
         use commonty_accounts_core::access::{act, new_access, Kind as AKind, Op};

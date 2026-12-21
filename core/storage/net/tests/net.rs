@@ -1123,9 +1123,13 @@ fn reads_rank_boxes_by_measured_round_trips() {
     let _ = far.free();
     near.free().unwrap();
     assert!(n.latency.get(1).is_some());
-    assert_eq!(n.latency.get(2), None, "no answer, no measurement");
-    // measured round trips move the order
+    // no answer: the box goes to the back, behind every box that answered
+    // (docs/design/storage.md, Reading on the device, rule 3)
+    assert_eq!(n.latency.get(2), Some(commonty_storage_net::remote::FAILED_US), "a box that failed is the farthest");
+    assert!(n.distance(1) < n.distance(2));
+    // an answer replaces the penalty, and measured round trips move the order
     n.latency.note(2, 10);
+    assert_eq!(n.latency.get(2), Some(10));
     for _ in 0..50 {
         n.latency.note(1, 1_000_000);
     }
@@ -2496,9 +2500,11 @@ fn a_device_reaches_a_box_through_a_box_relay_with_its_chain() {
 // A guest (docs/design/games.md, Guests) is served by a box's relay on the
 // pass its invite made: its inviter's chain, the invite one of the
 // inviter's devices signed, and the link key's word for the guest's own key.
-// One key per invite; refused when run out, signed by a device the chain
-// does not list, or made for another key; and closed when the inviter
-// leaves the users log.
+// One key per invite; only while the guests ledger grants the pass's thing
+// to the key (a gate with no ledger serves no guest); refused when run out,
+// signed by a device the chain does not list, or made for another key; and
+// closed when the inviter leaves the users log or the ledger takes the
+// guest off.
 #[test]
 fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
     use commonty_storage_net::relay_gate::{invite_message, GuestPass, RelayGate};
@@ -2516,7 +2522,7 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
     let link = commonty_accounts_guests::link_key(&link_secret).verifying_key().to_bytes();
     let host = w.boxes[0].key.verifying_key().to_bytes();
     let thing = "games:valheim-1";
-    let pass = |until: u64, signer: &dyn KeySigner, guest: &SigningKey| {
+    let pass_for = |thing: &str, until: u64, signer: &dyn KeySigner, guest: &SigningKey| {
         GuestPass {
             inviter: chain.clone(),
             thing: thing.into(),
@@ -2529,19 +2535,32 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
         }
         .token()
     };
+    let pass = |until: u64, signer: &dyn KeySigner, guest: &SigningKey| pass_for(thing, until, signer, guest);
     let (guest, other) = (key(80), key(82));
     let (gk, ok) = (NodeKey(guest.verifying_key().to_bytes()), NodeKey(other.verifying_key().to_bytes()));
+    // the guests ledger's word: these keys reach this thing while it holds
+    struct Ledger(Arc<std::sync::Mutex<bool>>, Vec<[u8; 32]>, &'static str);
+    impl commonty_storage_net::relay_gate::GuestLedger for Ledger {
+        fn reaches(&self, guest: &[u8; 32], thing: &str) -> Option<bool> {
+            Some(*self.0.lock().unwrap() && self.1.contains(guest) && thing == self.2)
+        }
+    }
     let table = Arc::new(std::sync::Mutex::new(Some(std::collections::BTreeMap::new())));
     table.lock().unwrap().as_mut().unwrap().insert(w.keys.owner(), w.keys.owner());
-    let members = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
-    let gate = RelayGate::new(Roster::new(), Some(members));
+    let members = || Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
+    let good = pass(now() + 3600, device.as_ref(), &guest);
+    // no ledger, no guests: a pass alone is not enough
+    assert!(!RelayGate::new(Roster::new(), Some(members())).admit_guest(&gk, &good));
+    let always = Arc::new(std::sync::Mutex::new(true));
+    let gate = RelayGate::new(Roster::new(), Some(members())).with_guests(Arc::new(Ledger(always, vec![gk.0, ok.0], thing)));
     let kicked = Arc::new(std::sync::Mutex::new(Vec::new()));
     let k = kicked.clone();
     gate.on_kick(Arc::new(move |key| k.lock().unwrap().push(*key)));
 
-    let good = pass(now() + 3600, device.as_ref(), &guest);
     assert_eq!(GuestPass::parse(&good).unwrap().token(), good);
     assert!(gate.admit_guest(&gk, &good));
+    // a thing the ledger grants the guest not, though the pass names it
+    assert!(!gate.admit_guest(&gk, &pass_for("games:other-1", now() + 3600, device.as_ref(), &guest)));
     // the same pass from another key: the link key vouched for the guest's
     assert!(!gate.admit_guest(&ok, &good));
     // the invite's link taken by another key: one key per invite
@@ -2559,17 +2578,10 @@ fn a_box_relay_serves_a_guest_by_its_pass_while_its_inviter_is_a_member() {
     // a pass lives a day at most
     assert!(!gate.admit_guest(&gk, &pass(now() + 25 * 3600, device.as_ref(), &guest)));
 
-    // where the guests ledger is read: a guest taken off (or its link
-    // withdrawn) is refused and swept out at once, pass or no pass
-    struct Ledger(Arc<std::sync::Mutex<bool>>);
-    impl commonty_storage_net::relay_gate::GuestLedger for Ledger {
-        fn holds(&self, _guest: &[u8; 32], _link: &[u8; 32]) -> Option<bool> {
-            Some(*self.0.lock().unwrap())
-        }
-    }
+    // a guest the ledger takes off is refused and swept out at once, pass
+    // or no pass
     let holds = Arc::new(std::sync::Mutex::new(true));
-    let members2 = Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FakeRoots(table.clone())), 0));
-    let led = RelayGate::new(Roster::new(), Some(members2)).with_guests(Arc::new(Ledger(holds.clone())));
+    let led = RelayGate::new(Roster::new(), Some(members())).with_guests(Arc::new(Ledger(holds.clone(), vec![gk.0], thing)));
     let kicked2 = Arc::new(std::sync::Mutex::new(Vec::new()));
     let k2 = kicked2.clone();
     led.on_kick(Arc::new(move |key| k2.lock().unwrap().push(*key)));
@@ -3123,4 +3135,246 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
     assert_eq!(r.pull_book(), 0, "nothing newer the second time");
     // the list now carries where box 1 answers, from the book
     assert_eq!(own.boxes().iter().find(|b| b.key == k1).unwrap().addrs, addrs);
+}
+
+// A Cloudflare relay stand-in for every box of the World: each frame counted
+// and answered by the box its path names, as the relay would
+fn counting_relay_for(w: &World) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let servers: std::collections::HashMap<String, Arc<PieceServer>> = w
+        .boxes
+        .iter()
+        .map(|b| (commonty_storage_net::wire::hex(&b.key.verifying_key().to_bytes()), b.server.clone()))
+        .collect();
+    let servers = Arc::new(servers);
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let frames = Arc::new(AtomicUsize::new(0));
+    let counted = frames.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let (servers, counted) = (servers.clone(), counted.clone());
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let to = line.split_whitespace().nth(1).and_then(|p| p.strip_prefix("/relay/send/")).unwrap_or("").to_string();
+                    let mut len = 0;
+                    loop {
+                        let mut h = String::new();
+                        r.read_line(&mut h).unwrap();
+                        if h.trim().is_empty() {
+                            break;
+                        }
+                        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                            len = v.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; len];
+                    r.read_exact(&mut body).unwrap();
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let answer = servers.get(&to).map(|s| s.handle(&body)).unwrap_or_default();
+                    let mut w = &s;
+                    write!(w, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", answer.len()).unwrap();
+                    w.write_all(&answer).unwrap();
+                }
+            });
+        }
+    });
+    (url, frames)
+}
+
+// A box OS rollout, 2026-12-20: the first box on the new release (the
+// reach book's, 0.46) asked the old boxes (0.45) for the book, which they
+// do not know, and read none of the addresses the old storage Worker still
+// listed: every way it had to them was the Cloudflare relay, and its repair
+// sent 144,295 frames through it in an hour. Now (docs/internal/
+// cloudflare-budget.md, What happened on 2026-12-20): the new box reads the
+// old boxes' own signed addresses from that list (arbiter::legacy_reach, as
+// `listed` carries them here) and repairs them directly, no relay frame at
+// all; a box that still knows no way but the relay is held to its relay
+// budget, a round sending no more than the minute's cap, the next round in
+// that minute nothing, and nothing rebuilt or dropped for it. The new box
+// never publishes its own address to the old Worker (David, 2026-12-21):
+// its binding carries none, and the old boxes reach it through the capped
+// relay alone, slower, never a flood
+#[test]
+fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
+    use commonty_storage_net::relay_budget::{Caps, RelayBudget, BOX};
+    use std::sync::atomic::Ordering;
+    let (w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 31)).unwrap();
+    c.put("movie.mkv", &data(9_000_000, 32)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let stripes = all_pieces_somewhere(&w);
+    assert!(stripes >= 1, "{stripes} stripes");
+    let (cf, frames) = counting_relay_for(&w);
+    // box 0, on the new release, as its daemon makes its repair: no peers
+    // set, the others from the Worker's list, the relay last
+    let repairer = |view: &Arc<Listed>, budget: Arc<RelayBudget>| {
+        let b = &w.boxes[0];
+        let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+            "listen": "127.0.0.1:0",
+            "data": b.disk.root(),
+            "key_file": w.dir.path().join("box0.key"),
+            "owners": [commonty_storage_net::wire::hex(&w.keys.owner())],
+            "region": b.region,
+            "home": b.home,
+            "name": "box0",
+            "relay": cf,
+        }))
+        .unwrap();
+        let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(view.clone()).with_relay_budget(budget);
+        r.arbiter = Arc::new(LocalArbiter::from_seed([42; 32]));
+        r
+    };
+
+    // the old boxes' addresses read from the old Worker's list: every round
+    // goes to them directly, and the relay carries nothing
+    let fixed = repairer(&listed, Arc::new(RelayBudget::new(BOX)));
+    for _ in 0..3 {
+        let rep = fixed.round();
+        assert!(rep.stripes >= 1, "{rep:?}");
+        assert_eq!((rep.stuck, rep.missing_pieces), (0, 0), "{rep:?}");
+    }
+    assert_eq!(frames.load(Ordering::SeqCst), 0, "a frame went through the relay with the old boxes' addresses known");
+
+    // as 0.46 was: the list read for keys alone, no book from the old boxes,
+    // the relay the only way. A minute's cap of frames in a round at most
+    // (a small cap here, so a test fleet's few stripes reach it: BOX's
+    // rule, its numbers smaller)
+    let blind = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
+        b.addrs.clear();
+        b
+    }).collect()));
+    let caps = Caps { minute: 4, day: 6 };
+    let budget = Arc::new(RelayBudget::new(caps));
+    let r = repairer(&blind, budget.clone());
+    // the start of a minute, so one round falls within it
+    let into = now() % 60;
+    if into > 40 {
+        std::thread::sleep(std::time::Duration::from_secs(61 - into));
+    }
+    let rep = r.round();
+    let sent = frames.load(Ordering::SeqCst);
+    assert!(sent > 0 && sent <= caps.minute as usize, "{sent} relay frames in one round, the cap {}", caps.minute);
+    // the next round in the same minute sends nothing: refused here, no
+    // request, no tight loop
+    let again = r.round();
+    assert_eq!(frames.load(Ordering::SeqCst), sent, "a second round went through the relay again");
+    let (_, refused) = budget.counts();
+    assert!(refused > 0);
+    // what the budget held back is a box not asked, never a piece lost:
+    // nothing rebuilt, nothing removed, every piece where it was
+    for x in [&rep, &again] {
+        assert_eq!((x.rebuilt, x.removed, x.bad_pieces), (0, 0, 0), "{x:?}");
+    }
+    assert_eq!(all_pieces_somewhere(&w), stripes);
+    // and the day: however many rounds, never more than the day's cap
+    let (day0, _) = budget.counts();
+    if day0 < u64::from(caps.day) {
+        std::thread::sleep(std::time::Duration::from_secs(61 - now() % 60));
+        r.round();
+        r.round();
+    }
+    assert!(budget.counts().0 <= u64::from(caps.day), "{:?}", budget.counts());
+    assert!(frames.load(Ordering::SeqCst) <= caps.day as usize);
+
+    // the new box binds to an old Worker, whose list still carries every
+    // old box's address: its binding names no address of its own
+    let bodies: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let worker_url = {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let kept = bodies.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let mut len = 0;
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                kept.lock().unwrap().push(format!("{line} {}", String::from_utf8_lossy(&body)));
+                let answer = b"{\"bound\":true}";
+                let mut w = &s;
+                write!(w, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", answer.len()).unwrap();
+                w.write_all(answer).unwrap();
+            }
+        });
+        url
+    };
+    let b = &w.boxes[0];
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:7480",
+        "data": b.disk.root(),
+        "key_file": w.dir.path().join("box0.key"),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())],
+        "name": "box0",
+        "worker": worker_url,
+        "worker_key": commonty_storage_net::wire::hex(&key(99).verifying_key().to_bytes()),
+    }))
+    .unwrap();
+    let mut binder = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(listed.clone());
+    binder.binding = Some((1, "tpm".into()));
+    binder.bind();
+    let sent = bodies.lock().unwrap().clone();
+    let bind = sent.iter().find(|x| x.contains("/storage/bind")).expect("no binding sent");
+    assert!(!bind.contains("addrs"), "the binding published an address: {bind}");
+
+    // and an old box, knowing no address of the new one, reaches it through
+    // the relay alone, within the budget (the Worker's own caps on each
+    // box's mailbox hold boxes from before the budget: storage worker.test)
+    let unknown = b.key.verifying_key().to_bytes();
+    let old_view = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut x| {
+        if x.key == unknown {
+            x.addrs.clear();
+        }
+        x
+    }).collect()));
+    let o = &w.boxes[1];
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:0",
+        "data": o.disk.root(),
+        "key_file": w.dir.path().join("box1.key"),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())],
+        "name": "box1",
+        "relay": cf,
+    }))
+    .unwrap();
+    let old_budget = Arc::new(RelayBudget::new(caps));
+    let mut old = Repairer::new(&cfg, &o.key, o.disk.clone()).unwrap().with_listed(old_view).with_relay_budget(old_budget.clone());
+    old.arbiter = Arc::new(LocalArbiter::from_seed([42; 32]));
+    let into = now() % 60;
+    if into > 40 {
+        std::thread::sleep(std::time::Duration::from_secs(61 - into));
+    }
+    let before = frames.load(Ordering::SeqCst);
+    for _ in 0..3 {
+        let x = old.round();
+        assert_eq!((x.rebuilt, x.removed, x.bad_pieces), (0, 0, 0), "{x:?}");
+    }
+    let through = frames.load(Ordering::SeqCst) - before;
+    assert!(through > 0 && through <= caps.minute as usize, "{through} frames from the old box to the new one");
+    assert!(old_budget.counts().0 <= u64::from(caps.minute));
+    assert_eq!(all_pieces_somewhere(&w), stripes);
 }

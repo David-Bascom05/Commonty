@@ -92,6 +92,8 @@ crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct EggSource :: pub commit: String
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct EggSource :: pub repo: String
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub auto_stop: AutoStop
+crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub backup_secs: u64
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub commands: Commands
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub cores: u32
 crate::catalogue: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Game :: pub cover: bool
@@ -164,8 +166,8 @@ crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde
 crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct AutoStop :: pub after_secs: u64
 crate::idle: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct AutoStop :: pub enabled: bool
 crate::idle: #[derive(Debug, PartialEq, Eq)] pub enum Decision
+crate::idle: #[derive(Debug, PartialEq, Eq)] pub enum Decision :: BackUpAndStop
 crate::idle: #[derive(Debug, PartialEq, Eq)] pub enum Decision :: KeepRunning
-crate::idle: #[derive(Debug, PartialEq, Eq)] pub enum Decision :: SaveAndStop
 crate::idle: impl Default for AutoStop
 crate::idle: impl Watch
 crate::idle: impl Watch :: pub fn look(&mut self, now: u64, players: Option<u32>, rule: AutoStop) -> Decision
@@ -221,7 +223,7 @@ crate::spec: pub const BACKUP_EVERY: u64
 crate::spec: pub const BACKUP_MAX: u64
 crate::spec: pub const BACKUP_MIN: u64
 crate::spec: pub fn configure(catalogue: &Catalogue, old: Option<&Kept>, new: Settings, random: &mut dyn FnMut(&mut[u8])) -> Result<Kept, String>
-crate::spec: pub fn defaults(_game: &Game) -> (AutoStop, u64)
+crate::spec: pub fn defaults(game: &Game) -> (AutoStop, u64)
 crate::spec: pub fn shown(catalogue: &Catalogue, kept: &Kept) -> Result<Value, String>
 crate::spec: pub fn spec(catalogue: &Catalogue, kept: &Kept, memory_mib: u32) -> Result<Spec, String>
 crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Tone
@@ -238,11 +240,11 @@ crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize
 crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Stopped
 crate::state: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Word :: Stopping
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status
+crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: BackingUp
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Failed { why: String }
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Installing
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Retrying { why: String, tries: u32 }
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Running
-crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Saving
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Starting
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Stopped
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Status :: Stopping

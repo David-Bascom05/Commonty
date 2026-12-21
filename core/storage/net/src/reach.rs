@@ -258,16 +258,44 @@ impl Book {
         serde_json::from_slice(text).map(|v| Book::from_json(&v, worker, now())).unwrap_or_default()
     }
 
-    // the boxes list with where each answers filled in from the book (the
-    // Worker's list carries none; a box's settings may, in tests)
+    // The boxes list with where each answers filled in from the book, part
+    // by part: the book's addresses where it holds current ones, its relay
+    // (or the box's word that it offers none) where it holds that. What the
+    // list carried otherwise stays: a Worker from before the reach book
+    // lists the boxes' own signed addresses (arbiter::legacy_reach), and a
+    // box's settings may, in tests.
     pub fn apply(&self, boxes: &mut [FleetBox]) {
         let t = now();
         for b in boxes {
             if let Some(r) = self.records.get(&b.key).and_then(|r| r.current(t)) {
-                b.addrs = r.addrs.clone();
-                b.relay = r.relay_record();
+                if r.addrs_sig.is_some() {
+                    b.addrs = r.addrs.clone();
+                }
+                if r.relay.is_some() {
+                    b.relay = r.relay_record();
+                }
             }
         }
+    }
+
+    // The addresses an old Worker's list carries (`text`, as heard), as the
+    // boxes signed them: records for the book, so this box hands them on to
+    // devices and boxes that ask it (docs/design/addresses.md, Migration).
+    // Relays there carry no voucher, so none is taken into the book.
+    pub fn from_legacy_list(text: &str, t: u64) -> Book {
+        let mut out = Book::default();
+        let Ok(v) = serde_json::from_str::<Value>(text) else { return out };
+        for e in v["boxes"].as_array().into_iter().flatten().take(MOST_RECORDS) {
+            if e.get("addrs").is_none() {
+                continue;
+            }
+            // the addresses part alone
+            let only = json!({ "key": e["key"], "addrs": e["addrs"], "addrs_at": e["addrs_at"], "addrs_sig": e["addrs_sig"] });
+            if let Some(r) = Record::from_json(&only, &[0; 32], t) {
+                out.take(r);
+            }
+        }
+        out
     }
 }
 

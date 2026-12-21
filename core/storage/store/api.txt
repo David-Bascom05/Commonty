@@ -420,6 +420,7 @@ crate::client: impl Client :: pub fn init_with(dir: &Path, device_name: &str, de
 crate::client: impl Client :: pub fn is_copy(&self) -> bool
 crate::client: impl Client :: pub fn is_here(&self, name: &str) -> bool
 crate::client: impl Client :: pub fn is_revoked(&self) -> bool
+crate::client: impl Client :: pub fn kept_bytes(&self) -> u64
 crate::client: impl Client :: pub fn kept_kind(&self, path: &[u8], size: u64) -> bool
 crate::client: impl Client :: pub fn kept_missing(&self) -> Vec<String>
 crate::client: impl Client :: pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error>
@@ -449,6 +450,7 @@ crate::client: impl Client :: pub fn read_chunk_into(&self, r: &ChunkRef, out: &
 crate::client: impl Client :: pub fn read_copy(&self) -> Client
 crate::client: impl Client :: pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn reader(&self, name: &str) -> Result<crate::reader::FileReader<'_>, Error>
+crate::client: impl Client :: pub fn reader_of(&self, name: &str, version: VersionId) -> Result<crate::reader::FileReader<'_>, Error>
 crate::client: impl Client :: pub fn recover(dir: &Path, device_name: &str, recovery: &str) -> Result<Client, Error>
 crate::client: impl Client :: pub fn recover_account(dir: &Path, device_name: &str, recovery: &str, account: Key) -> Result<Client, Error>
 crate::client: impl Client :: pub fn reencrypt(&mut self) -> Result<usize, Error>
@@ -526,6 +528,7 @@ crate::client: pub struct Client :: pub drained: BTreeMap<u64, u64>
 crate::client: pub struct Client :: pub faults: Option<Arc<Faults>>
 crate::client: pub struct Client :: pub flush_budget: Option<std::time::Duration>
 crate::client: pub struct Client :: pub keep_prefixes: Vec<String>
+crate::client: pub struct Client :: pub limit: Option<u64>
 crate::client: pub struct Client :: pub own_home: Option<String>
 crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
 crate::client: pub struct Client :: pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>

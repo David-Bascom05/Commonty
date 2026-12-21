@@ -71,8 +71,9 @@ crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<Str
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
-crate::commands: pub fn games(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
+crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn list_things(device: State<'_, Device>, space: Option<String>) -> Result<Vec<Thing>, String>
 crate::commands: pub fn lock(device: State<'_, Device>)
 crate::commands: pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> Result<serde_json::Value, String>
@@ -101,9 +102,18 @@ crate::frametest: pub fn verdict(name: &str, value: &serde_json::Value) -> bool
 crate::headless: pub fn display_number(display: &str) -> Option<u32>
 crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
 crate::headless: pub fn isolate() -> Option<PathBuf>
+crate::headless: pub fn live_root(home: Option<OsString>, person_home: Option<OsString>, person_data: Option<OsString>) -> Result<PathBuf, String>
 crate::headless: pub fn uncomposited(test: &str, off: Option<OsString>) -> Option<String>
 crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
 crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
+crate::livecheck: impl T
+crate::livecheck: pub fn device(dir: &Path) -> Device
+crate::livecheck: pub fn frame(action: &Value) -> Result<Value, String>
+crate::livecheck: pub fn on() -> bool
+crate::livecheck: pub fn run(app: tauri::AppHandle)
+crate::livecheck: pub fn said(name: &str, value: &Value) -> bool
+crate::livecheck: pub fn seen_status()
+crate::livecheck: pub fn start()
 crate::oslock: #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))] pub fn watch(_on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "linux")] pub fn watch(on_lock: OnLock)
 crate::oslock: #[cfg(target_os = "macos")] pub const MAC_SCREEN_LOCKED: &str
@@ -114,6 +124,7 @@ crate::oslock: pub type OnLock = Arc<dyn Fn() + Send + Sync>
 crate::services: pub fn register()
 crate::services: pub mod prelude
 crate::services::prelude: pub use commonty_app_computers::prelude::*
+crate::services::prelude: pub use commonty_app_games::prelude::*
 crate::services::prelude: pub use commonty_app_git::prelude::*
 crate::services::prelude: pub use commonty_app_mail::prelude::*
 crate::services::prelude: pub use commonty_app_movies::prelude::*
@@ -144,8 +155,13 @@ crate::walk_crash: pub fn set(name: &str, value: &Value) -> Option<Result<Value,
 crate::walk_crash: pub fn settings() -> (bool, bool)
 crate::walk_crash: pub fn waiting() -> usize
 crate::walk_crash: pub fn world(v: &Value)
+crate::walk_games: impl Source for Stand
+crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
+crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
+crate::walk_games: pub struct Stand
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
+crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn movies(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
 crate::walk_movies: pub fn ready()

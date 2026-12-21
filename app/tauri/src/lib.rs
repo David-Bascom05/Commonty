@@ -7,6 +7,7 @@ mod background;
 mod commands;
 mod frametest;
 mod headless;
+mod livecheck;
 mod oslock;
 mod services;
 mod smoke;
@@ -35,6 +36,7 @@ pub(crate) use commonty_app_photos::{map, photos, photos_backup};
 #[cfg(desktop)]
 pub(crate) use commonty_app_movies::movies;
 pub(crate) use commonty_app_movies::movies_convert;
+pub(crate) use commonty_app_games::{games, games_covers};
 #[cfg(any(desktop, target_os = "android"))]
 pub(crate) use commonty_app_updater::updater;
 #[allow(unused_imports)]
@@ -81,6 +83,7 @@ fn handler() -> Handler {
         commands::scan_code,
         commands::org,
         commands::games,
+        commands::guests,
         commands::photos,
         commands::movies,
         commands::apps,
@@ -180,6 +183,9 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // a device's caps on the Cloudflare relay, before any request
+    // (docs/internal/cloudflare-budget.md, Per path caps)
+    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE);
     // the private networks' helper, run as root by pkexec once the person
     // approves an interface (privnet.rs): nothing else of the app starts
     #[cfg(target_os = "linux")]
@@ -215,6 +221,7 @@ pub fn run() {
     }
     smoke::start();
     agenttest::start();
+    livecheck::start();
     frametest::start();
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
@@ -279,8 +286,10 @@ pub fn run() {
                     if let Ok(a) = answer { responder.respond(a); }
                     return;
                 }
-                // Movies' pictures (movies.rs): posters, backdrops, stills
-                let found = if walk::on() { walk::photo(&path) }
+                // Movies' pictures (movies.rs): posters, backdrops, stills;
+                // Games' covers, fetched from Steam here (games_covers.rs)
+                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
+                    else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
@@ -311,7 +320,7 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
+            let device = if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             // the commit reports name (app/tauri/build.rs)
@@ -327,7 +336,7 @@ pub fn run() {
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() {
+            if !walk::on() && !agenttest::on() && !livecheck::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
@@ -361,6 +370,7 @@ pub fn run() {
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
+            livecheck::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
             if !walk::on() {
@@ -451,6 +461,14 @@ pub fn run() {
                 // the map's weekly check, on computers, while unlocked
                 if device.with_client(|_| Ok(())).is_ok() {
                     map::weekly(&device, device::now());
+                }
+                // game servers' new backups into the owner's storage (games_worlds.rs)
+                if device.with_client(|_| Ok(())).is_ok() && !walk::on() {
+                    let g = games::live();
+                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(handle.clone()));
+                    if g.load_for(&*src).is_ok() && g.worlds_due(device::now()) {
+                        std::thread::spawn(move || g.worlds_pass(&src, None));
+                    }
                 }
                 if synced {
                     new_mail(&handle, &device);

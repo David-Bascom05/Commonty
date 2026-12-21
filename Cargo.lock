@@ -1368,6 +1368,7 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-feed",
+ "commonty-games-core",
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
@@ -1528,7 +1529,32 @@ dependencies = [
 name = "commonty-app-games"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-guests",
+ "commonty-accounts-worker",
+ "commonty-app-computers",
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-control-worker",
+ "commonty-games-core",
+ "commonty-games-mods",
+ "commonty-network",
+ "commonty-storage",
+ "commonty-storage-net",
+ "commonty-transport",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "serde",
  "serde_json",
+ "tauri",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "zeroize",
 ]
 
 [[package]]
@@ -1868,6 +1894,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-ci-core",
  "commonty-ci-workflow",
+ "commonty-compute-core",
  "commonty-control-core",
  "commonty-provenance",
  "crypto_box",

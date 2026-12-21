@@ -13,7 +13,6 @@ crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotManag
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotMember
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Stale
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TokenInUse
-crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: TooManyInvites
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Guests
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Guests :: pub grants: Vec<Grant>
 crate: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Guests :: pub guests: Vec<Guest>
@@ -46,7 +45,6 @@ crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Step :: pub action: Act
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Step :: pub at: u64
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Step :: pub signer: Key
 crate: pub const INVITE_LIFE: u64
-crate: pub const MAX_OPEN_INVITES: usize
 crate: pub const MAX_THING: usize
 crate: pub fn accept_message(guest: &Key, token: &Key) -> Vec<u8>
 crate: pub fn apply(s: &mut Guests, f: &dyn Facts, e: &Step) -> Result<(), Refused>

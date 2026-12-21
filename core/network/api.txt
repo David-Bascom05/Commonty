@@ -106,6 +106,7 @@ crate::kept: impl Keeper :: pub fn counts(&self) -> (usize, usize, usize, bool, 
 crate::kept: impl Keeper :: pub fn facts(&self, now: u64) -> Facts
 crate::kept: impl Keeper :: pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>>
 crate::kept: impl Keeper :: pub fn forked(&self) -> Option<String>
+crate::kept: impl Keeper :: pub fn guest_reaches(&self, device: &Key, thing: &str) -> Option<bool>
 crate::kept: impl Keeper :: pub fn invite_lists(&self) -> usize
 crate::kept: impl Keeper :: pub fn log(&self) -> Vec<Record>
 crate::kept: impl Keeper :: pub fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)>

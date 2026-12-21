@@ -23,11 +23,17 @@ crate::access: impl Users :: pub fn access_seen(&self) -> Vec<(Key, u64, String)
 crate::access: impl Users :: pub fn access_state(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<(Access, u64), String>
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
+crate::codes: pub const GUEST_PATH: &str
 crate::codes: pub fn base32(bytes: &[u8]) -> String
 crate::codes: pub fn grouped(s: &str) -> String
+crate::codes: pub fn guest_key(secret: &[u8; 16]) -> SigningKey
+crate::codes: pub fn guest_link(domain: &str, secret: &[u8; 16]) -> String
+crate::codes: pub fn guest_seed(secret: &[u8; 16]) -> Zeroizing<[u8; 32]>
 crate::codes: pub fn invite_code(secret: &[u8; 16]) -> String
 crate::codes: pub fn invite_key(secret: &[u8; 16]) -> SigningKey
+crate::codes: pub fn is_guest_link(text: &str) -> bool
 crate::codes: pub fn new_secret() -> Result<Zeroizing<[u8; 16]>, String>
+crate::codes: pub fn parse_guest_link(text: &str) -> Result<Zeroizing<[u8; 16]>, String>
 crate::codes: pub fn parse_invite_code(code: &str) -> Result<Zeroizing<[u8; 16]>, String>
 crate::codes: pub fn unbase32(s: &str) -> Option<Vec<u8>>
 crate::content: impl Users

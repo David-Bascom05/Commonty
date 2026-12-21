@@ -191,5 +191,16 @@ class Main(unittest.TestCase):
         self.assertEqual({out[k] for k in self.LISTS}, {""}, out)
 
 
+
+class Apt(unittest.TestCase):
+    # every apt-get update goes through .github/apt-update.sh, which sets the
+    # runner's third-party lists aside first (one answering 403 failed them all)
+    def test_no_workflow_updates_apt_lists_itself(self):
+        workflows = os.path.join(os.path.dirname(HERE), "workflows")
+        for name in sorted(os.listdir(workflows)):
+            with open(os.path.join(workflows, name)) as f:
+                for n, line in enumerate(f, 1):
+                    self.assertNotIn("apt-get update", line, f"{name}:{n} updates apt itself, not through .github/apt-update.sh")
+
 if __name__ == "__main__":
     unittest.main()

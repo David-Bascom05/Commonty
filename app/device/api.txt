@@ -11,6 +11,7 @@ crate: pub mod device
 crate: pub mod devkey
 crate: pub mod feed
 crate: pub mod gitlocal
+crate: pub mod guest_words
 crate: pub mod hooks
 crate: pub mod net
 crate: pub mod notify
@@ -63,7 +64,7 @@ crate::account: impl commonty_accounts::users::LogCopy for BoxesLog
 crate::account: pub const RECOVERY_CHECK_DAYS: u64
 crate::account: pub const USERS_LOG_FILE: &str
 crate::account: pub enum Pending
-crate::account: pub enum Pending :: Hold { secret: Zeroizing<[u8; 16]>, name: String, until: u64, root: Option<Box<(Keys, Vec<u8>)>>}
+crate::account: pub enum Pending :: Hold { secret: Zeroizing<[u8; 16]>, name: String, until: u64, root: Option<Box<(Keys, Vec<u8>)>>, guest: bool}
 crate::account: pub enum Pending :: Joining { name: String, code: String}
 crate::account: pub enum Pending :: None
 crate::accountkey: impl Device
@@ -177,6 +178,7 @@ crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core:
 crate::device: impl Device :: pub fn lock(&self, why: Why)
 crate::device: impl Device :: pub fn open(dir: &Path) -> Device
 crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>
+crate::device: impl Device :: pub fn privnet_keeper(&self) -> Option<Arc<commonty_network::kept::Keeper>>
 crate::device: impl Device :: pub fn read_copy(&self) -> Result<Arc<Client>, String>
 crate::device: impl Device :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl Device :: pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String>
@@ -290,6 +292,9 @@ crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespa
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
 crate::gitlocal: pub fn local(dir: &Path, username: &str) -> Local
 crate::gitlocal: pub fn site() -> String
+crate::guest_words: pub const LINK_GONE: &str
+crate::guest_words: pub const LINK_OLD: &str
+crate::guest_words: pub fn plain(e: String) -> String
 crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
 crate::hooks: pub fn forget(device: &Device)
@@ -462,6 +467,7 @@ crate::shared: pub const ORGANISATIONS: bool
 crate::signin: #[cfg(target_os = "android")] pub fn fleet_str(name: &str) -> Option<String>
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound :: pub account: String
+crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound :: pub guest: bool
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound :: pub joining: bool
 crate::signin: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)] pub struct Bound :: pub username: String
 crate::signin: impl Bound
@@ -504,6 +510,7 @@ crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: pub const PIN: &str
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
+crate::testing: pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key)
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>

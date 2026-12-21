@@ -123,3 +123,20 @@ pub fn ssh_key(dir: &Path) -> (PathBuf, String) {
     let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
     (key, public.trim().to_string())
 }
+
+// `commonty account first-invite`: the admin key signs an invite for the fleet's key
+pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key) {
+    let st = u.state().unwrap();
+    let act = commonty_accounts_worker::wire::Act::Names(commonty_accounts_core::log::Entry { signer: u.owner(), seq: commonty_accounts::Users::next_names_seq(&st, &u.owner()), action: commonty_accounts_core::log::Action::Invite(invitee), at: 0 });
+    let mut sign = Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-q", "-n", commonty_accounts_worker::wire::SSH_NAMESPACE, "-f"])
+        .arg(admin)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut sign.stdin.take().unwrap(), &u.admin_bytes(&act)).unwrap();
+    let out = sign.wait_with_output().unwrap();
+    assert!(out.status.success());
+    u.submit(vec![u.admin_signed(&act, String::from_utf8(out.stdout).unwrap())], serde_json::json!({})).unwrap();
+}

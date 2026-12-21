@@ -15,6 +15,10 @@ impl Device {
     /// The account's mail key, published for the mail Worker's names table
     /// when the generation moved (at unlock, after a revoke)
     pub fn publish_mail_key(&self, c: &Client) {
+        // a guest has no mail (games.md, Guests)
+        if self.bound().is_some_and(|b| b.guest) {
+            return;
+        }
         let Ok(account) = self.account_key() else {
             return;
         };

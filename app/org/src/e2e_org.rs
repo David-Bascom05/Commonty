@@ -10,18 +10,13 @@ use commonty_app_device::signin::Config;
 use commonty_accounts::codes::{invite_code, invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
-use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_worker::local::serve;
 use commonty_accounts_worker::service::Service;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
 use commonty_app_core::commands::SignIn;
 use commonty_app_core::org::Org;
 use commonty_app_keystore::FileStore;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
-use std::io::Write;
-use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -29,23 +24,6 @@ const PIN: &str = "654321";
 
 fn pin() -> Option<Zeroizing<String>> {
     Some(Zeroizing::new(PIN.into()))
-}
-
-// `commonty account first-invite`: the admin key signs an invite for the fleet's key
-fn first_invite(u: &Users, admin: &Path, invitee: Key) {
-    let st = u.state().unwrap();
-    let act = Act::Names(Entry { signer: u.owner(), seq: Users::next_names_seq(&st, &u.owner()), action: Action::Invite(invitee), at: 0 });
-    let mut sign = Command::new("ssh-keygen")
-        .args(["-Y", "sign", "-q", "-n", SSH_NAMESPACE, "-f"])
-        .arg(admin)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    sign.stdin.take().unwrap().write_all(&u.admin_bytes(&act)).unwrap();
-    let out = sign.wait_with_output().unwrap();
-    assert!(out.status.success());
-    u.submit(vec![u.admin_signed(&act, String::from_utf8(out.stdout).unwrap())], json!({})).unwrap();
 }
 
 fn org(d: &Device, v: Value) -> Result<Value, String> {
@@ -65,7 +43,7 @@ fn an_organisation_founded_shared_with_git_only_and_left() {
     let url = format!("http://{addr}");
     let u = Users::http(&url, owner_key, vec![admin_public.clone()]);
     let first = invite_key(&new_secret().unwrap());
-    first_invite(&u, &admin, Speaker::public(&first));
+    commonty_app_device::testing::first_invite(&u, &admin, Speaker::public(&first));
     u.hold(&first, "david").unwrap();
     let laptop = SigningKey::from_bytes(&[6; 32]);
     let david = u.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();

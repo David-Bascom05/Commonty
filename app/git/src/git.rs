@@ -35,7 +35,7 @@ pub fn held(device: &Device) -> u64 {
 }
 
 /// The copies brought within what is left of the recently viewed budget
-/// (Settings, cacheMb) after Photos', Movies' and the map's, least recently
+/// (Settings, cacheMb) after Photos', Movies', the map's and Games' covers, least recently
 /// used first (commonty_git::mirrors)
 pub fn trim(device: &Device) {
     let cap = device.settings().cache_mb.saturating_mul(1 << 20)

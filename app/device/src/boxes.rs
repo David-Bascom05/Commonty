@@ -41,6 +41,10 @@ impl Device {
     /// whose a box is (accounts.md, Privacy), so the box is named, not picked.
     /// It shows as away until this device reaches it
     pub fn add_box(&self, id: &str) -> Result<BoxView, String> {
+        // a declared account owns no box: admins' checks refuse its record too
+        if self.declared().is_some() {
+            return Err("a test account cannot add boxes".into());
+        }
         let id = id.trim().to_ascii_lowercase();
         let b = self.with_client_home(|c| mine::add_box(c, &slots(c)?, &id, &id))?;
         crate::hooks::boxes_changed();
@@ -64,10 +68,11 @@ impl Device {
     pub fn storage_usage(&self) -> Result<Usage, String> {
         self.with_client(|c| {
             let boxes = mine::list_boxes(c, &slots(c)?)?;
-            Ok(Usage {
-                used: c.stored_bytes(),
-                limit: usage::limit(GRANTED, mine::contributed(c, &boxes)),
-            })
+            let limit = match self.declared() {
+                Some(d) => d.storage,
+                None => usage::limit(GRANTED, mine::contributed(c, &boxes)),
+            };
+            Ok(Usage { used: c.stored_bytes(), limit })
         })
     }
 }

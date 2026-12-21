@@ -1,25 +1,57 @@
-//! What the app's games command promises the window: the server lists are
-//! empty and every other action says why, until the fleet runs remote
-//! computers; anything that is not an action is refused
-use commonty_app_games::games::answer;
+//! What the app's Games promises the window and the device: a cover is named
+//! by a store id alone, a server's worlds are kept in the app's own folder
+//! (never among Files), a new server's network name is one none of the
+//! others has and its size comes from the catalogue, a server's settings
+//! are only what the box takes, and Games registers with the device once
+//! for its covers' share of the recently viewed budget
+use commonty_app_games::games::{create_ask, new_name, settings_ask};
+use commonty_app_games::games_covers::store_id;
+use commonty_app_games::games_worlds::{index_path, world_path};
+use commonty_games_core::catalogue::bundled;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 #[test]
-fn the_server_lists_are_empty() {
-    assert_eq!(answer(&json!({ "do": "servers" })).unwrap(), json!({ "mine": [], "invited": [] }));
-}
-
-#[test]
-fn any_other_action_says_servers_wait_for_remote_computers() {
-    for action in ["start", "stop", "invite", ""] {
-        let e = answer(&json!({ "do": action })).unwrap_err();
-        assert!(e.contains("remote computers"), "{action}: {e}");
+fn a_cover_is_named_by_a_store_id_alone() {
+    assert_eq!(store_id("/games/gc/892970"), Some(892970));
+    for bad in ["/games/gc/", "/games/gc/12a", "/games/gc/../x", "/games/gc/12345678901", "/movies/gc/1", "games/gc/1"] {
+        assert_eq!(store_id(bad), None, "{bad}");
     }
 }
 
 #[test]
-fn what_is_not_an_action_is_refused() {
-    for v in [json!({}), json!(null), json!({ "do": 3 }), json!("servers")] {
-        assert_eq!(answer(&v).unwrap_err(), "not a games action", "{v}");
+fn worlds_are_kept_in_the_apps_own_folder() {
+    for p in [world_path("00000000000000a1"), index_path("00000000000000a1")] {
+        assert!(p.starts_with(commonty_app_core::apps::FOLDER), "{p}");
     }
+}
+
+#[test]
+fn a_new_server_has_a_name_of_its_own_and_its_games_size() {
+    let c = bundled();
+    let v = c.game("valheim").expect("valheim in the catalogue");
+    let taken: BTreeSet<String> = ["valheim".to_string(), "valheim-2".to_string()].into();
+    let name = new_name(v, &taken);
+    assert!(!taken.contains(&name));
+    let a = create_ask("0123456789abcdef", &name, v, "mine", "ssh-ed25519 AAAA");
+    assert_eq!(a["where"], "myHardwareOnly");
+    assert_eq!(create_ask("0123456789abcdef", &name, v, "any", "k")["where"], "any");
+    assert_eq!(a["cpuMillis"], u64::from(v.cores.max(1)) * 1000);
+    assert_eq!(a["sshKeys"], json!(["ssh-ed25519 AAAA"]));
+}
+
+#[test]
+fn settings_are_only_what_the_box_takes() {
+    let s = settings_ask("valheim", &json!({ "settings": { "SERVER_NAME": "Midgard", "PUBLIC": true }, "backupMins": 30 })).unwrap();
+    assert_eq!(s["settings"]["PUBLIC"], "1");
+    assert_eq!(s["backup_every_secs"], 1800);
+    assert_eq!(settings_ask("valheim", &json!({ "backupMins": -5 })).unwrap()["backup_every_secs"], json!(null));
+}
+
+#[test]
+fn games_registers_with_the_device_once() {
+    commonty_app_games::register();
+    commonty_app_games::register();
+    let n = commonty_app_device::hooks::services().into_iter().filter(|(n, _)| *n == "games").count();
+    assert_eq!(n, 1);
 }

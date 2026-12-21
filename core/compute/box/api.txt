@@ -69,6 +69,7 @@ crate::games: #[derive(Default)] pub struct OneAtATime
 crate::games: impl Default for Games
 crate::games: impl Drop for Held
 crate::games: impl Games
+crate::games: impl Games :: pub fn places(&self, id: &str, wait: Duration) -> Result<(Counted<impl FnMut()>, Held, Counted<impl FnMut()>), String>
 crate::games: impl Games :: pub fn queue(&self, id: &str) -> Option<Counted<impl FnMut()>>
 crate::games: impl Games :: pub fn slot(&self) -> Option<Counted<impl FnMut()>>
 crate::games: impl OneAtATime
@@ -86,6 +87,7 @@ crate::games: pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>
 crate::games: pub fn deadline(req: &Value) -> Duration
 crate::games: pub fn forget(disks: &std::path::Path) -> Result<(), String>
 crate::games: pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value
+crate::games: pub fn game_of(k: Option<&Kept>) -> Value
 crate::games: pub fn kept(c: &Config, id: &str) -> Result<Option<Kept>, String>
 crate::games: pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>)
 crate::games: pub fn memory_mib(r: &Record) -> u32
@@ -94,6 +96,7 @@ crate::games: pub fn parse(line: &str) -> Result<Ask, String>
 crate::games: pub fn pick(mut next: impl FnMut() -> Result<Vec<u8>, String>, id: u64) -> Result<Value, String>
 crate::games: pub fn seal(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8>
 crate::games: pub fn server_of<'a>(state: &'a State, node: &str) -> Option<&'a Record>
+crate::games: pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path::Path, until: Instant, fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String>
 crate::games: pub fn told(mut v: Value, waiting: bool) -> Result<Value, String>
 crate::games: pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value
 crate::games: pub fn wakeable(r: &Record) -> Result<(), String>

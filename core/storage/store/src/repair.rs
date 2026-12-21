@@ -327,17 +327,27 @@ pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 // signed fingerprint. A box answering "yes" proves nothing; this costs a few
 // kilobytes, and the Worker's spot checks cover the data behind it.
 fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
+    header_seen(store, st, piece) == Some(true)
+}
+
+// The same, None when the box could not be asked now: a request its relay
+// budget held back (WouldBlock, core/storage/net relay_budget.rs) says
+// nothing of the piece, so the holder counts as silent, never as having
+// lost it, and no rebuild or holder change follows from it
+fn header_seen(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
     let Some(fp) = st.fingerprints.get(piece as usize) else {
-        return false;
+        return Some(false);
     };
     let size = piece::header_size_for(st.piece_len) as u64;
-    let Ok(bytes) = store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) else {
-        return false;
+    let bytes = match store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return None,
+        Err(_) => return Some(false),
     };
-    match piece::parse_header(&bytes, fp) {
+    Some(match piece::parse_header(&bytes, fp) {
         Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
         Err(_) => false,
-    }
+    })
 }
 
 // a place for each piece, no place used twice (augmenting paths; n is small)
@@ -722,14 +732,22 @@ pub fn run_box(
             let report_for = match fleet.store(h.place) {
                 Some(s) => {
                     let present = if h.place == my_place {
-                        own_good.contains(&(h.piece as u32))
+                        Some(own_good.contains(&(h.piece as u32)))
                     } else {
-                        header_ok(s.as_ref(), &st, h.piece as u32)
+                        header_seen(s.as_ref(), &st, h.piece as u32)
                     };
-                    Seen {
-                        holder: *h,
-                        alive: present,
-                        silent_for: if present { 0 } else { LOST },
+                    match present {
+                        Some(present) => Seen {
+                            holder: *h,
+                            alive: present,
+                            silent_for: if present { 0 } else { LOST },
+                        },
+                        // not asked now (the relay's budget): as if silent
+                        None => Seen {
+                            holder: *h,
+                            alive: false,
+                            silent_for: silence(h.place),
+                        },
                     }
                 }
                 None => Seen {

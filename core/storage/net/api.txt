@@ -16,6 +16,7 @@ crate: pub mod noise
 crate: pub mod public
 crate: pub mod public_fetch
 crate: pub mod reach
+crate: pub mod relay_budget
 crate: pub mod relay_check
 crate: pub mod relay_gate
 crate: pub mod remote
@@ -62,6 +63,7 @@ crate::arbiter: pub fn box_message(name: &str, key: &Key, at: u64) -> String
 crate::arbiter: pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
 crate::arbiter: pub fn fleet_boxes_text(base: &str, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String>
 crate::arbiter: pub fn lease_name(l: &Lease) -> String
+crate::arbiter: pub fn legacy_reach(e: &Value, key: &Key) -> (Vec<String>, Option<RelayRecord>)
 crate::arbiter: pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
 crate::arbiter: pub fn parse_mine_list(text: &str) -> Result<MineRecords, String>
 crate::arbiter: pub fn parse_where(v: &Value) -> (Vec<Seen>, Vec<Named>)
@@ -332,6 +334,7 @@ crate::reach: impl Book :: pub fn apply(&self, boxes: &mut[FleetBox])
 crate::reach: impl Book :: pub fn current(&self, t: u64) -> Book
 crate::reach: impl Book :: pub fn for_guest(&self) -> Book
 crate::reach: impl Book :: pub fn from_json(v: &Value, worker: &Key, t: u64) -> Book
+crate::reach: impl Book :: pub fn from_legacy_list(text: &str, t: u64) -> Book
 crate::reach: impl Book :: pub fn keep_only(&mut self, keys: &[Key])
 crate::reach: impl Book :: pub fn merge(&mut self, other: Book) -> usize
 crate::reach: impl Book :: pub fn parse(text: &[u8], worker: &Key) -> Book
@@ -353,6 +356,36 @@ crate::reach: pub fn asking() -> (crypto_box::SecretKey, Vec<u8>)
 crate::reach: pub fn open_answer(secret: &crypto_box::SecretKey, sealed: &[u8], worker: &Key) -> Option<Book>
 crate::reach: pub fn sealed_answer(book: &Book, body: &[u8]) -> Option<Vec<u8>>
 crate::reach: pub fn vouch_message(key: &Key, spec: &str, at: u64) -> String
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Background
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Urgency :: Urgent
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps :: pub day: u32
+crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps :: pub minute: u32
+crate::relay_budget: impl RelayBudget
+crate::relay_budget: impl RelayBudget :: pub fn answered(&self)
+crate::relay_budget: impl RelayBudget :: pub fn caps(&self) -> Caps
+crate::relay_budget: impl RelayBudget :: pub fn counts(&self) -> (u64, u64)
+crate::relay_budget: impl RelayBudget :: pub fn heard(&self, header: Option<&str>, now: u64)
+crate::relay_budget: impl RelayBudget :: pub fn new(caps: Caps) -> RelayBudget
+crate::relay_budget: impl RelayBudget :: pub fn quiet(&self, now: u64) -> bool
+crate::relay_budget: impl RelayBudget :: pub fn refused(&self, now: u64, retry_after: Option<u64>) -> u64
+crate::relay_budget: impl RelayBudget :: pub fn take(&self, urgency: Urgency, now: u64) -> Result<(), u64>
+crate::relay_budget: pub const BOX: Caps
+crate::relay_budget: pub const DEVICE: Caps
+crate::relay_budget: pub const HEADER: &str
+crate::relay_budget: pub const QUIET: Caps
+crate::relay_budget: pub const SPENT_HEADER: &str
+crate::relay_budget: pub const URGENT_HEADER: &str
+crate::relay_budget: pub fn background<T>(f: impl FnOnce() -> T) -> T
+crate::relay_budget: pub fn default_urgency() -> Urgency
+crate::relay_budget: pub fn effective(store: Urgency) -> Urgency
+crate::relay_budget: pub fn global() -> Arc<RelayBudget>
+crate::relay_budget: pub fn init(caps: Caps)
+crate::relay_budget: pub fn quiet_now() -> bool
+crate::relay_budget: pub fn refusal(wait: u64) -> std::io::Error
+crate::relay_budget: pub fn stretch(every: u64, quiet: bool) -> u64
+crate::relay_budget: pub struct RelayBudget
 crate::relay_check: #[derive(Default)] pub struct RelaySet
 crate::relay_check: impl RelayRole
 crate::relay_check: impl RelayRole :: pub fn heard(&self, from: &NodeKey, spec: &str, at: u64) -> bool
@@ -390,6 +423,7 @@ crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :
 crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub thing: String
 crate::relay_gate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GuestPass :: pub until: u64
 crate::relay_gate: impl Admit for RelayGate
+crate::relay_gate: impl GuestLedger for commonty_network::kept::Keeper
 crate::relay_gate: impl GuestPass
 crate::relay_gate: impl GuestPass :: pub fn parse(token: &str) -> Option<GuestPass>
 crate::relay_gate: impl GuestPass :: pub fn signed_for(&self, key: &Key) -> bool
@@ -403,7 +437,6 @@ crate::relay_gate: impl RelayGate :: pub fn on_kick(&self, f: Kick)
 crate::relay_gate: impl RelayGate :: pub fn recheck(&self) -> usize
 crate::relay_gate: impl RelayGate :: pub fn sweep(&self) -> usize
 crate::relay_gate: impl RelayGate :: pub fn with_guests(self: Arc<Self>, ledger: Arc<dyn GuestLedger>) -> Arc<RelayGate>
-crate::relay_gate: pub const MOST_GUESTS: usize
 crate::relay_gate: pub const MOST_PASS: u64
 crate::relay_gate: pub fn invite_message(thing: &str, link: &Key, host: &Key, until: u64) -> String
 crate::relay_gate: pub fn token(account: &[u8]) -> String
@@ -413,7 +446,7 @@ crate::relay_gate: pub struct RelayGate :: pub dir: Option<PathBuf>
 crate::relay_gate: pub struct RelayGate :: pub members: Option<Arc<RootGate>>
 crate::relay_gate: pub struct RelayGate :: pub store: Option<Arc<dyn PieceStore>>
 crate::relay_gate: pub trait GuestLedger: Send + Sync
-crate::relay_gate: pub trait GuestLedger: Send + Sync :: fn holds(&self, guest: &Key, link: &Key) -> Option<bool>
+crate::relay_gate: pub trait GuestLedger: Send + Sync :: fn reaches(&self, guest: &Key, thing: &str) -> Option<bool>
 crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route
 crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route :: Direct(String)
 crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route :: Net(commonty_transport::NodeAddr)
@@ -439,13 +472,16 @@ crate::remote: impl RemoteStore :: pub fn on_disk(mut self, disk: u64) -> Remote
 crate::remote: impl RemoteStore :: pub fn route_used(&self) -> Option<&Route>
 crate::remote: impl RemoteStore :: pub fn routes(&self) -> &[Route]
 crate::remote: impl RemoteStore :: pub fn spot(&self, stripe: &str, piece: u32, leaf: u64) -> io::Result<spot::Answer>
+crate::remote: impl RemoteStore :: pub fn urgency(mut self, urgency: Urgency) -> RemoteStore
 crate::remote: impl RemoteStore :: pub fn users_log(&self, from: u64) -> io::Result<Vec<u8>>
+crate::remote: impl RemoteStore :: pub fn with_budget(mut self, budget: Arc<RelayBudget>) -> RemoteStore
 crate::remote: impl RemoteStore :: pub fn with_link(mut self, link: Arc<crate::link::Link>) -> RemoteStore
 crate::remote: impl Route
 crate::remote: pub const FAILED_US: u64
 crate::remote: pub const MOST_BLOB: u64
 crate::remote: pub const NEAR_US: u64
 crate::remote: pub const PART: u64
+crate::remote: pub const PROBE_EVERY: u64
 crate::remote: pub const RELAY_US: u64
 crate::remote: pub fn fleet_routes(key: &Key, addrs: &[String], relay: &str, via: &[String]) -> Vec<Route>
 crate::remote: pub fn parse_spec(spec: &str) -> Option<(Key, Vec<Route>)>
@@ -580,6 +616,7 @@ crate::service: impl Repairer :: pub fn relocate(&self)
 crate::service: impl Repairer :: pub fn round(&self) -> Report
 crate::service: impl Repairer :: pub fn serving(&self) -> Vec<Key>
 crate::service: impl Repairer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> Repairer
+crate::service: impl Repairer :: pub fn with_relay_budget(mut self, budget: Arc<crate::relay_budget::RelayBudget>) -> Repairer
 crate::service: pub async fn direct(listener: tokio::net::TcpListener, server: Arc<dyn crate::disks::Handle>, key: SigningKey) -> std::io::Result<()>
 crate::service: pub async fn relay(server: Arc<dyn crate::disks::Handle>, key: SigningKey, base: String)
 crate::service: pub const RELAY_CONTEXT: &str
