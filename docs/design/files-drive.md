@@ -1,7 +1,8 @@
 # Files as a drive
 
 Status: designed 2026-12-20 from David's decisions below, with his answers
-to the open questions from the same day; nothing built. What is still open
+to the open questions from the same day; steps 1 to 3 built (Built and not
+yet). What is still open
 for David (macOS signing) is listed near the end.
 
 This page covers a Commonty folder in the system's own file manager
@@ -790,13 +791,78 @@ Built:
     files under 100 ms and the Photos folder of 50,000 under 500 ms with
     nothing asked of storage).
 
+- Step 3, Linux (`app/tauri/src/drive/`, `fuser` with no libfuse):
+  - ~/Commonty mounted through the system's `fusermount3` for this user
+    only (no `allow_other`, the top 0700), auto-unmounted where
+    fusermount3 can; a dead mount from a crash undone first; refused with a
+    reason when ~/Commonty holds files of its own or fusermount3 is
+    missing (the `drive` command's `status`: `no-fuse`, `not-empty`). On
+    while the switch is (on by default); added once to GTK's bookmarks and
+    KDE's places (only when KDE's file exists) and taken off when turned
+    off. The .deb and .rpm depend on `fuse3`.
+  - Names and attributes answered on the session's thread from the tree
+    (swapped in whole after each sync and unlock, with every own file's
+    plan) and the stage's overlay (`Stage::staged`, `staged_in`), never the
+    client or the device's state; opens, reads and writes on threads of
+    their own.
+  - Reads by plan (storage's `FilePlan::chunks`, `sealed_chunk`,
+    `open_chunk`), only the chunks covering each read, each held to its
+    name before a byte is served; fetched once for all who ask, two chunks
+    read ahead while a program reads in order; a 20 s deadline a call. The
+    kernel keeps its pages while the version is unchanged. What is fetched
+    is kept as sealed chunks by name in the storage folder, found again
+    after a restart by the plans, evicted within the budget, which is
+    shared with Photos', Movies', the map's and Git's recent caches.
+  - Writes to a sealed scratch (blocks sealed under a key in memory, what
+    was not written read from the stored version), recorded with the stage
+    on the version the handle opened at (`Stage::wrote_on`), held from
+    committing while open (`hold`, `unhold`). Each closed file is sealed as
+    a staged save (storage's staging) so a quit loses nothing; staged saves
+    from before a quit are taken in at the first unlock
+    (`take_staged_named`). The worker commits with the client lent, the
+    stage held only to take the calls and to settle them (`Stage::take`,
+    `Batch::run`, `Stage::finish`); a change recorded meanwhile stays.
+  - Read-only spaces and nodes 0444/0555 and EROFS on every change; links,
+    hard links and device files refused; litter local; the mass-change
+    question told to the window and answered with the `drive` command.
+    `user.commonty.keep` sets and clears "Keep on this device"; every other
+    attribute is read only.
+  - Locked: listing from memory; an open waits up to 30 s while the unlock
+    window shows (event `commonty-drive`, `{unlock: true}`), then EACCES;
+    a new file may be written while locked and is staged sealed. After a
+    restart the folder is empty until the first unlock. Offline: kept files
+    open, others fail at once with EIO and an `offline` notice. After each
+    sync the kernel is told only what changed (`inval_entry`,
+    `inval_inode`). A revoked device's kept chunks go.
+  - Tests: app/tauri/src/drive/fs_tests.rs (handlers called directly on
+    the real storage client with boxes in memory: listing and metadata
+    read no chunk, partial reads, a bad box and all bad, kept chunks
+    changed on disk, offline, locked, a change elsewhere invalidating only
+    it, a conflict on a moved version, view-only spaces, mass deletion put
+    back, vim's and LibreOffice's saves, hostile names, no call waits on a
+    held client, 10,000 names under 100 ms, no plaintext or names on disk,
+    a save while locked taken in after a quit, the bookmarks, and a real
+    mount where /dev/fuse is).
+
 Not yet:
 
-- Settings, This device and the Files screen's controls (after David's
-  mockup); a space's files committed through its own storage (they wait in
-  the staging); a copy within one store reads and saves the bytes again.
-- The staging's sealed files and the drive's worker, with the first
-  system's layer; the switch and the budget take effect there.
+- Settings, This device and the Files screen's controls (the UI branch);
+  a copy within one store reads and saves the bytes again.
+- Spaces in the drive. The tree takes no space yet and `client.rs` answers
+  Later for them: a space's listing and reads go through the shared-content
+  client (`Device::with_shared`), which takes the client and asks the users
+  service, so its listing must be taken on the worker into the snapshot,
+  its reads need a plan per shared file (`RefReader` ranges) and its writes
+  a `DriveStore` on `Content`. A Later from a space would also stop the
+  own files' commits behind it (`Batch::run` stops at the first Later).
+- The Photos folder's files on Linux (step 6): it is listed empty and read
+  only; the xattrs for photo metadata are written but have no files yet.
+- A save made while locked is also taken in by the unlock's own pass over
+  staged saves (`take_inbox`) before the worker commits it: a plain save
+  lands once (the same bytes on the same base), but a stored file both
+  renamed and changed while locked can end as a conflict beside itself.
+- The window-frame target with downloads under way (the walk does not
+  drive the mount); a VM test with the app itself mounting.
 - macOS compares names without Unicode normalization; two names APFS takes
   for one only by their normalization are not told apart yet.
-- Steps 3 to 7.
+- Steps 4 to 7.

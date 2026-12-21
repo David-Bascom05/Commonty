@@ -21,3 +21,6 @@ pub mod photos;
 pub mod stage;
 pub mod store;
 pub mod tree;
+
+/// A file's version, as storage names it
+pub use commonty_storage_core::index::VersionId;

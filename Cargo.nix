@@ -4954,6 +4954,12 @@ rec {
             packageId = "ed25519-dalek 2.2.0";
           }
           {
+            name = "fuser";
+            packageId = "fuser";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
             name = "futures-util";
             packageId = "futures-util";
             usesDefaultFeatures = false;
@@ -12121,6 +12127,59 @@ rec {
           }
         ];
 
+      };
+      "fuser" = rec {
+        crateName = "fuser";
+        version = "0.23.0";
+        edition = "2024";
+        sha256 = "1a678y5d05mq68ls8smq6zbw77smxfci6p699h0nhvvffmlbnaii";
+        authors = [
+          "Christopher Berner <me@cberner.com>"
+        ];
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+          }
+          {
+            name = "log";
+            packageId = "log";
+          }
+          {
+            name = "nix";
+            packageId = "nix 0.32.0";
+            features = [ "feature" "fs" "user" "poll" "socket" "uio" "mount" "process" "ioctl" "resource" "signal" ];
+          }
+          {
+            name = "parking_lot";
+            packageId = "parking_lot 0.12.5";
+          }
+          {
+            name = "smallvec";
+            packageId = "smallvec";
+          }
+          {
+            name = "zerocopy";
+            packageId = "zerocopy";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "nix";
+            packageId = "nix 0.32.0";
+            features = [ "pthread" "signal" ];
+          }
+        ];
+        features = {
+          "serde" = [ "dep:serde" ];
+          "serializable" = [ "serde" ];
+          "tokio" = [ "dep:tokio" ];
+        };
       };
       "futures" = rec {
         crateName = "futures";
@@ -23620,7 +23679,7 @@ rec {
         ];
 
       };
-      "nix" = rec {
+      "nix 0.31.4" = rec {
         crateName = "nix";
         version = "0.31.4";
         edition = "2021";
@@ -23664,6 +23723,56 @@ rec {
           "zerocopy" = [ "fs" "uio" ];
         };
         resolvedDefaultFeatures = [ "default" "feature" "fs" ];
+      };
+      "nix 0.32.0" = rec {
+        crateName = "nix";
+        version = "0.32.0";
+        edition = "2021";
+        sha256 = "1p0vb0zv2aam7kw6qfd6p7xcdszc2p3zwrzan869kx019z9hwwvp";
+        dependencies = [
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+          }
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            features = [ "extra_traits" ];
+          }
+          {
+            name = "memoffset";
+            packageId = "memoffset";
+            optional = true;
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+          }
+        ];
+        features = {
+          "aio" = [ "pin-project-lite" ];
+          "dir" = [ "fs" ];
+          "event" = [ "poll" ];
+          "memoffset" = [ "dep:memoffset" ];
+          "mount" = [ "uio" ];
+          "mqueue" = [ "fs" ];
+          "net" = [ "socket" ];
+          "pin-project-lite" = [ "dep:pin-project-lite" ];
+          "ptrace" = [ "process" ];
+          "sched" = [ "process" ];
+          "signal" = [ "process" ];
+          "socket" = [ "memoffset" ];
+          "ucontext" = [ "signal" ];
+          "user" = [ "feature" ];
+          "zerocopy" = [ "fs" "uio" ];
+        };
+        resolvedDefaultFeatures = [ "default" "feature" "fs" "ioctl" "memoffset" "mount" "poll" "process" "resource" "signal" "socket" "uio" "user" ];
       };
       "nom" = rec {
         crateName = "nom";
@@ -27365,7 +27474,7 @@ rec {
           }
           {
             name = "nix";
-            packageId = "nix";
+            packageId = "nix 0.31.4";
             target = { target, features }: (("aix" == target."os" or null) || ("dragonfly" == target."os" or null) || ("freebsd" == target."os" or null) || ("illumos" == target."os" or null) || ("linux" == target."os" or null) || ("macos" == target."os" or null) || ("netbsd" == target."os" or null) || ("openbsd" == target."os" or null) || ("cygwin" == target."os" or null) || ("hurd" == target."os" or null));
             features = [ "feature" ];
           }
@@ -45374,7 +45483,7 @@ rec {
           }
           {
             name = "nix";
-            packageId = "nix";
+            packageId = "nix 0.31.4";
             usesDefaultFeatures = false;
             target = { target, features }: (("macos" == target."os" or null) || ("freebsd" == target."os" or null) || ("openbsd" == target."os" or null) || ("netbsd" == target."os" or null) || ("dragonfly" == target."os" or null));
             features = [ "fs" ];

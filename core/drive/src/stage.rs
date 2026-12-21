@@ -156,6 +156,50 @@ struct Pending {
     at: u64,
     by: String,
     refused: Option<String>,
+    // which change this is: a commit settles it only if no later one came
+    seq: u64,
+}
+
+/// What a place holds now with its staged changes, as the platform layer
+/// shows it until they are committed
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Staged {
+    /// its staged bytes (None: as stored), and the stored file whose
+    /// bytes and version it carries
+    File { stage: Option<StageId>, origin: Option<(Spot, Option<VersionId>)> },
+    Folder,
+    Gone,
+}
+
+/// The calls taken to make, made with no lock of the platform layer held
+/// (`Stage::take`, `Batch::run`, `Stage::finish`)
+#[derive(Debug, Default)]
+pub struct Batch {
+    todo: Vec<(Planned, Vec<(Spot, u64)>)>,
+    done: Vec<Result<Option<VersionId>, StoreError>>,
+    refused: Vec<(Spot, String)>,
+}
+
+impl Batch {
+    pub fn is_empty(&self) -> bool {
+        self.todo.is_empty()
+    }
+    /// The calls, in order
+    pub fn ops(&self) -> impl Iterator<Item = &Op> {
+        self.todo.iter().map(|(p, _)| &p.op)
+    }
+    /// Each call made through `store`, in order; the first "not now" stops
+    /// the rest
+    pub fn run(&mut self, store: &mut dyn DriveStore) {
+        for (p, _) in &self.todo {
+            let r = run(store, &p.op);
+            let later = matches!(r, Err(StoreError::Later(_)));
+            self.done.push(r);
+            if later {
+                break;
+            }
+        }
+    }
 }
 
 /// A storage call planned
@@ -215,6 +259,13 @@ pub struct Stage {
     photos: Vec<photos::Change>,
     restores: Vec<(Spot, VersionId)>,
     pub guard: Guard,
+    // files open for writing now: never committed half written
+    held: HashMap<Spot, u32>,
+    seq: u64,
+}
+
+fn parent_path(s: &Spot) -> &str {
+    s.path.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
 fn stored<'t>(tree: &'t Tree, s: &Spot) -> Option<&'t Node> {
@@ -326,7 +377,72 @@ impl Stage {
     }
 
     fn put(&mut self, s: Spot, local: Local, by: &str, now: u64) {
-        self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None });
+        self.seq += 1;
+        self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None, seq: self.seq });
+    }
+
+    /// What a place holds with its staged changes; None: as the tree has it
+    pub fn staged(&self, s: &Spot) -> Option<Staged> {
+        self.overlay.get(s).map(|p| match &p.local {
+            Local::File { stage, origin } => Staged::File { stage: *stage, origin: origin.clone() },
+            Local::Folder { .. } => Staged::Folder,
+            Local::Gone { .. } => Staged::Gone,
+        })
+    }
+
+    /// The staged places directly inside a folder (gone ones too)
+    pub fn staged_in(&self, dir: &Spot) -> Vec<(Spot, Staged)> {
+        self.overlay
+            .keys()
+            .filter(|k| k.root == dir.root && k.path.len() > dir.path.len() && parent_path(k) == dir.path)
+            .filter_map(|k| Some((k.clone(), self.staged(k)?)))
+            .collect()
+    }
+
+    /// Every staged file's bytes still waited on: the platform layer drops
+    /// the rest
+    pub fn stage_ids(&self) -> HashSet<StageId> {
+        self.staged_files().into_iter().map(|f| f.1).collect()
+    }
+
+    /// Each place with staged bytes, the bytes, and the version they go on
+    pub fn staged_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)> {
+        self.overlay
+            .iter()
+            .filter_map(|(s, p)| match &p.local {
+                Local::File { stage: Some(id), origin } => Some((s.clone(), *id, origin.as_ref().and_then(|o| o.1))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A file open for writing: never committed while it is
+    pub fn hold(&mut self, s: &Spot) {
+        *self.held.entry(s.clone()).or_default() += 1;
+    }
+
+    /// Closed again: it commits once the folder is quiet from now
+    pub fn unhold(&mut self, s: &Spot, now: u64) {
+        if let Some(n) = self.held.get_mut(s) {
+            *n -= 1;
+            if *n == 0 {
+                self.held.remove(s);
+            }
+        }
+        if let Some(p) = self.overlay.get_mut(s) {
+            p.at = p.at.max(now);
+        }
+    }
+
+    // holds follow a rename, a folder's with everything in it
+    fn move_holds(&mut self, a: &Spot, b: &Spot) {
+        let moving: Vec<Spot> = self.held.keys().filter(|k| *k == a || k.inside(a)).cloned().collect();
+        for k in moving {
+            if let Some(n) = self.held.remove(&k) {
+                let to = if k == *a { b.clone() } else { k.moved(a, b) };
+                *self.held.entry(to).or_default() += n;
+            }
+        }
     }
 
     // every place inside a folder, stored or staged
@@ -404,6 +520,19 @@ impl Stage {
         }
     }
 
+    /// A file's new bytes on the version it was opened at (the platform
+    /// layer carries it in the open handle): if the file moved on since,
+    /// the save becomes a conflict beside it, never an overwrite
+    pub fn wrote_on(&mut self, tree: &Tree, s: Spot, stage: StageId, base: Option<VersionId>, program: &str, now: u64) -> Result<Outcome, Refused> {
+        let out = self.record(tree, Event::Wrote { at: Target::Store(s.clone()), stage }, program, now)?;
+        if let Some(Pending { local: Local::File { origin: Some((o, v)), .. }, .. }) = self.overlay.get_mut(&s) {
+            if *o == s {
+                *v = base;
+            }
+        }
+        Ok(out)
+    }
+
     fn rename(&mut self, tree: &Tree, a: Spot, b: Spot, program: &str, now: u64) -> Result<Outcome, Refused> {
         may_write(tree, &b)?;
         // a move out of a space the person may only read is a copy only
@@ -412,6 +541,9 @@ impl Stage {
             may_remove(tree, &a)?;
         }
         let cur = self.current(tree, &a).ok_or(Refused::NotFound)?;
+        if !copy_only {
+            self.move_holds(&a, &b);
+        }
         // a move into another root, or onto a name that never leaves this
         // device, takes the file out of where it was: a deletion there, for
         // the mass-change guard as any other
@@ -490,7 +622,11 @@ impl Stage {
     /// folder quiet for `SETTLE` (or a change waiting `MOST_WAIT`), and a
     /// deletion `SETTLE_DELETE`
     pub fn plan(&self, tree: &Tree, now: u64) -> Vec<Planned> {
-        let quiet = self.overlay.values().filter(|p| !matches!(p.local, Local::Gone { .. })).all(|p| p.at + SETTLE <= now);
+        let quiet = self
+            .overlay
+            .iter()
+            .filter(|(s, p)| !matches!(p.local, Local::Gone { .. }) && !self.held.contains_key(*s))
+            .all(|(_, p)| p.at + SETTLE <= now);
         let ready = |p: &Pending| quiet || p.at + MOST_WAIT <= now;
         // a stored file left its place: a staged file elsewhere in the same
         // root carrying its identity is its rename
@@ -523,7 +659,7 @@ impl Stage {
         };
         let mut out: Vec<Planned> = Vec::new();
         for (p, e) in &self.overlay {
-            if litter(p.name(), false) || e.refused.is_some() || !ready(e) {
+            if litter(p.name(), false) || e.refused.is_some() || !ready(e) || self.held.contains_key(p) {
                 continue;
             }
             let one = |op: Op, spots: Vec<Spot>| Planned { op, spots, by: e.by.clone() };
@@ -618,11 +754,19 @@ impl Stage {
     /// answered; a root the person may only read is refused here, before
     /// any call; the first "not now" stops the rest until the next step
     pub fn commit(&mut self, tree: &Tree, store: &mut dyn DriveStore, now: u64) -> Report {
+        let mut batch = self.take(tree, now);
+        batch.run(store);
+        self.finish(batch, now)
+    }
+
+    /// The settled changes' calls taken to make, so the platform layer can
+    /// make them (`Batch::run`) holding nothing of its own, and settle them
+    /// after (`finish`). Changes recorded meanwhile are kept: a commit
+    /// settles only what it read.
+    pub fn take(&mut self, tree: &Tree, now: u64) -> Batch {
         self.drop_settled(tree);
-        let mut report = Report::default();
-        let plan = self.plan(tree, now);
-        let mut restored = 0;
-        for p in plan {
+        let mut batch = Batch::default();
+        for p in self.plan(tree, now) {
             // a held program's deletions wait, however they were staged, and
             // so do its copies into another root (each half of a move)
             if matches!(p.op, Op::Delete { .. } | Op::Copy { .. }) && self.guard.holding(&p.by) {
@@ -633,21 +777,55 @@ impl Stage {
                     if let Some(e) = self.overlay.get_mut(s) {
                         e.refused = Some(Refused::ReadOnly.to_string());
                     }
-                    report.refused.push((s.clone(), Refused::ReadOnly.to_string()));
+                    batch.refused.push((s.clone(), Refused::ReadOnly.to_string()));
                 }
                 continue;
             }
-            let r = run(store, &p.op);
+            let seqs = p.spots.iter().filter_map(|s| Some((s.clone(), self.overlay.get(s)?.seq))).collect();
+            batch.todo.push((p, seqs));
+        }
+        batch
+    }
+
+    /// A batch's results settled: what committed leaves the stage (unless
+    /// changed again meanwhile), what the edge refused stays here marked
+    pub fn finish(&mut self, batch: Batch, now: u64) -> Report {
+        let mut report = Report { refused: batch.refused, ..Default::default() };
+        let mut done = batch.done.into_iter();
+        for (p, seqs) in batch.todo {
+            let Some(r) = done.next() else { break };
+            // only an entry as it was taken: a change recorded since stays
+            let same = |s: &Spot, e: &Pending| seqs.iter().any(|(x, q)| x == s && *q == e.seq);
             match r {
-                Ok(()) => {
+                Ok(made) => {
+                    // a change recorded since, on the version this one replaced,
+                    // goes on top of the version made now: never a conflict with itself
+                    if let (Some(v), Op::Put { at: to, .. } | Op::Rename { to, .. } | Op::Copy { to, .. }) = (made, &p.op) {
+                        let from = match &p.op {
+                            Op::Rename { from, .. } => Some(from),
+                            _ => None,
+                        };
+                        for e in self.overlay.values_mut() {
+                            if let Local::File { origin: Some((o, ov)), .. } = &mut e.local {
+                                if o == to || Some(&*o) == from {
+                                    *o = to.clone();
+                                    *ov = Some(v);
+                                }
+                            }
+                        }
+                    }
                     if let Op::Delete { at, folder: false, base: Some(v) } = &p.op {
                         self.guard.committed(&p.by, at.clone(), *v, now);
                     }
-                    if matches!(p.op, Op::Restore { .. }) {
-                        restored += 1;
+                    if let Op::Restore { at, version } = &p.op {
+                        if let Some(i) = self.restores.iter().position(|(a, v)| a == at && v == version) {
+                            self.restores.remove(i);
+                        }
                     }
                     for s in &p.spots {
-                        self.overlay.remove(s);
+                        if self.overlay.get(s).is_some_and(|e| same(s, e)) {
+                            self.overlay.remove(s);
+                        }
                     }
                     report.committed.push(p.op);
                 }
@@ -657,7 +835,7 @@ impl Stage {
                 }
                 Err(StoreError::Refused(e)) => {
                     for s in &p.spots {
-                        if let Some(x) = self.overlay.get_mut(s) {
+                        if let Some(x) = self.overlay.get_mut(s).filter(|x| same(s, x)) {
                             x.refused = Some(e.clone());
                         }
                         report.refused.push((s.clone(), e.clone()));
@@ -665,12 +843,13 @@ impl Stage {
                 }
                 Err(StoreError::Missing(_)) => {
                     for s in &p.spots {
-                        self.overlay.remove(s);
+                        if self.overlay.get(s).is_some_and(|e| same(s, e)) {
+                            self.overlay.remove(s);
+                        }
                     }
                 }
             }
         }
-        self.restores.drain(..restored.min(self.restores.len()));
         report.questions = self.guard.questions(now);
         report
     }
@@ -741,27 +920,28 @@ fn order_renames(out: &mut [Planned]) {
     }
 }
 
-fn run(store: &mut dyn DriveStore, op: &Op) -> Result<(), StoreError> {
+// the call made, and the file version it made, if any
+fn run(store: &mut dyn DriveStore, op: &Op) -> Result<Option<VersionId>, StoreError> {
     match op {
-        Op::MakeFolder { at } => store.make_folder(at),
+        Op::MakeFolder { at } => store.make_folder(at).map(|_| None),
         Op::Rename { from, to, over, then } => {
             let v = store.rename(from, to, *over)?;
-            if let Some(stage) = then {
-                store.put_on(to, *stage, Some(v))?;
+            match then {
+                Some(stage) => store.put_on(to, *stage, Some(v)).map(Some),
+                None => Ok(Some(v)),
             }
-            Ok(())
         }
-        Op::RenameFolder { from, to } => store.rename_folder(from, to),
+        Op::RenameFolder { from, to } => store.rename_folder(from, to).map(|_| None),
         Op::Copy { from, to, then } => {
             let v = store.copy(from, to)?;
-            if let Some(stage) = then {
-                store.put_on(to, *stage, Some(v))?;
+            match then {
+                Some(stage) => store.put_on(to, *stage, Some(v)).map(Some),
+                None => Ok(Some(v)),
             }
-            Ok(())
         }
-        Op::Put { at, base, stage } => store.put_on(at, *stage, *base).map(|_| ()),
-        Op::Delete { at, folder, .. } => store.delete(at, *folder),
-        Op::Restore { at, version } => store.restore(at, *version).map(|_| ()),
+        Op::Put { at, base, stage } => store.put_on(at, *stage, *base).map(Some),
+        Op::Delete { at, folder, .. } => store.delete(at, *folder).map(|_| None),
+        Op::Restore { at, version } => store.restore(at, *version).map(Some),
     }
 }
 

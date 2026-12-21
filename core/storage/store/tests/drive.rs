@@ -388,3 +388,54 @@ fn a_staged_big_save_survives_a_quit_and_lands_on_its_base() {
     assert_eq!(c.get("after.txt").unwrap(), b"after");
     drop(w.dir);
 }
+
+// The drive reads a file chunk by chunk with no client held: each chunk's
+// name and length, its sealed bytes from the boxes, opened and held to its
+// name; a sealed chunk changed anywhere (a box, the drive's own copy on
+// the disk) never opens
+#[test]
+fn threat_altered_chunk_never_opens_through_a_plan() {
+    let mut w = world();
+    let body = data(3_000_000, 21);
+    w.c.put("v.bin", &body).unwrap();
+    w.c.sync().unwrap();
+    w.c.reclaim_cache();
+    let plans = w.c.plans_of(["v.bin", "missing"]);
+    assert_eq!(plans.len(), 1);
+    let p = plans.get("v.bin").unwrap();
+    let chunks = p.chunks();
+    assert_eq!(chunks.iter().map(|c| c.1).sum::<u64>(), body.len() as u64);
+    let mut at = 0usize;
+    for (i, (_, len)) in chunks.iter().enumerate() {
+        assert!(!p.chunk_here(i), "on the boxes only");
+        let sealed = p.sealed_chunk(i).unwrap();
+        assert_eq!(p.open_chunk(i, &sealed).unwrap(), body[at..at + *len as usize]);
+        let mut bad = sealed.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(p.open_chunk(i, &bad).is_err());
+        if i > 0 {
+            assert!(p.open_chunk(i - 1, &sealed).is_err(), "another chunk's bytes under its name");
+        }
+        at += *len as usize;
+    }
+}
+
+// Only the saves named are taken in: the drive's own, which its worker
+// commits itself, wait
+#[test]
+fn only_the_staged_saves_named_are_taken() {
+    let w = world();
+    let dev = w.c.dir().to_path_buf();
+    let mut c = w.c;
+    let mut s = staging::stage(&dev, "a.txt", None, 1_000_001).unwrap();
+    s.write_all(b"left from before").unwrap();
+    let before = s.finish().unwrap();
+    let mut s = staging::stage(&dev, "b.txt", None, 1_000_002).unwrap();
+    s.write_all(b"the drive's own").unwrap();
+    s.finish().unwrap();
+    assert_eq!(c.take_staged_named(&[before, "gone".into()]).unwrap(), 1);
+    assert_eq!(names(&c), ["a.txt"]);
+    assert_eq!(staging::items(&dev).unwrap().len(), 1);
+    drop(w.dir);
+}

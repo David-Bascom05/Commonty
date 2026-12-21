@@ -274,10 +274,19 @@ impl Client {
     /// so a name that moved on meanwhile gets a conflict beside it. Each goes
     /// once its save is in the catalog. How many were taken.
     pub fn take_staged(&mut self) -> Result<usize, Error> {
-        let mut n = 0;
         staging::clear_abandoned(&self.dir, self.now());
-        for name in staging::items(&self.dir)? {
-            let at = self.dir.join(staging::STAGING).join(&name);
+        let names = staging::items(&self.dir)?;
+        self.take_staged_named(&names)
+    }
+
+    /// The same for the staged saves named only (the drive's left from
+    /// before a quit, not those its worker commits itself); names no longer
+    /// there are passed over
+    pub fn take_staged_named(&mut self, names: &[String]) -> Result<usize, Error> {
+        let mut n = 0;
+        let here = staging::items(&self.dir)?;
+        for name in names.iter().filter(|n| here.contains(n)) {
+            let at = self.dir.join(staging::STAGING).join(name);
             let taken = staging::open(&self.ring, File::open(&at)?)
                 .and_then(|(path, base, reader)| self.put_reader_at(drive_name(&path)?, reader, Base::On(base)));
             match taken {

@@ -53,6 +53,7 @@ dependency, (t) target-specific.
 | fastcdc | storage | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | flate2 | git, photos-store | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
+| fuser 0.23 | app (t Linux) | the Files drive at ~/Commonty (docs/design/files-drive.md): the FUSE protocol over `/dev/fuse`, mounted through the system's `fusermount3` with no libfuse linked (default features off). Approved by David, 2026-12-20. Its tree: bitflags, libc, log, parking_lot, smallvec, zerocopy (all already in the tree) and nix 0.32 (new: a second nix beside 0.31) | **Keep**: platform binding on the path where a bug loses writes; the alternative is our own FUSE protocol code |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
 | getrandom 0.2 / 0.3 | 16 crates | OS randomness | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
 | gix, gix-pack | git, git-view, git-box | reading and writing git objects and packs | **Keep**: untrusted parser, data loss |
@@ -193,6 +194,8 @@ cargo-deny warns on each. Those that stay, and why:
   client.
 - tungstenite and tokio-tungstenite are one stack (the second wraps the
   first, same version).
+- nix 0.31/0.32: fuser's is 0.32, tauri's and gix's 0.31; one goes when
+  either moves.
 
 ## Not on main yet: storage-retention
 

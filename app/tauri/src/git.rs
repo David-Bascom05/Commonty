@@ -44,7 +44,8 @@ pub(crate) fn trim(device: &Device) {
     let cap = device.settings().cache_mb.saturating_mul(1 << 20)
         .saturating_sub(crate::photos::recent_held(device))
         .saturating_sub(crate::movies::recent_held(device))
-        .saturating_sub(crate::map::held(device));
+        .saturating_sub(crate::map::held(device))
+        .saturating_sub(crate::drive::recent_held(device));
     commonty_git::mirrors::trim(&git_dirs(device), cap);
 }
 

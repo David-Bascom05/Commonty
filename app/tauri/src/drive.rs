@@ -1,9 +1,8 @@
-//! The Files drive in the app (docs/design/files-drive.md). Built so far:
-//! "Keep on this device" and what is kept, on the drive core's pins, kept
-//! sealed in this device's folder with a key sealed to the device key; and
-//! the budget, "Keep recently opened files". No page asks yet (the screens
-//! wait for David's mockup); the folder in the system's file manager comes
-//! with each system's layer.
+//! The Files drive in the app (docs/design/files-drive.md): "Keep on this
+//! device" and what is kept, on the drive core's pins, kept sealed in this
+//! device's folder with a key sealed to the device key; the budget, "Keep
+//! recently opened files"; and each system's layer (Linux: FUSE at
+//! ~/Commonty, `linux.rs`).
 use crate::device::Device;
 use commonty_drive::cache::{default_budget, Cache, Pins, Room, MB};
 use commonty_drive::names::System;
@@ -14,6 +13,21 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(target_os = "linux")]
+mod bookmarks;
+#[cfg(target_os = "linux")]
+mod fs;
+#[cfg(target_os = "linux")]
+mod fuse;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+mod read;
+#[cfg(target_os = "linux")]
+mod scratch;
+#[cfg(all(test, target_os = "linux"))]
+mod fs_tests;
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 pub enum Action {
@@ -21,6 +35,10 @@ pub enum Action {
     Kept,
     /// "Keep on this device" on a file or folder of the space shown, or off
     Keep { name: String, folder: bool, on: bool },
+    /// the folder in the file manager: on, mounted, and why not
+    Status,
+    /// a program's mass deletion: "Delete them" or "Put them back"
+    Answer { program: String, delete: bool },
 }
 
 // the pins by device directory, read once a sitting and gone at the lock,
@@ -65,7 +83,7 @@ pub(crate) fn default_mb(device: &Device) -> u64 {
     default_budget(total) / MB
 }
 
-fn room(device: &Device) -> Room {
+pub(crate) fn room(device: &Device) -> Room {
     let (free, total) = commonty_storage::boxes::disk_space(&device.dir).unwrap_or((0, 0));
     Room { free, total }
 }
@@ -89,16 +107,74 @@ fn with_cache<T>(device: &Device, f: impl FnOnce(&mut Cache) -> T, save: bool) -
     let held = h.get_mut(&device.dir).ok_or("locked")?;
     let out = f(&mut held.cache);
     if save {
-        let plain = serde_json::to_vec(held.cache.pins()).map_err(|e| e.to_string())?;
-        let sealed = commonty_storage::crypto::seal(&held.key, PINS.as_bytes(), &plain).map_err(|e| e.to_string())?;
-        commonty_storage::boxes::atomic_write(&dir, PINS, &sealed, None).map_err(|e| e.to_string())?;
+        save_pins(&dir, held)?;
     }
     Ok(out)
+}
+
+fn save_pins(dir: &Path, held: &Held) -> Result<(), String> {
+    let plain = serde_json::to_vec(held.cache.pins()).map_err(|e| e.to_string())?;
+    let sealed = commonty_storage::crypto::seal(&held.key, PINS.as_bytes(), &plain).map_err(|e| e.to_string())?;
+    commonty_storage::boxes::atomic_write(dir, PINS, &sealed, None).map_err(|e| e.to_string())
+}
+
+/// The same with the pins already held, never read in (that needs the
+/// client): what the drive's callbacks use. None while locked
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn held_cache<T>(dir: &Path, f: impl FnOnce(&mut Cache) -> T, save: bool) -> Option<T> {
+    let mut h = held().lock().unwrap_or_else(|e| e.into_inner());
+    let held = h.get_mut(dir)?;
+    let out = f(&mut held.cache);
+    if save {
+        if let Err(e) = save_pins(&dir.join("drive"), held) {
+            eprintln!("drive: pins not saved: {e}");
+        }
+    }
+    Some(out)
+}
+
+/// What the drive's recently opened files take, one budget with the
+/// other recent caches ("Keep recently viewed")
+pub(crate) fn recent_held(device: &Device) -> u64 {
+    held_cache(&device.dir, |c| c.recent_bytes(), false).unwrap_or(0)
+}
+
+/// The drive started with the app, where this system has its layer
+pub(crate) fn start(app: &tauri::AppHandle) {
+    #[cfg(target_os = "linux")]
+    linux::start(app);
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+}
+
+/// The switch "Files in the file manager" moved: the worker mounts or
+/// unmounts at once
+pub(crate) fn switched(device: &Device) {
+    #[cfg(target_os = "linux")]
+    let _ = linux::status(device);
+    #[cfg(not(target_os = "linux"))]
+    let _ = device;
+}
+
+/// This device was removed from the account: the drive's kept chunks go
+pub(crate) fn revoked() {
+    #[cfg(target_os = "linux")]
+    linux::revoked();
+}
+
+/// The client in hand at an unlock or a sync: the drive's tree and plans
+pub(crate) fn synced(device: &Device, c: &commonty_storage::client::Client) {
+    #[cfg(target_os = "linux")]
+    linux::synced(device, c);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (device, c);
 }
 
 /// The device locked: the pins and their key leave memory.
 pub(crate) fn forget(dir: &Path) {
     held().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
+    #[cfg(target_os = "linux")]
+    linux::locked();
 }
 
 /// "Keep recently opened files" changed.
@@ -171,10 +247,13 @@ fn kept(device: &Device, t: &Tree, cache: &Cache) -> Value {
 
 impl Device {
     pub fn drive(&self, action: Action) -> Result<Value, String> {
-        let (t, space) = tree(self)?;
         match action {
-            Action::Kept => with_cache(self, |c| kept(self, &t, c), false),
+            Action::Kept => {
+                let (t, _) = tree(self)?;
+                with_cache(self, |c| kept(self, &t, c), false)
+            }
             Action::Keep { name, folder, on } => {
+                let (t, space) = tree(self)?;
                 let id = id_of(&space, &name, folder);
                 if t.get(&id).is_none() {
                     return Err("no such file".into());
@@ -193,6 +272,12 @@ impl Device {
                     true,
                 )?
             }
+            #[cfg(target_os = "linux")]
+            Action::Status => Ok(linux::status(self)),
+            #[cfg(target_os = "linux")]
+            Action::Answer { program, delete } => linux::answer(&program, delete),
+            #[cfg(not(target_os = "linux"))]
+            Action::Status | Action::Answer { .. } => Ok(json!({ "on": self.settings().drive, "mounted": false })),
         }
     }
 }

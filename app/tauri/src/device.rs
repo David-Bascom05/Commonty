@@ -407,6 +407,7 @@ impl Device {
             self.net.locate(client);
             // the boxes reached: Photos and Movies read with no client from here
             crate::plans::renew(self, client);
+            crate::drive::synced(self, client);
             if content {
                 if let Err(e) = client.take_inbox() {
                     eprintln!("saved while locked, not taken in yet: {e}");
@@ -570,6 +571,7 @@ impl Device {
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
         if client.account().member(&me).is_none() && !by_recovery {
+            crate::drive::revoked();
             // its notify key and every preview key go with it
             #[cfg(target_os = "android")]
             crate::notify::forget();
@@ -580,6 +582,7 @@ impl Device {
         self.learn_boxes(client);
         self.net.connect(client);
         crate::plans::renew(self, client);
+        crate::drive::synced(self, client);
         // following the boxes as connected now: signals from here on
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
@@ -705,6 +708,7 @@ impl Device {
                     let finished = self.with_client_away(|client| {
                         let r = client.sync_finish(t);
                         crate::plans::renew(self, client);
+                        crate::drive::synced(self, client);
                         r
                     });
                     if let Some(Err(e)) = finished {
