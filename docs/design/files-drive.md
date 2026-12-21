@@ -313,10 +313,10 @@ platform:
   Commonty. Delete them / Put them back." A program is known by what it
   cannot change (on Linux its executable, that file's device and inode,
   and its user; never the name a process gives itself), and callers the
-  drive cannot identify are counted together and never allowed on: "Delete
-  them" lets their held deletions go, not their next ones. An answer for
-  one program lifts what it deleted so far; while all programs together
-  are held its next deletions wait too. When one program rewrites more
+  drive cannot identify are counted together. A question covers the
+  deletions up to the last one it shows, its count is exactly those, and
+  its answer settles exactly those: any deletion after it stays held and
+  is asked about anew, so no answer allows a program on. When one program rewrites more
   than 200, the rewrites go on (history keeps the old versions) but are
   shown in the same notice. Ransomware cannot delete for good either way.
 

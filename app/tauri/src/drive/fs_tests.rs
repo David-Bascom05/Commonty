@@ -541,7 +541,7 @@ fn threat_ransomware_mass_delete_stops_and_asks() {
     let q = w.fs.stage.lock().unwrap().guard.questions(w.fake.now());
     assert_eq!(q.len(), 1);
     assert!(q[0].deletions > 200);
-    let back = w.fs.answer(&q[0].program, false);
+    let back = w.fs.answer(&q[0].program, false, q[0].upto);
     assert_eq!(back.len(), 230, "Put them back");
     assert_eq!(w.names(files).len(), 230, "shown again");
     w.commit(SETTLE_DELETE + 1);
@@ -586,7 +586,7 @@ fn threat_ransomware_renaming_itself_is_still_held() {
 fn threat_ransomware_unidentified_callers_are_never_allowed_on() {
     let (a, b) = (4_000_000, 4_000_001);
     let (ka, kb) = (super::fs::program(a), super::fs::program(b));
-    assert!(super::fs::unidentified(&ka) && super::fs::unidentified(&kb));
+    assert!(ka.starts_with(super::fs::UNKNOWN) && kb.starts_with(super::fs::UNKNOWN));
     assert_eq!(ka, kb, "one count for every caller not identified");
     let mut w = world();
     let names: Vec<String> = (0..450).map(|i| format!("u{i:03}.txt")).collect();
@@ -601,7 +601,9 @@ fn threat_ransomware_unidentified_callers_are_never_allowed_on() {
     }
     w.commit(SETTLE_DELETE + 1);
     assert_eq!(w.c.list().len(), 450, "held");
-    assert!(w.fs.answer(&ka, true).is_empty());
+    let q = w.fs.stage.lock().unwrap().guard.questions(w.fake.now());
+    assert_eq!((q.len(), q[0].deletions), (1, 230), "the count shown is what an answer settles");
+    assert!(w.fs.answer(&ka, true, q[0].upto).is_empty());
     w.commit(SETTLE_DELETE + 1);
     assert_eq!(w.c.list().len(), 220, "the deletions held went");
     for n in &names[230..] {

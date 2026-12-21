@@ -158,6 +158,8 @@ struct Pending {
     refused: Option<String>,
     // which change this is: a commit settles it only if no later one came
     seq: u64,
+    // the mass-change guard's number for the deletion this is
+    del: Option<u64>,
 }
 
 /// What a place holds now with its staged changes, as the platform layer
@@ -378,7 +380,7 @@ impl Stage {
 
     fn put(&mut self, s: Spot, local: Local, by: &str, now: u64) {
         self.seq += 1;
-        self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None, seq: self.seq });
+        self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None, seq: self.seq, del: None });
     }
 
     /// What a place holds with its staged changes; None: as the tree has it
@@ -544,6 +546,7 @@ impl Stage {
         if !copy_only {
             self.move_holds(&a, &b);
         }
+        let mut dels: Vec<(Spot, u64)> = Vec::new();
         // a move into another root, or onto a name that never leaves this
         // device, takes the file out of where it was: a deletion there, for
         // the mass-change guard as any other
@@ -554,7 +557,8 @@ impl Stage {
             };
             for f in files {
                 if self.stored_file(tree, &f).is_some() {
-                    self.guard.deleted(program, now);
+                    let id = self.guard.deleted(program, now);
+                    dels.push((f, id));
                 }
             }
         }
@@ -585,6 +589,11 @@ impl Stage {
                 }
             }
         }
+        for (f, id) in dels {
+            if let Some(e) = self.overlay.get_mut(&f) {
+                e.del = Some(id);
+            }
+        }
         Ok(Outcome::Staged)
     }
 
@@ -602,17 +611,23 @@ impl Stage {
         }
         gone.push((s, matches!(cur, Local::Folder { .. })));
         for (c, folder) in gone {
+            let mut del = None;
             if !folder {
                 if let Some(o) = self.stored_file(tree, &c) {
-                    self.guard.deleted(program, now);
+                    let id = self.guard.deleted(program, now);
+                    del = Some(id);
                     // a stored file renamed here and deleted: its deletion
                     // is this program's, held with the rest
                     if let Some(e) = self.overlay.get_mut(&o).filter(|e| matches!(e.local, Local::Gone { .. })) {
                         e.by = program.to_string();
+                        e.del = Some(id);
                     }
                 }
             }
-            self.put(c, Local::Gone { folder }, program, now);
+            self.put(c.clone(), Local::Gone { folder }, program, now);
+            if let Some(e) = self.overlay.get_mut(&c) {
+                e.del = del;
+            }
         }
         Ok(Outcome::Staged)
     }
@@ -769,9 +784,17 @@ impl Stage {
         for p in self.plan(tree, now) {
             // a held program's deletions wait, however they were staged, and
             // so do its copies into another root (each half of a move)
-            if matches!(p.op, Op::Delete { .. } | Op::Copy { .. }) {
-                let at = p.spots.iter().filter_map(|s| self.overlay.get(s)).map(|e| e.at).max().unwrap_or(now);
-                if self.guard.holds(&p.by, at) {
+            let deletion = match &p.op {
+                Op::Delete { at, .. } => Some(at),
+                Op::Copy { from, .. } => Some(from),
+                _ => None,
+            };
+            if let Some(at) = deletion {
+                let held = match self.overlay.get(at).and_then(|e| e.del) {
+                    Some(id) => self.guard.holds(&p.by, id),
+                    None => self.guard.holding(&p.by),
+                };
+                if held {
                     continue;
                 }
             }
@@ -863,14 +886,21 @@ impl Stage {
     /// committed within the window are restored at the next step. The
     /// places put back.
     pub fn answer(&mut self, tree: &Tree, program: &str, delete: bool, now: u64) -> Vec<Spot> {
+        let upto = self.guard.last(program);
+        self.answer_upto(tree, program, delete, upto, now)
+    }
+
+    /// The same for the deletions a question covered (`Question::upto`):
+    /// those after it stay held and are asked about anew
+    pub fn answer_upto(&mut self, tree: &Tree, program: &str, delete: bool, upto: u64, _now: u64) -> Vec<Spot> {
         if delete {
-            self.guard.allow(program, now);
+            self.guard.allow(program, upto);
             return vec![];
         }
         let back: Vec<Spot> = self
             .overlay
             .iter()
-            .filter(|(s, p)| p.by == program && matches!(p.local, Local::Gone { .. }) && stored(tree, s).is_some())
+            .filter(|(s, p)| p.by == program && matches!(p.local, Local::Gone { .. }) && p.del.is_none_or(|d| d <= upto) && stored(tree, s).is_some())
             .map(|(s, _)| s.clone())
             .collect();
         for s in &back {
@@ -886,7 +916,7 @@ impl Stage {
         for s in moved {
             self.overlay.remove(&s);
         }
-        let committed = self.guard.put_back(program);
+        let committed = self.guard.put_back(program, upto);
         let mut out = back;
         out.extend(committed.iter().map(|(s, _)| s.clone()));
         self.restores.extend(committed);

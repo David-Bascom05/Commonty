@@ -274,7 +274,7 @@ pub(crate) fn program(pid: u32) -> String {
         (Ok(exe), Ok(f), Ok(uid)) => format!("{} [{}:{} uid {uid}]", exe.display(), f.dev(), f.ino()),
         // gone already, or not to be looked at: every such caller of one
         // user counted together (a new process per batch starts no count
-        // afresh), and never allowed on (`unidentified`)
+        // afresh), and an answer settles only the deletions it was shown
         _ => {
             let uid = std::fs::read_to_string(format!("/proc/{pid}/status"))
                 .ok()
@@ -287,13 +287,7 @@ pub(crate) fn program(pid: u32) -> String {
     }
 }
 
-const UNKNOWN: &str = "an unknown program";
-
-/// A caller the drive could not identify: "Delete them" lets its held
-/// deletions go, never its next ones
-pub(crate) fn unidentified(program: &str) -> bool {
-    program.starts_with(UNKNOWN)
-}
+pub(crate) const UNKNOWN: &str = "an unknown program";
 
 fn name_str(name: &OsStr) -> Res<&str> {
     name.to_str().ok_or(Errno::EINVAL)
@@ -1106,18 +1100,10 @@ impl Fs {
     }
 
     /// Questions answered: "Delete them" or "Put them back"
-    pub fn answer(&self, program: &str, delete: bool) -> Vec<Spot> {
+    pub fn answer(&self, program: &str, delete: bool, upto: u64) -> Vec<Spot> {
         let snap = self.snap();
-        let back = {
-            let mut stage = lock(&self.stage);
-            // a caller not identified is never allowed on: its held deletions go, no more
-            if delete && unidentified(program) {
-                stage.guard.allow_held(program, self.backend.now());
-                vec![]
-            } else {
-                stage.answer(&snap.tree, program, delete, self.backend.now())
-            }
-        };
+        // only the deletions the question covered: any after stay held and are asked about anew
+        let back = lock(&self.stage).answer_upto(&snap.tree, program, delete, upto, self.backend.now());
         self.backend.kick();
         back
     }

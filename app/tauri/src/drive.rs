@@ -38,7 +38,8 @@ pub enum Action {
     /// the folder in the file manager: on, mounted, and why not
     Status,
     /// a program's mass deletion: "Delete them" or "Put them back"
-    Answer { program: String, delete: bool },
+    /// (`upto`: the question's last deletion; those after are asked about anew)
+    Answer { program: String, delete: bool, upto: u64 },
 }
 
 // the pins by device directory, read once a sitting and gone at the lock,
@@ -275,7 +276,7 @@ impl Device {
             #[cfg(target_os = "linux")]
             Action::Status => Ok(linux::status(self)),
             #[cfg(target_os = "linux")]
-            Action::Answer { program, delete } => linux::answer(&program, delete),
+            Action::Answer { program, delete, upto } => linux::answer(&program, delete, upto),
             #[cfg(not(target_os = "linux"))]
             Action::Status | Action::Answer { .. } => Ok(json!({ "on": self.settings().drive, "mounted": false })),
         }
