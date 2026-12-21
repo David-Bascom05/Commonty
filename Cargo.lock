@@ -1475,6 +1475,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-backup"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-storage",
+ "getrandom 0.2.17",
+ "libc",
+ "proptest",
+ "serde_json",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "commonty-ci-client"
 version = "0.1.0"
 dependencies = [
