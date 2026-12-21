@@ -343,8 +343,8 @@ fn dedup_never_crosses_spaces() {
     let mut ann = world();
     let mut bob = world();
     let file = noise(1_500_000, 9);
-    let (_, a) = backup(&mut ann.c, "pc", &[file.clone()]);
-    let (_, b) = backup(&mut bob.c, "pc", &[file.clone()]);
+    let (_, a) = backup(&mut ann.c, "pc", std::slice::from_ref(&file));
+    let (_, b) = backup(&mut bob.c, "pc", std::slice::from_ref(&file));
     ann.c.sync().unwrap();
     bob.c.sync().unwrap();
     // the same bytes, cut the same way, named apart
