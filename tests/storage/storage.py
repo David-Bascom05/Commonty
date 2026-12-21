@@ -618,6 +618,13 @@ with subtest("an admin removes a member: refused at once, nothing erased without
     fresh_read()
     status = fleet("status")
     assert list(status["owners"]) == [owner], status
+    # what every serving process of a box took at most, through all of the
+    # above (a member removed while a device syncs, restarts, repairs): well
+    # under the quarter of memory the storage slice may have. One run of an
+    # unbounded server reached it and the box went down (2026-12-20)
+    for n, m in named.items():
+        peak, most = (int(m.succeed(f"systemctl show -P {p} commonty-storage.slice").strip()) for p in ["MemoryPeak", "MemoryMax"])
+        assert peak < most // 2, f"{n}: storage took {peak >> 20} MiB at most, of {most >> 20}"
 with subtest("replacing the recovery key: the old one is refused, the new one and the devices open everything"):
     import re
 
