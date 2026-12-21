@@ -66,6 +66,7 @@ dependency, (t) target-specific.
 | jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
 | libc | agent, compute-box, games-runner, movies-convert, network* | system calls | **Keep**: platform binding |
+| loro =1.21.2 | pages-engine | the merge engine of Pages: rich text, movable lists and trees, merging other devices' updates (docs/design/pages.md, Merge engine) | **Keep**: data loss and untrusted input; approved by David 2026-12-20, pinned exactly, 29 crates new to the tree with it |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
 | minisign (d), minisign-verify | app-core, app | release signatures | **Keep**: signatures (minisign only makes test keys) |
