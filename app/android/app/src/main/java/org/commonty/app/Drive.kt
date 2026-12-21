@@ -65,5 +65,8 @@ object Drive {
 
     // The emulator test (android_check.rs): its lines
     @JvmStatic
-    fun check(): String = DriveCheck.run(context ?: return "FAILED no context")
+    fun check(): String {
+        val c = context ?: return "FAILED no context"
+        return DriveCheck.run(c)
+    }
 }
