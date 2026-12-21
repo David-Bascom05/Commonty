@@ -20,6 +20,7 @@ members = [
     "core/monty/api",
     "core/network",
     "core/network/testing",
+    "core/monty/w9",
     "core/accounts/core",
     "core/accounts/guests",
     "core/accounts/worker",

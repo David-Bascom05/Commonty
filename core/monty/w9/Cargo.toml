@@ -1,0 +1,11 @@
+[package]
+name = "commonty-monty-w9"
+description = "What Settings, Backups, Network, Devices, Computers, Games and Home tell Monty: their places, controls, actions, routines and phrasings (docs/design/monty.md, W9)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+# No dependencies: until W2's `commonty-monty-api` lands, `stand_in` holds its
+# shapes as monty.md's Registration section draws them
+[dependencies]
