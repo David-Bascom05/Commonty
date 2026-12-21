@@ -161,7 +161,7 @@ function drawNav() {
     nav.append(el("div", { className: "pj-team", text: t.name, title: `${t.name} (${t.prefix})` }),
       navItem("Triage", { kind: "list", team: t.id, scope: "triage" }, { ic: "inbox", count: t.triage, sub: true }),
       navItem("Issues", { kind: "list", team: t.id, scope: "" }, { ic: "issue", sub: true }),
-      t.cycle ? navItem(`Cycle ${t.cycle}`, { kind: "list", team: t.id, scope: "cycle" }, { ic: "pull", sub: true }) : null,
+      ...(t.cycle ? [navItem(`Cycle ${t.cycle}`, { kind: "list", team: t.id, scope: "cycle" }, { ic: "pull", sub: true })] : []),
       navItem("Backlog", { kind: "list", team: t.id, scope: "backlog" }, { ic: "label", sub: true }),
       navItem("Projects", { kind: "projects", team: t.id }, { ic: "repo", sub: true }),
       navItem("Cycles", { kind: "cycles", team: t.id }, { ic: "clock", sub: true }),
@@ -266,8 +266,11 @@ function drawRows(ans, triage) {
   const list = el("div", { className: "pj-list", role: "grid", ariaLabel: "Issues", ariaMultiselectable: "true" });
   shownRows = [];
   const frag = document.createDocumentFragment();
+  const m = meta(place.team);
   for (const g of ans.groups) {
     if (!g.rows.length && g.key === "") continue;
+    // Triage has its own page: its empty column is not a group of the list
+    if (!g.rows.length && !triage && m?.statuses.find((x) => x.id === g.key)?.kind === "triage") continue;
     if (shape().group !== "none") {
       frag.append(el("div", { className: `pj-group${g.over ? " over" : ""}`, role: "rowgroup" },
         el("span", { className: "name", text: g.name || "Issues" }), el("span", { className: "n", text: String(g.count) }),
@@ -295,24 +298,39 @@ function groupDefaults(g) {
     ? { [s.group]: s.group === "priority" ? Number(g.key) : g.key } : {};
 }
 
-function cardEl(r) {
+// A card as markup: a board holds hundreds, and the page parses them at once
+// instead of making each element by hand; its clicks and drags are heard by
+// the board (drawBoard), not by each card
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const colour = (c) => (/^#[0-9a-f]{3,8}$/i.test(c ?? "") ? c : "#8a97a8");
+
+function cardHtml(r) {
   const m = meta(r.team);
-  const labels = (r.labels ?? []).map((l) => m?.labels.find((x) => x.id === l)).filter(Boolean);
-  return el("div", { className: `pj-card${selected.has(r.id) ? " picked" : ""}`, draggable: true, tabIndex: -1, dataset: { id: r.id },
-    ondragstart: (e) => { e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; e.currentTarget.classList.add("dragging"); },
-    ondragend: (e) => e.currentTarget.classList.remove("dragging"),
-    onclick: (e) => { if (e.shiftKey || e.metaKey || e.ctrlKey) toggle(r.id, e.shiftKey); else openIssue(r.id); } },
-  el("div", { className: "top" }, el("span", { className: "key", text: r.key }), el("span", { className: "prio", text: PRIORITY_MARK[r.priority], title: PRIORITY[r.priority] })),
-  el("div", { className: "title", text: r.title }),
-  el("div", { className: "foot" },
-    ...labels.slice(0, 3).map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name })),
-    r.estimate ? el("span", { className: "pj-est", text: String(r.estimate) }) : null,
-    r.assignee ? el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }) : null));
+  const labels = (r.labels ?? []).map((l) => m?.labels.find((x) => x.id === l)).filter(Boolean).slice(0, 3);
+  return `<div class="pj-card${selected.has(r.id) ? " picked" : ""}" draggable="true" tabindex="-1" data-id="${esc(r.id)}">`
+    + `<div class="top"><span class="key">${esc(r.key)}</span><span class="prio" title="${esc(PRIORITY[r.priority])}">${esc(PRIORITY_MARK[r.priority])}</span></div>`
+    + `<div class="title">${esc(r.title)}</div>`
+    + `<div class="foot">${labels.map((l) => `<span class="pj-label" style="--c:${colour(l.color)}">${esc(l.name)}</span>`).join("")}`
+    + `${r.estimate ? `<span class="pj-est">${esc(r.estimate)}</span>` : ""}`
+    + `${r.assignee ? `<span class="pj-avatar">${esc(initials(personName(m, r.assignee)))}</span>` : ""}</div></div>`;
 }
 
 function drawBoard(ans, s) {
   const b = ans.board;
-  const wrap = el("div", { className: "pj-board", role: "region", ariaLabel: "Board" });
+  const wrap = el("div", { className: "pj-board", role: "region", ariaLabel: "Board",
+    onclick: (e) => {
+      const c = e.target.closest(".pj-card");
+      if (!c) return;
+      if (e.shiftKey || e.metaKey || e.ctrlKey) toggle(c.dataset.id, e.shiftKey); else openIssue(c.dataset.id);
+    },
+    ondragstart: (e) => {
+      const c = e.target.closest?.(".pj-card");
+      if (!c) return;
+      e.dataTransfer.setData("text/plain", c.dataset.id);
+      e.dataTransfer.effectAllowed = "move";
+      c.classList.add("dragging");
+    },
+    ondragend: (e) => e.target.closest?.(".pj-card")?.classList.remove("dragging") });
   shownRows = [];
   const cols = b.columns;
   const head = el("div", { className: "pj-cols" }, ...cols.map((c) => el("div", { className: `pj-colhead${c.over ? " over" : ""}` },
@@ -327,14 +345,14 @@ function drawBoard(ans, s) {
       const cell = el("div", { className: `pj-cell-col${col.over ? " over" : ""}`, dataset: { key: col.key },
         ondragover: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; },
         ondrop: (e) => { e.preventDefault(); dropCard(e, col, s, cell); } });
-      const frag = document.createDocumentFragment();
+      let html = "";
       for (const id of ids) {
         const r = ans.rows[id];
         if (!r) continue;
         shownRows.push(id);
-        frag.append(cardEl(r));
+        html += cardHtml(r);
       }
-      cell.append(frag);
+      cell.innerHTML = html;
       row.append(cell);
     });
     lane.append(row);
