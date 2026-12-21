@@ -41,6 +41,8 @@ mod own {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) struct INodeNo(pub u64);
 
+    // what FUSE reads; on Android nothing does
+    #[allow(dead_code)]
     #[derive(Clone, Copy, Debug)]
     pub(crate) struct FileAttr {
         pub ino: INodeNo,

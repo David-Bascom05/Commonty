@@ -15,8 +15,6 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::ffi::OsStr;
 
-/// The provider's authority (AndroidManifest.xml)
-pub(crate) const AUTHORITY: &str = "org.commonty.app.drive";
 /// Its one root's document
 pub(crate) const ROOT: &str = "root";
 /// What the root says while the drive holds nothing (the app's process

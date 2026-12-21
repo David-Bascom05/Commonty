@@ -83,6 +83,7 @@ impl<R: std::io::Read> std::io::Read for Counted<R> {
 
 // files dropped on the window, and when (lib.rs, window_event)
 static DROPPED: Mutex<Option<(Vec<PathBuf>, std::time::Instant)>> = Mutex::new(None);
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub(crate) fn dropped(paths: Vec<PathBuf>) {
     *DROPPED.lock().unwrap_or_else(|e| e.into_inner()) = Some((paths, std::time::Instant::now()));
 }

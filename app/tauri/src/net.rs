@@ -277,7 +277,7 @@ fn with_book(
     let mut r = [0u8; 8];
     let _ = getrandom::getrandom(&mut r);
     let seed = u64::from_le_bytes(r);
-    order.sort_by_key(|&i| (!book.records.get(&boxes[i].key).is_some_and(|x| !x.addrs.is_empty()), (i as u64).wrapping_mul(seed | 1).rotate_left(17)));
+    order.sort_by_key(|&i| (book.records.get(&boxes[i].key).is_none_or(|x| x.addrs.is_empty()), (i as u64).wrapping_mul(seed | 1).rotate_left(17)));
     let mut heard = None;
     for i in order.into_iter().take(3) {
         let b = &boxes[i];

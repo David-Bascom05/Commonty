@@ -317,5 +317,4 @@ fn threat_another_app_cannot_call_the_provider() {
         assert!(block.contains(want), "{want}");
     }
     assert!(!block.contains("readPermission") && !block.contains("writePermission") && !block.contains("path-permission"), "no other way in");
-    assert_eq!(provider::AUTHORITY, "org.commonty.app.drive");
 }
