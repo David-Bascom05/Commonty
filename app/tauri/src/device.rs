@@ -273,8 +273,8 @@ impl Device {
             self.locked_now(&mut inner, why);
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
-        // "Keep recently opened files" as it is, the default until chosen
-        settings.drive_cache_mb.get_or_insert_with(|| crate::drive::default_mb(self));
+        // "Space for recent things" as it is, the default until chosen
+        settings.recent_mb.get_or_insert_with(|| crate::recent::default_mb(self));
         let (holding, joining) = self.pending_view();
         let guest = self.bound().is_some_and(|b| b.guest);
         let crash_waiting = crate::crash::waiting(&settings);
@@ -1245,6 +1245,7 @@ impl Device {
                     name: l.name,
                     size: l.size,
                     time: l.time,
+                    conflict: l.conflict,
                 })
                 .collect())
         })

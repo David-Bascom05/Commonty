@@ -16,7 +16,9 @@ import "./kit/row.js";
 import "./kit/badge.js";
 import "./kit/toggle.js";
 import "./kit/stage.js";
+import "./kit/sidebar.js";
 import { el } from "./kit/dom.js";
+import { readNotes, screenChanged } from "./drive.js";
 import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
@@ -67,6 +69,8 @@ const screens = {
 };
 
 let current = null;
+// the app screen Settings was opened from, for its "Back to <app>"
+let from = null;
 
 // show a screen; `params` are its own. An app turned off (Settings, Apps)
 // shows Home instead
@@ -76,9 +80,13 @@ export function go(name, params = {}) {
   if (screen.frame === "app" && !screenOn(screen.service)) {
     [name, params, screen] = ["home", {}, screens.home];
   }
+  if (screen.service === "Settings" && current?.screen.frame === "app" && current.screen.service !== "Settings") {
+    from = { name: current.name, params: current.params, service: current.screen.service ?? "Commonty" };
+  }
   current?.screen.leave?.();
   current = { name, screen, params };
   document.body.className = `frame-${screen.frame}`;
+  screenChanged();
   const header = $("header");
   header.hidden = screen.frame !== "app";
   if (screen.frame === "app") {
@@ -99,6 +107,11 @@ export function go(name, params = {}) {
 }
 
 export function here() { return current?.name; }
+
+// where Settings goes back to: the app screen it was opened from, else Home
+export function cameFrom() {
+  return from && screens[from.name] && screenOn(screens[from.name].service) ? from : { name: "home", params: {}, service: "Commonty" };
+}
 
 // whether this build has a screen (an app's, for Home)
 export function hasScreen(name) { return Boolean(screens[name]); }
@@ -183,6 +196,7 @@ export async function refresh() {
   const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
   status = read;
   settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
+  if (status.setUp) readNotes();
   if (status.unlocked) loadSpaces();
   settle();
   renderBanner();

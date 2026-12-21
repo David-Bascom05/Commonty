@@ -1412,8 +1412,9 @@ public data the service itself ships, today the map's planet file
 - Readers take the newest record any box holds. Chunks are read from the
   two data pieces, the parity piece only when one fails, and kept in a cache
   on the device sealed with a key of its own and named by a keyed hash. The
-  cache is the device's recently viewed cache: within the person's cap
-  (Settings, Keep recently viewed, 200 MB unless changed), the least
+  cache is the device's recent cache: within the person's space for recent
+  things (Settings, This device; 5 GB or a tenth of the disk unless
+  changed), the least
   recently used chunks going first. A device never downloads or keeps the
   whole file.
 

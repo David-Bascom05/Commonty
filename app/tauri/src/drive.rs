@@ -1,10 +1,12 @@
 //! The Files drive in the app (docs/design/files-drive.md): "Keep on this
 //! device" and what is kept, on the drive core's pins, kept sealed in this
-//! device's folder with a key sealed to the device key; the budget, "Keep
-//! recently opened files"; and each system's layer (Linux: FUSE at
-//! ~/Commonty, `linux.rs`).
+//! device's folder with a key sealed to the device key; the drive's share of
+//! "Space for recent things" (recent.rs); what the Files screen asks of it
+//! (what each name is on this device, renames, deletions, new folders,
+//! Trash) and the drive's notes (drive_notes.rs); and each system's layer
+//! (Linux: FUSE at ~/Commonty, `linux.rs`).
 use crate::device::Device;
-use commonty_drive::cache::{default_budget, Cache, Pins, Room, MB};
+use commonty_drive::cache::{Cache, Pins, Room};
 use commonty_drive::names::System;
 use commonty_drive::tree::{self, File, Id, Kind, Sources, Space, Tree};
 use serde::Deserialize;
@@ -36,12 +38,25 @@ pub enum Action {
     /// what is kept on this device, and the room it takes
     Kept,
     /// "Keep on this device" on a file or folder of the space shown, or off
+    /// ("Free up space")
     Keep { name: String, folder: bool, on: bool },
-    /// the folder in the file manager: on, mounted, and why not
+    /// the folder in the file manager: on, mounted, why not, and whether
+    /// its first run is still to be said
     Status,
-    /// a program's mass deletion: "Delete them" or "Put them back"
-    /// (`upto`: the question's last deletion; those after are asked about anew)
-    Answer { program: String, delete: bool, upto: u64 },
+    /// what the drive tells the window (drive_notes.rs); answered locked too
+    Notes,
+    /// the person's answer to one of them
+    Answer { answer: String, space: Option<String>, name: Option<String> },
+    /// a file or folder of the person's own renamed or moved
+    Rename { name: String, to: String, folder: bool },
+    /// a file or folder of the person's own deleted: kept in Trash
+    Delete { name: String, folder: bool },
+    /// a new, empty folder of the person's own
+    NewFolder { name: String },
+    /// what was deleted, newest first
+    Trash,
+    /// put back from Trash
+    PutBack { name: String },
 }
 
 // the pins by device directory, read once a sitting and gone at the lock,
@@ -74,18 +89,6 @@ fn drive_key(dir: &Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> 
     }))
 }
 
-/// "Keep recently opened files" in bytes: the person's choice, else 5 GB
-/// or a tenth of the disk, whichever is smaller
-pub(crate) fn budget(device: &Device) -> u64 {
-    device.settings().drive_cache_mb.map_or_else(|| default_mb(device) * MB, |mb| mb.saturating_mul(MB))
-}
-
-/// The budget's default here, in MB
-pub(crate) fn default_mb(device: &Device) -> u64 {
-    let total = commonty_storage::boxes::disk_space(&device.dir).map_or(0, |s| s.1);
-    default_budget(total) / MB
-}
-
 pub(crate) fn room(device: &Device) -> Room {
     let (free, total) = commonty_storage::boxes::disk_space(&device.dir).unwrap_or((0, 0));
     Room { free, total }
@@ -105,7 +108,9 @@ fn with_cache<T>(device: &Device, f: impl FnOnce(&mut Cache) -> T, save: bool) -
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Pins::default(),
             Err(e) => return Err(e.to_string()),
         };
-        h.insert(device.dir.clone(), Held { key, cache: Cache::new(budget(device), pins) });
+        let mut cache = Cache::new(crate::recent::budget(device), pins);
+        cache.set_others(crate::recent::others(device, crate::recent::Who::Drive));
+        h.insert(device.dir.clone(), Held { key, cache });
     }
     let held = h.get_mut(&device.dir).ok_or("locked")?;
     let out = f(&mut held.cache);
@@ -134,12 +139,6 @@ pub(crate) fn held_cache<T>(dir: &Path, f: impl FnOnce(&mut Cache) -> T, save: b
         }
     }
     Some(out)
-}
-
-/// What the drive's recently opened files take, one budget with the
-/// other recent caches ("Keep recently viewed")
-pub(crate) fn recent_held(device: &Device) -> u64 {
-    held_cache(&device.dir, |c| c.recent_bytes(), false).unwrap_or(0)
 }
 
 /// The drive started with the app, where this system has its layer
@@ -178,6 +177,39 @@ pub(crate) fn take_staged(client: &mut commonty_storage::client::Client) {
     }
 }
 
+/// The folder in the file manager: on, mounted, and why not
+fn status(device: &Device) -> Value {
+    #[cfg(target_os = "linux")]
+    return linux::status(device);
+    #[cfg(not(target_os = "linux"))]
+    json!({ "on": device.settings().drive, "mounted": false, "problem": Value::Null })
+}
+
+/// The mass deletion held: "Delete them" or "Put them back", up to the
+/// question's last deletion (those after are asked about anew)
+pub(crate) fn mass_answer(program: &str, delete: bool, upto: u64) -> Result<Value, String> {
+    #[cfg(target_os = "linux")]
+    return linux::answer(program, delete, upto);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (program, delete, upto);
+        Err("the drive's layer is not on this system yet".into())
+    }
+}
+
+/// The folder shown in the file manager (the first run's Open folder)
+pub(crate) fn open_folder(app: &tauri::AppHandle) {
+    #[cfg(target_os = "linux")]
+    if let Some(p) = linux::mount_point() {
+        use tauri_plugin_opener::OpenerExt;
+        if let Err(e) = app.opener().open_path(p.to_string_lossy(), None::<&str>) {
+            eprintln!("drive: the folder not opened: {e}");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+}
+
 /// The walk's drive under load (walk_load.rs)
 pub(crate) fn walk(action: &Value) -> Result<Value, String> {
     #[cfg(target_os = "linux")]
@@ -204,12 +236,19 @@ pub(crate) fn forget(dir: &Path) {
     linux::locked();
 }
 
-/// "Keep recently opened files" changed.
+/// "Space for recent things" changed, or what the other recent caches hold.
 pub(crate) fn recap(device: &Device) {
-    let b = budget(device);
+    let (b, others) = (crate::recent::budget(device), crate::recent::others(device, crate::recent::Who::Drive));
     if let Some(h) = held().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&device.dir) {
         h.cache.set_budget(b);
+        h.cache.set_others(others);
     }
+}
+
+/// What the drive's recent files hold now (its share of the one budget);
+/// pinned files are not counted
+pub(crate) fn recent_held(device: &Device) -> u64 {
+    held().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map_or(0, |h| h.cache.recent_bytes())
 }
 
 // the tree of the space the Files screen shows
@@ -269,18 +308,97 @@ fn kept(device: &Device, t: &Tree, cache: &Cache) -> Value {
         }
     }
     items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    json!({ "items": items, "bytes": cache.pinned_bytes(t), "free": room(device).free })
+    // every name pinned, and every name whose bytes are here, for the rows
+    let pins: Vec<Value> = cache.pins().folders.iter().chain(&cache.pins().files)
+        .filter_map(|id| Some(json!({ "name": name_of(t, id)?, "folder": t.get(id)?.kind == Kind::Folder })))
+        .collect();
+    let local: Vec<String> = cache.kept().iter().filter_map(|(id, _, _)| name_of(t, id)).collect();
+    let r = room(device);
+    json!({
+        "items": items, "bytes": cache.pinned_bytes(t), "pins": pins, "local": local,
+        "free": r.free, "total": r.total,
+        "recent": crate::recent::used(device), "budget": crate::recent::budget(device),
+        "on": device.settings().drive,
+    })
+}
+
+// the person's own empty folders, which no file names
+fn own_folders(device: &Device, space: &Option<String>) -> Result<Vec<String>, String> {
+    if space.is_some() {
+        return Ok(vec![]);
+    }
+    device.with_client(|c| Ok(c.folders()))
+}
+
+// a write to the person's own files, saved; a space's waits for its own storage
+fn own_write<T>(device: &Device, space: &Option<String>, f: impl FnOnce(&mut commonty_storage::client::Client) -> Result<T, commonty_storage::Error>) -> Result<T, String> {
+    if space.is_some() {
+        return Err("changes in a space are made in its own storage".into());
+    }
+    device.with_client_mut(|c| {
+        let out = f(c).map_err(|e| e.to_string())?;
+        c.save().map_err(|e| e.to_string())?;
+        Ok(out)
+    })
+}
+
+fn checked(name: &str) -> Result<(), String> {
+    if commonty_storage::client::safe_name(name.as_bytes()) && tree::shows(name) {
+        Ok(())
+    } else {
+        Err(format!("not a usable name: {name}"))
+    }
 }
 
 impl Device {
-    pub fn drive(&self, action: Action) -> Result<Value, String> {
+    pub fn drive(&self, app: &tauri::AppHandle, action: Action) -> Result<Value, String> {
+        // the notes need no unlock: names only, held in memory
         match action {
+            Action::Notes => return Ok(crate::drive_notes::view()),
+            Action::Status => return Ok(crate::drive_notes::status(self, status(self))),
+            Action::Answer { answer, space, name } => return crate::drive_notes::answer(app, &answer, space, name),
+            _ => {}
+        }
+        let (t, space) = tree(self)?;
+        match action {
+            Action::Notes | Action::Answer { .. } | Action::Status => Ok(Value::Null),
             Action::Kept => {
-                let (t, _) = tree(self)?;
-                with_cache(self, |c| kept(self, &t, c), false)
+                let mut v = with_cache(self, |c| kept(self, &t, c), false)?;
+                v["folders"] = json!(own_folders(self, &space)?);
+                Ok(v)
+            }
+            Action::Rename { name, to, folder } => {
+                checked(&to)?;
+                own_write(self, &space, |c| if folder { c.rename_folder(&name, &to).map(|_| ()) } else { c.rename(&name, &to).map(|_| ()) })?;
+                // its pin and what is kept of it follow
+                let (from, into) = (id_of(&space, &name, folder), id_of(&space, &to, folder));
+                with_cache(self, |c| c.renamed(&from, &into), true)?;
+                Ok(Value::Null)
+            }
+            Action::Delete { name, folder } => {
+                own_write(self, &space, |c| if folder { c.delete_folder(&name).map(|_| ()) } else { c.delete(&name) })?;
+                Ok(Value::Null)
+            }
+            Action::NewFolder { name } => {
+                checked(&name)?;
+                own_write(self, &space, |c| c.make_folder(&name).map(|_| ()))?;
+                Ok(Value::Null)
+            }
+            Action::Trash => {
+                if space.is_some() {
+                    return Ok(json!([]));
+                }
+                self.with_client(|c| {
+                    Ok(json!(c.deleted().into_iter().filter(|l| tree::shows(&l.name))
+                        .map(|l| json!({ "name": l.name, "size": l.size, "time": l.time })).collect::<Vec<_>>()))
+                })
+            }
+            Action::PutBack { name } => {
+                let version = self.with_client(|c| c.deleted().into_iter().find(|l| l.name == name).map(|l| l.version).ok_or_else(|| "not in Trash".to_string()))?;
+                own_write(self, &space, |c| c.restore(&name, version).map(|_| ()))?;
+                Ok(Value::Null)
             }
             Action::Keep { name, folder, on } => {
-                let (t, space) = tree(self)?;
                 let id = id_of(&space, &name, folder);
                 if t.get(&id).is_none() {
                     return Err("no such file".into());
@@ -289,22 +407,21 @@ impl Device {
                 with_cache(
                     self,
                     |c| {
+                        // a pin that does not fit says how much is kept and free
                         if on {
-                            c.pin(&t, &id, room).map_err(|e| e.to_string())?;
+                            if let Err(no) = c.pin(&t, &id, room) {
+                                let mut v = kept(self, &t, c);
+                                v["noRoom"] = json!({ "kept": no.pinned, "free": no.free, "needed": no.needed });
+                                return v;
+                            }
                         } else {
                             c.unpin(&t, &id);
                         }
-                        Ok::<_, String>(kept(self, &t, c))
+                        kept(self, &t, c)
                     },
                     true,
-                )?
+                )
             }
-            #[cfg(target_os = "linux")]
-            Action::Status => Ok(linux::status(self)),
-            #[cfg(target_os = "linux")]
-            Action::Answer { program, delete, upto } => linux::answer(&program, delete, upto),
-            #[cfg(not(target_os = "linux"))]
-            Action::Status | Action::Answer { .. } => Ok(json!({ "on": self.settings().drive, "mounted": false })),
         }
     }
 }

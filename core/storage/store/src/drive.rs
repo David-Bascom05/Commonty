@@ -231,6 +231,34 @@ impl Client {
             .collect()
     }
 
+    /// Trash: each file whose name's newest version is a deletion, as it was
+    /// just before (its version, for `restore`), the time it went in `time`,
+    /// newest first. A rename's old name is not in it: its bytes moved on.
+    pub fn deleted(&self) -> Vec<Listed> {
+        let idx = &self.cat.index;
+        let moved: BTreeSet<VersionId> = idx.versions.iter().filter(|v| !v.deleted).filter_map(|v| v.parent).collect();
+        let by_id: BTreeMap<VersionId, &Version> = idx.versions.iter().map(|v| (v.id, v)).collect();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < idx.versions.len() {
+            let path = &idx.versions[at].path;
+            let end = at + idx.versions[at..].partition_point(|v| v.path == *path);
+            at = end;
+            if is_folder_entry(path) {
+                continue;
+            }
+            let name = String::from_utf8_lossy(path).into_owned();
+            let Some(head) = self.head_of(&name).filter(|h| h.deleted) else { continue };
+            let Some(was) = head.parent.and_then(|p| by_id.get(&p)).filter(|w| !w.deleted && w.path == *path) else { continue };
+            if moved.contains(&was.id) {
+                continue;
+            }
+            out.push(Listed { name: name.clone(), path: name, version: was.id, size: was.size, time: head.time, conflict: false });
+        }
+        out.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
     /// A folder deleted with everything in it, as one commit: each file and
     /// folder entry deleted as `delete` does, so each is kept in history and
     /// restorable (`restore`, and `make_folder` for the folder). How many.

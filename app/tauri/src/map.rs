@@ -20,13 +20,12 @@ pub const GLYPHS: &str = "glyphs.pack";
 /// page can open, and only by asking for this one
 pub const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
 // the one folder both files' chunks are kept in, so together they stay
-// within the device's recently viewed cap (Settings, cacheMb)
+// within the device's space for recent things (recent.rs)
 const CACHE_DIR: &str = "cache";
 
-// one budget with Photos' and Movies' recent pictures: what they hold is
-// the map's less
+// one budget for recent things (recent.rs): what the others hold is the map's less
 fn cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::movies::recent_held(device)).saturating_sub(crate::git::held(device)).saturating_sub(crate::games_covers::held(device)).saturating_sub(crate::drive::recent_held(device))
+    crate::recent::share(device, crate::recent::Who::Map)
 }
 
 /// What the map's cache holds on this device, in bytes.

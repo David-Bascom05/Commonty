@@ -146,9 +146,8 @@ pub fn set_setting(
     if name.starts_with("crash") {
         crate::crash::set(&settings);
     }
-    // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
-    if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); crate::games_covers::recap(&device); }
-    if name == "driveCacheMb" { crate::drive::recap(&device); }
+    // one budget for recent things: the drive's files, Photos' and Movies' pictures, the map's tiles and Git's copies
+    if name == "recentMb" { crate::recent::recap(&device); }
     if name == "drive" { crate::drive::switched(&device); }
     Ok(settings)
 }
@@ -393,9 +392,9 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
 /// The Files drive (docs/design/files-drive.md): what is kept on this
 /// device, and "Keep on this device" on a file or folder
 #[tauri::command(async)]
-pub fn drive(device: State<'_, Device>, action: crate::drive::Action) -> Result<serde_json::Value, String> {
+pub fn drive(app: tauri::AppHandle, device: State<'_, Device>, action: crate::drive::Action) -> Result<serde_json::Value, String> {
     device.activity();
-    device.drive(action)
+    device.drive(&app, action)
 }
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that

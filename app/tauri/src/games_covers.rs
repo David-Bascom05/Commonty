@@ -1,7 +1,7 @@
 //! Games' covers (games.md, The Games screen): each game's Steam library
 //! cover, fetched here when the page first shows it, never by the page, and
-//! kept on this device within the recently viewed budget (Settings, cacheMb)
-//! with Photos', Movies', the map's and Git's, least recently used first.
+//! kept on this device within the space for recent things (recent.rs)
+//! with the drive's, Photos', Movies', the map's and Git's, least recently used first.
 //! Served to the page through `photo:` as `games/gc/<store id>`.
 use crate::device::Device;
 use std::collections::HashMap;
@@ -25,14 +25,9 @@ pub(crate) fn held(device: &Device) -> u64 {
     std::fs::read_dir(dir(device)).map_or(0, |d| d.filter_map(|e| e.ok()?.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
 }
 
-// the budget less what the others hold
+// one budget for recent things (recent.rs): what the others hold is the covers' less
 fn cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20)
-        .saturating_sub(crate::photos::recent_held(device))
-        .saturating_sub(crate::movies::recent_held(device))
-        .saturating_sub(crate::map::held(device))
-        .saturating_sub(crate::git::held(device))
-        .saturating_sub(crate::drive::recent_held(device))
+    crate::recent::share(device, crate::recent::Who::Games)
 }
 
 /// "Keep recently viewed" changed: the covers kept follow.

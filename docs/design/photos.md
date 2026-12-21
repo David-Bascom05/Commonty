@@ -275,9 +275,10 @@ way.
   the tiles, each a range of 4 MiB chunks fetched from the boxes, checked
   against the signed record, and kept in a cache on the device sealed with
   its own key, so the places looked at are not readable from its disk. The
-  tiles and glyphs share one cache within the device's recently viewed cap
-  (Settings, Keep recently viewed: 200 MB unless the person changes it),
-  least recently used first; nothing more of the map is kept.
+  tiles and glyphs share one cache within the device's space for recent
+  things (Settings, This device, Space for recent things: 5 GB or a tenth of
+  the disk unless the person changes it), least recently used first;
+  nothing more of the map is kept.
 - `photo:` serves the tiles to the page (`app/tauri/src/map.rs`,
   `core/photos/store/src/pmtiles.rs`); MapLibre GL JS, vendored and pinned,
   draws them with a Protomaps style in the app's palette, with no sprite
@@ -552,18 +553,22 @@ Storage     sealed bundles until they are Stored on the boxes     no other copy
 WebKit      disk cache                                            cut past 100 MB
 Files, Mail read through storage; nothing kept beside it          none
 Drive       pins ("Keep on this device"), sealed                  small
-            files opened lately: Linux, sealed chunks by name     Keep recently opened files
-            in the storage folder (others: each system's layer)   (one budget with the above)
+            files opened lately: Linux, sealed chunks by name     recent cache
+            in the storage folder (others: each system's layer)
             pinned files: Linux, the same sealed chunks           the person's choice
             files being saved: sealed scratches, then sealed      until committed
             staged saves (storage's staging)
-Git         mirrors of the person's own repositories opened here  not capped yet
+Git         mirrors of the person's own repositories opened here  recent cache
 ```
 
-The recent cache is one budget, "Keep recently viewed" (200 MB by default,
-0 allowed), shared by Photos, Movies, the map, Games' covers, Git's mirrors
-and the drive's recently opened files: each counts what the others hold now
-(the drive's through `Cache::set_others`; pinned files count against none). Storage's cache keeps a
+The recent cache is one budget, "Space for recent things" (Settings, This
+device; 5 GB or a tenth of the disk, whichever is smaller, until the person
+chooses; 0 allowed), shared by the drive's files, Photos, Movies, the map
+and Git's mirrors, each taking what the others leave (app/tauri/src/
+recent.rs; the drive's through `Cache::set_others`). Files kept on this
+device (pinned) never count against it. It replaced "Keep recently viewed"
+(David, 2026-12-20): a device where the person had chosen that keeps the
+choice; one still at its old 200 MB default takes the new default. Storage's cache keeps a
 bundle only until every piece of it is on a box that holds it now
 (`Cached::stored_safely`); the uploader lets it go then, and a one-time
 pass does the same for bundles stored before (David's 21 GB). A bundle not

@@ -78,6 +78,8 @@ mod walk_computers;
 mod walk_crash;
 mod computers;
 mod drive;
+mod drive_notes;
+mod recent;
 mod images;
 mod walk_movies;
 

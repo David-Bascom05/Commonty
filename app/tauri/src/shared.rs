@@ -294,7 +294,7 @@ impl Device {
         for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
             let id = namespace.thing.clone();
             files.extend(self.with_shared(namespace, false, |content| Ok(content.entries().into_iter().map(|entry| {
-                commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time }
+                commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time, conflict: false }
             }).collect::<Vec<_>>()))?);
         }
         Ok(files)
