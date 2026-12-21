@@ -3,7 +3,7 @@ use crate::config::{place_for, place_id, BoxConfig};
 use crate::remote::{RemoteStore, Route};
 use crate::removed::{Removed, UsersLog};
 use crate::wire::{hex, now, Key, MOST_FRAME};
-use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
+use commonty_storage::account::{Account, Temporary, ACCOUNT, ACCOUNT_HEAD};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::boxes::Scoped;
 use commonty_storage::keys::Signers;
@@ -852,21 +852,38 @@ fn spaces_checked(store: &dyn PieceStore) -> std::io::Result<Vec<Key>> {
 // store never held an account of that owner. A store that took one (its
 // head is kept) but has no valid chain now takes nobody: never the first
 // root back, which may be a replaced recovery key
+// A temporary device whose time is up is refused by this machine's clock
 pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
+    let (s, t) = held_signers(store, owner);
+    live(&s, &t, crate::wire::now())
+}
+
+// the same before the clock is asked, with the temporary devices to ask it of
+pub fn held_signers(store: &dyn PieceStore, owner: &Key) -> (Signers, Vec<Temporary>) {
     let held = store
         .get(ACCOUNT)
         .ok()
         .and_then(|b| Account::decode(&b).ok())
         .filter(|a| a.owner == *owner && a.valid());
     match held {
-        Some(a) => a.signers(),
-        None if store.exists(ACCOUNT_HEAD).unwrap_or(true) => Signers {
-            owner: *owner,
-            root: None,
-            devices: vec![],
-        },
-        None => Signers::root(*owner),
+        Some(a) => (a.signers(), a.temporary().to_vec()),
+        None if store.exists(ACCOUNT_HEAD).unwrap_or(true) => (
+            Signers {
+                owner: *owner,
+                root: None,
+                devices: vec![],
+            },
+            vec![],
+        ),
+        None => (Signers::root(*owner), vec![]),
     }
+}
+
+// `s` at `now`: less the temporary devices of `t` whose time is up
+pub fn live(s: &Signers, t: &[Temporary], now: u64) -> Signers {
+    let mut s = s.clone();
+    s.devices.retain(|d| !t.iter().any(|x| x.sign == *d && x.until <= now));
+    s
 }
 
 pub fn describe(r: &Report) -> String {

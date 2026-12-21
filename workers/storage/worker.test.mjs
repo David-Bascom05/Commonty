@@ -7,11 +7,12 @@ import { feedChallenge, feedConnecting, feedSocketMessage } from './worker.js';
 import worker, {
   Storage,
   accountDevices, addressTag, houseOf, UNKNOWN_HOME, decodeAccount, bindingMessage, boxMessage, homeMessage, locate, regionOf, seeBox, whereMessage, blake3, checkSpot, placeId, decodeKeep, decodeStripe, hex, keepValid, join, openAnswer, OP, parseLease, peekRequest, sealRequest, stripeValid, unhex, REMOVED_CONTEXT, ROOTS_CONTEXT, POLICY_CONTEXT, policyAllows, usersPolicy, accountCheck, pinnedOf, replacesAccount, smallOrder, verify, canonical,
-  diskPlace, diskPlaces, MAX_DISKS,
+  diskPlace, diskPlaces, MAX_DISKS, temporaryFresh, temporaryOk,
 } from './worker.js';
 
-// bytes the Rust side made (storage/net/examples/fixture.rs)
+// bytes the Rust side made (storage/net/examples/fixture.rs, temporary_fixture.rs)
 const fixture = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)));
+const temporaryFixture = JSON.parse(readFileSync(new URL('./fixture-temporary.json', import.meta.url)));
 
 let clock = Date.now();
 Date.now = () => clock;
@@ -2577,4 +2578,27 @@ test('a chain from a checkpoint stands only on a root already trusted', async ()
   let changed = null;
   try { changed = decodeAccount(bytes); } catch { changed = null; }
   assert.equal(changed === null || (await accountCheck(changed, owner)) === null, true);
+});
+
+// A temporary device (the Commonty USB): read from the chain with the time it
+// goes, taken for a day at most from this Worker's clock, and no link can make
+// it last or longer (storage/store/src/account.rs, temporary_ok)
+test('a temporary device is in for a day and no longer', async () => {
+  const t = temporaryFixture;
+  const acc = decodeAccount(unhex(t.account));
+  const checked = await accountCheck(acc, t.owner);
+  assert.deepEqual(checked.temporary, [{ sign: t.usb, until: t.until }]);
+  assert.ok(checked.devices.includes(t.usb));
+  assert.equal(temporaryFresh(acc, t.until - 24 * 3600), true);
+  assert.equal(temporaryFresh(acc, t.until - 24 * 3600 - 601), false);
+  // a link after that keeps what the one before said is a chain; one that
+  // drops it, or gives a longer day, is not; nor does the device sign one
+  // taking anyone but itself away
+  const last = acc.links[acc.links.length - 1];
+  const laptop = hex(last.signer);
+  assert.equal(temporaryOk(last, { ...last }, laptop), true);
+  assert.equal(temporaryOk(last, { ...last, temporary: [] }, laptop), false);
+  assert.equal(temporaryOk(last, { ...last, temporary: [{ sign: t.usb, until: t.until + 1 }] }, laptop), false);
+  assert.equal(temporaryOk(last, { ...last, devices: [t.usb], temporary: last.temporary }, t.usb), false);
+  assert.equal(temporaryOk(last, { ...last, devices: last.devices.filter((d) => d !== t.usb), temporary: [] }, t.usb), true);
 });

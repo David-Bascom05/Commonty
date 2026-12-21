@@ -16,7 +16,7 @@ pub use backup::{
     BackupEntry, BackupId, BackupRecord, BackupSize, Check, Estimate, ReadBack, Session, SessionId,
     BACKUPS, RECENTLY_DELETED, SESSION_LAPSE,
 };
-use crate::account::{newer_anchored, Account, Member, ACCOUNT};
+use crate::account::{newer_anchored, Account, Member, Temporary, ACCOUNT, TEMPORARY_LIFE};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
 const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
@@ -1659,6 +1659,48 @@ impl Client {
         if d == self.cat.device {
             return Err(Error::Refused("a device cannot revoke itself".into()));
         }
+        self.take_out(d, name)
+    }
+
+    // A temporary device (the Commonty USB) takes itself out when its work is
+    // done, at a new generation sealed to the devices left
+    pub fn leave(&mut self) -> Result<RevokeReport, Error> {
+        self.refresh_account()?;
+        let me = self.device.public();
+        if !self.account.temporary().iter().any(|t| t.sign == me) {
+            return Err(Error::Refused("only a temporary device takes itself out".into()));
+        }
+        let d = self
+            .account
+            .member(&me)
+            .map(|m| m.id)
+            .ok_or_else(|| Error::NotFound("this device among the account's devices".into()))?;
+        self.take_out(d, "this device")
+    }
+
+    // Temporary devices whose time is up by this device's clock, taken out
+    // of the chain by a lasting device of the owner's at its sync (boxes
+    // refuse them already by their own clocks)
+    fn sign_out_expired(&mut self) -> Result<(), Error> {
+        let me = self.device.public();
+        if self.account.member(&me).is_none() || self.account.temporary().iter().any(|t| t.sign == me) {
+            return Ok(());
+        }
+        let now = self.now();
+        let gone: Vec<u64> = self
+            .account
+            .devices()
+            .iter()
+            .filter(|m| self.account.expired(&m.sign, now))
+            .map(|m| m.id)
+            .collect();
+        for d in gone {
+            self.take_out(d, "an expired temporary device")?;
+        }
+        Ok(())
+    }
+
+    fn take_out(&mut self, d: u64, name: &str) -> Result<RevokeReport, Error> {
         let gone = self
             .account
             .devices()
@@ -2189,6 +2231,25 @@ impl Client {
         code: &str,
         mailbox: Option<Arc<dyn PieceStore>>,
     ) -> Result<Approved, Error> {
+        self.approve_as(code, mailbox, false)
+    }
+
+    // The same for a temporary device (the Commonty USB): in for a day at
+    // most, by this device's clock, and never granting anything
+    pub fn approve_temporary(
+        &mut self,
+        code: &str,
+        mailbox: Option<Arc<dyn PieceStore>>,
+    ) -> Result<Approved, Error> {
+        self.approve_as(code, mailbox, true)
+    }
+
+    fn approve_as(
+        &mut self,
+        code: &str,
+        mailbox: Option<Arc<dyn PieceStore>>,
+        temporary: bool,
+    ) -> Result<Approved, Error> {
         let secret = parse_join_code(code)?;
         self.refresh_account()?;
         let tag = join_key(&secret, JOIN_TAG);
@@ -2236,12 +2297,18 @@ impl Client {
                     sign: req.sign,
                     seal: req.public,
                 });
+                let added: Vec<Temporary> = if temporary {
+                    vec![Temporary { sign: req.sign, until: self.now().saturating_add(TEMPORARY_LIFE) }]
+                } else {
+                    vec![]
+                };
                 let before = self.account.clone();
-                self.account.append(
+                self.account.append_temporary(
                     self.device.as_ref(),
                     g,
                     recovery,
                     devices,
+                    &added,
                     &keys,
                     None,
                     &[req.public],
@@ -4829,6 +4896,9 @@ impl Client {
         self.refresh_account()?;
         // the owner's home pins, from another of their devices
         self.adopt_home_pins();
+        // tried again at every sync until a box takes it; boxes refuse an
+        // expired device by their own clocks meanwhile
+        let _ = self.sign_out_expired();
         if self.resync || self.dir.join("resync").exists() {
             // records signed again by this device, and what boxes hold read
             // anew (a branch's records count no more); nothing re-encrypted

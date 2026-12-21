@@ -958,3 +958,47 @@ in
   # boxes taking a release in order, through the alerts service's own code
   rollout = fromEnrolled "updates" "rollout" [ ./updates/releases.py ];
 }
+# the Commonty USB (os/installer/usb; docs/design/device-backups.md, The Commonty USB)
+// pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") (
+  let
+    usb = self.packages.${pkgs.stdenv.hostPlatform.system}.commonty-usb;
+    ovmf = pkgs.OVMFFull.fd;
+  in
+  {
+    # nothing of anyone's on it: every file of the stick and of its store read
+    usb-secrets =
+      pkgs.runCommand "usb-secrets"
+        {
+          nativeBuildInputs = [
+            pkgs.mtools
+            pkgs.squashfsTools
+            pkgs.python3
+          ];
+        }
+        ''
+          mkdir stick store
+          export MTOOLS_SKIP_CHECK=1
+          mcopy -s -n -i ${usb}/commonty-usb.img@@1M ::/ stick/
+          unsquashfs -q -d store/nix/store stick/nix-store.squashfs
+          python3 -I ${./usb/no_secret.py} stick store ${../fleet}
+          touch $out
+        '';
+    # starts with Secure Boot on (Microsoft's keys enrolled) and off, from a
+    # USB port, shows the restore screen and leaves the stick as it was
+    usb-vm =
+      pkgs.runCommand "usb-vm"
+        {
+          nativeBuildInputs = [ pkgs.python3 ];
+          requiredSystemFeatures = [ "kvm" ];
+        }
+        ''
+          for sb in on off; do
+            mkdir $sb
+            if [ $sb = on ]; then vars=${ovmf}/FV/OVMF_VARS.ms.fd; else vars=${ovmf}/FV/OVMF_VARS.fd; fi
+            python3 -I ${./usb/boot.py} ${usb}/commonty-usb.img ${pkgs.qemu_kvm}/bin/qemu-system-x86_64 \
+              ${ovmf}/FV/OVMF_CODE.ms.fd $vars $sb $PWD/$sb
+          done
+          touch $out
+        '';
+  }
+)

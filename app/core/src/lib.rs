@@ -16,3 +16,4 @@ pub mod settings;
 pub mod spam;
 pub mod sync;
 pub mod update;
+pub mod usb;

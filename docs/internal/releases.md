@@ -464,6 +464,32 @@ does not run there), and hands it to the system's installer, which asks the
 person to confirm and refuses an APK signed with another APK key or older
 than what is installed.
 
+## The Commonty USB
+
+The restore stick's image goes with an app release, and `usb.json` beside
+`app.json` names it (docs/design/device-backups.md, Making one). Not
+published yet; when it is:
+
+1. `nix build .#commonty-usb` on the release's commit:
+   `result/commonty-usb.img` and its SHA-256 beside it.
+2. Upload the image to `app-v0.N` as `commonty-usb-0.N.img`.
+3. Write `usb.json` (`app/core/src/usb.rs`, `UsbIndex::new`; one line each
+   here):
+
+   ```
+   { "kind": "usb", "version": "0.N", "tag": "app-v0.N",
+     "base": "https://github.com/David-Bascom05/Commonty/releases/download/app-v0.N",
+     "file": "commonty-usb-0.N.img", "size": <bytes>, "sha256": "<hex>" }
+   ```
+
+4. Sign it offline with the update key as `app.json` is, and upload it to
+   `index`, the file first and `usb.json.sig` second.
+
+The app takes the image only if `usb.json` is signed with the update key,
+names exactly that tag, file and address of this repository, and the bytes
+it downloads, writes and reads back from the stick have that size and
+SHA-256.
+
 ## The move away from "latest"
 
 Boxes on an agent from before the index (home1 today) read

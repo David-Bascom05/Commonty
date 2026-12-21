@@ -72,6 +72,21 @@ pub struct Checkpoint {
     pub archive: Vec<u8>,
 }
 
+// A temporary device of a link (the Commonty USB, docs/design/device-backups.md,
+// Signing in on a blank machine) and the time it goes: from then on boxes and
+// the storage Worker refuse it by their own clocks, and the owner's next device
+// to sync takes it out of the chain
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Temporary {
+    pub sign: Key,
+    pub until: u64,
+}
+
+// how long a temporary device is in, at most (accounts' TEMPORARY_LIFE)
+pub const TEMPORARY_LIFE: u64 = 24 * 3600;
+// a box's clock may be this far behind the device that added it
+pub const TEMPORARY_SKEW: u64 = 600;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub gen: u64,
@@ -90,6 +105,9 @@ pub struct Link {
     // the account reached home-loss protection: once one link says so the
     // chain does for good (Account::protected), whatever boxes a device reaches
     pub protected: bool,
+    // its temporary devices, sorted by key: each device it lists that a link
+    // before listed keeps what that link said of it
+    pub temporary: Vec<Temporary>,
     pub signature: [u8; 64],
 }
 
@@ -182,7 +200,19 @@ fn put_link_body(w: &mut Writer, l: &Link) {
     if l.protected {
         w.raw(PROTECTED);
     }
+    // its temporary devices, after that: a link without any is laid out as
+    // before temporary devices existed
+    if !l.temporary.is_empty() {
+        w.raw(TEMPORARY_TAG);
+        w.u64(l.temporary.len() as u64);
+        for t in &l.temporary {
+            w.raw(&t.sign);
+            w.u64(t.until);
+        }
+    }
 }
+
+const TEMPORARY_TAG: &[u8; 21] = b"commonty temporary v1";
 
 fn archive_aad(owner: &Key, gen: u64) -> Vec<u8> {
     let mut a = b"commonty generation archive ".to_vec();
@@ -266,7 +296,7 @@ impl Account {
     // a checkpoint says where it starts and each link's kind (CTYACCT2)
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
-        let v2 = self.start > 0 || self.links.iter().any(|l| l.checkpoint.is_some());
+        let v2 = self.start > 0 || self.links.iter().any(|l| l.checkpoint.is_some() || !l.temporary.is_empty());
         w.raw(if v2 { MAGIC2 } else { MAGIC });
         w.raw(&self.owner);
         if v2 {
@@ -276,7 +306,12 @@ impl Account {
         w.u64(self.links.len() as u64);
         for l in &self.links {
             if v2 {
-                let mut b = vec![u8::from(l.hand_over.is_some()) | (u8::from(l.checkpoint.is_some()) << 1) | (u8::from(l.protected) << 2)];
+                let mut b = vec![
+                    u8::from(l.hand_over.is_some())
+                        | (u8::from(l.checkpoint.is_some()) << 1)
+                        | (u8::from(l.protected) << 2)
+                        | (u8::from(!l.temporary.is_empty()) << 3),
+                ];
                 b.extend(link_bytes(l));
                 w.bytes(&b);
             } else {
@@ -305,10 +340,10 @@ impl Account {
             let b = r.bytes()?;
             links.push(if v2 {
                 let (kind, rest) = b.split_first().ok_or(Error::Corrupt("account link"))?;
-                if *kind > 7 {
+                if *kind > 15 {
                     return Err(Error::Corrupt("account link: kind"));
                 }
-                get_link_as(rest, kind & 1 == 1, kind & 2 == 2, kind & 4 == 4)?
+                get_link_as(rest, kind & 1 == 1, kind & 2 == 2, kind & 4 == 4, kind & 8 == 8)?
             } else {
                 get_link(b)?
             });
@@ -378,6 +413,84 @@ impl Account {
         }) && chain_ok(&self.first(), &self.core_links())
             && self.room_ok()
             && self.checkpoints_ok()
+            && self.temporary_ok()
+    }
+
+    // Temporary devices: each is one its link lists, once; a device a link
+    // before listed keeps what that link said of it (made neither lasting nor
+    // longer); a link a temporary device signs only takes itself away; and no
+    // temporary device witnesses a hand-over. So it grants nothing here either
+    fn temporary_ok(&self) -> bool {
+        let of = |l: &Link, k: &Key| l.temporary.iter().find(|t| t.sign == *k).map(|t| t.until);
+        for (i, l) in self.links.iter().enumerate() {
+            let listed: Vec<Key> = l.devices.iter().map(|d| d.sign).collect();
+            if l.temporary.windows(2).any(|w| w[0].sign >= w[1].sign)
+                || l.temporary.iter().any(|t| !listed.contains(&t.sign))
+            {
+                return false;
+            }
+            let Some(prev) = i.checked_sub(1).map(|j| &self.links[j]) else { continue };
+            if prev.devices.iter().any(|d| listed.contains(&d.sign) && of(prev, &d.sign) != of(l, &d.sign)) {
+                return false;
+            }
+            if of(prev, &l.signer).is_some() {
+                let rest: Vec<Key> = prev.devices.iter().map(|d| d.sign).filter(|k| *k != l.signer).collect();
+                let mut now = listed.clone();
+                now.sort();
+                let mut want = rest;
+                want.sort();
+                if now != want || l.hand_over.is_some() || l.checkpoint.is_some() {
+                    return false;
+                }
+            }
+            if l.hand_over.as_ref().is_some_and(|h| of(prev, &h.witness).is_some()) {
+                return false;
+            }
+        }
+        true
+    }
+
+    // the temporary devices of the newest link
+    pub fn temporary(&self) -> &[Temporary] {
+        self.last().map_or(&[], |l| &l.temporary)
+    }
+
+    // whether `sign` is a temporary device of the newest link whose time is
+    // up by `now`
+    pub fn expired(&self, sign: &Key, now: u64) -> bool {
+        self.temporary().iter().any(|t| t.sign == *sign && t.until <= now)
+    }
+
+    // who signs for the owner at `now`: its root and devices, less the
+    // temporary devices whose time is up
+    pub fn signers_at(&self, now: u64) -> Signers {
+        let mut s = self.signers();
+        s.devices.retain(|d| !self.expired(d, now));
+        s
+    }
+
+    // Whether a box whose clock says `now` takes the temporary devices the
+    // links after the first `held` add: none says it lasts past a day from
+    // now, give or take the clocks' difference
+    pub fn temporary_fresh(&self, held: usize, now: u64) -> bool {
+        let most = now.saturating_add(TEMPORARY_LIFE + TEMPORARY_SKEW);
+        self.links.iter().enumerate().skip(held).all(|(i, l)| {
+            let before: Vec<Key> = i
+                .checked_sub(1)
+                .map(|j| self.links[j].devices.iter().map(|d| d.sign).collect())
+                .unwrap_or_default();
+            l.temporary.iter().all(|t| before.contains(&t.sign) || t.until <= most)
+        })
+    }
+
+    // what `devices`, in a link after the newest, carry of the newest's
+    // temporary devices
+    fn carried(&self, devices: &[Member]) -> Vec<Temporary> {
+        self.temporary()
+            .iter()
+            .filter(|t| devices.iter().any(|d| d.sign == t.sign))
+            .copied()
+            .collect()
     }
 
     // Every checkpoint is the root's, carries the state the links before it
@@ -773,6 +886,23 @@ impl Account {
         prev: Option<&GenKeys>,
         fresh: &[Key],
     ) -> Result<(), Error> {
+        self.append_temporary(signer, gen, recovery, devices, &[], keys, prev, fresh)
+    }
+
+    // The same, with `added` temporary devices among the new ones; the
+    // temporary devices of the newest link still listed stay as they were
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_temporary(
+        &mut self,
+        signer: &dyn KeySigner,
+        gen: u64,
+        recovery: Key,
+        devices: Vec<Member>,
+        added: &[Temporary],
+        keys: &GenKeys,
+        prev: Option<&GenKeys>,
+        fresh: &[Key],
+    ) -> Result<(), Error> {
         let mut devices = devices;
         devices.sort_by_key(|d| d.sign);
         devices.dedup_by(|a, b| a.sign == b.sign);
@@ -799,6 +929,10 @@ impl Account {
             }
             _ => vec![],
         };
+        let mut temporary = self.carried(&devices);
+        let fresh: Vec<Temporary> = added.iter().filter(|t| temporary.iter().all(|c| c.sign != t.sign)).cloned().collect();
+        temporary.extend(fresh);
+        temporary.sort_by_key(|t| t.sign);
         let mut link = Link {
             gen,
             recovery,
@@ -809,6 +943,7 @@ impl Account {
             hand_over: None,
             checkpoint: None,
             protected: self.protected(),
+            temporary,
             signature: [0; 64],
         };
         link.signature = signer.sign(&self.signed(self.links.len(), &link));
@@ -837,6 +972,7 @@ impl Account {
             hand_over: None,
             checkpoint: None,
             protected: true,
+            temporary: last.temporary.clone(),
             signature: [0; 64],
         };
         link.signature = signer.sign(&self.signed(self.links.len(), &link));
@@ -927,6 +1063,7 @@ impl Account {
             })
             .collect::<Result<Vec<_>, Error>>()?;
         let prev = crypto::seal(&keys.wrap(), &prev_aad(&self.owner, gen), &prev.to_bytes())?;
+        let temporary = self.carried(&devices);
         let mut link = Link {
             gen,
             recovery: new_recovery,
@@ -942,6 +1079,7 @@ impl Account {
             }),
             checkpoint: None,
             protected: self.protected(),
+            temporary,
             signature: [0; 64],
         };
         let msg = self.signed(self.links.len(), &link);
@@ -1038,6 +1176,7 @@ impl Account {
             }),
             // a compacted chain keeps the mark: it starts from this link
             protected: self.protected(),
+            temporary: last.temporary.clone(),
             signature: [0; 64],
         };
         link.signature = root.sign(&self.signed(i, &link));
@@ -1151,11 +1290,11 @@ fn get_link(b: &[u8]) -> Result<Link, Error> {
 }
 
 // a link of a chain that says each link's kind
-fn get_link_as(b: &[u8], hand_over: bool, checkpoint: bool, protected: bool) -> Result<Link, Error> {
-    get_link_with(b, Some((hand_over, checkpoint, protected)))
+fn get_link_as(b: &[u8], hand_over: bool, checkpoint: bool, protected: bool, temporary: bool) -> Result<Link, Error> {
+    get_link_with(b, Some((hand_over, checkpoint, protected, temporary)))
 }
 
-fn get_link_with(b: &[u8], kind: Option<(bool, bool, bool)>) -> Result<Link, Error> {
+fn get_link_with(b: &[u8], kind: Option<(bool, bool, bool, bool)>) -> Result<Link, Error> {
     let mut r = Reader::new(b);
     let gen = r.u64()?;
     let recovery = r.hash()?;
@@ -1200,13 +1339,13 @@ fn get_link_with(b: &[u8], kind: Option<(bool, bool, bool)>) -> Result<Link, Err
     // witness, their signatures and the signature; with the kind said, a
     // checkpoint's state after the hand-over's keys; the protection mark last
     // (8 bytes), told by the kind or, without one, by the length
-    let (has_hand_over, has_checkpoint, protected) = match kind {
+    let (has_hand_over, has_checkpoint, protected, has_temporary) = match kind {
         Some(k) => k,
         None => match r.left() {
-            64 => (false, false, false),
-            72 => (false, false, true),
-            256 => (true, false, false),
-            264 => (true, false, true),
+            64 => (false, false, false, false),
+            72 => (false, false, true, false),
+            256 => (true, false, false, false),
+            264 => (true, false, true, false),
             _ => return Err(Error::Corrupt("account link")),
         },
     };
@@ -1241,6 +1380,19 @@ fn get_link_with(b: &[u8], kind: Option<(bool, bool, bool)>) -> Result<Link, Err
     };
     if protected && r.raw(PROTECTED.len())? != PROTECTED {
         return Err(Error::Corrupt("account link"));
+    }
+    let mut temporary = Vec::new();
+    if has_temporary {
+        if r.raw(TEMPORARY_TAG.len())? != TEMPORARY_TAG {
+            return Err(Error::Corrupt("account link: temporary devices"));
+        }
+        let n = r.count(40)?;
+        if n == 0 || n > MOST_DEVICES {
+            return Err(Error::Corrupt("account link: temporary devices"));
+        }
+        for _ in 0..n {
+            temporary.push(Temporary { sign: r.hash()?, until: r.u64()? });
+        }
     }
     let hand_over = match keys {
         None => None,
@@ -1277,6 +1429,7 @@ fn get_link_with(b: &[u8], kind: Option<(bool, bool, bool)>) -> Result<Link, Err
         hand_over,
         checkpoint,
         protected,
+        temporary,
         signature,
     })
 }
@@ -1477,6 +1630,7 @@ mod tests {
             hand_over: Some(HandOver { root: [3; 32], witness: [4; 32], proof: [5; 64], witnessed: [6; 64] }),
             checkpoint: None,
             protected: true,
+            temporary: vec![],
             signature: [8; 64],
         };
         let b = link_bytes(&l);
@@ -1763,6 +1917,7 @@ mod tests {
             hand_over: None,
             checkpoint: Some(cp),
             protected: false,
+            temporary: vec![],
             signature: [0; 64],
         };
         l.signature = KeySigner::sign(mallory.signer(), &forged.signed(0, &l));

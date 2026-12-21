@@ -87,6 +87,13 @@
         {
           # the app for Android, unsigned (app/android.nix)
           android-apk = android.release;
+          # the Commonty USB: restore, back up with nothing running, install a box
+          # (os/installer/usb; docs/design/device-backups.md, The Commonty USB)
+          commonty-usb =
+            (nixpkgs.lib.nixosSystem {
+              inherit system;
+              modules = [ ./os/installer/usb ];
+            }).config.system.build.commontyUsb;
           # after changing app/android's dependencies (app/android.nix)
           android-deps-update = android.depsUpdate;
         }

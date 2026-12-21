@@ -1460,6 +1460,67 @@ fn boxes_refuse_a_revoked_device() {
     assert_eq!(rescued.get("doc").unwrap(), data(200_000, 9));
 }
 
+// A temporary device (the Commonty USB) on real boxes: taken while its day
+// lasts by the box's own clock, refused once it is over whatever the device
+// says, taken out of the chain at the owner's next sync; and a chain that
+// keeps one for longer than a day is refused
+#[test]
+fn boxes_refuse_a_temporary_device_after_its_day() {
+    use commonty_storage::account::TEMPORARY_LIFE;
+    use commonty_storage::client::{finish_join_with, request_join, Access};
+    let w = World::new(2);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(100_000, 3)).unwrap();
+    laptop.sync().unwrap();
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let rec = commonty_storage::catalog::BoxRec {
+        place: place_id(&w.boxes[0].key.verifying_key().to_bytes()),
+        path: "net:box0".into(),
+        region: w.boxes[0].region.clone(),
+        home: w.boxes[0].home.clone(),
+        name: "box0".into(),
+    };
+    let now = commonty_storage_net::wire::now();
+    // approved by the laptop as if at `at`: in until a day after
+    let usb_at = |name: &str, at: u64, laptop: &mut Client| {
+        laptop.clock = Some(at);
+        let d = w.dir.path().join(name);
+        let stranger: Arc<dyn PieceStore> = Arc::new(w.remote(0, &key(63)));
+        let code = request_join(&d, name, stranger.clone(), &rec).unwrap();
+        let approved = laptop.approve_temporary(&code, None);
+        laptop.clock = None;
+        approved.map(|_| {
+            let reopen = |a: Access| Some(Arc::new(w.space(0, a.signer)) as Arc<dyn PieceStore>);
+            finish_join_with(&d, stranger, &reopen).unwrap().0
+        })
+    };
+    let mut fresh = usb_at("usb-fresh", now, &mut laptop).unwrap();
+    w.attach(&mut fresh);
+    fresh.sync().unwrap();
+    assert_eq!(fresh.get("doc").unwrap(), data(100_000, 3));
+    // added a day and ten seconds ago: over by the boxes' clocks
+    let old = usb_at("usb-old", now - TEMPORARY_LIFE - 10, &mut laptop).unwrap();
+    let owner = w.keys.owner();
+    for b in &w.boxes {
+        let s = b.server.signers(&owner);
+        assert!(s.accepts(&fresh.device_key().public()));
+        assert!(!s.accepts(&old.device_key().public()));
+        assert!(s.accepts(&laptop.device_key().public()));
+    }
+    let old_box = w.space(1, old.device_key());
+    assert!(old_box.list("stripes/").is_err());
+    assert!(old_box.put("pieces/ab/x", b"x").is_err());
+    assert!(w.space(1, fresh.device_key()).list("stripes/").is_ok());
+    // the laptop's next sync takes it out of the chain
+    laptop.sync().unwrap();
+    assert!(laptop.account().member(&old.device_key().public()).is_none());
+    assert!(laptop.account().member(&fresh.device_key().public()).is_some());
+    // a day from two days ahead: no box takes the chain
+    assert!(usb_at("usb-long", now + 2 * TEMPORARY_LIFE, &mut laptop).is_err());
+}
+
 // A box keeps two owners' files apart: each owner's records and pieces live
 // in its own space, checked against its own account; nothing one owner's
 // devices sign changes the other's; an owner the box does not serve is refused.

@@ -495,10 +495,14 @@ export async function keepValid(kp, signers) {
 // A chain with a checkpoint (CTYACCT2, docs/design/storage.md, Checkpoints)
 // says where it starts, the hash of the link before, and each link's kind
 // (1: a hand-over, 2: a checkpoint, which carries the state the rules need of
-// the links before it).
+// the links before it, 4: temporary devices, each with the time it goes).
 const MOST_EVER = 65536;
 const MOST_ARCHIVE = MOST_EVER * 104 + 40;
 const CHECKPOINT = 'commonty checkpoint v1';
+const TEMPORARY = 'commonty temporary v1';
+// storage/store/src/account.rs TEMPORARY_LIFE, TEMPORARY_SKEW
+const TEMPORARY_LIFE = 24 * 3600;
+const TEMPORARY_SKEW = 600;
 export function decodeAccount(bytes) {
   const r = new Reader(bytes);
   const magic = decoder.decode(r.raw(8));
@@ -515,7 +519,7 @@ export function decodeAccount(bytes) {
     let raw = r.bytes();
     let kind = null;
     if (v2) {
-      if (!raw.length || raw[0] > 7) throw new Error('account link: kind');
+      if (!raw.length || raw[0] > 15) throw new Error('account link: kind');
       kind = raw[0];
       raw = raw.subarray(1);
     }
@@ -574,6 +578,13 @@ export function decodeAccount(bytes) {
     }
     const protectedMark = kind === null ? left === 72 || left === 264 : (kind & 4) === 4;
     if (protectedMark && decoder.decode(l.raw(8)) !== 'PROTECT1') throw new Error('account link');
+    const temporary = [];
+    if (kind !== null && (kind & 8) === 8) {
+      if (decoder.decode(l.raw(TEMPORARY.length)) !== TEMPORARY) throw new Error('account link: temporary devices');
+      const c = l.u64();
+      if (c === 0 || c > 64 || c * 40 > raw.length) throw new Error('account link: temporary devices');
+      for (let j = 0; j < c; j += 1) temporary.push({ sign: hex(l.raw(32)), until: l.u64() });
+    }
     const body = raw.subarray(0, l.at);
     if (newRoot !== null) {
       proof = l.raw(64);
@@ -581,7 +592,7 @@ export function decodeAccount(bytes) {
     }
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint, protected: protectedMark });
+    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint, protected: protectedMark, temporary });
   }
   if (r.at !== bytes.length) throw new Error('account');
   // MOST_HAND_OVERS
@@ -794,6 +805,7 @@ export async function accountCheck(acc, owner, trusted = 0) {
           || roots.has(l.newRoot) || pastDevices.has(l.newRoot)) return null;
       } else if (l.recovery !== prev.recovery) return null;
     }
+    if (!temporaryOk(prev, l, signer)) return null;
     if (l.newRoot !== null) roots.add(l.newRoot);
     if (l.devices.some((d) => roots.has(d))) return null;
     const before = prev ? blake3(prev.raw) : (start > 0 ? acc.before : new Uint8Array(32));
@@ -821,7 +833,31 @@ export async function accountCheck(acc, owner, trusted = 0) {
     }
     prev = l;
   }
-  return { devices: prev.devices, root };
+  return { devices: prev.devices, root, temporary: prev.temporary };
+}
+
+// Temporary devices (storage/store/src/account.rs, temporary_ok): each one its
+// link lists, once and sorted; a device the link before listed keeps what it
+// said of it; a link a temporary device signs only takes itself away; no
+// temporary device witnesses a hand-over
+export function temporaryOk(prev, l, signer) {
+  const t = l.temporary ?? [];
+  if (!t.every((x, j) => l.devices.includes(x.sign) && (j === 0 || t[j - 1].sign < x.sign))) return false;
+  if (prev === null) return true;
+  const of = (link, k) => (link.temporary ?? []).find((x) => x.sign === k)?.until ?? null;
+  if (prev.devices.some((d) => l.devices.includes(d) && of(prev, d) !== of(l, d))) return false;
+  if (of(prev, signer) !== null) {
+    const want = prev.devices.filter((d) => d !== signer).sort().join(',');
+    if ([...l.devices].sort().join(',') !== want || l.newRoot !== null || l.checkpoint) return false;
+  }
+  return !(l.newRoot !== null && of(prev, l.witness) !== null);
+}
+
+// no temporary device a link adds is in past a day from `at`, give or take
+// the clocks' difference (account.rs, temporary_fresh)
+export function temporaryFresh(acc, at) {
+  const most = at + TEMPORARY_LIFE + TEMPORARY_SKEW;
+  return acc.links.every((l, i) => (l.temporary ?? []).every((x) => (i > 0 && acc.links[i - 1].devices.includes(x.sign)) || x.until <= most));
 }
 
 export async function accountDevices(acc, owner) {
@@ -1500,7 +1536,9 @@ export class Storage {
     // a root the users log has moved on from signs nothing here, even before
     // the hand-over reaches this Worker (an unreadable log changes nothing)
     const out = new Set((await this.rootRefused(owner, root)) ? [] : [root]);
-    if (stored) for (const d of stored.devices) out.add(d);
+    // a temporary device whose time is up by this Worker's clock is refused
+    const over = new Set((stored?.temporary ?? []).filter((x) => x.until <= now()).map((x) => x.sign));
+    if (stored) for (const d of stored.devices) if (!over.has(d)) out.add(d);
     return out;
   }
 
@@ -1544,6 +1582,7 @@ export class Storage {
     }
     const checked = await accountCheck(acc, owner, trusted);
     if (!checked) return text(403, 'not the owner\'s account');
+    if (!temporaryFresh(acc, now())) return text(403, 'a temporary device for longer than a day');
     // only at the root the users log holds for this account; the log
     // unreadable, an extension at the root already held (a revoke) is taken
     // unless the log is known to have moved on from it
@@ -1572,7 +1611,7 @@ export class Storage {
       if (mark(again) !== (stored?.mark ?? null)) {
         return text(409, 'the account here changed meanwhile: try again');
       }
-      await this.putAccount(owner, { bytes, hash, devices: checked.devices, root: checked.root }, again);
+      await this.putAccount(owner, { bytes, hash, devices: checked.devices, root: checked.root, temporary: checked.temporary }, again);
       return json({ ok: true });
     };
     const turn = (this.accountWrites ?? Promise.resolve()).then(write, write);
@@ -1621,7 +1660,7 @@ export class Storage {
       await this.storage.put(`${name}#${gen}:${parts}`, value.bytes.slice(at, at + ACCOUNT_PART));
       parts += 1;
     }
-    await this.storage.put(name, { devices: value.devices, root: value.root, hash: value.hash, gen, parts });
+    await this.storage.put(name, { devices: value.devices, root: value.root, hash: value.hash, gen, parts, temporary: value.temporary ?? [] });
     for (let i = 0; i < (before?.parts ?? 0); i += 1) await this.storage.delete(`${name}#${before.gen}:${i}`);
   }
 
