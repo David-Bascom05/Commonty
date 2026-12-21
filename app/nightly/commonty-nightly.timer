@@ -1,0 +1,13 @@
+# After the release workflow's last nightly slot (02:15 in New York) has had
+# time to build. Never on boot by itself (no OnBootSec); a missed morning runs
+# when the laptop wakes, and a run with no network exits 0 and waits for the next
+[Unit]
+Description=Commonty: the nightly app build, each morning
+
+[Timer]
+OnCalendar=*-*-* 06:30:00 America/New_York
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

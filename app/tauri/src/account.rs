@@ -175,6 +175,24 @@ impl Device {
         Ok(())
     }
 
+    /// Download everything is the closed account's alone (accounts.md,
+    /// Closing an account): the device asked for again first, then the
+    /// checked log must say closed and not yet expired
+    pub(crate) fn may_export_all(&self, pin: &Option<Zeroizing<String>>) -> Result<(), String> {
+        self.ask_again(pin)?;
+        self.require_closed()
+    }
+
+    pub(crate) fn require_closed(&self) -> Result<(), String> {
+        use commonty_accounts_worker::closing::Status;
+        let account = self.account_key()?;
+        match self.fresh_state()?.closed(&account) {
+            Status::Closed { .. } => Ok(()),
+            Status::Expired { .. } => Err("this account is erased: nothing in it can be downloaded".into()),
+            Status::Open => Err("downloading everything is for a closed account".into()),
+        }
+    }
+
     /// the users log, fetched and checked, kept for what status shows
     pub(crate) fn fresh_state(&self) -> Result<State, String> {
         let st = self.users()?.state()?;
@@ -323,6 +341,18 @@ impl Device {
                 by_me: Some(r.by) == me,
                 until: r.since.saturating_add(rules::WAIT),
             }),
+            closed: {
+                use commonty_accounts_worker::closing::Status;
+                let c = st.closed(&account);
+                match c {
+                    Status::Open => None,
+                    Status::Closed { since, .. } | Status::Expired { since, .. } => Some(commonty_app_core::commands::ClosedView {
+                        since,
+                        until: c.until().unwrap_or(since),
+                        expired: matches!(c, Status::Expired { .. }),
+                    }),
+                }
+            },
         })
     }
 
@@ -896,6 +926,8 @@ impl Device {
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
         crate::photos::keep_keys(&self.dir, &client, inner.lock.epoch());
         crate::movies::keep_keys(&self.dir, &client, inner.lock.epoch());
+        client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
+        self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         let epoch = inner.lock.epoch();
@@ -1293,6 +1325,8 @@ impl Device {
         }
         self.net.connect(&mut client);
         self.net.locate(&mut client);
+        // a closed or banned account only reads: the others' catalogs come in all the same
+        client.set_reading_only(!st.access(&account, commonty_accounts_core::policy::Purpose::ContentWrite, now()));
         client.sync().map_err(|e| e.to_string())?;
         if client.account().member(&device.public()).is_none() {
             return Err("no box was reached: the files come back once one is".into());
@@ -1437,13 +1471,31 @@ impl Device {
         Ok(())
     }
 
+    /// A change to the client: waited for at most WRITE_WAIT while a sync
+    /// has it (a sync hands it back between its steps), then BUSY. Reads
+    /// after it see it (reads.rs: a new copy)
     pub(crate) fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        let mut inner = self.client_inner()?;
+        self.client_change(Some(crate::reads::WRITE_WAIT), f)
+    }
+
+    /// The same for the device's own background work (the uploader, an
+    /// import), which waits as long as a sync takes
+    pub(crate) fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        self.client_change(None, f)
+    }
+
+    fn client_change<T>(&self, wait: Option<std::time::Duration>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let mut inner = self.client_inner(wait)?;
         let unlocked = inner.lock.is_unlocked();
-        match inner.client.as_mut() {
+        let epoch = inner.lock.epoch();
+        let out = match inner.client.as_mut() {
             Some(c) if unlocked => f(c),
-            _ => Err("locked".into()),
+            _ => return Err("locked".into()),
+        };
+        if let Some(c) = inner.client.as_ref() {
+            self.views.changed(c, epoch);
         }
+        out
     }
 
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {
@@ -1693,6 +1745,31 @@ impl Device {
                 self.ask_again(pin)?;
                 let root = Keys::from_recovery(recovery).map_err(|_| "that is not a recovery key: check it was typed as written")?;
                 self.with_client_mut(|c| c.renew_with_root(&root).map_err(|e| e.to_string()))?;
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::CloseAccount { recovery, pin } => {
+                self.ask_again(pin)?;
+                let root = Keys::from_recovery(recovery).map_err(|_| "that is not a recovery key: check it was typed as written")?;
+                let st = self.fresh_state()?;
+                let i = rules::find(&st.signin, &account).ok_or("that account has no ways in yet")?;
+                if st.signin.accounts[i].root != root.owner() {
+                    return Err("that is not this account's recovery key".into());
+                }
+                raced(|| users.close_account(&account, &Speak(root.signer())))?;
+                self.fresh_state()?;
+                Step {
+                    done: true,
+                    ..Step::default()
+                }
+            }
+            Manage::ExportAll { .. } => return Err("pick where to save everything in the app's dialog".into()),
+            Manage::RestoreAccount { pin } => {
+                self.ask_again(pin)?;
+                raced(|| users.restore_account(&account, &Speak(me.as_ref())))?;
+                self.fresh_state()?;
                 Step {
                     done: true,
                     ..Step::default()

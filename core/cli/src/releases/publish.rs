@@ -6,6 +6,7 @@ use super::approve::{self, Approve, Build};
 use super::github::Client;
 use anyhow::{bail, Context, Result};
 use commonty::release::{self, Release};
+use commonty::{admission, provenance, releaselog};
 use commonty::FLEET;
 use serde::Deserialize;
 use serde_json::Value;
@@ -46,6 +47,12 @@ pub struct Publish {
     /// Select a previously signed release instead of building (use rollback)
     #[arg(skip)]
     rollback_to: Option<PathBuf>,
+    /// Publish a release made before with --no-upload: its folder, which may
+    /// now hold its build provenance too (release.json.sigstore.json). It is
+    /// checked again first; nothing is built or signed but the index and the
+    /// release log's line
+    #[arg(long, conflicts_with_all = ["out", "no_upload", "store_paths", "urgent"])]
+    upload_from: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -82,6 +89,7 @@ pub fn rollback(args: &Rollback) -> Result<()> {
         urgent: true,
         store_paths: vec![],
         rollback_to: Some(args.target.clone()),
+        upload_from: None,
     })
 }
 
@@ -91,6 +99,21 @@ struct Fleet {
     release_sources: Vec<String>,
     release_caches: Vec<String>,
     release_keys: Vec<String>,
+    /// every release goes into the release log (shared/releaselog.rs)
+    #[serde(default)]
+    release_log: bool,
+    /// who may build a release CI's key signs (shared/provenance.rs)
+    #[serde(default)]
+    release_provenance: Option<provenance::Policy>,
+    #[serde(default)]
+    alerts_url: Option<String>,
+}
+
+impl Fleet {
+    fn signers(&self) -> String {
+        let ci = self.release_provenance.as_ref().map(|p| p.keys.clone()).unwrap_or_default();
+        release::allowed_signers_with(&self.release_keys, &ci)
+    }
 }
 
 /// owner/name, of an address GitHub serves a repository's newest release at
@@ -150,7 +173,7 @@ fn previous(fleet: &Fleet, work: &Path) -> Result<Option<PathBuf>> {
         bail!("fleet.json names nowhere releases are published (releaseSources)");
     };
     let signers = work.join("signers");
-    fs::write(&signers, release::allowed_signers(&fleet.release_keys))?;
+    fs::write(&signers, fleet.signers())?;
     let mut base = source.clone();
     let mut named = None;
     if release::indexed(source) {
@@ -442,6 +465,9 @@ pub fn run(args: &Publish) -> Result<()> {
     let work = home.join(".cache/commonty/releases").join(at.to_string());
     let out = args.out.clone().unwrap_or_else(|| work.join("files"));
     fs::create_dir_all(&work)?;
+    if let Some(from) = &args.upload_from {
+        return publish_dir(&fleet, args, from, &work);
+    }
     fs::create_dir_all(&out)?;
     if fs::read_dir(&out)?.next().is_some() {
         bail!("{} is not empty", out.display());
@@ -525,28 +551,152 @@ pub fn run(args: &Publish) -> Result<()> {
     }
     let signed: Release = serde_json::from_slice(&fs::read(out.join("release.json"))?)?;
     files(&fleet, &signed, &out, &work)?;
+    if args.no_upload || github(fleet.release_sources.first().context("no releaseSources")?).is_none() {
+        println!("release {} is in {}", signed.version(), out.display());
+        println!("publish it with: commonty release --key <key> --upload-from {}", out.display());
+        return Ok(());
+    }
+    publish_dir(&fleet, args, &out, &work)
+}
 
+/// The public half of `key`: a key file's, or the file itself when it is one
+fn public_half(key: &Path) -> Result<String> {
+    let text = fs::read_to_string(key).unwrap_or_default();
+    if text.starts_with("ssh-") || text.starts_with("ecdsa-") || text.starts_with("sk-") {
+        return Ok(text.trim().to_string());
+    }
+    output("ssh-keygen", &["-y", "-f", key.to_str().context("a path")?])
+}
+
+/// Upload a made release: its files, the release log's new line, then the
+/// index; then the admin is told (alerts). A release CI's key signed goes out
+/// only with build provenance that holds, as boxes will check it
+fn publish_dir(fleet: &Fleet, args: &Publish, out: &Path, work: &Path) -> Result<()> {
+    let signers = work.join("signers");
+    fs::write(&signers, fleet.signers())?;
+    let message = fs::read(out.join("release.json")).context("the folder holds no release.json")?;
+    let signed = release::verify(&message, &out.join("release.json.sig"), &signers)
+        .context("the folder's release is not signed by a release key")?;
+    let by = release::signed_as(&message, &out.join("release.json.sig"), &signers, release::NAMESPACE)?;
+    let public = public_half(&args.key)?;
+    let key_is_ci = fleet
+        .release_provenance
+        .as_ref()
+        .is_some_and(|p| p.keys.iter().any(|k| k.split_whitespace().take(2).eq(public.split_whitespace().take(2))));
+    if by == release::CI_SIGNER || key_is_ci {
+        let policy = fleet.release_provenance.as_ref().context("CI's key, and fleet.json has no releaseProvenance")?;
+        let bundle = fs::read(out.join(admission::PROVENANCE))
+            .context("a release signed with CI's key needs its build provenance beside it (release.json.sigstore.json)")?;
+        let digest: [u8; 32] = Sha256::digest(&message).into();
+        provenance::verify(&bundle, &digest, &signed.rev, policy).context("its build provenance does not hold: nothing is published")?;
+        println!("build provenance holds: {} on {} built {}", policy.workflow, policy.git_ref, signed.rev);
+    }
     let source = fleet.release_sources.first().context("no releaseSources")?;
-    let index = release::indexed(source)
-        .then(|| sign_index(source, &signed, &args.key, &work))
-        .transpose()?;
-    match github(source) {
-        Some(repo) if !args.no_upload => {
-            let github = Client::from_env()?;
-            upload(&github, repo, &signed, &out)?;
-            // only once the release is whole: the index is what boxes follow
-            if let Some(index) = &index {
-                upload_index(&github, repo, index)?;
-            }
-            println!("release {} is published", signed.version());
-        }
-        _ => {
-            println!("release {} is in {}", signed.version(), out.display());
-            if let Some(index) = &index {
-                println!("its index is {}", index.display());
-            }
+    let repo = github(source).context("releases are published to GitHub only")?;
+    let index = release::indexed(source).then(|| sign_index(source, &signed, &args.key, work)).transpose()?;
+    let github = Client::from_env()?;
+    upload(&github, repo, &signed, out)?;
+    if fleet.release_log {
+        let line = log_line(source, &signed, &message, &args.key, &signers, work)?;
+        if !line.is_empty() {
+            github.replace(repo, release::INDEX_TAG, &[line_file(work, &line)?])?;
+            println!("release {} is in the release log", signed.version());
         }
     }
+    // only once the release is whole: the index is what boxes follow
+    if let Some(index) = &index {
+        upload_index(&github, repo, index)?;
+    }
+    println!("release {} is published", signed.version());
+    if let Some(alerts) = &fleet.alerts_url {
+        // CI's release is announced with the release train's own GitHub token
+        let oidc = (by == release::CI_SIGNER || key_is_ci).then(github_token).transpose()?;
+        notice(alerts, out, oidc.as_deref()).context("the release is out, but the admin was not told")?;
+    }
+    Ok(())
+}
+
+/// The running workflow's GitHub OIDC token for the alerts service: never
+/// printed, never on a command line
+fn github_token() -> Result<String> {
+    let url = std::env::var("ACTIONS_ID_TOKEN_REQUEST_URL")
+        .context("CI's release is announced from the release train only (no GitHub token here)")?;
+    let bearer = std::env::var("ACTIONS_ID_TOKEN_REQUEST_TOKEN").context("no GitHub token request token")?;
+    let config = format!("header = \"Authorization: Bearer {bearer}\"\nurl = \"{url}&audience=commonty-alerts\"\n");
+    let mut curl = Command::new("curl")
+        .args(["--silent", "--show-error", "--fail", "--max-time", "30", "--config", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .context("running curl")?;
+    use std::io::Write as _;
+    curl.stdin.take().context("no stdin")?.write_all(config.as_bytes())?;
+    let out = curl.wait_with_output()?;
+    if !out.status.success() {
+        bail!("GitHub gave no token");
+    }
+    let answer: Value = serde_json::from_slice(&out.stdout).context("GitHub's token answer")?;
+    answer["value"].as_str().map(String::from).context("GitHub's answer holds no token")
+}
+
+/// The release log as published, checked, and the new line for this release
+fn log_line(source: &str, signed: &Release, message: &[u8], key: &Path, signers: &Path, work: &Path) -> Result<String> {
+    let file = work.join(releaselog::LOG);
+    let text = match fetch(&release::fresh(&admission::log_url(source)), &file)? {
+        200 => fs::read_to_string(&file)?,
+        404 => String::new(),
+        other => bail!("the release log answered {other}"),
+    };
+    let lines = releaselog::parse(&text)?;
+    releaselog::check_signatures(&lines, 0, signers, work)?;
+    let line = releaselog::append(&lines, signed.counter, message, &signed.rev, signed.created, key, work)?;
+    Ok(if line.is_empty() { line } else { text + &line })
+}
+
+fn line_file(work: &Path, text: &str) -> Result<PathBuf> {
+    let dir = work.join("log");
+    fs::create_dir_all(&dir)?;
+    let file = dir.join(releaselog::LOG);
+    fs::write(&file, text)?;
+    Ok(file)
+}
+
+/// The alerts service mails the admin once for each release it is shown,
+/// signed, before any box's window (workers/alerts, /v1/release)
+fn notice(alerts: &str, out: &Path, oidc: Option<&str>) -> Result<()> {
+    let mut body = serde_json::json!({
+        "release": fs::read_to_string(out.join("release.json"))?,
+        "signature": fs::read_to_string(out.join("release.json.sig"))?,
+    });
+    if let Some(token) = oidc {
+        body["oidc"] = token.into();
+    }
+    // the token is in it: a file only this user reads, beside the release
+    let file = out.parent().unwrap_or(out).join("notice.json");
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = fs::remove_file(&file);
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&file)?
+            .write_all(body.to_string().as_bytes())?;
+    }
+    let code = output(
+        "curl",
+        &[
+            "--silent", "--show-error", "--max-time", "60", "--output", "/dev/null",
+            "--write-out", "%{http_code}", "--header", "Content-Type: application/json",
+            "--data-binary", &format!("@{}", file.display()), &format!("{alerts}/v1/release"),
+        ],
+    )?;
+    let _ = fs::remove_file(&file);
+    if code != "200" {
+        bail!("{alerts}/v1/release answered {code}");
+    }
+    println!("the admin is told of the release");
     Ok(())
 }
 

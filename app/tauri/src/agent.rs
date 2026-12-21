@@ -367,19 +367,22 @@ impl agent_kept::Keep for AppKeep<'_> {
     // does not lower it; only a definite not-found is none
     fn stored(&self) -> Result<Option<u64>, String> {
         let name = self.name()?;
-        self.0.state::<Device>().with_client(|c| match c.resolve(&name) {
-            Ok(_) => {
-                let b = c.get(&name).map_err(|e| e.to_string())?;
-                String::from_utf8_lossy(&b).trim().parse().map(Some).map_err(|_| "a damaged generation".to_string())
-            }
-            Err(commonty_storage::Error::NotFound(_)) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        })
+        // from this device (a kept small file), never waiting on a sync
+        let device = self.0.state::<Device>();
+        if !device.file_exists(&name)? {
+            return Ok(None);
+        }
+        let b = device.get_file(&name)?;
+        String::from_utf8_lossy(&b).trim().parse().map(Some).map_err(|_| "a damaged generation".to_string())
     }
 
     fn raise(&self) -> Result<u64, String> {
         let name = self.name()?;
         let next = self.stored()?.unwrap_or(0).checked_add(1).ok_or("no generation left")?;
+        // a security counter: into the catalog on the disk before it is
+        // used (the caller rotates the key only after this returns), never
+        // the inbox a save during a sync goes to; while a sync has the
+        // client, waited for one step at most, else refused
         self.0.state::<Device>().with_client_mut(|c| {
             c.put(&name, next.to_string().as_bytes()).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())

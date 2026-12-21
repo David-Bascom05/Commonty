@@ -11,10 +11,16 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct SignedRelease {
     pub message: String,
     pub signature: String,
+    /// GitHub's build provenance for `message` (a Sigstore bundle), which a
+    /// release signed with CI's key needs (commonty_provenance)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize)]
 struct Release {
     counter: u64,
+    #[serde(default)]
+    rev: String,
     created: u64,
     boxes: BTreeMap<String, System>,
     #[serde(default)]
@@ -59,6 +65,7 @@ pub struct AdmittedContracts {
     pub contracts: Vec<ServiceContract>,
 }
 impl ReleaseState {
+    /// A release only people's keys may have signed
     pub fn admit(
         &mut self,
         keys: &[String],
@@ -67,24 +74,57 @@ impl ReleaseState {
         contract_bytes: &[u8],
         now: u64,
     ) -> Result<AdmittedContracts, String> {
+        self.admit_with(keys, None, signed, installed_box, contract_bytes, now)
+    }
+
+    /// `keys` are people's; a release CI's key signed (`ci`'s keys) is taken
+    /// only with build provenance that holds for exactly it, under `ci`
+    /// (docs/design/repository-ci.md): CI's key alone adopts nothing
+    pub fn admit_with(
+        &mut self,
+        keys: &[String],
+        ci: Option<&commonty_provenance::Policy>,
+        signed: &SignedRelease,
+        installed_box: &str,
+        contract_bytes: &[u8],
+        now: u64,
+    ) -> Result<AdmittedContracts, String> {
         if signed.message.len() > 1_000_000
             || signed.signature.len() > 16384
+            || signed.provenance.as_ref().is_some_and(|p| p.len() > 262_144)
             || contract_bytes.len() > 131072
             || keys.len() > 32
+            || ci.is_some_and(|c| c.keys.len() > 32)
         {
             return Err("release bounds".into());
         }
         let sig = ssh_key::SshSig::from_pem(signed.signature.trim())
             .map_err(|_| "release signature encoding")?;
-        if !keys.iter().any(|line| {
-            ssh_key::PublicKey::from_openssh(line).is_ok_and(|key| {
-                key.verify("commonty-release", signed.message.as_bytes(), &sig)
-                    .is_ok()
+        let signed_by = |keys: &[String]| {
+            keys.iter().any(|line| {
+                ssh_key::PublicKey::from_openssh(line).is_ok_and(|key| {
+                    key.verify("commonty-release", signed.message.as_bytes(), &sig)
+                        .is_ok()
+                })
             })
-        }) {
+        };
+        let by_ci = if signed_by(keys) {
+            None
+        } else if let Some(policy) = ci.filter(|c| signed_by(&c.keys)) {
+            Some(policy)
+        } else {
             return Err("not signed by pinned release authority".into());
-        }
+        };
         let release: Release = serde_json::from_str(&signed.message).map_err(|e| e.to_string())?;
+        if let Some(policy) = by_ci {
+            let bundle = signed
+                .provenance
+                .as_deref()
+                .ok_or("a release signed with CI's key, with no build provenance")?;
+            let artifact: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(signed.message.as_bytes()).into();
+            commonty_provenance::verify(bundle.as_bytes(), &artifact, &release.rev, policy)
+                .map_err(|e| format!("build provenance does not hold: {e:#}"))?;
+        }
         // each box's own floor: boxes take a release at their own pace, so
         // one box on a newer release never makes another's current one stale
         let floor = self.admitted.get(installed_box).map_or(0, |old| old.counter);

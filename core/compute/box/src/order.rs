@@ -44,12 +44,24 @@ pub enum Order {
         #[serde(default)]
         wipe: bool,
     },
-    /// to Trash: stopped, its disks kept aside until purged
-    Delete { id: String },
+    /// to Trash: stopped, its disks kept aside until purged. `closing`: its
+    /// owner closed their account, and the box notes when by signed time
+    /// (one in Trash already only notes it)
+    Delete {
+        id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closing: bool,
+    },
     /// back from Trash, stopped
     Restore { id: String },
-    /// gone for good: its disks, key and user freed
-    Purge { id: String },
+    /// gone for good: its disks, key and user freed. `closed`: a closed
+    /// account's, freed only once signed time is 90 days past the closing
+    /// delete (accounts.md, Closing an account)
+    Purge {
+        id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        closed: bool,
+    },
 }
 
 impl Order {
@@ -75,9 +87,9 @@ impl Order {
             | Order::Stop { id }
             | Order::SaveNow { id }
             | Order::Rebuild { id, .. }
-            | Order::Delete { id }
+            | Order::Delete { id, .. }
             | Order::Restore { id }
-            | Order::Purge { id } => id,
+            | Order::Purge { id, .. } => id,
         }
     }
 }
@@ -277,6 +289,6 @@ pub mod tests {
         assert_eq!((settings.name.as_str(), user.as_str(), settings.place), ("dev", "dana", Where::Any));
         assert_eq!(settings.networks[0].node, "dev.dana");
         assert_eq!(taken[1], Order::Start { id: "0123456789abcdef".into() });
-        assert_eq!(taken[2], Order::Delete { id: "0123456789abcdef".into() });
+        assert_eq!(taken[2], Order::Delete { id: "0123456789abcdef".into(), closing: false });
     }
 }
