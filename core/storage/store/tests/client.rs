@@ -1433,3 +1433,20 @@ fn a_save_past_the_allowance_is_refused_and_writes_nothing() {
     w.c.limit = None;
     w.c.put("b.bin", &data(3_000_000, 8)).unwrap();
 }
+
+// with retention, a deleted file's bytes are kept for their 90 days and still
+// count against a declared allowance: deleting does not make room to save past it
+#[test]
+fn deleted_files_still_count_against_the_allowance_while_retained() {
+    let mut w = world(3);
+    w.c.put("a.bin", &data(2_000_000, 21)).unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    let kept = w.c.kept_bytes();
+    w.c.limit = Some(kept + 500_000);
+    w.c.delete("a.bin").unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    assert_eq!(w.c.kept_bytes(), kept, "a deleted file's retained bytes left the count");
+    assert!(w.c.put("b.bin", &data(2_000_000, 22)).is_err(), "deleting made room past the allowance");
+}
