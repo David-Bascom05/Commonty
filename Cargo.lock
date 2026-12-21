@@ -1359,6 +1359,7 @@ dependencies = [
  "commonty-ci-client",
  "commonty-ci-workflow",
  "commonty-control-worker",
+ "commonty-drive",
  "commonty-feed",
  "commonty-games-core",
  "commonty-games-mods",
@@ -1643,6 +1644,20 @@ dependencies = [
  "ssh-key",
  "wasm-bindgen",
  "worker",
+]
+
+[[package]]
+name = "commonty-drive"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-accounts-core",
+ "commonty-photos-core",
+ "commonty-storage-core",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

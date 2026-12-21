@@ -1,0 +1,377 @@
+// Changes made in the folder (files-drive.md, From the folder to storage;
+// Spaces and permissions; Edits and how Photos follows)
+use commonty_accounts_core::access::Rung;
+use commonty_drive::guard::Question;
+use commonty_drive::names::System;
+use commonty_drive::photos::Change as Lib;
+use commonty_drive::stage::{litter, target_in, Event, Outcome, Refused, Stage, Target, SETTLE, SETTLE_DELETE};
+use commonty_drive::store::{DriveStore, MemStore, Root, Spot, StageId};
+use commonty_drive::tree::{build, Id, Sources, Space, Tree};
+use commonty_photos_core::library::{Item, Library};
+
+const T0: u64 = 10_000;
+const ACME: &str = "acacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac";
+
+fn tree_of(store: &MemStore, acme: Option<Rung>, lib: Option<&Library>) -> Tree {
+    let own = store.list(&Root::Own).unwrap();
+    let spaces = acme
+        .map(|rung| {
+            let l = store.list(&Root::Space(ACME.into())).unwrap();
+            vec![Space { record: ACME.into(), name: "Acme".into(), rung, files_hidden: false, files: l.files, folders: l.folders }]
+        })
+        .unwrap_or_default();
+    build(&Sources { files: own.files, folders: own.folders, spaces, photos: lib, ..Default::default() }, System::Windows)
+}
+
+fn own(p: &str) -> Target {
+    Target::Store(Spot::own(p))
+}
+
+fn wrote(store: &mut MemStore, at: Target, n: u64, bytes: &str) -> Event {
+    store.stages.insert(StageId(n), bytes.as_bytes().to_vec());
+    Event::Wrote { at, stage: StageId(n) }
+}
+
+fn renamed(a: &str, b: &str) -> Event {
+    Event::Renamed { from: own(a), to: own(b) }
+}
+
+fn deleted(a: &str) -> Event {
+    Event::Deleted { at: own(a) }
+}
+
+#[test]
+fn libreoffice_save_is_a_new_version() {
+    let mut store = MemStore::default();
+    let v1 = store.seed(&Spot::own("doc.odt"), b"one");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    let lock = wrote(&mut store, own(".~lock.doc.odt#"), 1, "lock");
+    assert_eq!(s.record(&t, lock, "soffice", T0), Ok(Outcome::LocalOnly));
+    let tmp = wrote(&mut store, own("lu1234.tmp"), 2, "two");
+    s.record(&t, tmp, "soffice", T0).unwrap();
+    s.record(&t, renamed("lu1234.tmp", "doc.odt"), "soffice", T0).unwrap();
+    s.record(&t, deleted(".~lock.doc.odt#"), "soffice", T0).unwrap();
+    assert!(s.commit(&t, &mut store, T0 + 1).committed.is_empty(), "not settled yet");
+    let r = s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(store.calls, [format!("put doc.odt on Some({v1:?})")]);
+    assert_eq!(r.committed.len(), 1);
+    assert_eq!(store.bytes(&Spot::own("doc.odt")), Some(&b"two"[..]));
+    assert_eq!(store.history[&Spot::own("doc.odt")].len(), 2, "its history continues");
+    assert!(s.is_empty());
+}
+
+#[test]
+fn vim_save_is_a_new_version() {
+    let mut store = MemStore::default();
+    let v1 = store.seed(&Spot::own("notes.txt"), b"one");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    let swap = wrote(&mut store, own(".notes.txt.swp"), 1, "swap");
+    s.record(&t, swap, "vim", T0).unwrap();
+    let probe = wrote(&mut store, own("4913"), 2, "");
+    s.record(&t, probe, "vim", T0).unwrap();
+    s.record(&t, deleted("4913"), "vim", T0).unwrap();
+    s.record(&t, renamed("notes.txt", "notes.txt~"), "vim", T0).unwrap();
+    let new = wrote(&mut store, own("notes.txt"), 3, "two");
+    s.record(&t, new, "vim", T0).unwrap();
+    s.record(&t, deleted("notes.txt~"), "vim", T0).unwrap();
+    s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(store.calls, [format!("put notes.txt on Some({v1:?})")]);
+    assert_eq!(store.bytes(&Spot::own("notes.txt")), Some(&b"two"[..]));
+}
+
+#[test]
+fn word_save_is_a_new_version() {
+    let mut store = MemStore::default();
+    let v1 = store.seed(&Spot::own("doc.docx"), b"one");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    let owner = wrote(&mut store, own("~$doc.docx"), 1, "owner");
+    s.record(&t, owner, "winword", T0).unwrap();
+    let tmp = wrote(&mut store, own("~WRL0001.tmp"), 2, "two");
+    s.record(&t, tmp, "winword", T0).unwrap();
+    s.record(&t, renamed("doc.docx", "~WRL0002.tmp"), "winword", T0).unwrap();
+    s.record(&t, renamed("~WRL0001.tmp", "doc.docx"), "winword", T0).unwrap();
+    s.record(&t, deleted("~WRL0002.tmp"), "winword", T0).unwrap();
+    s.record(&t, deleted("~$doc.docx"), "winword", T0).unwrap();
+    s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(store.calls, [format!("put doc.docx on Some({v1:?})")]);
+    assert_eq!(store.history[&Spot::own("doc.docx")].len(), 2);
+    assert!(s.is_empty());
+}
+
+#[test]
+fn renames_are_one_change() {
+    let mut store = MemStore::default();
+    store.seed(&Spot::own("a.txt"), b"a");
+    store.seed(&Spot::own("Docs/x.txt"), b"x");
+    store.seed(&Spot::own("Docs/y/z.txt"), b"z");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    s.record(&t, renamed("a.txt", "b.txt"), "explorer", T0).unwrap();
+    s.record(&t, renamed("Docs", "Papers"), "explorer", T0).unwrap();
+    s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(store.calls, ["rename a.txt to b.txt", "rename folder Docs to Papers"]);
+    assert!(store.bytes(&Spot::own("Papers/y/z.txt")).is_some() && store.bytes(&Spot::own("Docs/x.txt")).is_none());
+    assert!(s.is_empty());
+}
+
+#[test]
+fn new_folders_and_files_inside() {
+    let mut store = MemStore::default();
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    s.record(&t, Event::Made { at: own("New") }, "explorer", T0).unwrap();
+    let inner = Target::Store(Spot::own("New")).child("a.txt").unwrap();
+    let w = wrote(&mut store, inner, 1, "a");
+    s.record(&t, w, "explorer", T0).unwrap();
+    s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(store.calls, ["mkdir New", "put New/a.txt on None"]);
+}
+
+// a save on top of an old version becomes a conflict beside the file;
+// never an overwrite
+#[test]
+fn save_on_an_old_version_is_a_conflict_beside() {
+    let mut store = MemStore::default();
+    let v1 = store.seed(&Spot::own("r.txt"), b"one");
+    let t = tree_of(&store, None, None);
+    store.seed(&Spot::own("r.txt"), b"theirs");
+    let mut s = Stage::new();
+    let w = wrote(&mut store, own("r.txt"), 1, "mine");
+    s.record(&t, w, "editor", T0).unwrap();
+    s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(store.calls, [format!("put r.txt on Some({v1:?})")]);
+    assert_eq!(store.bytes(&Spot::own("r.txt")), Some(&b"theirs"[..]));
+    assert_eq!(store.bytes(&Spot::own("r (conflict).txt")), Some(&b"mine"[..]));
+}
+
+// threat: a view-only member changes a file anyway. Every write in a space
+// read at Read or Comment is refused by the core, and one recorded before
+// the rung fell is refused before any call
+#[test]
+fn threat_view_only_member_writes_refused() {
+    for rung in [Rung::Read, Rung::Comment] {
+        let mut store = MemStore::default();
+        store.seed(&Spot::space(ACME, "plan.txt"), b"p");
+        store.seed(&Spot::own("mine.txt"), b"m");
+        let t = tree_of(&store, Some(rung), None);
+        let mut s = Stage::new();
+        let at = |p: &str| Target::Store(Spot::space(ACME, p));
+        let w = wrote(&mut store, at("plan.txt"), 1, "x");
+        assert_eq!(s.record(&t, w, "editor", T0), Err(Refused::ReadOnly));
+        let w = wrote(&mut store, at("new.txt"), 2, "x");
+        assert_eq!(s.record(&t, w, "editor", T0), Err(Refused::ReadOnly));
+        assert_eq!(s.record(&t, Event::Made { at: at("Dir") }, "explorer", T0), Err(Refused::ReadOnly));
+        assert_eq!(s.record(&t, Event::Deleted { at: at("plan.txt") }, "explorer", T0), Err(Refused::ReadOnly));
+        assert_eq!(s.record(&t, Event::Renamed { from: at("plan.txt"), to: at("p2.txt") }, "explorer", T0), Err(Refused::ReadOnly));
+        assert_eq!(s.record(&t, Event::Renamed { from: own("mine.txt"), to: at("mine.txt") }, "explorer", T0), Err(Refused::ReadOnly));
+        // a move out of a read-only space is a copy only
+        s.record(&t, Event::Renamed { from: at("plan.txt"), to: own("plan.txt") }, "explorer", T0).unwrap();
+        s.commit(&t, &mut store, T0 + SETTLE_DELETE);
+        assert_eq!(store.calls, ["copy plan.txt to plan.txt"]);
+        assert!(store.bytes(&Spot::space(ACME, "plan.txt")).is_some());
+    }
+    let mut store = MemStore::default();
+    let writer = tree_of(&store, Some(Rung::Write), None);
+    let mut s = Stage::new();
+    let w = wrote(&mut store, Target::Store(Spot::space(ACME, "new.txt")), 1, "x");
+    s.record(&writer, w, "editor", T0).unwrap();
+    let fell = tree_of(&store, Some(Rung::Read), None);
+    let r = s.commit(&fell, &mut store, T0 + SETTLE);
+    assert!(store.calls.is_empty());
+    assert_eq!(r.refused, [(Spot::space(ACME, "new.txt"), "You can only view this".to_string())]);
+    assert!(s.pending(&Spot::space(ACME, "new.txt")), "kept on this device");
+    // the edge refusing (a grant taken back meanwhile) keeps it local too
+    let mut store = MemStore::default();
+    store.refuse.insert(Root::Space(ACME.into()));
+    let mut s = Stage::new();
+    let w = wrote(&mut store, Target::Store(Spot::space(ACME, "new.txt")), 1, "x");
+    s.record(&writer, w, "editor", T0).unwrap();
+    let r = s.commit(&writer, &mut store, T0 + SETTLE);
+    assert_eq!(r.refused.len(), 1);
+    assert!(s.pending(&Spot::space(ACME, "new.txt")));
+}
+
+#[test]
+fn top_and_space_folders_stay() {
+    let mut store = MemStore::default();
+    store.seed(&Spot::space(ACME, "plan.txt"), b"p");
+    let t = tree_of(&store, Some(Rung::Manage), None);
+    let mut s = Stage::new();
+    assert_eq!(target_in(&t, &Id::root(), "Music"), Err(Refused::Top));
+    assert_eq!(target_in(&t, &Id::files(), "x.txt"), Ok(own("x.txt")));
+    let acme = Id::space(ACME, b"", true);
+    assert_eq!(target_in(&t, &Id::files(), "acme"), Ok(Target::Store(Spot::space(ACME, ""))));
+    assert_eq!(target_in(&t, &acme, "n.txt"), Ok(Target::Store(Spot::space(ACME, "n.txt"))));
+    assert_eq!(target_in(&t, &Id::files(), ".."), Err(Refused::Name("not a usable name: \"..\"".into())));
+    assert_eq!(s.record(&t, Event::Deleted { at: Target::Store(Spot::space(ACME, "")) }, "explorer", T0), Err(Refused::Fixed));
+    assert_eq!(s.record(&t, Event::Deleted { at: own("") }, "explorer", T0), Err(Refused::Fixed));
+    assert_eq!(s.record(&t, Event::Link { at: own("l") }, "ln", T0), Err(Refused::Link));
+}
+
+#[test]
+fn litter_never_uploaded() {
+    let mut store = MemStore::default();
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    for (i, n) in ["desktop.ini", "Thumbs.db", ".DS_Store", "._photo.jpg", "~$report.docx", ".~lock.a.odt#", "a.txt.swp"].iter().enumerate() {
+        let w = wrote(&mut store, own(n), i as u64, "x");
+        assert_eq!(s.record(&t, w, "finder", T0), Ok(Outcome::LocalOnly), "{n}");
+    }
+    s.commit(&t, &mut store, T0 + SETTLE_DELETE);
+    assert!(store.calls.is_empty());
+    assert!(litter("save.tmp", true) && !litter("save.tmp", false));
+}
+
+fn seeded(n: usize) -> (MemStore, Tree) {
+    let mut store = MemStore::default();
+    for i in 0..n {
+        store.seed(&Spot::own(&format!("f/{i:04}.doc")), b"x");
+    }
+    let t = tree_of(&store, None, None);
+    (store, t)
+}
+
+// threat: ransomware deletes or encrypts through the folder. 300
+// deletions in a minute stop and ask; "Put them back" restores them
+#[test]
+fn threat_ransomware_mass_delete_stops_and_asks() {
+    let (mut store, t) = seeded(300);
+    let mut s = Stage::new();
+    for i in 0..300u64 {
+        s.record(&t, deleted(&format!("f/{i:04}.doc")), "evil.exe", T0 + i / 5).unwrap();
+        s.commit(&t, &mut store, T0 + i / 5);
+    }
+    let r = s.commit(&t, &mut store, T0 + 120);
+    assert_eq!(store.deletions(), 0, "not one deletion committed");
+    assert_eq!(r.questions, [Question { program: "evil.exe".into(), deletions: 300, rewrites: 0 }]);
+    let back = s.answer(&t, "evil.exe", false, T0 + 130);
+    assert_eq!(back.len(), 300);
+    assert_eq!(s.deletions(), 0);
+    let r = s.commit(&t, &mut store, T0 + 400);
+    assert!(r.questions.is_empty());
+    assert_eq!(store.deletions(), 0);
+    assert_eq!(store.files.len(), 300);
+
+    // "Delete them": they go, restorable from history
+    let (mut store, t) = seeded(300);
+    let mut s = Stage::new();
+    for i in 0..300u64 {
+        s.record(&t, deleted(&format!("f/{i:04}.doc")), "cleaner", T0).unwrap();
+    }
+    assert_eq!(s.commit(&t, &mut store, T0 + SETTLE_DELETE).questions.len(), 1);
+    s.answer(&t, "cleaner", true, T0 + SETTLE_DELETE);
+    s.commit(&t, &mut store, T0 + SETTLE_DELETE + 1);
+    assert_eq!((store.deletions(), store.files.len()), (300, 0));
+    assert!(store.history.values().all(|h| h.len() == 2), "kept in history");
+}
+
+// deletions slower than the line at first: those committed before the
+// question are restored with the rest; another program is not held
+#[test]
+fn threat_ransomware_slow_start_put_back_restores_committed() {
+    let (mut store, t) = seeded(260);
+    let mut s = Stage::new();
+    s.record(&t, deleted("f/0259.doc"), "explorer", T0).unwrap();
+    for i in 0..259u64 {
+        let now = T0 + i;
+        s.record(&t, deleted(&format!("f/{i:04}.doc")), "evil.exe", now).unwrap();
+        s.commit(&t, &mut store, now);
+    }
+    assert!(store.deletions() > 0 && store.deletions() < 259);
+    s.commit(&t, &mut store, T0 + 400);
+    let back = s.answer(&t, "evil.exe", false, T0 + 400);
+    assert_eq!(back.len(), 259);
+    s.commit(&t, &mut store, T0 + 401);
+    assert_eq!(store.files.len(), 259, "all of evil.exe's back, explorer's one deletion stands");
+    assert!(store.bytes(&Spot::own("f/0259.doc")).is_none());
+}
+
+// rewrites go on, history keeps the old versions, and they are reported
+#[test]
+fn mass_rewrites_go_on_and_are_reported() {
+    let (mut store, t) = seeded(250);
+    let mut s = Stage::new();
+    for i in 0..250u64 {
+        let w = wrote(&mut store, own(&format!("f/{i:04}.doc")), i, "encrypted");
+        s.record(&t, w, "evil.exe", T0).unwrap();
+    }
+    let r = s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(r.committed.len(), 250);
+    assert_eq!(r.questions, [Question { program: "evil.exe".into(), deletions: 0, rewrites: 250 }]);
+    assert!(store.history.values().all(|h| h.len() == 2 && h[0].2 == b"x"));
+}
+
+fn photo(n: u8, name: &str) -> Item {
+    let id = [n; 32];
+    Item {
+        id,
+        fp: id,
+        content: hex::encode(id),
+        taken: 1,
+        offset_minutes: 0,
+        bytes: 10,
+        width: 1,
+        height: 1,
+        media: 0,
+        duration_ms: 0,
+        name: name.into(),
+        kind: "jpeg".into(),
+        camera: None,
+        place: None,
+        caption: None,
+        screenshot: false,
+        favourite: false,
+        hidden: false,
+        trashed: None,
+        edits: None,
+        from: None,
+        changed: 0,
+        dated: false,
+    }
+}
+
+// each folder action gives exactly the library change in the table, and
+// none deletes bytes or reaches storage's own calls
+#[test]
+fn photos_actions_map_to_library_changes() {
+    let mut store = MemStore::default();
+    let va = store.seed(&Spot::own("a.jpg"), b"jpeg");
+    store.seed(&Spot::own("notes.txt"), b"text");
+    let mut lib = Library::default();
+    lib.take(photo(1, "IMG_1.JPG"));
+    lib.take(photo(2, "IMG_2.JPG"));
+    let t = tree_of(&store, None, Some(&lib));
+    let (e1, e2) = ([1u8; 32], [2u8; 32]);
+    assert_eq!(target_in(&t, &Id::photos(), "img_1.jpg"), Ok(Target::Photo(e1)));
+    assert_eq!(target_in(&t, &Id::photos(), "new.jpg"), Ok(Target::NewPhoto("new.jpg".into())));
+    let mut s = Stage::new();
+    let rec = |s: &mut Stage, ev| s.record(&t, ev, "explorer", T0);
+    let p = |c| Ok(Outcome::Photos(c));
+    assert_eq!(rec(&mut s, Event::Renamed { from: Target::Photo(e1), to: Target::NewPhoto("Beach.JPG".into()) }), p(Lib::Rename { entry: e1, name: "Beach.JPG".into() }));
+    assert_eq!(rec(&mut s, Event::Deleted { at: Target::Photo(e1) }), p(Lib::Trash { entry: e1 }));
+    assert_eq!(rec(&mut s, Event::MovedOut { at: Target::Photo(e2) }), p(Lib::TrashAfterDownload { entry: e2 }));
+    assert_eq!(
+        rec(&mut s, Event::Renamed { from: Target::Photo(e2), to: own("Saved/IMG_2.JPG") }),
+        p(Lib::SaveToFilesThenTrash { entry: e2, to: Spot::own("Saved/IMG_2.JPG") })
+    );
+    assert_eq!(
+        rec(&mut s, Event::Renamed { from: own("a.jpg"), to: Target::NewPhoto("a.jpg".into()) }),
+        p(Lib::ImportFromFiles { from: Spot::own("a.jpg"), version: Some(va) })
+    );
+    assert_eq!(rec(&mut s, Event::Renamed { from: own("notes.txt"), to: Target::NewPhoto("notes.txt".into()) }), Err(Refused::NotMedia("notes.txt".into())));
+    assert_eq!(rec(&mut s, Event::Wrote { at: Target::NewPhoto("b.HEIC".into()), stage: StageId(1) }), p(Lib::Import { name: "b.HEIC".into(), stage: StageId(1) }));
+    assert_eq!(rec(&mut s, Event::Wrote { at: Target::NewPhoto("x.pdf".into()), stage: StageId(2) }), Err(Refused::NotMedia("x.pdf".into())));
+    assert_eq!(rec(&mut s, Event::Wrote { at: Target::Photo(e1), stage: StageId(3) }), p(Lib::NewOriginal { entry: e1, stage: StageId(3) }));
+    assert_eq!(rec(&mut s, Event::Made { at: Target::NewPhoto("Trip".into()) }), Ok(Outcome::LocalOnly));
+    assert_eq!(
+        rec(&mut s, Event::DroppedFolder { files: vec![("Trip/a.jpg".into(), StageId(4)), ("Trip/day 2/b.mp4".into(), StageId(5)), ("Trip/list.txt".into(), StageId(6))] }),
+        p(Lib::ImportFlat { imports: vec![("a.jpg".into(), StageId(4)), ("b.mp4".into(), StageId(5))], left: vec!["Trip/list.txt".into()] })
+    );
+    assert_eq!(s.take_photos().len(), 8);
+    s.commit(&t, &mut store, T0 + SETTLE_DELETE);
+    assert!(store.calls.is_empty(), "Photos' edits go through the library's writer, never storage's deletion");
+    assert!(store.bytes(&Spot::own("a.jpg")).is_some(), "an import keeps the file in Files");
+}

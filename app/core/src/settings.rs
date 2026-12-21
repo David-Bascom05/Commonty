@@ -43,6 +43,12 @@ pub struct Settings {
     /// a report has been shown to the person, so Always send may be offered.
     /// Set by the `crash` command, never by `set`
     pub crash_seen: bool,
+    /// Files in the system's file manager (docs/design/files-drive.md)
+    pub drive: bool,
+    /// "Keep recently opened files": the most the drive keeps of files
+    /// opened lately, in MB, the least recently opened going first; none:
+    /// 5 GB or a tenth of the disk, whichever is smaller
+    pub drive_cache_mb: Option<u64>,
 }
 
 /// The services a program may use, each with its switch, in the order
@@ -70,6 +76,8 @@ impl Default for Settings {
             crash_reports: false,
             crash_always: false,
             crash_seen: false,
+            drive: true,
+            drive_cache_mb: None,
         }
     }
 }
@@ -118,6 +126,14 @@ impl Settings {
                     return Err(format!("at most {MOST_CACHE_MB} MB"));
                 }
                 self.cache_mb = mb;
+            }
+            "drive" => self.drive = value.as_bool().ok_or("the drive is on or off")?,
+            "driveCacheMb" => {
+                let mb = value.as_u64().ok_or("megabytes are a whole number")?;
+                if mb > MOST_CACHE_MB {
+                    return Err(format!("at most {MOST_CACHE_MB} MB"));
+                }
+                self.drive_cache_mb = Some(mb);
             }
             "space" => {
                 self.space = match value {
@@ -208,6 +224,9 @@ mod tests {
         assert_eq!(Settings::parse(b"not json"), d);
         assert!(!Settings::parse(br#"{"background":false}"#).background);
         assert_eq!(Settings::parse(br#"{"background":false}"#).idle_minutes, 30);
+        // the drive is on by default, also on a device set up before it
+        assert!(d.drive && Settings::parse(br#"{"background":false}"#).drive);
+        assert_eq!(d.drive_cache_mb, None);
     }
 
     #[test]
@@ -234,6 +253,15 @@ mod tests {
             assert!(s.set("cacheMb", &bad).is_err(), "{bad}");
         }
         assert_eq!(s.cache_mb, 1000);
+        s.set("drive", &json!(false)).unwrap();
+        assert!(!s.drive);
+        assert!(s.set("drive", &json!("off")).is_err());
+        s.set("driveCacheMb", &json!(2000)).unwrap();
+        assert_eq!(s.drive_cache_mb, Some(2000));
+        for bad in [json!(MOST_CACHE_MB + 1), json!("big"), json!(-5)] {
+            assert!(s.set("driveCacheMb", &bad).is_err(), "{bad}");
+        }
+        assert_eq!(s.drive_cache_mb, Some(2000));
         let k = "ab".repeat(32);
         s.set("space", &json!(k)).unwrap();
         assert_eq!(s.space.as_deref(), Some(k.as_str()));

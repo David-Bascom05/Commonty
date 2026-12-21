@@ -77,6 +77,7 @@ mod games_worlds;
 mod walk_computers;
 mod walk_crash;
 mod computers;
+mod drive;
 mod images;
 mod walk_movies;
 
@@ -129,6 +130,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::drive,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
