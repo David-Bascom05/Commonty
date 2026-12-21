@@ -219,6 +219,7 @@ crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seen:
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seq: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub snapshot: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub strays: Vec<Stray>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Shared(std::sync::Arc<Catalog>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Bundle(Box<BundleRec>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Chunk(Hash, ChunkLoc)
@@ -254,6 +255,12 @@ crate::catalog: impl Catalog :: pub fn decode(bytes: &[u8]) -> Result<Catalog, E
 crate::catalog: impl Catalog :: pub fn encode(&self, shared: bool) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn next_id(&mut self) -> VersionId
 crate::catalog: impl Catalog :: pub fn rules(&self) -> Vec<Rule>
+crate::catalog: impl From<Catalog> for Shared
+crate::catalog: impl Shared
+crate::catalog: impl Shared :: pub fn is_shared(&self) -> bool
+crate::catalog: impl Shared :: pub fn new(c: Catalog) -> Shared
+crate::catalog: impl std::ops::Deref for Shared
+crate::catalog: impl std::ops::DerefMut for Shared
 crate::catalog: pub const LOG_MAGIC: &[u8; 8]
 crate::catalog: pub fn frame_record(payload: &[u8]) -> Vec<u8>
 crate::catalog: pub fn log_header(snapshot: u64) -> Vec<u8>
@@ -409,6 +416,9 @@ crate::client: impl Client :: pub fn history_use(&self) -> HistoryUse
 crate::client: impl Client :: pub fn init(dir: &Path, device_name: &str) -> Result<(Client, String), Error>
 crate::client: impl Client :: pub fn init_keys_with(dir: &Path, device_name: &str, keys: &Keys, device: Arc<dyn DeviceKey>) -> Result<Client, Error>
 crate::client: impl Client :: pub fn init_with(dir: &Path, device_name: &str, device: Arc<dyn DeviceKey>) -> Result<(Client, String), Error>
+crate::client: impl Client :: pub fn is_copy(&self) -> bool
+crate::client: impl Client :: pub fn kept_kind(&self, path: &[u8], size: u64) -> bool
+crate::client: impl Client :: pub fn kept_missing(&self) -> Vec<String>
 crate::client: impl Client :: pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error>
 crate::client: impl Client :: pub fn know_box(&mut self, place: u64, spec: &str, name: &str) -> Result<bool, Error>
 crate::client: impl Client :: pub fn knows_boxes(&self) -> bool
@@ -424,6 +434,7 @@ crate::client: impl Client :: pub fn open_with(dir: &Path, device: Arc<dyn Devic
 crate::client: impl Client :: pub fn owner(&self) -> Key
 crate::client: impl Client :: pub fn pin(&mut self, ids: &[Hash])
 crate::client: impl Client :: pub fn places(&self) -> Vec<Place>
+crate::client: impl Client :: pub fn places_nearest_first(&self) -> Vec<u64>
 crate::client: impl Client :: pub fn plan_take_back(&self) -> Result<TakeBackPlan, Error>
 crate::client: impl Client :: pub fn publish(&self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn publish_health(&self) -> usize
@@ -432,6 +443,7 @@ crate::client: impl Client :: pub fn put(&mut self, path: &str, data: &[u8]) -> 
 crate::client: impl Client :: pub fn put_reader(&mut self, path: &str, mut reader: impl Read) -> Result<VersionId, Error>
 crate::client: impl Client :: pub fn read_chunk(&self, r: &ChunkRef) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut[u8]) -> Result<(), Error>
+crate::client: impl Client :: pub fn read_copy(&self) -> Client
 crate::client: impl Client :: pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn reader(&self, name: &str) -> Result<crate::reader::FileReader<'_>, Error>
 crate::client: impl Client :: pub fn recover(dir: &Path, device_name: &str, recovery: &str) -> Result<Client, Error>
@@ -479,6 +491,8 @@ crate::client: impl Ranker for Flat
 crate::client: pub const HAND_OVER_RETRY: u64
 crate::client: pub const HISTORY_ALERT_BYTES: u64
 crate::client: pub const HISTORY_ALERT_PERCENT: u64
+crate::client: pub const KEEP_FILE_MAX: u64
+crate::client: pub const KEEP_TOTAL_MAX: u64
 crate::client: pub const LOG_LIMIT: u64
 crate::client: pub const PIN_FOR: u64
 crate::client: pub fn finish_join(dir: &Path, store: Arc<dyn PieceStore>) -> Result<(Client, String), Error>
@@ -501,11 +515,12 @@ crate::client: pub fn stripe_names_on(store: &dyn PieceStore) -> Vec<(Hash, u32,
 crate::client: pub struct Client
 crate::client: pub struct Client :: pub account_service: Option<Arc<dyn AccountService>>
 crate::client: pub struct Client :: pub arbiter: Arc<dyn repair::Arbiter>
-crate::client: pub struct Client :: pub cat: Catalog
+crate::client: pub struct Client :: pub cat: crate::catalog::Shared
 crate::client: pub struct Client :: pub clock: Option<u64>
 crate::client: pub struct Client :: pub drained: BTreeMap<u64, u64>
 crate::client: pub struct Client :: pub faults: Option<Arc<Faults>>
 crate::client: pub struct Client :: pub flush_budget: Option<std::time::Duration>
+crate::client: pub struct Client :: pub keep_prefixes: Vec<String>
 crate::client: pub struct Client :: pub own_home: Option<String>
 crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
 crate::client: pub struct Client :: pub root_anchor: Option<Key>

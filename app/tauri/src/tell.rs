@@ -24,3 +24,11 @@ pub fn online(app: &tauri::AppHandle, offline: bool) {
         ));
     }
 }
+
+/// The window told which services changed (app.js, `commonty-changed`)
+pub fn changed(app: &tauri::AppHandle, services: &[&str]) {
+    if let Some(w) = app.get_webview_window("main") {
+        let list = services.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
+        let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-changed', {{ detail: {{ services: [{list}] }} }}));"));
+    }
+}

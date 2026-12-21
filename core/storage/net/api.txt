@@ -424,6 +424,7 @@ crate::remote: #[derive(Default)] pub struct Nearest :: pub latency: Arc<Latency
 crate::remote: impl Latency
 crate::remote: impl Latency :: pub fn get(&self, place: u64) -> Option<u64>
 crate::remote: impl Latency :: pub fn note(&self, place: u64, micros: u64)
+crate::remote: impl Latency :: pub fn note_failed(&self, place: u64)
 crate::remote: impl Nearest
 crate::remote: impl Nearest :: pub fn track(&self, place: u64, store: RemoteStore) -> RemoteStore
 crate::remote: impl PieceStore for RemoteStore
@@ -441,6 +442,7 @@ crate::remote: impl RemoteStore :: pub fn spot(&self, stripe: &str, piece: u32, 
 crate::remote: impl RemoteStore :: pub fn users_log(&self, from: u64) -> io::Result<Vec<u8>>
 crate::remote: impl RemoteStore :: pub fn with_link(mut self, link: Arc<crate::link::Link>) -> RemoteStore
 crate::remote: impl Route
+crate::remote: pub const FAILED_US: u64
 crate::remote: pub const MOST_BLOB: u64
 crate::remote: pub const NEAR_US: u64
 crate::remote: pub const PART: u64

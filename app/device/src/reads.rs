@@ -131,15 +131,6 @@ impl Views {
     }
 }
 
-/// The window told which services changed (app.js, `commonty-changed`)
-pub fn tell(app: &tauri::AppHandle, services: &[&str]) {
-    use tauri::Manager;
-    if let Some(w) = app.get_webview_window("main") {
-        let list = services.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
-        let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-changed', {{ detail: {{ services: [{list}] }} }}));"));
-    }
-}
-
 /// `f` on another thread, waited for at most `deadline`: past it the window
 /// is told the boxes did not answer, and the read finishes on its own (it
 /// holds only its copy of the client, nothing the device waits on)

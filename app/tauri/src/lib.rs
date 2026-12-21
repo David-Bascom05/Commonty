@@ -444,7 +444,7 @@ pub fn run() {
                 // each screen showing it reads it again, from the device
                 let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
                 if !changed.is_empty() {
-                    reads::tell(&handle, &changed);
+                    tell::changed(&handle, &changed);
                 }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop
