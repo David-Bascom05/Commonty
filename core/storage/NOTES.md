@@ -335,6 +335,104 @@
   test `the newest account, for the owner and its devices only`, and
   `storage-speed-net` (devices reach only the other home's boxes).
 
+## Backups (2026-12-20, `store/src/backup.rs`)
+
+Storage for device backups (docs/design/device-backups.md). The engine
+(`core/backup`) calls these `Client` methods; all of it is in the member's
+personal space, sealed like any file, and nothing new reaches a box.
+
+```
+backup_begin() -> SessionId                start an upload session
+backup_sessions() -> Vec<Session>          sessions left by a pause or crash
+backup_resume(s) -> Session                take one up again (refused once lapsed)
+backup_put(s, reader, &Compression)        chunk, pin, dedup, compress, seal;
+    -> Vec<ChunkRef>                       the stream's chunks in order
+backup_pin(s, &[ChunkRef]) -> Vec<bool>    pin reused chunks (a parent's
+                                           unchanged files); false: put again
+backup_checkpoint(s)                       the session's chunks as a synced list
+backup_abort(s)                            give the session up
+backup_commit(s, &BackupId, body, &[ChunkRef]) -> BackupRecord
+backup_list() / backup_deleted()           listed / "Recently deleted", no reads
+backup_get(&BackupId) -> BackupRecord      the engine's body back, checked
+backup_chunks(&BackupId) -> Vec<ChunkRef>  its chunk list
+backup_delete(&BackupId, confirm)          confirm: the id typed again ("dev/time")
+backup_undelete(&BackupId)                 within RECENTLY_DELETED (30 days)
+backup_expire() -> usize                   forget what is past 30 days (gc calls it)
+backup_verify(&[ChunkRef]) -> ReadBack     read-back from the boxes, per chunk
+backup_size(&BackupId) -> BackupSize       what it takes and what deleting frees
+backup_estimate(plain, sample, &Compression) -> Estimate
+```
+
+- Where: the record at `.commonty/backups/<device>/<time, 20 digits>` and its
+  chunk list beside it (`.chunks`), both ordinary files of the space, so they
+  sync, keep history, and are hidden by Files and the drive as the app's
+  settings are (the whole `.commonty/` folder; app/tauri `personal_things`).
+  The record is storage's envelope (device, time, chunk count, bytes, the
+  list's BLAKE3) around the engine's `body`, which storage never reads. Paths
+  live only in the sealed catalog: a box sees bundles.
+- When it counts: `backup_commit` refuses a chunk the session did not pin,
+  then needs every chunk the backup names in a Stored bundle (flushing
+  first unless `upload_elsewhere`), puts the record and list, needs those
+  stored too, and only then writes both versions in one log record. With the
+  app's uploader it answers `NotUploaded` until the bundles are up; called
+  again, dedup makes the retry cheap. Nothing lists a backup before that.
+- The write barrier for long uploads: a session is a file of its own beside
+  the catalog (`backup-sessions/<id>`), each put appending the chunk ids it
+  is about to rely on, flushed before the dedup check, as `put` pins. It
+  survives a crash; `backup_resume` takes it up; a session nobody touched
+  for `SESSION_LAPSE` (14 days) stops pinning, and resuming it is refused (a
+  new session re-puts, and dedup skips what is still stored). These pins are
+  not in the catalog's `pins` (a terabyte is a million chunks; the catalog is
+  saved whole), so other devices learn of them two ways: `backup_checkpoint`
+  writes the session's chunks as a list at `.commonty/backups/.uploading/`,
+  which every device's cleanup reads; and in between, the device never
+  acknowledges a cleanup mark (`condemned`) on a bundle holding a chunk it
+  still needs. That second rule is new for every mark: `sync_take` used to
+  acknowledge them all at once, and now acknowledges only bundles where
+  nothing it knows of (versions, pins, backup lists, its sessions) has a
+  chunk living. A bundle another device marked while a session held it
+  stays marked: its chunks are read as before but no longer reused, so the
+  next backup uploads them again and the old bundle goes. Cost: a long
+  upload without checkpoints can be uploaded twice in part.
+- Cleanup: `gc` runs `backup_expire` first, then reads every backup's chunk
+  list (every version not forgotten under `.commonty/backups/`: listed,
+  recently deleted, and uploads in flight on any device) with the live set,
+  and reads them all again just before freeing; a list that cannot be read
+  fails the gc, and frees nothing. History thinning skips the backups folder.
+  A device on a release before this one does not read the lists, but no
+  longer frees their bundles either, as long as one device of this release
+  holds back its acknowledgement; all devices should still be updated.
+- Deleting: deleted versions of both files, synced like file deletions, so no
+  device brings a backup back. "Recently deleted" for 30 days by the device's
+  clock, then `backup_expire` forgets both paths (synced as forgotten
+  versions), and cleanup frees what nothing else names.
+- Compression (`crypto::Compression`): `Default` is today's level 1 with a
+  sample, for every other caller. `Fixed(n)` and `Adaptive` (an
+  `Arc<crypto::Adaptive>`, made with the upload rate and the threads the
+  backup may use; `set_upload_rate` as it changes) probe at level 1 over the
+  whole chunk, store it raw under 2% saved, else compress at the level, and
+  decompress and compare before sealing (a mismatch stores it raw).
+  `Adaptive` picks the highest level from 3 to 19 whose measured speed on
+  those threads stays ahead of the upload; levels not measured yet come from
+  the laptop's table scaled by the last measurement. Same codec byte, same
+  decoder: chunks from before read as ever.
+- Read-back (`backup_verify`): never the device's cache. Every piece of each
+  bundle is fetched from the boxes and checked against its signed
+  fingerprint, the bundle decoded from those that pass, each chunk opened and
+  held to its keyed name (for personal storage that name is the commitment to
+  plaintext and key; storage.md, Key hierarchy). Per chunk `Check::Ok` or
+  `Failed`, and every missing or bad piece even when the chunk decodes.
+  It reads whole bundles, so a check of a few chunks costs their bundles.
+- Sizes: `backup_size` sums sealed sizes times each stripe's (k+m)/k, and
+  what only this backup names (`freed`, reading every other list);
+  `backup_estimate` compresses a sample chunk by chunk as the level would
+  and scales it, at the backups folder's ratio. Dedup is not estimated.
+- Tests: `store/tests/backups.rs` (the device-backups threats' storage tests,
+  the compression tests, a crash with another device's cleanup during an
+  upload, sizes). Model: `proofs/model/Storage/BackupGC.lean`.
+- Not done: `Client::reencrypt` (optional re-encryption) skips backup chunks;
+  repacking backups' low-level chunks at 19 when idle (the doc's "Later").
+
 ## Not done
 
 - Cleanup waits for every device that is not retired; there is no expiry, so
