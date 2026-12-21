@@ -7,6 +7,7 @@
 "use strict";
 
 import "../../kit/pin.js";
+import "../../kit/sidenav.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as takeVideo, letGo as letVideosGo } from "./video.js";
