@@ -855,7 +855,10 @@ Built:
     at their rung on its Files (Write and above writable, else 0444/0555
     and EROFS), read again on the worker every two minutes (the users
     service, each shared namespace opened): a reader per file, read by
-    range through its shared file with a deadline; writes, renames and
+    range through its shared file chunk by chunk, kept sealed and pinned
+    like the person's own (a grant taken back takes its pins and chunks);
+    each file carries its version (its length and chunks), so a save over
+    another member's newer one goes beside it as a conflict; writes, renames and
     deletions through the space's own content, a move between a space and
     the person's own files as a copy and a deletion. A name two of a
     space's shared folders hold is shown by neither. The calls keep the
@@ -881,9 +884,6 @@ Not yet:
   a copy within one store reads and saves the bytes again.
 - The Photos folder's files on Linux (step 6): it is listed empty and read
   only; the xattrs for photo metadata are written but have no files yet.
-- A space's files are not kept on the device (no sealed chunks, no pins):
-  they open while the boxes answer; their files carry no version, so a
-  save is a new head the space's own commit settles.
 - No VM test mounts the app itself: no test in tests/default.nix starts
   the app (the walk and the frame test run it under Xvfb in the build
   sandbox, which has no /dev/fuse), and one would build the whole app a

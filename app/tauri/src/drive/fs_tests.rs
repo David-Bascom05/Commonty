@@ -4,7 +4,7 @@
 use super::bookmarks::{self, Places};
 use super::fs::{chrono_like, Backend, Fs, Key, Notice, Res, Snap, KEEP};
 use super::linux::{commit_with, drop_staged, invalidations, keep_staged, snapshot, snapshot_with, Spaces};
-use super::read::RangeRead;
+use super::read::{Chunked, ReadErr};
 use commonty_drive::store::{DriveStore, MemStore as SpaceStore, Root, Spot};
 use super::scratch::Scratch;
 use commonty_accounts_core::access::Rung;
@@ -945,15 +945,22 @@ fn a_real_mount_serves_the_kernel() {
 
 const ACME: &str = "acacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac";
 
-// a space's file read by range, as its shared file reads
+// a space's file, as its shared file reads it: one chunk, sealed by a
+// stand-in that is never the plain bytes, held to its name when opened
 struct Fixed(Vec<u8>);
-impl RangeRead for Fixed {
-    fn size(&self) -> u64 {
-        self.0.len() as u64
+impl Chunked for Fixed {
+    fn chunks(&self) -> Vec<([u8; 32], u64)> {
+        vec![(*blake3::hash(&self.0).as_bytes(), self.0.len() as u64)]
     }
-    fn range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
-        let end = (at + len).min(self.0.len() as u64) as usize;
-        Ok(self.0[(at as usize).min(end)..end].to_vec())
+    fn sealed_chunk(&self, _i: usize) -> Result<Vec<u8>, ReadErr> {
+        Ok(self.0.iter().map(|b| b ^ 0x5a).collect())
+    }
+    fn open_chunk(&self, _i: usize, sealed: &[u8]) -> Result<Vec<u8>, ReadErr> {
+        let plain: Vec<u8> = sealed.iter().map(|b| b ^ 0x5a).collect();
+        if blake3::hash(&plain) != blake3::hash(&self.0) {
+            return Err(ReadErr::Failed("not this chunk".into()));
+        }
+        Ok(plain)
     }
 }
 
@@ -975,7 +982,7 @@ impl World {
             for f in &l.files {
                 let spot = Spot::space(ACME, std::str::from_utf8(&f.path).unwrap());
                 let bytes = self.space.bytes(&spot).unwrap().to_vec();
-                spaces.readers.insert(spot.clone(), Arc::new(Fixed(bytes)) as Arc<dyn RangeRead>);
+                spaces.readers.insert(spot.clone(), Arc::new(Fixed(bytes)) as Arc<dyn Chunked>);
                 spaces.things.insert(spot, "t".into());
             }
             spaces.spaces.push(Space { record: ACME.into(), name: "Acme".into(), rung, files_hidden: false, files: l.files, folders: l.folders });
@@ -1096,11 +1103,11 @@ impl DriveStore for Through<'_> {
 #[test]
 fn threat_a_name_in_two_namespaces_overwrites_neither() {
     use super::linux::merge;
-    let r = |b: &[u8]| Arc::new(Fixed(b.to_vec())) as Arc<dyn RangeRead>;
+    let r = |b: &[u8]| Arc::new(Fixed(b.to_vec())) as Arc<dyn Chunked>;
     let mut out = Spaces::default();
     let files = merge(ACME, vec![
-        ("one".into(), vec![("plan.txt".into(), 3, 1, r(b"one")), ("a.txt".into(), 1, 1, r(b"a"))]),
-        ("two".into(), vec![("plan.txt".into(), 3, 1, r(b"two")), ("b.txt".into(), 1, 1, r(b"b"))]),
+        ("one".into(), vec![("plan.txt".into(), 3, 1, None, r(b"one")), ("a.txt".into(), 1, 1, None, r(b"a"))]),
+        ("two".into(), vec![("plan.txt".into(), 3, 1, None, r(b"two")), ("b.txt".into(), 1, 1, None, r(b"b"))]),
     ], &mut out);
     let mut names: Vec<String> = files.iter().map(|f| String::from_utf8(f.path.clone()).unwrap()).collect();
     names.sort();
@@ -1117,14 +1124,69 @@ fn threat_space_readers_gone_at_the_lock() {
     use super::linux::HeldSpaces;
     let held = HeldSpaces::default();
     let mut s = Spaces::default();
-    s.readers.insert(Spot::space(ACME, "plan.txt"), Arc::new(Fixed(b"x".to_vec())) as Arc<dyn RangeRead>);
+    s.readers.insert(Spot::space(ACME, "plan.txt"), Arc::new(Fixed(b"x".to_vec())) as Arc<dyn Chunked>);
     assert!(held.keep(s, || true));
     assert!(!held.due(Duration::from_secs(120)));
     held.forget();
     assert!(held.get().readers.is_empty(), "no reader left after the lock");
     assert!(held.due(Duration::from_secs(120)), "read again before any comes back");
     let mut late = Spaces::default();
-    late.readers.insert(Spot::space(ACME, "plan.txt"), Arc::new(Fixed(b"x".to_vec())) as Arc<dyn RangeRead>);
+    late.readers.insert(Spot::space(ACME, "plan.txt"), Arc::new(Fixed(b"x".to_vec())) as Arc<dyn Chunked>);
     assert!(!held.keep(late, || false), "a reading from before the lock is dropped");
     assert!(held.get().readers.is_empty());
+}
+
+// A space's file is kept like the person's own: pinned, fetched into the
+// sealed chunks, and opened with no box answering; a grant taken back
+// takes its pin and its chunks off the device
+#[test]
+fn a_space_file_is_pinned_kept_and_cleared_with_its_grant() {
+    use super::linux::{cache_turn, fetch_pinned};
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan, kept offline");
+    w.with_space(Some(Rung::Read));
+    let ino = w.ino(&["Files", "Acme", "plan.txt"]);
+    w.fs.setxattr(ino, OsStr::new(KEEP), b"1").unwrap();
+    let id = commonty_drive::tree::Id::space(ACME, b"plan.txt", false);
+    let room = commonty_drive::cache::Room { free: 1 << 40, total: 1 << 41 };
+    let snap = w.fs.snap();
+    let fetch = cache_turn(&w.fs, &mut w.fake.cache.lock().unwrap(), &snap, room, 0);
+    assert_eq!(fetch, std::slice::from_ref(&id));
+    let got = fetch_pinned(&w.fs, &snap, &fetch, &|| false);
+    assert_eq!(got, [(id.clone(), 22)]);
+    w.fake.cache.lock().unwrap().fetched(&id, 22);
+    let chunks = w.dir.path().join("dev").join("drive").join("chunks");
+    let mut kept = Vec::new();
+    walk(&chunks, &mut kept);
+    assert!(!kept.is_empty() && kept.iter().all(|(_, b)| !contains(b, b"the plan")), "kept sealed");
+    w.fake.offline.store(true, Ordering::SeqCst);
+    assert_eq!(w.read_all(&["Files", "Acme", "plan.txt"]).unwrap(), b"the plan, kept offline", "opens offline");
+    // the grant taken back
+    w.with_space(None);
+    let snap = w.fs.snap();
+    cache_turn(&w.fs, &mut w.fake.cache.lock().unwrap(), &snap, room, 0);
+    assert!(!w.fake.pinned(&id), "its pin goes");
+    let mut kept = Vec::new();
+    walk(&chunks, &mut kept);
+    assert!(kept.is_empty(), "its chunks leave the device");
+}
+
+// A save over a space file another member saved since: the new bytes go
+// beside it as a conflict, never over it
+#[test]
+fn a_save_over_a_moved_space_version_is_a_conflict() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"first");
+    w.with_space(Some(Rung::Write));
+    let ino = w.ino(&["Files", "Acme", "plan.txt"]);
+    let (fh, _) = w.fs.open(ino, WRITE, 0).unwrap();
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"another member's");
+    w.with_space(Some(Rung::Write));
+    w.fs.write(fh, 0, b"mine!").unwrap();
+    w.fs.release(fh).unwrap();
+    w.commit_space(SETTLE + 1, Rung::Write);
+    assert_eq!(w.space.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"another member's"[..]), "never overwritten");
+    assert_eq!(w.space.bytes(&Spot::space(ACME, "plan (conflict).txt")), Some(&b"mine!"[..]));
 }
