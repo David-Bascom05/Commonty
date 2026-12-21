@@ -25,7 +25,8 @@ POLL = int(os.environ.get("QUEUE_POLL", "90"))
 HOURS = float(os.environ.get("QUEUE_HOURS", "5.5"))
 # pushes and merges: a token that may change workflow files, when there is
 # one (GitHub's own token may not); checks and dispatches: GitHub's own
-WRITER = os.environ.get("QUEUE_TOKEN") or ""
+# (stripped: a secret pasted with a newline is refused as a bad credential)
+WRITER = (os.environ.get("QUEUE_TOKEN") or "").strip()
 LABEL, FAILED, CHECK, RUNS = "queue", "queue-failed", "queue-tested", "queue-runs"
 # who the queue's dispatches come from: GitHub's own token in queue.yml
 QUEUE_ACTORS = {"github-actions[bot]"}
@@ -49,9 +50,13 @@ def log(*a):
 
 
 def sh(*args, ok=False, inp=None):
-    r = subprocess.run(args, capture_output=True, text=True, input=inp)
+    # git never asks for a password: a refused token fails at once
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    r = subprocess.run(args, capture_output=True, text=True, input=inp, env=env)
     if r.returncode and not ok:
-        raise Fatal(f"{' '.join(args)}: {r.stderr.strip()}")
+        # the command without its credentials
+        shown = " ".join("AUTHORIZATION: (hidden)" if "AUTHORIZATION:" in a else a for a in args)
+        raise Fatal(f"{shown}: {r.stderr.strip()}")
     return r if ok else r.stdout.strip()
 
 
@@ -157,8 +162,16 @@ def auth_args():
 
 
 def push(*refspecs):
-    if refspecs:
+    if not refspecs:
+        return
+    try:
         git(*auth_args(), "push", "--force", "--atomic", "origin", *refspecs)
+    except Fatal as e:
+        if WRITER and ("could not read Username" in str(e) or "Authentication failed" in str(e)
+                       or "terminal prompts disabled" in str(e)):
+            raise Fatal("GitHub refused QUEUE_TOKEN for a push (bad or expired credentials): "
+                        "the owner renews the secret") from e
+        raise
 
 
 def fetch():
