@@ -22,7 +22,9 @@ pub mod mock;
 pub mod problem;
 pub mod registry;
 pub mod requests;
+pub mod shortlist;
 pub mod state;
+pub mod store;
 pub mod validate;
 
 pub use index::{IndexItem, IndexProvider, IndexSpec};
