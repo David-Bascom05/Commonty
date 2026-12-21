@@ -1,0 +1,690 @@
+//! The merge engine behind Pages (docs/design/pages.md, Merge engine): Loro,
+//! pinned, and named nowhere else. One `Doc` is one page, database, sidebar,
+//! comments or inbox document. Edits made here are this device's alone: what
+//! `take` hands out carries only this device's own peer, so a receiver can
+//! tie every change to the device that signed it (T5).
+
+use commonty_pages_core::formula::Value;
+use commonty_pages_core::update::{peer_id, DeviceKey, DocId, MAX_UPDATE};
+use loro::{
+    Container, ExportMode, IdSpan, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId, UndoManager,
+    ValueOrContainer, VersionVector,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    TooLarge,
+    Corrupt(String),
+    NoSuchBlock,
+    Refused(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+fn corrupt<E: std::fmt::Debug>(e: E) -> Error {
+    Error::Corrupt(format!("{e:?}"))
+}
+
+// marks that grow when typing at their end; the rest stay put
+pub const GROWING: &[&str] = &["bold", "italic", "underline", "strike", "color", "highlight"];
+pub const FIXED: &[&str] = &["code", "link", "mention", "date", "pagelink", "comment"];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Span {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub marks: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub props: BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text: Vec<Span>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PageNode {
+    pub id: String,
+    pub page: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<PageNode>,
+}
+
+// what a receiver reads from an update before it decides (update::check)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inspect {
+    pub peers: Vec<u64>,
+    pub changes: u32,
+}
+
+pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error> {
+    if bytes.len() > MAX_UPDATE {
+        return Err(Error::TooLarge);
+    }
+    let m = LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?;
+    let mut peers: Vec<u64> = m
+        .partial_end_vv
+        .iter()
+        .filter(|(p, end)| m.partial_start_vv.get(p).map_or(**end > 0, |s| s < *end))
+        .map(|(p, _)| *p)
+        .collect();
+    peers.sort();
+    Ok(Inspect { peers, changes: m.change_num })
+}
+
+pub struct Doc {
+    doc: LoroDoc,
+    id: DocId,
+    peer: u64,
+    // this device's own counter already handed out by `take`
+    taken: i32,
+    undo: Option<UndoManager>,
+    waiting: bool,
+}
+
+fn new_loro(peer: u64) -> Result<LoroDoc, Error> {
+    let d = LoroDoc::new();
+    d.set_peer_id(peer).map_err(corrupt)?;
+    let mut styles = loro::StyleConfigMap::new();
+    for k in GROWING {
+        styles.insert((*k).into(), loro::StyleConfig::new().expand(loro::ExpandType::After));
+    }
+    for k in FIXED {
+        styles.insert((*k).into(), loro::StyleConfig::new().expand(loro::ExpandType::None));
+    }
+    d.config_text_style(styles);
+    d.set_record_timestamp(true);
+    Ok(d)
+}
+
+impl Doc {
+    pub fn new(id: DocId, device: &DeviceKey) -> Result<Doc, Error> {
+        let peer = peer_id(device, &id);
+        let doc = new_loro(peer)?;
+        Ok(Doc { doc, id, peer, taken: 0, undo: None, waiting: false })
+    }
+
+    pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error> {
+        let mut d = Doc::new(id, device)?;
+        d.import(snapshot)?;
+        d.taken = d.own_counter();
+        Ok(d)
+    }
+
+    pub fn id(&self) -> DocId {
+        self.id
+    }
+    pub fn peer(&self) -> u64 {
+        self.peer
+    }
+
+    fn own_counter(&self) -> i32 {
+        self.doc.oplog_vv().get(&self.peer).copied().unwrap_or(0)
+    }
+
+    fn commit(&self) {
+        self.doc.commit();
+    }
+
+    // this device's edits not yet handed out, as one update with only its
+    // own peer in it; None when there are none
+    pub fn take(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        self.commit();
+        let now = self.own_counter();
+        if now <= self.taken {
+            return Ok(None);
+        }
+        let span = IdSpan::new(self.peer, self.taken, now);
+        let bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
+        self.taken = now;
+        Ok(Some(bytes))
+    }
+
+    // takes another device's update; refused whole, with the document as it
+    // was, when it does not parse (T6). Dependencies not yet here wait inside
+    // the engine and are applied when they come (T10)
+    pub fn import(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        if bytes.len() > MAX_UPDATE {
+            return Err(Error::TooLarge);
+        }
+        LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?;
+        let st = self.doc.import_with(bytes, "remote").map_err(corrupt)?;
+        self.waiting = st.pending.is_some();
+        Ok(())
+    }
+
+    // whether an update would add pages, blocks of type page, or rows: asked
+    // of a guest's update, on a copy, before the real import (T19)
+    pub fn would_create(&self, bytes: &[u8]) -> Result<bool, Error> {
+        let f = self.doc.fork();
+        let before = count_creations(&f);
+        f.import(bytes).map_err(corrupt)?;
+        Ok(count_creations(&f) > before)
+    }
+
+    // whether the last import left changes waiting for ones not yet here
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+
+    pub fn version(&self) -> Vec<u8> {
+        self.doc.oplog_vv().encode()
+    }
+
+    pub fn missing_since(&self, version: &[u8]) -> Result<Vec<u8>, Error> {
+        let vv = VersionVector::decode(version).map_err(corrupt)?;
+        self.doc.export(ExportMode::updates(&vv)).map_err(corrupt)
+    }
+
+    pub fn snapshot(&self) -> Result<Vec<u8>, Error> {
+        self.commit();
+        self.doc.export(ExportMode::Snapshot).map_err(corrupt)
+    }
+
+    // the state without history, for phones and for trimming old history
+    pub fn shallow(&self) -> Result<Vec<u8>, Error> {
+        self.commit();
+        self.doc.export(ExportMode::shallow_snapshot(&self.doc.oplog_frontiers())).map_err(corrupt)
+    }
+
+    // a hash of the document's state, the same on every device that has the
+    // same changes; what a snapshot's claim is checked against (T7)
+    pub fn state_hash(&self) -> [u8; 32] {
+        self.commit();
+        let v = canonical(&self.doc.get_deep_value());
+        *blake3::derive_key("commonty pages state v1", serde_json::to_string(&v).unwrap().as_bytes()).as_ref()
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        self.commit();
+        canonical(&self.doc.get_deep_value())
+    }
+
+    // undo and redo take back only this device's own edits
+    pub fn undo(&mut self) -> Result<bool, Error> {
+        self.commit();
+        self.undo_manager().undo().map_err(corrupt)
+    }
+    pub fn redo(&mut self) -> Result<bool, Error> {
+        self.commit();
+        self.undo_manager().redo().map_err(corrupt)
+    }
+    // the undo manager starts with the first edit it is to group
+    pub fn track_undo(&mut self) {
+        self.undo_manager();
+    }
+    fn undo_manager(&mut self) -> &mut UndoManager {
+        if self.undo.is_none() {
+            let mut u = UndoManager::new(&self.doc);
+            u.set_merge_interval(500);
+            u.add_exclude_origin_prefix("remote");
+            self.undo = Some(u);
+        }
+        self.undo.as_mut().unwrap()
+    }
+
+    // ----- a page: a tree of blocks -----
+
+    fn blocks_tree(&self) -> LoroTree {
+        let t = self.doc.get_tree("blocks");
+        t.enable_fractional_index(0);
+        t
+    }
+
+    pub fn add_block(&mut self, parent: Option<&str>, index: usize, kind: &str) -> Result<String, Error> {
+        let t = self.blocks_tree();
+        let p = parent_of(parent)?;
+        let n = t.children_num(p).unwrap_or(0);
+        let id = t.create_at(p, index.min(n)).map_err(corrupt)?;
+        let meta = t.get_meta(id).map_err(corrupt)?;
+        meta.insert("type", kind).map_err(corrupt)?;
+        meta.insert_container("text", LoroText::new()).map_err(corrupt)?;
+        self.commit();
+        Ok(id.to_string())
+    }
+
+    pub fn move_block(&mut self, id: &str, parent: Option<&str>, index: usize) -> Result<(), Error> {
+        let t = self.blocks_tree();
+        let id = tree_id(id)?;
+        let p = parent_of(parent)?;
+        let n = t.children_num(p).unwrap_or(0);
+        let same = t.parent(id) == Some(p);
+        let max = if same { n.saturating_sub(1) } else { n };
+        t.mov_to(id, p, index.min(max)).map_err(|e| Error::Refused(format!("{e:?}")))?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn delete_block(&mut self, id: &str) -> Result<(), Error> {
+        self.blocks_tree().delete(tree_id(id)?).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn set_block_type(&mut self, id: &str, kind: &str) -> Result<(), Error> {
+        self.block_meta(id)?.insert("type", kind).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn set_block_prop(&mut self, id: &str, key: &str, value: &serde_json::Value) -> Result<(), Error> {
+        let meta = self.block_meta(id)?;
+        let props = meta.get_or_create_container("props", LoroMap::new()).map_err(corrupt)?;
+        props.insert(key, json_to_loro(value)).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    fn block_meta(&self, id: &str) -> Result<LoroMap, Error> {
+        let t = self.blocks_tree();
+        let id = tree_id(id)?;
+        if !t.contains(id) || t.is_node_deleted(&id).unwrap_or(true) {
+            return Err(Error::NoSuchBlock);
+        }
+        t.get_meta(id).map_err(corrupt)
+    }
+
+    fn block_text(&self, id: &str) -> Result<LoroText, Error> {
+        let meta = self.block_meta(id)?;
+        match meta.get("text") {
+            Some(ValueOrContainer::Container(Container::Text(t))) => Ok(t),
+            _ => meta.insert_container("text", LoroText::new()).map_err(corrupt),
+        }
+    }
+
+    // positions in UTF-16 units, as the window counts them
+    pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error> {
+        let t = self.block_text(id)?;
+        let len = t.len_utf16();
+        let pos = pos.min(len);
+        let delete = delete.min(len - pos);
+        t.splice_utf16(pos, delete, insert).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn mark(&mut self, id: &str, start: usize, end: usize, key: &str, value: &serde_json::Value) -> Result<(), Error> {
+        if !GROWING.contains(&key) && !FIXED.contains(&key) {
+            return Err(Error::Refused(format!("unknown mark {key}")));
+        }
+        let t = self.block_text(id)?;
+        let len = t.len_utf16();
+        let (s, e) = (start.min(len), end.min(len));
+        if s >= e {
+            return Ok(());
+        }
+        if value.is_null() || value == &serde_json::Value::Bool(false) {
+            t.unmark_utf16(s..e, key).map_err(corrupt)?;
+        } else {
+            t.mark_utf16(s..e, key, json_to_loro(value)).map_err(corrupt)?;
+        }
+        self.commit();
+        Ok(())
+    }
+
+    pub fn blocks(&self) -> Vec<Block> {
+        self.commit();
+        let t = self.blocks_tree();
+        children_blocks(&t, TreeParentId::Root)
+    }
+
+    pub fn block_count(&self) -> usize {
+        let t = self.blocks_tree();
+        t.nodes().into_iter().filter(|n| !t.is_node_deleted(n).unwrap_or(true)).count()
+    }
+
+    // ----- the sidebar: a tree of pages -----
+
+    fn pages_tree(&self) -> LoroTree {
+        let t = self.doc.get_tree("pages");
+        t.enable_fractional_index(0);
+        t
+    }
+
+    pub fn add_page(&mut self, parent: Option<&str>, index: usize, page: &str, title: &str, kind: &str) -> Result<String, Error> {
+        let t = self.pages_tree();
+        let p = parent_of(parent)?;
+        let n = t.children_num(p).unwrap_or(0);
+        let id = t.create_at(p, index.min(n)).map_err(corrupt)?;
+        let meta = t.get_meta(id).map_err(corrupt)?;
+        meta.insert("page", page).map_err(corrupt)?;
+        meta.insert("title", title).map_err(corrupt)?;
+        meta.insert("kind", kind).map_err(corrupt)?;
+        self.commit();
+        Ok(id.to_string())
+    }
+
+    pub fn move_page(&mut self, id: &str, parent: Option<&str>, index: usize) -> Result<(), Error> {
+        let t = self.pages_tree();
+        let id = tree_id(id)?;
+        let p = parent_of(parent)?;
+        let n = t.children_num(p).unwrap_or(0);
+        let max = if t.parent(id) == Some(p) { n.saturating_sub(1) } else { n };
+        t.mov_to(id, p, index.min(max)).map_err(|e| Error::Refused(format!("{e:?}")))?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn set_page(&mut self, id: &str, key: &str, value: &str) -> Result<(), Error> {
+        if !["title", "icon"].contains(&key) {
+            return Err(Error::Refused(key.into()));
+        }
+        let t = self.pages_tree();
+        t.get_meta(tree_id(id)?).map_err(corrupt)?.insert(key, value).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn delete_page(&mut self, id: &str) -> Result<(), Error> {
+        self.pages_tree().delete(tree_id(id)?).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn pages(&self) -> Vec<PageNode> {
+        self.commit();
+        let t = self.pages_tree();
+        children_pages(&t, TreeParentId::Root)
+    }
+
+    // every page once, and each under the root: what the moves keep (T11)
+    pub fn page_census(&self) -> (usize, usize) {
+        let t = self.pages_tree();
+        census(&t)
+    }
+    pub fn block_census(&self) -> (usize, usize) {
+        census(&self.blocks_tree())
+    }
+
+    // ----- a database: rows, their order, schema and views -----
+
+    pub fn add_row(&mut self, row: &str, index: usize) -> Result<(), Error> {
+        let order = self.doc.get_movable_list("order");
+        let rows = self.doc.get_map("rows");
+        if rows.get(row).is_some() {
+            return Err(Error::Refused("row exists".into()));
+        }
+        rows.insert_container(row, LoroMap::new()).map_err(corrupt)?;
+        order.insert(index.min(order.len()), row).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn move_row(&mut self, from: usize, to: usize) -> Result<(), Error> {
+        let order = self.doc.get_movable_list("order");
+        let n = order.len();
+        if from >= n || to >= n {
+            return Err(Error::Refused("no such position".into()));
+        }
+        order.mov(from, to).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn delete_row(&mut self, row: &str) -> Result<(), Error> {
+        let order = self.doc.get_movable_list("order");
+        let rows = self.doc.get_map("rows");
+        let ids = self.order();
+        if let Some(i) = ids.iter().position(|r| r == row) {
+            order.delete(i, 1).map_err(corrupt)?;
+        }
+        rows.delete(row).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn set_cell(&mut self, row: &str, prop: &str, v: &Value) -> Result<(), Error> {
+        let rows = self.doc.get_map("rows");
+        let Some(ValueOrContainer::Container(Container::Map(m))) = rows.get(row) else {
+            return Err(Error::Refused("no such row".into()));
+        };
+        m.insert(prop, value_to_loro(v)).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    pub fn order(&self) -> Vec<String> {
+        let LoroValue::List(l) = self.doc.get_movable_list("order").get_value() else { return vec![] };
+        let mut seen = std::collections::BTreeSet::new();
+        // a row deleted on one device while moved on another is in the map no more
+        let rows = self.doc.get_map("rows");
+        l.iter()
+            .filter_map(|v| v.as_string().map(|s| s.to_string()))
+            .filter(|s| rows.get(s).is_some() && seen.insert(s.clone()))
+            .collect()
+    }
+
+    pub fn rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
+        self.commit();
+        let LoroValue::Map(m) = self.doc.get_map("rows").get_deep_value() else { return BTreeMap::new() };
+        m.iter()
+            .map(|(k, v)| {
+                let cells = match v {
+                    LoroValue::Map(c) => c.iter().map(|(p, x)| (p.clone(), loro_to_value(x))).collect(),
+                    _ => BTreeMap::new(),
+                };
+                (k.clone(), cells)
+            })
+            .collect()
+    }
+
+    pub fn set_schema(&mut self, prop: &str, def: &serde_json::Value) -> Result<(), Error> {
+        self.doc.get_map("schema").insert(prop, json_to_loro(def)).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+    pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error> {
+        self.doc.get_map("schema").delete(prop).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+    pub fn schema(&self) -> BTreeMap<String, serde_json::Value> {
+        map_json(&self.doc.get_map("schema").get_deep_value())
+    }
+    pub fn set_view(&mut self, view: &str, def: &serde_json::Value) -> Result<(), Error> {
+        self.doc.get_map("views").insert(view, json_to_loro(def)).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+    pub fn views(&self) -> BTreeMap<String, serde_json::Value> {
+        map_json(&self.doc.get_map("views").get_deep_value())
+    }
+
+    // ----- comments and the inbox: plain maps and lists of entries -----
+
+    pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error> {
+        if !["threads", "entries", "meta"].contains(&map) {
+            return Err(Error::Refused(map.into()));
+        }
+        self.doc.get_map(map).insert(key, json_to_loro(v)).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+    pub fn entries(&self, map: &str) -> BTreeMap<String, serde_json::Value> {
+        map_json(&self.doc.get_map(map).get_deep_value())
+    }
+}
+
+fn count_creations(d: &LoroDoc) -> usize {
+    let alive = |t: LoroTree| t.nodes().into_iter().filter(|n| !t.is_node_deleted(n).unwrap_or(true)).count();
+    let rows = match d.get_map("rows").get_value() {
+        LoroValue::Map(m) => m.len(),
+        _ => 0,
+    };
+    let page_blocks = {
+        let t = d.get_tree("blocks");
+        t.nodes()
+            .into_iter()
+            .filter(|n| !t.is_node_deleted(n).unwrap_or(true))
+            .filter(|n| {
+                t.get_meta(*n).ok().and_then(|m| m.get("type")).is_some_and(|v| match v {
+                    ValueOrContainer::Value(LoroValue::String(s)) => s.as_str() == "page" || s.as_str() == "database",
+                    _ => false,
+                })
+            })
+            .count()
+    };
+    alive(d.get_tree("pages")) + rows + page_blocks
+}
+
+fn census(t: &LoroTree) -> (usize, usize) {
+    let nodes = t.nodes();
+    let mut live = 0;
+    let mut reach = 0;
+    for n in &nodes {
+        if t.is_node_deleted(n).unwrap_or(true) {
+            continue;
+        }
+        live += 1;
+        let mut cur = *n;
+        for _ in 0..=nodes.len() {
+            match t.parent(cur) {
+                Some(TreeParentId::Root) => {
+                    reach += 1;
+                    break;
+                }
+                Some(TreeParentId::Node(p)) => cur = p,
+                _ => break,
+            }
+        }
+    }
+    (live, reach)
+}
+
+fn tree_id(s: &str) -> Result<TreeID, Error> {
+    TreeID::try_from(s).map_err(|_| Error::NoSuchBlock)
+}
+
+fn parent_of(p: Option<&str>) -> Result<TreeParentId, Error> {
+    Ok(match p {
+        None => TreeParentId::Root,
+        Some(s) => TreeParentId::Node(tree_id(s)?),
+    })
+}
+
+fn meta_str(m: &LoroMap, k: &str) -> String {
+    match m.get(k) {
+        Some(ValueOrContainer::Value(LoroValue::String(s))) => s.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn children_blocks(t: &LoroTree, p: TreeParentId) -> Vec<Block> {
+    let Some(kids) = t.children(p) else { return vec![] };
+    kids.into_iter()
+        .filter(|k| !t.is_node_deleted(k).unwrap_or(true))
+        .map(|k| {
+            let meta = t.get_meta(k).expect("node meta");
+            let text = match meta.get("text") {
+                Some(ValueOrContainer::Container(Container::Text(x))) => spans(&x),
+                _ => vec![],
+            };
+            let props = match meta.get("props") {
+                Some(ValueOrContainer::Container(Container::Map(m))) => map_json(&m.get_deep_value()),
+                _ => BTreeMap::new(),
+            };
+            Block { id: k.to_string(), kind: meta_str(&meta, "type"), props, text, children: children_blocks(t, TreeParentId::Node(k)) }
+        })
+        .collect()
+}
+
+fn children_pages(t: &LoroTree, p: TreeParentId) -> Vec<PageNode> {
+    let Some(kids) = t.children(p) else { return vec![] };
+    kids.into_iter()
+        .filter(|k| !t.is_node_deleted(k).unwrap_or(true))
+        .map(|k| {
+            let m = t.get_meta(k).expect("node meta");
+            PageNode {
+                id: k.to_string(),
+                page: meta_str(&m, "page"),
+                title: meta_str(&m, "title"),
+                icon: meta_str(&m, "icon"),
+                kind: meta_str(&m, "kind"),
+                children: children_pages(t, TreeParentId::Node(k)),
+            }
+        })
+        .collect()
+}
+
+fn spans(t: &LoroText) -> Vec<Span> {
+    t.to_delta()
+        .into_iter()
+        .filter_map(|d| match d {
+            loro::TextDelta::Insert { insert, attributes } => Some(Span {
+                text: insert,
+                marks: attributes
+                    .map(|a| a.into_iter().filter(|(_, v)| !matches!(v, LoroValue::Null)).map(|(k, v)| (k, loro_json(&v))).collect())
+                    .unwrap_or_default(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn loro_json(v: &LoroValue) -> serde_json::Value {
+    use serde_json::Value as J;
+    match v {
+        LoroValue::Null => J::Null,
+        LoroValue::Bool(b) => J::Bool(*b),
+        LoroValue::Double(d) => serde_json::Number::from_f64(*d).map_or(J::Null, J::Number),
+        LoroValue::I64(i) => J::from(*i),
+        LoroValue::String(s) => J::String(s.to_string()),
+        LoroValue::Binary(b) => J::Array(b.iter().map(|x| J::from(*x)).collect()),
+        LoroValue::List(l) => J::Array(l.iter().map(loro_json).collect()),
+        LoroValue::Map(m) => J::Object(m.iter().map(|(k, v)| (k.clone(), loro_json(v))).collect::<BTreeMap<_, _>>().into_iter().collect()),
+        LoroValue::Container(c) => J::String(c.to_string()),
+    }
+}
+
+fn canonical(v: &LoroValue) -> serde_json::Value {
+    // serde_json's map keeps keys sorted (no preserve_order feature)
+    loro_json(v)
+}
+
+fn map_json(v: &LoroValue) -> BTreeMap<String, serde_json::Value> {
+    match v {
+        LoroValue::Map(m) => m.iter().map(|(k, v)| (k.clone(), loro_json(v))).collect(),
+        _ => BTreeMap::new(),
+    }
+}
+
+pub fn json_to_loro(v: &serde_json::Value) -> LoroValue {
+    use serde_json::Value as J;
+    match v {
+        J::Null => LoroValue::Null,
+        J::Bool(b) => LoroValue::Bool(*b),
+        J::Number(n) => n.as_i64().map(LoroValue::I64).unwrap_or_else(|| LoroValue::Double(n.as_f64().unwrap_or(0.0))),
+        J::String(s) => LoroValue::from(s.as_str()),
+        J::Array(a) => LoroValue::from(a.iter().map(json_to_loro).collect::<Vec<_>>()),
+        J::Object(o) => {
+            let m: std::collections::HashMap<String, LoroValue> = o.iter().map(|(k, v)| (k.clone(), json_to_loro(v))).collect();
+            LoroValue::from(m)
+        }
+    }
+}
+
+// cells keep the formula language's values, tagged so a date stays a date
+pub fn value_to_loro(v: &Value) -> LoroValue {
+    json_to_loro(&serde_json::to_value(v).unwrap_or(serde_json::Value::Null))
+}
+
+pub fn loro_to_value(v: &LoroValue) -> Value {
+    serde_json::from_value(loro_json(v)).unwrap_or(Value::Empty)
+}

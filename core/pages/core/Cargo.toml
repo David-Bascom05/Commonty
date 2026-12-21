@@ -1,0 +1,17 @@
+[package]
+name = "commonty-pages-core"
+description = "The pure rules of Commonty Pages, with no merge engine: levels and permission boundaries, the signed update header, storage names, flushing and compaction, gaps and snapshot checks, the formula language and database views (docs/design/pages.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-accounts-core = { path = "../../accounts/core" }
+blake3 = "1"
+ed25519-dalek = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+proptest = "1"
