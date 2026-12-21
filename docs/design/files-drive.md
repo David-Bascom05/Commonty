@@ -979,7 +979,7 @@ Built:
     refused by its attribute, so a read-only space's guarantee is the delete
     and rename callbacks plus every change kept local. Names: two names are
     one on Windows when each character's one simple capital matches
-    (, Unicode's simple mappings); checked against NTFS on
+    (`names::upcase`, Unicode's simple mappings); checked against NTFS on
     the runner for every character with a case, NTFS keeps some apart that
     this rule joins (µ, ı, ſ, ς, ǅ, newer Georgian and Cherokee small
     letters and others), which then show with a "(2)" — never two names NTFS
