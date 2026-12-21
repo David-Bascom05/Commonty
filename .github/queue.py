@@ -15,6 +15,8 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
@@ -540,11 +542,33 @@ class Queue:
             print(f"{i + 1}. #{p.number} {p.title} [{st}] {detail or ''}")
 
 
+def token_check():
+    # what GitHub says of QUEUE_TOKEN, as statuses only (never the token):
+    # its API answer for this repository, and whether git may push with it
+    if not WRITER or not os.environ.get("GITHUB_ACTIONS"):
+        return
+    req = urllib.request.Request(f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{REPO}",
+                                 headers={"Authorization": f"Bearer {WRITER}",
+                                          "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            status, push = r.status, json.load(r).get("permissions", {}).get("push")
+    except urllib.error.HTTPError as e:
+        status, push = e.code, None
+    except OSError as e:
+        status, push = type(e).__name__, None
+    log(f"QUEUE_TOKEN: GET /repos/{REPO} answered {status}, push permission {push}")
+    r = git(*auth_args(), "push", "--dry-run", "origin", "HEAD:refs/heads/queue/token-check", ok=True)
+    why = "" if r.returncode == 0 else ": " + " | ".join(r.stderr.strip().splitlines()[-2:])
+    log(f"QUEUE_TOKEN: git push --dry-run {'accepted' if r.returncode == 0 else 'refused'}{why}")
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     if cmd == "status":
         Queue(write=False).once()
         return
+    token_check()
     q = Queue()
     if cmd == "once":
         q.once()
