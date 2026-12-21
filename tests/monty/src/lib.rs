@@ -10,6 +10,7 @@ pub mod decision;
 pub mod floor;
 pub mod gate;
 pub mod grammar;
+pub mod margin;
 pub mod prompt;
 pub mod registry;
 pub mod run;
