@@ -32,6 +32,7 @@ fn cap(device: &Device) -> u64 {
         .saturating_sub(crate::movies::recent_held(device))
         .saturating_sub(crate::map::held(device))
         .saturating_sub(crate::git::held(device))
+        .saturating_sub(crate::drive::recent_held(device))
 }
 
 /// "Keep recently viewed" changed: the covers kept follow.

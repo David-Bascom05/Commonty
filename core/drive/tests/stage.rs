@@ -432,3 +432,50 @@ fn photos_actions_map_to_library_changes() {
     assert!(store.calls.is_empty(), "Photos' edits go through the library's writer, never storage's deletion");
     assert!(store.bytes(&Spot::own("a.jpg")).is_some(), "an import keeps the file in Files");
 }
+
+// A file open for writing never commits half written; a change recorded
+// while a batch's calls are made (no lock held) is kept, on the version
+// the batch made, never a conflict with itself
+#[test]
+fn held_files_wait_and_changes_during_a_batch_are_kept() {
+    let mut store = MemStore::default();
+    let v1 = store.seed(&Spot::own("a.txt"), b"one");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    let w = wrote(&mut store, own("a.txt"), 1, "two");
+    s.record(&t, w, "editor", T0).unwrap();
+    s.hold(&Spot::own("a.txt"));
+    assert!(s.commit(&t, &mut store, T0 + SETTLE * 10).committed.is_empty(), "open: held");
+    s.unhold(&Spot::own("a.txt"), T0 + 100);
+    assert!(s.commit(&t, &mut store, T0 + 101).committed.is_empty(), "quiet from the close");
+    let mut batch = s.take(&t, T0 + 100 + SETTLE);
+    assert_eq!(batch.ops().count(), 1);
+    // written again while the batch runs
+    let again = wrote(&mut store, own("a.txt"), 2, "three");
+    s.record(&t, again, "editor", T0 + 103).unwrap();
+    batch.run(&mut store);
+    s.finish(batch, T0 + 103);
+    assert_eq!(store.bytes(&Spot::own("a.txt")), Some(&b"two"[..]));
+    assert!(s.pending(&Spot::own("a.txt")), "the later change stays");
+    let t = tree_of(&store, None, None);
+    s.commit(&t, &mut store, T0 + 200);
+    assert_eq!(store.bytes(&Spot::own("a.txt")), Some(&b"three"[..]), "on the version the batch made: no conflict");
+    assert!(!store.files.keys().any(|k| k.path.contains("conflict")));
+    let _ = v1;
+}
+
+// A save on the version a handle opened at: the file moved on since, so it
+// is a conflict beside it
+#[test]
+fn wrote_on_an_old_version_is_a_conflict() {
+    let mut store = MemStore::default();
+    let v1 = store.seed(&Spot::own("a.txt"), b"one");
+    store.seed(&Spot::own("a.txt"), b"theirs");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    store.stages.insert(StageId(1), b"mine".to_vec());
+    s.wrote_on(&t, Spot::own("a.txt"), StageId(1), Some(v1), "editor", T0).unwrap();
+    s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(store.bytes(&Spot::own("a.txt")), Some(&b"theirs"[..]));
+    assert_eq!(store.bytes(&Spot::own("a (conflict).txt")), Some(&b"mine"[..]));
+}

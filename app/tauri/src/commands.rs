@@ -149,6 +149,7 @@ pub fn set_setting(
     // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
     if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); crate::games_covers::recap(&device); }
     if name == "driveCacheMb" { crate::drive::recap(&device); }
+    if name == "drive" { crate::drive::switched(&device); }
     Ok(settings)
 }
 

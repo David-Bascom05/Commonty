@@ -369,6 +369,8 @@ pub fn run() {
             app.manage(device);
             app.manage(agent::Agent::default());
             agent::start(app.handle());
+            // ~/Commonty in the file manager, where this system has its layer
+            drive::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests

@@ -1,0 +1,818 @@
+// The drive's Linux layer, its handlers called as the kernel would call
+// them, on the real storage client with boxes in memory (files-drive.md,
+// Tests, and each Threats row Linux touches)
+use super::bookmarks::{self, Places};
+use super::fs::{chrono_like, Backend, Fs, Key, Notice, Res, Snap, KEEP};
+use super::linux::{commit_with, drop_staged, invalidations, keep_staged, snapshot};
+use super::scratch::Scratch;
+use commonty_accounts_core::access::Rung;
+use commonty_drive::cache::{Cache, Room};
+use commonty_drive::names::System;
+use commonty_drive::stage::{SETTLE, SETTLE_DELETE};
+use commonty_drive::store::StageId;
+use commonty_drive::tree::{self, File, Id, Sources, Space, Tree};
+use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::client::Client;
+use fuser::{Errno, FileType};
+use std::ffi::OsStr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+
+const T0: u64 = 1_000_000;
+const WRITE: i32 = 1;
+const TRUNC: i32 = 0o1000;
+
+// a box that can turn hostile: every byte it sends flipped
+struct Boxed {
+    inner: Arc<MemStore>,
+    bad: AtomicBool,
+}
+
+impl PieceStore for Boxed {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        self.inner.put(n, b)
+    }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
+        let mut b = self.inner.get(n)?;
+        if self.bad.load(Ordering::SeqCst) {
+            b.iter_mut().for_each(|x| *x ^= 0x5a);
+        }
+        Ok(b)
+    }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
+        let mut b = self.inner.get_range(n, o, l)?;
+        if self.bad.load(Ordering::SeqCst) {
+            b.iter_mut().for_each(|x| *x ^= 0x5a);
+        }
+        Ok(b)
+    }
+    fn exists(&self, n: &str) -> std::io::Result<bool> {
+        self.inner.exists(n)
+    }
+    fn delete(&self, n: &str) -> std::io::Result<()> {
+        self.inner.delete(n)
+    }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> {
+        self.inner.list(p)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+#[derive(Default)]
+struct Fake {
+    offline: AtomicBool,
+    told: Mutex<Vec<Notice>>,
+    cache: Mutex<Cache>,
+    now: AtomicU64,
+}
+
+impl Backend for Fake {
+    fn offline(&self) -> bool {
+        self.offline.load(Ordering::SeqCst)
+    }
+    fn tell(&self, n: Notice) {
+        self.told.lock().unwrap().push(n);
+    }
+    fn kick(&self) {}
+    fn pinned(&self, id: &Id) -> bool {
+        self.cache.lock().unwrap().pinned(id)
+    }
+    fn pin(&self, tree: &Tree, id: &Id, on: bool) -> Res<()> {
+        let mut c = self.cache.lock().unwrap();
+        if on {
+            c.pin(tree, id, Room { free: 1 << 40, total: 1 << 41 }).map(|_| ()).map_err(|_| Errno::ENOSPC)
+        } else {
+            c.unpin(tree, id);
+            Ok(())
+        }
+    }
+    fn opened(&self, id: &Id, kept: u64) {
+        self.cache.lock().unwrap().opened(id, kept);
+    }
+    fn fetched(&self, id: &Id, kept: u64) {
+        self.cache.lock().unwrap().fetched(id, kept);
+    }
+    fn closed(&self, id: &Id) {
+        self.cache.lock().unwrap().closed(id);
+    }
+    fn now(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+}
+
+struct World {
+    dir: TempDir,
+    c: Client,
+    boxes: Vec<Arc<Boxed>>,
+    fake: Arc<Fake>,
+    fs: Arc<Fs>,
+}
+
+fn data(n: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect()
+}
+
+fn world() -> World {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(T0);
+    let boxes: Vec<Arc<Boxed>> = (0..3).map(|_| Arc::new(Boxed { inner: Arc::new(MemStore::new(1 << 40)), bad: AtomicBool::new(false) })).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+    let fake = Arc::new(Fake::default());
+    fake.now.store(T0, Ordering::SeqCst);
+    *fake.cache.lock().unwrap() = Cache::new(1 << 40, Default::default());
+    let mut fs = Fs::new(&dir.path().join("dev").join("drive"), fake.clone());
+    fs.locked_wait = Duration::from_millis(300);
+    fs.deadline = Duration::from_secs(5);
+    World { dir, c, boxes, fake, fs: Arc::new(fs) }
+}
+
+impl World {
+    // files put and sent to the boxes, this device's own copies gone, so
+    // reads go to the boxes
+    fn put_up(&mut self, files: &[(&str, &[u8])]) {
+        for (n, b) in files {
+            self.c.put(n, b).unwrap();
+        }
+        self.c.sync().unwrap();
+        self.c.reclaim_cache();
+        self.refresh();
+    }
+    fn refresh(&self) -> Vec<(u64, Option<String>)> {
+        let old = self.fs.swap(snapshot(&self.c, true));
+        invalidations(&self.fs, &old.tree, &self.fs.snap().tree)
+    }
+    fn reads(&self) -> u64 {
+        self.boxes.iter().map(|b| b.inner.reads.load(Ordering::SeqCst)).sum()
+    }
+    fn read_bytes(&self) -> u64 {
+        self.boxes.iter().map(|b| b.inner.read_bytes.load(Ordering::SeqCst)).sum()
+    }
+    fn later(&self, secs: u64) -> u64 {
+        self.fake.now.fetch_add(secs, Ordering::SeqCst) + secs
+    }
+    fn commit(&mut self, after: u64) {
+        let now = self.later(after);
+        commit_with(&self.fs, &mut self.c, now);
+        drop_staged(&self.fs, &self.dir.path().join("dev"));
+        self.refresh();
+    }
+    fn ino(&self, path: &[&str]) -> u64 {
+        let mut at = 1;
+        for p in path {
+            at = self.fs.lookup(at, OsStr::new(p)).unwrap_or_else(|e| panic!("{p}: {e:?}")).ino.0;
+        }
+        at
+    }
+    fn names(&self, ino: u64) -> Vec<String> {
+        self.fs.readdir(ino).unwrap().into_iter().skip(2).map(|e| e.2).collect()
+    }
+    fn read_all(&self, path: &[&str]) -> Res<Vec<u8>> {
+        let (fh, _) = self.fs.open(self.ino(path), 0, 0)?;
+        let mut out = Vec::new();
+        loop {
+            let b = self.fs.read(fh, out.len() as u64, 128 << 10)?;
+            if b.is_empty() {
+                break;
+            }
+            out.extend_from_slice(&b);
+        }
+        self.fs.release(fh)?;
+        Ok(out)
+    }
+    fn write_new(&self, dir: &[&str], name: &str, bytes: &[u8]) -> u64 {
+        let (_, fh) = self.fs.create(self.ino(dir), OsStr::new(name), 0).unwrap();
+        self.fs.write(fh, 0, bytes).unwrap();
+        self.fs.release(fh).unwrap();
+        fh
+    }
+    fn stored(&self, name: &str) -> Option<Vec<u8>> {
+        self.c.get(name).ok()
+    }
+}
+
+fn walk(dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk(&p, out);
+        } else if let Ok(b) = std::fs::read(&p) {
+            out.push((p.to_string_lossy().into_owned(), b));
+        }
+    }
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn threat_indexer_listing_and_metadata_read_no_chunk() {
+    let mut w = world();
+    let big = data(3_000_000, 1);
+    w.put_up(&[("docs/a.pdf", &big), ("docs/b.txt", b"hello"), ("c.bin", &big[..1000])]);
+    let before = w.reads();
+    let files = w.ino(&["Files"]);
+    assert_eq!(w.names(1), ["Files", "Photos"]);
+    assert_eq!(w.names(files), ["c.bin", "docs"]);
+    let docs = w.ino(&["Files", "docs"]);
+    for (name, size) in [("a.pdf", 3_000_000u64), ("b.txt", 5)] {
+        let a = w.fs.lookup(docs, OsStr::new(name)).unwrap();
+        assert_eq!(a.size, size);
+        assert_eq!(a.kind, FileType::RegularFile);
+        assert_eq!(w.fs.getattr(a.ino.0).unwrap().size, size);
+        assert!(w.fs.listxattr(a.ino.0).unwrap().starts_with(KEEP.as_bytes()));
+        assert_eq!(w.fs.getxattr(a.ino.0, OsStr::new(KEEP)).unwrap(), b"0");
+    }
+    assert_eq!(w.reads(), before, "listing and metadata asked the boxes nothing");
+}
+
+#[test]
+fn partial_read_fetches_only_covering_chunks() {
+    let mut w = world();
+    let body = data(9_000_000, 2);
+    w.put_up(&[("video.mp4", &body)]);
+    let ino = w.ino(&["Files", "video.mp4"]);
+    let (fh, _) = w.fs.open(ino, 0, 0).unwrap();
+    let plan = w.fs.snap().plans.get("video.mp4").unwrap();
+    let chunks = plan.chunks();
+    assert!(chunks.len() > 2, "several chunks");
+    let most = chunks.iter().map(|c| c.1).max().unwrap();
+    let b0 = w.read_bytes();
+    let got = w.fs.read(fh, 5_000_000, 4096).unwrap();
+    assert_eq!(got, body[5_000_000..5_004_096]);
+    let read = w.read_bytes() - b0;
+    assert!(read < most * 2 + (256 << 10), "read {read} bytes for one chunk of at most {most}");
+    w.fs.release(fh).unwrap();
+}
+
+#[test]
+fn threat_box_serves_altered_data_falls_back_and_all_bad_fails() {
+    let mut w = world();
+    let body = data(2_000_000, 3);
+    w.put_up(&[("a.bin", &body), ("b.bin", &body[..1_500_000])]);
+    w.boxes[0].bad.store(true, Ordering::SeqCst);
+    assert_eq!(w.read_all(&["Files", "a.bin"]).unwrap(), body, "the other boxes' pieces");
+    for b in &w.boxes {
+        b.bad.store(true, Ordering::SeqCst);
+    }
+    let ino = w.ino(&["Files", "b.bin"]);
+    let (fh, _) = w.fs.open(ino, 0, 0).unwrap();
+    assert_eq!(w.fs.read(fh, 0, 4096), Err(Errno::EIO), "no box sends the right bytes: no byte served");
+}
+
+#[test]
+fn threat_kept_chunks_changed_on_disk_are_never_served() {
+    let mut w = world();
+    let body = data(1_200_000, 4);
+    w.put_up(&[("a.bin", &body)]);
+    assert_eq!(w.read_all(&["Files", "a.bin"]).unwrap(), body);
+    let chunks = w.dir.path().join("dev").join("drive").join("chunks");
+    let mut kept = Vec::new();
+    walk(&chunks, &mut kept);
+    assert!(!kept.is_empty());
+    for (p, mut b) in kept {
+        b[40] ^= 1;
+        std::fs::write(p, b).unwrap();
+    }
+    // a changed chunk is fetched again from the boxes
+    assert_eq!(w.read_all(&["Files", "a.bin"]).unwrap(), body);
+    let mut kept = Vec::new();
+    walk(&chunks, &mut kept);
+    for (p, mut b) in kept {
+        b[40] ^= 1;
+        std::fs::write(p, b).unwrap();
+    }
+    w.fake.offline.store(true, Ordering::SeqCst);
+    assert_eq!(w.read_all(&["Files", "a.bin"]), Err(Errno::EIO), "changed and no box: an error, never its bytes");
+}
+
+#[test]
+fn offline_kept_files_open_others_fail_at_once() {
+    let mut w = world();
+    let (a, b) = (data(700_000, 5), data(700_000, 6));
+    w.put_up(&[("kept.bin", &a), ("away.bin", &b)]);
+    assert_eq!(w.read_all(&["Files", "kept.bin"]).unwrap(), a);
+    w.fake.offline.store(true, Ordering::SeqCst);
+    for bx in &w.boxes {
+        bx.inner.offline.store(true, Ordering::SeqCst);
+    }
+    let r0 = w.reads();
+    assert_eq!(w.read_all(&["Files", "kept.bin"]).unwrap(), a, "kept here: opens offline");
+    assert_eq!(w.reads(), r0);
+    let began = Instant::now();
+    assert_eq!(w.read_all(&["Files", "away.bin"]), Err(Errno::EIO));
+    assert!(began.elapsed() < Duration::from_millis(500), "at once, never a hang");
+    assert!(w.fake.told.lock().unwrap().contains(&Notice::Offline("away.bin".into())));
+    assert_eq!(w.names(w.ino(&["Files"])), ["away.bin", "kept.bin"], "listing works offline");
+}
+
+#[test]
+fn threat_file_opened_while_locked_waits_for_unlock_then_eacces() {
+    let mut w = world();
+    let body = data(300_000, 7);
+    w.put_up(&[("a.bin", &body)]);
+    assert_eq!(w.read_all(&["Files", "a.bin"]).unwrap(), body);
+    w.fs.locked();
+    assert_eq!(w.names(w.ino(&["Files"])), ["a.bin"], "names stay listed while locked");
+    let ino = w.ino(&["Files", "a.bin"]);
+    let began = Instant::now();
+    assert_eq!(w.fs.open(ino, 0, 0).map(|_| ()), Err(Errno::EACCES), "kept or not, nothing opens locked");
+    assert!(began.elapsed() >= Duration::from_millis(300));
+    assert!(w.fake.told.lock().unwrap().contains(&Notice::Unlock), "the unlock window shows");
+    // unlocked while it waits: the open goes on
+    let fs = w.fs.clone();
+    let snap = snapshot(&w.c, true);
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        fs.swap(snap);
+    });
+    let (fh, _) = w.fs.open(ino, 0, 0).unwrap();
+    t.join().unwrap();
+    assert_eq!(w.fs.read(fh, 0, 10).unwrap(), body[..10]);
+    // a handle open at the lock reads nothing until the unlock
+    w.fs.locked();
+    assert_eq!(w.fs.read(fh, 0, 10), Err(Errno::EACCES));
+}
+
+#[test]
+fn after_a_restart_empty_until_the_first_unlock() {
+    let w = world();
+    assert!(w.names(1).is_empty());
+    assert_eq!(w.fs.lookup(1, OsStr::new("Files")).map(|_| ()), Err(Errno::ENOENT));
+}
+
+#[test]
+fn a_change_on_another_device_invalidates_only_what_changed() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"one"), ("b.txt", b"two"), ("gone.txt", b"bye")]);
+    let files = w.ino(&["Files"]);
+    let a = w.ino(&["Files", "a.txt"]);
+    w.ino(&["Files", "b.txt"]);
+    w.ino(&["Files", "gone.txt"]);
+    w.c.put("a.txt", b"one, changed").unwrap();
+    w.c.delete("gone.txt").unwrap();
+    w.c.put("new.txt", b"new").unwrap();
+    let mut inv = w.refresh();
+    inv.sort();
+    let mut want = vec![(a, None), (files, Some("gone.txt".to_string())), (files, Some("new.txt".to_string()))];
+    want.sort();
+    // b.txt is not told; the Files folder's own times may be
+    inv.retain(|x| *x != (files, None));
+    assert_eq!(inv, want);
+    assert_eq!(w.read_all(&["Files", "a.txt"]).unwrap(), b"one, changed");
+}
+
+#[test]
+fn page_cache_kept_while_the_version_is_unchanged() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"one")]);
+    let ino = w.ino(&["Files", "a.txt"]);
+    let (f1, keep1) = w.fs.open(ino, 0, 0).unwrap();
+    let (f2, keep2) = w.fs.open(ino, 0, 0).unwrap();
+    assert!(!keep1 && keep2);
+    w.fs.release(f1).unwrap();
+    w.fs.release(f2).unwrap();
+    w.c.put("a.txt", b"two").unwrap();
+    w.refresh();
+    let (f3, keep3) = w.fs.open(ino, 0, 0).unwrap();
+    assert!(!keep3, "a new version drops the cached pages");
+    w.fs.release(f3).unwrap();
+}
+
+#[test]
+fn a_save_over_a_version_that_moved_on_is_a_conflict_beside_it() {
+    let mut w = world();
+    w.put_up(&[("report.txt", b"mine before")]);
+    let ino = w.ino(&["Files", "report.txt"]);
+    let (fh, _) = w.fs.open(ino, WRITE, 0).unwrap();
+    // another device's version arrives while it is open
+    w.c.put("report.txt", b"theirs").unwrap();
+    w.refresh();
+    w.fs.write(fh, 0, b"mine after!").unwrap();
+    w.fs.release(fh).unwrap();
+    w.commit(SETTLE + 1);
+    // both kept, one marked as the conflict: never overwritten unseen
+    let listed = w.c.list();
+    assert_eq!(listed.iter().filter(|l| l.conflict).count(), 1);
+    let mut both: Vec<Vec<u8>> = listed.iter().map(|l| w.c.get(&l.name).unwrap()).collect();
+    both.sort();
+    assert_eq!(both, [b"mine after!".to_vec(), b"theirs".to_vec()]);
+}
+
+#[test]
+fn writes_commit_once_closed_and_quiet() {
+    let mut w = world();
+    w.put_up(&[("keep.txt", b"x")]);
+    let (_, fh) = w.fs.create(w.ino(&["Files"]), OsStr::new("new.txt"), 0).unwrap();
+    w.fs.write(fh, 0, b"hello ").unwrap();
+    assert_eq!(w.names(w.ino(&["Files"])), ["keep.txt", "new.txt"], "a new file lists at once");
+    // open past the settle: never committed half written
+    w.commit(SETTLE + 1);
+    assert!(w.stored("new.txt").is_none());
+    w.fs.write(fh, 6, b"world").unwrap();
+    assert_eq!(w.fs.getattr(w.ino(&["Files", "new.txt"])).unwrap().size, 11);
+    w.fs.release(fh).unwrap();
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("new.txt").unwrap(), b"hello world");
+    assert_eq!(w.read_all(&["Files", "new.txt"]).unwrap(), b"hello world");
+    // truncate, rename, mkdir, rmdir
+    let ino = w.ino(&["Files", "new.txt"]);
+    w.fs.set_size(ino, 5, None, 0).unwrap();
+    w.fs.mkdir(w.ino(&["Files"]), OsStr::new("dir"), 0).unwrap();
+    w.fs.rename(w.ino(&["Files"]), OsStr::new("new.txt"), w.ino(&["Files", "dir"]), OsStr::new("moved.txt"), false, false, 0).unwrap();
+    assert_eq!(w.fs.lookup(w.ino(&["Files", "dir"]), OsStr::new("moved.txt")).unwrap().ino.0, ino, "a rename keeps the inode");
+    w.commit(SETTLE + 1);
+    assert!(w.stored("new.txt").is_none());
+    assert_eq!(w.stored("dir/moved.txt").unwrap(), b"hello");
+    let hist = w.c.history("dir/moved.txt").unwrap();
+    assert!(hist.iter().any(|h| h.path == "new.txt"), "history follows the rename");
+    w.fs.mkdir(w.ino(&["Files"]), OsStr::new("empty"), 0).unwrap();
+    assert_eq!(w.fs.rmdir(w.ino(&["Files"]), OsStr::new("dir"), 0), Err(Errno::ENOTEMPTY));
+    w.fs.rmdir(w.ino(&["Files"]), OsStr::new("empty"), 0).unwrap();
+}
+
+#[test]
+fn editors_save_by_rename_keeps_one_history() {
+    let mut w = world();
+    w.put_up(&[("notes.txt", b"v1"), ("report.odt", b"odt v1")]);
+    let files = w.ino(&["Files"]);
+    // vim: swap file, the original renamed to a backup, written anew, backup gone
+    let swp = w.write_new(&["Files"], ".notes.txt.swp", b"swap");
+    let _ = swp;
+    w.fs.rename(files, OsStr::new("notes.txt"), files, OsStr::new("notes.txt~"), false, false, 0).unwrap();
+    w.write_new(&["Files"], "notes.txt", b"v2");
+    w.fs.unlink(files, OsStr::new("notes.txt~"), 0).unwrap();
+    w.fs.unlink(files, OsStr::new(".notes.txt.swp"), 0).unwrap();
+    // LibreOffice: a lock file, a temporary file renamed over the original
+    w.write_new(&["Files"], ".~lock.report.odt#", b"lock");
+    w.write_new(&["Files"], "lu12345.tmp", b"odt v2");
+    w.fs.rename(files, OsStr::new("lu12345.tmp"), files, OsStr::new("report.odt"), false, false, 0).unwrap();
+    w.fs.unlink(files, OsStr::new(".~lock.report.odt#"), 0).unwrap();
+    w.commit(SETTLE_DELETE + 1);
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.stored("notes.txt").unwrap(), b"v2");
+    assert_eq!(w.stored("report.odt").unwrap(), b"odt v2");
+    let names: Vec<String> = w.c.list().into_iter().map(|l| l.name).collect();
+    assert_eq!(names, ["notes.txt", "report.odt"], "no backup, temporary or lock file in storage");
+    for f in ["notes.txt", "report.odt"] {
+        let live: Vec<_> = w.c.history(f).unwrap().into_iter().filter(|h| !h.deleted && h.path == f).collect();
+        assert!(live.len() >= 2, "{f}: one history, both versions");
+    }
+}
+
+#[test]
+fn litter_stays_on_this_device() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"a")]);
+    w.write_new(&["Files"], ".~lock.a.txt#", b"lock");
+    w.write_new(&["Files"], "a.txt.swp", b"swap");
+    w.write_new(&["Files"], "Thumbs.db", b"thumbs");
+    w.commit(SETTLE + 1);
+    assert_eq!(w.c.list().len(), 1);
+    assert_eq!(w.names(w.ino(&["Files"])), [".~lock.a.txt#", "Thumbs.db", "a.txt", "a.txt.swp"], "kept and shown here");
+}
+
+fn space_tree() -> Tree {
+    let file = |p: &str| File { path: p.as_bytes().to_vec(), version: None, size: 3, time: 5, conflict: false };
+    let space = Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Read, files_hidden: false, files: vec![file("plan.txt"), file("dir/x.txt")], folders: vec![] };
+    tree::build(&Sources { files: vec![file("mine.txt")], spaces: vec![space], ..Default::default() }, System::Linux)
+}
+
+#[test]
+fn threat_view_only_space_refuses_every_write() {
+    let w = world();
+    w.fs.swap(Snap { tree: Arc::new(space_tree()), plans: Default::default(), unlocked: true });
+    let acme = w.ino(&["Files", "Acme"]);
+    let plan = w.ino(&["Files", "Acme", "plan.txt"]);
+    let dir = w.ino(&["Files", "Acme", "dir"]);
+    assert_eq!(w.fs.getattr(acme).unwrap().perm, 0o555);
+    assert_eq!(w.fs.getattr(dir).unwrap().perm, 0o555);
+    assert_eq!(w.fs.getattr(plan).unwrap().perm, 0o444);
+    let erofs = Err(Errno::EROFS);
+    assert_eq!(w.fs.create(acme, OsStr::new("new.txt"), 0).map(|_| ()), erofs);
+    assert_eq!(w.fs.mkdir(acme, OsStr::new("new"), 0).map(|_| ()), erofs);
+    assert_eq!(w.fs.open(plan, WRITE, 0).map(|_| ()), erofs);
+    assert_eq!(w.fs.open(plan, TRUNC | WRITE, 0).map(|_| ()), erofs);
+    assert_eq!(w.fs.set_size(plan, 0, None, 0).map(|_| ()), erofs);
+    assert_eq!(w.fs.unlink(acme, OsStr::new("plan.txt"), 0), erofs);
+    assert_eq!(w.fs.rmdir(dir, OsStr::new("x.txt"), 0), Err(Errno::ENOTDIR));
+    assert_eq!(w.fs.unlink(dir, OsStr::new("x.txt"), 0), erofs);
+    assert_eq!(w.fs.rename(acme, OsStr::new("plan.txt"), acme, OsStr::new("p.txt"), false, false, 0), erofs);
+    assert_eq!(w.fs.access(plan, 2), erofs);
+    assert!(w.fs.access(plan, 4).is_ok());
+    // the space's own folder stays where it is
+    assert_eq!(w.fs.rename(w.ino(&["Files"]), OsStr::new("Acme"), w.ino(&["Files"]), OsStr::new("B"), false, false, 0), Err(Errno::EPERM));
+    assert!(lock_stage_empty(&w.fs), "nothing recorded to commit");
+}
+
+fn lock_stage_empty(fs: &Fs) -> bool {
+    fs.stage.lock().unwrap().is_empty()
+}
+
+#[test]
+fn threat_ransomware_mass_delete_stops_and_asks() {
+    let mut w = world();
+    let names: Vec<String> = (0..230).map(|i| format!("f{i:03}.txt")).collect();
+    for n in &names {
+        w.c.put(n, n.as_bytes()).unwrap();
+    }
+    w.refresh();
+    let files = w.ino(&["Files"]);
+    for n in &names {
+        w.fs.unlink(files, OsStr::new(n), 4_000_000).unwrap();
+    }
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 230, "held: nothing deleted");
+    let q = w.fs.stage.lock().unwrap().guard.questions(w.fake.now());
+    assert_eq!(q.len(), 1);
+    assert!(q[0].deletions > 200);
+    let back = w.fs.answer(&q[0].program, false);
+    assert_eq!(back.len(), 230, "Put them back");
+    assert_eq!(w.names(files).len(), 230, "shown again");
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 230);
+}
+
+#[test]
+fn threat_hostile_names_never_climb_out() {
+    let w = world();
+    let file = |p: &[u8]| File { path: p.to_vec(), version: None, size: 1, time: 1, conflict: false };
+    let src = Sources { files: vec![file(b"../escape"), file(b"a/../../b"), file(b"x\\y"), file(b"ok.txt"), file(b"./dot")], ..Default::default() };
+    let t = tree::build(&src, System::Linux);
+    assert!(t.refused >= 4);
+    w.fs.swap(Snap { tree: Arc::new(t), plans: Default::default(), unlocked: true });
+    assert_eq!(w.names(w.ino(&["Files"])), ["ok.txt"]);
+    let files = w.ino(&["Files"]);
+    for bad in ["..", ".", "a\\b"] {
+        assert!(matches!(w.fs.create(files, OsStr::new(bad), 0).map(|_| ()), Err(Errno::EINVAL) | Err(Errno::EEXIST)), "{bad}");
+    }
+    use std::os::unix::ffi::OsStrExt;
+    assert_eq!(w.fs.create(files, OsStr::from_bytes(b"caf\xe9"), 0).map(|_| ()), Err(Errno::EINVAL));
+}
+
+#[test]
+fn threat_placeholder_only_from_the_catalog() {
+    let mut w = world();
+    w.put_up(&[("a/b.txt", b"1"), ("c.txt", b"2")]);
+    w.c.make_folder("empty").unwrap();
+    w.refresh();
+    let mut seen = Vec::new();
+    let mut todo = vec![(w.ino(&["Files"]), String::new())];
+    while let Some((ino, at)) = todo.pop() {
+        for (i, kind, name) in w.fs.readdir(ino).unwrap().into_iter().skip(2) {
+            let p = format!("{at}{name}");
+            if kind == FileType::Directory {
+                todo.push((i, format!("{p}/")));
+            }
+            seen.push(p);
+        }
+    }
+    seen.sort();
+    assert_eq!(seen, ["a", "a/b.txt", "c.txt", "empty"]);
+}
+
+#[test]
+fn no_callback_waits_on_the_client() {
+    let mut w = world();
+    let body = data(500_000, 8);
+    w.put_up(&[("a.bin", &body), ("b.txt", b"b")]);
+    let files = w.ino(&["Files"]);
+    let ino = w.ino(&["Files", "a.bin"]);
+    // a sync holds the client the whole time
+    let client = Arc::new(Mutex::new(std::mem::replace(&mut w.c, Client::init(&w.dir.path().join("other"), "x").unwrap().0)));
+    let held = client.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let t = std::thread::spawn(move || {
+        let _c = held.lock().unwrap();
+        tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+    });
+    rx.recv().unwrap();
+    let began = Instant::now();
+    w.names(files);
+    w.fs.getattr(ino).unwrap();
+    let (fh, _) = w.fs.open(ino, 0, 0).unwrap();
+    assert_eq!(w.fs.read(fh, 0, 1000).unwrap(), body[..1000]);
+    w.fs.release(fh).unwrap();
+    w.write_new(&["Files"], "new.txt", b"saved while the client is out");
+    w.fs.mkdir(files, OsStr::new("d"), 0).unwrap();
+    w.fs.rename(files, OsStr::new("b.txt"), files, OsStr::new("c.txt"), false, false, 0).unwrap();
+    w.fs.unlink(files, OsStr::new("c.txt"), 0).unwrap();
+    assert!(client.try_lock().is_err(), "the client was held throughout");
+    assert!(began.elapsed() < Duration::from_millis(1000), "every call answered without it: {:?}", began.elapsed());
+    t.join().unwrap();
+}
+
+#[test]
+fn speed_listing_10000_files_under_100ms() {
+    let w = world();
+    let files: Vec<File> = (0..10_000).map(|i| File { path: format!("big/f{i:05}.txt").into_bytes(), version: None, size: 10, time: 1, conflict: false }).collect();
+    let t = tree::build(&Sources { files, ..Default::default() }, System::Linux);
+    w.fs.swap(Snap { tree: Arc::new(t), plans: Default::default(), unlocked: true });
+    let big = w.ino(&["Files", "big"]);
+    let began = Instant::now();
+    let list = w.fs.readdir(big).unwrap();
+    let took = began.elapsed();
+    assert_eq!(list.len(), 10_002);
+    assert!(took < Duration::from_millis(100), "{took:?}");
+}
+
+#[test]
+fn threat_stolen_laptop_and_names_on_disk_nothing_plain() {
+    let mut w = world();
+    let marker = b"PLAINTEXT-MARKER-0123456789-the-secret-contents";
+    let mut body = data(400_000, 9);
+    body[1000..1000 + marker.len()].copy_from_slice(marker);
+    w.put_up(&[("secret-name-xyz.txt", &body)]);
+    assert_eq!(w.read_all(&["Files", "secret-name-xyz.txt"]).unwrap(), body);
+    // written, closed, and sealed as a staged save, not committed yet
+    w.write_new(&["Files"], "another-secret-name.txt", &body);
+    keep_staged(&w.fs, &w.dir.path().join("dev"), T0);
+    let mut files = Vec::new();
+    walk(&w.dir.path().join("dev").join("drive"), &mut files);
+    walk(&w.dir.path().join("dev").join("staging"), &mut files);
+    assert!(files.len() >= 2);
+    for (p, b) in &files {
+        assert!(!contains(b, marker), "{p} holds plaintext");
+        assert!(!p.contains("secret") && !contains(b, b"secret-name"), "{p} holds a name");
+    }
+}
+
+#[test]
+fn a_new_file_while_locked_is_staged_sealed_and_taken_in_after() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"a")]);
+    w.fs.locked();
+    w.write_new(&["Files"], "while-locked.txt", b"written while locked");
+    assert_eq!(w.read_all(&["Files", "while-locked.txt"]), Err(Errno::EACCES), "not read back while locked");
+    keep_staged(&w.fs, &w.dir.path().join("dev"), T0);
+    let items = commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap();
+    assert_eq!(items.len(), 1);
+    // an editor puts its file in place: staged again under the new name
+    let files = w.ino(&["Files"]);
+    w.fs.rename(files, OsStr::new("while-locked.txt"), files, OsStr::new("final.txt"), false, false, 0).unwrap();
+    keep_staged(&w.fs, &w.dir.path().join("dev"), T0);
+    let items = commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap();
+    assert_eq!(items.len(), 1);
+    // the app quit before the commit: the staged save is taken in at the unlock
+    w.c.take_staged_named(&items).unwrap();
+    assert_eq!(w.stored("final.txt").unwrap(), b"written while locked");
+    assert!(w.stored("while-locked.txt").is_none());
+}
+
+#[test]
+fn keep_on_this_device_by_xattr() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"a")]);
+    let ino = w.ino(&["Files", "a.txt"]);
+    w.fs.setxattr(ino, OsStr::new(KEEP), b"1").unwrap();
+    assert_eq!(w.fs.getxattr(ino, OsStr::new(KEEP)).unwrap(), b"1");
+    assert!(w.fake.pinned(&Id::own(b"a.txt", false)));
+    w.fs.removexattr(ino, OsStr::new(KEEP)).unwrap();
+    assert_eq!(w.fs.getxattr(ino, OsStr::new(KEEP)).unwrap(), b"0");
+    assert_eq!(w.fs.setxattr(ino, OsStr::new("user.other"), b"1"), Err(Errno::EPERM), "the rest is read only");
+    assert_eq!(w.fs.setxattr(ino, OsStr::new(KEEP), b"maybe"), Err(Errno::EINVAL));
+}
+
+#[test]
+fn links_and_devices_are_refused() {
+    let w = world();
+    assert_eq!(w.fs.refuse_link(), Errno::EPERM);
+}
+
+#[test]
+fn threat_other_programs_only_this_user_top_is_0700() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"a")]);
+    let top = w.fs.getattr(1).unwrap();
+    assert_eq!((top.perm, top.kind), (0o700, FileType::Directory));
+    use std::os::unix::fs::MetadataExt;
+    let me = std::fs::metadata("/proc/self").unwrap();
+    assert_eq!((top.uid, top.gid), (me.uid(), me.gid()));
+    assert_eq!(w.fs.getattr(w.ino(&["Files"])).unwrap().perm, 0o755);
+    let _ = Key::Root;
+}
+
+#[test]
+fn threat_revoked_device_keeps_nothing() {
+    let mut w = world();
+    let body = data(300_000, 10);
+    w.put_up(&[("a.bin", &body)]);
+    w.read_all(&["Files", "a.bin"]).unwrap();
+    let mut kept = Vec::new();
+    walk(&w.dir.path().join("dev").join("drive").join("chunks"), &mut kept);
+    assert!(!kept.is_empty());
+    w.fs.revoked();
+    let mut kept = Vec::new();
+    walk(&w.dir.path().join("dev").join("drive").join("chunks"), &mut kept);
+    assert!(kept.is_empty());
+    assert!(w.names(1).is_empty());
+}
+
+#[test]
+fn scratch_is_sealed_and_reads_what_was_written() {
+    let dir = TempDir::new().unwrap();
+    let s = Scratch::new(dir.path(), StageId(7), None).unwrap();
+    let marker = b"scratch-plaintext-marker";
+    s.write(70_000, marker).unwrap();
+    assert_eq!(s.size(), 70_000 + marker.len() as u64);
+    assert_eq!(s.read(70_000, 100).unwrap(), marker);
+    assert_eq!(s.read(0, 10).unwrap(), vec![0; 10], "a gap reads as zeros");
+    let mut files = Vec::new();
+    walk(dir.path(), &mut files);
+    assert!(files.iter().all(|(_, b)| !contains(b, marker)));
+    s.truncate(70_004).unwrap();
+    s.truncate(80_000).unwrap();
+    assert_eq!(s.read(70_000, 30).unwrap(), [&marker[..4], &[0; 26][..]].concat(), "cut, then grown: zeros, never the old bytes");
+    let over = Scratch::new(dir.path(), StageId(8), Some(s.clone())).unwrap();
+    over.write(0, b"abc").unwrap();
+    assert_eq!(over.read(70_000, 4).unwrap(), &marker[..4], "unwritten blocks read from below");
+    over.settle().unwrap();
+    drop(s);
+    assert_eq!(over.read(70_000, 4).unwrap(), &marker[..4], "settled: below no longer needed");
+    let mut all = Vec::new();
+    std::io::Read::read_to_end(&mut over.reader(), &mut all).unwrap();
+    assert_eq!(all.len(), 80_000);
+    assert_eq!(&all[..3], b"abc");
+}
+
+#[test]
+fn places_bookmarks_added_once_and_taken_off() {
+    let dir = TempDir::new().unwrap();
+    let places = Places { gtk: dir.path().join("gtk-3.0/bookmarks"), kde: dir.path().join("user-places.xbel") };
+    std::fs::write(&places.kde, "<?xml version=\"1.0\"?>\n<xbel>\n <bookmark href=\"file:///home/u\">\n  <title>Home</title>\n </bookmark>\n</xbel>\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("gtk-3.0")).unwrap();
+    std::fs::write(&places.gtk, "file:///home/u/Music Music\n").unwrap();
+    let folder = std::path::Path::new("/home/u/Commonty");
+    bookmarks::add(&places, folder).unwrap();
+    bookmarks::add(&places, folder).unwrap();
+    let gtk = std::fs::read_to_string(&places.gtk).unwrap();
+    assert_eq!(gtk, "file:///home/u/Music Music\nfile:///home/u/Commonty Commonty\n");
+    let kde = std::fs::read_to_string(&places.kde).unwrap();
+    assert_eq!(kde.matches("file:///home/u/Commonty").count(), 1);
+    assert!(kde.contains("<title>Home</title>") && kde.trim_end().ends_with("</xbel>"));
+    bookmarks::remove(&places, folder).unwrap();
+    assert_eq!(std::fs::read_to_string(&places.gtk).unwrap(), "file:///home/u/Music Music\n");
+    let kde = std::fs::read_to_string(&places.kde).unwrap();
+    assert!(!kde.contains("Commonty") && kde.contains("<title>Home</title>"));
+    // no KDE list of its own is made: KDE's defaults stay
+    let none = Places { gtk: dir.path().join("g2"), kde: dir.path().join("none.xbel") };
+    bookmarks::add(&none, folder).unwrap();
+    assert!(!none.kde.exists());
+}
+
+#[test]
+fn photo_dates_as_iso_8601() {
+    assert_eq!(chrono_like(0, 0), "1970-01-01T00:00:00+00:00");
+    assert_eq!(chrono_like(1_766_225_700, 60), "2025-12-20T11:15:00+01:00");
+    assert_eq!(chrono_like(1_766_225_700, -300), "2025-12-20T05:15:00-05:00");
+}
+
+// The drive mounted for real where the system has FUSE (this laptop, a
+// NixOS VM with /dev/fuse); in a build sandbox without it there is nothing
+// to mount and it says so
+#[test]
+fn a_real_mount_serves_the_kernel() {
+    let fusermount = ["/run/wrappers/bin/fusermount3", "/usr/bin/fusermount3", "/bin/fusermount3"].into_iter().find(|p| std::path::Path::new(p).exists());
+    if !std::path::Path::new("/dev/fuse").exists() || fusermount.is_none() {
+        eprintln!("no /dev/fuse or fusermount3 here: nothing to mount");
+        return;
+    }
+    let mut w = world();
+    let body = data(600_000, 11);
+    w.put_up(&[("docs/a.bin", &body), ("b.txt", b"bee")]);
+    let at = w.dir.path().join("mnt");
+    std::fs::create_dir(&at).unwrap();
+    let session = super::fuse::mount(w.fs.clone(), &at).unwrap();
+    let top = std::fs::metadata(&at).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(top.permissions().mode() & 0o777, 0o700);
+    let mut names: Vec<String> = std::fs::read_dir(at.join("Files")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["b.txt", "docs"]);
+    assert_eq!(std::fs::read(at.join("Files/docs/a.bin")).unwrap(), body);
+    std::fs::write(at.join("Files/new.txt"), b"written through the kernel").unwrap();
+    assert_eq!(std::fs::read(at.join("Files/new.txt")).unwrap(), b"written through the kernel");
+    std::fs::rename(at.join("Files/new.txt"), at.join("Files/docs/moved.txt")).unwrap();
+    let e = std::os::unix::fs::symlink("b.txt", at.join("Files/link")).unwrap_err();
+    assert_eq!(e.raw_os_error(), Some(1), "links refused");
+    assert!(std::fs::write(at.join("new-at-top.txt"), b"x").is_err(), "nothing new at the top");
+    session.umount_and_join().unwrap();
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("docs/moved.txt").unwrap(), b"written through the kernel");
+}

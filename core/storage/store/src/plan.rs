@@ -116,8 +116,35 @@ impl FilePlan {
         Ok(out)
     }
 
-    fn chunk(&self, c: &PlanChunk) -> Result<Vec<u8>, Error> {
-        let mut sealed = match self.cached(c) {
+    /// Each chunk's name and length, in order: what the drive keeps sealed
+    /// by name (files-drive.md, The cache, eviction and pinning).
+    pub fn chunks(&self) -> Vec<(Hash, u64)> {
+        self.chunks.iter().map(|c| (c.id, c.len)).collect()
+    }
+
+    /// Chunk `i` as sealed, from this device's cache or the boxes; nothing
+    /// in it is trusted until `open_chunk` holds it to its name.
+    pub fn sealed_chunk(&self, i: usize) -> Result<Vec<u8>, Error> {
+        self.sealed(self.chunks.get(i).ok_or(Error::Corrupt("chunk index"))?)
+    }
+
+    /// Whether chunk `i` is in this device's storage cache (no box asked).
+    pub fn chunk_here(&self, i: usize) -> bool {
+        self.chunks.get(i).is_some_and(|c| self.cached(c).is_some())
+    }
+
+    /// Sealed chunk `i` opened and held to the name the signed manifest
+    /// gives it: bytes a box or the disk changed are an error, never served.
+    pub fn open_chunk(&self, i: usize, sealed: &[u8]) -> Result<Vec<u8>, Error> {
+        let c = self.chunks.get(i).ok_or(Error::Corrupt("chunk index"))?;
+        let mut sealed = sealed.to_vec();
+        let mut out = vec![0u8; c.len as usize];
+        crypto::open_chunk(&c.key, &self.ctx.naming, &c.id, &mut sealed, &mut out)?;
+        Ok(out)
+    }
+
+    fn sealed(&self, c: &PlanChunk) -> Result<Vec<u8>, Error> {
+        Ok(match self.cached(c) {
             Some(b) => b,
             None => {
                 let stripe = c.stripe.as_ref().ok_or_else(|| Error::NotUploaded(hex(&c.bundle)[..12].to_string()))?;
@@ -128,7 +155,11 @@ impl FilePlan {
                     Err(_) => r.bundle_range(&r.fresher(stripe), c.offset, c.sealed as u64)?,
                 }
             }
-        };
+        })
+    }
+
+    fn chunk(&self, c: &PlanChunk) -> Result<Vec<u8>, Error> {
+        let mut sealed = self.sealed(c)?;
         let mut out = vec![0u8; c.len as usize];
         crypto::open_chunk(&c.key, &self.ctx.naming, &c.id, &mut sealed, &mut out)?;
         Ok(out)
@@ -189,6 +220,21 @@ impl Client {
         }
         let v = self.resolve(name)?.clone();
         Ok(Arc::new(self.file_plan(&v, &self.plan_ctx(), &mut HashMap::new())?))
+    }
+
+    /// The plans of the files named, their stripes shared; names it cannot
+    /// place are left out. The catalog alone.
+    pub fn plans_of<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Plans {
+        let ctx = self.plan_ctx();
+        let mut stripes = HashMap::new();
+        let mut out = Plans::default();
+        for name in names {
+            let Ok(v) = self.resolve(name).cloned() else { continue };
+            if let Ok(p) = self.file_plan(&v, &ctx, &mut stripes) {
+                out.files.insert(name.to_string(), Arc::new(p));
+            }
+        }
+        out
     }
 
     /// The plans of every file whose name starts with one of `prefixes`.

@@ -552,13 +552,18 @@ Storage     sealed bundles until they are Stored on the boxes     no other copy
 WebKit      disk cache                                            cut past 100 MB
 Files, Mail read through storage; nothing kept beside it          none
 Drive       pins ("Keep on this device"), sealed                  small
-            files opened lately (not yet: each system's layer)    Keep recently opened files
-            pinned files (not yet: each system's layer)           the person's choice
+            files opened lately: Linux, sealed chunks by name     Keep recently opened files
+            in the storage folder (others: each system's layer)   (one budget with the above)
+            pinned files: Linux, the same sealed chunks           the person's choice
+            files being saved: sealed scratches, then sealed      until committed
+            staged saves (storage's staging)
 Git         mirrors of the person's own repositories opened here  not capped yet
 ```
 
 The recent cache is one budget, "Keep recently viewed" (200 MB by default,
-0 allowed), shared by Photos, Movies, the map and Games' covers. Storage's cache keeps a
+0 allowed), shared by Photos, Movies, the map, Games' covers, Git's mirrors
+and the drive's recently opened files: each counts what the others hold now
+(the drive's through `Cache::set_others`; pinned files count against none). Storage's cache keeps a
 bundle only until every piece of it is on a box that holds it now
 (`Cached::stored_safely`); the uploader lets it go then, and a one-time
 pass does the same for bundles stored before (David's 21 GB). A bundle not
