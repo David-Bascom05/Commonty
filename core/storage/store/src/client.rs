@@ -3664,10 +3664,15 @@ impl Client {
         let distance = self.piece_distances(stripe);
         let first = nearest(&distance, k as u64);
         let mut pieces: Vec<Option<Vec<u8>>> = vec![None; k + m];
-        let got: Vec<(u64, Option<Vec<u8>>)> = first
-            .par_iter()
-            .map(|&i| (i, self.fetch_piece(stripe, i as u32)))
-            .collect();
+        // on threads of its own, never rayon's: read_sealed calls this holding
+        // a rebuild lock, and a rayon worker waiting here steals other reads,
+        // one of which can want that same lock on that same thread: it never
+        // returns (net.rs files_survive_a_box_going_away_and_coming_back hung
+        // so on GitHub, 2026-12-21)
+        let got: Vec<(u64, Option<Vec<u8>>)> = std::thread::scope(|scope| {
+            let each: Vec<_> = first.iter().map(|&i| scope.spawn(move || (i, self.fetch_piece(stripe, i as u32)))).collect();
+            each.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+        });
         for (i, p) in got {
             pieces[i as usize] = p;
         }
