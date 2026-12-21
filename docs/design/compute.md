@@ -119,9 +119,12 @@ accounts (accounts.md) for grants, organisations and moderation.
 - Unlike CI and storage, nothing forces own hardware here; the member
   decides. Secrets have their own rules (Secrets).
 - For an organisation, My hardware only means the organisation's boxes.
-- Always-on sites and databases use the control plane's existing placement:
-  at least two copies on different homes, replaced on loss (control-plane.md,
-  Agreed behavior). No separate failover.
+- Always-on sites and databases use the control plane's placement: at
+  least two copies on different homes, replaced on loss (control-plane.md,
+  Agreed behavior). No separate failover. The member's device places them
+  from the boxes' free capacity and its own homes, signs the choice, and
+  the copies take over from each other box to box; Cloudflare never learns
+  where copies are ([addresses.md](addresses.md), Copies across homes).
 - An always-on computer is one VM: when its box is lost, the controller
   places it again on another eligible box (the same placement choice, My
   hardware only included), which starts it from the disk's last streamed
@@ -140,7 +143,8 @@ accounts (accounts.md) for grants, organisations and moderation.
 - On other people's boxes, each member picks one of two modes, for now:
   - Always on, best for web hosting: a reserved 2 cores and 4 GB, and "we
     promise this will not go down" (copies in different homes, automatic
-    failover).
+    failover). Paid on others' boxes with anonymous one-time tokens, so no
+    Worker sees which boxes hold one member's copies.
   - Metered: the same value as vCPU-minutes and memory per month, to spend
     flexibly, with a cap on how much runs at once.
 - No open fair share: one member could swallow it whole.
@@ -274,7 +278,9 @@ says plainly what each protects.
 - Per site: minimum, maximum and size of copies.
 - Autoscaling can be turned off per site, for a fixed number of copies.
 - Priority when room is short: always-on, then metered, then previews.
-- Copies spread across homes by spare upload.
+- Copies spread across homes by spare upload, placed by the boxes and the
+  member's device, never the controller. Every box's tunnel is a front door
+  for every site and forwards to a copy over the transport.
 - Sites are stateless, with optional sticky sessions. Managed databases get
   a pooler.
 - Remote computers only resize; they do not scale out.
@@ -728,6 +734,44 @@ Built:
   8 asks at once. The page adds this device's own connections
   (`computers.connect`, the last 10 per computer, in the device's folder).
 
+- Game servers on a box (built 2026-12-19, games.md): a computer whose OS
+  is `games`, its image `games.qcow2` built by boxes like NixOS's
+  (`compute-image-games`: the game guest on what every computer's image has,
+  `core/compute/images/computer.nix`; no login, no sshd; the runner's state
+  and the server's folder on /home, so a rebuild keeps them). Its QEMU has a
+  second virtio-serial port, the game channel, and nothing else differs. The
+  owner's settings for it are kept root-only beside its disks (`game.json`);
+  its spec is made from them and the bundled catalogue and given to its
+  runner whenever the runner says it has none, which is after each start.
+  The box reads each running server's status every 5 seconds, each on a
+  thread of its own with a 5-second deadline, a server that keeps failing
+  looked at less often (up to a minute); when its runner says auto-stop
+  stopped the game, the box copies the newest backup out beside the disks
+  (at most 2 GiB in 10 minutes, 4 MiB pieces, a copy not finished
+  removed), shuts the VM down and marks it asleep (event `asleep`). The
+  settings and the copy are sealed (XChaCha20-Poly1305, each copy's piece
+  alone, bound to its server, save and place) under a key derived from the
+  computer's disk key, and opened only to make a spec or serve a piece; a
+  rebuild that wipes, or leaves `games`, removes them: the owner's word stays running, so it keeps its
+  room, but a box restart does not start it. A wake starts it (`woke`); an
+  owner's stop or start clears asleep.
+
+- Wake on a player's packet and the app's way to a game server (built
+  2026-12-19): the router calls its wake (`Router::set_wake`) when a packet
+  it admitted is for a node it carries with no port attached, at most once
+  a node every 5 seconds (`router::WAKE_EVERY`), and drops the packet as
+  before, so the first try may time out while the server boots. On a box
+  the storage service wires it to the compute service's `wake.sock`
+  (`compute_wake`, `commonty.storage.computeWake`), for game servers only.
+  A device reaches a server's runner with ALPN `commonty/game/1`
+  (`commonty-storage-net` game.rs), answered only for a key that carries a
+  device on that server's network here, and only with what its place
+  allows (`records::game_place`, from the records the box holds: the owner
+  and managers everything, players and guests status, players and mods;
+  the server's credentials to its owner only); the asks go to `game.sock`
+  (`compute_game`, `commonty.storage.computeGame`). Two asks at once a
+  connection, 300 a minute, an ask at most 8 MiB.
+
 Not yet: the Ubuntu, Debian and Fedora images on boxes, the changed blocks
 streamed into storage with the scoped save key, always-on's restart on
 another box, a computer that stops on its own (a crash, the guest's own
@@ -780,6 +824,49 @@ stable, and changes are noted here.
 - `commonty_compute_box::now` and `now.sock` (`{"node":"name.owner"}`,
   one line each way), and `commonty_storage_net::compute_now::ALPN`: what
   a computer is doing now, for its owner's devices.
+- The game channel (`qemu::Dirs::game`, `qemu::GAME_PORT`): a game
+  server's QEMU gets `-chardev socket,id=game,path=<vm dir>/game.sock,server=on,wait=off`
+  and `-device virtserialport,chardev=game,name=commonty.game.0`; in the
+  guest the runner serves `/dev/virtio-ports/commonty.game.0` with the
+  JSON lines of its control socket (`commonty_games_runner::control::Request`),
+  one request a line, its answer a line carrying the request's `id`. The box
+  is the only client, through a pipe running as the computer's user, one
+  request at a time per server, each with a deadline (30 s, 180 s for stop,
+  save, rollback and backups) and its answer at most 8 MiB. The box sends
+  `{"do":"spec","spec":<commonty_games_core::spec::Spec>}`; `status`
+  answers `spec` (false until one came), `status`, `want_running` and
+  `asleep`; `backups`, `backup-read {save, offset}` and `backup-write
+  {offset, bytes_b64, end}` move a backup as a zip archive 4 MiB at a time;
+  `rollback {save}` keeps the world as it is, puts the save back and starts
+  the game again.
+- `wake.sock` beside now.sock (the same group): `{"node":"name.owner"}`
+  starts the game server carrying that node if, and only if, it is asleep
+  on this box, never one its owner stopped; asks while a wake is under way
+  are the same wake. Answers `{"ok":{"waking":true}}` at once (the start
+  runs on) or `{"error":...}`. `commonty-compute-box wake CONFIG` asks it.
+- `game.sock` beside now.sock (the same group): one line each way,
+  `{"node":"name.owner","req":<runner request>}`, passed to that server's
+  runner (any request but `spec`; `status` of a server whose VM is off is
+  the box's: `vm`, `asleep`, `want_running`; a running one's says `vm` and,
+  without settings, `waiting: "no settings yet"`), or
+  `{"node":"name.owner","box":<verb>}` with `{"do":"configure","settings":<commonty_games_core::spec::Settings>}`
+  (checked, kept; answers what `settings` does), `{"do":"settings"}` (the
+  form's values, the server's credentials apart in `secrets` for its owner
+  only, update on start, auto-stop and the backup interval),
+  `{"do":"backups"}`, `{"do":"backup-get","save":N,"offset":O}` and
+  `{"do":"backup-put","offset":O,"bytes_b64":...,"end":B}`. An asleep
+  server's backups are the copy the box took out, read at offsets that are
+  whole pieces. Per server one ask under way and one waiting, the rest
+  refused; 8 under way on the box; a line at most 8 MiB. Who may ask what is the caller's to decide
+  (commonty-games-core's access); the socket is its group's only.
+- `commonty_network::Router::set_wake(Wake)`: called with `name.owner` of
+  a local node with no port when a packet for it arrives (throttled per
+  node), on the packet's path, so it must not block.
+- `commonty_storage_net::game::ALPN` (`commonty/game/1`): a stream with one
+  ask, the `game.sock` line itself (`{"node":...,"req":...}` or
+  `{"node":...,"box":...}`); the answer one line, `{"ok":...}` or
+  `{"error":...}`. Who may ask what: `game::needs` and
+  `commonty_network::records::game_place`.
 - The app's image picker (`imagePicker(list, value, onchange)` in
   `app/web/screens/computers/computers.js`): a list of `{id, name, base}`,
   the chosen `id` as the element's `value`; the window's `computers` list

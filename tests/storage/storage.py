@@ -695,3 +695,17 @@ with subtest("replacing the recovery key: the old one is refused, the new one an
     assert "old-key" not in listed_devices, listed_devices
     before_line = [l for l in listed_devices.splitlines() if "before-key" in l]
     assert all("(retired)" in l for l in before_line), listed_devices
+
+with subtest("the Worker kept no box's address, and the boxes found each other from their own records"):
+    # docs/design/addresses.md: no row of any object holds an address a box
+    # spoke from or answers on (the canary), and every box's book holds the
+    # others' records, as they signed them
+    rows = laptop.succeed(f"curl -sf {relay}/test/rows")
+    for spelled in ["198.51.100.", "203.0.113.", "10.1.0.", "192.168.", '"addrs"', '"relay_sig"']:
+        assert spelled not in rows, spelled
+    for n, m in named.items():
+        # the Worker's list asked for and the book pulled again, at once
+        m.succeed("systemctl restart commonty-storage.service")
+    for n, m in named.items():
+        keys = " && ".join(f"grep -q {boxes[o]['key']} /var/lib/storage-key/reach-book" for o in named)
+        m.wait_until_succeeds(keys, timeout=300)

@@ -119,6 +119,42 @@ pub struct Catalog {
     pub repair_rate: u64,
 }
 
+/// The client's catalog, shared with its read copies (`Client::read_copy`):
+/// a copy costs a pointer, and the catalog is copied only when the client
+/// first changes it while a read copy still holds the old one
+#[derive(Clone, Debug, Default)]
+pub struct Shared(std::sync::Arc<Catalog>);
+
+impl Shared {
+    pub fn new(c: Catalog) -> Shared {
+        Shared(std::sync::Arc::new(c))
+    }
+
+    /// Whether another holder (a read copy) shares this catalog now
+    pub fn is_shared(&self) -> bool {
+        std::sync::Arc::strong_count(&self.0) > 1
+    }
+}
+
+impl From<Catalog> for Shared {
+    fn from(c: Catalog) -> Shared {
+        Shared::new(c)
+    }
+}
+
+impl std::ops::Deref for Shared {
+    type Target = Catalog;
+    fn deref(&self) -> &Catalog {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Shared {
+    fn deref_mut(&mut self) -> &mut Catalog {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
 const MAGIC: &[u8; 12] = b"CTYCATALOG05";
 // before chunks had keys of their own
 const MAGIC_04: &[u8; 12] = b"CTYCATALOG04";

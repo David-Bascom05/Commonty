@@ -394,8 +394,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 let (transport, relays, first, rt, secret) = (transport.clone(), relays.clone(), first.clone(), rt.handle().clone(), key.to_bytes());
                 let asker = commonty_storage_net::arbiter::Worker::new(&base, Arc::new(key.clone()));
                 let every = Duration::from_secs(cfg.relay_check_every.max(60));
-                // one Worker request a round (an hour): asked signed, the list
-                // carries the boxes' relays
+                // one Worker request a round (an hour) for the list of keys;
+                // where boxes answer and their relays come from the boxes
+                // themselves, in the reach book (reach.rs)
                 std::thread::spawn(move || loop {
                     let heard = asker.boxes_signed_text(&wk).or_else(|e| {
                         eprintln!("transport: the signed boxes list, not heard ({e}); the plain one");
@@ -404,6 +405,11 @@ fn run(cli: Cli) -> Result<(), Error> {
                     match heard {
                         Ok((text, list)) => {
                             listed.heard(&text, list.clone());
+                            if let Some(f) = first.as_ref() {
+                                f.pull_book();
+                            }
+                            // the list with where each box answers, from the book
+                            let list = listed.boxes();
                             let mut all = named.clone();
                             all.extend(list.iter().map(|b| (b.name.clone(), b.key)));
                             boxes.replace(commonty_storage_net::link::roster_of(&all));
@@ -509,6 +515,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 }
                 if keeper.is_some() && cfg.compute_now.is_some() {
                     c.alpns.push(commonty_storage_net::compute_now::ALPN.to_vec());
+                }
+                if keeper.is_some() && cfg.compute_game.is_some() {
+                    c.alpns.push(commonty_storage_net::game::ALPN.to_vec());
                 }
                 c.relays = cfg.via.clone();
                 let port = commonty_storage_net::link::PORT;
@@ -633,6 +642,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                         let every = Duration::from_secs(cfg.users_every.clamp(30, 3600));
                         std::thread::spawn(move || commonty_storage_net::network::feed_own(hub, k, users, stores, data, every));
                     }
+                    // a packet for an asleep game server here wakes it
+                    #[cfg(unix)]
+                    if let Some(sock) = &cfg.compute_wake {
+                        r.set_wake(commonty_storage_net::game::wake_hook(Arc::downgrade(&r), sock.clone()));
+                        eprintln!("network: asleep game servers woken through {}", sock.display());
+                    }
                     eprintln!("network: the router on the transport");
                     r
                 });
@@ -644,7 +659,15 @@ fn run(cli: Cli) -> Result<(), Error> {
                     }
                     _ => None,
                 };
-                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now));
+                let game: Option<commonty_storage_net::link::Other> = match (&cfg.compute_game, &router, &keeper) {
+                    (Some(sock), Some(r), Some(k)) => {
+                        let g = Arc::new(commonty_storage_net::game::Game { socket: sock.clone(), router: r.clone(), keeper: k.clone() });
+                        eprintln!("game servers: the app's asks through {}", sock.display());
+                        Some(Arc::new(move |conn| Box::pin(g.clone().answer(conn))))
+                    }
+                    _ => None,
+                };
+                rt.spawn(commonty_storage_net::link::serve_all(t, server.clone(), role, Some(feed.clone()), convert, router, compute_now, game));
             }
             for (_, _, r, _) in &repairers {
                 let first = r.clone();

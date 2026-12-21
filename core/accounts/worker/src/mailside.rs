@@ -220,10 +220,18 @@ impl Service {
                 // the account's ban state, checked by the mail Worker itself:
                 // banned, nothing new goes in or out; reading lasts until the
                 // deadline (docs/design/accounts.md, Bans and download access)
-                let policy = match commonty_accounts_core::policy::current(&st.policies, &a.key).status {
+                let policy = match (commonty_accounts_core::policy::current(&st.policies, &a.key).status, st.closed(&a.key)) {
+                    // closed by its owner: as a ban's download time, to the
+                    // close's deadline; expired: purged (closing.rs)
+                    (_, crate::closing::Status::Expired { .. }) => json!({ "state": "purged" }),
+                    (commonty_accounts_core::policy::Status::Active, c @ crate::closing::Status::Closed { .. }) => {
+                        json!({ "state": "export", "deadline": c.until().unwrap_or(0) })
+                    }
+                    (s, _) => match s {
                     commonty_accounts_core::policy::Status::Active => json!({ "state": "active" }),
                     commonty_accounts_core::policy::Status::Export { deadline, .. } => json!({ "state": "export", "deadline": deadline }),
                     commonty_accounts_core::policy::Status::Purged { .. } => json!({ "state": "purged" }),
+                    },
                 };
                 // a guest's names hold their place, and no mail goes to or from them
                 // (docs/design/games.md, Guests)
@@ -234,8 +242,11 @@ impl Service {
             })
             .collect();
         // purged accounts: the mail Worker drops what it holds for them
-        let purged: Vec<String> = st.policies.iter().filter(|p| matches!(p.status, commonty_accounts_core::policy::Status::Purged { .. }))
+        let mut purged: Vec<String> = st.policies.iter().filter(|p| matches!(p.status, commonty_accounts_core::policy::Status::Purged { .. }))
             .map(|p| hex::encode(p.account)).collect();
+        purged.extend(st.closing.iter().filter(|c| matches!(c.status, crate::closing::Status::Expired { .. })).map(|c| hex::encode(c.account)));
+        purged.sort();
+        purged.dedup();
         json!({ "seq": seq, "issued": issued, "accounts": accounts, "purged": purged }).to_string()
     }
 
@@ -331,6 +342,26 @@ impl Service {
                         "until": r.until,
                     })
                 }
+                ("account-closed", _) => json!({
+                    "op": "account-closed",
+                    "email": e.to,
+                    "username": e.username.clone().unwrap_or_default(),
+                    "when": e.at,
+                    "until": e.at.saturating_add(crate::closing::CLOSE_SECONDS),
+                }),
+                ("account-closing", _) => json!({
+                    "op": "account-closing",
+                    "email": e.to,
+                    "username": e.username.clone().unwrap_or_default(),
+                    "until": e.at.saturating_add(crate::closing::REMIND_BEFORE),
+                }),
+                // the address is forgotten only if nobody uses it now
+                ("account-erased", _) => json!({
+                    "op": "account-erased",
+                    "email": e.to,
+                    "username": e.username.clone().unwrap_or_default(),
+                    "forget": e.forget && !self.address_in_use(&e.to, now),
+                }),
                 ("address-changed", _) => json!({
                     "op": "address-changed",
                     "email": e.to,

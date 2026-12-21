@@ -28,6 +28,8 @@ use std::os::unix::fs::{fchown, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use commonty_storage::time_evidence::{Evidence, Policy};
+use std::sync::Arc;
 
 /// The box's settings for computers, from its installed configuration
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -56,6 +58,10 @@ pub struct Config {
     /// what this box gives computers at once
     pub cpu_millis: u64,
     pub memory: u64,
+    /// the signed-time operators a closed account's purge goes by; none:
+    /// the pinned public ones (tests set stand-ins)
+    #[serde(default)]
+    pub time_policy: Option<Policy>,
     /// the group whose members hand orders on (the control agent's): the
     /// orders socket is root's alone without one
     #[serde(default)]
@@ -85,6 +91,22 @@ pub struct Record {
     /// what happened to it lately, newest last (now.rs)
     #[serde(default)]
     pub events: Vec<crate::now::Event>,
+    /// a game server its runner stopped when nobody played (games.rs): the
+    /// VM is off, the owner's word still running, and a join wakes it
+    #[serde(default)]
+    pub asleep: bool,
+    /// its owner closed their account: when this box first heard, by signed
+    /// time (the operators' latest upper bound), for the purge
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closing_start: Option<u64>,
+}
+
+/// Where signed time comes from: the pinned Roughtime operators, or a
+/// stand-in in tests
+pub type TimeFn = Arc<dyn Fn(&Policy, &[u8; 32]) -> std::io::Result<Evidence> + Send + Sync>;
+
+fn roughtime() -> TimeFn {
+    Arc::new(|p: &Policy, n: &[u8; 32]| commonty_storage::time_evidence::collect(p, n))
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -133,7 +155,11 @@ pub fn create_file(path: &Path, bytes: &[u8], uid: u32, mode: u32) -> Result<(),
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
-    fchown(&f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+    // the service's own files are its own already: a chown to its uid as a
+    // group is refused where its group is another (a build sandbox's)
+    if uid != own_uid() {
+        fchown(&f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+    }
     f.set_permissions(fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())
 }
 
@@ -161,7 +187,7 @@ pub fn root_dir(path: &Path, mode: u32) -> Result<(), String> {
 }
 
 /// The service's own user: root on a box (a test runs as itself)
-fn own_uid() -> u32 {
+pub fn own_uid() -> u32 {
     fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0)
 }
 
@@ -200,6 +226,9 @@ pub struct Job {
     pub record: Option<Record>,
     /// for a new computer: its user, reserved
     pub uid: Option<u32>,
+    /// a stop that puts a game server to sleep, not its owner's
+    pub sleep: bool,
+    pub time: TimeFn,
 }
 
 /// What a finished job does to the record
@@ -215,6 +244,7 @@ pub struct Host {
     pub state: State,
     /// computers an order is working on: the user and room it reserved
     busy: BTreeMap<String, (Option<u32>, u64, u64)>,
+    time: TimeFn,
 }
 
 impl Host {
@@ -233,7 +263,13 @@ impl Host {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(e.to_string()),
         };
-        Ok(Host { config, state, busy: BTreeMap::new() })
+        Ok(Host { config, state, busy: BTreeMap::new(), time: roughtime() })
+    }
+
+    /// signed time from elsewhere than the pinned operators (tests)
+    pub fn with_time(mut self, time: TimeFn) -> Host {
+        self.time = time;
+        self
     }
 
     fn save(&self) -> Result<(), String> {
@@ -285,6 +321,8 @@ impl Host {
                 return Err("that computer is not in Trash".into())
             }
             (Order::Restore { .. } | Order::Purge { .. }, Some(_)) => {}
+            // a close's Trash for one there already: the box only notes when
+            (Order::Delete { closing: true, .. }, Some(_)) => {}
             (_, Some(r)) if r.trashed.is_some() => return Err("that computer is in Trash".into()),
             (Order::Start { .. }, Some(r)) => {
                 // what the owners want running, and what is starting, fits
@@ -311,7 +349,7 @@ impl Host {
             _ => {}
         }
         self.busy.insert(id, (uid, room.0, room.1));
-        Ok(Job { config: self.config.clone(), order, record, uid })
+        Ok(Job { config: self.config.clone(), order, record, uid, sleep: false, time: self.time.clone() })
     }
 
     /// What the job did, written down with what happened (`what`, the
@@ -357,8 +395,9 @@ impl Host {
             .collect()
     }
 
+    /// asleep game servers wait for a player to wake them
     pub fn wanted(&self) -> Vec<String> {
-        self.state.computers.values().filter(|r| r.running && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
+        self.state.computers.values().filter(|r| r.running && !r.asleep && r.trashed.is_none()).map(|r| r.settings.id.clone()).collect()
     }
 
     /// Whether an order is working on the computer now
@@ -400,6 +439,7 @@ impl Host {
                     "os": r.settings.os,
                     "running": r.trashed.is_none() && running(&self.config, &r.settings.id),
                     "wanted": r.running,
+                    "asleep": r.asleep,
                     "trashed": r.trashed,
                     "generation": r.generation,
                     "saves": r.saves,
@@ -439,6 +479,21 @@ pub const BEHIND: &str = "behind.json";
 pub fn notice(r: &Record) -> Value {
     json!({ "image": format!("commonty/{}", r.settings.os.label()), "newer": true,
         "how": "Reset system, keep my files, in the app's Computers page" })
+}
+
+pub fn lock(host: &std::sync::Mutex<Host>) -> std::sync::MutexGuard<'_, Host> {
+    host.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// One order, start to end: checked and reserved under the lock, worked
+/// outside it, written down under it again, called `what` when it worked
+/// if not the order's own event
+pub fn work_as(host: &std::sync::Mutex<Host>, what: Option<&'static str>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<Value, String> {
+    let job = begin(&mut lock(host))?;
+    let id = job.order.id().to_string();
+    let what = what.or_else(|| crate::now::event_of(job.order.verb()));
+    let done = job.run();
+    lock(host).finish(&id, what, done)
 }
 
 pub fn dirs(c: &Config, id: &str) -> Dirs {
@@ -490,6 +545,14 @@ impl Job {
         self.record.clone().ok_or_else(|| "no such computer".to_string())
     }
 
+    /// signed time now, for a fresh challenge of this box's own making
+    fn signed(&self) -> Result<commonty_storage::time_evidence::Bounds, String> {
+        let policy = self.config.time_policy.clone().unwrap_or_else(Policy::public_default);
+        let nonce = commonty_storage::crypto::random_bytes::<32>().map_err(|_| "no randomness for a time challenge".to_string())?;
+        let e = (self.time)(&policy, &nonce).map_err(|e| format!("no signed time: {e}"))?;
+        commonty_storage::time_evidence::verify(&policy, &nonce, &e).map_err(|e| format!("signed time does not check: {e}"))
+    }
+
     pub fn run(&self) -> Result<(Change, Value), String> {
         match &self.order {
             Order::Create { settings, user, ssh_keys } => self.create(settings, user, ssh_keys),
@@ -497,27 +560,47 @@ impl Job {
             Order::Stop { .. } => {
                 let mut r = self.known()?;
                 self.shut_down(&r, 90);
-                r.running = false;
-                Ok((Change::Set(r), json!({"stopped": self.id()})))
+                // asleep, it still counts as running for the box's room
+                r.running = self.sleep;
+                r.asleep = self.sleep;
+                Ok((Change::Set(r), json!({"stopped": self.id(), "asleep": self.sleep})))
             }
             Order::SaveNow { .. } => self.save_now(self.known()?),
             Order::Resize { settings } => self.resize(self.known()?, settings),
             Order::Rebuild { os, wipe, .. } => self.rebuild(self.known()?, *os, *wipe),
-            Order::Delete { .. } => {
+            Order::Delete { closing, .. } => {
                 let mut r = self.known()?;
-                self.shut_down(&r, 90);
-                fs::rename(self.dirs().disks, self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
-                r.running = false;
-                r.trashed = Some(now());
+                // a close: its start by signed time first, or nothing moves
+                // (the controller asks again)
+                if *closing {
+                    r.closing_start = Some(self.signed()?.upper);
+                }
+                if r.trashed.is_none() {
+                    self.shut_down(&r, 90);
+                    fs::rename(self.dirs().disks, self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                    r.running = false;
+                    r.asleep = false;
+                    r.trashed = Some(now());
+                }
                 Ok((Change::Set(r), json!({"trashed": self.id()})))
             }
             Order::Restore { .. } => {
                 let mut r = self.known()?;
                 fs::rename(self.config.state.join("trash").join(self.id()), self.dirs().disks).map_err(|e| e.to_string())?;
                 r.trashed = None;
+                r.closing_start = None;
                 Ok((Change::Set(r), json!({"restored": self.id()})))
             }
-            Order::Purge { .. } => {
+            Order::Purge { closed, .. } => {
+                // a closed account's: only 90 days of signed time past when
+                // this box heard of the close, never by its own clock
+                if *closed {
+                    let start = self.known()?.closing_start.ok_or("this box never heard of the close: it purges nothing")?;
+                    let now = self.signed()?;
+                    if now.lower < start.saturating_add(commonty_accounts_worker::closing::CLOSE_SECONDS) {
+                        return Err("signed time is not 90 days past the close yet".into());
+                    }
+                }
                 fs::remove_dir_all(self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
                 let _ = fs::remove_file(self.key());
                 Ok((Change::Remove, json!({"purged": self.id()})))
@@ -625,6 +708,8 @@ impl Job {
             saves: 0,
             trashed: None,
             events: vec![],
+            asleep: false,
+            closing_start: None,
         };
         Ok((Change::Set(r), json!({"created": c.id, "uid": uid})))
     }
@@ -681,6 +766,7 @@ impl Job {
             return Err(e);
         }
         r.running = true;
+        r.asleep = false;
         Ok((Change::Set(r), json!({"running": self.id()})))
     }
 
@@ -746,7 +832,8 @@ impl Job {
     }
 
     fn rebuild(&self, mut r: Record, os: Option<Os>, wipe: bool) -> Result<(Change, Value), String> {
-        let was = r.running;
+        // an asleep game server stays asleep, on its new system disk
+        let was = r.running && !r.asleep;
         if let Some(os) = os {
             r.settings.os = os;
         }
@@ -771,9 +858,17 @@ impl Job {
         })();
         self.halt();
         made?;
+        // what the box kept of a game server goes with a wipe, or when it
+        // is a game server no more
+        if wipe || r.settings.os != Os::Games {
+            crate::games::forget(&d.disks)?;
+        }
+        if r.settings.os != Os::Games {
+            r.asleep = false;
+        }
         r.generation += 1;
         r.backing = backing;
-        r.running = false;
+        r.running = r.asleep;
         let answer = json!({"rebuilt": self.id(), "kept_home": !wipe});
         if was {
             return self.start(r).map(|(c, _)| (c, answer));
@@ -860,6 +955,56 @@ mod tests {
         assert_eq!(h.came_back("boot2", "/nix/store/a-system"), "box-restarted");
         let mut h = Host::open(cfg).unwrap();
         assert_eq!(h.came_back("boot3", "/nix/store/b-system"), "box-updated", "kept on disk");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    // a closed account's computer (accounts.md, Closing an account): the
+    // closing delete takes its start by signed time first; the closed purge
+    // frees it only once signed time is 90 days past that, never by the
+    // box's clock, and with no signed time nothing moves
+    #[test]
+    fn a_closed_accounts_purge_waits_for_ninety_days_of_signed_time() {
+        use commonty_accounts_worker::closing::CLOSE_SECONDS;
+        use commonty_storage::time_evidence::fake;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let d = scratch("closed");
+        let mut cfg: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "/bin/false", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 1000, "memory": 1u64 << 30,
+        })).unwrap();
+        cfg.time_policy = Some(fake::policy(90));
+        let signed = Arc::new(AtomicU64::new(0));
+        let t = signed.clone();
+        let time: TimeFn = Arc::new(move |_: &Policy, n: &[u8; 32]| match t.load(Ordering::SeqCst) {
+            0 => Err(std::io::Error::other("no operator answers")),
+            at => Ok(fake::evidence(90, n, at)),
+        });
+        let id = "0123456789abcdef";
+        let mut r: Record = serde_json::from_value(json!({
+            "settings": serde_json::to_value(crate::computer::tests::sample()).unwrap(), "user": "u", "ssh_keys": [], "uid": 100,
+            "generation": 1, "backing": "/x/nixos-1.qcow2", "running": false, "saves": 0, "trashed": 5
+        })).unwrap();
+        r.settings.id = id.into();
+        fs::create_dir_all(d.join("state/trash").join(id)).unwrap();
+        let job = |order: Order, r: &Record| Job { config: cfg.clone(), order, record: Some(r.clone()), uid: None, sleep: false, time: time.clone() };
+        // no signed time: the close is not noted, and the controller asks again
+        assert!(job(Order::Delete { id: id.into(), closing: true }, &r).run().is_err());
+        signed.store(1_000_000, Ordering::SeqCst);
+        let (Change::Set(noted), _) = job(Order::Delete { id: id.into(), closing: true }, &r).run().unwrap() else { panic!("set") };
+        assert_eq!(noted.closing_start, Some(1_000_001));
+        r = noted;
+        // a closed purge before the 90 days, or with none noted: refused
+        signed.store(1_000_001 + CLOSE_SECONDS - 1, Ordering::SeqCst);
+        assert!(job(Order::Purge { id: id.into(), closed: true }, &r).run().is_err());
+        let unnoted = Record { closing_start: None, ..r.clone() };
+        signed.store(u64::MAX / 2, Ordering::SeqCst);
+        assert!(job(Order::Purge { id: id.into(), closed: true }, &unnoted).run().is_err());
+        assert!(d.join("state/trash").join(id).exists());
+        // past them: freed
+        signed.store(1_000_002 + CLOSE_SECONDS, Ordering::SeqCst);
+        job(Order::Purge { id: id.into(), closed: true }, &r).run().unwrap();
+        assert!(!d.join("state/trash").join(id).exists());
         fs::remove_dir_all(&d).unwrap();
     }
 

@@ -53,7 +53,13 @@ pub fn install(server: &Folder, m: &Mods, name: &str, bytes: &[u8]) -> std::io::
 }
 
 fn unpack(server: &Folder, into: &str, bytes: &[u8]) -> std::io::Result<()> {
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| err(&e.to_string()))?;
+    unpack_from(server, into, std::io::Cursor::new(bytes))
+}
+
+/// An archive's files into a folder, each entry's name checked, links left
+/// out, the whole capped; nothing written unless all of it reads.
+pub(crate) fn unpack_from<R: Read + std::io::Seek>(server: &Folder, into: &str, archive: R) -> std::io::Result<()> {
+    let mut z = zip::ZipArchive::new(archive).map_err(|e| err(&e.to_string()))?;
     if z.len() > MAX_ENTRIES {
         return Err(err("an archive with too many files"));
     }

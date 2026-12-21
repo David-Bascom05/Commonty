@@ -1,0 +1,45 @@
+{{> head}}
+<body class="docs">
+<a class="skip" href="#main">Skip to content</a>
+<header class="dhead">
+  <div class="in">
+    <a class="brand" href="/">{{> mark}}Commonty <span class="sub">Docs</span></a>
+    <form class="search" role="search" action="/docs/" data-search>
+      <label class="vh" for="dsearch">Search the docs</label>
+      <div class="sbox">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9FB4CC" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <input id="dsearch" name="q" type="search" placeholder="Search docs" autocomplete="off" aria-controls="dresults" aria-describedby="dkey">
+        <span class="kbd" id="dkey" aria-label="Press slash to search">/</span>
+      </div>
+      <ul class="results" id="dresults" hidden></ul>
+    </form>
+    <nav class="dlinks" aria-label="Site"><a href="/">Home</a><a href="https://github.com/David-Bascom05/Commonty">Source</a><a class="dbtn" href="/download/">Download</a></nav>
+  </div>
+</header>
+
+<div class="dbody">
+  <nav class="dnav" aria-label="Docs">
+{{{nav}}}
+  </nav>
+
+  <main class="article" id="main">
+    <div class="crumb">{{section}}</div>
+    <h1>{{heading}}</h1>
+{{{body}}}
+    <div class="pager">
+      <span>{{{prev}}}</span>
+      <span>{{{next}}}</span>
+    </div>
+  </main>
+
+  <aside class="toc" aria-labelledby="toc-h">
+    <h2 id="toc-h">On this page</h2>
+{{{toc}}}
+  </aside>
+</div>
+
+<footer class="dfoot">
+  <div class="in"><span>© Commonty · free and open source</span><nav aria-label="Footer"><a href="/privacy/">Privacy</a><a href="{{edit}}">Edit this page</a><a href="https://github.com/David-Bascom05/Commonty">Source</a></nav></div>
+</footer>
+</body>
+</html>

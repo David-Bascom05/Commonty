@@ -184,6 +184,9 @@ impl Client {
     /// Where `name`'s current version is and what opens it, for reads with
     /// no client held. Quick: the catalog alone.
     pub fn plan(&self, name: &str) -> Result<Arc<FilePlan>, Error> {
+        if self.is_revoked() {
+            return Err(Error::Refused("locked".into()));
+        }
         let v = self.resolve(name)?.clone();
         Ok(Arc::new(self.file_plan(&v, &self.plan_ctx(), &mut HashMap::new())?))
     }
@@ -191,6 +194,9 @@ impl Client {
     /// The plans of every file whose name starts with one of `prefixes`.
     /// The catalog alone; files it cannot place are left out.
     pub fn plans(&self, prefixes: &[&str]) -> Plans {
+        if self.is_revoked() {
+            return Plans::default();
+        }
         let ctx = self.plan_ctx();
         let mut stripes = HashMap::new();
         let mut out = Plans::default();

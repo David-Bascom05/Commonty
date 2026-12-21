@@ -180,6 +180,10 @@ fn copy_args(input: &str, container: &str, from: f64, audio: Option<u32>, copy: 
     Ok(a)
 }
 
+/// Whether ffmpeg's output for these is a rewrap from a seek, whose
+/// fragments are re-timed as they are cut (segments.rs, `Segments::retimed`)
+pub fn retimes(from: f64, burn: Option<u32>, copy: Copy) -> bool { copy.video && burn.is_none() && from > 0.0 }
+
 /// Fragmented MP4 as a MediaSource plays it. A film's chapters would come
 /// out as a third, text track the window has no use for (`-map_chapters
 /// -1` above). B-frames make the first picture's time later than its

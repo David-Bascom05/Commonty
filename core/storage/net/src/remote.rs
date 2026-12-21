@@ -55,6 +55,8 @@ impl Route {
 // yet measured counts as near on a shared network, far through the relay.
 pub const NEAR_US: u64 = 1_000;
 pub const RELAY_US: u64 = 50_000;
+/// What a box that did not answer counts as: behind any box that answers
+pub const FAILED_US: u64 = 60_000_000;
 
 #[derive(Default)]
 pub struct Latency {
@@ -64,9 +66,20 @@ pub struct Latency {
 impl Latency {
     pub fn note(&self, place: u64, micros: u64) {
         let mut m = self.by_place.lock().unwrap_or_else(|e| e.into_inner());
-        // a moving average, an eighth of each new round trip
+        // a moving average, an eighth of each new round trip; a box back
+        // after failing starts again from this answer
         let e = m.entry(place).or_insert(micros);
+        if *e >= FAILED_US {
+            *e = micros;
+        }
         *e = (*e * 7 + micros) / 8;
+    }
+
+    /// A box that did not answer: counted as far as a box can be for its
+    /// next reads, and back to its measured distance once it answers (an
+    /// answer replaces the penalty rather than averaging with it)
+    pub fn note_failed(&self, place: u64) {
+        self.by_place.lock().unwrap_or_else(|e| e.into_inner()).insert(place, FAILED_US);
     }
 
     pub fn get(&self, place: u64) -> Option<u64> {
@@ -333,6 +346,12 @@ impl RemoteStore {
                 },
                 Err(e) => last = e,
             }
+        }
+        // no route answered: the box goes behind the others for reads
+        // until it answers again (docs/design/storage.md, Reading on the
+        // device, rule 3)
+        if let Some((place, l)) = &self.latency {
+            l.note_failed(*place);
         }
         Err(last)
     }

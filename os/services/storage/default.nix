@@ -83,6 +83,8 @@ let
     network_attach = cfg.networkAttach;
     network_attach_group = cfg.networkAttachGroup;
     compute_now = cfg.computeNow;
+    compute_wake = cfg.computeWake;
+    compute_game = cfg.computeGame;
   };
   file = pkgs.writeText "commonty-storage-box.json" (builtins.toJSON settings);
   snapshotAncestors = path:
@@ -402,6 +404,16 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "The compute service's now.sock (os/services/compute): with it, the owners' devices hear what their computers on this box are doing. null: they do not.";
+    };
+    computeWake = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The compute service's wake.sock (os/services/compute): with it, a packet for an asleep game server on this box starts it. null: it does not.";
+    };
+    computeGame = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The compute service's game.sock (os/services/compute): with it, the devices on a game server's network reach its runner, as their place there allows. null: they do not.";
     };
     networkAttachGroup = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

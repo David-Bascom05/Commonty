@@ -733,6 +733,20 @@ fn kind_from(s: &str) -> Option<Kind> {
 }
 
 impl Book {
+    // An expired account's own record and its marks, from memory (closing.rs;
+    // the caller deletes them from storage). It never comes back: nobody
+    // speaks for that account any more.
+    pub fn forget(&mut self, id: &Key, account: &Key) {
+        self.chains.remove(id);
+        self.index.remove(id);
+        self.whose.retain(|_, r| r != id);
+        let snap = snapshot_key(id);
+        let marks = mark_prefix(account);
+        self.cold.retain(|k, _| *k != snap && !k.starts_with(&marks));
+        let changes = format!("{STORED}{}:", hex::encode(id));
+        self.pages.retain(|k, _| !k.starts_with(&changes));
+    }
+
     // The record's snapshot in memory, read now if the object holds it, else
     // the storage key to read first. A record not in the index has none.
     pub fn ensure(&mut self, id: &Key) -> Result<(), String> {

@@ -41,11 +41,11 @@ const later = (s) => {
 };
 const now = () => Math.floor(clock / 1000);
 
-function service(own = false) {
+function service(own = false, extra = {}) {
   const { env, mail } = local(
     // the timings these tests were written to; `own`: the service's own
-    own ? { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}' }
-      : { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}', SILENCE: String(15 * 60), VIEW_KEPT: '0', GRACE: '0' },
+    own ? { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}', ...extra }
+      : { ADMIN_KEYS: admin.public, FROM: 'alerts@example.org', OWNERS: '{"admin":"me@example.org"}', SILENCE: String(15 * 60), VIEW_KEPT: '0', GRACE: '0', ...extra },
     { timers: false },
   );
   const post = async (path, body) => {
@@ -258,7 +258,7 @@ function question(name, key, signed, at = (later(1), now())) {
 }
 
 async function fleet(...names) {
-  const s = service();
+  const s = service(false, fleetEnv);
   const keys = Object.fromEntries(names.map((n) => [n, boxKey()]));
   const boxes = Object.fromEntries(names.map((n) => [n, { key: keys[n].public, owner: 'admin' }]));
   assert.equal((await s.publish(boxes))[0], 200);
@@ -274,6 +274,7 @@ async function fleet(...names) {
   return [s, keys, may];
 }
 
+let fleetEnv = {};
 const DAY = 24 * 60 * 60;
 // the boxes report every ten minutes for `seconds`, each as `checks` says
 async function reporting(s, keys, checks, seconds) {
@@ -963,4 +964,166 @@ test('a box down longer than its silence is mailed; a box in a reboot loop is ke
     await s.report('home', key, unclean(n));
   }
   assert.equal(s.mail.filter((m) => /reboot loop/.test(m.text)).length, 1);
+});
+
+test('a published release is mailed once, before any box asks, and only a signed one', async () => {
+  const s = service();
+  const notice = (counter, key = admin, namespace = 'commonty-release') => {
+    const release = JSON.stringify({ counter, rev: 'a'.repeat(40), created: 1, boxes: { home: {} }, order: ['home'] });
+    return s.post('/v1/release', { release, signature: key.sign(release, namespace) });
+  };
+  const told = () => s.mail.filter((m) => /goes out tonight/.test(m.subject));
+  assert.equal((await notice(7, stranger))[0], 403);
+  assert.equal((await notice(7, admin, 'commonty-alerts'))[0], 403);
+  assert.equal(told().length, 0);
+  assert.equal((await notice(7))[0], 200);
+  assert.equal(told().length, 1);
+  assert.match(told()[0].text, /0\.7 is published, built from a{40}/);
+  assert.match(told()[0].text, /Signed with: /);
+  // told once; an older one is not news
+  await notice(7);
+  await notice(6);
+  assert.equal(told().length, 1);
+  await notice(8);
+  assert.equal(told().length, 2);
+});
+
+test('once releases are announced, no box starts one that was not', async () => {
+  const [s, keys] = await fleet('a');
+  const announce = (counter) => {
+    const release = JSON.stringify({ counter, rev: 'r', created: 1, boxes: {}, order: ['a'] });
+    return s.post('/v1/release', { release, signature: admin.sign(release, 'commonty-release') });
+  };
+  const ask = async (counter) => JSON.parse((await s.post('/api/rollout', question('a', keys.a, signedRelease(counter, ['a']))))[1]);
+  assert.equal((await announce(7))[0], 200);
+  assert.equal((await ask(7)).go, true);
+  const unannounced = await ask(8);
+  assert.equal(unannounced.go, false);
+  assert.match(unannounced.why, /not announced/);
+  await announce(8);
+  assert.equal((await ask(8)).go, true);
+});
+
+test('an announcement is of exact bytes, and never far past the last', async () => {
+  const [s, keys] = await fleet('a');
+  const words = (counter, rev = 'r') => JSON.stringify({ counter, rev, created: 1, boxes: {}, order: ['a'] });
+  const announce = (w) => s.post('/v1/release', { release: w, signature: admin.sign(w, 'commonty-release') });
+  const ask = async (w) => JSON.parse((await s.post('/api/rollout', question('a', keys.a, { release: w, releaseSig: admin.sign(w, 'commonty-release') })))[1]);
+  assert.equal((await announce(words(7)))[0], 200);
+  // far past the last: refused, and it does not open anything below it
+  assert.equal((await announce(words(100)))[0], 409);
+  assert.equal((await ask(words(100))).go, false);
+  // the same number with other bytes: refused, and boxes wait on those bytes
+  assert.equal((await announce(words(7, 'other')))[0], 409);
+  assert.equal((await ask(words(7, 'other'))).go, false);
+  assert.equal((await ask(words(7))).go, true);
+  // older than the last announced
+  assert.equal((await announce(words(8)))[0], 200);
+  assert.equal((await announce(words(6)))[0], 409);
+});
+
+test("CI's release is announced only with the release train's GitHub token, and boxes wait until it is", async () => {
+  const ci = sshKey('ci');
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...rsa.publicKey.export({ format: 'jwk' }), kid: 'k1' };
+  const rule = {
+    keys: [ci.public],
+    issuer: 'https://token.actions.githubusercontent.com',
+    workflow: 'https://github.com/o/r/.github/workflows/release.yml',
+    repository: 'https://github.com/o/r',
+    ref: 'refs/heads/main',
+    triggers: ['schedule'],
+    environment: 'release',
+  };
+  fleetEnv = { CI_RELEASE_RULE: JSON.stringify(rule), OIDC_JWKS: JSON.stringify({ keys: [jwk] }) };
+  const [s, keys] = await fleet('a');
+  fleetEnv = {};
+  const rev = 'c'.repeat(40);
+  const token = (over = {}, key = rsa.privateKey, kid = 'k1') => {
+    const b = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const claims = {
+      iss: 'https://token.actions.githubusercontent.com', aud: 'commonty-alerts', exp: now() + 300, iat: now(),
+      repository: 'o/r', ref: 'refs/heads/main', workflow_ref: 'o/r/.github/workflows/release.yml@refs/heads/main',
+      event_name: 'schedule', environment: 'release', runner_environment: 'github-hosted', sha: rev, ...over,
+    };
+    const body = `${b({ alg: 'RS256', kid })}.${b(claims)}`;
+    return `${body}.${sign('sha256', Buffer.from(body), key).toString('base64url')}`;
+  };
+  const w = JSON.stringify({ counter: 9, rev, created: 1, boxes: {}, order: ['a'] });
+  const announce = (oidc) => s.post('/v1/release', { release: w, signature: ci.sign(w, 'commonty-release'), oidc });
+  const ask = async () => JSON.parse((await s.post('/api/rollout', question('a', keys.a, { release: w, releaseSig: ci.sign(w, 'commonty-release') })))[1]);
+  // nothing announced yet, still CI's release waits
+  assert.equal((await ask()).go, false);
+  // counting starts from a person's release
+  const first = JSON.stringify({ counter: 8, rev: 'r', created: 1, boxes: {}, order: ['a'] });
+  assert.equal((await s.post('/v1/release', { release: first, signature: admin.sign(first, 'commonty-release') }))[0], 200);
+  // the key alone, a token of another commit, workflow, trigger or key
+  assert.equal((await announce(undefined))[0], 403);
+  for (const over of [{ sha: 'd'.repeat(40) }, { workflow_ref: 'o/r/.github/workflows/other.yml@refs/heads/main' },
+    { event_name: 'workflow_dispatch' }, { environment: 'other' }, { ref: 'refs/heads/x' }, { aud: 'x' },
+    { exp: now() - 3600 }, { runner_environment: 'self-hosted' }]) {
+    const [status, body] = await announce(token(over));
+    assert.equal(status, 403, `${JSON.stringify(over)}: ${body}`);
+  }
+  const stranger = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  assert.equal((await announce(token({}, stranger.privateKey)))[0], 403);
+  assert.equal((await ask()).go, false);
+  // the train's own token
+  assert.equal((await announce(token()))[0], 200);
+  assert.match(s.mail.at(-1).text, /0\.9 is published/);
+  assert.equal((await ask()).go, true);
+});
+
+test("CI's key is no release key: without the rule its releases are refused", async () => {
+  const ci = sshKey('ci2');
+  const [s, keys] = await fleet('a');
+  const w = JSON.stringify({ counter: 3, rev: 'r', created: 1, boxes: {}, order: ['a'] });
+  assert.equal((await s.post('/v1/release', { release: w, signature: ci.sign(w, 'commonty-release') }))[0], 403);
+  assert.equal((await s.post('/api/rollout', question('a', keys.a, { release: w, releaseSig: ci.sign(w, 'commonty-release') })))[0], 403);
+});
+
+test('before any announcement, counting starts from the last release known, never from nothing', async () => {
+  const [s, keys] = await fleet('a');
+  const words = (counter) => JSON.stringify({ counter, rev: 'r', created: 1, boxes: {}, order: ['a'] });
+  const announce = (counter) => { const w = words(counter); return s.post('/v1/release', { release: w, signature: admin.sign(w, 'commonty-release') }); };
+  // a box asked about 20 before announcements began
+  await s.post('/api/rollout', question('a', keys.a, { release: words(20), releaseSig: admin.sign(words(20), 'commonty-release') }));
+  assert.equal((await announce(5))[0], 409);
+  assert.equal((await announce(20))[0], 409);
+  assert.equal((await announce(20 + 17))[0], 409);
+  assert.equal((await announce(21))[0], 200);
+});
+
+test("the counter kept before announcements by digest is where counting goes on", async () => {
+  const s = service();
+  await s.env.FLEET.get('fleet').storage.put('released', 30);
+  const words = (counter) => JSON.stringify({ counter, rev: 'r', created: 1, boxes: {}, order: [] });
+  const announce = (counter) => { const w = words(counter); return s.post('/v1/release', { release: w, signature: admin.sign(w, 'commonty-release') }); };
+  assert.equal((await announce(29))[0], 409);
+  assert.equal((await announce(100))[0], 409);
+  assert.equal((await announce(31))[0], 200);
+});
+
+test("with nothing known, CI's release cannot set where counting starts", async () => {
+  const ci = sshKey('ci3');
+  const s = service(false, { CI_RELEASE_RULE: JSON.stringify({ keys: [ci.public], ref: 'refs/heads/main', triggers: ['schedule'] }) });
+  const w = JSON.stringify({ counter: 4, rev: 'r', created: 1, boxes: {}, order: [] });
+  const [status] = await s.post('/v1/release', { release: w, signature: ci.sign(w, 'commonty-release'), oidc: 'x.y.z' });
+  assert.notEqual(status, 200);
+});
+
+test("a day burning Cloudflare's free limits holds rollouts back until the next UTC day, urgent ones aside", async () => {
+  const [s, keys] = await fleet('a');
+  const w = (counter, urgent = false) => JSON.stringify({ counter, rev: 'r', created: 1, boxes: {}, order: ['a'], ...(urgent ? { urgent } : {}) });
+  const ask = async (words) => JSON.parse((await s.post('/api/rollout', question('a', keys.a, { release: words, releaseSig: admin.sign(words, 'commonty-release') })))[1]);
+  const date = new Date(now() * 1000).toISOString().slice(0, 10);
+  const fleetObject = s.env.FLEET.get('fleet');
+  await fleetObject.fetch('https://object/usage', { method: 'POST', body: JSON.stringify({ date, over: [['workerRequests', 0.977]], totals: { workerRequests: 97700 } }) });
+  const held = await ask(w(5));
+  assert.equal(held.go, false);
+  assert.match(held.why, /being burned/);
+  assert.equal(held.after % 86400, 0);
+  assert.equal((await ask(w(6, true))).go, true);
+  later(86400);
+  assert.equal((await ask(w(5))).go, true);
 });

@@ -150,9 +150,15 @@ pub(crate) struct Store<'a>(pub(crate) &'a Device);
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, 0, u64::MAX) }
+    // a small file by Device::save_file (plain screen state into the inbox
+    // while a sync runs, anything else into the client), larger ones as the
+    // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         crate::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+        if bytes.len() <= crate::reads::SAVE_FILE_MAX {
+            return self.0.save_file(name, bytes);
+        }
+        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         crate::plans::changed(&self.0.dir, name);
@@ -164,7 +170,7 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         crate::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, offset, len) }
@@ -194,16 +200,16 @@ impl<'a> Sending<'a> {
     // one bundle up through the upload steps, the client held only between them
     fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> {
         let p = up.prepare().map_err(|e| e.to_string())?;
-        if !self.d.with_client_mut(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
+        if !self.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
         p.send().map_err(|e| e.to_string())?;
-        for w in self.d.with_client_mut(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
+        for w in self.d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
         Ok(())
     }
 
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.aborts.aborted();
-            let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) });
+            let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
         }
     }
 
@@ -247,7 +253,7 @@ impl Blobs for Sending<'_> {
             if n == 0 { return Ok(()); }
             let mut at=0;
             while at<n {
-                let (used,up) = self.d.with_client_mut(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| e.to_string()))?;
+                let (used,up) = self.d.with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| e.to_string()))?;
                 at+=used;
                 if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
             }
@@ -262,20 +268,20 @@ impl Blobs for Sending<'_> {
         // a session given up since the last: what was stored before it is
         // not on the boxes, and a later session is given up with it
         if !self.aborts.clean() {
-            if let Some(d) = session { let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) }); }
+            if let Some(d) = session { let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) }); }
             self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err("a send to the boxes stopped part way".into());
         }
         let Some(mut d) = session else { return Ok(()) };
-        let last = self.d.with_client_mut(|c| Ok(c.direct_last(&mut d)))?;
+        let last = self.d.with_client_mut_bg(|c| Ok(c.direct_last(&mut d)))?;
         if let Some(up) = last {
             if let Err(e) = self.send(up) {
                 self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
-                let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) });
+                let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
                 return Err(e);
             }
         }
-        self.d.with_client_mut(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
+        self.d.with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
     }
 }
 
@@ -740,12 +746,17 @@ impl Device {
 /// GStreamer's order for decoding videos on Linux (photos.md, Browsing):
 /// the computer's hardware decoders first (VA-API, NVIDIA: the drivers'
 /// licensed decoders), FFmpeg's software ones in gst-libav only when none
-/// can. Set before the window starts GStreamer; a person's own setting wins.
+/// can. VA-API before NVIDIA's NVDEC, which starts slowly: each of its
+/// decoders makes a CUDA context of its own (about 100 ms) and its plugin
+/// probes every codec when it loads (1.7 s), so a laptop with both missed
+/// HEVC's 300 ms. A computer with only NVIDIA still decodes on it, above
+/// every decoder's own rank (PRIMARY + 1 at most).
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) const DECODER_RANKS: &str = "vah264dec:MAX,vah265dec:MAX,vaav1dec:MAX,vavp9dec:MAX,\
-vaapih264dec:MAX,vaapih265dec:MAX,nvh264dec:MAX,nvh265dec:MAX,nvh264sldec:MAX,nvh265sldec:MAX,\
+vaapih264dec:300,vaapih265dec:300,nvh264dec:290,nvh265dec:290,nvh264sldec:290,nvh265sldec:290,\
 avdec_h264:MARGINAL,avdec_h265:MARGINAL";
 
+/// Set before the window starts GStreamer; a person's own setting wins.
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) fn decoders_first() {
     if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() {
@@ -778,4 +789,31 @@ pub(crate) fn fit_size(dims: &str) -> Option<(u32, u32)> {
     let (w, h) = dims.split_once('x')?;
     let ok = |s: &str| s.parse::<u32>().ok().filter(|n| (1..=commonty_photos_render::MOST_FIT).contains(n) && !s.starts_with('0'));
     Some((ok(w)?, ok(h)?))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    // GStreamer's reading of GST_PLUGIN_FEATURE_RANK: the last rank given for a name
+    fn ranks(s: &str) -> std::collections::HashMap<&str, u32> {
+        s.split(',').filter_map(|e| e.split_once(':')).map(|(name, r)| (name, match r {
+            "NONE" => 0, "MARGINAL" => 64, "SECONDARY" => 128, "PRIMARY" => 256, "MAX" => i32::MAX as u32,
+            n => n.parse().unwrap(),
+        })).collect()
+    }
+
+    #[test]
+    fn display_gpu_decodes_before_nvdec_and_software_last() {
+        let r = ranks(DECODER_RANKS);
+        for codec in ["h264", "h265"] {
+            let [va, vaapi, nv, nvsl, sw] = [
+                format!("va{codec}dec"), format!("vaapi{codec}dec"), format!("nv{codec}dec"),
+                format!("nv{codec}sldec"), format!("avdec_{codec}"),
+            ].map(|n| r[n.as_str()]);
+            assert!(va > vaapi && vaapi > nv && nv == nvsl, "{codec}: {r:?}");
+            // above every decoder's own rank (PRIMARY + 1); FFmpeg's MARGINAL
+            assert!(nv > 257 && sw == 64, "{codec}: {r:?}");
+        }
+    }
 }

@@ -109,6 +109,10 @@ pub struct BoxConfig {
     // seconds a removed member's pieces stay before they are erased
     #[serde(default = "default_removed_grace")]
     pub removed_grace: u64,
+    // the signed-time operators a closed account's erasure goes by
+    // (closed.rs); none: the pinned public ones. Tests set stand-ins
+    #[serde(default)]
+    pub time_policy: Option<commonty_storage::time_evidence::Policy>,
     // seconds between reads of the users log (docs/internal/cloudflare-budget.md):
     // a ban or a new root reaches this box at most this much later
     #[serde(default = "default_users_every")]
@@ -140,6 +144,13 @@ pub struct BoxConfig {
     // box are doing (compute_now.rs)
     #[serde(default)]
     pub compute_now: Option<PathBuf>,
+    // the compute service's wake.sock and game.sock (commonty-compute-box
+    // games.rs): with them and the router, a packet for an asleep game
+    // server here wakes it, and the app reaches a server's runner (game.rs)
+    #[serde(default)]
+    pub compute_wake: Option<PathBuf>,
+    #[serde(default)]
+    pub compute_game: Option<PathBuf>,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]
@@ -279,6 +290,10 @@ impl BoxConfig {
     }
 
     // the names log, when the box is told where it is and whose it is
+    pub fn time_policy(&self) -> commonty_storage::time_evidence::Policy {
+        self.time_policy.clone().unwrap_or_else(commonty_storage::time_evidence::Policy::public_default)
+    }
+
     pub fn users_log(&self) -> Result<Option<crate::removed::UsersLog>, Error> {
         match (&self.users, &self.users_owner) {
             (None, None) => Ok(None),

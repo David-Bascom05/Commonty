@@ -20,6 +20,9 @@ pub enum Os {
     Debian,
     Fedora,
     Nixos,
+    /// a game server: one image for every game, its runner reached over
+    /// the game channel (games.rs)
+    Games,
 }
 
 impl Os {
@@ -29,6 +32,7 @@ impl Os {
             Os::Debian => "debian",
             Os::Fedora => "fedora",
             Os::Nixos => "nixos",
+            Os::Games => "games",
         }
     }
 }

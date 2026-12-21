@@ -27,6 +27,9 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
+/// A change asked while a sync has had the client longer than WRITE_WAIT
+pub(crate) const BUSY: &str = "storage is busy syncing; try again in a moment";
+
 /// The most a sync spends uploading before it lets the client go
 pub(crate) const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -51,6 +54,9 @@ pub(crate) struct Inner {
     away: bool,
     // out for one call (`with_client_lent`), not a sync: a sync waits for it
     lent: bool,
+    // changes waiting for the client to come back from a sync: its next
+    // step waits until they have had it, so they wait one step at most
+    writers: usize,
 }
 
 /// a recovery key being replaced: the current one, the new one, when it was
@@ -99,6 +105,13 @@ pub struct Device {
     back: std::sync::Condvar,
     /// the live change feed: signals from the box followed (feed.rs)
     pub(crate) feed: crate::feed::Feed,
+    /// the client's read copies, what reads run on (reads.rs)
+    pub(crate) views: crate::reads::Views,
+    /// services whose files a sync changed, for the window (lib.rs tells it)
+    pub(crate) changed: Mutex<std::collections::BTreeSet<&'static str>>,
+    /// the account may save new content, as last checked (an unlock, a
+    /// sync): what the inbox is taken in by when the client comes back
+    content_ok: std::sync::atomic::AtomicBool,
     /// the private networks: their records, router and interfaces (privnet.rs)
     pub(crate) privnet: crate::privnet::Privnet,
     /// signing in another way to set this device up again (a forgotten PIN,
@@ -176,6 +189,7 @@ impl Device {
                 seen: seen.clone(),
                 away: false,
                 lent: false,
+                writers: 0,
             }),
             cfg,
             users: Mutex::new(None),
@@ -195,6 +209,9 @@ impl Device {
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             feed: Default::default(),
+            views: Default::default(),
+            content_ok: Default::default(),
+            changed: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
             key_gone: Default::default(),
@@ -251,6 +268,7 @@ impl Device {
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
         let (holding, joining) = self.pending_view();
+        let crash_waiting = crate::crash::waiting(&settings);
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -276,6 +294,7 @@ impl Device {
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
+            crash_waiting,
         }
     }
 
@@ -370,14 +389,17 @@ impl Device {
         // a sync never holds the client long for uploads: the uploader
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(FLUSH_BUDGET);
+        client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         inner.client = Some(client);
         // a sync is due at once, behind Home
         inner.synced = 0;
         let epoch = inner.lock.epoch();
         if let Some(c) = &inner.client {
+            self.views.changed(c, epoch);
             crate::photos::keep_keys(&self.dir, c, epoch);
             crate::plans::at_unlock(&self.dir, c, epoch);
             crate::movies::keep_keys(&self.dir, c, epoch);
+            crate::computers::keep_key(&self.dir, c, epoch);
         }
         drop(inner);
         // the sitting known at once: reads that never wait go by it
@@ -400,7 +422,11 @@ impl Device {
         let probed = began.elapsed().as_millis();
         let network = crate::net::network_now();
         let content = self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
-        let done = self.with_client_away(|client| {
+        self.content_ok.store(content, std::sync::atomic::Ordering::SeqCst);
+        // in steps, the client back between them: a change the window asks
+        // for waits for one step at most, never the whole of it (reads
+        // never wait at all: reads.rs)
+        let reached = self.with_client_away(|client| {
             self.learn_boxes(client);
             self.net.connect(client);
             self.net.locate(client);
@@ -411,10 +437,14 @@ impl Device {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
             }
-            let synced = self.sync_client(client);
-            self.publish_mail_key(client);
-            synced
         });
+        if reached.is_none() {
+            return;
+        }
+        let done = self.sync_steps();
+        if done.as_ref().is_some_and(|r| r.is_ok()) {
+            self.with_client_away(|client| self.publish_mail_key(client));
+        }
         match done {
             None => return,
             Some(Err(e)) => {
@@ -474,15 +504,18 @@ impl Device {
     pub(crate) fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
         let mut client = {
             let mut inner = self.inner();
-            // a call that borrowed it gives it back soon; a sync under way
-            // is this sync already
-            while inner.lent {
+            // a call that borrowed it gives it back soon, and changes waiting
+            // since the last step go first; a sync under way is this sync
+            // already
+            while inner.lent || (inner.writers > 0 && !inner.away) {
                 inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
             }
             if inner.away || !inner.lock.is_unlocked() {
                 return None;
             }
             let c = inner.client.take()?;
+            // reads go on from this copy meanwhile (reads.rs)
+            self.views.changed(&c, inner.lock.epoch());
             inner.away = true;
             c
         };
@@ -490,11 +523,24 @@ impl Device {
         let mut inner = self.inner();
         inner.away = false;
         if inner.lock.is_unlocked() {
+            self.came_back(&mut client, inner.lock.epoch());
             inner.client = Some(client);
         }
         drop(inner);
         self.back.notify_all();
         Some(out)
+    }
+
+    // The client back from the network, the state held: what was saved into
+    // the inbox meanwhile taken in, and its copy for reads from now on
+    fn came_back(&self, client: &mut Client, epoch: u64) {
+        if self.views.any_written() && self.content_ok.load(std::sync::atomic::Ordering::SeqCst) {
+            match client.take_inbox() {
+                Ok(_) => self.views.taken_in(),
+                Err(e) => eprintln!("saved while syncing, not taken in yet: {e}"),
+            }
+        }
+        self.views.changed(client, epoch);
     }
 
     /// Unlocked now, without waiting for the client while it is out on
@@ -519,11 +565,12 @@ impl Device {
     pub(crate) fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         let began = std::time::Instant::now();
         let client = {
-            let mut inner = self.client_inner()?;
+            let mut inner = self.client_inner(Some(crate::reads::WRITE_WAIT))?;
             if !inner.lock.is_unlocked() {
                 return Err("locked".into());
             }
             let c = inner.client.take().ok_or("locked")?;
+            self.views.changed(&c, inner.lock.epoch());
             inner.away = true;
             inner.lent = true;
             c
@@ -543,7 +590,10 @@ impl Device {
                 inner.away = false;
                 inner.lent = false;
                 if inner.lock.is_unlocked() {
-                    inner.client = self.client.take();
+                    if let Some(mut c) = self.client.take() {
+                        self.device.came_back(&mut c, inner.lock.epoch());
+                        inner.client = Some(c);
+                    }
                 }
                 drop(inner);
                 self.device.back.notify_all();
@@ -555,11 +605,66 @@ impl Device {
 
     /// A sync, with the boxes tried side by side first: offline is not an
     /// error, being dropped from the account is
-    fn sync_client(&self, client: &mut Client) -> Result<(), String> {
-        self.net.probe();
-        if let Err(e) = client.sync() {
-            eprintln!("sync: {e}");
+    /// in three steps, the client back between them (`with_client_away`):
+    /// the catalogs taken in, then saved and told, then the rest; None when
+    /// there was no client to take
+    fn sync_steps(&self) -> Option<Result<(), String>> {
+        let before = self.read_copy().ok();
+        let out = self.sync_steps_inner();
+        if let (Some(before), Ok(after)) = (before, self.read_copy()) {
+            self.refreshed(&before, after);
         }
+        out
+    }
+
+    // After a sync, behind the window: the services whose files changed
+    // noted for it (it reads them again), and the small files screens draw
+    // from that are not on the device yet read now, on the read copy, so
+    // they are kept (storage's `keep_prefixes`) and the next screen reads
+    // them from here
+    fn refreshed(&self, before: &Client, after: Arc<Client>) {
+        let old: std::collections::HashMap<String, _> =
+            before.list().into_iter().map(|l| (l.name, l.version)).collect();
+        let mut services = std::collections::BTreeSet::new();
+        let new = after.list();
+        let gone = old.len() + new.iter().filter(|l| !old.contains_key(&l.name)).count() != new.len();
+        for l in new.iter().filter(|l| old.get(&l.name) != Some(&l.version)) {
+            services.extend(crate::reads::services_of(&l.name));
+        }
+        if gone {
+            services.extend(["files", "home"]);
+        }
+        if !services.is_empty() {
+            self.changed.lock().unwrap_or_else(|e| e.into_inner()).extend(services);
+        }
+        std::thread::spawn(move || {
+            keep_missing(&after);
+        });
+    }
+
+    fn sync_steps_inner(&self) -> Option<Result<(), String>> {
+        self.net.probe();
+        let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
+        self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
+        let took = self.with_client_away(|client| {
+            if self.bound().is_some() {
+                client.set_reading_only(reading_only);
+            }
+            client.sync_take()
+        })?;
+        match took {
+            Ok(t) => {
+                if let Some(Err(e)) = self.with_client_away(|client| client.sync_finish(t)) {
+                    eprintln!("sync: {e}");
+                }
+            }
+            Err(e) => eprintln!("sync: {e}"),
+        }
+        self.with_client_away(|client| self.after_sync(client))
+    }
+
+    // what a sync does once the catalogs are in, with the client
+    fn after_sync(&self, client: &mut Client) -> Result<(), String> {
         // apps turned on or off on another device, and this one's to keep
         self.sync_apps(client);
         // the account the boxes hold dropped this device: it was revoked
@@ -655,7 +760,7 @@ impl Device {
         // tried before the client is held: the window waits on no away box
         self.net.probe();
         // the client out while it syncs: the window's status never waits on it
-        let Some(result) = self.with_client_away(|client| self.sync_client(client)) else {
+        let Some(result) = self.sync_steps() else {
             return false;
         };
         {
@@ -721,7 +826,7 @@ impl Device {
         // the account moved: everything a full sync does; a device the
         // account dropped locks at once
         if p.has(commonty_feed::Topic::Account) {
-            if let Some(Err(e)) = self.with_client_away(|client| self.sync_client(client)) {
+            if let Some(Err(e)) = self.sync_steps() {
                 eprintln!("{e}");
                 self.lock(Why::Asked);
             }
@@ -747,8 +852,10 @@ impl Device {
         let locked = why.is_some();
         inner.locked(why);
         if locked {
+            self.views.forget();
             crate::photos::forget_keys(&self.dir);
             crate::movies::forget_keys(&self.dir);
+            crate::computers::forget_key(&self.dir);
             crate::plans::forget(&self.dir);
             self.feed.stop();
             self.privnet.stop();
@@ -765,8 +872,10 @@ impl Device {
         let mut inner = self.inner();
         let why = inner.lock.lock(why);
         inner.locked(why);
+        self.views.forget();
         // where Photos' and Movies' files are, with their keys: gone with the lock
         crate::plans::forget(&self.dir);
+        crate::computers::forget_key(&self.dir);
         let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
@@ -809,7 +918,9 @@ impl Device {
     /// Both read and write requests recheck after waiting for the state. A
     /// lock request must take precedence over work queued behind another call;
     /// crossing the idle deadline while queued also drops the client first.
-    pub(crate) fn client_inner(&self) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
+    /// `wait`: the most to wait for the client while it is out on a sync
+    /// (None: as long as it takes, for the device's own background work)
+    pub(crate) fn client_inner(&self, wait: Option<std::time::Duration>) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
         use std::sync::atomic::Ordering;
         if self.locking.load(Ordering::SeqCst) > 0 {
             return Err("locked".into());
@@ -823,9 +934,32 @@ impl Device {
             }
         }
         let mut inner = self.inner();
-        // the client out on the network: wait for it, not for a lock
+        // the client out on the network: wait for it, not for a lock, and
+        // on the window's path not past `wait`
+        let began = std::time::Instant::now();
+        if inner.away {
+            inner.writers += 1;
+        }
+        let counted = inner.away;
         while inner.away && self.locking.load(Ordering::SeqCst) == 0 {
-            inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+            match wait {
+                None => inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
+                Some(most) => {
+                    let left = most.saturating_sub(began.elapsed());
+                    if left.is_zero() {
+                        inner.writers -= 1;
+                        drop(inner);
+                        self.back.notify_all();
+                        return Err(BUSY.into());
+                    }
+                    inner = self.back.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0;
+                }
+            }
+        }
+        if counted {
+            inner.writers -= 1;
+            // the sync's next step may be waiting on the last of us
+            self.back.notify_all();
         }
         if self.locking.load(Ordering::SeqCst) > 0 {
             return Err("locked".into());
@@ -881,7 +1015,7 @@ impl Device {
             if crate::testexit::stopping() {
                 return;
             }
-            let Ok((job, waiting)) = self.with_client_mut(|c| {
+            let Ok((job, waiting)) = self.with_client_mut_bg(|c| {
                 c.upload_elsewhere = true;
                 Ok((c.take_upload_after(failed.as_ref()), c.waiting_uploads()))
             }) else {
@@ -896,11 +1030,11 @@ impl Device {
             let bundle = job.bundle();
             let step = || -> Result<(), String> {
                 let p = job.prepare().map_err(|e| e.to_string())?;
-                if !self.with_client_mut(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
+                if !self.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
                     return Ok(());
                 }
                 p.send().map_err(|e| e.to_string())?;
-                for w in self.with_client_mut(|c| c.finish_upload(p).map_err(|e| e.to_string()))? {
+                for w in self.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? {
                     eprintln!("upload: {w}");
                 }
                 Ok(())
@@ -931,6 +1065,7 @@ impl Device {
     fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>) {
         const AGAIN: std::time::Duration = std::time::Duration::from_secs(3600);
         let Ok(cached) = self.with_client(|c| Ok(c.cached_stored())) else { return };
+        // dropped by the client itself: a copy may be older than it
         unsure.retain(|_, at| at.elapsed() < AGAIN);
         let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle)).take(32).collect();
         for c in todo {
@@ -939,7 +1074,7 @@ impl Device {
                 unsure.insert(c.bundle, std::time::Instant::now());
                 continue;
             }
-            let _ = self.with_client(|cl| Ok(cl.drop_cached(&c)));
+            let _ = self.with_client_home(|cl| Ok(cl.drop_cached(&c)));
         }
     }
 
@@ -956,8 +1091,99 @@ impl Device {
         }
     }
 
+    /// A read: `f` on the client's newest read copy (reads.rs), never
+    /// waiting for the client, a sync, an upload or a save, and never
+    /// holding the device's state. A copy writes nothing beside the catalog;
+    /// what must change the client goes through `with_client_mut` or
+    /// `with_client_home`
     pub(crate) fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
-        let inner = self.client_inner()?;
+        let c = self.read_copy()?;
+        f(&c)
+    }
+
+    /// The read copy of this sitting, at once; locked when there is none
+    pub(crate) fn read_copy(&self) -> Result<Arc<Client>, String> {
+        let epoch = self.session().ok_or("locked")?;
+        if !commonty_agent::server::request_authorized() {
+            return Err("the program's authorization ended".into());
+        }
+        self.views.take(epoch).ok_or_else(|| "locked".into())
+    }
+
+    /// A file's bytes for a screen: one saved while the client was out from
+    /// memory, else from the read copy (kept small files from the device,
+    /// others from the nearest box), waited for at most READ_DEADLINE
+    pub(crate) fn get_file(&self, name: &str) -> Result<Vec<u8>, String> {
+        let c = self.read_copy()?;
+        if let Some(b) = self.views.written(name) {
+            return Ok(b.as_ref().clone());
+        }
+        // on this device: read here, no thread and no deadline to wait out
+        if c.is_here(name) {
+            return c.get(name).map_err(|e| e.to_string());
+        }
+        let name = name.to_string();
+        crate::reads::within(crate::reads::READ_DEADLINE, move || c.get(&name).map_err(|e| e.to_string()))
+    }
+
+    /// Whether `name` is a file now, as `get_file` would read it (None: not found)
+    pub(crate) fn file_exists(&self, name: &str) -> Result<bool, String> {
+        let c = self.read_copy()?;
+        if self.views.written(name).is_some() {
+            return Ok(true);
+        }
+        match c.resolve(name) {
+            Ok(_) => Ok(true),
+            Err(commonty_storage::Error::NotFound(_)) => Ok(false),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// A small file saved for a screen, never waiting on a sync: with the
+    /// client home, at once; with it out, into the inbox, sealed to the
+    /// account (it survives the app quitting, and the next unlock takes it
+    /// in), read back from memory and taken in when the client is back
+    pub(crate) fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        if self.locking.load(Ordering::SeqCst) > 0 {
+            return Err("locked".into());
+        }
+        let mut inner = self.inner();
+        let why = inner.lock.tick(now());
+        self.locked_now(&mut inner, why);
+        if !inner.lock.is_unlocked() || !commonty_agent::server::request_authorized() {
+            return Err("locked".into());
+        }
+        let epoch = inner.lock.epoch();
+        if let Some(c) = inner.client.as_mut() {
+            c.put(name, bytes).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())?;
+            self.views.changed(c, epoch);
+            return Ok(());
+        }
+        if !inner.away {
+            return Err("locked".into());
+        }
+        // only plain screen state waits in the inbox: anything else (keys,
+        // counters, grants, records of who may do what) goes straight into
+        // the client, waited for one step at most
+        if !crate::reads::deferrable(name) {
+            drop(inner);
+            return self.with_client_mut(|c| {
+                c.put(name, bytes).map_err(|e| e.to_string())?;
+                c.save().map_err(|e| e.to_string())
+            });
+        }
+        inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string())?;
+        self.views.wrote(name, bytes.to_vec());
+        Ok(())
+    }
+
+    /// The client itself, for what writes beside the catalog through `&Client`
+    /// (boxes' records, the cache): waited for at most WRITE_WAIT while a
+    /// sync has it
+    pub(crate) fn with_client_home<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
+        let inner = self.client_inner(Some(crate::reads::WRITE_WAIT))?;
         match &inner.client {
             Some(c) if inner.lock.is_unlocked() => f(c),
             _ => Err("locked".into()),
@@ -988,14 +1214,49 @@ impl Device {
         })
     }
 
+    /// Everything in the account, downloaded into a new folder in `dir`
+    /// (accounts.md, Closing an account): every file as it is now, its mail
+    /// and photos included, each under its own path. Only while closed
+    /// (require_closed): reading is all it does. Returns the folder and how many files.
+    // Android has no folder picker for it yet (commands.rs)
+    #[cfg(not(target_os = "android"))]
+    pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String> {
+        self.require_closed()?;
+        let username = self.bound().map(|b| b.username).unwrap_or_else(|| "account".into());
+        let mut to = dir.join(format!("commonty-{username}"));
+        let mut n = 1;
+        while to.exists() {
+            n += 1;
+            to = dir.join(format!("commonty-{username}-{n}"));
+        }
+        std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        let count = self.with_client(|c| {
+            let mut count = 0;
+            for l in c.list() {
+                // a name is a path of plain parts: nothing climbs out of the folder
+                let parts: Vec<&str> = l.name.split('/').collect();
+                if parts.iter().any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains('\\') || p.contains(':')) {
+                    continue;
+                }
+                let bytes = c.get(&l.name).map_err(|e| format!("{}: {e}", l.name))?;
+                let file = parts.iter().fold(to.clone(), |p, part| p.join(part));
+                if let Some(parent) = file.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+                count += 1;
+            }
+            Ok(count)
+        })?;
+        Ok((to, count))
+    }
+
     pub fn view(&self, name: &str) -> Result<View, String> {
         if self.settings().space.is_some() {
             return self.shared_view(name, None);
         }
-        self.with_client(|c| {
-            let bytes = c.get(name).map_err(|e| e.to_string())?;
-            Ok(commands::view(name, &bytes))
-        })
+        let bytes = self.get_file(name)?;
+        Ok(commands::view(name, &bytes))
     }
 
     /// Saving while locked (docs/design/app.md, Using it): a new file is
@@ -1021,9 +1282,12 @@ impl Device {
         let why = inner.lock.tick(now());
         self.locked_now(&mut inner, why);
         if upload && self.locking.load(std::sync::atomic::Ordering::SeqCst) == 0 && inner.lock.is_unlocked() {
+            let epoch = inner.lock.epoch();
             if let Some(c) = inner.client.as_mut() {
                 c.put(path, bytes).map_err(|e| e.to_string())?;
-                return c.save().map_err(|e| e.to_string());
+                c.save().map_err(|e| e.to_string())?;
+                self.views.changed(c, epoch);
+                return Ok(());
             }
         }
         inbox::save_locked(&self.storage_dir(), path, bytes, now())
@@ -1071,7 +1335,7 @@ impl Device {
         self.change_settings(|s| s.services = on)
     }
 
-    fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    pub(crate) fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         change(&mut next);
@@ -1182,6 +1446,23 @@ pub fn leftover_keys(storage: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The small files screens draw from that are not on the device yet, read
+/// (so kept) on a read copy; stops at once when the device locks (the
+/// copy's sitting is revoked). How many were read
+fn keep_missing(after: &Client) -> usize {
+    let mut read = 0;
+    for name in after.kept_missing() {
+        if after.is_revoked() {
+            break;
+        }
+        match after.get(&name) {
+            Ok(_) => read += 1,
+            Err(e) => eprintln!("{name} not kept on this device yet: {e}"),
+        }
+    }
+    read
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1236,7 +1517,18 @@ mod tests {
         old_device(tmp.path());
         let d = Arc::new(device(tmp.path()));
         d.unlock(Some("654321")).unwrap();
-        for write in [false, true] {
+        // a read queues behind nothing: with a lock pending it is refused at once
+        d.locking.fetch_add(1, Ordering::SeqCst);
+        {
+            let _held = d.inner();
+            let began = std::time::Instant::now();
+            assert_eq!(d.with_client(|_| Ok("ran")), Err("locked".into()));
+            assert!(began.elapsed() < std::time::Duration::from_millis(50));
+        }
+        d.locking.fetch_sub(1, Ordering::SeqCst);
+        // what does queue on the state: a change, and a call that needs the
+        // client itself
+        for home in [false, true] {
             let pause = Arc::new(std::sync::Barrier::new(2));
             *d.before_client_lock.lock().unwrap() = Some(pause.clone());
             // Another request holds the state while this call passes its
@@ -1245,10 +1537,10 @@ mod tests {
             let held = d.inner();
             let queued = d.clone();
             let waiter = std::thread::spawn(move || {
-                if write {
-                    queued.with_client_mut(|_| Ok("ran"))
+                if home {
+                    queued.with_client_home(|_| Ok("ran"))
                 } else {
-                    queued.with_client(|_| Ok("ran"))
+                    queued.with_client_mut(|_| Ok("ran"))
                 }
             });
             pause.wait();
@@ -1348,6 +1640,24 @@ mod tests {
 
     #[test]
     fn idle_expiry_refuses_queued_reads_and_writes() {
+        // a read queues behind nothing (reads.rs): once the state holder has
+        // crossed the idle deadline and let go, the read is refused and the
+        // client is gone
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            old_device(tmp.path());
+            let d = Arc::new(device(tmp.path()));
+            d.unlock(Some("654321")).unwrap();
+            assert_eq!(d.with_client(|_| Ok("ran")), Ok("ran"));
+            let mut held = d.inner();
+            held.lock.set_idle_minutes(1);
+            let ticket = held.lock.begin_unlock();
+            assert!(held.lock.finish_unlock(ticket, now() - 61));
+            drop(held);
+            assert_eq!(d.with_client(|_| Ok("ran")), Err("locked".into()));
+            assert_eq!(d.get_file("notes.txt"), Err("locked".into()));
+            assert!(d.inner().client.is_none());
+        }
         for write in [false, true] {
             let tmp = tempfile::tempdir().unwrap();
             old_device(tmp.path());
@@ -1361,7 +1671,7 @@ mod tests {
                 if write {
                     queued.with_client_mut(|_| Ok("ran"))
                 } else {
-                    queued.with_client(|_| Ok("ran"))
+                    queued.with_client_home(|_| Ok("ran"))
                 }
             });
             pause.wait();
@@ -1611,5 +1921,269 @@ mod tests {
         assert!(!d.set_up());
         assert!(d.unlock(Some("1")).is_err());
         assert!(d.save_locked("a", b"b").is_err());
+    }
+
+    // the client out on a sync until `back` is passed (the sync's thread)
+    fn away_until(d: &Arc<Device>) -> (std::thread::JoinHandle<()>, Arc<std::sync::Barrier>) {
+        let (out, back) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
+        let (o, b, syncing) = (out.clone(), back.clone(), d.clone());
+        let t = std::thread::spawn(move || {
+            syncing.with_client_away(|_| {
+                o.wait();
+                b.wait();
+            });
+        });
+        out.wait();
+        (t, back)
+    }
+
+    // storage.md, Reading on the device: reads never wait on a sync. With
+    // the client out on a sync that does not come back, every read answers
+    // from the read copy within 50 ms (the model's `read_finishes`,
+    // `no_wait_on_sync`)
+    #[test]
+    fn reads_stay_instant_during_a_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        d.save_file(".commonty/agent/x", b"3").unwrap();
+        // each file read once first: what a sync holds up, not the disk's
+        // first open (2026-12-21: 208 ms on a Windows runner for four cold
+        // reads, its file scanner on the first open)
+        type Read<'a> = (&'a str, &'a dyn Fn(&Device));
+        let reads: [Read; 4] = [
+            ("things", &|d| assert!(d.things().unwrap().iter().any(|t| t.name == "notes.txt"))),
+            ("notes.txt", &|d| assert_eq!(d.get_file("notes.txt").unwrap(), b"kept")),
+            ("agent/x", &|d| assert_eq!(d.get_file(".commonty/agent/x").unwrap(), b"3")),
+            ("view", &|d| assert_eq!(d.view("notes.txt").map(|_| ()), Ok(()))),
+        ];
+        for (_, read) in &reads {
+            read(&d);
+        }
+        let (sync, back) = away_until(&d);
+        assert!(d.inner().client.is_none(), "the client is out");
+        for _ in 0..50 {
+            for (what, read) in &reads {
+                let began = std::time::Instant::now();
+                read(&d);
+                let took = began.elapsed();
+                assert!(took < std::time::Duration::from_millis(50), "reading {what} took {took:?} during a sync");
+            }
+        }
+        back.wait();
+        sync.join().unwrap();
+    }
+
+    // The same while the uploader holds the client between its steps and an
+    // import writes: reads go on the copy, never behind a change in progress
+    #[test]
+    fn reads_stay_instant_during_an_upload() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        // read once first, as above: the disk's first open is not the upload's
+        assert_eq!(d.get_file("notes.txt").unwrap(), b"kept");
+        let (held, release) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
+        let (h, r, up) = (held.clone(), release.clone(), d.clone());
+        let writer = std::thread::spawn(move || {
+            up.with_client_mut_bg(|c| {
+                c.put("big.bin", &vec![7u8; 8 << 20]).map_err(|e| e.to_string())?;
+                h.wait();
+                r.wait();
+                Ok(())
+            })
+        });
+        held.wait();
+        for _ in 0..20 {
+            let began = std::time::Instant::now();
+            assert_eq!(d.get_file("notes.txt").unwrap(), b"kept");
+            assert!(began.elapsed() < std::time::Duration::from_millis(50));
+        }
+        release.wait();
+        writer.join().unwrap().unwrap();
+        assert_eq!(d.get_file("big.bin").unwrap().len(), 8 << 20, "seen once finished");
+    }
+
+    // A save while the client is out goes into the inbox: saved at once,
+    // read back at once, taken in when the client is back; never a rollback
+    // (the model's `read_not_older`, `inboxWrite`, `back`)
+    #[test]
+    fn reads_and_saves_during_a_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        d.content_ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (sync, back) = away_until(&d);
+        let began = std::time::Instant::now();
+        d.save_file(".commonty/apps", b"photos").unwrap();
+        assert!(began.elapsed() < std::time::Duration::from_millis(500), "saved without waiting");
+        assert_eq!(d.get_file(".commonty/apps").unwrap(), b"photos", "read back at once");
+        assert!(d.file_exists(".commonty/apps").unwrap());
+        assert_eq!(inbox::items(&d.storage_dir()).unwrap().len(), 1, "sealed on the disk");
+        back.wait();
+        sync.join().unwrap();
+        assert!(inbox::items(&d.storage_dir()).unwrap().is_empty(), "taken in");
+        assert!(!d.views.any_written());
+        assert_eq!(d.with_client_home(|c| c.get(".commonty/apps").map_err(|e| e.to_string())).unwrap(), b"photos");
+        assert_eq!(d.get_file(".commonty/apps").unwrap(), b"photos", "never older after");
+    }
+
+    // A save into the inbox survives the app quitting before the client
+    // comes back: the next unlock takes it in
+    #[test]
+    fn a_save_during_a_sync_survives_a_quit() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        {
+            let d = Arc::new(device(tmp.path()));
+            d.unlock(Some("654321")).unwrap();
+            let (sync, back) = away_until(&d);
+            d.save_file(".commonty/home-order", b"mail,photos").unwrap();
+            // the app ends: locked, the client dropped while still out
+            d.lock(Why::Asked);
+            back.wait();
+            sync.join().unwrap();
+            assert!(d.inner().client.is_none());
+        }
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        assert_eq!(d.get_file(".commonty/home-order").unwrap(), b"mail,photos");
+        assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
+    }
+
+    // A change asked during a sync waits for the sync's step, not the whole
+    // sync (the sync's next step waits for it), and never past WRITE_WAIT
+    #[test]
+    fn a_change_waits_one_sync_step_at_most() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let (sync, back) = away_until(&d);
+        let syncing = d.clone();
+        let next_step = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            back.wait();
+            // the step back, then the sync's next step at once: the change
+            // waiting goes first
+            sync.join().unwrap();
+            assert!(syncing.with_client_away(|_| std::thread::sleep(std::time::Duration::from_secs(2))).is_some());
+        });
+        let began = std::time::Instant::now();
+        d.with_client_mut(|c| c.put("between.txt", b"x").map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        assert!(began.elapsed() < crate::reads::WRITE_WAIT, "waited {:?}", began.elapsed());
+        // now out for 2 s: a change gives up with a clear error, reads go on
+        let out = std::time::Instant::now();
+        while d.inner().client.is_some() {
+            assert!(out.elapsed() < std::time::Duration::from_secs(10), "the next step never took the client");
+            std::thread::yield_now();
+        }
+        assert_eq!(d.client_inner(Some(std::time::Duration::from_millis(100))).map(|_| ()), Err(BUSY.into()));
+        assert_eq!(d.get_file("between.txt").unwrap(), b"x");
+        next_step.join().unwrap();
+    }
+
+    // Locked: the read copy goes with the client, and with it every read
+    #[test]
+    fn lock_drops_the_read_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        assert!(d.views.has_view());
+        let (sync, back) = away_until(&d);
+        d.save_file(".commonty/apps", b"x").unwrap();
+        d.lock(Why::Asked);
+        assert!(!d.views.has_view());
+        assert!(!d.views.any_written());
+        assert_eq!(d.get_file("notes.txt"), Err("locked".into()));
+        assert_eq!(d.with_client(|_| Ok(())), Err("locked".into()));
+        back.wait();
+        sync.join().unwrap();
+        assert!(!d.views.has_view(), "a client coming back after the lock leaves no copy");
+    }
+
+    // Reads only move forward: each change is in every read after it, while
+    // home and across the client going out and coming back (the model's
+    // `read_mono_reach`)
+    #[test]
+    fn no_rollback_across_syncs() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        for i in 0..5u8 {
+            d.with_client_mut(|c| c.put("n", &[i]).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+            assert_eq!(d.get_file("n").unwrap(), [i]);
+            let (sync, back) = away_until(&d);
+            assert_eq!(d.get_file("n").unwrap(), [i], "the copy the client left");
+            back.wait();
+            sync.join().unwrap();
+            assert_eq!(d.get_file("n").unwrap(), [i]);
+        }
+    }
+
+    // Security review 2026-12-20: a security counter (the kept Allows'
+    // generation, agent.rs `raise`), a key or a grant never waits in the
+    // inbox during a sync, where a crash could roll it back: it goes into
+    // the catalog on the disk, or the save is refused and nothing after it
+    // (the key's rotation) happens
+    #[test]
+    fn a_security_counter_never_waits_in_the_inbox() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let counter = ".commonty/agent/0123456789abcdef0123456789abcdef";
+        assert!(!crate::reads::deferrable(counter));
+        let (sync, back) = away_until(&d);
+        let began = std::time::Instant::now();
+        assert_eq!(d.save_file(counter, b"2"), Err(BUSY.into()), "refused, not deferred");
+        assert!(began.elapsed() >= crate::reads::WRITE_WAIT);
+        assert!(inbox::items(&d.storage_dir()).unwrap().is_empty(), "nothing in the inbox");
+        assert!(d.views.written(counter).is_none());
+        // once the sync's step is over it goes straight into the catalog, saved
+        let syncing = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            back.wait();
+        });
+        d.save_file(counter, b"2").unwrap();
+        syncing.join().unwrap();
+        sync.join().unwrap();
+        assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
+        let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap()).unwrap();
+        assert_eq!(reopened.get(counter).unwrap(), b"2", "on the disk before the save returned");
+    }
+
+    // Security review 2026-12-21: a read copy still held when the device
+    // locks (a read under way, the refresh after a sync) is revoked with the
+    // sitting: it decrypts nothing more, even a file on this device, and the
+    // refresh stops before its next file
+    #[test]
+    fn lock_stops_reads_and_the_refresh_under_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let held = d.read_copy().unwrap();
+        assert_eq!(held.get("notes.txt").unwrap(), b"kept");
+        d.lock(Why::Asked);
+        assert!(held.is_revoked());
+        assert!(held.get("notes.txt").is_err(), "a held copy opens nothing after the lock");
+        assert_eq!(keep_missing(&held), 0);
+        // and no accessor yields a key from it
+        assert!(held.ring().gens.is_empty());
+        assert!(held.device_key().unseal(b"sealed").is_err());
+        assert_eq!(held.device_key().sign(b"m"), [0u8; 64]);
+        assert!(held.stores().is_empty());
+        // the next sitting has its own copies, not revoked
+        d.unlock(Some("654321")).unwrap();
+        let fresh = d.read_copy().unwrap();
+        assert!(!fresh.is_revoked());
+        assert_eq!(fresh.get("notes.txt").unwrap(), b"kept");
+        assert!(held.is_revoked(), "the old sitting's copy stays revoked");
     }
 }

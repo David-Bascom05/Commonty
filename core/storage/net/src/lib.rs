@@ -6,7 +6,9 @@
 
 pub mod arbiter;
 pub mod backoff;
+pub mod closed;
 pub mod compute_now;
+pub mod game;
 pub mod config;
 #[cfg(unix)]
 pub mod convert;
@@ -21,6 +23,7 @@ pub mod network;
 pub mod noise;
 pub mod public;
 pub mod public_fetch;
+pub mod reach;
 pub mod removed;
 pub mod remote;
 pub mod resource;

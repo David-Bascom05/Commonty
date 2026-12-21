@@ -16,6 +16,8 @@ let
   # os: the flake check that builds it, and the disk it may take (GiB)
   known = {
     nixos = { attribute = "compute-image-nixos"; disk = 8; };
+    # the runtimes game servers reach for: SteamCMD, Wine, Java, .NET, Mono
+    games = { attribute = "compute-image-games"; disk = 16; };
   };
   wanted = lib.concatMapStringsSep " " (n: "${n}:${known.${n}.attribute}:${toString known.${n}.disk}") b.images;
   script = pkgs.writeShellApplication {
@@ -28,7 +30,6 @@ let
       roots=$dir/roots
       mkdir -p "$roots"
       ${say "computers"}
-      # shellcheck disable=SC2043 # one image so far
       for entry in ${wanted}; do
         IFS=: read -r os attribute disk <<< "$entry"
         read -r size avail < <(df --output=size,avail -B1G /nix | tail -1)
@@ -82,7 +83,7 @@ in
     };
     images = lib.mkOption {
       type = lib.types.listOf (lib.types.enum (builtins.attrNames known));
-      default = [ "nixos" ];
+      default = [ "nixos" "games" ];
     };
     dir = lib.mkOption {
       type = lib.types.str;

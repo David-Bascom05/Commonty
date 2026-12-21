@@ -1,7 +1,7 @@
 //! Auto-stop when empty and wake on join (games.md, Where they run). Times
 //! are seconds on one clock the caller keeps; nothing here reads a clock.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AutoStop {
     pub enabled: bool,
     pub after_secs: u64,

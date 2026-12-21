@@ -60,6 +60,16 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
         ],
     });
     let mut runcmd: Vec<Value> = vec![];
+    if c.os == Os::Games {
+        // nobody logs in to a game server: no user, no SSH; the image has
+        // the guest agent and /home, and the runner comes up by itself
+        config["users"] = json!([]);
+        config["ssh_deletekeys"] = json!(false);
+        config["ssh_genkeytypes"] = json!([]);
+        config["runcmd"] = json!([["systemctl", "try-restart", "systemd-resolved"]]);
+        let meta = json!({"instance-id": format!("{}-{generation}", c.id), "local-hostname": hostname(c)});
+        return Seed { meta_data: meta.to_string(), user_data: format!("#cloud-config\n{config}\n"), network_config: network(nets) };
+    }
     if c.os == Os::Nixos {
         // the image has the guest agent, sshd and /home's mount;
         // NixOS's sudo reads no sudoers.d, and its host keys are sshd's own
@@ -86,9 +96,17 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
     config["users"] = json!([me]);
     config["runcmd"] = json!(runcmd);
     let meta = json!({"instance-id": format!("{}-{generation}", c.id), "local-hostname": hostname(c)});
-    // the internet NIC by DHCP, its DNS ignored for the public resolvers;
-    // each private network's NIC static and on-link, its
-    // `.internal` names asked of that network's own DNS. SSH comes in there
+    Seed {
+        meta_data: meta.to_string(),
+        user_data: format!("#cloud-config\n{config}\n"),
+        network_config: network(nets),
+    }
+}
+
+/// The internet NIC by DHCP, its DNS ignored for the public resolvers;
+/// each private network's NIC static and on-link, its `.internal` names
+/// asked of that network's own DNS. SSH comes in there
+fn network(nets: &[Settings]) -> String {
     let mut ethernets = serde_json::Map::new();
     ethernets.insert(
         "wan".into(),
@@ -112,14 +130,8 @@ pub fn seed(c: &Computer, generation: u64, user: &str, keys: &[String], nets: &[
             }),
         );
     }
-    let network = json!({"version": 2, "ethernets": ethernets});
-    Seed {
-        meta_data: meta.to_string(),
-        user_data: format!("#cloud-config\n{config}\n"),
-        network_config: network.to_string(),
-    }
+    json!({"version": 2, "ethernets": ethernets}).to_string()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +188,17 @@ mod tests {
         assert!(!all.contains("vsock"));
         let n: Value = serde_json::from_str(&seed(&settings(), 1, "dana", &[SSH.into()], &[]).network_config).unwrap();
         assert_eq!(n["ethernets"]["wan"]["dhcp4-overrides"]["use-dns"], false);
+    }
+
+    #[test]
+    fn a_game_server_has_no_login() {
+        let net = Settings { mac: "02:5e:00:11:22:33".into(), v4: None, v6: "fd12::1/48".into(), dns: vec![], domain: "internal".into(), mtu: 1280 };
+        let s = seed(&Computer { os: Os::Games, ..settings() }, 1, "dana", &[SSH.into()], &[net]);
+        let c = config(&s);
+        assert_eq!(c["users"], json!([]), "nobody logs in, not even a default user");
+        assert!(!s.user_data.contains(SSH.split(' ').nth(1).unwrap()), "no key goes in");
+        let n: Value = serde_json::from_str(&s.network_config).unwrap();
+        assert_eq!(n["ethernets"]["pn0"]["match"]["macaddress"], "02:5e:00:11:22:33", "its networks as any computer's");
     }
 
     #[test]

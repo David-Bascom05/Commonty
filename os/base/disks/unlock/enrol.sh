@@ -15,9 +15,10 @@ if ! install_key_present; then
   note=/var/lib/commonty/unlock-check
   mkdir -p /var/lib/commonty
   why=
-  if ! unseal "$dir/half" >/dev/null 2>&1; then
+  if ! half=$(unseal "$dir/half" 2>/dev/null); then
     why="the TPM will not open this box's half under the boot it runs: a restart would not unlock"
   else
+    PLACE=$(place_of "$half")
     status=$(ask unlock/checkin "unlock checkin" "$dir/sig")
     case $status in
       200) ;;
@@ -67,6 +68,7 @@ mkdir -p /var/lib/commonty
 [ -s "$dir/half.priv" ] || seal "$(random_hex)" "$dir/half"
 sync
 half=$(unseal "$dir/half")
+PLACE=$(place_of "$half")
 
 # the service keeps the first half it is given; a run stopped after giving it
 # gets the same one back

@@ -133,13 +133,15 @@ must be deterministic for the same state and observations.
    substitutes for a grant. Exclude departing/revoked boxes immediately.
 3. Subtract reservations and OS/essential-service headroom before admitting
    new work. Unacknowledged assignments still consume reservations.
-4. Prefer preserving healthy placements, then independent observed homes,
-   data locality and available capacity. Use a stable ID tie-breaker.
+4. Prefer preserving healthy placements, then data locality and available
+   capacity. Use a stable ID tie-breaker. The controller has no homes:
+   services spread over homes are placed by boxes and devices
+   ([addresses.md](addresses.md), Copies across homes).
 5. Atomically reserve all requirements and create the assignment, or queue
    with a specific unsatisfied requirement. Never partially reserve a job.
 
 For `replicated` services, default to two active copies, spread across homes
-where possible, and permit one with a visible degraded-redundancy status.
+where possible (by the boxes, as above), and permit one with a visible degraded-redundancy status.
 For `per_box`, run one on each participating eligible box. A job is one
 logical execution with numbered attempts; it is not automatically duplicated
 to satisfy the replica default. A singleton may overlap computation only if

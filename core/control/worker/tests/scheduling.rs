@@ -752,7 +752,7 @@ fn every_box_can_adopt_same_new_signed_release_and_old_descriptor_remains_availa
         .unwrap()
         .to_pem(ssh_key::LineEnding::LF)
         .unwrap();
-        SignedRelease { message, signature }
+        SignedRelease { message, signature, provenance: None }
     };
     let old = release(1, 80);
     let new = release(2, 81);
@@ -768,6 +768,46 @@ fn every_box_can_adopt_same_new_signed_release_and_old_descriptor_remains_availa
             .admit(&keys, &release(2, 82), "two", &contracts, 100)
             .is_err()
     );
+}
+
+#[test]
+fn a_release_signed_with_cis_key_is_adopted_only_with_build_provenance() {
+    use commonty_control_worker::releases::{ReleaseState, SignedRelease};
+    let person = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
+    let ci = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[43; 32]));
+    let people = vec![person.public_key().to_openssh().unwrap()];
+    let mut policy: commonty_provenance::Policy = serde_json::from_value(serde_json::json!({
+        "keys": [ci.public_key().to_openssh().unwrap()],
+        "issuer": "https://token.actions.githubusercontent.com",
+        "workflow": "https://github.com/a/b/.github/workflows/release.yml",
+        "repository": "https://github.com/a/b", "ref": "refs/heads/main",
+        "triggers": ["schedule"], "environment": "release",
+        "trust": serde_json::from_str::<serde_json::Value>(commonty_provenance::testdata::SIGSTORE_TRUST).unwrap(),
+    }))
+    .unwrap();
+    let contracts = serde_json::to_vec(&vec![contract(1)]).unwrap();
+    let signed = |by: &ssh_key::PrivateKey, provenance: Option<String>| {
+        let system = serde_json::json!({"system":"/nix/store/test-system","closure":hash(80),"service_contracts":digest(&contracts),"update_state_protocol":2,"release_signers":hash(70),"control_capabilities":[],"control_architecture":"x86_64"});
+        let message = serde_json::to_string(&serde_json::json!({"counter":1,"rev":"a".repeat(40),"created":90,"boxes":{"one":system}})).unwrap();
+        let signature = ssh_key::SshSig::sign(by, "commonty-release", ssh_key::HashAlg::Sha512, message.as_bytes())
+            .unwrap()
+            .to_pem(ssh_key::LineEnding::LF)
+            .unwrap();
+        SignedRelease { message, signature, provenance }
+    };
+    // a person's release, as before
+    ReleaseState::default().admit_with(&people, Some(&policy), &signed(&person, None), "one", &contracts, 100).unwrap();
+    // CI's key alone: no rule for it, no provenance, or someone else's
+    let no_rule = ReleaseState::default().admit_with(&people, None, &signed(&ci, None), "one", &contracts, 100);
+    assert!(no_rule.unwrap_err().contains("not signed by pinned"));
+    let bare = ReleaseState::default().admit_with(&people, Some(&policy), &signed(&ci, None), "one", &contracts, 100);
+    assert!(bare.unwrap_err().contains("no build provenance"));
+    let other = signed(&ci, Some(commonty_provenance::testdata::GH_CLI_BUNDLE.into()));
+    let wrong = ReleaseState::default().admit_with(&people, Some(&policy), &other, "one", &contracts, 100);
+    assert!(wrong.unwrap_err().contains("build provenance does not hold"));
+    // with no CI keys in the rule, CI's key is nobody's
+    policy.keys.clear();
+    assert!(ReleaseState::default().admit_with(&people, Some(&policy), &signed(&ci, None), "one", &contracts, 100).is_err());
 }
 
 #[test]
@@ -790,11 +830,12 @@ fn box_registration_needs_a_joined_box_and_a_signed_repository_release() {
     .unwrap()
     .to_pem(ssh_key::LineEnding::LF)
     .unwrap();
-    let signed = SignedRelease { message, signature };
+    let signed = SignedRelease { message, signature, provenance: None };
     let deployment = Deployment {
         control: c.clone(),
         box_domain: Some("boxes.example.test".into()),
         release_keys: vec![signer.public_key().to_openssh().unwrap()],
+        provenance: None,
         admin_keys: vec![],
         pins: vec![],
         resources: vec![],
@@ -960,7 +1001,7 @@ fn signed_release(
         .unwrap()
         .to_pem(ssh_key::LineEnding::LF)
         .unwrap();
-    commonty_control_worker::releases::SignedRelease { message, signature }
+    commonty_control_worker::releases::SignedRelease { message, signature, provenance: None }
 }
 
 #[test]
@@ -997,6 +1038,7 @@ fn pinned_boxes_join_from_a_later_deploy_and_send_their_own_release() {
         control: c.clone(),
         box_domain: None,
         release_keys: vec![signer.public_key().to_openssh().unwrap()],
+        provenance: None,
         admin_keys: vec![],
         pins: vec![],
         resources: vec![],
@@ -1119,6 +1161,7 @@ fn pinned_fleet() -> (
         control: c.clone(),
         box_domain: None,
         release_keys: vec![signer.public_key().to_openssh().unwrap()],
+        provenance: None,
         admin_keys: vec![],
         pins: vec![pin(1, "one"), pin(2, "two")],
         resources: vec![],

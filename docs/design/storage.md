@@ -842,28 +842,30 @@ Existing history behavior (subject to the retention requirement above):
   A disk is up while its pool says it is whole; one that fails is a place that
   is down: its pieces are repaired elsewhere (onto a disk holding none of the
   stripe, the box's own others included) and the box serves the rest.
-- A box's region is where Cloudflare sees its internet address, when the box
+- A box's region is where Cloudflare sees its connection, when the box
   connects to the storage Worker: a US Census region (northeast, midwest,
   south, west) in the US, the country elsewhere, never a city. A box cannot
-  set it.
-- Boxes that connect from the same address are one home, with a random id:
-  an IPv4 address, or an IPv6 /56 (the prefix providers usually give a
-  house, whose devices change addresses inside it). The address is kept only
-  as a keyed hash, to know it again. A box whose address the Worker did not
-  hear is in the shared unknown home, never one of its own. When an address
-  changes, the home follows its boxes: a box on a new address keeps its home
-  until a housemate is seen still at the old one, so boxes that move together
-  stay one home. Carrier-grade NAT can make two houses one home: that spreads
-  pieces less, never further than is true.
-- The owner can name a box's home itself, signed by one of its devices; that
-  wins. Other owners the boxes serve get the signed regions and homes they
-  place their own pieces by, not the owner's names or which device signed
-  them.
-- The Worker signs each box's region and home. Devices and boxes place pieces
-  only by what the Worker or the owner signed, checked with the keys they
-  hold. A box with no signed place yet counts as one unknown region and home,
-  shared with the other such boxes. The region and home in a box's or
-  device's settings count only offline and in tests.
+  set it. The Worker signs it, and keeps no address.
+- Homes are worked out by boxes and devices, never by a Worker, and nothing
+  about them reaches Cloudflare (decided by David on 2026-12-19,
+  [addresses.md](addresses.md), Homes). A box that takes a connection from
+  another box sees its address (an IPv4 address, or an IPv6 /56, the prefix
+  providers usually give a house), keeps it in memory for 24 hours, and
+  signs that two other boxes came from one address, or that a box reached
+  it from its own house network. No statement says boxes are apart: homes
+  are the linked groups of the last 14 days' statements, a box observed
+  alone is a home of its own, and a box nobody observed is in the shared
+  unknown home. A lying observer can only merge homes, which spreads pieces
+  less, never further than is true; a box cannot place itself.
+  Carrier-grade NAT can make two houses one home, the same way.
+- The fleet's owner can put a box in a home itself, signed by one of its
+  devices with an opaque id; that wins. The name stays on its devices.
+- Statements travel in the reach book (transport.md), box to box and box to
+  device, sealed whenever they pass through Cloudflare. Devices and boxes
+  place pieces by the regions the Worker signed and the homes they compute
+  from signed statements; a box with neither counts as the unknown region
+  and home, shared with the other such boxes. The region and home in a
+  box's or device's settings count only offline and in tests.
 - Reads come from the nearest pieces.
 - Large files (over about 64 MB) put one data piece on a box in the owner's
   own home, for speed, when that box has room: not if it is fuller than the
@@ -985,6 +987,41 @@ until independently verified retention authorization is available; see
   the per-member drain above. A physical box's departure or fleet revocation
   affects every member whose pieces it held (os.md, Removing a box).
 
+## Closing an account
+
+Decided 2026-12-19 (accounts.md, Closing an account); built
+(`net/src/closed.rs`, `store/src/time_evidence.rs`).
+
+- A closed account is served for reading and repair for 90 days and
+  refused every write (the users log's policy, as for a ban's download
+  time). Its own boxes leave the fleet at once.
+- A box erases the account's space on each of its disks (every piece,
+  record and catalog, so its files, their history and deleted versions, its
+  mail and its public Git copies) and the pieces other boxes sent for it
+  only when both hold: the users log it checks whole holds the account's
+  expiry, which the users Worker writes only once its log time passed the
+  deadline and after which nothing restores it; and signed time says 90
+  days passed since this box first saw the close.
+- Signed time is Roughtime from the pinned operators, with the same
+  operators, quorum, radius and checks as the retention design's signed
+  time (storage-retention, Verifiable retention time). When a box
+  first sees a close it writes it down (`closed.json`, beside the piece
+  store), then makes a fresh challenge: the operators' latest upper bound
+  is its start, no earlier than the close. Erasing needs a second fresh
+  challenge whose earliest lower bound is 90 days past the start. The
+  policy a close started under is kept with it, so a settings change cannot
+  shorten it. No quorum, disagreeing answers or operators it does not pin
+  erase nothing: the space waits and the round says why. The box's own
+  clock is never asked, and the users Worker's clock alone erases nothing.
+- A box that first sees a close late (it was off, or joined later) counts
+  from then; a restore drops the note, and a later close counts again.
+- storage-retention (not on main yet) holds deleted data 90 days in a
+  separate retention component with its own snapshots. Its erasure of an
+  account must go through that component with this same evidence (the
+  close as the retirement record): the account's 90 days are its deletion's
+  90 days, so retained copies and snapshots go with the space then and not
+  before.
+
 ## Repair
 
 - Each piece's stripe record carries a list of where its siblings are. What
@@ -1021,10 +1058,11 @@ until independently verified retention authorization is available; see
   once. The highest copy of a piece stays until its box fails.
 - Rebuilding is arithmetic on encrypted pieces: the box doing it reads nothing.
   It learns where an owner's pieces are and how large, not what is in them.
-- Boxes send each other encrypted pieces, to signed requests only. Today a
-  box names the addresses it answers on directly (its house address, and a
-  global IPv6 one) with its binding, signed with its key; devices and boxes
-  try those first, where the Noise handshake checks the box's key, and the
+- Boxes send each other encrypted pieces, to signed requests only. A box
+  signs the addresses it answers on directly (its house address, and a
+  global IPv6 one) in its reach record, which boxes hand to each other and
+  to devices (transport.md, Finding each other); devices and boxes try
+  those first, where the Noise handshake checks the box's key, and the
   Cloudflare relay only when none answers, so traffic inside a house costs
   no Cloudflare request per piece (docs/internal/cloudflare-budget.md).
   Next, direct connections between any two boxes or devices wherever they
@@ -1046,7 +1084,10 @@ until independently verified retention authorization is available; see
   boxes to prove they hold random pieces, grants the repair leases, and raises
   an alert when a box fails its checks or repair falls behind. It can read
   nothing, and it cannot get anything deleted: a Worker that lies can only
-  delay repair, waste work or raise false alerts. A check is answered with a random part of the piece and its path to
+  delay repair, waste work or raise false alerts. It never sees a stripe:
+  a piece is named to it only by an id derived from its signed fingerprint,
+  so it cannot tell which pieces belong together nor learn homes from which
+  boxes never share one ([addresses.md](addresses.md), Repair). A check is answered with a random part of the piece and its path to
   the piece's Merkle root, so a box that kept only fingerprints fails.
 
 ## Speed
@@ -1069,6 +1110,72 @@ measured through the relay, not checked. Numbers: core/storage/BENCHMARKS.md.
 | Listing 10,000 files | Under 100 ms, from the local index |
 | Encrypting and splitting | Over 1 GB/s on a laptop: never the slow part |
 | A device back after a week away | Caught up within seconds, files aside |
+
+## Reading on the device
+
+Getting anything from storage is instant and never asks every box
+(2026-12-20, after Photos went blank while uploads ran, Movies waited on
+box answers, and Developer settings and Computers waited behind the startup
+sync). Three rules, each a test:
+
+1. Local first. Everything a screen needs to draw is on the device: the
+   catalog (lists, versions, settings files' places), and the bytes of small
+   state files (settings, kept allows and switches, catalogs of a service,
+   library indexes: files up to 4 MB in the folders the app names). Those
+   bytes are kept as the sealed chunks the boxes hold (`keep/` beside the
+   catalog, at most 32 MB, oldest read first out), so they are encrypted at
+   rest exactly as the bundle cache is, and a chunk is named by its hash, so
+   a kept copy can never be another version's. Library files (pictures,
+   videos, documents) are never kept beyond the existing bounded caches.
+   After each sync the small state files that changed are fetched in the
+   background and the window is told (`commonty-changed`); a screen reads
+   again from the device.
+2. The sync never holds reads. The client goes out for a sync as before,
+   but first leaves a read copy behind: the same client, its catalog shared
+   (copied only when the sync first changes it). Every read runs on the
+   client at home or on that copy, never while holding the device's state,
+   and never waits for the client to come back. A plain file saved while the
+   client is out goes into the device's inbox (as saving while locked does,
+   sealed to the account), is read back from memory at once, and is taken in
+   when the client is back. Only plain screen state goes that way (the apps
+   shown and their order, Photos' and Movies' preferences): a key, a counter,
+   a grant or a record of who may do what goes into the catalog on the disk
+   before it counts, or the change is refused. Other changes (account, boxes) wait at most 5 s
+   for the client, which the sync hands back between its steps, then say
+   "storage is busy syncing, try again". Every wait on the window's path has
+   a bound: a box read the window asked for gives up after 15 s with "the
+   boxes did not answer".
+3. One box. A piece is read from the nearest box that holds it, by the
+   reach book's guess and then measured round trips; a box that fails or
+   sends a bad piece goes to the back, and only then is the next tried. A
+   whole bundle is rebuilt from the k nearest pieces. The holder lists are
+   asked of the boxes nearest first, one at a time, stopping once a read
+   succeeds.
+
+What still asks every reachable box, and why: the sync (each device's
+catalog may be newest on any box, and this device's catalog is told to all
+of them so any one can be lost), uploads and repair (pieces go to distinct
+places by the placement rule), and the account chain (the longest valid
+chain wins, so it is read from all and checked). None of these is on a
+screen's path.
+
+### Threats and proof obligations
+
+| Threat | Met by | Proved / tested |
+| --- | --- | --- |
+| A long sync or upload blocks a screen | reads on the read copy, no wait on the client | `Storage.LocalRead.read_finishes`, `old_read_starves`; `reads_stay_instant_during_a_sync` and `_during_an_upload` (under 50 ms) |
+| A deadlock between reads, saves, the sync and uploads | the state lock held only for O(1) steps, never across a wait | `Storage.LocalRead.never_stuck`; `a_change_waits_one_sync_step_at_most` |
+| A screen shows older state than it showed before (rollback) | read copies only replace older ones; kept chunks named by hash; catalogs taken only by higher seq | `Storage.LocalRead.read_not_older`, `read_mono_reach`; `no_rollback_across_syncs`, `read_copy_is_the_client_as_it_was_and_writes_nothing` |
+| A box serves a stale or changed kept file | kept bytes checked against the catalog's chunk hash and key | `Storage.Integrity.read_correct`; `kept_chunk_tampered_is_refused` |
+| The background refresh never catches up | a finished sync's copy holds every version the boxes signed | `Storage.LocalRead.refresh_converges` |
+| Reading one box trusts it | every piece checked against the signed fingerprints, next box on failure | `Storage.OneBox.read_verified`; `one_box_bad_piece_falls_back`, `no_box_answers_is_an_error` |
+| Reading one box loses availability | the next holder is tried until one honest box answers | `Storage.OneBox.read_available`; `one_box_falls_back_to_the_next` |
+| A read asks every box | ranked holders, stop at the first success | `Storage.OneBox.asks_only_until_good`; `one_box_read_asks_one_box` (requests counted per box) |
+| Kept state is a library copy | 4 MB a file, named state folders only, 32 MB bound | `keep_is_small_state_only` |
+| A security counter, key or grant rolled back by a crash before the inbox is taken in | only plain screen state is deferred; the rest is saved into the catalog first or refused, and the kept Allows' key rotates only after its generation is saved | `a_security_counter_never_waits_in_the_inbox` |
+| A save while the client is out is lost or read stale | sealed into the inbox first, read back from memory, taken in after | `reads_and_saves_during_a_sync`, `a_save_during_a_sync_survives_a_quit` |
+| A screen waits on the network before drawing | screens read storage commands answered from the device | walk steps `DrawsFromDevice*` (every other command slowed 3 s, each screen drawn within 300 ms) |
+| The read copy outlives a lock | dropped at the lock with the client; every copy of the sitting revoked, so one still held by a read under way or the refresh decrypts nothing more (checked before each chunk, key or plan), and the generations' keys wiped when the last holder lets go | `lock_drops_the_read_copy`, `lock_stops_reads_and_the_refresh_under_way`, `a_revoked_copy_decrypts_nothing_more` |
 
 ## What is proved
 
@@ -1152,6 +1259,18 @@ Removing a member:
     with a root in force, or the list names them, and the box never saw them
     removed. A retired root cannot confer membership again through a stale
     table or restart. A box with no list that has read nothing serves no one. The revised policy must split upload and export authority.
+
+Reading on the device:
+
+22. Reads never wait on the sync: a read finishes, with the answer or a
+    deadline error, within a bound whatever the sync, uploads and saves do,
+    and nothing gets stuck (`Storage.LocalRead.read_finishes`, `never_stuck`).
+23. No rollback: a read is never older than what the device confirmed, reads
+    only move forward, and after a whole sync every read holds the boxes'
+    signed state (`read_not_older`, `read_mono_reach`, `refresh_converges`).
+24. One box at a time costs nothing: it returns only data matching the signed
+    fingerprints, and reads whenever k pieces each have an honest holder
+    (`Storage.OneBox.read_verified`, `read_available`).
 
 Not proofs, and as important:
 
@@ -1330,6 +1449,10 @@ Built (`core/storage/NOTES.md` has where it differs from this page):
   adds to a device's catalog at sign-in and every sync.
 - Removing a box from an account: the member's pieces drained off it, losing
   nothing (`Client::drain`, `mine::settle`).
+- Closing an account: a closed account's space erased on every disk once
+  the users log holds its expiry and signed time (Roughtime, pinned
+  operators) says 90 days passed since the box first saw the close
+  (`net/src/closed.rs`, `store/src/time_evidence.rs`).
 - The old removal policy: boxes read and check the names log, refuse the member at
   once and erase their pieces after 30 days (`net/src/removed.rs`); the
   storage Worker refuses them from the users Worker's signed table

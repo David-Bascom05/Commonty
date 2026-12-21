@@ -76,8 +76,13 @@ One file in the repository, `fleet/cloudflare.json`, listing:
 
 ## Today's pieces, as entries
 
-- Workers: users, mail, storage, alerts, unlock and assetlinks, with their
-  routes on commonty.org.
+- Workers: users, mail, storage, alerts, unlock, assetlinks and crash, with
+  their routes on commonty.org. crash (`workers/crash/deploy.sh`) has its
+  Cloudflare logs off: it keeps no address (app.md, Crash reports).
+- The site Worker (`commonty-site`, `workers/site`): commonty.org itself,
+  static files served by Cloudflare on the route `commonty.org/*` (the apex a
+  proxied AAAA 100::), its Worker answering only `/release.json` and the 404
+  page. `workers/site/deploy.sh` builds it with the newest app release.
 - home1's tunnel, its SSH address and its Access login, made by
   `commonty fleet tunnel add`.
 - Email Routing to the mail Worker.
@@ -102,5 +107,8 @@ The old system's relay still answers at control.commonty.org
 
 - Members' verified email addresses: the users Worker adds those
   ([email.md](email.md)).
-- What Workers store.
+- What Workers store. Whatever it is, it is never a box's address, a hash of
+  one a Worker could undo, which boxes share a home, or which boxes hold
+  copies of the same thing ([addresses.md](addresses.md)); every Worker runs
+  with Workers Logs and Logpush off.
 - The Cloudflare account's own login.

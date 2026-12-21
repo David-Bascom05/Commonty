@@ -66,8 +66,30 @@ struct Fleet {
     /// carries its release, checked against these
     #[serde(default)]
     release_keys: Vec<String>,
+    /// CI's release keys among them: kept apart, taken only for releases
+    /// announced by the release train (workers/alerts, /v1/release)
+    #[serde(default)]
+    release_provenance: Option<Value>,
     #[serde(default)]
     alerts_url: Option<String>,
+}
+
+impl Fleet {
+    /// (people's release keys, CI's)
+    fn split_release_keys(&self) -> (Vec<String>, Vec<String>) {
+        let ci: Vec<String> = self
+            .release_provenance
+            .as_ref()
+            .and_then(|p| p["keys"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|k| k.as_str())
+            .map(|k| k.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+            .collect();
+        self.release_keys.iter().cloned().partition(|k| {
+            !ci.contains(&k.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+        })
+    }
 }
 
 fn fleet(repo: &Path) -> Result<Fleet> {
@@ -230,6 +252,68 @@ fn table(answer: &str) -> Result<String> {
     Ok(out)
 }
 
+/// The controller's routes namespace (core/control/worker/deploy.sh makes
+/// it), bound here as CONTROL: past the brake the hourly usage check writes
+/// its slow key there
+const CONTROL_KV: &str = "commonty-controller-routes";
+
+/// CONTROL's namespace: the one with the controller's title, else the one the
+/// service is bound to now (a token that may not list namespaces)
+fn control_kv(namespaces: Option<&[Value]>, had: &[Value]) -> Option<String> {
+    let listed = namespaces
+        .into_iter()
+        .flatten()
+        .find(|n| n["title"] == CONTROL_KV)
+        .and_then(|n| n["id"].as_str());
+    let bound = had
+        .iter()
+        .find(|b| b["name"] == "CONTROL" && b["type"] == "kv_namespace")
+        .and_then(|b| b["namespace_id"].as_str());
+    listed.or(bound).map(String::from)
+}
+
+/// What the service is told: every binding it uses, but the secrets set by
+/// hand, which stay
+fn metadata(
+    to: &str,
+    from: &str,
+    admin_keys: &[String],
+    release_keys: &[String],
+    rule: &str,
+    control: Option<&str>,
+    made: bool,
+) -> Value {
+    let owners = json!({ "admin": to }).to_string();
+    let mut bindings = vec![
+        json!({ "type": "durable_object_namespace", "name": "BOX", "class_name": "Box" }),
+        json!({ "type": "durable_object_namespace", "name": "FLEET", "class_name": "Fleet" }),
+        json!({ "type": "send_email", "name": "MAIL", "destination_address": to }),
+        json!({ "type": "secret_text", "name": "OWNERS", "text": owners }),
+        json!({ "type": "plain_text", "name": "FROM", "text": from }),
+        json!({ "type": "plain_text", "name": "ADMIN_KEYS", "text": admin_keys.join("\n") }),
+        json!({ "type": "plain_text", "name": "RELEASE_KEYS", "text": release_keys.join("\n") }),
+        json!({ "type": "plain_text", "name": "CI_RELEASE_RULE", "text": rule }),
+    ];
+    if let Some(id) = control {
+        bindings.push(json!({ "type": "kv_namespace", "name": "CONTROL", "namespace_id": id }));
+    }
+    let mut metadata = json!({
+        "main_module": "alerts/worker.js",
+        "compatibility_date": "2026-11-01",
+        "bindings": bindings,
+        // secrets set by hand stay: USAGE_TOKEN and ACCOUNT_ID, for the
+        // hourly usage check (docs/internal/cloudflare-budget.md)
+        "keep_bindings": ["secret_text"],
+        // no request logs kept: Workers Logs and Logpush off
+        "observability": { "enabled": false },
+        "logpush": false,
+    });
+    if !made {
+        metadata["migrations"] = json!({ "new_tag": "v1", "new_sqlite_classes": ["Box", "Fleet"] });
+    }
+    metadata
+}
+
 fn deploy(args: &Deploy) -> Result<()> {
     unlock::check_hex(&args.account, "account")?;
     check_name(&args.name)?;
@@ -239,8 +323,14 @@ fn deploy(args: &Deploy) -> Result<()> {
         }
     }
     let fleet = fleet(&args.repo)?;
+    let (people, _ci) = fleet.split_release_keys();
+    let rule = fleet
+        .release_provenance
+        .as_ref()
+        .map(|r| r.to_string())
+        .unwrap_or_default();
     let keys = fleet.admin_keys;
-    if fleet.release_keys.is_empty() {
+    if people.is_empty() {
         bail!("fleet.json names no release keys (releaseKeys)");
     }
     let token = fs::read_to_string(&args.token_file).context("reading the token")?;
@@ -265,29 +355,34 @@ fn deploy(args: &Deploy) -> Result<()> {
         let answer = unlock::piped(curl, config.as_bytes()).context("reaching Cloudflare")?;
         serde_json::from_str(&answer).context("Cloudflare's answer")
     };
+    let had = ask(&[], &format!("{api}/settings"))?["result"]["bindings"].clone();
+    let had = had.as_array().cloned().unwrap_or_default();
     // the objects' storage is made once, by the first deploy that has them
-    let made = ask(&[], &format!("{api}/settings"))?["result"]["bindings"]
-        .as_array()
-        .is_some_and(|b| b.iter().any(|b| b["type"] == "durable_object_namespace"));
-    let owners = json!({ "admin": args.to }).to_string();
-    let mut metadata = json!({
-        "main_module": "alerts/worker.js",
-        "compatibility_date": "2026-11-01",
-        "bindings": [
-            { "type": "durable_object_namespace", "name": "BOX", "class_name": "Box" },
-            { "type": "durable_object_namespace", "name": "FLEET", "class_name": "Fleet" },
-            { "type": "send_email", "name": "MAIL", "destination_address": args.to },
-            { "type": "secret_text", "name": "OWNERS", "text": owners },
-            { "type": "plain_text", "name": "FROM", "text": args.from },
-            { "type": "plain_text", "name": "ADMIN_KEYS", "text": keys.join("\n") },
-            { "type": "plain_text", "name": "RELEASE_KEYS", "text": fleet.release_keys.join("\n") },
-        ],
-        // secrets set by hand stay: USAGE_TOKEN and ACCOUNT_ID, for the
-        // hourly usage check (docs/internal/cloudflare-budget.md)
-        "keep_bindings": ["secret_text"],
-    });
-    if !made {
-        metadata["migrations"] = json!({ "new_tag": "v1", "new_sqlite_classes": ["Box", "Fleet"] });
+    let made = had.iter().any(|b| b["type"] == "durable_object_namespace");
+    let namespaces = ask(
+        &[],
+        &format!(
+            "https://api.cloudflare.com/client/v4/accounts/{}/storage/kv/namespaces?per_page=100",
+            args.account
+        ),
+    )
+    .ok()
+    .filter(|a| a["success"] == json!(true))
+    .and_then(|a| a["result"].as_array().cloned());
+    let control = control_kv(namespaces.as_deref(), &had);
+    let metadata = metadata(
+        &args.to,
+        &args.from,
+        &keys,
+        &people,
+        &rule,
+        control.as_deref(),
+        made,
+    );
+    if control.is_none() {
+        println!(
+            "no {CONTROL_KV} namespace (the controller's): the usage check cannot slow the controller"
+        );
     }
     // the address is in it: handed to curl by a file only this user can read
     let work = crate::install::Scratch::new()?;
@@ -334,6 +429,82 @@ fn deploy(args: &Deploy) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // the bindings the service had on 2026-12-19, CONTROL added by hand
+    fn live() -> Vec<Value> {
+        serde_json::from_str(r#"[
+            {"type":"secret_text","name":"ACCOUNT_ID"},
+            {"type":"plain_text","name":"ADMIN_KEYS","text":"a"},
+            {"type":"durable_object_namespace","name":"BOX","class_name":"Box"},
+            {"type":"kv_namespace","name":"CONTROL","namespace_id":"0123456789abcdef0123456789abcdef"},
+            {"type":"durable_object_namespace","name":"FLEET","class_name":"Fleet"},
+            {"type":"plain_text","name":"FROM","text":"alerts@example.org"},
+            {"type":"send_email","name":"MAIL","destination_address":"admin@example.org"},
+            {"type":"secret_text","name":"OWNERS"},
+            {"type":"plain_text","name":"RELEASE_KEYS","text":"r"},
+            {"type":"secret_text","name":"USAGE_TOKEN"}
+        ]"#).unwrap()
+    }
+
+    #[test]
+    fn a_deploy_keeps_every_binding_the_service_has() {
+        let had = live();
+        let control = control_kv(None, &had);
+        let m = metadata(
+            "admin@example.org",
+            "alerts@example.org",
+            &["a".into()],
+            &["r".into()],
+            "",
+            control.as_deref(),
+            true,
+        );
+        let kept: Vec<&str> = m["keep_bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k.as_str().unwrap())
+            .collect();
+        let declared = m["bindings"].as_array().unwrap();
+        for b in &had {
+            let name = b["name"].as_str().unwrap();
+            let ty = b["type"].as_str().unwrap();
+            let same = declared.iter().find(|d| d["name"] == name);
+            assert!(
+                kept.contains(&ty) || same.is_some_and(|d| d["type"] == ty),
+                "{name} ({ty}) would be dropped"
+            );
+        }
+        let ns = declared.iter().find(|d| d["name"] == "CONTROL").unwrap();
+        assert_eq!(ns["namespace_id"], "0123456789abcdef0123456789abcdef");
+        assert!(m.get("migrations").is_none());
+        assert_eq!(m["observability"]["enabled"], json!(false));
+        assert_eq!(m["logpush"], json!(false));
+    }
+
+    #[test]
+    fn control_is_the_controllers_routes_namespace() {
+        let listed = [
+            json!({"title":"other","id":"1"}),
+            json!({"title":CONTROL_KV,"id":"2"}),
+        ];
+        // the listed namespace wins over what is bound now
+        assert_eq!(control_kv(Some(&listed), &live()).as_deref(), Some("2"));
+        // a token that may not list namespaces keeps the bound one
+        assert_eq!(
+            control_kv(None, &live()).as_deref(),
+            Some("0123456789abcdef0123456789abcdef")
+        );
+        // no controller: no binding, and the deploy says so
+        assert_eq!(control_kv(Some(&listed[..1]), &[]), None);
+        let m = metadata("a@b", "c@d", &[], &["r".into()], "", None, false);
+        assert!(m["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|b| b["name"] != "CONTROL"));
+        assert!(m.get("migrations").is_some());
+    }
 
     #[test]
     fn status_says_what_matters() {

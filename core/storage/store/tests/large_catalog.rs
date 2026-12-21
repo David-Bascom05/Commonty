@@ -19,8 +19,8 @@ fn fifty_thousand_photo_catalog_is_protected_and_recoverable_after_home_loss() {
     let device=client.cat.index.versions[0].id.device;
     // in the index's own order (path, then id), after the Originals
     for i in 0..PHOTOS {
-        client.cat.seq+=1;let (content,size)=contents[i%contents.len()];
-        client.cat.index.versions.push(commonty_storage_core::index::Version{id:commonty_storage_core::index::VersionId{device,seq:client.cat.seq},
+        client.cat.seq+=1;let seq=client.cat.seq;let (content,size)=contents[i%contents.len()];
+        client.cat.index.versions.push(commonty_storage_core::index::Version{id:commonty_storage_core::index::VersionId{device,seq},
             path:format!("Photos/2026/{:02}/IMG_{i:06}.HEIC",i/(PHOTOS/12+1)+1).into_bytes(),parent:None,content,size,time:1_700_000_000+i as u64,deleted:false});
     }
     assert!(client.cat.index.versions.windows(2).all(|w|commonty_storage_core::index::compare_version(&w[0],&w[1])==std::cmp::Ordering::Less));

@@ -1,0 +1,28 @@
+{
+ "assets": [
+  "commonty-0.12.apk",
+  "commonty-0.12.apk.sig",
+  "Commonty_0.12.0_aarch64.app.tar.gz",
+  "Commonty_0.12.0_aarch64.app.tar.gz.minisig",
+  "Commonty_0.12.0_aarch64.app.tar.gz.sig",
+  "Commonty_0.12.0_aarch64.dmg",
+  "Commonty_0.12.0_amd64.AppImage",
+  "Commonty_0.12.0_amd64.AppImage.minisig",
+  "Commonty_0.12.0_amd64.AppImage.sig",
+  "Commonty_0.12.0_amd64.deb",
+  "Commonty_0.12.0_amd64.deb.minisig",
+  "Commonty_0.12.0_amd64.deb.sig",
+  "Commonty_0.12.0_x64-setup.exe",
+  "Commonty_0.12.0_x64-setup.exe.minisig",
+  "Commonty_0.12.0_x64-setup.exe.sig",
+  "Commonty_0.12.0_x64.dmg",
+  "Commonty_0.12.0_x64_en-US.msi",
+  "Commonty_0.12.0_x64_en-US.msi.minisig",
+  "Commonty_0.12.0_x64_en-US.msi.sig",
+  "Commonty_0.12.0_x86_64.app.tar.gz",
+  "Commonty_0.12.0_x86_64.app.tar.gz.minisig",
+  "Commonty_0.12.0_x86_64.app.tar.gz.sig",
+  "update.json"
+ ],
+ "tag_name": "app-v0.12"
+}

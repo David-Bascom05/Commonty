@@ -1281,7 +1281,7 @@ impl Client {
                 })?);
             }
         }
-        let mut snapshot = Snapshot { catalog:self.cat.clone(),ring:self.ring.clone(),account:self.account.clone(),auxiliary:self.recovery_auxiliary()? };
+        let mut snapshot = Snapshot { catalog:(*self.cat).clone(),ring:self.ring.clone(),account:self.account.clone(),auxiliary:self.recovery_auxiliary()? };
         if protect { self.repair_recovery(&mut snapshot,&places)?; }
         let current_state=snapshot_state(&snapshot)?;
         let existing=records.iter().find(|r|r.envelope.protected==protect && r.state==current_state).map(Record::bytes).transpose()?;

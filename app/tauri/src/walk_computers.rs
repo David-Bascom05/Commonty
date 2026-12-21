@@ -31,10 +31,17 @@ fn seeded() -> std::sync::MutexGuard<'static, Vec<Made>> {
     w
 }
 
+/// the next change is refused, as a controller with its box's orders full
+pub(crate) static REFUSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn raw(m: &Made) -> Value {
     let mut c = m.c.clone();
-    // an order is with its box for a moment
-    if c["pending"].is_string() && m.since.elapsed().as_millis() > 1500 {
+    let ms = m.since.elapsed().as_millis();
+    // an order is with its box for a moment; a restart is two, a stop and
+    // a start, as the controller sends it
+    if c["pending"] == "restart" {
+        c["pending"] = if ms < 1500 { json!("stop") } else if ms < 3000 { json!("start") } else { Value::Null };
+    } else if c["pending"].is_string() && ms > 1500 {
         c["pending"] = Value::Null;
     }
     c
@@ -44,17 +51,37 @@ fn view(m: &Made) -> Value {
     crate::computers::shown(&raw(m), "david")
 }
 
+/// the controller not answering the list while set, as a slow start or a
+/// sync holding the device's client would leave it
+pub(crate) static LIST_HANGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// the controller's list failing with this, the last answer kept
+pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
+
+fn listed(w: &[Made]) -> Value {
+    let all = json!({
+        "computers": w.iter().map(raw).collect::<Vec<_>>(),
+        "room": { "any": { "cpuMillis": 28000, "memory": 120u64 << 30, "box": "home2" }, "mine": { "cpuMillis": 6000, "memory": 24u64 << 30, "box": "home3" } },
+    });
+    crate::computers::list_shown(&all, "david")
+}
+
 pub(crate) fn computers(action: &Value) -> Result<Value, String> {
+    if action["do"] == "list" {
+        let began = Instant::now();
+        while LIST_HANGS.load(std::sync::atomic::Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if let Some(e) = LIST_FAILS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            let mut kept = listed(&seeded());
+            kept["error"] = json!(e);
+            return Ok(kept);
+        }
+    }
     let mut w = seeded();
     let id = action["id"].as_str().unwrap_or("").to_string();
     match action["do"].as_str().unwrap_or("") {
-        "list" => {
-            let all = json!({
-                "computers": w.iter().map(raw).collect::<Vec<_>>(),
-                "room": { "any": { "cpuMillis": 28000, "memory": 120u64 << 30, "box": "home2" }, "mine": { "cpuMillis": 6000, "memory": 24u64 << 30, "box": "home3" } },
-            });
-            Ok(json!({ "computers": crate::computers::computers_only(&all, "david"), "room": crate::computers::room(&all), "images": crate::computers::images() }))
-        }
+        // the last answer, kept on this device: never the network
+        "list" | "known" => Ok(listed(&w)),
         "now" => {
             let m = w.iter().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
             let running = view(m)["state"] == "running";
@@ -77,6 +104,8 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             });
             Ok(crate::computers::now_shown(&v, &[t - 7200]))
         }
+        "terminal" if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) =>
+            Err("No terminal found on this computer. Install one (GNOME Terminal, Konsole, xterm…), or set TERMINAL to yours".into()),
         "terminal" => Ok(json!({ "opened": true })),
         "create" => {
             let a = crate::computers::ask(&format!("{:016x}", w.len() + 0xa0), "david", "ssh-ed25519 AAAA", action)?;
@@ -90,6 +119,9 @@ pub(crate) fn computers(action: &Value) -> Result<Value, String> {
             Ok(view(w.last().unwrap()))
         }
         what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
+            if REFUSES.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return Err("that box has as many orders waiting as it takes; try again later".into());
+            }
             let at = w.iter().position(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
             if what == "purge" {
                 w.remove(at);
