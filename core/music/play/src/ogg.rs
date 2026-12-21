@@ -107,22 +107,39 @@ pub fn page_at(src: &dyn RangeSource, at: u64) -> Result<Option<Page>, Error> {
     }))
 }
 
+/// The most a search for a page looks at: a page is at most 65307 bytes,
+/// so a real stream has one starting in every stretch this long.
+pub const MAX_SCAN: u64 = 256 << 10;
+/// Capture patterns that fail their checks before a search gives up: a
+/// crafted file full of "OggS" costs a bounded amount of reading.
+pub const MAX_CANDIDATES: usize = 16;
+
 /// The first page that passes its checks at or after `from`, looking at most
-/// `window` bytes ahead (for seeking and for finding the last page).
+/// `window` bytes ahead (and never more than `MAX_SCAN`).
 pub fn find_page(src: &dyn RangeSource, from: u64, window: u64) -> Result<Option<Page>, Error> {
-    let end = src.size().min(from.saturating_add(window));
+    let end = src.size().min(from.saturating_add(window.min(MAX_SCAN)));
     let mut at = from;
     let mut buf = vec![0u8; 16 << 10];
+    let mut tried = 0;
     while at < end {
         let n = read_full(src, at, &mut buf)?;
         if n < 4 {
             return Ok(None);
         }
         for i in 0..n - 3 {
-            if &buf[i..i + 4] == b"OggS" {
-                if let Ok(Some(p)) = page_at(src, at + i as u64) {
-                    return Ok(Some(p));
-                }
+            if at + i as u64 >= end {
+                return Ok(None);
+            }
+            // the cheap checks first: the capture pattern, version 0, known flags
+            if &buf[i..i + 4] != b"OggS" || buf.get(i + 4).is_some_and(|&v| v != 0) || buf.get(i + 5).is_some_and(|&f| f > 7) {
+                continue;
+            }
+            if let Ok(Some(p)) = page_at(src, at + i as u64) {
+                return Ok(Some(p));
+            }
+            tried += 1;
+            if tried >= MAX_CANDIDATES {
+                return Ok(None);
             }
         }
         at += (n - 3) as u64;
