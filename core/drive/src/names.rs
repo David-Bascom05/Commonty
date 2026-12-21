@@ -17,6 +17,18 @@ pub enum System {
 /// A character as NTFS compares it: its simple capital when that is one
 /// character, else itself (NTFS's upcase table maps one unit to one)
 pub fn upcase(c: char) -> char {
+    // Unicode 16, UnicodeData.txt's simple capital (field 12) against
+    // SpecialCasing.txt: these Greek letters with ypogegrammeni have a simple
+    // capital while their full one grows (U+1FB3 to U+1FBC, not to ΑΙ)
+    let n = c as u32;
+    let simple = match n {
+        0x1F80..=0x1F87 | 0x1F90..=0x1F97 | 0x1FA0..=0x1FA7 => char::from_u32(n + 8),
+        0x1FB3 | 0x1FC3 | 0x1FF3 => char::from_u32(n + 9),
+        _ => None,
+    };
+    if let Some(s) = simple {
+        return s;
+    }
     let mut u = c.to_uppercase();
     match (u.next(), u.next()) {
         (Some(one), None) => one,
@@ -225,6 +237,8 @@ mod tests {
         assert!(!w("\u{FB01}", "FI") && !w("\u{149}", "\u{2BC}N") && !w("\u{1F0}", "J\u{30C}"), "no mapping that grows");
         assert!(!w("\u{130}", "i\u{307}") && !w("\u{130}", "I") && w("\u{130}", "\u{130}"));
         assert!(w("Report.PDF", "report.pdf"));
+        assert!(w("\u{1FB3}", "\u{1FBC}") && w("\u{1F80}", "\u{1F88}") && w("\u{1FF3}", "\u{1FFC}"), "ᾳ and ᾼ are one name");
+        assert!(!w("\u{1FB3}", "\u{391}\u{399}"));
     }
 
     #[test]
