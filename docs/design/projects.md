@@ -1,0 +1,913 @@
+# Projects
+
+Status: designed 2026-12-20 from David's decisions of that day, and his
+answers to its questions the same day. Being built (Build plan). It stands
+on the Pages design (pages.md, branch `pages-design`, not merged yet): the
+same merge engine, the same update objects, snapshots and `live` frames,
+and the same permission boundaries. Where Pages changes, this page follows
+it. David approved Loro as the engine, shared with Pages, on 2026-12-20,
+after the first pieces here were built behind an engine-neutral store; they
+move onto Pages' crates as those land (Build plan).
+
+Projects is planning and tracking work for any team: a software team's
+issues and cycles, a family's house move, a club's event, a small firm's
+client jobs. Linear's speed and shape by default; OpenProject's heavier
+planning (Gantt, time, costs, workload) switched on per project.
+
+It sits on storage (storage.md) for bytes and keys, shared content
+(shared-content.md) and accounts (accounts.md, Access and Organisations)
+for who may do what, the live change feed (feed.md) for changes and
+wakes, Pages (pages.md) for the engine and boundaries, Git (git.md) for
+links to branches and pull requests, and the app (app.md) for the screens.
+
+## Decided (David, 2026-12-20)
+
+- A separate app, for any team, software or not, with good integration
+  with Git, Pages, Files and Photos. Not Mail.
+- A Linear-fast core by default: issues with assignee, status, priority,
+  labels, estimates and sub-issues; boards and lists; cycles; projects with
+  target dates; a roadmap; a triage inbox; keyboard-first and instant.
+- Per-project extras from OpenProject, each switched on or off: a Gantt
+  chart with dependencies that reschedule, time tracking, costs and
+  budgets, a workload view.
+- People: teams drawn from family and organisation spaces, plus guests
+  added to single projects with limited rights. Roles are configurable by
+  admins.
+- Git: link issues to branches and pull requests; a merged pull request
+  closes its issue; mention issues in commits.
+- Pages: link spec pages to issues and projects; Pages databases can show
+  Projects issues.
+- Files and Photos as attachments.
+- Import from Linear, GitHub and GitLab issues, Jira, Trello, Asana and CSV.
+
+His answers to the design's questions, the same day:
+
+- Git's own issues stay. Projects and Git live side by side, joined by
+  links people set up where they want them: a pull request or branch to an
+  issue, a project to a repository, an issue to a repository, a Projects
+  issue to a Git issue. A merged pull request closes the issues linked to
+  close by it, and commits mention issues (Integrations, Git).
+- Guests may create issues in the project they were added to. They land in
+  triage, and their storage counts against the project owner's
+  (accounts.md, Access, changed to say so).
+- Issue numbers given offline from blocks each device reserves: unique but
+  not necessarily in creation order is fine (Numbers).
+- Hours are visible to the whole project; rates, costs and budgets need a
+  separate Money grant (Time, costs and budgets).
+- The word is "Issue", everywhere: screens, keys, commands and docs.
+- Phones are woken only for what targets their person (assigned,
+  mentioned), by tag; and each person chooses what notifies them and turns
+  notifications off per project, per issue and per kind (Notifications).
+- Dependencies reschedule by themselves only within one boundary in the
+  first version; across boundaries a device shows "Blocked, now late" for a
+  person to accept (Scheduling).
+
+## Goals
+
+- No box, relay or Worker reads an issue, a title, a label, a comment, an
+  estimate, an hour logged, a rate or who is assigned. Every merge, every
+  rescheduling and every report runs on members' devices.
+- Instant (app.md; David's rule for every front end): opening the app,
+  switching a view, opening an issue and changing a field draw from what the
+  device holds, within one frame on a laptop. Nothing waits on the network.
+- Keyboard-first: every action has a key, and the command menu reaches all
+  of them.
+- A change on one device shows on a teammate's board within a second on one
+  network and two across homes (feed.md, What it must show).
+- Works offline for weeks, creating issues included, and merges without
+  losing an edit or making conflicted copies.
+- A team with 20,000 open issues and 100,000 closed ones scrolls, filters
+  and groups without a stutter on a mid-range Android phone.
+- Plain enough for a family: estimates, cycles and the extras are off until
+  a team wants them.
+
+## Prior art
+
+Looked at on 2026-12-20 (licence, language and last push from each
+project's repository).
+
+```
+               licence      stack            state            what to copy
+Linear         proprietary  TS, own sync     the bar          local copy of everything, instant UI,
+                            engine                            keyboard model, triage, cycles with
+                                                              rollover, magic words for Git,
+                                                              branch names, project updates
+OpenProject    GPL-3.0      Ruby on Rails    active, daily    scheduling rules: automatic vs manual
+                                                              mode, follows/precedes with lag in
+                                                              working days, parents span children,
+                                                              non-working days; time and cost
+                                                              modules, hourly rates with valid-from
+                                                              dates, budgets; team planner
+Plane          AGPL-3.0     Django, Next.js  active, 64 k     intake (triage from outsiders),
+                                                              modules beside cycles, its importers'
+                                                              field mappings
+Huly           EPL-2.0      TypeScript       active           tracker and documents in one place,
+                                                              links between them
+Focalboard     mixed        Go, TS           unmaintained     nothing beyond Notion-style boards
+Taiga          MPL-2.0      Python, Angular  active, small    sprint burndown, points per role
+Leantime       AGPL-3.0     PHP              active           plain words for non-project people
+Vikunja        AGPL-3.0     Go               active           the same project as list, table,
+                                                              board or Gantt; light personal use
+Kanboard       MIT          PHP              maintenance      WIP limits, swimlanes
+Jira           proprietary  Java             the incumbent    project roles mapped to permissions;
+                                                              a filter language (JQL); what NOT
+                                                              to copy: workflow schemes
+```
+
+- Linear is the model for the core. Its client keeps the whole workspace in
+  the browser's local database and draws from it, which is why it is fast;
+  but its changes are transactions a central server orders, last writer
+  wins per field. We have no ordering server and boxes cannot read, so the
+  order comes from a CRDT on the devices instead (Data model). Its keyboard
+  shortcuts, triage, cycles that carry unfinished issues over, sub-issues,
+  "copy git branch name" and the closing words (`fixes`, `closes`,
+  `resolves`) and non-closing words (`part of`, `refs`) are copied as they
+  are, so people moving from Linear keep their habits.
+- OpenProject is the model for the extras. Its rules are copied: a work
+  package is scheduled automatically from the ones it follows (finish to
+  start, a lag in working days) or manually by its own dates; a parent spans
+  its children; durations count working days only.
+- Jira's configurable project roles are the shape for roles (named sets of
+  permissions an admin edits), narrowed to what our access ladder allows
+  (People, roles and guests). Its workflow schemes, screens and field
+  configuration schemes are what makes Jira slow to set up; not copied.
+- Kanboard's WIP limits per column and Vikunja's "one project, many views"
+  are copied. Taiga's burndown is the one Reports draws.
+- Reusable code: none. Every open one is a web server with a trusted
+  database that reads everything, the opposite of our rule, and in Ruby,
+  Python, PHP, Go or TypeScript server code. The permissive ones (Kanboard,
+  Taiga) are the furthest from our shape. Their import code is useful as a
+  reference for what fields the other trackers export, read, not copied.
+- Huly and Plane edit their documents with Yjs on a server that holds the
+  plain text; Linear does similar for issue descriptions. That confirms the
+  editing model (a text CRDT per description), not the trust model.
+
+## How it fits together
+
+```
+ member's device                                          boxes
+ +------------------------------------------------+
+ | window: lists, boards, Gantt, issue view       |
+ |   | `projects` commands, `projects-changed`    |
+ | core/projects  (Rust)                          |
+ |   fields, views, scheduling, reports, search,  |
+ |   notifications, Git links, importers          |
+ |   | documents                                  |
+ | Pages' engine and storage layout (Loro),       |   sealed update objects,
+ | boundaries, live frames      ----------------->|   snapshots, live frames
+ +------------------------------------------------+   users Worker: access
+                                                      records, issue numbers
+```
+
+- A new crate `core/projects`, with the screens in `app/web`. It holds no
+  engine code: documents, update objects, snapshots, compaction, `live`
+  frames and permission boundaries are Pages' (pages.md, How Pages uses the
+  engine; Storage and sync; Permissions and keys), used as they are. If both
+  designs land, the shared part is best moved out of `core/pages` into one
+  crate both use; that is the Pages build's call.
+- Everything runs in Rust in the app, never in the window: the window has
+  no keys and no WebAssembly (app.md). The window sends small commands
+  ("set status of ENG-42 to Done", "move ENG-42 above ENG-40") and gets back
+  what changed, as Pages' editor does.
+- Projects never runs on a box. There is no Projects service: no
+  automation server, no webhooks, no email. What a server would do on a
+  timer is either computed when read or done by the first device that
+  notices, written so two devices doing it at once write the same thing
+  (Rules on a timer).
+
+## Words
+
+- A team: the people who share a workflow, its statuses, labels, cycles and
+  issue prefix (`ENG`, `HOME`). A team belongs to one space: a person's own,
+  a family's or an organisation's (app.md, Spaces).
+- An issue: one piece of work. "Issue" is the word everywhere (David): the
+  screens, the keys, the command menu and these pages. No team setting
+  renames it.
+- A project: a set of issues with a goal, a lead, a start and a target date,
+  milestones and status updates. A project belongs to one team (Linear also
+  lets one span teams; later).
+- A cycle: a team's time box (one or two weeks, set by the team).
+- A view: a saved filter, grouping and layout, personal or the team's.
+
+## Data model
+
+Every piece is a document of Pages' engine (Loro): a map for each record,
+registers inside it, a movable tree for sub-issues, fractional keys for
+manual order. Concurrent edits to different fields of one issue both stay;
+two edits of one field keep the later by the engine's order (Lamport time,
+then peer), the same on every device.
+
+Documents, per permission boundary (People, roles and guests):
+
+```
+team settings     one per team      name, prefix, statuses and their order and kind,
+                                    labels, estimate scale, cycle settings, custom fields,
+                                    working days and holidays, people's capacity, roles,
+                                    templates, linked repositories, which extras are on
+issues            one per boundary  a map from issue id to its fields; the sub-issue tree;
+                                    relations; projects, milestones and cycles; views
+                                    shared with the team; time entries
+description       one per issue     rich text (Pages' blocks), made when first written
+thread            one per issue     comments (Pages' comment threads) and the activity log
+archive           one per quarter   closed issues moved out of `issues` (Rules on a timer)
+money             one per team      hourly rates, cost entries, budgets; its own boundary
+```
+
+An issue's fields:
+
+```
+id            made on the device from the creator's account and 16 random bytes
+              (keyed BLAKE3), so no other account's create can claim it; a
+              recurring issue's from its template and day; the first create
+              stands and a later one never changes the creator
+number        ENG-123 (Numbers)
+title         short text register
+status        a status id of the team; each status has a kind: triage, backlog,
+              unstarted, started, completed, cancelled (Linear's kinds)
+assignee      one account or none
+priority      none, urgent, high, medium, low
+labels        a map from label id to true; adding and removing merge per label
+estimate      a value of the team's scale (points, t-shirt or hours), or none
+parent        the sub-issue tree (a Loro movable tree: two devices moving issues
+              under each other leave no cycle and lose nothing)
+project       project id, milestone id, or none
+cycle         cycle id or none
+due           a date, or none
+schedule      the Gantt fields, used only where the extra is on (Scheduling)
+order         a fractional key: one manual order for the team, which boards and
+              lists use within each group
+subscribers   none: who follows an issue is each person's own (Notifications)
+custom        a map from custom field id to its value
+created       by whom and when; closed, when it reached a completed or cancelled kind
+links         Git links, page links, attachments (Integrations)
+```
+
+- Relations: `blocks` (and its other side, blocked by), `relates`,
+  `duplicates`, and `follows` for scheduling with a lag in working days.
+  Each is one record keyed by its own id, so two people adding relations
+  never clash; removing one is a tombstone.
+- Projects: name, icon, lead, members (for its views; access is the
+  boundary's), status (planned, started, paused, completed, cancelled),
+  start and target dates, milestones (name and date), which extras are on,
+  and status updates (a short post with health: on track, at risk, off
+  track), kept in the project's thread.
+- Cycles: number, start, end. A team sets the length and the start day; the
+  device makes the next three cycles' records when it sees fewer, with ids
+  made from the team and the cycle's start date, so two devices making them
+  make the same records.
+- Custom fields reuse Pages' property types (text, number, select,
+  multi-select, date, person, checkbox, URL); formulas and rollups are later.
+- Time entries: person, issue, date, hours, a note. Visible to everyone who
+  reads the boundary (Time, costs and budgets, for money).
+- The activity log: each change a device makes also appends to the issue's
+  thread who changed what from what to what and when. It is what the issue
+  view shows, what Reports read, and what survives the engine trimming its
+  own history to 30 days (pages.md, Storage and sync).
+- Why one `issues` document for a whole boundary and not one per issue:
+  every list, board and filter needs every issue's fields, and one document
+  opens in one read; Linear's own client loads a team the same way. A
+  description is apart because it is large and edited character by
+  character; a thread is apart because comment access writes it without
+  writing the issue (pages.md, Documents). The Pages design measured one
+  document holding a database of 50,000 rows; closed issues move to the
+  archive, so the `issues` document holds what is open plus the last
+  quarter's closed.
+
+## Numbers
+
+- Linear-style numbers (ENG-123) are what people say and type in commits,
+  so they must be short, unique in a team and given offline.
+- A team's counter is in the users Worker, as Git's is (git.md, Where the
+  records are kept): it knows a team by an opaque id and sees nothing else.
+  A device asks for a block of numbers (10 at a time) while online and keeps
+  one block ahead; creating an issue takes the next number of its block at
+  once, online or not.
+- Each block is signed by the Worker (team id, first, last, the device's
+  key). Every device takes a number only when the issue's creating device
+  holds a block naming it, and shows two issues claiming one number as that,
+  never as one (a Worker that signed one block twice). Numbers are unique
+  but not in creation order across devices: ENG-130 can be older than
+  ENG-124. Linear's are in order; ours cannot be without asking online, and
+  David accepted that (2026-12-20).
+- A device that runs out offline creates issues with no number yet
+  (`ENG-?`), numbered from its next block when it comes back online; the
+  issue's id, not its number, is what everything links to.
+- Moving an issue to another team gives it a number there; the old number
+  keeps pointing to it (a forward record in the old team's `issues`).
+
+## Screens
+
+- The sidebar: Inbox, My issues, then the space's teams, each with Triage,
+  Issues, Active cycle, Projects and its views; Roadmap at the top of the
+  space. Guests see Shared with me: the projects they were added to.
+- Views: list (grouped, sorted, with sub-issues folded under their parent),
+  board (columns by status, assignee, priority, label, project, cycle or a
+  select field; swimlanes by another; WIP limits per column, shown when
+  crossed, never enforced), calendar (by due date), and with the extras on,
+  Gantt and workload. Each view keeps its filter, grouping, ordering and
+  shown fields; a view is personal until shared with the team.
+- The issue view: title, description, sub-issues, relations, links, the
+  thread (comments and activity together). Fields sit in a bar under the
+  title, not a side panel, so the issue uses the whole width of the window.
+- Projects: the list of a team's projects with progress, lead and target;
+  a project page with its issues, milestones, updates and linked pages.
+- Roadmap: the space's projects on a time line, grouped by team, dragged to
+  move their dates.
+- Triage: issues with the triage kind (created by guests, imports, or anyone
+  who leaves the status at Triage). Accept (to a status, with assignee),
+  Decline (cancelled, with a reason), Duplicate of, Snooze. Anyone with
+  Write triages.
+- The command menu (Ctrl+K, Cmd+K on a Mac) runs every action on the
+  selection by name.
+- Keys, Linear's: `C` new issue, `A` assign, `I` assign to me, `S` status,
+  `P` priority, `L` labels, `E` estimate, `Shift+D` due date, `Ctrl+B`
+  copy branch name, `J`/`K` move, `X` select, `Shift+X` select range,
+  `Enter` open, `Esc` back, `G` then `I` inbox, `G` then `M` my issues,
+  `G` then `T` triage, `/` filter, `?` the list of keys. Every one works on
+  a selection of many issues.
+- On Android the same views; a board scrolls sideways one column per swipe,
+  and a long press drags a card (app.md, Home's dragging).
+- Instant, held by the app's walk: the app's first Projects screen within
+  100 ms of the tap, from the device's copy; a board of 1,000 cards drawn in
+  one frame on a laptop and four on a phone; a field change painted in the
+  same frame, saved behind.
+
+## People, roles and guests
+
+The access ladder (accounts.md, Access) decides keys and what a box takes;
+roles only narrow it. This is the Pages model with two additions: roles and
+the money boundary.
+
+- A team is a thing in its space's access record, its people the space's
+  members by their role's default rung, plus grants (a contractor given
+  Write on one team only sees that team). A personal team is the person's
+  own.
+- Boundaries are Pages' (pages.md, Permissions and keys): each team is a
+  boundary, one shared-content namespace with its own keys. A project
+  becomes a boundary of its own when its access differs from its team's: a
+  guest is added, or it is restricted to some of the team. Its issues then
+  live in its namespace, and moving an issue across is Pages' copy and
+  delete with a forward pointer. A private team (Linear's) is a team that
+  does not inherit the space's members.
+- The rungs in Projects:
+
+  ```
+  Read     see the team or project: issues, comments, reports
+  Comment  comment, react, subscribe; with the guest setting, create issues into triage
+  Write    create and edit issues, triage, log time, plan cycles, move dates
+  Manage   team settings, statuses, labels, roles, people, extras, linked repositories
+  Owner    delete the team, hand it over
+  ```
+
+- Roles (Jira's project roles, narrowed): a role is a name, a rung and a
+  list of things it may not do at that rung, edited by anyone with Manage on
+  the team, kept in the team settings document. Each team starts with
+  Viewer (Read), Commenter (Comment), Member (Write) and Admin (Manage);
+  admins add their own, such as "Contributor: Write, but may not delete
+  issues, change cycles or edit others' time". Each person's role in a team
+  is a register in team settings, written only by Manage.
+- A role never widens its rung: the rung is what the access record grants
+  and what the keys follow; a role's limits are checked by every device as
+  Git's registers are (git.md, How the records are built): a change counts
+  only when its signer's rung and role at the change's access position
+  allow it, judged at a position the signer does not pick. A modified client
+  can write a forbidden change; nobody else's device shows it.
+- What a role can limit (each a switch): delete issues; edit others'
+  issues; change status to completed or cancelled; edit cycles; edit
+  projects and their dates; edit the schedule; log time; edit others' time;
+  triage; manage views shared with the team. Reading cannot be limited by a
+  role (what a person can read is what their keys open): to hide something,
+  it goes in another boundary.
+- Guests: the guest account kind (games.md, Guests; accounts.md, Access)
+  added by a member to one project, with Read or Comment, at most. Adding a
+  guest makes the project a boundary, so the guest's keys open that project
+  and nothing else of the team: no other project's titles, no team
+  settings beyond the statuses and labels the project needs (copied into
+  its boundary's own settings), no money. A guest sees members by name only
+  as they appear in the project.
+- Guests create issues in their project (David, 2026-12-20), and nothing
+  else: no project, cycle, label, view or relation. A guest's new issue
+  goes to triage whatever status it names: every device shows an issue
+  whose creator is a guest at the boundary's triage status, unassigned,
+  until someone with Write accepts it, so a modified client cannot skip
+  triage. The guest may edit its own issue's title and description and
+  comment; any other field it writes counts for nothing. Its objects count
+  against the project owner's storage (the owner of the space the team is
+  in), as Git plans for its guests (git.md, Who may post), and a team may
+  turn guests' issues off in its settings.
+- Removing someone: Pages' rule, a new epoch they never get; what they
+  synced before stays on their devices.
+
+## Scheduling
+
+On only for projects with the Gantt extra. OpenProject's rules, run on the
+device.
+
+- Each issue in such a project has a mode. Manual: its own start and finish
+  dates. Automatic (the default): a duration in working days and an
+  optional "not before" date; its start is the latest of "not before" and
+  each issue it follows' finish plus that relation's lag, moved to the next
+  working day; its finish is its start plus its duration in working days.
+- A parent with children spans them: its start is their earliest start, its
+  finish their latest finish; its own dates are not stored.
+- Working days and holidays are the team's (team settings). Dates are
+  calendar dates with no time, so nobody's time zone moves them.
+- Computed, never stored. Each device works out every automatic date from
+  the merged document, a pure function of the stored fields: two devices
+  holding the same updates show the same dates, and there is no write for
+  two devices to race over. A change to one issue moves its followers on
+  every device as soon as the change arrives, with no device "doing the
+  reschedule". The function is a topological pass over the follows graph,
+  linear in issues and relations; 5,000 issues take well under a
+  millisecond, so dragging a bar moves its followers every frame.
+- Cycles. The engine merges any relations, so two people offline can add
+  A follows B and B follows A. A device refuses to add a relation that
+  closes a cycle in what it holds; for cycles that arrive by merging, the
+  relation with the highest id in each cycle is set aside (ignored for
+  scheduling, marked on both issues: "This dependency makes a loop"), the
+  same choice on every device.
+- Only within one boundary (David, 2026-12-20, for the first version). A
+  relation to an issue in another boundary never moves dates by itself:
+  devices that cannot open the other side would compute other dates.
+  Projects are inside one boundary, so a project's Gantt is whole.
+- Across boundaries a device that opens both sides works out where the
+  follower would start; when that is later than its dates, the follower
+  shows "Blocked, now late" with the issue that pushed it and by how many
+  working days. Someone with Write on the follower accepts (an ordinary
+  write of its "not before", or of its dates when manual) or dismisses it
+  for that finish date; a later move of the other side warns again.
+  Devices that cannot open the other side see "Depends on an issue you
+  cannot see" and no warning.
+- Dragging. Moving an automatic bar sets its "not before"; resizing sets
+  its duration; moving it before what it follows snaps back to the earliest
+  allowed start with the reason shown. A manual issue that starts before
+  what it follows finishes is drawn with a warning, as OpenProject does.
+- Only `follows` (finish to start) schedules in the first version, as in
+  OpenProject. Start to start and finish to finish are later.
+- Who hears: the assignee of an issue whose dates moved because of
+  another's change is told by their own device (Notifications), with what
+  moved it.
+- Tests: the function against OpenProject's own examples, read from its
+  documentation and specs, worked by hand; random graphs merged in shuffled
+  orders give the same dates on every replica; the loop rule leaves no loop
+  and picks the same relation everywhere. A Lean model of the pass: it ends,
+  every follower starts after what it follows plus lag, and the loop rule
+  sets aside at least one relation in every loop.
+
+## Time, costs and budgets
+
+On per project, each its own switch.
+
+- Time tracking: a person logs hours against an issue for a day, or starts
+  a timer (kept on their device, logged when stopped). Hours are in the
+  boundary's `issues` document: everyone who reads the project sees them.
+- Costs need more secrecy than hours: a person's hourly rate is not every
+  teammate's business. So rates, cost entries (materials, travel, fixed
+  costs) and budgets are in the team's money document, a boundary of its
+  own (a thing in the access record, "Money" under the team) granted to
+  whom the team chooses. Without that grant a device holds no key to it and
+  shows no money anywhere.
+- Rates: per person, per team, with a valid-from date (OpenProject's), so a
+  raise does not change last year's costs. A cost is hours times the rate on
+  that day, computed on devices that hold both.
+- Budgets: per project, planned labour (hours and rate) and planned other
+  costs; the project page shows spent against planned to those with Money.
+- Reports of time (by person, issue, project, week) for everyone who reads
+  the project; reports of cost for those with Money. CSV export.
+
+## Workload
+
+On per team. Per person, per week: the estimates (or hours, where the team
+estimates in hours) of issues assigned to them with dates in that week,
+spread over their working days, against their capacity (hours a week, kept
+per person in team settings, with their days off). Over capacity shows red;
+dragging an issue to another person or week changes its assignee or "not
+before". Computed on the device from what it can read; issues in boundaries
+it cannot open are left out and the view says so.
+
+## Rules on a timer
+
+No server runs anything, so every rule that a central tracker runs on a
+clock is either computed when read or done by any device, idempotently.
+
+- Cycle rollover: an unfinished issue in a cycle that has ended shows in
+  the team's next cycle, computed, not written; the issue keeps the cycle it
+  was planned in, so Reports can count carry-over. Moving it on by hand is
+  an ordinary write.
+- Archiving: an issue closed more than three months ago is moved to the
+  archive document of the quarter it closed in by the first device with
+  Write that notices. The copy is keyed by the issue's id, so two devices
+  moving it at once make one archived issue; it leaves `issues` only once
+  the archive holds it.
+- Recurring issues (a template with a rule, "every first Monday"): the
+  device that notices a due occurrence creates it with an id made from the
+  template and the date, so two devices create the same issue once.
+- Due date reminders: each device sets its own local alarm for the issues
+  its person is assigned or subscribed to; nothing is sent.
+- Auto-close of stale triage and auto-archive of done projects: the same
+  as archiving, a setting of the team.
+
+## Notifications
+
+Made on the recipient's device, from what it merges, as Git's are (git.md,
+Notifications). Nobody's device decides what someone else hears, and
+nothing about it is stored where others read.
+
+- Signals: every flush of a Projects document is a storage write and a feed
+  signal (feed.md); every edit also goes as a `live` frame (pages.md,
+  Storage and sync), so boards update while people work. Teams in shared
+  namespaces use the namespace's signals; a personal team adds the topic
+  `projects` to feed.md's list.
+- What a device tells its person, from the changes it merged: assigned to
+  them or taken off; mentioned (`@name` in a description or comment is a
+  mention atom with the account in it, pages.md, Documents); a comment, a
+  status change or a new sub-issue on an issue they subscribe to; their
+  issue's dates moved by scheduling; a blocking issue closed; a project
+  they lead or subscribe to has an update; a guest's issue in triage (for
+  those who triage); their due dates (local alarms).
+- Subscriptions are the person's own: a sealed file in their personal
+  storage, synced between their devices, never in the team's documents. A
+  person is subscribed to issues they created, are assigned, commented on
+  or were mentioned in, unless they unsubscribe, and to whatever they choose.
+  So teammates do not learn who watches what.
+- The inbox: the list of those notifications, newest first; read, snoozed
+  and archived states in the same personal file. Inbox and My issues are
+  the person's view across every team and space they are in.
+- Mentioning someone who cannot read the issue asks the writer whether to
+  add them (a guest invite, for a non-member); nothing is sent until they
+  say.
+- Phones. A phone parked on a box is woken by changes as feed.md says. A
+  busy team changes all day, and a phone does not need waking for each
+  change, so a phone follows Projects spaces quietly: a change makes no
+  wake for it. What wakes it is a preview note: the writer's device, when
+  its change assigns or mentions someone, seals `{who, what, issue}` ("Ann
+  assigned you ENG-42: Fix the gate") to the space's preview key (feed.md,
+  Notify-only key) with a short tag made from the preview key and the
+  recipient's account, so the box wakes only phones that registered that
+  tag; the phone shows the note only if it names its own person. Comments
+  on subscribed issues reach a phone at its next sync, not by a wake.
+  Settings, This device, Lock screen gains Projects previews, on or off.
+  Two feed changes come with this: a quiet follow, and wakes by tag. David
+  accepted (2026-12-20) that boxes see how often a phone is told something
+  in a space, in exchange for not waking every phone for every note.
+- Settings, each person's own (David, 2026-12-20), in the same sealed
+  personal file as subscriptions: for each kind (assigned, mentioned,
+  comments, status changes, new sub-issues, dates moved, blocker closed,
+  project updates, triage, due dates) whether it reaches the inbox, the
+  inbox and a pop-up, or nothing; and off for a whole team, a project or a
+  single issue (muting), or for a kind within one of them. The device
+  applies them to what it makes: nobody else learns them, and a writer's
+  device still seals its preview note for an assignment or a mention, the
+  recipient's phone dropping it when its person turned that off.
+- Not Mail (David): no email notifications and no email to issue.
+
+## Integrations
+
+### Git
+
+Projects and Git live side by side (David, 2026-12-20): Git keeps its own
+issues, and people join the two with links where they want them.
+
+- Links, each a record keyed by its two ends and its kind, added and
+  removed like relations:
+
+  ```
+  team -> repository        the team's issues may be named by the repository
+  project -> repository     the project's issues may be named, and the project
+                            page shows the repository's pull requests
+  issue -> repository       this issue may be named; its page lists the repository
+  issue -> branch           "working on it"
+  issue -> pull request     links, or closes when merged ("closes" kind)
+  issue -> Git issue        the two shown on each other's pages
+  ```
+
+  Repositories, branches, pull requests and Git issues are named by the
+  repository's opaque id (git.md, Where the records are kept) and their
+  number or ref. Linking a team or a project to a repository takes Manage
+  there and Read on the repository; linking an issue takes Write on the
+  team and Read on the repository.
+- Only linked repositories act: a repository's branches, commits and pull
+  requests act on an issue only when the repository is linked to that
+  issue, its project or its team, so `ENG-12` in a stranger's public
+  repository does nothing.
+- Branch names: `Ctrl+B` copies `eng-42-fix-the-gate` (Linear's form,
+  the prefix and title set per team). A branch, commit or pull request
+  whose name, title or text names `ENG-42` links to it.
+- Words, Linear's: `fixes`, `fix`, `closes`, `close`, `resolves`, `resolve`,
+  `completes` before an issue number close it when the pull request merges
+  into the default branch; `part of`, `refs`, `related to` only link it.
+- Status follows the pull request, per team setting, Linear's defaults: a
+  branch pushed or a draft opened moves the issue to the team's first
+  started status; review requested to "In review" if the team has one;
+  merged to the first completed status. Each step can be turned off.
+- Who writes it. No box reads a private repository and none writes to
+  Projects, so a member's device does: whichever device of someone who can
+  read both the repository and the team sees the Git record first (when it
+  syncs the repository's records, as Git's notifications are made, git.md,
+  Notifications) writes the link or the status change, signed as theirs.
+  Merging happens on a device in the app (git.md, Pull requests), so the
+  merger's device writes it at once when the merger has Write on the team.
+  Two devices writing the same link write the same record (keyed by
+  repository, pull request and issue), so it appears once.
+- Checked like any write: the status change counts only with Write on the
+  team (and a role that may complete issues), and every device checks that
+  the pull request it names is merged in the repository's signed records
+  when it can read them. People who cannot read the repository see "Linked
+  pull request" with no title.
+- The issue shows each linked branch and pull request with its state
+  (open, draft, in review, merged, closed) and its checks (ci.md), read
+  live from the Git records on the device.
+- Git's own issues stay as they are (git.md, Collaboration). A Git issue
+  linked to a Projects issue shows it, and the other way round, each title
+  only to those who can read it; neither closes the other.
+- Linking by hand: from an issue, "Link pull request" picks one of a linked
+  repository's pull requests (links or closes); from a pull request's page
+  in Git, "Link issue" does the same. A hand link of the closing kind closes
+  the issue when that pull request merges, as the words do.
+
+### Pages
+
+- Linking: an issue or project holds page links (page id). The issue shows
+  the page's title and opens it in Pages, for those who can open it; others
+  see "A page" and no title. A project's Documents section lists them.
+- Mentions both ways: typing `ENG-42` in a page makes a live chip (title and
+  status) for readers who can open the issue; the issue lists "Mentioned in"
+  the pages that mention it, made by each device from the pages it holds.
+- A Pages database can show Projects issues: a database view whose source
+  is a team, a project or a saved filter. Its rows are the issues the device
+  can open, its columns Projects' fields (and the database's own columns,
+  kept in the database, keyed by issue id). Editing a Projects field there
+  writes to the Projects document under Projects' rules; a reader without
+  Write there sees it read only.
+- One engine, one boundary model, one comment model and one editor: a
+  description is a Pages document with Pages' blocks, so an issue
+  description can hold everything a page can (tables, checklists, embeds).
+
+### Files and Photos
+
+- Attachments are Pages' embeds (pages.md, Embeds and files): a file of
+  Files or Photos is referenced where it is, its key wrapped under the
+  boundary's epoch key and named in `content/refs`, so the issue's readers
+  read that file and nothing else. A file dropped on an issue is stored in
+  the boundary's namespace, not in Files.
+
+## Reports
+
+Computed on the device from the issues and their activity logs. Charts are
+our own SVG from the kit (no chart library).
+
+- Cycle: scope, started, completed (in issues and in estimate) per day of
+  the cycle, as a burndown (Taiga's) and a burnup; added after the start
+  and carried over from the cycle before; completion against the average of
+  the team's last three cycles.
+- Project: progress by milestone, scope and completed over time, issues by
+  status, assignee and label; the target date against a projection from
+  the last four weeks' pace.
+- Team: issues created and closed per week, time from created to started
+  and started to completed, open issues by age.
+- Time and money: Time, costs and budgets.
+- Activity times are each writer's device clock, held to at most five
+  minutes past the receiving device's clock and never before the change it
+  follows (as the apps setting does, app.md, Apps), so a member cannot put a
+  change in the future; one could backdate their own work, which Reports
+  cannot tell. Accepted: a team's members are trusted with their own team's
+  numbers.
+- Export: any view or report as CSV.
+
+## Search
+
+- On the device, over every team it holds: numbers, titles, labels,
+  descriptions and comments on computers and for what a phone keeps.
+  Results name their team and space (app.md, Spaces). An index of our own:
+  words and prefixes in memory, rebuilt from the documents at unlock and
+  kept up as changes merge. Pages needs the same; one shared crate for both.
+- Filters as typed, in the filter bar and the command menu, Linear's and a
+  little of JQL: `assignee:me status:started label:bug priority:>=high
+  due:<2w project:"House move" -label:blocked`. The parser takes only what
+  the person types, and is fuzzed anyway.
+
+## Offline
+
+- Everything is on the device it needs, so everything works offline:
+  creating (from the number block), editing, moving, logging time, reports.
+- What needs the network: new number blocks (one block is kept ahead),
+  adding people and guests (the users Worker), and seeing others' changes.
+- Edits made offline merge when the device is back: different fields both
+  stay; one field keeps the later; text merges character by character. The
+  activity log shows both changes, so "Ann set Done while Bob set In
+  progress" is visible, not silent.
+- Computers keep every team of the spaces they follow, archives included.
+  Phones keep `issues` and team settings of every team, and descriptions and
+  threads of the issues they opened recently, are assigned, or marked
+  "available offline"; archives on demand.
+
+## Import
+
+On the device: each importer reads an export file, or the other service's
+API with a token the person pastes, which stays on the device and is
+forgotten when the import ends. Nothing goes through a box or a Worker.
+Each import first shows what it found (teams, people, statuses, labels)
+and a mapping: their statuses to ours, their people to members or to names
+kept as text, their custom fields to ours. A large import writes one
+snapshot per document, not an update per field.
+
+- Linear: its API (GraphQL), teams, issues, comments, cycles, projects,
+  labels, relations, attachments; or its CSV export.
+- GitHub and GitLab issues: their REST APIs, issues, comments, labels,
+  milestones (as projects or cycles, chosen), assignees; pull request links
+  kept as text. Commonty Git's own issues from the repository's records.
+- Jira: its CSV export (all fields) or the Jira Cloud REST API; issue types
+  become labels, epics projects, sprints cycles, story points estimates.
+- Trello: its board JSON export; lists become statuses, cards issues,
+  checklists sub-issues, members and labels mapped.
+- Asana: its JSON export or API; sections become statuses or projects.
+- CSV: any file, columns mapped by hand, with saved mappings. Our own
+  reader (quoted fields, embedded line breaks, the common encodings).
+- Every importer parses untrusted input: size and count limits, fuzzed.
+  HTTP goes through the client already in the tree, from Rust, never from
+  the window.
+- Export: the team as a zip of CSV and Markdown (descriptions and threads),
+  attachments beside, so leaving Commonty is easy.
+
+## What a box sees
+
+- What Pages' boxes see (pages.md, What a box sees): that namespaces
+  exist, how many update objects each document has (by a keyed name), their
+  padded sizes and times, and the size and timing of `live` frames while
+  people work.
+- From Projects in particular: the users Worker sees a team's opaque id
+  ask for number blocks (so roughly how many issues a team makes); boxes
+  see preview-note tags, so how often a phone is told something in a space,
+  never what or by whom.
+- Never a title, a number, a status, an assignee, a comment, an hour, a
+  rate, a link to a repository or page, or who subscribes to what.
+
+## Threats and tests
+
+Each with the test that holds it; `core/projects` unless named. Pages'
+threats T1 to T20 (pages.md) hold for every Projects document and are not
+repeated; their tests run over Projects documents too.
+
+```
+P1  A box reads issues               sealed objects and frames only (Pages T1)
+    test: projects_box_sees_no_plaintext: every object, frame, number request
+    and preview tag a box or Worker handles is scanned for a planted marker
+    in a title, label, comment and hour note; none holds it
+P2  A guest reads beyond its project the project is its own boundary
+    test: guest_reads_one_project: a guest's device holds no key, title,
+    number or count of any other project, team setting or money entry
+P2b A guest's issue skips triage or  devices show a guest-created issue at
+    edits fields                      triage until Write accepts it; a guest's
+                                      other field writes count for nothing
+    test: guest_issue_lands_in_triage: a guest's crafted issue naming Done
+    and an assignee shows at triage, unassigned, on every other device
+P3  A role is bypassed by a modified  every device judges role limits at the
+    client                            change's access position
+    test: role_limits_hold_on_every_device: a Contributor's crafted delete,
+    a Commenter's status change and a guest's field edit are written and
+    shown by no other device
+P4  Rates and costs leak to the team  money is its own boundary
+    test: money_needs_its_grant: a member without Money holds no money key,
+    and no report, export or Pages view on their device names a cost
+P5  Two devices reschedule            dates computed, never stored
+    differently
+    test: schedule_converges: 500 random relations and date changes, merged
+    in shuffled orders on three replicas, give equal dates everywhere
+P6  A dependency loop hangs or        refused when added; on merge the highest
+    diverges                          id in each loop set aside
+    test: loops_set_aside_alike: concurrent A follows B and B follows A
+    end with one relation set aside, the same on every replica, and the pass
+    ends
+P7  A number is claimed twice         signed blocks per device
+    test: numbers_unique_or_shown: an issue numbered outside its device's
+    block is refused; a Worker's double block shows both issues as a clash
+P8  A stranger's commit closes an     only linked repositories act
+    issue
+    test: unlinked_repo_does_nothing: "fixes ENG-1" merged in a repository
+    not linked to the team changes nothing
+P9  A forged "merged" closes an issue the status change needs Write on the
+                                      team; devices check the merge in Git's
+                                      signed records where they can read them
+    test: forged_merge_refused: a status change citing an unmerged pull
+    request, or written by someone without Write, is not shown
+P10 A link leaks a private repository  pull request titles shown only to
+    or page title                     readers of the repository or page
+    test: links_show_no_title_without_access: a team member without the
+    repository sees "Linked pull request" and nothing of its title or branch
+P11 A Pages database shows issues     rows only from documents the device
+    beyond its viewer's access        opens; writes under Projects' rules
+    test: pages_view_respects_projects: a viewer with Read sees rows read
+    only and no rows of a boundary they lack
+P12 Notifications leak who watches    subscriptions in personal storage
+    test: subscriptions_private: no team document or box object holds
+    another person's subscription or read state
+P13 A preview leaks to Google or the   notes sealed to the preview key; tags
+    box                                keyed with it
+    test: projects_preview_is_ciphertext: the FCM payload is ciphertext;
+    the tag does not match across spaces or epochs
+P14 Two devices create the same       ids made from the template and date,
+    recurring issue or archive one    archive copies keyed by issue id
+    twice
+    test: timer_rules_idempotent: two replicas running every timer rule at
+    once end with one issue per occurrence and one archived copy
+P15 A member backdates or postdates   times held to five minutes ahead and
+    activity                          after their predecessor
+    test: activity_times_clamped: a change claiming next week counts at the
+    receiver's clock plus five minutes
+P16 An import exploits a parser or    limits, fuzzed parsers, tokens never
+    leaks the token                   leave the device
+    test: import_fuzz (one cargo-fuzz target per format, in CI for a fixed
+    time); import_token_stays: no request but to the named service carries
+    the token, and it is gone after the import
+P17 A filter or search input hangs    our parser, bounded
+    test: the fuzzed filter parser finishes within its bound on every input
+P18 A removed member keeps getting    a new epoch (Pages T3)
+    changes
+    test: removed_member_projects: after removal their device opens nothing
+    written later in the team, its projects or money
+P20 A muted kind or issue still      settings applied by the recipient's
+    notifies                          device; previews dropped there too
+    test: muted_notifies_nothing: an issue muted, a project turned off and
+    a kind turned off make no inbox entry, pop-up or shown preview
+P21 A cross-boundary dependency       never moves dates; a warning only on
+    moves dates                       devices that open both sides
+    test: cross_boundary_warns_only: a follower in another boundary keeps
+    its dates and shows "Blocked, now late" with the days, on devices
+    holding both
+P22 A later create re-claims an      ids made from their creator; the first
+    issue or comment                  create stands
+    test: creator_never_changes: no sequence of creates, early stamps
+    included, by anyone, changes an issue's or a comment's creator
+P23 A device running a timer rule    an occurrence holds only its template
+    lends its authority (recurring    and day; its fields are the template's,
+    issues)                           judged as the template author's
+    test: recurring_issues_carry_their_author_not_the_device: a template
+    naming what its author may not set is refused, and one whose author
+    lost Write makes no issue, whichever device notices
+P19 Concurrent edits lose work        per-field registers, text CRDT, activity
+                                      log keeps both
+    test: offline_week_merges: two devices editing the same issues offline
+    for a simulated week merge with every change in the activity log
+```
+
+## Build plan
+
+The whole service is the feature (David, 2026-12-20): Projects lands in
+three pull requests, each with its tests, in this order. The steps inside
+each are the order of work, not separate pull requests.
+
+The first pieces were built before David approved Pages' engine (Loro,
+2026-12-20), behind an engine-neutral store in `core/projects` (`store.rs`): the
+records, their merge rule (per-field registers ordered by Lamport time and
+peer, label sets, relations and links keyed by id with tombstones, a
+fractional order) and the changes a device makes are ours, and an
+in-memory store holds them for the tests. Next, the store
+is backed by Pages' documents (`core/pages/engine`) and uses Pages' access
+and update types (`commonty_pages_core::access`: levels, boundaries,
+epochs; `commonty_pages_core::update`: peer ids, sealing, checking) instead
+of its own copies, once those crates land; nothing above the store changes.
+
+The screens wait for David's input on a clickable mockup (2026-12-20:
+every front end is shown to him before it is built); they come in their
+own pull request after it.
+
+1. The core. This page; `core/projects`: records and
+   fields, the store and its merge, the activity log, role judging (P3,
+   P19), guests' issues into triage (P2b), numbers from signed blocks (the
+   device's side, P7), cycles and rollover, archiving and recurring issues
+   (P14), projects, milestones, updates; search and the filter language
+   (P17); lists and boards as data; the app's `projects` command.
+2. The extras. Scheduling (P5, P6, P21), with the Lean
+   model; time tracking; money (rates with valid-from dates, costs,
+   budgets; P4 where it does not need the boundary's keys); workload;
+   reports (cycle, project, team, time and cost) as data, and CSV export
+   (P15); custom fields; importers for CSV, Linear, GitHub,
+   GitLab, Jira, Trello and Asana, fuzzed (P16), and export as CSV and
+   Markdown.
+3. Integrations and notifications. Git links (team, project, issue to
+   repository; branches, pull requests, Git issues), branch names, the
+   words, status following (P8, P9, P10); Pages and Files and Photos links
+   as records; notifications made on the device, the inbox, subscriptions
+   and each person's settings (P12, P20).
+
+On Pages' crates, once they land: the store on Pages' documents and boundaries
+(P1, P2, P11, P18), the number counter in the users Worker and its budget
+rows, teams as access record things, project boundaries for guests, the
+feed's quiet follows and wakes by tag with Projects previews (P13),
+attachments as Pages' embeds, the Pages database source, and Android's
+views.
+
+## New libraries for approval
+
+None beyond what Pages asks for (`loro`, pages.md, New libraries for
+approval), which Projects shares.
+
+- No Gantt, chart, search, CSV, date-arithmetic or filter-parser library:
+  ours. Calendar dates are our own small civil-date arithmetic (days since
+  1970-01-01), with no time zone.
+- HTTP for imports uses the client already in the tree.
+
+## Open questions
+
+None open from the design. The engine is approved; the Build plan says what
+moves onto Pages' crates when they land.
