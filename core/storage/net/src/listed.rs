@@ -226,7 +226,11 @@ impl Listed {
         }
     }
 
+    // a box of the signed list while it is fresh, or a peer the settings name
     pub fn has(&self, key: &Key) -> bool {
+        if self.peers.read().unwrap_or_else(|e| e.into_inner()).contains(key) {
+            return true;
+        }
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
         fresh(h.1, now()) && h.0.iter().any(|b| &b.key == key)
     }
@@ -305,6 +309,35 @@ mod tests {
         let fewer = signed_list(&worker, &[("home1", [1; 32])]);
         l.heard(&fewer, parse_boxes(&fewer, &wk).unwrap());
         assert!(l.has(&[1; 32]) && !l.has(&[2; 32]));
+    }
+}
+
+#[cfg(test)]
+mod peer_tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+
+    // a box with no signed list yet (or none at all) still counts the peers
+    // its settings name: their records and what it saw of them stay in its
+    // book, written beside the list
+    #[test]
+    fn the_settings_peers_are_boxes_of_the_book() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(FILE);
+        let (me, peer) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]));
+        let l = Listed::kept_at(path.clone(), &[9; 32]);
+        let pk = peer.verifying_key().to_bytes();
+        assert!(!l.has(&pk));
+        l.set_peers(vec![pk]);
+        assert!(l.has(&pk));
+        let mk = me.verifying_key().to_bytes();
+        l.take_own_room(mk, crate::copies::Room::signed(&me, 1, 1, true, vec![], now()));
+        let o = crate::observe::Observer::new(mk);
+        o.note(pk, "10.1.0.12:7480".parse().unwrap(), now());
+        let n = l.take_statements(o.statements(now(), &|m| ed25519_dalek::Signer::sign(&me, m).to_bytes()), vec![]);
+        assert!(n > 0);
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(path.with_file_name(crate::reach::FILE)).unwrap()).unwrap();
+        assert!(!kept["homes"].as_array().unwrap().is_empty());
     }
 }
 
