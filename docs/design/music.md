@@ -941,6 +941,41 @@ first:
    MPRIS, SMTC, Now Playing); CD ripping (optional; its libraries to David
    first).
 
+## Built and not yet
+
+Part 1 as it stands (2026-12-21). Built and tested here: the tag reader,
+grouping, rights and the fold of signed versions (core/music/core, with
+the Lean models); the library over storage, the person's own records,
+Trash, downloads and the smart cache (core/music/store); the player
+(core/music/play: Symphonia, libopus, cpal, gapless, ReplayGain, the null
+output tests use); in the app (app/tauri/src/music.rs) the person's own
+library, Import of files and folders (tags, covers, lyrics, the small Opus
+copy), playing it on the system's output, covers by the `photo:` scheme,
+the screens as David approved them (Home with its tiles and shelves, album,
+playlist and artist pages, the bar with Queue and Lyrics, Music in
+Settings with its way back), and Music in Settings, Apps and on Home.
+
+Not yet, and what each waits for:
+
+- **Playing while locked.** The store's file handles still go through the
+  open library, so at a lock the player is stopped and its queue dropped
+  (`music::forget`). T19's promise (play on within the current queue, one
+  file key per handle) needs the store to hand out handles that hold only a
+  file's own key; the player's side is built and tested (`LockedQueue`).
+- **A family library.** The store and Service::Music in accounts are
+  ready; the app opens the person's own library only. The organisation's
+  Open change and the space switch are to wire as Movies' are.
+- **Metered detection, downloads and the cache from the window,** history
+  (`played`), playlists and stars written from the window, the speaker
+  picker beyond "This device", volume, Radio and Podcasts (part 2),
+  casting and media controls (part 3). Their places on the screens are
+  drawn and say "Soon" or are left out; nothing claims them.
+- **The walk's timing steps** (first paint under 100 ms, play under 200
+  ms) and `lake build` of the re-extracted accounts proofs: need the
+  laptop (a display, Lean).
+- **Storage's own ingest position** per object version: the store uses the
+  newest record position the device knew when it first saw the version.
+
 ## Open
 
 None open: David answered the five questions on 2026-12-20 (Decided). New

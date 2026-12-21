@@ -125,7 +125,7 @@ pub(crate) fn forget(device: &Device) {
     importing().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
 }
 
-struct Store<'a>(&'a Device);
+pub(crate) struct Store<'a>(pub(crate) &'a Device);
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, 0, u64::MAX) }
@@ -337,7 +337,7 @@ fn kept() -> &'static Mutex<(HashMap<PathBuf, Kept>, u64)> {
 static OPENING: Mutex<()> = Mutex::new(());
 
 // this device's Movies cache key, sealed to its device key: made the first time
-fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+pub(crate) fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     Ok(zeroize::Zeroizing::new(match std::fs::read(dir.join("key.sealed")) {
         Ok(b) => {

@@ -74,3 +74,5 @@
 .network-tab .nets { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 .network-tab .fwd { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
 .network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
+.link-back { justify-self: start; margin-bottom: var(--s4); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
+.link-back:hover { text-decoration: underline; }

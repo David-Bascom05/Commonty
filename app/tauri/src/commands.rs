@@ -621,6 +621,27 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     }
 }
 
+/// Music (docs/design/music.md): the library, Import and the player; covers
+/// come by the `photo:` scheme
+#[tauri::command(async)]
+pub fn music(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    match action["do"].as_str() {
+        // the person picks files or folders in the system's dialog, here
+        #[cfg(not(target_os = "android"))]
+        Some("importPick") => {
+            use tauri_plugin_dialog::DialogExt;
+            device.music_unlocked()?;
+            let d = app.dialog().file().set_title(if action["folders"].as_bool().unwrap_or(false) { "A music folder" } else { "Songs" });
+            let picked: Vec<std::path::PathBuf> = if action["folders"].as_bool().unwrap_or(false) { d.blocking_pick_folders().unwrap_or_default() } else { d.blocking_pick_files().unwrap_or_default() }
+                .into_iter().filter_map(|p| p.into_path().ok()).collect();
+            if picked.is_empty() { return Ok(serde_json::json!({ "running": false, "done": 0, "total": 0, "added": 0, "failed": [] })); }
+            device.music_import_picked(&app, picked)
+        }
+        _ => device.music(&app, &action),
+    }
+}
+
 /// Movies (docs/design/movies.md): the library, a title, progress and
 /// Import; pictures and video bytes come by the `photo:` scheme
 #[tauri::command(async)]
