@@ -521,8 +521,7 @@ fn t15_after_the_cache_is_dropped_no_part_opens() {
     let id = add(&mut m, &mem, &audio, None, "Kept");
     let lib = Seen::new(&mem);
     let o = m.download_start(&lib, &id, Quality::Original, "a", 1, 1 << 30).unwrap();
-    while !m.download_part(&lib, &o, 0).unwrap() {}
-    let mut i = 1;
+    let mut i = 0;
     while !m.download_part(&lib, &o, i).unwrap() { i += 1; }
     m.download_done(&o).unwrap();
     m.warm(&lib, &id, Quality::Original).unwrap();
