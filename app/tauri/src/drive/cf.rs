@@ -243,6 +243,7 @@ unsafe fn ctx<'a>(info: &CF_CALLBACK_INFO) -> &'a Ctx {
     &*(info.CallbackContext as *const Ctx)
 }
 
+// a path not under the root is "", which nothing may change
 unsafe fn rel_of(info: &CF_CALLBACK_INFO, c: &Ctx) -> String {
     under_root(&c.root, &text(info.NormalizedPath)).unwrap_or_default()
 }
@@ -291,14 +292,23 @@ fn transfer(info: &CF_CALLBACK_INFO, offset: u64, bytes: &[u8], status: NTSTATUS
     unsafe { CfExecute(&op, &mut p) }
 }
 
+// a panic never crosses into the filter (it would end the app): the call is
+// answered as failed instead
+fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
 unsafe extern "system" fn on_fetch(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
     let info = &*info;
     let p = (*params).Anonymous.FetchData;
-    let c = ctx(info);
-    let rel = rel_of(info, c);
-    let (offset, len) = (p.RequiredFileOffset as u64, p.RequiredLength as u64);
-    let mut give = |at: u64, b: &[u8]| transfer(info, at, b, STATUS_SUCCESS).map_err(|e| e.to_string());
-    if let Err(f) = c.cb.fetch(identity(info), &rel, offset, len, &mut give) {
+    let r = guarded(|| {
+        let c = ctx(info);
+        let rel = rel_of(info, c);
+        let (offset, len) = (p.RequiredFileOffset as u64, p.RequiredLength as u64);
+        let mut give = |at: u64, b: &[u8]| transfer(info, at, b, STATUS_SUCCESS).map_err(|e| e.to_string());
+        c.cb.fetch(identity(info), &rel, offset, len, &mut give)
+    });
+    if let Err(f) = r.unwrap_or(Err(Fail::Failed)) {
         let op = op_info(info, CF_OPERATION_TYPE_TRANSFER_DATA);
         let mut p = CF_OPERATION_PARAMETERS {
             ParamSize: size_of::<CF_OPERATION_PARAMETERS>() as u32,
@@ -322,8 +332,11 @@ unsafe extern "system" fn on_cancel(_: *const CF_CALLBACK_INFO, _: *const CF_CAL
 unsafe extern "system" fn on_delete(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
     let info = &*info;
     let flags = (*params).Anonymous.Delete.Flags;
-    let c = ctx(info);
-    let ok = c.cb.delete(&rel_of(info, c), flags.0 & CF_CALLBACK_DELETE_FLAG_IS_DIRECTORY.0 != 0, &caller(info));
+    let ok = guarded(|| {
+        let c = ctx(info);
+        c.cb.delete(&rel_of(info, c), flags.0 & CF_CALLBACK_DELETE_FLAG_IS_DIRECTORY.0 != 0, &caller(info))
+    })
+    .unwrap_or(false);
     let op = op_info(info, CF_OPERATION_TYPE_ACK_DELETE);
     let mut p = CF_OPERATION_PARAMETERS {
         ParamSize: size_of::<CF_OPERATION_PARAMETERS>() as u32,
@@ -337,9 +350,12 @@ unsafe extern "system" fn on_delete(info: *const CF_CALLBACK_INFO, params: *cons
 unsafe extern "system" fn on_rename(info: *const CF_CALLBACK_INFO, params: *const CF_CALLBACK_PARAMETERS) {
     let info = &*info;
     let r = (*params).Anonymous.Rename;
-    let c = ctx(info);
-    let to = under_root(&c.root, &text(r.TargetPath));
-    let ok = c.cb.rename(&rel_of(info, c), to.as_deref(), r.Flags.0 & CF_CALLBACK_RENAME_FLAG_IS_DIRECTORY.0 != 0, &caller(info));
+    let ok = guarded(|| {
+        let c = ctx(info);
+        let to = under_root(&c.root, &text(r.TargetPath));
+        c.cb.rename(&rel_of(info, c), to.as_deref(), r.Flags.0 & CF_CALLBACK_RENAME_FLAG_IS_DIRECTORY.0 != 0, &caller(info))
+    })
+    .unwrap_or(false);
     let op = op_info(info, CF_OPERATION_TYPE_ACK_RENAME);
     let mut p = CF_OPERATION_PARAMETERS {
         ParamSize: size_of::<CF_OPERATION_PARAMETERS>() as u32,
@@ -352,8 +368,10 @@ unsafe extern "system" fn on_rename(info: *const CF_CALLBACK_INFO, params: *cons
 
 unsafe extern "system" fn on_closed(info: *const CF_CALLBACK_INFO, _: *const CF_CALLBACK_PARAMETERS) {
     let info = &*info;
-    let c = ctx(info);
-    c.cb.closed(&rel_of(info, c));
+    guarded(|| {
+        let c = ctx(info);
+        c.cb.closed(&rel_of(info, c));
+    });
 }
 
 /// A file or folder in the folder, as the system holds it
@@ -401,6 +419,11 @@ impl Drop for Handle {
 
 const ALL: FILE_SHARE_MODE = FILE_SHARE_MODE(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0 | FILE_SHARE_DELETE.0);
 
+// IO_REPARSE_TAG_CLOUD and its sixteen kinds are the filter's own
+fn cloud_tag(tag: u32) -> bool {
+    tag & 0xFFFF_0FFF == 0x9000_001A
+}
+
 /// What is at `path` now, read without hydrating it; None when nothing is
 pub(crate) fn state(path: &Path) -> Option<State> {
     let attrs = unsafe { GetFileAttributesW(&wide(path)) };
@@ -416,8 +439,7 @@ pub(crate) fn state(path: &Path) -> Option<State> {
     if attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
         let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
         if unsafe { GetFileInformationByHandleEx(h.0, FileAttributeTagInfo, &mut tag as *mut _ as *mut c_void, size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32) }.is_ok() {
-            // IO_REPARSE_TAG_CLOUD and its sixteen kinds are the filter's own
-            s.link = tag.ReparseTag & 0xFFFF_0FFF != 0x9000_001A;
+            s.link = !cloud_tag(tag.ReparseTag);
         }
     }
     let mut buf = [0u64; 600];
@@ -586,12 +608,23 @@ pub(crate) fn read_closed(path: &Path, into: &mut dyn FnMut(&[u8]) -> Result<(),
     let mut o = std::fs::OpenOptions::new();
     o.read(true);
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, FILE_SHARE_READ.0);
+    // a link is opened as itself, never followed, and refused: what was
+    // checked before the open may have been swapped since
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, FILE_FLAG_OPEN_REPARSE_POINT.0);
     let mut f = match o.open(path) {
         Ok(f) => f,
         Err(e) if e.raw_os_error() == Some(32) => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
-    let changed = state(path).map_or(0, |s| s.changed);
+    let h = HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&f));
+    let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
+    unsafe { GetFileInformationByHandleEx(h, FileAttributeTagInfo, &mut tag as *mut _ as *mut c_void, size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32) }.map_err(|e| e.message())?;
+    if tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && !cloud_tag(tag.ReparseTag) {
+        return Err("a link: not followed".into());
+    }
+    let mut basic = FILE_BASIC_INFO::default();
+    unsafe { GetFileInformationByHandleEx(h, FileBasicInfo, &mut basic as *mut _ as *mut c_void, size_of::<FILE_BASIC_INFO>() as u32) }.map_err(|e| e.message())?;
+    let changed = basic.ChangeTime;
     let mut buf = vec![0u8; 1 << 20];
     loop {
         let n = f.read(&mut buf).map_err(|e| e.to_string())?;

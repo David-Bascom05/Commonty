@@ -33,6 +33,7 @@ pub(crate) fn tell(app: &AppHandle, n: Notice) {
         Notice::Refused(name, why) => json!({ "refused": name, "why": why }),
         Notice::Question(q) => json!({ "question": { "program": q.program, "deletions": q.deletions, "rewrites": q.rewrites } }),
         Notice::StillOpen(names) => json!({ "stillOpen": names }),
+        Notice::PlainLeft(names) => json!({ "plainLeft": names }),
     };
     if let Some(w) = app.get_webview_window("main") {
         if n == Notice::Unlock {

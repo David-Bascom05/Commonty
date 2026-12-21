@@ -1,9 +1,9 @@
 # Files as a drive
 
 Status: designed 2026-12-20 from David's decisions below, with his answers
-to the open questions from the same day; steps 1 to 3 built (Built and not
-yet). What is still open
-for David (macOS signing) is listed near the end.
+to the open questions from the same day; steps 1 to 4 built (Built and not
+yet). What is still open for David (macOS signing, Explorer's photo
+columns) is listed near the end.
 
 This page covers a Commonty folder in the system's own file manager
 (Explorer, Finder, Nautilus and Dolphin, Android's Files), with files that
@@ -378,7 +378,13 @@ drive exposes them without reading the original:
   properties from a placeholder without hydrating it is proved first in the
   Windows PR; if it does not, the fallback is the sync root's own columns
   (`StorageProviderItemProperty`), sortable but beside Explorer's, and
-  David decides.
+  David decides. Tried 2026-12-21 on GitHub's windows-latest (Open, 2):
+  it does not. The shell never hydrates a placeholder to read its
+  properties (no fetch in any read, Explorer's columns included), but it
+  shows none: Date taken, Dimensions, Camera model and the GPS fields are
+  empty on a placeholder never downloaded, a property store opened for
+  writing on one fails (E_FAIL), and nothing read while it was hydrated is
+  kept once it is dehydrated.
 - macOS: the item's times as above; thumbnails through the extension's
   thumbnail call, from the grid's tiles; the rest as Spotlight attributes
   in the item's extended attributes (`com.apple.metadata:kMDItemPixelWidth`,
@@ -709,6 +715,20 @@ For David:
    today). Checked before macOS is built (David, 2026-12-20); the answer
    goes to David, and macOS waits for his decision: pay, the nonprofit
    waiver, or macOS without the drive in version one.
+2. Explorer's photo columns (Photos, Metadata without downloading). Explorer
+   shows no Date taken, Dimensions, Camera model or GPS for a placeholder
+   never downloaded, and refuses to set them on one (tried 2026-12-21 on
+   GitHub's windows-latest, run 50813194600: every read made no fetch and
+   came back empty; `SHGetPropertyStoreFromParsingName` with
+   `GPS_READWRITE` failed with E_FAIL; properties read while hydrated are
+   gone once dehydrated). So sorting and grouping by Explorer's own Date
+   taken needs the photo downloaded. The design's fallback is the sync
+   root's own columns (`StorageProviderItemProperty`, set without
+   downloading, sortable, but beside Explorer's own and not its Date
+   taken). The files' modified and created times are the date taken either
+   way, so "sort by date" works on files never downloaded. The question:
+   the sync root's own columns for the Photos folder on Windows, or only
+   the times? Photos on Windows (step 6) waits for the answer.
 
 ## Built and not yet
 
@@ -892,6 +912,82 @@ Built:
     100 ms) with the reads still waiting, the frame gaps said (as the walk
     does for PhotosScrollLoad: they are the machine's).
 
+- Step 4, Windows (Cloud Files; `app/tauri/src/drive/windows.rs` the layer
+  and its worker, `cf.rs` the Cloud Files calls, `win.rs` what needs no
+  system call; what Linux and Windows do the same way moved to `local.rs`
+  and `common.rs`, so the Linux layer is unchanged in what it does):
+  - %USERPROFILE%\Commonty registered with Explorer
+    (`StorageProviderSyncRootManager`: the navigation pane, the app's icon,
+    partial hydration, every placeholder made by the app, pins allowed) at
+    the first turn with the switch on, and taken off when it is turned off;
+    the folder's ACL one entry, the user's, inherited by everything in it
+    and nothing inherited from above.
+  - Placeholders from the core's tree, a thousand a call, only what changed
+    since they were last made (`win::placeholder_ops`); each carries its
+    node and version as its identity, the base a save from it goes on. A
+    place with a change of this device's not committed is left alone until
+    its commit marks it.
+  - Fetches answered from the tree and plans in memory, never the client:
+    from the requested block to the end of the chunk it ends in, rounded to
+    whole 4 KiB blocks, each chunk checked before any byte of it is handed
+    out and handed to the filter as it arrives; the next chunks read ahead
+    while a program reads in order; a 20 s deadline; a placeholder behind
+    the tree serves no byte of another version. Offline fails at once with
+    the network-unavailable status, every box bad with the unsuccessful
+    status, locked waits 60 s for the unlock window and then fails with
+    authentication-required.
+  - Pins: Explorer's "Always keep on this device" is "Keep on this device"
+    (the watch sees the attribute), its "Free up space" unpins and
+    dehydrates; "Keep on this device" from the app sets the attribute and
+    reads it back. Pinned files are fetched whole into the placeholder and
+    kept whole as sealed chunks too; other files keep no sealed chunks (the
+    system holds them). Eviction by the budget dehydrates
+    (`CfDehydratePlaceholder`), a file open now later.
+  - The lock: plans and keys go at once; on the worker every hydrated
+    placeholder is dehydrated, pinned ones too (the pin set aside for it and
+    put back), a change not committed sealed into the staging first and its
+    placeholder dehydrated back to the version it carries (a new file made a
+    dehydrated placeholder of no version), files open named in a notice
+    (`stillOpen`) and tried again every 10 s and when one closes. The
+    unlock puts every pinned file back from its sealed chunks before
+    anything else, with no box asked.
+  - Changes from the folder: `ReadDirectoryChangesW` on the folder, the
+    delete and rename callbacks (which refuse the top folders, a space's
+    folder and a read-only space, and note the caller), a full rescan when
+    the watch overflows. A changed file is copied into a sealed scratch
+    once no program writes it and recorded on the version its placeholder
+    carries (or the one the drive last put there, when a program replaced
+    the file whole); a file made and moved before the watch was read (an
+    editor's temporary file put in place) is recorded where it was made,
+    then the move. The worker commits through the shared commit and marks
+    each committed copy in sync with its new version, or, when the save met
+    a newer version and became a conflict beside it, makes it that newer
+    version. Litter stays local; links and other reparse points are refused
+    and told; a forced change in a read-only space stays on this device,
+    told ("You can only view this. Your copy is kept on this device.").
+  - The mass-change guard is the core's, with callers known by the image
+    the kernel started them from and their user's SID (never a name the
+    process sets); callers the filter shows no process for are counted
+    together. "Put them back" makes the placeholders again.
+  - Changes from other devices: a changed file's placeholder updated with
+    its new identity, its bytes dehydrated if hydrated, downloaded again at
+    once when pinned; removed ones deleted when in sync.
+  - A revoked device: the sealed chunks and the placeholders in sync go.
+  - Tests: app/tauri/src/drive/win_tests.rs on a real sync root on GitHub's
+    windows-latest (listing and Explorer's columns read no chunk; a partial
+    read fetches the covering chunks only; a bad box falls back and all bad
+    fail with no byte on the disk; offline; locked waits then fails and goes
+    on after the unlock; the lock dehydrates everything, pins included, and
+    the unlock restores pins with the boxes offline and no read; a change
+    elsewhere updates the placeholder; a new file committed and marked in
+    sync; a conflict on a moved version; Word's save by rename; litter; a
+    read-only space refuses delete, rename and writes and keeps a forced
+    change local; a mass delete held and put back; hostile names mapped;
+    no call waits on a held client; the ACL; links refused; Explorer's pin
+    and Free up space; a revoked device; 2,500 placeholders in batches) and
+    win.rs's own (identities, fetch ranges, whole blocks, batches, places
+    both ways, read-only refusals, programs), which run everywhere.
+
 Not yet:
 
 - Settings, This device and the Files screen's controls (the UI branch);
@@ -901,4 +997,12 @@ Not yet:
 
 - macOS compares names without Unicode normalization; two names APFS takes
   for one only by their normalization are not told apart yet.
-- Steps 4 to 7.
+- Windows: the Photos folder's files, their metadata (Open, 2) and the
+  thumbnail handler from the grid's tiles come with step 6 (the Photos
+  folder is listed empty and read only). Explorer's error mark on a change
+  kept local (a refused write, a link) needs the sync root's own item
+  states (`StorageProviderItemProperty`), which come with the answer to
+  Open, 2: the refusal is told to the app meanwhile. The app's notices
+  (unlock, offline, refused, stillOpen, the mass-change question) reach the
+  window as events; their screens are the UI branch's.
+- Steps 5 to 7.

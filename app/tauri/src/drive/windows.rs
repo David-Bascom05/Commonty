@@ -329,6 +329,11 @@ impl WinDrive {
             lock(&self.dirty).remove(rel);
             return;
         }
+        // a link is never followed: its target may be outside the folder
+        if s.link {
+            lock(&self.dirty).remove(rel);
+            return self.refused(rel, stage::Refused::Link);
+        }
         let tree = self.local.snap().tree.clone();
         let spot = match target_at(&tree, rel) {
             Ok(Target::Store(s)) => s,
@@ -420,14 +425,9 @@ impl WinDrive {
         let tree = self.local.snap().tree.clone();
         // the copies and waiting files follow, a folder's with everything in it
         let moved = |r: &str| -> Option<String> {
-            let k = key(r);
-            let ka = key(a);
-            if k == ka {
-                Some(b.to_string())
-            } else if k.starts_with(&format!("{ka}\\")) {
-                Some(format!("{b}{}", &r[a.len()..]))
-            } else {
-                None
+            match win::inside(a, r)? {
+                rest if rest.is_empty() => Some(b.to_string()),
+                rest => Some(format!("{b}\\{rest}")),
             }
         };
         for (rel, _) in lock(&self.copies).values_mut() {
@@ -466,6 +466,9 @@ impl WinDrive {
 
     fn made_and_moved(&self, tree: &Tree, a: &str, b: &str, program: &str) {
         let (Ok(Target::Store(from)), Ok(to)) = (target_at(tree, a), target_at(tree, b)) else { return self.seen(b) };
+        if cf::state(&self.path(b)).is_none_or(|s| s.link || s.folder) {
+            return self.seen(b);
+        }
         let Ok(Some((scratch, changed))) = self.copy(b) else { return self.seen(b) };
         let now = self.host.now();
         let r = {
@@ -614,10 +617,13 @@ impl WinDrive {
     }
 
     // whether a changed file's copy as it is now is sealed in the staging
+    // (a space's file is kept in its sealed scratch, under a key in memory:
+    // it has no staged save of its own)
     fn sealed(&self, rel: &str) -> bool {
         let changed = cf::state(&self.path(rel)).map_or(0, |s| s.changed);
+        let space = matches!(target_at(&lock(&self.told), rel), Ok(Target::Store(s)) if s.root != Root::Own);
         let copies = lock(&self.copies);
-        copies.iter().any(|(id, (r, c))| key(r) == key(rel) && *c == changed && self.local.scratch(*id).is_some_and(|s| s.durable().is_some()))
+        copies.iter().any(|(id, (r, c))| key(r) == key(rel) && *c == changed && self.local.scratch(*id).is_some_and(|s| space || s.durable().is_some()))
     }
 
     /// The unlock: every pinned file put back on the disk from its sealed
@@ -887,7 +893,16 @@ impl Windows {
         }
     }
 
+    // the switch turned off: nothing downloaded stays behind it, as at the lock
     fn turn_off(&self) {
+        if self.drive.connected() {
+            let now = crate::device::now();
+            let storage = self.storage.clone();
+            let open = self.drive.lock(&|l| common::keep_staged(l, &storage, now));
+            if !open.is_empty() {
+                self.drive.host.tell(Notice::PlainLeft(open));
+            }
+        }
         self.drive.disconnect();
         if let Some(id) = lock(&self.id).take() {
             cf::unregister(&id);

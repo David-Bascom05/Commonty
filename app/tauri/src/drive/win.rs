@@ -297,7 +297,14 @@ pub(crate) fn program(image: Option<&str>, sid: Option<&str>) -> String {
 /// What a callback may do to a node: the top folders and each space's
 /// folder stay, a space read at Read or Comment is read only
 pub(crate) fn may_change(tree: &Tree, rel: &str) -> Result<(), Refused> {
-    let Some(n) = node_at(tree, rel) else { return Ok(()) };
+    let Some(n) = node_at(tree, rel) else {
+        // not in the tree (a file made here and not committed): only inside a
+        // place the person may write, and nothing that cannot be resolved
+        return match target_at(tree, rel)? {
+            Target::Store(s) if !s.path.is_empty() && stage::writable(tree, &s.root) => Ok(()),
+            _ => Err(Refused::ReadOnly),
+        };
+    };
     if n.fixed || n.parent.is_none() {
         return Err(Refused::Fixed);
     }
@@ -331,18 +338,32 @@ pub(crate) fn may_rename(tree: &Tree, from: &str, to: Option<&str>) -> Result<()
 /// A place under the sync root from the full path a callback names: None
 /// when it is not under the root (a move out)
 pub(crate) fn under_root(root: &str, full: &str) -> Option<String> {
-    let norm = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
-    let (r, f) = (norm(root), norm(full));
     // a volume's root may be named with or without its letter
-    let r = r.split_once(':').map_or(r.clone(), |(_, rest)| rest.to_string());
-    let f2 = f.split_once(':').map_or(f.clone(), |(_, rest)| rest.to_string());
-    if f2 == r {
-        return Some(String::new());
+    let drop_volume = |s: &str| -> String {
+        let s = s.replace('/', "\\");
+        match s.split_once(':') {
+            Some((v, rest)) if !v.contains('\\') => rest.to_string(),
+            _ => s,
+        }
+    };
+    inside(&drop_volume(root), &drop_volume(full))
+}
+
+// one name the same as another as Windows compares names (case ignored)
+fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
+}
+
+/// What of `path` is inside the folder `dir`, part by part with case
+/// ignored, in `path`'s own spelling ("" for `dir` itself); never sliced
+/// by the byte lengths of another spelling
+pub(crate) fn inside(dir: &str, path: &str) -> Option<String> {
+    let parts = |s: &str| s.split('\\').filter(|p| !p.is_empty()).map(str::to_string).collect::<Vec<String>>();
+    let (d, p) = (parts(dir), parts(path));
+    if p.len() < d.len() || !d.iter().zip(&p).all(|(a, b)| same_name(a, b)) {
+        return None;
     }
-    let rest = f2.strip_prefix(&format!("{r}\\"))?;
-    // the original's case, not the lowered one
-    let full = full.replace('/', "\\");
-    Some(full[full.len() - rest.len()..].to_string())
+    Some(p[d.len()..].join("\\"))
 }
 
 #[cfg(test)]
@@ -463,6 +484,31 @@ mod tests {
         let w = tree_of(vec![], vec![space(Rung::Write)]);
         assert_eq!(may_change(&w, "Files\\Acme\\plan.pdf"), Ok(()));
         assert_eq!(may_rename(&w, "Files\\Acme\\plan.pdf", None), Ok(()), "a move out is a deletion there");
+    }
+
+    #[test]
+    fn threat_hostile_names_case_folding_that_changes_length_resolves_right() {
+        // lowercasing these changes their length in bytes
+        for name in ["\u{130}stanbul.txt", "STRA\u{1E9E}E.txt", "\u{3A3}\u{3A3}.txt"] {
+            let t = tree_of(vec![file(name, 1, 1), file("x.txt", 1, 1)], vec![]);
+            let rel = format!("Files\\{name}");
+            assert_eq!(node_at(&t, &rel).map(|n| n.name.as_str()), Some(name));
+            let full = format!("C:\\Users\\\u{130}lker\\Commonty\\{rel}");
+            assert_eq!(under_root("c:\\users\\i\u{307}lker\\commonty", &full).as_deref(), Some(rel.as_str()), "{name}");
+            assert_eq!(under_root("C:\\Users\\\u{130}lker\\Commonty", &full).as_deref(), Some(rel.as_str()));
+            assert_eq!(inside(&format!("Files\\{}", name.to_lowercase()), &format!("{rel}\\a\u{3A3}.txt")).as_deref(), Some("a\u{3A3}.txt"));
+        }
+        assert_eq!(inside("Files\\ab", "Files\\abc\\x"), None, "a part, never a prefix of one");
+    }
+
+    #[test]
+    fn threat_an_unresolvable_place_is_refused() {
+        let t = tree_of(vec![file("a.txt", 1, 1)], vec![]);
+        assert!(may_change(&t, "Stray.txt").is_err(), "nothing new at the top");
+        assert!(may_change(&t, "Files\\..\\x").is_err());
+        assert!(may_change(&t, "").is_err());
+        assert_eq!(may_change(&t, "Files\\new.txt"), Ok(()), "a file made here, in one's own files");
+        assert!(may_rename(&t, "Files\\a.txt", Some("Files\\..\\b")).is_err());
     }
 
     #[test]

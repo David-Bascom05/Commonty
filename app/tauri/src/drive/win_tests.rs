@@ -713,3 +713,101 @@ fn placeholders_made_in_batches_and_10000_listed_fast() {
     assert_eq!(rel_path(&t, &n.id), "Files\\big\\f0042.txt");
     assert_eq!(w.state("Files\\big\\f0042.txt").identity, Some(Identity::of(n)));
 }
+
+// a link or a junction in the folder is never followed: what it points at
+// outside the drive is never uploaded, and a file swapped for a link after
+// it was looked at is refused when it is opened
+#[test]
+fn threat_links_and_junctions_pointing_outside_are_never_uploaded() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"a")]);
+    let secret = b"OUTSIDE-THE-DRIVE-0123456789";
+    let outside = w.dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.txt"), secret).unwrap();
+    let junction = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(w.p("Files\\j")).arg(&outside).output().unwrap();
+    assert!(junction.status.success(), "{}", String::from_utf8_lossy(&junction.stderr));
+    let linked = std::os::windows::fs::symlink_file(outside.join("secret.txt"), w.p("Files\\s.txt")).is_ok();
+    w.until("the junction refused", |w| w.fake.told.lock().unwrap().iter().any(|n| matches!(n, Notice::Refused(p, _) if p.ends_with("\\j"))));
+    // the check and the open apart: the open refuses what is a link by then
+    if linked {
+        assert!(cf::read_closed(&w.p("Files\\s.txt"), &mut |_| Ok(())).is_err(), "a link is not read through");
+    }
+    w.commit(SETTLE + 1);
+    w.commit(SETTLE + 1);
+    for l in w.c.list() {
+        assert!(!contains(&w.c.get(&l.name).unwrap(), secret), "{} uploaded from outside", l.name);
+    }
+    assert_eq!(w.c.list().len(), 1);
+}
+
+// A space's file changed here and not committed at the lock: it has no
+// staged save of its own, so it stays in its sealed scratch and the file
+// on the disk goes back to the version it carries; after the unlock the
+// change commits
+#[test]
+fn threat_stolen_laptop_a_changed_space_file_leaves_no_plaintext_at_the_lock() {
+    let mut w = world();
+    let at = Spot::space("r1", "plan.txt");
+    let v = w.space.seed(&at, b"old plan");
+    let file = commonty_drive::tree::File { path: b"plan.txt".to_vec(), version: Some(v), size: 8, time: 5, conflict: false };
+    let acme = commonty_drive::tree::Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Write, files_hidden: false, files: vec![file], folders: vec![] };
+    let spaces = Spaces { spaces: vec![acme], ..Default::default() };
+    w.drive.take(snapshot_with(&w.c, true, &spaces));
+    let marker = b"SPACE-PLAINTEXT-MARKER-42";
+    std::fs::write(w.p("Files\\Acme\\plan.txt"), marker).unwrap();
+    w.until("the change staged", |w| w.staged() > 0);
+    let storage = w.dir.path().join("dev");
+    let open = w.drive.lock(&|l| keep_staged(l, &storage, T0));
+    assert!(open.is_empty(), "{open:?}");
+    let s = w.state("Files\\Acme\\plan.txt");
+    assert!(s.in_sync && !s.hydrated(), "back to the version it carries, off the disk");
+    let mut files = Vec::new();
+    walk(w.dir.path(), &mut files);
+    for (p, bytes) in &files {
+        assert!(!contains(bytes, marker), "{p} holds the plaintext");
+    }
+    w.drive.take(snapshot_with(&w.c, true, &spaces));
+    let now = w.later(SETTLE + 1);
+    commit_with(&w.drive.local, &mut w.c, &mut Through { mem: &mut w.space, drive: &w.drive }, now);
+    assert!(w.space.files.keys().any(|k| k.root == at.root && w.space.bytes(k) == Some(&marker[..])), "committed after the unlock");
+}
+
+struct Panics;
+
+impl cf::Callbacks for Panics {
+    fn fetch(&self, _: Option<Identity>, _: &str, _: u64, _: u64, _: &mut super::win::Give<'_>) -> Result<(), cf::Fail> {
+        panic!("a fetch that panics")
+    }
+    fn delete(&self, _: &str, _: bool, _: &str) -> bool {
+        panic!("a delete that panics")
+    }
+    fn rename(&self, _: &str, _: Option<&str>, _: bool, _: &str) -> bool {
+        panic!("a rename that panics")
+    }
+    fn closed(&self, _: &str) {}
+}
+
+// a panic in the drive's code is answered as a failed call, never carried
+// into the filter (which would end the app)
+#[test]
+fn a_panicking_callback_answers_an_error_and_the_app_goes_on() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("Commonty");
+    std::fs::create_dir_all(&root).unwrap();
+    let id = cf::root_id(&hex::encode(commonty_storage::crypto::random_bytes::<8>().unwrap()));
+    cf::register(&root, &id, "Commonty test", "%SystemRoot%\\system32\\imageres.dll,-3").unwrap();
+    let conn = cf::connect(&root, Arc::new(Panics)).unwrap();
+    let file = commonty_drive::tree::File { path: b"a.txt".to_vec(), version: Some(VersionId { device: 1, seq: 1 }), size: 10, time: 1, conflict: false };
+    let t = commonty_drive::tree::build(&commonty_drive::tree::Sources { files: vec![file], ..Default::default() }, commonty_drive::names::System::Windows);
+    let n = t.get(&Id::own(b"a.txt", false)).unwrap().clone();
+    let files = t.get(&Id::files()).unwrap().clone();
+    assert!(cf::create(&root, &[files])[0].is_none());
+    assert!(cf::create(&root.join("Files"), &[n])[0].is_none());
+    let p = root.join("Files\\a.txt");
+    assert!(std::fs::read(&p).is_err(), "the read fails");
+    assert!(std::fs::rename(&p, root.join("Files\\b.txt")).is_err(), "the rename is refused");
+    assert!(std::fs::remove_file(&p).is_err(), "the delete is refused");
+    drop(conn);
+    cf::unregister(&id);
+}

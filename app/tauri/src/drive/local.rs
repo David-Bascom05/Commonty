@@ -50,6 +50,10 @@ pub(crate) enum Notice {
     /// files open at the lock, taken off the disk once closed (Windows)
     #[cfg_attr(not(windows), allow(dead_code))]
     StillOpen(Vec<String>),
+    /// files left on the disk in plain when the drive was turned off,
+    /// because programs had them open (Windows)
+    #[cfg_attr(not(windows), allow(dead_code))]
+    PlainLeft(Vec<String>),
 }
 
 /// What every layer needs of the app
