@@ -256,6 +256,8 @@ struct Inner {
     start_ms: u64,
     played: u64,
     last_error: Option<(TrackRef, String)>,
+    /// streams let go of, to be joined outside the lock
+    dead: Vec<Stream>,
 }
 
 impl Inner {
@@ -277,8 +279,8 @@ impl Inner {
 
     /// Start the track at `at` from `ms`, dropping what was playing.
     fn go(&mut self, at: usize, ms: u64) {
-        self.current = None;
-        self.next = None;
+        self.drop_current();
+        self.drop_next();
         self.at = at;
         self.start_ms = ms;
         self.played = 0;
@@ -303,6 +305,7 @@ impl Inner {
             if let (Some(e), Some(item)) = (&c.error, self.item(c.index)) {
                 self.last_error = Some((item.track_ref.clone(), e.clone()));
             }
+            self.dead.push(c);
         }
         self.start_ms = 0;
         self.played = 0;
@@ -311,11 +314,14 @@ impl Inner {
                 self.at = n;
                 self.current = match self.next.take() {
                     Some(s) if s.index == n => Some(s),
-                    _ => self.spawn(n, 0),
+                    other => {
+                        self.dead.extend(other);
+                        self.spawn(n, 0)
+                    }
                 };
             }
             None => {
-                self.next = None;
+                self.drop_next();
                 self.playing = false;
             }
         }
@@ -365,9 +371,19 @@ impl Inner {
         self.prefetch();
     }
 
+    /// Streams leave through `dead`, joined once the lock is let go (`Guard`),
+    /// so a decoder busy in a slow read never holds up the player.
+    fn drop_current(&mut self) {
+        self.dead.extend(self.current.take());
+    }
+
+    fn drop_next(&mut self) {
+        self.dead.extend(self.next.take());
+    }
+
     fn clear(&mut self) {
-        self.current = None;
-        self.next = None;
+        self.drop_current();
+        self.drop_next();
         self.queue = None;
         self.order.clear();
         self.at = 0;
@@ -382,8 +398,35 @@ struct Shared {
 }
 
 impl Shared {
-    fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> Guard<'_> {
+        Guard(Some(self.inner.lock().unwrap_or_else(|e| e.into_inner())))
+    }
+}
+
+/// The lock on the player. Letting go of it joins the streams dropped while
+/// it was held, after the mutex is free: their file handles (and keys) are
+/// gone when the call that dropped them returns, and nobody waits on the
+/// lock meanwhile.
+struct Guard<'a>(Option<MutexGuard<'a, Inner>>);
+
+impl std::ops::Deref for Guard<'_> {
+    type Target = Inner;
+    fn deref(&self) -> &Inner {
+        self.0.as_deref().expect("held until dropped")
+    }
+}
+
+impl std::ops::DerefMut for Guard<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        self.0.as_deref_mut().expect("held until dropped")
+    }
+}
+
+impl Drop for Guard<'_> {
+    fn drop(&mut self) {
+        let dead = self.0.as_mut().map(|g| std::mem::take(&mut g.dead));
+        self.0 = None;
+        drop(dead);
     }
 }
 
@@ -406,7 +449,7 @@ impl Feed {
 
 pub struct Player {
     shared: Arc<Shared>,
-    output: Option<Box<dyn Output>>,
+    output: Mutex<Option<Box<dyn Output>>>,
 }
 
 impl Player {
@@ -434,17 +477,18 @@ impl Player {
             start_ms: 0,
             played: 0,
             last_error: None,
+            dead: Vec::new(),
         };
         let shared = Arc::new(Shared { inner: Mutex::new(inner) });
         output.start(Feed(shared.clone()))?;
-        Ok(Player { shared, output: Some(output) })
+        Ok(Player { shared, output: Mutex::new(Some(output)) })
     }
 
-    fn inner(&self) -> MutexGuard<'_, Inner> {
+    fn inner(&self) -> Guard<'_> {
         self.shared.lock()
     }
 
-    fn unlocked(&self) -> Result<MutexGuard<'_, Inner>, Refused> {
+    fn unlocked(&self) -> Result<Guard<'_>, Refused> {
         let g = self.inner();
         if g.locked {
             return Err(Refused::Locked);
@@ -535,8 +579,8 @@ impl Player {
         } else if g.repeat != Repeat::Off {
             g.go(0, 0);
         } else {
-            g.current = None;
-            g.next = None;
+            g.drop_current();
+            g.drop_next();
             g.playing = false;
             g.start_ms = 0;
             g.played = 0;
@@ -605,21 +649,21 @@ impl Player {
             g.seed = seed;
             g.at = g.order.iter().position(|&i| i == cur).unwrap_or(0);
         }
-        g.next = None;
+        g.drop_next();
         Ok(())
     }
 
     pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
         g.repeat = r;
-        g.next = None;
+        g.drop_next();
         Ok(())
     }
 
     pub fn set_gain(&self, mode: Gain) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
         g.gain = mode;
-        g.next = None;
+        g.drop_next();
         Ok(())
     }
 
@@ -627,7 +671,7 @@ impl Player {
     pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused> {
         let mut g = self.unlocked()?;
         g.original_on_data = on;
-        g.next = None;
+        g.drop_next();
         Ok(())
     }
 
@@ -635,7 +679,7 @@ impl Player {
     pub fn set_network(&self, network: Network) {
         let mut g = self.inner();
         g.network = network;
-        g.next = None;
+        g.drop_next();
     }
 
     pub fn status(&self) -> Status {
@@ -701,6 +745,6 @@ impl Drop for Player {
     fn drop(&mut self) {
         // quitting: the queue's keys go before the output stops
         self.inner().clear();
-        self.output = None;
+        *self.output.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }

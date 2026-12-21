@@ -301,6 +301,57 @@ fn a_broken_file_ends_its_track_not_the_player() {
     assert!(p.status().last_error.is_some());
 }
 
+/// A source that counts what is read from it.
+struct Counted {
+    bytes: Vec<u8>,
+    read: std::sync::atomic::AtomicU64,
+}
+
+impl RangeSource for Counted {
+    fn size(&self) -> u64 {
+        self.bytes.size()
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.bytes.read_at(at, buf)?;
+        self.read.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+/// A real copy's headers, then megabytes of "OggS" pages whose headers lie:
+/// each claims a full 64 KiB body and fails its checksum. Opening, reading
+/// and seeking must give up after a bounded amount of reading, not scan
+/// (or hang on) the whole file.
+#[test]
+fn a_file_full_of_fake_pages_is_given_up_on_quickly() {
+    let small = small_copy(1);
+    let head = ogg::page_at(&small, 0).unwrap().unwrap();
+    let tags = ogg::page_at(&small, head.end()).unwrap().unwrap();
+    let mut bytes = small[..tags.end() as usize].to_vec();
+    let mut fake = b"OggS\0\0".to_vec();
+    fake.extend_from_slice(&960i64.to_le_bytes());
+    fake.extend_from_slice(&head.serial.to_le_bytes());
+    fake.extend_from_slice(&[2, 0, 0, 0, 0xde, 0xad, 0xbe, 0xef, 255]);
+    fake.extend(std::iter::repeat_n(255u8, 255));
+    while bytes.len() < 16 << 20 {
+        bytes.extend_from_slice(&fake);
+    }
+    let size = bytes.len() as u64;
+    let src = Arc::new(Counted { bytes, read: Default::default() });
+    let start = std::time::Instant::now();
+    if let Ok(mut d) = Decoder::open(src.clone(), 0, 0, None) {
+        let mut out = Vec::new();
+        assert!(d.read(&mut out).is_err(), "the first fake page is refused");
+        for at in [0u64, 20_000, 10_000_000, 1 << 40] {
+            let _ = d.seek(at);
+            let _ = d.read(&mut out);
+        }
+    }
+    let read = src.read.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(read < 64 << 20, "{read} bytes read of a {size}-byte file");
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, rng_seed: RngSeed::Fixed(20261220), failure_persistence: None, ..ProptestConfig::default() })]
 

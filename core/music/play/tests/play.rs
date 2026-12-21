@@ -208,3 +208,92 @@ fn what_is_held_in_memory_is_bounded() {
     let b = p.status().buffered_ms;
     assert!(b <= cap, "{b} ms decoded ahead, cap {cap}");
 }
+
+/// A file whose reads wait until the test lets them go: a decoder stuck in
+/// a slow read of the store.
+struct Gate {
+    open: std::sync::Mutex<bool>,
+    cv: std::sync::Condvar,
+}
+
+struct Slow {
+    bytes: Vec<u8>,
+    gate: std::sync::Arc<Gate>,
+}
+
+impl commonty_music_play::RangeSource for Slow {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let mut open = self.gate.open.lock().unwrap();
+        while !*open {
+            open = self.gate.cv.wait(open).unwrap();
+        }
+        self.bytes.read_at(at, buf)
+    }
+}
+
+struct SlowFile(std::sync::Arc<Slow>);
+
+impl commonty_music_play::FileHandle for SlowFile {
+    fn open(&self) -> std::io::Result<std::sync::Arc<dyn commonty_music_play::RangeSource>> {
+        Ok(self.0.clone())
+    }
+}
+
+struct SlowLib(std::sync::Arc<Slow>);
+
+impl commonty_music_play::Library for SlowLib {
+    fn item(&self, r: &commonty_music_core::entry::TrackRef) -> Result<commonty_music_play::Item, commonty_music_play::Error> {
+        Ok(commonty_music_play::Item {
+            track_ref: r.clone(),
+            track: entry(&r.id, &self.0.bytes),
+            original: std::sync::Arc::new(SlowFile(self.0.clone())),
+            small: None,
+        })
+    }
+}
+
+#[test]
+fn a_busy_decoder_never_holds_up_the_controls() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let gate = Arc::new(Gate { open: std::sync::Mutex::new(false), cv: Default::default() });
+    let slow = Arc::new(Slow { bytes: wav(R, 2, &tone(R, 2, 44_100, 440.0, 0.3)), gate: gate.clone() });
+    let lib = SlowLib(slow);
+    let r = commonty_music_core::entry::TrackRef::new("me", "slow");
+    let (p, _clock) = player(R, 2);
+    let p = Arc::new(p);
+    p.set_queue(LockedQueue::build(&lib, std::slice::from_ref(&r)).unwrap(), 0).unwrap();
+
+    // dropping the stream waits for its decoder, stuck in the read
+    let cleared = Arc::new(AtomicBool::new(false));
+    let clearing = {
+        let (p, cleared) = (p.clone(), cleared.clone());
+        std::thread::spawn(move || {
+            p.clear();
+            cleared.store(true, Ordering::Release);
+        })
+    };
+    std::thread::sleep(std::time::Duration::from_millis(100));
+
+    // meanwhile every other control answers
+    let (tx, rx) = std::sync::mpsc::channel();
+    let q = p.clone();
+    std::thread::spawn(move || {
+        let _ = q.status();
+        q.pause();
+        q.set_network(Network { metered: true });
+        let _ = q.snapshot();
+        let _ = tx.send(());
+    });
+    assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "a control waited on the busy decoder");
+    assert!(!cleared.load(Ordering::Acquire), "the clear is still waiting for the decoder, as it should");
+
+    *gate.open.lock().unwrap() = true;
+    gate.cv.notify_all();
+    clearing.join().unwrap();
+    assert!(cleared.load(Ordering::Acquire));
+    assert!(p.status().track.is_none());
+}

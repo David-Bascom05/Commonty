@@ -349,17 +349,26 @@ impl OpusRaw {
     }
 }
 
-/// The granule of the stream's last page, from the file's end.
+/// Pages looked at by one step of a seek's search.
+const MAX_PAGES: usize = 64;
+
+/// The granule of the stream's last page, from the file's end. A real last
+/// page is within its last 64 KiB; nothing before the last MiB is read.
 fn last_granule(src: &dyn RangeSource, serial: u32) -> Result<Option<i64>, ogg::Error> {
     let size = src.size();
-    for back in [64u64 << 10, 1 << 20, 16 << 20] {
+    for back in [64u64 << 10, 1 << 20] {
         let mut at = size.saturating_sub(back);
         let mut last = None;
-        while let Some(p) = ogg::find_page(src, at, size - at)? {
-            if p.serial == serial && p.granule >= 0 {
-                last = Some(p.granule);
+        while at < size {
+            match ogg::find_page(src, at, size - at)? {
+                Some(p) => {
+                    if p.serial == serial && p.granule >= 0 {
+                        last = Some(p.granule);
+                    }
+                    at = p.end();
+                }
+                None => break,
             }
-            at = p.end();
         }
         if last.is_some() || back >= size {
             return Ok(last);
@@ -409,7 +418,10 @@ impl Raw for OpusRaw {
         let mut best: Option<u64> = None;
         let ours = |from: u64, to: u64| -> Result<Option<ogg::Page>, Error> {
             let mut at = from;
-            while at < to {
+            for _ in 0..MAX_PAGES {
+                if at >= to {
+                    break;
+                }
                 match ogg::find_page(src, at, to - at).map_err(oe)? {
                     Some(p) if p.serial == self.serial && p.granule >= 0 => return Ok(Some(p)),
                     Some(p) => at = p.end(),
@@ -430,8 +442,11 @@ impl Raw for OpusRaw {
                 _ => hi = mid,
             }
         }
+        // the last stretch, page by page: bisection left it short, so this
+        // reads no further than a little past where it stopped
         let mut at = lo;
-        while let Some(p) = ours(at, size)? {
+        let stop = hi.saturating_add(2 * ogg::MAX_SCAN).min(size);
+        while let Some(p) = ours(at, stop)? {
             if p.granule as u64 > goal {
                 break;
             }
