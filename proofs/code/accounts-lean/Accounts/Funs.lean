@@ -182,10 +182,21 @@ def access.Service.Insts.CoreFmtDebug.fmt
   Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
   := do
   match self with
-  | access.Service.Files => core.fmt.Formatter.write_str f (toStr "Files")
-  | access.Service.Git => core.fmt.Formatter.write_str f (toStr "Git")
-  | access.Service.Photos => core.fmt.Formatter.write_str f (toStr "Photos")
-  | access.Service.Movies => core.fmt.Formatter.write_str f (toStr "Movies")
+  | access.Service.Files =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Files Git Photos Movies Music") 0#usize
+  | access.Service.Git =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Files Git Photos Movies Music") 6#usize
+  | access.Service.Photos =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Files Git Photos Movies Music") 10#usize
+  | access.Service.Movies =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Files Git Photos Movies Music") 17#usize
+  | access.Service.Music =>
+    core.fmt.Formatter.debug_c_like_enum_write_str f (toStr
+      "Files Git Photos Movies Music") 24#usize
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Service}]
     Source: 'core/accounts/core/src/access.rs', lines 51:22-51:27 -/
@@ -230,27 +241,28 @@ impl_def access.Service.Insts.CoreCmpEq : core.cmp.Eq access.Service := {
 }
 
 /-- [commonty_accounts_core::access::SERVICES]
-    Source: 'core/accounts/core/src/access.rs', lines 60:0-60:30
+    Source: 'core/accounts/core/src/access.rs', lines 61:0-61:30
     Visibility: public -/
-@[global_simps, irreducible] def access.SERVICES : Std.Usize := 4#usize
+@[global_simps, irreducible] def access.SERVICES : Std.Usize := 5#usize
 
 /-- [commonty_accounts_core::access::FOUNDED]
-    Source: 'core/accounts/core/src/access.rs', lines 63:0-63:29
+    Source: 'core/accounts/core/src/access.rs', lines 64:0-64:29
     Visibility: public -/
 @[global_simps, irreducible] def access.FOUNDED : Std.Usize := 3#usize
 
 /-- [commonty_accounts_core::access::service_at]:
-    Source: 'core/accounts/core/src/access.rs', lines 65:0-72:1
+    Source: 'core/accounts/core/src/access.rs', lines 66:0-74:1
     Visibility: public -/
 def access.service_at (i : Std.Usize) : Result access.Service := do
   match i.val with
   | 0 => ok access.Service.Files
   | 1 => ok access.Service.Git
   | 2 => ok access.Service.Photos
-  | _ => ok access.Service.Movies
+  | 3 => ok access.Service.Movies
+  | _ => ok access.Service.Music
 
 /-- [commonty_accounts_core::access::same_service]:
-    Source: 'core/accounts/core/src/access.rs', lines 74:0-82:1
+    Source: 'core/accounts/core/src/access.rs', lines 76:0-85:1
     Visibility: public -/
 def access.same_service
   (a : access.Service) (b : access.Service) : Result Bool := do
@@ -261,48 +273,59 @@ def access.same_service
     | access.Service.Git => ok false
     | access.Service.Photos => ok false
     | access.Service.Movies => ok false
+    | access.Service.Music => ok false
   | access.Service.Git =>
     match b with
     | access.Service.Files => ok false
     | access.Service.Git => ok true
     | access.Service.Photos => ok false
     | access.Service.Movies => ok false
+    | access.Service.Music => ok false
   | access.Service.Photos =>
     match b with
     | access.Service.Files => ok false
     | access.Service.Git => ok false
     | access.Service.Photos => ok true
     | access.Service.Movies => ok false
+    | access.Service.Music => ok false
   | access.Service.Movies =>
     match b with
     | access.Service.Files => ok false
     | access.Service.Git => ok false
     | access.Service.Photos => ok false
     | access.Service.Movies => ok true
+    | access.Service.Music => ok false
+  | access.Service.Music =>
+    match b with
+    | access.Service.Files => ok false
+    | access.Service.Git => ok false
+    | access.Service.Photos => ok false
+    | access.Service.Movies => ok false
+    | access.Service.Music => ok true
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Where}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 87:9-87:14
+    Source: 'core/accounts/core/src/access.rs', lines 90:9-90:14
     Visibility: public -/
 def access.Where.Insts.CoreCloneClone.clone
   (self : access.Where) : Result access.Where := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Where}]
-    Source: 'core/accounts/core/src/access.rs', lines 87:9-87:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 90:9-90:14 -/
 @[reducible]
 def access.Where.Insts.CoreCloneClone : core.clone.Clone access.Where := {
   clone := access.Where.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Where}]
-    Source: 'core/accounts/core/src/access.rs', lines 87:16-87:20 -/
+    Source: 'core/accounts/core/src/access.rs', lines 90:16-90:20 -/
 @[reducible]
 def access.Where.Insts.CoreMarkerCopy : core.marker.Copy access.Where := {
   cloneInst := access.Where.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Where}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 87:22-87:27
+    Source: 'core/accounts/core/src/access.rs', lines 90:22-90:27
     Visibility: public -/
 def access.Where.Insts.CoreFmtDebug.fmt
   (self : access.Where) (f : core.fmt.Formatter) :
@@ -325,14 +348,14 @@ def access.Where.Insts.CoreFmtDebug.fmt
       __self_11
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Where}]
-    Source: 'core/accounts/core/src/access.rs', lines 87:22-87:27 -/
+    Source: 'core/accounts/core/src/access.rs', lines 90:22-90:27 -/
 @[reducible]
 def access.Where.Insts.CoreFmtDebug : core.fmt.Debug access.Where := {
   fmt := access.Where.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Where> for commonty_accounts_core::access::Where}::eq]:
-    Source: 'core/accounts/core/src/access.rs', lines 87:29-87:38
+    Source: 'core/accounts/core/src/access.rs', lines 90:29-90:38
     Visibility: public -/
 def access.Where.Insts.CoreCmpPartialEqWhere.eq
   (self : access.Where) (other : access.Where) : Result Bool := do
@@ -363,7 +386,7 @@ def access.Where.Insts.CoreCmpPartialEqWhere.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Where> for commonty_accounts_core::access::Where}]
-    Source: 'core/accounts/core/src/access.rs', lines 87:29-87:38 -/
+    Source: 'core/accounts/core/src/access.rs', lines 90:29-90:38 -/
 @[reducible]
 impl_def access.Where.Insts.CoreCmpPartialEqWhere : core.cmp.PartialEq
   access.Where access.Where := {
@@ -373,21 +396,21 @@ impl_def access.Where.Insts.CoreCmpPartialEqWhere : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Where}]
-    Source: 'core/accounts/core/src/access.rs', lines 87:29-87:38 -/
+    Source: 'core/accounts/core/src/access.rs', lines 90:29-90:38 -/
 @[reducible]
 def access.Where.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq access.Where := {
 }
 
 /-- [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Where}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/access.rs', lines 87:40-87:42
+    Source: 'core/accounts/core/src/access.rs', lines 90:40-90:42
     Visibility: public -/
 def access.Where.Insts.CoreCmpEq.assert_fields_are_eq
   (self : access.Where) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Where}]
-    Source: 'core/accounts/core/src/access.rs', lines 87:40-87:42 -/
+    Source: 'core/accounts/core/src/access.rs', lines 90:40-90:42 -/
 @[reducible]
 def access.Where.Insts.CoreCmpEq : core.cmp.Eq access.Where := {
   partialEqInst := access.Where.Insts.CoreCmpPartialEqWhere
@@ -422,7 +445,7 @@ def log.same_key
   log.same_key_loop a b 0#usize
 
 /-- [commonty_accounts_core::access::covers]:
-    Source: 'core/accounts/core/src/access.rs', lines 95:0-108:1
+    Source: 'core/accounts/core/src/access.rs', lines 98:0-111:1
     Visibility: public -/
 def access.covers
   (outer : access.Where) (inner : access.Where) : Result Bool := do
@@ -444,7 +467,7 @@ def access.covers
       else ok false
 
 /-- [commonty_accounts_core::access::same_where]:
-    Source: 'core/accounts/core/src/access.rs', lines 110:0-112:1
+    Source: 'core/accounts/core/src/access.rs', lines 113:0-115:1
     Visibility: public -/
 def access.same_where (a : access.Where) (b : access.Where) : Result Bool := do
   let b1 ← access.covers a b
@@ -453,28 +476,28 @@ def access.same_where (a : access.Where) (b : access.Where) : Result Bool := do
   else ok false
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Who}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 114:9-114:14
+    Source: 'core/accounts/core/src/access.rs', lines 117:9-117:14
     Visibility: public -/
 def access.Who.Insts.CoreCloneClone.clone
   (self : access.Who) : Result access.Who := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Who}]
-    Source: 'core/accounts/core/src/access.rs', lines 114:9-114:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 117:9-117:14 -/
 @[reducible]
 def access.Who.Insts.CoreCloneClone : core.clone.Clone access.Who := {
   clone := access.Who.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Who}]
-    Source: 'core/accounts/core/src/access.rs', lines 114:16-114:20 -/
+    Source: 'core/accounts/core/src/access.rs', lines 117:16-117:20 -/
 @[reducible]
 def access.Who.Insts.CoreMarkerCopy : core.marker.Copy access.Who := {
   cloneInst := access.Who.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Who}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 114:22-114:27
+    Source: 'core/accounts/core/src/access.rs', lines 117:22-117:27
     Visibility: public -/
 def access.Who.Insts.CoreFmtDebug.fmt
   (self : access.Who) (f : core.fmt.Formatter) :
@@ -491,14 +514,14 @@ def access.Who.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.debug_struct_field1_finish f (toStr "Team") __self_01
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Who}]
-    Source: 'core/accounts/core/src/access.rs', lines 114:22-114:27 -/
+    Source: 'core/accounts/core/src/access.rs', lines 117:22-117:27 -/
 @[reducible]
 def access.Who.Insts.CoreFmtDebug : core.fmt.Debug access.Who := {
   fmt := access.Who.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Who> for commonty_accounts_core::access::Who}::eq]:
-    Source: 'core/accounts/core/src/access.rs', lines 114:29-114:38
+    Source: 'core/accounts/core/src/access.rs', lines 117:29-117:38
     Visibility: public -/
 def access.Who.Insts.CoreCmpPartialEqWho.eq
   (self : access.Who) (other : access.Who) : Result Bool := do
@@ -521,7 +544,7 @@ def access.Who.Insts.CoreCmpPartialEqWho.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Who> for commonty_accounts_core::access::Who}]
-    Source: 'core/accounts/core/src/access.rs', lines 114:29-114:38 -/
+    Source: 'core/accounts/core/src/access.rs', lines 117:29-117:38 -/
 @[reducible]
 impl_def access.Who.Insts.CoreCmpPartialEqWho : core.cmp.PartialEq access.Who
   access.Who := {
@@ -531,21 +554,21 @@ impl_def access.Who.Insts.CoreCmpPartialEqWho : core.cmp.PartialEq access.Who
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Who}]
-    Source: 'core/accounts/core/src/access.rs', lines 114:29-114:38 -/
+    Source: 'core/accounts/core/src/access.rs', lines 117:29-117:38 -/
 @[reducible]
 def access.Who.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq access.Who := {
 }
 
 /-- [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Who}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/access.rs', lines 114:40-114:42
+    Source: 'core/accounts/core/src/access.rs', lines 117:40-117:42
     Visibility: public -/
 def access.Who.Insts.CoreCmpEq.assert_fields_are_eq
   (self : access.Who) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Who}]
-    Source: 'core/accounts/core/src/access.rs', lines 114:40-114:42 -/
+    Source: 'core/accounts/core/src/access.rs', lines 117:40-117:42 -/
 @[reducible]
 def access.Who.Insts.CoreCmpEq : core.cmp.Eq access.Who := {
   partialEqInst := access.Who.Insts.CoreCmpPartialEqWho
@@ -553,7 +576,7 @@ def access.Who.Insts.CoreCmpEq : core.cmp.Eq access.Who := {
 }
 
 /-- [commonty_accounts_core::access::same_who]:
-    Source: 'core/accounts/core/src/access.rs', lines 120:0-126:1
+    Source: 'core/accounts/core/src/access.rs', lines 123:0-129:1
     Visibility: public -/
 def access.same_who (a : access.Who) (b : access.Who) : Result Bool := do
   match a with
@@ -567,28 +590,28 @@ def access.same_who (a : access.Who) (b : access.Who) : Result Bool := do
     | access.Who.Team y => ok (x = y)
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Grant}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 128:9-128:14
+    Source: 'core/accounts/core/src/access.rs', lines 131:9-131:14
     Visibility: public -/
 def access.Grant.Insts.CoreCloneClone.clone
   (self : access.Grant) : Result access.Grant := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Grant}]
-    Source: 'core/accounts/core/src/access.rs', lines 128:9-128:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 131:9-131:14 -/
 @[reducible]
 def access.Grant.Insts.CoreCloneClone : core.clone.Clone access.Grant := {
   clone := access.Grant.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Grant}]
-    Source: 'core/accounts/core/src/access.rs', lines 128:16-128:20 -/
+    Source: 'core/accounts/core/src/access.rs', lines 131:16-131:20 -/
 @[reducible]
 def access.Grant.Insts.CoreMarkerCopy : core.marker.Copy access.Grant := {
   cloneInst := access.Grant.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Grant}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 128:22-128:27
+    Source: 'core/accounts/core/src/access.rs', lines 131:22-131:27
     Visibility: public -/
 def access.Grant.Insts.CoreFmtDebug.fmt
   (self : access.Grant) (f : core.fmt.Formatter) :
@@ -602,14 +625,14 @@ def access.Grant.Insts.CoreFmtDebug.fmt
     dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Grant}]
-    Source: 'core/accounts/core/src/access.rs', lines 128:22-128:27 -/
+    Source: 'core/accounts/core/src/access.rs', lines 131:22-131:27 -/
 @[reducible]
 def access.Grant.Insts.CoreFmtDebug : core.fmt.Debug access.Grant := {
   fmt := access.Grant.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Team}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 135:9-135:14
+    Source: 'core/accounts/core/src/access.rs', lines 138:9-138:14
     Visibility: public -/
 def access.Team.Insts.CoreCloneClone.clone
   (self : access.Team) : Result access.Team := do
@@ -621,14 +644,14 @@ def access.Team.Insts.CoreCloneClone.clone
   ok { id := i, «name» := v, people := v1 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Team}]
-    Source: 'core/accounts/core/src/access.rs', lines 135:9-135:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 138:9-138:14 -/
 @[reducible]
 def access.Team.Insts.CoreCloneClone : core.clone.Clone access.Team := {
   clone := access.Team.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Team}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 135:16-135:21
+    Source: 'core/accounts/core/src/access.rs', lines 138:16-138:21
     Visibility: public -/
 def access.Team.Insts.CoreFmtDebug.fmt
   (self : access.Team) (f : core.fmt.Formatter) :
@@ -643,35 +666,35 @@ def access.Team.Insts.CoreFmtDebug.fmt
     dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Team}]
-    Source: 'core/accounts/core/src/access.rs', lines 135:16-135:21 -/
+    Source: 'core/accounts/core/src/access.rs', lines 138:16-138:21 -/
 @[reducible]
 def access.Team.Insts.CoreFmtDebug : core.fmt.Debug access.Team := {
   fmt := access.Team.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::KeySet}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 146:9-146:14
+    Source: 'core/accounts/core/src/access.rs', lines 149:9-149:14
     Visibility: public -/
 def access.KeySet.Insts.CoreCloneClone.clone
   (self : access.KeySet) : Result access.KeySet := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::KeySet}]
-    Source: 'core/accounts/core/src/access.rs', lines 146:9-146:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 149:9-149:14 -/
 @[reducible]
 def access.KeySet.Insts.CoreCloneClone : core.clone.Clone access.KeySet := {
   clone := access.KeySet.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::KeySet}]
-    Source: 'core/accounts/core/src/access.rs', lines 146:16-146:20 -/
+    Source: 'core/accounts/core/src/access.rs', lines 149:16-149:20 -/
 @[reducible]
 def access.KeySet.Insts.CoreMarkerCopy : core.marker.Copy access.KeySet := {
   cloneInst := access.KeySet.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::KeySet}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 146:22-146:27
+    Source: 'core/accounts/core/src/access.rs', lines 149:22-149:27
     Visibility: public -/
 def access.KeySet.Insts.CoreFmtDebug.fmt
   (self : access.KeySet) (f : core.fmt.Formatter) :
@@ -683,35 +706,35 @@ def access.KeySet.Insts.CoreFmtDebug.fmt
     dyn1
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::KeySet}]
-    Source: 'core/accounts/core/src/access.rs', lines 146:22-146:27 -/
+    Source: 'core/accounts/core/src/access.rs', lines 149:22-149:27 -/
 @[reducible]
 def access.KeySet.Insts.CoreFmtDebug : core.fmt.Debug access.KeySet := {
   fmt := access.KeySet.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Made}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 153:9-153:14
+    Source: 'core/accounts/core/src/access.rs', lines 156:9-156:14
     Visibility: public -/
 def access.Made.Insts.CoreCloneClone.clone
   (self : access.Made) : Result access.Made := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Made}]
-    Source: 'core/accounts/core/src/access.rs', lines 153:9-153:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 156:9-156:14 -/
 @[reducible]
 def access.Made.Insts.CoreCloneClone : core.clone.Clone access.Made := {
   clone := access.Made.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Made}]
-    Source: 'core/accounts/core/src/access.rs', lines 153:16-153:20 -/
+    Source: 'core/accounts/core/src/access.rs', lines 156:16-156:20 -/
 @[reducible]
 def access.Made.Insts.CoreMarkerCopy : core.marker.Copy access.Made := {
   cloneInst := access.Made.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Made}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 153:22-153:27
+    Source: 'core/accounts/core/src/access.rs', lines 156:22-156:27
     Visibility: public -/
 def access.Made.Insts.CoreFmtDebug.fmt
   (self : access.Made) (f : core.fmt.Formatter) :
@@ -725,35 +748,35 @@ def access.Made.Insts.CoreFmtDebug.fmt
     dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Made}]
-    Source: 'core/accounts/core/src/access.rs', lines 153:22-153:27 -/
+    Source: 'core/accounts/core/src/access.rs', lines 156:22-156:27 -/
 @[reducible]
 def access.Made.Insts.CoreFmtDebug : core.fmt.Debug access.Made := {
   fmt := access.Made.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Kind}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 160:9-160:14
+    Source: 'core/accounts/core/src/access.rs', lines 163:9-163:14
     Visibility: public -/
 def access.Kind.Insts.CoreCloneClone.clone
   (self : access.Kind) : Result access.Kind := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Kind}]
-    Source: 'core/accounts/core/src/access.rs', lines 160:9-160:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 163:9-163:14 -/
 @[reducible]
 def access.Kind.Insts.CoreCloneClone : core.clone.Clone access.Kind := {
   clone := access.Kind.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Kind}]
-    Source: 'core/accounts/core/src/access.rs', lines 160:16-160:20 -/
+    Source: 'core/accounts/core/src/access.rs', lines 163:16-163:20 -/
 @[reducible]
 def access.Kind.Insts.CoreMarkerCopy : core.marker.Copy access.Kind := {
   cloneInst := access.Kind.Insts.CoreCloneClone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Kind}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 160:22-160:27
+    Source: 'core/accounts/core/src/access.rs', lines 163:22-163:27
     Visibility: public -/
 def access.Kind.Insts.CoreFmtDebug.fmt
   (self : access.Kind) (f : core.fmt.Formatter) :
@@ -765,14 +788,14 @@ def access.Kind.Insts.CoreFmtDebug.fmt
   | access.Kind.Personal => core.fmt.Formatter.write_str f (toStr "Personal")
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Kind}]
-    Source: 'core/accounts/core/src/access.rs', lines 160:22-160:27 -/
+    Source: 'core/accounts/core/src/access.rs', lines 163:22-163:27 -/
 @[reducible]
 def access.Kind.Insts.CoreFmtDebug : core.fmt.Debug access.Kind := {
   fmt := access.Kind.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Kind> for commonty_accounts_core::access::Kind}::eq]:
-    Source: 'core/accounts/core/src/access.rs', lines 160:29-160:38
+    Source: 'core/accounts/core/src/access.rs', lines 163:29-163:38
     Visibility: public -/
 def access.Kind.Insts.CoreCmpPartialEqKind.eq
   (self : access.Kind) (other : access.Kind) : Result Bool := do
@@ -781,7 +804,7 @@ def access.Kind.Insts.CoreCmpPartialEqKind.eq
   ok (self1 = other1)
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Kind> for commonty_accounts_core::access::Kind}]
-    Source: 'core/accounts/core/src/access.rs', lines 160:29-160:38 -/
+    Source: 'core/accounts/core/src/access.rs', lines 163:29-163:38 -/
 @[reducible]
 impl_def access.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq
   access.Kind access.Kind := {
@@ -791,14 +814,14 @@ impl_def access.Kind.Insts.CoreCmpPartialEqKind : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Kind}]
-    Source: 'core/accounts/core/src/access.rs', lines 160:29-160:38 -/
+    Source: 'core/accounts/core/src/access.rs', lines 163:29-163:38 -/
 @[reducible]
 def access.Kind.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq access.Kind := {
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Kind}]
-    Source: 'core/accounts/core/src/access.rs', lines 160:40-160:42 -/
+    Source: 'core/accounts/core/src/access.rs', lines 163:40-163:42 -/
 @[reducible]
 impl_def access.Kind.Insts.CoreCmpEq : core.cmp.Eq access.Kind := {
   partialEqInst := access.Kind.Insts.CoreCmpPartialEqKind
@@ -838,7 +861,7 @@ def org.Org.Insts.CoreCloneClone.clone (self : org.Org) : Result org.Org := do
   ok { members := v, epoch := i, settings := s }
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Access}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 168:9-168:14
+    Source: 'core/accounts/core/src/access.rs', lines 171:9-171:14
     Visibility: public -/
 def access.Access.Insts.CoreCloneClone.clone
   (self : access.Access) : Result access.Access := do
@@ -871,7 +894,7 @@ def access.Access.Insts.CoreCloneClone.clone
     }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Access}]
-    Source: 'core/accounts/core/src/access.rs', lines 168:9-168:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 171:9-171:14 -/
 @[reducible]
 def access.Access.Insts.CoreCloneClone : core.clone.Clone access.Access := {
   clone := access.Access.Insts.CoreCloneClone.clone
@@ -1018,7 +1041,7 @@ def org.Org.Insts.CoreFmtDebug : core.fmt.Debug org.Org := {
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Access}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 168:16-168:21
+    Source: 'core/accounts/core/src/access.rs', lines 171:16-171:21
     Visibility: public -/
 def access.Access.Insts.CoreFmtDebug.fmt
   (self : access.Access) (f : core.fmt.Formatter) :
@@ -1048,45 +1071,45 @@ def access.Access.Insts.CoreFmtDebug.fmt
     s
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Access}]
-    Source: 'core/accounts/core/src/access.rs', lines 168:16-168:21 -/
+    Source: 'core/accounts/core/src/access.rs', lines 171:16-171:21 -/
 @[reducible]
 def access.Access.Insts.CoreFmtDebug : core.fmt.Debug access.Access := {
   fmt := access.Access.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::MAX_GRANTS]
-    Source: 'core/accounts/core/src/access.rs', lines 191:0-191:36
+    Source: 'core/accounts/core/src/access.rs', lines 194:0-194:36
     Visibility: public -/
 @[global_simps, irreducible] def access.MAX_GRANTS : Std.Usize := 16384#usize
 
 /-- [commonty_accounts_core::access::MAX_TEAMS]
-    Source: 'core/accounts/core/src/access.rs', lines 192:0-192:34
+    Source: 'core/accounts/core/src/access.rs', lines 195:0-195:34
     Visibility: public -/
 @[global_simps, irreducible] def access.MAX_TEAMS : Std.Usize := 1024#usize
 
 /-- [commonty_accounts_core::access::MAX_TEAM_PEOPLE]
-    Source: 'core/accounts/core/src/access.rs', lines 193:0-193:39
+    Source: 'core/accounts/core/src/access.rs', lines 196:0-196:39
     Visibility: public -/
 @[global_simps, irreducible]
 def access.MAX_TEAM_PEOPLE : Std.Usize := 256#usize
 
 /-- [commonty_accounts_core::access::MAX_ROLES]
-    Source: 'core/accounts/core/src/access.rs', lines 194:0-194:35
+    Source: 'core/accounts/core/src/access.rs', lines 197:0-197:35
     Visibility: public -/
 @[global_simps, irreducible] def access.MAX_ROLES : Std.Usize := 16384#usize
 
 /-- [commonty_accounts_core::access::MAX_MADE]
-    Source: 'core/accounts/core/src/access.rs', lines 197:0-197:31
+    Source: 'core/accounts/core/src/access.rs', lines 200:0-200:31
     Visibility: public -/
 @[global_simps, irreducible] def access.MAX_MADE : Std.U64 := 4096#u64
 
 /-- [commonty_accounts_core::access::MAX_MADE_ALL]
-    Source: 'core/accounts/core/src/access.rs', lines 199:0-199:36
+    Source: 'core/accounts/core/src/access.rs', lines 202:0-202:36
     Visibility: public -/
 @[global_simps, irreducible] def access.MAX_MADE_ALL : Std.U64 := 16384#u64
 
 /-- [commonty_accounts_core::access::MADE_WINDOW]
-    Source: 'core/accounts/core/src/access.rs', lines 200:0-200:42
+    Source: 'core/accounts/core/src/access.rs', lines 203:0-203:42
     Visibility: public -/
 @[global_simps, irreducible]
 def access.MADE_WINDOW : Result Std.U64 := do
@@ -1094,7 +1117,7 @@ def access.MADE_WINDOW : Result Std.U64 := do
   i * 60#u64
 
 /-- [commonty_accounts_core::access::TEAM_NAME]
-    Source: 'core/accounts/core/src/access.rs', lines 201:0-201:32
+    Source: 'core/accounts/core/src/access.rs', lines 204:0-204:32
     Visibility: public -/
 @[global_simps, irreducible] def access.TEAM_NAME : Std.Usize := 64#usize
 
@@ -1106,7 +1129,7 @@ def org.Role.Insts.CoreCloneClone.clone
   ok self
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Op}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 203:9-203:14
+    Source: 'core/accounts/core/src/access.rs', lines 206:9-206:14
     Visibility: public -/
 def access.Op.Insts.CoreCloneClone.clone
   (self : access.Op) : Result access.Op := do
@@ -1157,14 +1180,14 @@ def access.Op.Insts.CoreCloneClone.clone
     ok (access.Op.Open s)
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Op}]
-    Source: 'core/accounts/core/src/access.rs', lines 203:9-203:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 206:9-206:14 -/
 @[reducible]
 def access.Op.Insts.CoreCloneClone : core.clone.Clone access.Op := {
   clone := access.Op.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Op}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 203:16-203:21
+    Source: 'core/accounts/core/src/access.rs', lines 206:16-206:21
     Visibility: public -/
 def access.Op.Insts.CoreFmtDebug.fmt
   (self : access.Op) (f : core.fmt.Formatter) :
@@ -1241,28 +1264,28 @@ def access.Op.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.debug_struct_field1_finish f (toStr "Open") __self_01
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Op}]
-    Source: 'core/accounts/core/src/access.rs', lines 203:16-203:21 -/
+    Source: 'core/accounts/core/src/access.rs', lines 206:16-206:21 -/
 @[reducible]
 def access.Op.Insts.CoreFmtDebug : core.fmt.Debug access.Op := {
   fmt := access.Op.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Refused}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 231:9-231:14
+    Source: 'core/accounts/core/src/access.rs', lines 234:9-234:14
     Visibility: public -/
 def access.Refused.Insts.CoreCloneClone.clone
   (self : access.Refused) : Result access.Refused := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Refused}]
-    Source: 'core/accounts/core/src/access.rs', lines 231:9-231:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 234:9-234:14 -/
 @[reducible]
 def access.Refused.Insts.CoreCloneClone : core.clone.Clone access.Refused := {
   clone := access.Refused.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::Refused}]
-    Source: 'core/accounts/core/src/access.rs', lines 231:16-231:20 -/
+    Source: 'core/accounts/core/src/access.rs', lines 234:16-234:20 -/
 @[reducible]
 def access.Refused.Insts.CoreMarkerCopy : core.marker.Copy access.Refused := {
   cloneInst := access.Refused.Insts.CoreCloneClone
@@ -1309,7 +1332,7 @@ def org.Refused.Insts.CoreFmtDebug : core.fmt.Debug org.Refused := {
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Refused}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 231:22-231:27
+    Source: 'core/accounts/core/src/access.rs', lines 234:22-234:27
     Visibility: public -/
 def access.Refused.Insts.CoreFmtDebug.fmt
   (self : access.Refused) (f : core.fmt.Formatter) :
@@ -1343,7 +1366,7 @@ def access.Refused.Insts.CoreFmtDebug.fmt
     core.fmt.Formatter.debug_struct_field1_finish f (toStr "Org") __self_01
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Refused}]
-    Source: 'core/accounts/core/src/access.rs', lines 231:22-231:27 -/
+    Source: 'core/accounts/core/src/access.rs', lines 234:22-234:27 -/
 @[reducible]
 def access.Refused.Insts.CoreFmtDebug : core.fmt.Debug access.Refused := {
   fmt := access.Refused.Insts.CoreFmtDebug.fmt
@@ -1369,7 +1392,7 @@ impl_def org.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
 }
 
 /-- [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Refused> for commonty_accounts_core::access::Refused}::eq]:
-    Source: 'core/accounts/core/src/access.rs', lines 231:29-231:38
+    Source: 'core/accounts/core/src/access.rs', lines 234:29-234:38
     Visibility: public -/
 def access.Refused.Insts.CoreCmpPartialEqRefused.eq
   (self : access.Refused) (other : access.Refused) : Result Bool := do
@@ -1411,7 +1434,7 @@ def access.Refused.Insts.CoreCmpPartialEqRefused.eq
   else ok false
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::PartialEq<commonty_accounts_core::access::Refused> for commonty_accounts_core::access::Refused}]
-    Source: 'core/accounts/core/src/access.rs', lines 231:29-231:38 -/
+    Source: 'core/accounts/core/src/access.rs', lines 234:29-234:38 -/
 @[reducible]
 impl_def access.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
   access.Refused access.Refused := {
@@ -1421,21 +1444,21 @@ impl_def access.Refused.Insts.CoreCmpPartialEqRefused : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::StructuralPartialEq for commonty_accounts_core::access::Refused}]
-    Source: 'core/accounts/core/src/access.rs', lines 231:29-231:38 -/
+    Source: 'core/accounts/core/src/access.rs', lines 234:29-234:38 -/
 @[reducible]
 def access.Refused.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq access.Refused := {
 }
 
 /-- [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Refused}::assert_fields_are_eq]:
-    Source: 'core/accounts/core/src/access.rs', lines 231:40-231:42
+    Source: 'core/accounts/core/src/access.rs', lines 234:40-234:42
     Visibility: public -/
 def access.Refused.Insts.CoreCmpEq.assert_fields_are_eq
   (self : access.Refused) : Result Unit := do
   ok ()
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::cmp::Eq for commonty_accounts_core::access::Refused}]
-    Source: 'core/accounts/core/src/access.rs', lines 231:40-231:42 -/
+    Source: 'core/accounts/core/src/access.rs', lines 234:40-234:42 -/
 @[reducible]
 def access.Refused.Insts.CoreCmpEq : core.cmp.Eq access.Refused := {
   partialEqInst := access.Refused.Insts.CoreCmpPartialEqRefused
@@ -1479,7 +1502,7 @@ def org.family : Result org.Settings := do
     }
 
 /-- [commonty_accounts_core::access::new_access]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 260:4-266:5
+    Source: 'core/accounts/core/src/access.rs', lines 263:4-269:5
     Visibility: public -/
 @[rust_loop]
 def access.new_access_loop
@@ -1499,7 +1522,7 @@ def access.new_access_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::new_access]:
-    Source: 'core/accounts/core/src/access.rs', lines 252:0-283:1
+    Source: 'core/accounts/core/src/access.rs', lines 255:0-286:1
     Visibility: public -/
 def access.new_access
   (founder : Array Std.U8 32#usize) (kind : access.Kind) (now : Std.U64) :
@@ -1529,7 +1552,7 @@ def access.new_access
     }
 
 /-- [commonty_accounts_core::access::team_index]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 287:4-294:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 290:4-297:1 -/
 @[rust_loop]
 def access.team_index_loop
   (teams : Slice access.Team) (id : Std.U64) (i : Std.Usize) :
@@ -1547,14 +1570,14 @@ def access.team_index_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::team_index]:
-    Source: 'core/accounts/core/src/access.rs', lines 285:0-294:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 288:0-297:1 -/
 @[reducible]
 def access.team_index
   (teams : Slice access.Team) (id : Std.U64) : Result (Option Std.Usize) := do
   access.team_index_loop teams id 0#usize
 
 /-- [commonty_accounts_core::access::key_in]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 298:4-305:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 301:4-308:1 -/
 @[rust_loop]
 def access.key_in_loop
   (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
@@ -1574,7 +1597,7 @@ def access.key_in_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::key_in]:
-    Source: 'core/accounts/core/src/access.rs', lines 296:0-305:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 299:0-308:1 -/
 @[reducible]
 def access.key_in
   (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
@@ -1583,7 +1606,7 @@ def access.key_in
   access.key_in_loop v k 0#usize
 
 /-- [commonty_accounts_core::access::in_team]:
-    Source: 'core/accounts/core/src/access.rs', lines 308:0-313:1
+    Source: 'core/accounts/core/src/access.rs', lines 311:0-316:1
     Visibility: public -/
 def access.in_team
   (teams : Slice access.Team) (id : Std.U64) (k : Array Std.U8 32#usize) :
@@ -1598,7 +1621,7 @@ def access.in_team
     access.key_in s k
 
 /-- [commonty_accounts_core::access::reaches_person]:
-    Source: 'core/accounts/core/src/access.rs', lines 316:0-321:1
+    Source: 'core/accounts/core/src/access.rs', lines 319:0-324:1
     Visibility: public -/
 def access.reaches_person
   (teams : Slice access.Team) (who : access.Who) (k : Array Std.U8 32#usize) :
@@ -1639,7 +1662,7 @@ def org.member_of
   org.member_of_loop members k 0#usize
 
 /-- [commonty_accounts_core::access::role_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 323:0-328:1
+    Source: 'core/accounts/core/src/access.rs', lines 326:0-331:1
     Visibility: public -/
 def access.role_of
   (a : access.Access) (k : Array Std.U8 32#usize) :
@@ -1656,7 +1679,7 @@ def access.role_of
     ok (some m.role)
 
 /-- [commonty_accounts_core::access::higher]:
-    Source: 'core/accounts/core/src/access.rs', lines 330:0-341:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 333:0-344:1 -/
 def access.higher
   (best : Option access.Rung) (r : access.Rung) :
   Result (Option access.Rung)
@@ -1671,7 +1694,7 @@ def access.higher
     else ok best
 
 /-- [commonty_accounts_core::access::rung_at]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 351:4-356:5
+    Source: 'core/accounts/core/src/access.rs', lines 354:4-359:5
     Visibility: public -/
 @[rust_loop]
 def access.rung_at_loop
@@ -1702,7 +1725,7 @@ def access.rung_at_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::rung_at]:
-    Source: 'core/accounts/core/src/access.rs', lines 345:0-358:1
+    Source: 'core/accounts/core/src/access.rs', lines 348:0-361:1
     Visibility: public -/
 def access.rung_at
   (a : access.Access) (k : Array Std.U8 32#usize) («at» : access.Where) :
@@ -1718,7 +1741,7 @@ def access.rung_at
   access.rung_at_loop a k «at» best 0#usize
 
 /-- [commonty_accounts_core::access::rung_level]:
-    Source: 'core/accounts/core/src/access.rs', lines 360:0-365:1
+    Source: 'core/accounts/core/src/access.rs', lines 363:0-368:1
     Visibility: public -/
 def access.rung_level
   (a : access.Access) (k : Array Std.U8 32#usize) («at» : access.Where) :
@@ -1730,7 +1753,7 @@ def access.rung_level
   | some r => access.level r
 
 /-- [commonty_accounts_core::access::allows]:
-    Source: 'core/accounts/core/src/access.rs', lines 368:0-370:1
+    Source: 'core/accounts/core/src/access.rs', lines 371:0-373:1
     Visibility: public -/
 def access.allows
   (a : access.Access) (k : Array Std.U8 32#usize) («at» : access.Where)
@@ -1745,7 +1768,7 @@ def access.allows
     ok (i >= i1)
 
 /-- [commonty_accounts_core::access::direct_grants]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 393:4-399:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 396:4-402:5 -/
 @[rust_loop]
 def access.direct_grants_loop
   (grants : Slice access.Grant) (k : Array Std.U8 32#usize) (n : Std.Usize)
@@ -1766,7 +1789,7 @@ def access.direct_grants_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::direct_grants]:
-    Source: 'core/accounts/core/src/access.rs', lines 390:0-401:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 393:0-404:1 -/
 @[reducible]
 def access.direct_grants
   (grants : Slice access.Grant) (k : Array Std.U8 32#usize) :
@@ -1775,7 +1798,7 @@ def access.direct_grants
   access.direct_grants_loop grants k 0#usize 0#usize
 
 /-- [commonty_accounts_core::access::belongs]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 381:4-388:1
+    Source: 'core/accounts/core/src/access.rs', lines 384:4-391:1
     Visibility: public -/
 @[rust_loop]
 def access.belongs_loop
@@ -1798,7 +1821,7 @@ def access.belongs_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::belongs]:
-    Source: 'core/accounts/core/src/access.rs', lines 373:0-388:1
+    Source: 'core/accounts/core/src/access.rs', lines 376:0-391:1
     Visibility: public -/
 def access.belongs
   (a : access.Access) (k : Array Std.U8 32#usize) : Result Bool := do
@@ -1816,7 +1839,7 @@ def access.belongs
   else ok true
 
 /-- [commonty_accounts_core::access::holds]:
-    Source: 'core/accounts/core/src/access.rs', lines 406:0-408:1
+    Source: 'core/accounts/core/src/access.rs', lines 409:0-411:1
     Visibility: public -/
 def access.holds
   (a : access.Access) (k : Array Std.U8 32#usize) (set : access.Where) :
@@ -1830,7 +1853,7 @@ def access.holds
     ok (i >= i1)
 
 /-- [commonty_accounts_core::access::cmp_id]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 572:4-582:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 576:4-586:1 -/
 @[rust_loop]
 def access.cmp_id_loop
   (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) (i : Std.Usize) :
@@ -1851,14 +1874,14 @@ def access.cmp_id_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::cmp_id]:
-    Source: 'core/accounts/core/src/access.rs', lines 570:0-582:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 574:0-586:1 -/
 @[reducible]
 def access.cmp_id
   (a : Array Std.U8 32#usize) (b : Array Std.U8 32#usize) : Result Std.U8 := do
   access.cmp_id_loop a b 0#usize
 
 /-- [commonty_accounts_core::access::cmp_thing]:
-    Source: 'core/accounts/core/src/access.rs', lines 560:0-568:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 564:0-572:1 -/
 def access.cmp_thing
   (a : access.ThingReach) (b : access.ThingReach) : Result Std.U8 := do
   if a.svc < b.svc
@@ -1868,7 +1891,7 @@ def access.cmp_thing
        else access.cmp_id a.id b.id
 
 /-- [commonty_accounts_core::access::thing_level]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 670:4-683:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 674:4-687:1 -/
 @[rust_loop]
 def access.thing_level_loop
   (things : Slice access.ThingReach) (want : access.ThingReach)
@@ -1893,7 +1916,7 @@ def access.thing_level_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::thing_level]:
-    Source: 'core/accounts/core/src/access.rs', lines 667:0-683:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 671:0-687:1 -/
 def access.thing_level
   (things : Slice access.ThingReach) (want : access.ThingReach) :
   Result Std.U8
@@ -1902,14 +1925,14 @@ def access.thing_level
   access.thing_level_loop things want 0#usize hi
 
 /-- [commonty_accounts_core::access::max_u8]:
-    Source: 'core/accounts/core/src/access.rs', lines 551:0-557:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 555:0-561:1 -/
 def access.max_u8 (a : Std.U8) (b : Std.U8) : Result Std.U8 := do
   if a > b
   then ok a
   else ok b
 
 /-- [commonty_accounts_core::access::svc_index]:
-    Source: 'core/accounts/core/src/access.rs', lines 507:0-514:1
+    Source: 'core/accounts/core/src/access.rs', lines 510:0-518:1
     Visibility: public -/
 def access.svc_index (s : access.Service) : Result Std.U8 := do
   match s with
@@ -1917,9 +1940,10 @@ def access.svc_index (s : access.Service) : Result Std.U8 := do
   | access.Service.Git => ok 1#u8
   | access.Service.Photos => ok 2#u8
   | access.Service.Movies => ok 3#u8
+  | access.Service.Music => ok 4#u8
 
 /-- [commonty_accounts_core::access::reach_level]:
-    Source: 'core/accounts/core/src/access.rs', lines 685:0-707:1
+    Source: 'core/accounts/core/src/access.rs', lines 689:0-711:1
     Visibility: public -/
 def access.reach_level
   (r : access.Reach) («at» : access.Where) : Result Std.U8 := do
@@ -1946,7 +1970,7 @@ def access.reach_level
     access.max_u8 base i1
 
 /-- [commonty_accounts_core::access::dedup_things]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 614:4-622:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 618:4-626:5 -/
 @[rust_loop]
 def access.dedup_things_loop
   (v : Slice access.ThingReach) (out : alloc.vec.Vec access.ThingReach)
@@ -1987,7 +2011,7 @@ def access.dedup_things_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::dedup_things]:
-    Source: 'core/accounts/core/src/access.rs', lines 611:0-624:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 615:0-628:1 -/
 @[reducible]
 def access.dedup_things
   (v : Slice access.ThingReach) :
@@ -1996,7 +2020,7 @@ def access.dedup_things
   access.dedup_things_loop v (alloc.vec.Vec.new access.ThingReach) 0#usize
 
 /-- [commonty_accounts_core::access::merge]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 588:4-596:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 592:4-600:5 -/
 @[rust_loop]
 def access.merge_loop
   (x : Slice access.ThingReach) (y : Slice access.ThingReach)
@@ -2070,7 +2094,7 @@ def access.merge_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::merge]:
-    Source: 'core/accounts/core/src/access.rs', lines 584:0-598:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 588:0-602:1 -/
 @[reducible]
 def access.merge
   (x : Slice access.ThingReach) (y : Slice access.ThingReach) :
@@ -2079,14 +2103,14 @@ def access.merge
   access.merge_loop x y (alloc.vec.Vec.new access.ThingReach) 0#usize 0#usize
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::ThingReach}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 492:9-492:14
+    Source: 'core/accounts/core/src/access.rs', lines 495:9-495:14
     Visibility: public -/
 def access.ThingReach.Insts.CoreCloneClone.clone
   (self : access.ThingReach) : Result access.ThingReach := do
   ok self
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::ThingReach}]
-    Source: 'core/accounts/core/src/access.rs', lines 492:9-492:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 495:9-495:14 -/
 @[reducible]
 def access.ThingReach.Insts.CoreCloneClone : core.clone.Clone access.ThingReach
   := {
@@ -2094,7 +2118,7 @@ def access.ThingReach.Insts.CoreCloneClone : core.clone.Clone access.ThingReach
 }
 
 /-- [commonty_accounts_core::access::sort_things]:
-    Source: 'core/accounts/core/src/access.rs', lines 600:0-608:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 604:0-612:1 -/
 def access.sort_things
   (v : Slice access.ThingReach) :
   Result (alloc.vec.Vec access.ThingReach)
@@ -2120,7 +2144,7 @@ def access.sort_things
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::id_in]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 535:4-542:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 539:4-546:1 -/
 @[rust_loop]
 def access.id_in_loop
   (ids : Slice Std.U64) (id : Std.U64) (i : Std.Usize) : Result Bool := do
@@ -2136,13 +2160,13 @@ def access.id_in_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::id_in]:
-    Source: 'core/accounts/core/src/access.rs', lines 533:0-542:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 537:0-546:1 -/
 @[reducible]
 def access.id_in (ids : Slice Std.U64) (id : Std.U64) : Result Bool := do
   access.id_in_loop ids id 0#usize
 
 /-- [commonty_accounts_core::access::reaches_with]:
-    Source: 'core/accounts/core/src/access.rs', lines 544:0-549:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 548:0-553:1 -/
 def access.reaches_with
   (who : access.Who) (k : Array Std.U8 32#usize) (mine : Slice Std.U64) :
   Result Bool
@@ -2152,14 +2176,14 @@ def access.reaches_with
   | access.Who.Team t => access.id_in mine t
 
 /-- [commonty_accounts_core::access::team_has]:
-    Source: 'core/accounts/core/src/access.rs', lines 516:0-518:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 520:0-522:1 -/
 def access.team_has
   (t : access.Team) (k : Array Std.U8 32#usize) : Result Bool := do
   let s := alloc.vec.Vec.deref t.people
   access.key_in s k
 
 /-- [commonty_accounts_core::access::teams_of]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 524:4-529:5
+    Source: 'core/accounts/core/src/access.rs', lines 528:4-533:5
     Visibility: public -/
 @[rust_loop]
 def access.teams_of_loop
@@ -2181,7 +2205,7 @@ def access.teams_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::teams_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 521:0-531:1
+    Source: 'core/accounts/core/src/access.rs', lines 525:0-535:1
     Visibility: public -/
 @[reducible]
 def access.teams_of
@@ -2191,14 +2215,14 @@ def access.teams_of
   access.teams_of_loop teams k (alloc.vec.Vec.new Std.U64) 0#usize
 
 /-- [commonty_accounts_core::access::reach_of]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 642:4-662:5
+    Source: 'core/accounts/core/src/access.rs', lines 646:4-666:5
     Visibility: public -/
 @[rust_loop]
 def access.reach_of_loop
   (v : alloc.vec.Vec access.Grant) (k : Array Std.U8 32#usize) (i : Std.U8)
-  (a : Array Std.U8 4#usize) (mine : alloc.vec.Vec Std.U64)
+  (a : Array Std.U8 5#usize) (mine : alloc.vec.Vec Std.U64)
   (raw : alloc.vec.Vec access.ThingReach) (i1 : Std.Usize) :
-  Result (Std.U8 × (Array Std.U8 4#usize) × (alloc.vec.Vec
+  Result (Std.U8 × (Array Std.U8 5#usize) × (alloc.vec.Vec
     access.ThingReach))
   := do
   let i2 := alloc.vec.Vec.len v
@@ -2243,11 +2267,11 @@ def access.reach_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::reach_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 626:0-665:1
+    Source: 'core/accounts/core/src/access.rs', lines 630:0-669:1
     Visibility: public -/
 def access.reach_of
   (a : access.Access) (k : Array Std.U8 32#usize) : Result access.Reach := do
-  let a1 := Array.repeat 4#usize 0#u8
+  let a1 := Array.repeat 5#usize 0#u8
   if a.closed
   then
     ok
@@ -2276,7 +2300,7 @@ def access.reach_of
     ok { ever := i1, svc := a2, things := v1 }
 
 /-- [commonty_accounts_core::access::keys_for]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 415:4-420:5
+    Source: 'core/accounts/core/src/access.rs', lines 418:4-423:5
     Visibility: public -/
 @[rust_loop]
 def access.keys_for_loop
@@ -2301,7 +2325,7 @@ def access.keys_for_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::keys_for]:
-    Source: 'core/accounts/core/src/access.rs', lines 411:0-422:1
+    Source: 'core/accounts/core/src/access.rs', lines 414:0-425:1
     Visibility: public -/
 def access.keys_for
   (a : access.Access) (k : Array Std.U8 32#usize) :
@@ -2311,7 +2335,7 @@ def access.keys_for
   access.keys_for_loop a (alloc.vec.Vec.new access.KeySet) r 0#usize
 
 /-- [commonty_accounts_core::access::keyset_index]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 426:4-433:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 429:4-436:1 -/
 @[rust_loop]
 def access.keyset_index_loop
   (keys : Slice access.KeySet) («at» : access.Where) (i : Std.Usize) :
@@ -2330,7 +2354,7 @@ def access.keyset_index_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::keyset_index]:
-    Source: 'core/accounts/core/src/access.rs', lines 424:0-433:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 427:0-436:1 -/
 @[reducible]
 def access.keyset_index
   (keys : Slice access.KeySet) («at» : access.Where) :
@@ -2339,7 +2363,7 @@ def access.keyset_index
   access.keyset_index_loop keys «at» 0#usize
 
 /-- [commonty_accounts_core::access::keyset_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 437:0-448:1
+    Source: 'core/accounts/core/src/access.rs', lines 440:0-451:1
     Visibility: public -/
 def access.keyset_of
   (a : access.Access) (s : access.Service) (t : Array Std.U8 32#usize) :
@@ -2361,7 +2385,7 @@ def access.keyset_of
       a.keys i
 
 /-- [commonty_accounts_core::access::grant_in_service]:
-    Source: 'core/accounts/core/src/access.rs', lines 464:0-470:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 467:0-473:1 -/
 def access.grant_in_service
   (g : access.Grant) (s : access.Service) : Result Bool := do
   match g.at with
@@ -2370,7 +2394,7 @@ def access.grant_in_service
   | access.Where.Thing t _ => access.same_service s t
 
 /-- [commonty_accounts_core::access::reaches_service]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 480:4-487:1
+    Source: 'core/accounts/core/src/access.rs', lines 483:4-490:1
     Visibility: public -/
 @[rust_loop]
 def access.reaches_service_loop
@@ -2399,7 +2423,7 @@ def access.reaches_service_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::reaches_service]:
-    Source: 'core/accounts/core/src/access.rs', lines 472:0-487:1
+    Source: 'core/accounts/core/src/access.rs', lines 475:0-490:1
     Visibility: public -/
 def access.reaches_service
   (a : access.Access) (k : Array Std.U8 32#usize) (s : access.Service) :
@@ -2417,7 +2441,7 @@ def access.reaches_service
     else ok true
 
 /-- [commonty_accounts_core::access::sections]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 454:4-460:5
+    Source: 'core/accounts/core/src/access.rs', lines 457:4-463:5
     Visibility: public -/
 @[rust_loop]
 def access.sections_loop
@@ -2438,7 +2462,7 @@ def access.sections_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::sections]:
-    Source: 'core/accounts/core/src/access.rs', lines 451:0-462:1
+    Source: 'core/accounts/core/src/access.rs', lines 454:0-465:1
     Visibility: public -/
 @[reducible]
 def access.sections
@@ -2448,7 +2472,7 @@ def access.sections
   access.sections_loop a k (alloc.vec.Vec.new access.Service) 0#usize
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::marker::Copy for commonty_accounts_core::access::ThingReach}]
-    Source: 'core/accounts/core/src/access.rs', lines 492:16-492:20 -/
+    Source: 'core/accounts/core/src/access.rs', lines 495:16-495:20 -/
 @[reducible]
 def access.ThingReach.Insts.CoreMarkerCopy : core.marker.Copy access.ThingReach
   := {
@@ -2456,7 +2480,7 @@ def access.ThingReach.Insts.CoreMarkerCopy : core.marker.Copy access.ThingReach
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::ThingReach}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 492:22-492:27
+    Source: 'core/accounts/core/src/access.rs', lines 495:22-495:27
     Visibility: public -/
 def access.ThingReach.Insts.CoreFmtDebug.fmt
   (self : access.ThingReach) (f : core.fmt.Formatter) :
@@ -2470,7 +2494,7 @@ def access.ThingReach.Insts.CoreFmtDebug.fmt
     "ThingReach svc id level") dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::ThingReach}]
-    Source: 'core/accounts/core/src/access.rs', lines 492:22-492:27 -/
+    Source: 'core/accounts/core/src/access.rs', lines 495:22-495:27 -/
 @[reducible]
 def access.ThingReach.Insts.CoreFmtDebug : core.fmt.Debug access.ThingReach
   := {
@@ -2478,7 +2502,7 @@ def access.ThingReach.Insts.CoreFmtDebug : core.fmt.Debug access.ThingReach
 }
 
 /-- [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Reach}::clone]:
-    Source: 'core/accounts/core/src/access.rs', lines 499:9-499:14
+    Source: 'core/accounts/core/src/access.rs', lines 502:9-502:14
     Visibility: public -/
 def access.Reach.Insts.CoreCloneClone.clone
   (self : access.Reach) : Result access.Reach := do
@@ -2489,14 +2513,14 @@ def access.Reach.Insts.CoreCloneClone.clone
   ok { ever := i, svc := a, things := v }
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::clone::Clone for commonty_accounts_core::access::Reach}]
-    Source: 'core/accounts/core/src/access.rs', lines 499:9-499:14 -/
+    Source: 'core/accounts/core/src/access.rs', lines 502:9-502:14 -/
 @[reducible]
 def access.Reach.Insts.CoreCloneClone : core.clone.Clone access.Reach := {
   clone := access.Reach.Insts.CoreCloneClone.clone
 }
 
 /-- [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Reach}::fmt]:
-    Source: 'core/accounts/core/src/access.rs', lines 499:16-499:21
+    Source: 'core/accounts/core/src/access.rs', lines 502:16-502:21
     Visibility: public -/
 def access.Reach.Insts.CoreFmtDebug.fmt
   (self : access.Reach) (f : core.fmt.Formatter) :
@@ -2504,7 +2528,7 @@ def access.Reach.Insts.CoreFmtDebug.fmt
   := do
   let dyn := Dyn.mk _ core.fmt.DebugU8 self.ever
   let dyn1 :=
-    Dyn.mk _ (Array.Insts.CoreFmtDebug 4#usize core.fmt.DebugU8) self.svc
+    Dyn.mk _ (Array.Insts.CoreFmtDebug 5#usize core.fmt.DebugU8) self.svc
   let dyn2 :=
     Dyn.mk _ (core.fmt.DebugShared (core.fmt.DebugVec
       access.ThingReach.Insts.CoreFmtDebug)) self.things
@@ -2512,14 +2536,14 @@ def access.Reach.Insts.CoreFmtDebug.fmt
     "Reach ever svc things") dyn dyn1 dyn2
 
 /-- Trait implementation: [commonty_accounts_core::access::{impl core::fmt::Debug for commonty_accounts_core::access::Reach}]
-    Source: 'core/accounts/core/src/access.rs', lines 499:16-499:21 -/
+    Source: 'core/accounts/core/src/access.rs', lines 502:16-502:21 -/
 @[reducible]
 def access.Reach.Insts.CoreFmtDebug : core.fmt.Debug access.Reach := {
   fmt := access.Reach.Insts.CoreFmtDebug.fmt
 }
 
 /-- [commonty_accounts_core::access::grant_index]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 713:4-720:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 717:4-724:1 -/
 @[rust_loop]
 def access.grant_index_loop
   (grants : Slice access.Grant) (who : access.Who) («at» : access.Where)
@@ -2544,7 +2568,7 @@ def access.grant_index_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::grant_index]:
-    Source: 'core/accounts/core/src/access.rs', lines 711:0-720:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 715:0-724:1 -/
 @[reducible]
 def access.grant_index
   (grants : Slice access.Grant) (who : access.Who) («at» : access.Where) :
@@ -2553,7 +2577,7 @@ def access.grant_index
   access.grant_index_loop grants who «at» 0#usize
 
 /-- [commonty_accounts_core::access::who_exists]:
-    Source: 'core/accounts/core/src/access.rs', lines 723:0-728:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 727:0-732:1 -/
 def access.who_exists
   (teams : Slice access.Team) (who : access.Who) : Result Bool := do
   match who with
@@ -2566,7 +2590,7 @@ def access.who_exists
     ok (¬ b)
 
 /-- [commonty_accounts_core::access::reaches_actor]:
-    Source: 'core/accounts/core/src/access.rs', lines 731:0-733:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 735:0-737:1 -/
 def access.reaches_actor
   (teams : Slice access.Team) (who : access.Who)
   (actor : Array Std.U8 32#usize) :
@@ -2575,7 +2599,7 @@ def access.reaches_actor
   access.reaches_person teams who actor
 
 /-- [commonty_accounts_core::access::may_grant]:
-    Source: 'core/accounts/core/src/access.rs', lines 736:0-739:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 740:0-743:1 -/
 def access.may_grant
   (a : access.Access) (actor : Array Std.U8 32#usize) («at» : access.Where)
   (r : access.Rung) :
@@ -2591,7 +2615,7 @@ def access.may_grant
   else ok false
 
 /-- [commonty_accounts_core::access::may_manage]:
-    Source: 'core/accounts/core/src/access.rs', lines 745:0-747:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 749:0-751:1 -/
 def access.may_manage
   (a : access.Access) (actor : Array Std.U8 32#usize) («at» : access.Where) :
   Result Bool
@@ -2601,7 +2625,7 @@ def access.may_manage
   ok (i >= i1)
 
 /-- [commonty_accounts_core::access::may_ungrant]:
-    Source: 'core/accounts/core/src/access.rs', lines 741:0-743:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 745:0-747:1 -/
 def access.may_ungrant
   (a : access.Access) (actor : Array Std.U8 32#usize) («at» : access.Where)
   (r : access.Rung) :
@@ -2616,7 +2640,7 @@ def access.may_ungrant
   else ok false
 
 /-- [commonty_accounts_core::access::grants_without_who]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 752:4-758:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 756:4-762:5 -/
 @[rust_loop]
 def access.grants_without_who_loop
   (grants : Slice access.Grant) (who : access.Who)
@@ -2637,7 +2661,7 @@ def access.grants_without_who_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::grants_without_who]:
-    Source: 'core/accounts/core/src/access.rs', lines 749:0-760:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 753:0-764:1 -/
 @[reducible]
 def access.grants_without_who
   (grants : Slice access.Grant) (who : access.Who) :
@@ -2647,7 +2671,7 @@ def access.grants_without_who
     0#usize
 
 /-- [commonty_accounts_core::access::grants_without]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 765:4-770:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 769:4-774:5 -/
 @[rust_loop]
 def access.grants_without_loop
   (grants : Slice access.Grant) (j : Std.Usize)
@@ -2669,7 +2693,7 @@ def access.grants_without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::grants_without]:
-    Source: 'core/accounts/core/src/access.rs', lines 762:0-772:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 766:0-776:1 -/
 @[reducible]
 def access.grants_without
   (grants : Slice access.Grant) (j : Std.Usize) :
@@ -2678,7 +2702,7 @@ def access.grants_without
   access.grants_without_loop grants j (alloc.vec.Vec.new access.Grant) 0#usize
 
 /-- [commonty_accounts_core::access::keys_without]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 777:4-782:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 781:4-786:5 -/
 @[rust_loop]
 def access.keys_without_loop
   (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize)
@@ -2699,7 +2723,7 @@ def access.keys_without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::keys_without]:
-    Source: 'core/accounts/core/src/access.rs', lines 774:0-784:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 778:0-788:1 -/
 @[reducible]
 def access.keys_without
   (v : Slice (Array Std.U8 32#usize)) (k : Array Std.U8 32#usize) :
@@ -2709,7 +2733,7 @@ def access.keys_without
     0#usize
 
 /-- [commonty_accounts_core::access::teams_without_person]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 789:4-796:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 793:4-800:5 -/
 @[rust_loop]
 def access.teams_without_person_loop
   (teams : Slice access.Team) (k : Array Std.U8 32#usize)
@@ -2730,7 +2754,7 @@ def access.teams_without_person_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::teams_without_person]:
-    Source: 'core/accounts/core/src/access.rs', lines 786:0-798:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 790:0-802:1 -/
 @[reducible]
 def access.teams_without_person
   (teams : Slice access.Team) (k : Array Std.U8 32#usize) :
@@ -2740,7 +2764,7 @@ def access.teams_without_person
     0#usize
 
 /-- [commonty_accounts_core::access::teams_without]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 803:4-808:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 807:4-812:5 -/
 @[rust_loop]
 def access.teams_without_loop
   (teams : Slice access.Team) (id : Std.U64) (out : alloc.vec.Vec access.Team)
@@ -2764,7 +2788,7 @@ def access.teams_without_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::teams_without]:
-    Source: 'core/accounts/core/src/access.rs', lines 800:0-810:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 804:0-814:1 -/
 @[reducible]
 def access.teams_without
   (teams : Slice access.Team) (id : Std.U64) :
@@ -2773,7 +2797,7 @@ def access.teams_without
   access.teams_without_loop teams id (alloc.vec.Vec.new access.Team) 0#usize
 
 /-- [commonty_accounts_core::access::in_any_team]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 831:4-838:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 835:4-842:1 -/
 @[rust_loop]
 def access.in_any_team_loop
   (teams : Slice access.Team) (k : Array Std.U8 32#usize) (t : Std.Usize) :
@@ -2793,14 +2817,14 @@ def access.in_any_team_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::in_any_team]:
-    Source: 'core/accounts/core/src/access.rs', lines 829:0-838:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 833:0-842:1 -/
 @[reducible]
 def access.in_any_team
   (teams : Slice access.Team) (k : Array Std.U8 32#usize) : Result Bool := do
   access.in_any_team_loop teams k 0#usize
 
 /-- [commonty_accounts_core::access::own_grants_managed]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 819:4-827:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 823:4-831:1 -/
 @[rust_loop]
 def access.own_grants_managed_loop
   (a : access.Access) (actor : Array Std.U8 32#usize)
@@ -2827,7 +2851,7 @@ def access.own_grants_managed_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::own_grants_managed]:
-    Source: 'core/accounts/core/src/access.rs', lines 817:0-827:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 821:0-831:1 -/
 @[reducible]
 def access.own_grants_managed
   (a : access.Access) (actor : Array Std.U8 32#usize)
@@ -2837,7 +2861,7 @@ def access.own_grants_managed
   access.own_grants_managed_loop a actor k 0#usize
 
 /-- [commonty_accounts_core::access::may_remove_grantee]:
-    Source: 'core/accounts/core/src/access.rs', lines 813:0-815:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 817:0-819:1 -/
 def access.may_remove_grantee
   (a : access.Access) (actor : Array Std.U8 32#usize)
   (k : Array Std.U8 32#usize) :
@@ -2854,7 +2878,7 @@ def access.may_remove_grantee
   else ok false
 
 /-- [commonty_accounts_core::access::drop_person]:
-    Source: 'core/accounts/core/src/access.rs', lines 841:0-844:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 845:0-848:1 -/
 def access.drop_person
   (a : access.Access) (k : Array Std.U8 32#usize) : Result access.Access := do
   let s := alloc.vec.Vec.deref a.grants
@@ -3220,7 +3244,7 @@ def org.act
     else ok (core.result.Result.Err org.Refused.NotAllowed, o)
 
 /-- [commonty_accounts_core::access::role_op]:
-    Source: 'core/accounts/core/src/access.rs', lines 846:0-852:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 850:0-856:1 -/
 def access.role_op
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : org.Op)
   (now : Std.U64) :
@@ -3251,7 +3275,7 @@ def access.role_op
         { a with org := o })
 
 /-- [commonty_accounts_core::access::roll]:
-    Source: 'core/accounts/core/src/access.rs', lines 855:0-864:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 859:0-868:1 -/
 def access.roll (m : access.Made) (now : Std.U64) : Result access.Made := do
   let i ← access.MADE_WINDOW
   let o ← lift (U64.checked_add m.since i)
@@ -3264,7 +3288,7 @@ def access.roll (m : access.Made) (now : Std.U64) : Result access.Made := do
   else ok m
 
 /-- [commonty_accounts_core::access::may_make]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 874:4-883:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 878:4-887:1 -/
 @[rust_loop]
 def access.may_make_loop
   (v : alloc.vec.Vec access.Made) (k : Array Std.U8 32#usize) (now : Std.U64)
@@ -3287,7 +3311,7 @@ def access.may_make_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::may_make]:
-    Source: 'core/accounts/core/src/access.rs', lines 867:0-883:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 871:0-887:1 -/
 def access.may_make
   (a : access.Access) (k : Array Std.U8 32#usize) (now : Std.U64) :
   Result Bool
@@ -3298,7 +3322,7 @@ def access.may_make
   else access.may_make_loop a.made k now 0#usize
 
 /-- [commonty_accounts_core::access::count_made]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 894:4-907:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 898:4-911:1 -/
 @[rust_loop]
 def access.count_made_loop
   (a : access.Access) (k : Array Std.U8 32#usize) (now : Std.U64)
@@ -3342,7 +3366,7 @@ def access.count_made_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::count_made]:
-    Source: 'core/accounts/core/src/access.rs', lines 888:0-907:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 892:0-911:1 -/
 def access.count_made
   (a : access.Access) (k : Array Std.U8 32#usize) (strict : Bool)
   (now : Std.U64) :
@@ -3373,7 +3397,7 @@ def access.count_made
     }
 
 /-- [commonty_accounts_core::access::fresh_epoch]:
-    Source: 'core/accounts/core/src/access.rs', lines 909:0-916:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 913:0-920:1 -/
 def access.fresh_epoch
   (a : access.Access) :
   Result ((core.result.Result Std.U64 access.Refused) × access.Access)
@@ -3385,7 +3409,7 @@ def access.fresh_epoch
     ok (core.result.Result.Ok a.next_epoch, { a with next_epoch := n })
 
 /-- [commonty_accounts_core::access::needed_by]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 924:4-935:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 928:4-939:5 -/
 @[rust_loop]
 def access.needed_by_loop
   (v : alloc.vec.Vec access.Grant) (p : Array Std.U8 32#usize)
@@ -3420,7 +3444,7 @@ def access.needed_by_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::needed_by]:
-    Source: 'core/accounts/core/src/access.rs', lines 920:0-937:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 924:0-941:1 -/
 def access.needed_by
   (a : access.Access) (p : Array Std.U8 32#usize) (r : access.Reach) :
   Result (alloc.vec.Vec access.Where)
@@ -3431,7 +3455,7 @@ def access.needed_by
     0#usize
 
 /-- [commonty_accounts_core::access::needed_by_all]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 944:4-952:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 948:4-956:5 -/
 @[rust_loop]
 def access.needed_by_all_loop
   (a : access.Access) (people : Slice (Array Std.U8 32#usize))
@@ -3464,7 +3488,7 @@ def access.needed_by_all_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::needed_by_all]:
-    Source: 'core/accounts/core/src/access.rs', lines 941:0-954:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 945:0-958:1 -/
 @[reducible]
 def access.needed_by_all
   (a : access.Access) (people : Slice (Array Std.U8 32#usize))
@@ -3475,7 +3499,7 @@ def access.needed_by_all
     0#usize
 
 /-- [commonty_accounts_core::access::thing_list]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 997:4-1008:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1001:4-1012:5 -/
 @[rust_loop]
 def access.thing_list_loop
   (places : Slice access.Where) (raw : alloc.vec.Vec access.ThingReach)
@@ -3501,7 +3525,7 @@ def access.thing_list_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::thing_list]:
-    Source: 'core/accounts/core/src/access.rs', lines 994:0-1010:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 998:0-1014:1 -/
 def access.thing_list
   (places : Slice access.Where) :
   Result (alloc.vec.Vec access.ThingReach)
@@ -3514,7 +3538,7 @@ def access.thing_list
   access.dedup_things s1
 
 /-- [commonty_accounts_core::access::keyset_places]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 985:4-989:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 989:4-993:5 -/
 @[rust_loop]
 def access.keyset_places_loop
   (keys : Slice access.KeySet) (out : alloc.vec.Vec access.Where)
@@ -3532,14 +3556,14 @@ def access.keyset_places_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::keyset_places]:
-    Source: 'core/accounts/core/src/access.rs', lines 982:0-991:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 986:0-995:1 -/
 @[reducible]
 def access.keyset_places
   (keys : Slice access.KeySet) : Result (alloc.vec.Vec access.Where) := do
   access.keyset_places_loop keys (alloc.vec.Vec.new access.Where) 0#usize
 
 /-- [commonty_accounts_core::access::make_sets]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 964:4-980:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 968:4-984:1 -/
 @[rust_loop]
 def access.make_sets_loop
   (k : access.Kind) (o : org.Org) (v : alloc.vec.Vec access.Team)
@@ -3680,7 +3704,7 @@ def access.make_sets_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::make_sets]:
-    Source: 'core/accounts/core/src/access.rs', lines 960:0-980:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 964:0-984:1 -/
 def access.make_sets
   (a : access.Access) (places : Slice access.Where)
   (actor : Array Std.U8 32#usize) (strict : Bool) (now : Std.U64) :
@@ -3696,7 +3720,7 @@ def access.make_sets
     0#usize
 
 /-- [commonty_accounts_core::access::grant_places]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1015:4-1019:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1019:4-1023:5 -/
 @[rust_loop]
 def access.grant_places_loop
   (grants : Slice access.Grant) (out : alloc.vec.Vec access.Where)
@@ -3714,14 +3738,14 @@ def access.grant_places_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::grant_places]:
-    Source: 'core/accounts/core/src/access.rs', lines 1012:0-1021:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1016:0-1025:1 -/
 @[reducible]
 def access.grant_places
   (grants : Slice access.Grant) : Result (alloc.vec.Vec access.Where) := do
   access.grant_places_loop grants (alloc.vec.Vec.new access.Where) 0#usize
 
 /-- [commonty_accounts_core::access::set_unused]:
-    Source: 'core/accounts/core/src/access.rs', lines 1043:0-1055:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1047:0-1059:1 -/
 def access.set_unused
   (set : access.KeySet) (gone : Slice access.ThingReach)
   (still : Slice access.ThingReach) :
@@ -3740,7 +3764,7 @@ def access.set_unused
     else ok false
 
 /-- [commonty_accounts_core::access::free_unused]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1033:4-1039:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1037:4-1043:5 -/
 @[rust_loop]
 def access.free_unused_loop
   (v : alloc.vec.Vec access.KeySet) (gone : alloc.vec.Vec access.ThingReach)
@@ -3766,7 +3790,7 @@ def access.free_unused_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::free_unused]:
-    Source: 'core/accounts/core/src/access.rs', lines 1025:0-1041:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1029:0-1045:1 -/
 def access.free_unused
   (a : access.Access) (places : Slice access.Where) :
   Result access.Access
@@ -3786,7 +3810,7 @@ def access.free_unused
     ok { a with keys := kept }
 
 /-- [commonty_accounts_core::access::same_removers]:
-    Source: 'core/accounts/core/src/access.rs', lines 1057:0-1062:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1061:0-1066:1 -/
 def access.same_removers
   (x : org.Removers) (y : org.Removers) : Result Bool := do
   match x with
@@ -3800,7 +3824,7 @@ def access.same_removers
     | org.Removers.OwnersAndAdmins => ok true
 
 /-- [commonty_accounts_core::access::is_owner_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 1064:0-1069:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1068:0-1073:1 -/
 def access.is_owner_of
   (a : access.Access) (k : Array Std.U8 32#usize) : Result Bool := do
   let o ← access.role_of a k
@@ -4023,7 +4047,7 @@ def org.succeed
       else ok (core.result.Result.Ok i, { o with members := v })
 
 /-- [commonty_accounts_core::access::change]:
-    Source: 'core/accounts/core/src/access.rs', lines 1072:0-1272:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1076:0-1276:1 -/
 def access.change
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op)
   (now : Std.U64) (seen : Slice Std.U64) :
@@ -4379,7 +4403,7 @@ def access.change
           ok (r1, a1)
 
 /-- [commonty_accounts_core::access::affected]:
-    Source: 'core/accounts/core/src/access.rs', lines 1275:0-1297:1
+    Source: 'core/accounts/core/src/access.rs', lines 1279:0-1301:1
     Visibility: public -/
 def access.affected
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op) :
@@ -4430,7 +4454,7 @@ def access.affected
   | access.Op.Open _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
 
 /-- [commonty_accounts_core::access::gaining]:
-    Source: 'core/accounts/core/src/access.rs', lines 1301:0-1315:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1305:0-1319:1 -/
 def access.gaining
   (a : access.Access) (op : access.Op) :
   Result (alloc.vec.Vec (Array Std.U8 32#usize))
@@ -4468,7 +4492,7 @@ def access.gaining
   | access.Op.Open _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
 
 /-- [commonty_accounts_core::access::places_of]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1333:4-1339:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1337:4-1343:5 -/
 @[rust_loop]
 def access.places_of_loop
   (grants : Slice access.Grant) (who : access.Who)
@@ -4489,7 +4513,7 @@ def access.places_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::places_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 1330:0-1341:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1334:0-1345:1 -/
 @[reducible]
 def access.places_of
   (grants : Slice access.Grant) (who : access.Who) :
@@ -4498,7 +4522,7 @@ def access.places_of
   access.places_of_loop grants who (alloc.vec.Vec.new access.Where) 0#usize
 
 /-- [commonty_accounts_core::access::emptied]:
-    Source: 'core/accounts/core/src/access.rs', lines 1318:0-1328:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1322:0-1332:1 -/
 def access.emptied
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op) :
   Result (alloc.vec.Vec access.Where)
@@ -4528,7 +4552,7 @@ def access.emptied
   | access.Op.Open _ => ok (alloc.vec.Vec.new access.Where)
 
 /-- [commonty_accounts_core::access::reaches]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1347:4-1350:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1351:4-1354:5 -/
 @[rust_loop]
 def access.reaches_loop
   (a : access.Access) (people : Slice (Array Std.U8 32#usize))
@@ -4547,7 +4571,7 @@ def access.reaches_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::reaches]:
-    Source: 'core/accounts/core/src/access.rs', lines 1344:0-1352:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1348:0-1356:1 -/
 @[reducible]
 def access.reaches
   (a : access.Access) (people : Slice (Array Std.U8 32#usize)) :
@@ -4556,7 +4580,7 @@ def access.reaches
   access.reaches_loop a people (alloc.vec.Vec.new access.Reach) 0#usize
 
 /-- [commonty_accounts_core::access::mark_lost]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1385:4-1391:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1389:4-1395:5 -/
 @[rust_loop]
 def access.mark_lost_loop
   (rb : access.Reach) (ra : access.Reach) (keys : Slice access.KeySet)
@@ -4591,7 +4615,7 @@ def access.mark_lost_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::mark_lost]:
-    Source: 'core/accounts/core/src/access.rs', lines 1383:0-1392:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1387:0-1396:1 -/
 @[reducible]
 def access.mark_lost
   (rb : access.Reach) (ra : access.Reach) (keys : Slice access.KeySet)
@@ -4601,7 +4625,7 @@ def access.mark_lost
   access.mark_lost_loop rb ra keys lost 0#usize
 
 /-- [commonty_accounts_core::access::move_epochs]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1360:4-1363:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1364:4-1367:5 -/
 @[rust_loop]
 def access.move_epochs_loop0
   (after : access.Access) (lost : alloc.vec.Vec Bool) (i : Std.Usize) :
@@ -4623,7 +4647,7 @@ def access.move_epochs_loop0
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::move_epochs]: loop 1:
-    Source: 'core/accounts/core/src/access.rs', lines 1366:4-1371:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1370:4-1375:5 -/
 @[rust_loop]
 def access.move_epochs_loop1
   (before : Slice access.Reach) (k : access.Kind) (o : org.Org)
@@ -4667,7 +4691,7 @@ def access.move_epochs_loop1
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::move_epochs]: loop 2:
-    Source: 'core/accounts/core/src/access.rs', lines 1373:4-1381:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1377:4-1385:1 -/
 @[rust_loop]
 def access.move_epochs_loop2
   (k : access.Kind) (o : org.Org) (v : alloc.vec.Vec access.Team)
@@ -4743,7 +4767,7 @@ def access.move_epochs_loop2
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::move_epochs]:
-    Source: 'core/accounts/core/src/access.rs', lines 1357:0-1381:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1361:0-1385:1 -/
 def access.move_epochs
   (before : Slice access.Reach) (after : access.Access)
   (people : Slice (Array Std.U8 32#usize)) :
@@ -4758,7 +4782,7 @@ def access.move_epochs
   access.move_epochs_loop2 k o v v1 v2 i v3 m i1 b lost1 now 0#usize
 
 /-- [commonty_accounts_core::access::undo_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 1403:0-1415:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1407:0-1419:1 -/
 def access.undo_of
   (a : access.Access) (op : access.Op) : Result access.Undo := do
   match op with
@@ -4793,7 +4817,7 @@ def access.undo_of
   | access.Op.Open _ => ok access.Undo.Nothing
 
 /-- [commonty_accounts_core::access::put_back]:
-    Source: 'core/accounts/core/src/access.rs', lines 1417:0-1437:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1421:0-1441:1 -/
 def access.put_back
   (a : access.Access) (u : access.Undo) : Result access.Access := do
   match u with
@@ -4835,7 +4859,7 @@ def access.put_back
     else ok a
 
 /-- [commonty_accounts_core::access::sets_wanted]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1445:4-1450:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1449:4-1454:5 -/
 @[rust_loop]
 def access.sets_wanted_loop
   (want : alloc.vec.Vec access.ThingReach)
@@ -4859,7 +4883,7 @@ def access.sets_wanted_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::sets_wanted]:
-    Source: 'core/accounts/core/src/access.rs', lines 1440:0-1452:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1444:0-1456:1 -/
 def access.sets_wanted
   (a : access.Access) (places : Slice access.Where) : Result Std.U64 := do
   let want ← access.thing_list places
@@ -4870,7 +4894,7 @@ def access.sets_wanted
   access.sets_wanted_loop want «have» 0#u64 0#usize
 
 /-- [commonty_accounts_core::access::room_for]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1465:4-1474:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1469:4-1478:1 -/
 @[rust_loop]
 def access.room_for_loop
   (v : alloc.vec.Vec access.Made) (k : Array Std.U8 32#usize) (n : Std.U64)
@@ -4895,7 +4919,7 @@ def access.room_for_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::room_for]:
-    Source: 'core/accounts/core/src/access.rs', lines 1455:0-1474:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1459:0-1478:1 -/
 def access.room_for
   (a : access.Access) (k : Array Std.U8 32#usize) (n : Std.U64) (now : Std.U64)
   :
@@ -4911,7 +4935,7 @@ def access.room_for
     else access.room_for_loop a.made k n now 0#usize
 
 /-- [commonty_accounts_core::access::act]:
-    Source: 'core/accounts/core/src/access.rs', lines 1482:0-1510:1
+    Source: 'core/accounts/core/src/access.rs', lines 1486:0-1514:1
     Visibility: public -/
 def access.act
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op)

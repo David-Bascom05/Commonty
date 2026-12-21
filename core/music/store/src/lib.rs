@@ -80,7 +80,14 @@ pub struct Entry {
     /// device takes a missing object for a removal
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub freed: bool,
+    /// the hash of the file's own lyrics as the add stored them: only those
+    /// come with the add right; any other lyrics are an edit
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added_lyrics: Option<String>,
 }
+
+/// The hash an entry keeps of lyrics written with its add.
+pub fn lyrics_hash(l: &StoredLyrics) -> String { hex_of(blake3::hash(&serde_json::to_vec(l).unwrap_or_default()).as_bytes()) }
 
 /// Lyrics, look-ups and the library's settings as stored: the body, and who
 /// wrote it at which record position, folded by the rights as entries are.
@@ -417,7 +424,8 @@ impl Music {
                         // track (same writer and position), come with the add right;
                         // any other is an edit
                         let l = Held { signed: l, ingested: self.position };
-                        let with_add = prev.is_none() && entry.track.lyrics && entry.writer == l.signed.writer && entry.position == l.signed.position;
+                        let with_add = prev.is_none() && entry.added_lyrics.as_deref() == Some(lyrics_hash(&l.signed.body).as_str())
+                            && entry.writer == l.signed.writer && entry.position == l.signed.position;
                         let keep = |r: Rights| r;
                         let narrow: &dyn Fn(Rights) -> Rights = if with_add { &keep } else { &as_edit };
                         if let Some(v) = self.fold_signed(&format!("lyrics {id}"), prev, l, standing, narrow) { self.local.lyrics.insert(id, v); }
@@ -538,7 +546,12 @@ impl Music {
     fn put_json<T: Serialize>(b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> { b.put(name, &serde_json::to_vec(v).map_err(|e| e.to_string())?) }
 
     fn write_entry(&mut self, b: &dyn Blobs, track: Track, trashed: Option<i64>) -> Result<(), String> {
-        let e = Entry { track, trashed, writer: self.me.clone(), position: self.position, freed: false };
+        let added_lyrics = self.local.tracks.get(&track.id).and_then(|t| t.entry.added_lyrics.clone());
+        self.write_entry_with(b, track, trashed, added_lyrics)
+    }
+
+    fn write_entry_with(&mut self, b: &dyn Blobs, track: Track, trashed: Option<i64>, added_lyrics: Option<String>) -> Result<(), String> {
+        let e = Entry { track, trashed, writer: self.me.clone(), position: self.position, freed: false, added_lyrics };
         let id = e.track.id.clone();
         Self::put_json(b, &name(Library::track(&id))?, &e)?;
         self.local.tracks.insert(id, Taken { entry: e, ingested: self.position });
@@ -636,14 +649,16 @@ impl Music {
             t.small = Some(content.clone());
         }
         if let Some(p) = read.cover() { t.art = Some(self.put_art(b, &p.data)?); }
+        let mut added_lyrics = None;
         if t.lyrics {
             let l = self.signed(StoredLyrics { plain: read.lyrics.plain.clone(), synced: read.lyrics.synced.clone() });
+            added_lyrics = Some(lyrics_hash(&l.body));
             Self::put_json(b, &name(Library::lyrics(&id))?, &l)?;
             let h = self.held(l);
             self.local.lyrics.insert(id.clone(), h);
         }
         self.local.prints.insert(fp, content);
-        self.write_entry(b, t, None)?;
+        self.write_entry_with(b, t, None, added_lyrics)?;
         Ok(id)
     }
 
@@ -758,6 +773,9 @@ impl Music {
     pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
         Self::writable(b)?;
         if !self.may_free() { return Err("only an owner empties Trash".into()); }
+        // nothing is destroyed on a stale view of the access record
+        let stale_view = |m: &Music| matches!(m.lib, access::Library::Shared(_)) && now.saturating_sub(m.record_seen) > RECORD_LAG;
+        if stale_view(self) { return Err("Music is catching up with the organisation's record; try again in a moment".into()); }
         let days = i64::from(TRASH_DAYS) * 86_400;
         let gone: Vec<Entry> = self.local.tracks.values().filter(|t| !t.entry.freed && t.entry.trashed.is_some_and(|at| at + days <= now)).map(|t| t.entry.clone()).collect();
         for e in &gone {
@@ -769,6 +787,8 @@ impl Music {
         }
         self.save()?;
         self.refresh(b, mine, standing, now)?;
+        // bytes go only after an up-to-date read of every entry
+        if self.stale || stale_view(self) { return Err("Music is catching up with the organisation's record; try again in a moment".into()); }
         let gone: Vec<Track> = gone.into_iter().map(|e| e.track).collect();
         for t in &gone {
             if self.refers(&t.original) { continue; }
