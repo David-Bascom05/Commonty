@@ -232,6 +232,79 @@ pub fn unshift(moov: &mut [u8], ml: u64) -> bool {
     i64::try_from(ml).ok().and_then(|d| shift(moov, -d)).is_some()
 }
 
+/// A kept form read by range: `read(at, len)` gives exactly those bytes or
+/// an error.
+pub type ReadAt<'a> = dyn FnMut(u64, u64) -> Result<Vec<u8>, String> + 'a;
+
+/// Where a streamable kept body (`Faststart`, past its 8-byte prefix) holds
+/// its original's bytes: the moved index at `s`, `l` long, and the original
+/// index's place `ms`. The original's index itself is held, put back.
+pub struct Layout {
+    s: u64,
+    l: u64,
+    ms: u64,
+    len: u64,
+    moov: Vec<u8>,
+}
+
+/// A streamable kept body's layout, from its prefix, the headers of the
+/// boxes before its index, and the index: never its media. `body_len` is
+/// the body's length with its prefix.
+pub fn layout(read: &mut ReadAt, body_len: u64) -> Result<Layout, String> {
+    let bad = || "a damaged streamable video".to_string();
+    let ms = u64::from_be_bytes(read(0, 8)?.try_into().map_err(|_| bad())?);
+    let len = body_len.checked_sub(8).ok_or_else(bad)?;
+    let mut at = 0u64;
+    for _ in 0..MOST_BOXES {
+        if at.checked_add(8).is_none_or(|e| e > len) { return Err(bad()); }
+        let h = read(8 + at, 8)?;
+        let size32 = u32::from_be_bytes(h.get(..4).ok_or_else(bad)?.try_into().map_err(|_| bad())?);
+        let moov = h.get(4..8) == Some(b"moov".as_slice());
+        let n = match size32 {
+            0 => return Err(bad()),
+            // the index is never moved with a 64-bit size (`Faststart`)
+            1 if moov => return Err(bad()),
+            1 => u64::from_be_bytes(read(8 + at + 8, 8)?.try_into().map_err(|_| bad())?),
+            n => u64::from(n),
+        };
+        if n < 8 || at.checked_add(n).is_none_or(|e| e > len) { return Err(bad()); }
+        if moov {
+            if n > 256 << 20 || ms < at || ms > len - n { return Err(bad()); }
+            let mut index = read(8 + at, n)?;
+            if !unshift(&mut index, n) { return Err(bad()); }
+            return Ok(Layout { s: at, l: n, ms, len, moov: index });
+        }
+        at += n;
+    }
+    Err(bad())
+}
+
+impl Layout {
+    /// The original's length.
+    pub fn len(&self) -> u64 { self.len }
+
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    /// The original's bytes `start..end` (within its length): each part read
+    /// from where the kept body holds it, the index from memory.
+    pub fn read(&self, read: &mut ReadAt, start: u64, end: u64) -> Result<Vec<u8>, String> {
+        let (s, l, ms) = (self.s, self.l, self.ms);
+        let mut out = Vec::with_capacity(usize::try_from(end.saturating_sub(start)).unwrap_or(0));
+        let part = |from: u64, to: u64, out: &mut Vec<u8>, at: &mut dyn FnMut(u64, u64) -> Result<Vec<u8>, String>| -> Result<(), String> {
+            let (a, b) = (start.max(from), end.min(to));
+            if a < b { out.extend_from_slice(&at(a, b - a)?); }
+            Ok(())
+        };
+        // before the moved index, as it was; then the media the index
+        // stood after; then the index; then what followed it
+        part(0, s, &mut out, &mut |a, n| read(8 + a, n))?;
+        part(s, ms, &mut out, &mut |a, n| read(8 + l + a, n))?;
+        part(ms, ms + l, &mut out, &mut |a, n| Ok(self.moov[(a - ms) as usize..(a - ms + n) as usize].to_vec()))?;
+        part(ms + l, self.len, &mut out, &mut |a, n| read(8 + a, n))?;
+        Ok(out)
+    }
+}
+
 pub struct Faststart;
 
 impl Codec for Faststart {
