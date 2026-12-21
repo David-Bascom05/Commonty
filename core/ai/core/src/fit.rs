@@ -208,11 +208,9 @@ pub fn place(hw: &Hardware, role: Role, m: &Model, f: &ModelFile, context: u32, 
             }
         }
     }
-    if hw.gpus.is_empty() || hw.gpus.iter().all(|g| g.unified) {
-        if mem.total() <= host_budget {
-            let s = speed(0, 0.0, active, hw.ram_bandwidth);
-            return (s >= min_speed).then(|| fit(Place::Cpu, 0, 0, mem.total(), s));
-        }
+    if (hw.gpus.is_empty() || hw.gpus.iter().all(|g| g.unified)) && mem.total() <= host_budget {
+        let s = speed(0, 0.0, active, hw.ram_bandwidth);
+        return (s >= min_speed).then(|| fit(Place::Cpu, 0, 0, mem.total(), s));
     }
     None
 }
@@ -259,7 +257,7 @@ impl From<&Fit> for LoadSpec {
             slots: f.slots,
             gpu_layers: if f.place == Place::Cpu { Some(0) } else { None },
             cpu_moe: if f.place == Place::GpuExpertsInRam { f.cpu_moe } else { 0 },
-            threads: None,
+            threads: 0,
         }
     }
 }

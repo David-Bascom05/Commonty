@@ -99,7 +99,7 @@ pub fn args(c: &Config, fit: &LoadSpec, model: &Path, projector: Option<&Path>) 
     if fit.cpu_moe > 0 {
         a.extend(["--n-cpu-moe".into(), fit.cpu_moe.to_string()]);
     }
-    if let Some(t) = fit.threads.or(c.threads) {
+    if let Some(t) = (fit.threads != 0).then_some(fit.threads).or(c.threads) {
         a.extend(["--threads".into(), t.to_string()]);
     }
     if c.embedding {
@@ -335,6 +335,7 @@ impl Backend for LlamaServer {
                     (json!({ "input": texts, "model": "model" }), "/v1/embeddings")
                 }
                 Job::Speak { .. } => return Err(Error::Unsupported("speech")),
+                Job::Transcribe { .. } => return Err(Error::Unsupported("transcription")),
             }
         };
         let bytes = serde_json::to_vec(&body).map_err(|e| Error::Engine(e.to_string()))?;

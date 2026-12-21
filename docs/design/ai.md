@@ -524,6 +524,19 @@ clear(slot)         drop a slot's cache before another session uses it
   where the quoted passage is, so a box that altered a page is caught by
   the member (Threats).
 
+### The connector library
+
+David's decisions (2026-12-21): the app never shows what does not exist or
+work yet, so the Connectors page lists only connectors that work today (the
+Commonty services above); MCP, running code, images and skills stay hidden
+until each works. External connectors work like a library: a browsable
+catalogue of connectors the member adds, as if installing from a library.
+Each entry states what it can access and where its data may go, and the
+member's per-connector route choice (the table below) applies to it like
+to a Commonty service. An entry is data (name, what it reaches, the routes
+it needs, how it is run), so a new connector, an MCP server for one, is a
+new entry and not new page code. The library lists only entries that work.
+
 ### Your data in chat
 
 The AI app's Connectors page. David (answer 4): per service, the member
@@ -1188,6 +1201,8 @@ Already in the tree, no new code:
 5. `voprf`: the anonymous tokens addresses.md chose for compute; in the
    tree today through `opaque-ke`. AI uses it directly (the users Worker
    and the box), the same version, no second scheme.
+   David approved using it directly (2026-12-21), for part 2's allowance
+   tokens.
 6. `ssh-key`, `ed25519-dalek`, `sha2`, `hyper` (the loopback endpoint's
    HTTP parsing; in the tree through `reqwest` and `axum`), `ureq` (the
    provider requests, as the app's other HTTPS calls), `libc` and the
@@ -1242,6 +1257,6 @@ Not yet:
   (the second pull request); the agent, its sandboxes and the SDK (the
   third).
 - Voice: hearing and the neural voice come with Dictation's runtime.
-- Connectors to other apps (MCP), running code, making images and skills,
-  shown in the approved design: not built.
+- Connectors to other apps (MCP), running code, making images and skills:
+  not built, and not shown anywhere in the app until each works.
 - Embeddings in the data index; the index is keyword search for now.

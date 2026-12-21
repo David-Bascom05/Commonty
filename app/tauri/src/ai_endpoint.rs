@@ -232,7 +232,9 @@ async fn chat(app: AppHandle, key: openai::AppKey, body: &[u8]) -> Response {
                 _ => None,
             };
             match piece {
-                Some(p) if stream && tx.blocking_send(Ok(p)).is_err() => Flow::Stop,
+                Some(p) if stream => {
+                    if tx.blocking_send(Ok(p)).is_err() { Flow::Stop } else { Flow::Go }
+                }
                 _ => Flow::Go,
             }
         });
