@@ -122,6 +122,10 @@ pub struct Device {
     pub(crate) key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
+    /// calls that found the client out on the network and waited for it
+    /// (`client_inner`): what the end-to-end tests hold Photos and Movies to
+    #[cfg(test)]
+    pub(crate) client_waits: std::sync::atomic::AtomicUsize,
 }
 
 impl Inner {
@@ -217,6 +221,8 @@ impl Device {
             key_gone: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
+            #[cfg(test)]
+            client_waits: Default::default(),
         }
     }
 
@@ -955,6 +961,10 @@ impl Device {
             inner.writers += 1;
         }
         let counted = inner.away;
+        #[cfg(test)]
+        if counted {
+            self.client_waits.fetch_add(1, Ordering::SeqCst);
+        }
         while inner.away && self.locking.load(Ordering::SeqCst) == 0 {
             match wait {
                 None => inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
