@@ -350,6 +350,13 @@ fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
     let open = ask(serde_json::json!({ "do": "open" })).unwrap();
     assert_eq!(open["summary"][0]["month"], 201906, "{open}");
     assert_eq!(open["first"]["entries"][0]["tile"], false);
+    // the unlock's own pass may be under way (hooks.rs, after_unlock): this
+    // one runs once it has ended, so the frames below are this call's
+    let began = std::time::Instant::now();
+    while crate::photos_mend::mending_now(&laptop.dir) {
+        assert!(began.elapsed() < std::time::Duration::from_secs(120), "the unlock's mending never ended");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     laptop.photos_mend();
     let open = ask(serde_json::json!({ "do": "open" })).unwrap();
     let token = open["token"].as_str().unwrap().to_string();

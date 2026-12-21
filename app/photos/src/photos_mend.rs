@@ -12,11 +12,19 @@ use crate::prelude::*;
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 // one pass at a time on this computer
-static MENDING: AtomicBool = AtomicBool::new(false);
+// the libraries being mended now, by device folder: one pass at a time each
+fn mending() -> &'static std::sync::Mutex<HashSet<std::path::PathBuf>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<HashSet<std::path::PathBuf>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// Whether a pass over the library of the device in `dir` is under way
+pub fn mending_now(dir: &std::path::Path) -> bool {
+    mending().lock().unwrap_or_else(|e| e.into_inner()).contains(dir)
+}
 // entries read between pauses, and the pause: the window's own reads and
 // changes go between
 const BATCH: usize = 16;
@@ -29,9 +37,9 @@ const TRIED: &str = "frames-tried";
 const RAW_TRIED: &str = "raw-tried";
 const RAW_READER: &str = "raw reader 1";
 
-struct Done;
+struct Done(std::path::PathBuf);
 impl Drop for Done {
-    fn drop(&mut self) { MENDING.store(false, Ordering::SeqCst); }
+    fn drop(&mut self) { mending().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0); }
 }
 
 /// What photos_mend.rs adds to the device (an extension: the device itself is commonty-app-device's)
@@ -43,8 +51,8 @@ pub trait PhotosMendExt {
 impl PhotosMendExt for Device {
     fn photos_mend(&self) {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
-        if MENDING.swap(true, Ordering::SeqCst) { return; }
-        let _done = Done;
+        if !mending().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone()) { return; }
+        let _done = Done(self.dir.clone());
         let Ok(p) = crate::photos::library_of(self) else { return };
         let b = crate::photos::Store(self);
         // dates first: a frame's tiles go into the month it then shows under

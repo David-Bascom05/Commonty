@@ -138,6 +138,7 @@ crate::photos_import: pub trait PhotosImportExt :: fn photos_resume(&self)
 crate::photos_import: pub trait PhotosImportExt :: fn photos_send_one(&self, f: Found) -> Result<(), String>
 crate::photos_mend: impl Drop for Done
 crate::photos_mend: impl PhotosMendExt for Device
+crate::photos_mend: pub fn mending_now(dir: &std::path::Path) -> bool
 crate::photos_mend: pub trait PhotosMendExt
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend(&self)
 crate::photos_mend: pub trait PhotosMendExt :: fn photos_mend_raw(&self, p: &std::sync::RwLock<commonty_photos_store::Photos>, b: &crate::photos::Store) -> bool
