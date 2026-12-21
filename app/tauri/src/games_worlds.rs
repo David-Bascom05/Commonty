@@ -262,7 +262,9 @@ impl Games {
         Ok(())
     }
 
-    /// A kept world written to `to` on this device
+    /// A kept world written to `to` on this device (desktop: Android has no
+    /// save dialog to pick `to` with, commands.rs)
+    #[cfg(not(target_os = "android"))]
     pub fn download(&self, src: &dyn Source, id: &str, a: &Value, to: &std::path::Path) -> Result<Value, String> {
         self.known(src, id)?;
         let from = a["from"].as_str().unwrap_or(id);
