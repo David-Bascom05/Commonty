@@ -1,0 +1,159 @@
+//! Reading storage without waiting (docs/design/storage.md, Reading on the
+//! device). Reads run on a read copy of the client (storage's
+//! `Client::read_copy`), never on the client itself and never holding the
+//! device's state: the sync and the uploader keep the client as long as they
+//! like and no screen waits. A new copy replaces the last after every change
+//! the device finishes, and before the client goes out, so a read is always
+//! as new as the last change finished, never older. A copy costs a pointer
+//! to the catalog; the catalog itself is copied only when the client next
+//! changes it while a read still holds the old one. Files saved while the client is
+//! out wait in the device's inbox, sealed to the account, and are read back
+//! from memory here until the client takes them in.
+use commonty_storage::client::Client;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Mail's index and filter (commonty-app-mail names them by these)
+pub const MAIL_INDEX: &str = "mail/index.json";
+pub const MAIL_FILTER: &str = "mail/filter.json";
+
+/// Folders whose small files (storage's KEEP_FILE_MAX) stay on this device
+/// once read: what screens draw from. Never library files.
+pub const KEPT: &[&str] = &[
+    commonty_app_core::apps::FOLDER,
+    MAIL_INDEX,
+    MAIL_FILTER,
+    "photos/state",
+    "photos/settings",
+    "movies/state",
+    "movies/trash",
+    "movies/prefs",
+];
+
+/// The files a save may leave in the inbox while a sync has the client:
+/// plain state a screen keeps (what is shown, preferences), whose loss in a
+/// crash costs nothing but the change itself. Never keys, counters, grants
+/// or records of who may do what: those go into the catalog before they
+/// count (`Device::save_file`)
+pub const DEFERRABLE: &[&str] = &["photos/settings", "movies/prefs", commonty_app_core::apps::FILE, commonty_app_core::apps::ORDER_FILE];
+
+pub fn deferrable(name: &str) -> bool {
+    DEFERRABLE.contains(&name)
+}
+
+/// The window's names for the services a changed file belongs to (app.js,
+/// `commonty-changed`)
+pub fn services_of(name: &str) -> Vec<&'static str> {
+    if name.starts_with("photos/") {
+        vec!["photos", "home"]
+    } else if name.starts_with("movies/") {
+        vec!["movies", "home"]
+    } else if name.starts_with("mail/") {
+        vec!["mail"]
+    } else if name.starts_with("git/") {
+        vec!["git"]
+    } else if name.starts_with(commonty_app_core::apps::FOLDER) {
+        vec!["home", "settings"]
+    } else {
+        vec!["files", "home"]
+    }
+}
+
+/// The largest file `Device::save_file` takes for a service's store while a
+/// sync has the client (it is held in memory until taken in)
+pub const SAVE_FILE_MAX: usize = 1 << 20;
+
+/// The most a read the window asked for waits on the boxes
+pub const READ_DEADLINE: Duration = Duration::from_secs(15);
+/// The most a change waits for the client while a sync has it
+pub const WRITE_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub struct Views {
+    inner: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    // the newest read copy, and the sitting it was made in
+    view: Option<(u64, Arc<Client>)>,
+    // files saved into the inbox while the client was out, by name
+    written: HashMap<String, Arc<Vec<u8>>>,
+}
+
+fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Views {
+    /// The client changed, came back, or was just opened, in sitting
+    /// `epoch`: its copy from now on. Called with the device's state held,
+    /// so copies come in order: a newer one never gives way to an older one.
+    pub fn changed(&self, c: &Client, epoch: u64) {
+        let copy = Arc::new(c.read_copy());
+        guard(&self.inner).view = Some((epoch, copy));
+    }
+
+    /// The copy of sitting `epoch`, None while there is none (locked)
+    pub fn take(&self, epoch: u64) -> Option<Arc<Client>> {
+        guard(&self.inner).view.as_ref().filter(|(e, _)| *e == epoch).map(|(_, c)| c.clone())
+    }
+
+    /// A file saved into the inbox while the client is out: read back from here
+    pub fn wrote(&self, name: &str, bytes: Vec<u8>) {
+        guard(&self.inner).written.insert(name.to_string(), Arc::new(bytes));
+    }
+
+    pub fn written(&self, name: &str) -> Option<Arc<Vec<u8>>> {
+        guard(&self.inner).written.get(name).cloned()
+    }
+
+    pub fn any_written(&self) -> bool {
+        !guard(&self.inner).written.is_empty()
+    }
+
+    /// The client took the inbox in: its files are the client's now
+    pub fn taken_in(&self) {
+        guard(&self.inner).written.clear();
+    }
+
+    /// Locked: every copy and every file read back goes, with their keys
+    pub fn forget(&self) {
+        let mut s = guard(&self.inner);
+        s.view = None;
+        s.written.clear();
+    }
+
+    #[cfg(test)]
+    pub fn has_view(&self) -> bool {
+        guard(&self.inner).view.is_some()
+    }
+}
+
+/// The window told which services changed (app.js, `commonty-changed`)
+pub fn tell(app: &tauri::AppHandle, services: &[&str]) {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let list = services.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
+        let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-changed', {{ detail: {{ services: [{list}] }} }}));"));
+    }
+}
+
+/// `f` on another thread, waited for at most `deadline`: past it the window
+/// is told the boxes did not answer, and the read finishes on its own (it
+/// holds only its copy of the client, nothing the device waits on)
+pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("storage-read".into())
+        .spawn(move || {
+            let _ = tx.send(f());
+        })
+        .map_err(|e| e.to_string())?;
+    match rx.recv_timeout(deadline) {
+        Ok(r) => r,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!("the boxes did not answer within {} seconds", deadline.as_secs())),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("the read stopped".into()),
+    }
+}

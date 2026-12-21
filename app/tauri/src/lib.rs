@@ -440,6 +440,12 @@ pub fn run() {
                 if synced {
                     new_mail(&handle, &device);
                 }
+                // what a sync (this one, or the one after an unlock) changed:
+                // each screen showing it reads it again, from the device
+                let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
+                if !changed.is_empty() {
+                    reads::tell(&handle, &changed);
+                }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop
                 if device.with_client(|_| Ok(())).is_ok() && (control::ci_due(device::now()) || synced) {

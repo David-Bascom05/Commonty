@@ -100,6 +100,12 @@ pub fn safe(dir: PathBuf) -> commonty_photos_store::cache::Safe {
 /// and where a plan cannot read it, the client's own way.
 pub fn read(device: &Device, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
     device.session().ok_or("locked")?;
+    // saved while a sync had the client, not taken in yet (reads.rs)
+    if let Some(b) = device.views.written(name) {
+        let from = (offset as usize).min(b.len());
+        let to = from.saturating_add(len.min(usize::MAX as u64) as usize).min(b.len());
+        return Ok(b[from..to].to_vec());
+    }
     if let Some(p) = get_now(device, name) {
         if let Ok(b) = p.range(offset, len) { return Ok(b); }
         changed(&device.dir, name);

@@ -22,6 +22,7 @@ pub mod ownership;
 pub mod plans;
 pub mod played;
 pub mod privnet;
+pub mod reads;
 pub mod shared;
 pub mod signin;
 

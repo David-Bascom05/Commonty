@@ -154,9 +154,15 @@ pub struct Store<'a>(pub &'a Device);
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
+    // a small file by Device::save_file (plain screen state into the inbox
+    // while a sync runs, anything else into the client), larger ones as the
+    // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+        if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
+            return self.0.save_file(name, bytes);
+        }
+        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
@@ -168,7 +174,7 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
@@ -198,16 +204,16 @@ impl<'a> Sending<'a> {
     // one bundle up through the upload steps, the client held only between them
     fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> {
         let p = up.prepare().map_err(|e| e.to_string())?;
-        if !self.d.with_client_mut(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
+        if !self.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
         p.send().map_err(|e| e.to_string())?;
-        for w in self.d.with_client_mut(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
+        for w in self.d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
         Ok(())
     }
 
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.aborts.aborted();
-            let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) });
+            let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
         }
     }
 
@@ -249,7 +255,7 @@ impl Blobs for Sending<'_> {
                 n += k;
             }
             if n == 0 { return Ok(()); }
-            let up = self.d.with_client_mut(|c| c.direct_add(d, &buf[..n]).map_err(|e| e.to_string()))?;
+            let up = self.d.with_client_mut_bg(|c| c.direct_add(d, &buf[..n]).map_err(|e| e.to_string()))?;
             if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
         })();
         drop(g);
@@ -262,20 +268,20 @@ impl Blobs for Sending<'_> {
         // a session given up since the last: what was stored before it is
         // not on the boxes, and a later session is given up with it
         if !self.aborts.clean() {
-            if let Some(d) = session { let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) }); }
+            if let Some(d) = session { let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) }); }
             self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err("a send to the boxes stopped part way".into());
         }
         let Some(mut d) = session else { return Ok(()) };
-        let last = self.d.with_client_mut(|c| Ok(c.direct_last(&mut d)))?;
+        let last = self.d.with_client_mut_bg(|c| Ok(c.direct_last(&mut d)))?;
         if let Some(up) = last {
             if let Err(e) = self.send(up) {
                 self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
-                let _ = self.d.with_client_mut(|c| { c.direct_abort(d); Ok(()) });
+                let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
                 return Err(e);
             }
         }
-        self.d.with_client_mut(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
+        self.d.with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
     }
 }
 

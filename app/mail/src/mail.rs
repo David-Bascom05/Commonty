@@ -36,8 +36,8 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub const INDEX: &str = "mail/index.json";
-pub const FILTER: &str = "mail/filter.json";
+pub const INDEX: &str = commonty_app_device::reads::MAIL_INDEX;
+pub const FILTER: &str = commonty_app_device::reads::MAIL_FILTER;
 
 pub enum Sent {
     // delivered; why the sender's copy was not kept, if it was not
