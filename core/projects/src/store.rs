@@ -309,14 +309,11 @@ impl Team {
 
     fn touched(&mut self, key: &Key) {
         self.version += 1;
-        match key.entity {
-            Entity::Issue => {
-                if key.field == "parent" || key.field == "deleted" || key.field == "created" {
-                    self.parents.replace(None);
-                }
-                self.materialize(&key.id.clone());
+        if key.entity == Entity::Issue {
+            if key.field == "parent" || key.field == "deleted" || key.field == "created" {
+                self.parents.replace(None);
             }
-            _ => {}
+            self.materialize(&key.id.clone());
         }
     }
 
