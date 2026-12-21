@@ -5396,6 +5396,7 @@ impl Client {
         // the owner's word on where pieces are kept, before boxes act on it
         self.sign_keeps();
         let owner = self.signers();
+        let quiet = repair::Quiet::open(&self.dir, "repair-quiet", 1);
         let mut total = repair::Report::default();
         // rounds until quiet: a returning box learns in one round what it missed,
         // and drops its stale copies in the next
@@ -5413,6 +5414,7 @@ impl Client {
                             throttle: self.throttle.as_ref(),
                             now,
                             full: repair::FullCheck::ALWAYS,
+                            quiet: &quiet,
                         },
                     ));
                 }
@@ -5439,6 +5441,7 @@ impl Client {
         self.sign_keeps();
         // a rebuild no box asked for this time is done or no longer due
         self.throttle.forget_unasked(now);
+        quiet.save(now)?;
         self.refresh_stripes();
         self.save()?;
         Ok(total)

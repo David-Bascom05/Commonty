@@ -497,6 +497,90 @@ pub struct Helpers<'a> {
     pub now: u64,
     // which of the box's own pieces this round reads in full
     pub full: FullCheck,
+    // how long each holder has not served its piece
+    pub quiet: &'a Quiet,
+}
+
+// When each holder (place, piece) first failed to serve its piece. A box that
+// stays up and answers everything else but never that one piece is silent for
+// that piece alone, and the piece is rebuilt once that silence passes the
+// deadline. Kept on disk, so a restart does not start the clocks again.
+pub struct Quiet {
+    file: Option<(std::path::PathBuf, String)>,
+    scale: u64,
+    // holder -> (first unanswered, last unanswered), in the caller's clock
+    since: Mutex<BTreeMap<String, (u64, u64)>>,
+    dirty: std::sync::atomic::AtomicBool,
+}
+
+// a holder not asked about for this long has gone (rebuilt elsewhere, or its
+// stripe deleted): its clock is dropped
+const QUIET_FORGOTTEN: u64 = 4 * WEEK;
+const QUIET_MAX_FILE: u64 = 16 << 20;
+
+impl Default for Quiet {
+    fn default() -> Self {
+        Quiet::new(None, 1)
+    }
+}
+
+impl Quiet {
+    fn new(file: Option<(std::path::PathBuf, String)>, scale: u64) -> Quiet {
+        Quiet { file, scale: scale.max(1), since: Mutex::new(BTreeMap::new()), dirty: false.into() }
+    }
+
+    // the clocks kept in `dir`/`name`; an unreadable file starts them again
+    pub fn open(dir: &std::path::Path, name: &str, scale: u64) -> Quiet {
+        use std::io::Read;
+        let q = Quiet::new(Some((dir.to_path_buf(), name.to_string())), scale);
+        let mut bytes = Vec::new();
+        let read = std::fs::File::open(dir.join(name))
+            .and_then(|f| f.take(QUIET_MAX_FILE + 1).read_to_end(&mut bytes));
+        if read.is_ok() && bytes.len() as u64 <= QUIET_MAX_FILE {
+            if let Ok(m) = serde_json::from_slice::<BTreeMap<String, (u64, u64)>>(&bytes) {
+                *q.since.lock().unwrap_or_else(|e| e.into_inner()) = m;
+            }
+        }
+        q
+    }
+
+    fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
+        format!("{}/{}/{}/{piece}", hex(owner), place, stripe_name(&st.bundle, st.k, st.m))
+    }
+
+    // the holder did not serve its piece now: how long it has not, counted
+    // from the first time
+    fn unanswered(&self, key: String, now: u64) -> u64 {
+        let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        let e = m.entry(key).or_insert((now, now));
+        e.1 = now.max(e.1);
+        self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        now.saturating_sub(e.0).saturating_mul(self.scale)
+    }
+
+    // the holder answered for its piece (it serves it, or said it is gone)
+    fn answered(&self, key: &str) {
+        let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        if m.remove(key).is_some() {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    // writes the clocks down if they changed
+    pub fn save(&self, now: u64) -> std::io::Result<()> {
+        let Some((dir, name)) = &self.file else { return Ok(()) };
+        if !self.dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        let bytes = {
+            let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+            m.retain(|_, (_, last)| now.saturating_sub(*last).saturating_mul(self.scale) < QUIET_FORGOTTEN);
+            serde_json::to_vec(&*m).map_err(std::io::Error::other)?
+        };
+        crate::boxes::atomic_write(dir, name, &bytes, None).inspect_err(|_| {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        })
+    }
 }
 
 // A box reads each of its own pieces in full once every `every` seconds, each
@@ -705,7 +789,7 @@ fn run_box_names(
     fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
     h: &Helpers, names: &[String],
 ) -> Report {
-    let (arbiter, now) = (h.arbiter, h.now);
+    let (arbiter, now, quiet) = (h.arbiter, h.now, h.quiet);
     let mut report = Report::default();
     let Some(mine) = fleet.stores[me].clone() else {
         return report;
@@ -827,14 +911,19 @@ fn run_box_names(
                     } else {
                         header_state(s.as_ref(), &st, h.piece as u32)
                     };
+                    // a box that answers for everything but this piece is
+                    // silent for this piece: its own clock, which the box
+                    // being up does not stop
+                    let key = Quiet::key(&owner.owner, h.place, &st, h.piece as u32);
+                    let silent_for = match present {
+                        Some(true) => { quiet.answered(&key); 0 }
+                        Some(false) => { quiet.answered(&key); LOST }
+                        None => silence(h.place).max(quiet.unanswered(key, now)),
+                    };
                     Seen {
                         holder: *h,
                         alive: present == Some(true),
-                        silent_for: match present {
-                            Some(true) => 0,
-                            Some(false) => LOST,
-                            None => silence(h.place),
-                        },
+                        silent_for,
                     }
                 }
                 None => Seen {

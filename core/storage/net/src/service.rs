@@ -175,6 +175,8 @@ pub struct Repairer {
     // the relay this box offers, when it runs one (relay_check)
     pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>,
     seen: Mutex<HashMap<u64, u64>>,
+    // how long each holder has not served its piece (repair::Quiet)
+    quiet: commonty_storage::repair::Quiet,
     // each place's box name, and where the Worker last said each box is
     names: Vec<String>,
     located: Mutex<HashMap<u64, (String, String)>>,
@@ -317,6 +319,7 @@ impl Repairer {
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
             seen: Mutex::new(HashMap::new()),
+            quiet: commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale),
             names,
             located: Mutex::new(HashMap::new()),
             relay: std::sync::OnceLock::new(),
@@ -764,6 +767,7 @@ impl Repairer {
                 throttle: &self.throttle,
                 now: t,
                 full,
+                quiet: &self.quiet,
             };
             let space = Fleet {
                 places: fleet.places.clone(),
@@ -806,6 +810,9 @@ impl Repairer {
             scan.failed = false;
         } else { r.waiting += 1; }
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        if let Err(e) = self.quiet.save(t) {
+            eprintln!("repair holder clocks not durable: {e}"); r.waiting += 1;
+        }
         if let Ok(bytes) = serde_json::to_vec(scan) {
             if let Err(e) = commonty_storage::boxes::atomic_write(self.cfg.state(), "repair-scan.json", &bytes, None) {
                 eprintln!("repair scan progress not durable: {e}"); r.waiting += 1; r.scrub_pending = true;
