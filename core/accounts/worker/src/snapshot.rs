@@ -103,7 +103,7 @@ pub fn from_json(v: &Value) -> Option<Access> {
         // a snapshot from before hidden apps hides none
         hidden: match v.get("hidden") {
             None => 0,
-            Some(h) => u8::try_from(h.as_u64()?).ok().filter(|h| *h < 1 << crate::orgs::HIDEABLE.len())?,
+            Some(h) => u8::try_from(h.as_u64()?).ok().filter(|h| u32::from(*h) < 1u32 << crate::orgs::HIDEABLE.len())?,
         },
     };
     let teams = v["teams"]

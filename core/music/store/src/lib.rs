@@ -23,7 +23,7 @@ use commonty_music_core::access::{self, Rung};
 use commonty_music_core::entry::{Track, TrackRef};
 use commonty_music_core::history::{self, Play};
 use commonty_music_core::names::{self, Kind, Library, Personal};
-use commonty_music_core::rights::{self, Action, Standing, Version};
+use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
 use commonty_photos_core::{fingerprint, kept};
 use commonty_photos_store::cache::{Disk, Memory};
@@ -76,7 +76,27 @@ pub struct Entry {
     pub trashed: Option<i64>,
     pub writer: String,
     pub position: u64,
+    /// freed from Trash by an owner: the entry's last version, kept so no
+    /// device takes a missing object for a removal
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub freed: bool,
 }
+
+/// Lyrics, look-ups and the library's settings as stored: the body, and who
+/// wrote it at which record position, folded by the rights as entries are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signed<T> {
+    pub body: T,
+    pub writer: String,
+    pub position: u64,
+}
+
+/// How long this device's view of the access record may be old and still
+/// fold a shared library's versions (as storage's `LAG` for writing):
+/// storage gives no ingest position of its own yet, so a version's is the
+/// newest position this device knew when it first saw it, and an old view
+/// would take a version as of a stale record.
+pub const RECORD_LAG: i64 = 86_400;
 
 /// Lyrics kept with a track (`music/l/<id>`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,10 +138,17 @@ pub struct Refused {
 const MOST_REFUSED: usize = 1000;
 
 // a version taken, and the record position this device knew when it first
-// saw it (storage gives no ingest position of its own yet)
+// saw it (storage gives no ingest position of its own yet: `RECORD_LAG`)
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Taken {
     entry: Entry,
+    ingested: u64,
+}
+
+// the same for lyrics, look-ups and the settings
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Held<T> {
+    signed: Signed<T>,
     ingested: u64,
 }
 
@@ -177,9 +204,9 @@ struct Local {
     #[serde(default)]
     refused: Vec<Refused>,
     #[serde(default)]
-    details: BTreeMap<String, serde_json::Value>,
+    details: BTreeMap<String, Held<serde_json::Value>>,
     #[serde(default)]
-    lyrics: BTreeMap<String, StoredLyrics>,
+    lyrics: BTreeMap<String, Held<StoredLyrics>>,
     // each object's stamp when last read, the library's and the person's
     #[serde(default)]
     stamps: BTreeMap<String, String>,
@@ -189,7 +216,7 @@ struct Local {
     #[serde(default)]
     prints: BTreeMap<String, String>,
     #[serde(default)]
-    settings: LibrarySettings,
+    settings: Option<Held<LibrarySettings>>,
     #[serde(default)]
     own: Own,
     #[serde(default)]
@@ -239,6 +266,9 @@ pub struct Music {
     lib: access::Library,
     me: String,
     position: u64,
+    // when this device last read the access record (seconds)
+    record_seen: i64,
+    stale: bool,
     standing: Standing,
     local: Local,
     changes: AtomicU64,
@@ -254,12 +284,17 @@ impl Music {
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let standing = Standing { role: None, rung: None, rights: Default::default() };
         Ok(Music { disk, parts, parts_dir, art: Memory::new(64 << 20), blocks: Memory::new(64 << 20), small_sizes: Default::default(), fp_key,
-            space: space.into(), lib, me: me.into(), position: 0, standing, local, changes: AtomicU64::new(0) })
+            space: space.into(), lib, me: me.into(), position: 0, record_seen: i64::MIN, stale: false, standing, local, changes: AtomicU64::new(0) })
     }
 
     /// Where the person stands in a shared library now, at the newest access
-    /// record position this device knows: what its own writes may do.
-    pub fn set_standing(&mut self, position: u64, s: Standing) { self.position = position; self.standing = s; }
+    /// record position this device knows, read at `seen`: what its own
+    /// writes may do, and how fresh its view is for folding others'.
+    pub fn set_standing(&mut self, position: u64, s: Standing, seen: i64) { (self.position, self.standing, self.record_seen) = (position, s, seen); }
+
+    /// The last refresh left a shared library's versions untaken: this
+    /// device's view of the access record is older than `RECORD_LAG`.
+    pub fn stale(&self) -> bool { self.stale }
 
     fn save(&self) -> Result<(), String> {
         self.changes.fetch_add(1, Ordering::SeqCst);
@@ -294,29 +329,29 @@ impl Music {
     /// The library's tracks, Trash left out: what the screens draw, from
     /// this device alone.
     pub fn tracks(&self) -> impl Iterator<Item = &Track> {
-        self.local.tracks.values().filter(|t| t.entry.trashed.is_none()).map(|t| &t.entry.track)
+        self.local.tracks.values().filter(|t| t.entry.trashed.is_none() && !t.entry.freed).map(|t| &t.entry.track)
     }
-    pub fn track(&self, id: &str) -> Option<&Track> { self.local.tracks.get(id).map(|t| &t.entry.track) }
-    pub fn entry(&self, id: &str) -> Option<&Entry> { self.local.tracks.get(id).map(|t| &t.entry) }
+    pub fn track(&self, id: &str) -> Option<&Track> { self.entry(id).map(|e| &e.track) }
+    pub fn entry(&self, id: &str) -> Option<&Entry> { self.local.tracks.get(id).map(|t| &t.entry).filter(|e| !e.freed) }
     /// Albums and artists, grouped on this device.
     pub fn grouped(&self) -> commonty_music_core::group::Grouped { commonty_music_core::group::group(self.tracks()) }
     /// What is in Trash, and since when.
     pub fn trash(&self) -> Vec<(&Track, i64)> {
-        self.local.tracks.values().filter_map(|t| Some((&t.entry.track, t.entry.trashed?))).collect()
+        self.local.tracks.values().filter(|t| !t.entry.freed).filter_map(|t| Some((&t.entry.track, t.entry.trashed?))).collect()
     }
     /// Versions written against the library's rights and not taken, newest last.
     pub fn refused(&self) -> &[Refused] { &self.local.refused }
-    pub fn lyrics(&self, track: &str) -> Option<&StoredLyrics> { self.local.lyrics.get(track) }
-    pub fn details(&self, mbid: &str) -> Option<&serde_json::Value> { self.local.details.get(mbid) }
-    pub fn library_settings(&self) -> &LibrarySettings { &self.local.settings }
+    pub fn lyrics(&self, track: &str) -> Option<&StoredLyrics> { self.local.lyrics.get(track).map(|l| &l.signed.body) }
+    pub fn details(&self, mbid: &str) -> Option<&serde_json::Value> { self.local.details.get(mbid).map(|d| &d.signed.body) }
+    pub fn library_settings(&self) -> LibrarySettings { self.local.settings.as_ref().map(|s| s.signed.body.clone()).unwrap_or_default() }
 
     /// Take the library from storage (what changed since this device last
     /// looked), and the person's own records from theirs. `standing` says
     /// where a writer stood at a record position (the caller folds the
     /// accounts record; the store never reads it).
-    pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine, standing: &dyn Fn(&str, u64) -> Standing) -> Result<(), String> {
+    pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine, standing: &dyn Fn(&str, u64) -> Standing, now: i64) -> Result<(), String> {
         let f = Self::fetch(self.snapshot(), b, mine)?;
-        self.apply(f, standing)?;
+        self.apply(f, standing, now)?;
         Ok(())
     }
 
@@ -351,43 +386,63 @@ impl Music {
     }
 
     /// What `fetch` read, taken in. False, and nothing taken, when this
-    /// device changed the library since: the caller reads again.
-    pub fn apply(&mut self, f: Fetched, standing: &dyn Fn(&str, u64) -> Standing) -> Result<bool, String> {
+    /// device changed the library since: the caller reads again. A shared
+    /// library's versions are folded only with a fresh view of the access
+    /// record (`RECORD_LAG`); else the last good state stays (`stale`). An
+    /// object merely missing from storage keeps its last good version: only
+    /// a signed tombstone removes.
+    pub fn apply(&mut self, f: Fetched, standing: &dyn Fn(&str, u64) -> Standing, now: i64) -> Result<bool, String> {
         if f.from.changes != self.changes.load(Ordering::SeqCst) { return Ok(false); }
-        let mut seen = BTreeSet::new();
-        for (n, stamp) in f.tracks {
-            let Some((_, id)) = Library::parse(&n) else { continue };
-            let id = id.to_string();
-            seen.insert(id.clone());
-            if let Some(bytes) = f.got.get(&n) {
-                if let Ok(e) = serde_json::from_slice::<Entry>(bytes) {
+        self.stale = matches!(self.lib, access::Library::Shared(_)) && now.saturating_sub(self.record_seen) > RECORD_LAG;
+        if !self.stale {
+            for (n, stamp) in f.tracks {
+                let Some((_, id)) = Library::parse(&n) else { continue };
+                let id = id.to_string();
+                if let Some(e) = f.got.get(&n).and_then(|b| serde_json::from_slice::<Entry>(b).ok()) {
                     if e.track.id == id && names::ok_content(&e.track.original) { self.take(&id, e, standing); }
                 }
+                self.local.stamps.insert(n, stamp);
             }
-            self.local.stamps.insert(n, stamp);
-        }
-        self.local.tracks.retain(|k, _| seen.contains(k));
-        let mut seen = BTreeSet::new();
-        for (n, stamp) in f.lyrics {
-            let Some((_, id)) = Library::parse(&n) else { continue };
-            seen.insert(id.to_string());
-            if let Some(l) = f.got.get(&n).and_then(|b| serde_json::from_slice::<StoredLyrics>(b).ok()) {
-                if l.plain.as_ref().map_or(0, String::len) <= tags::MAX_LYRICS && l.synced.len() <= commonty_music_core::lyrics::MAX_LINES {
-                    self.local.lyrics.insert(id.to_string(), l);
+            let as_edit = |r: Rights| Rights { add: r.edit.clone(), edit: r.edit.clone(), delete: r.edit };
+            for (n, stamp) in f.lyrics {
+                let Some((_, id)) = Library::parse(&n) else { continue };
+                let id = id.to_string();
+                // lyrics come with a track this device took; read again later otherwise
+                let Some(entry) = self.local.tracks.get(&id).map(|t| t.entry.clone()) else { continue };
+                if let Some(l) = f.got.get(&n).and_then(|b| serde_json::from_slice::<Signed<StoredLyrics>>(b).ok()) {
+                    let fits = l.body.plain.as_ref().map_or(0, String::len) <= tags::MAX_LYRICS && l.body.synced.len() <= commonty_music_core::lyrics::MAX_LINES;
+                    if fits && !entry.freed {
+                        let prev = self.local.lyrics.get(&id).cloned();
+                        // the file's own lyrics, written by the add that brought the
+                        // track (same writer and position), come with the add right;
+                        // any other is an edit
+                        let l = Held { signed: l, ingested: self.position };
+                        let with_add = prev.is_none() && entry.track.lyrics && entry.writer == l.signed.writer && entry.position == l.signed.position;
+                        let keep = |r: Rights| r;
+                        let narrow: &dyn Fn(Rights) -> Rights = if with_add { &keep } else { &as_edit };
+                        if let Some(v) = self.fold_signed(&format!("lyrics {id}"), prev, l, standing, narrow) { self.local.lyrics.insert(id, v); }
+                    }
                 }
+                self.local.stamps.insert(n, stamp);
             }
-            self.local.stamps.insert(n, stamp);
+            for (n, stamp) in f.details {
+                let Some((_, id)) = Library::parse(&n) else { continue };
+                let id = id.to_string();
+                if let Some(d) = f.got.get(&n).and_then(|b| serde_json::from_slice::<Signed<serde_json::Value>>(b).ok()) {
+                    let d = Held { signed: d, ingested: self.position };
+                    let prev = self.local.details.get(&id).cloned();
+                    if let Some(v) = self.fold_signed(&format!("details {id}"), prev, d, standing, &as_edit) { self.local.details.insert(id, v); }
+                }
+                self.local.stamps.insert(n, stamp);
+            }
+            // the library's settings: owners and admins only
+            let managers = |_: Rights| Rights { add: rights::Holders::Managers, edit: rights::Holders::Managers, delete: rights::Holders::Managers };
+            if let Some(s) = f.settings.and_then(|b| serde_json::from_slice::<Signed<LibrarySettings>>(&b).ok()) {
+                let s = Held { signed: s, ingested: self.position };
+                let prev = self.local.settings.clone();
+                if let Some(v) = self.fold_signed("settings", prev, s, standing, &managers) { self.local.settings = Some(v); }
+            }
         }
-        self.local.lyrics.retain(|k, _| seen.contains(k));
-        let mut seen = BTreeSet::new();
-        for (n, stamp) in f.details {
-            let Some((_, id)) = Library::parse(&n) else { continue };
-            seen.insert(id.to_string());
-            if let Some(d) = f.got.get(&n).and_then(|b| serde_json::from_slice(b).ok()) { self.local.details.insert(id.to_string(), d); }
-            self.local.stamps.insert(n, stamp);
-        }
-        self.local.details.retain(|k, _| seen.contains(k));
-        if let Some(s) = f.settings.and_then(|b| serde_json::from_slice(&b).ok()) { self.local.settings = s; }
         for (n, stamp, bytes) in f.mine {
             self.take_own(&n, &bytes);
             self.local.mine_stamps.insert(n, stamp);
@@ -396,22 +451,53 @@ impl Music {
         Ok(true)
     }
 
-    // A changed entry, folded on what this device took before by the rights
-    // every device applies (rights::fold): a refused version leaves the
-    // last taken one, and is named
-    fn take(&mut self, id: &str, e: Entry, standing: &dyn Fn(&str, u64) -> Standing) {
-        let prev = self.local.tracks.get(id).cloned();
-        if prev.as_ref().is_some_and(|p| p.entry == e) { return; }
-        let ingested = self.position;
-        let as_version = |t: &Taken| Version { writer: t.entry.writer.clone(), position: t.entry.position, trashed: t.entry.trashed.is_some(), body: t.clone() };
-        let new = Taken { entry: e, ingested };
-        let versions: Vec<Version<Taken>> = prev.iter().map(as_version).chain([as_version(&new)]).collect();
-        let folded = rights::fold(&self.lib, &versions, standing);
-        for i in folded.ignored {
-            self.local.refused.push(Refused { track: id.into(), writer: i.writer, position: i.position, action: i.action });
-        }
+    fn refuse(&mut self, track: &str, writer: String, position: u64, action: Action) {
+        self.local.refused.push(Refused { track: track.into(), writer, position, action });
         let over = self.local.refused.len().saturating_sub(MOST_REFUSED);
         self.local.refused.drain(..over);
+    }
+
+    // A signed object other than an entry, folded on the last taken one,
+    // with the rights `narrow` makes of the space's (an Edit for lyrics and
+    // look-ups, owners and admins for the settings)
+    fn fold_signed<T: Clone + PartialEq>(&mut self, what: &str, prev: Option<Held<T>>, new: Held<T>, standing: &dyn Fn(&str, u64) -> Standing,
+        narrow: &dyn Fn(Rights) -> Rights) -> Option<Held<T>> {
+        if prev.as_ref().is_some_and(|p| p.signed == new.signed) { return prev; }
+        let as_version = |x: &Held<T>| Version { writer: x.signed.writer.clone(), position: x.signed.position, ingested: x.ingested, trashed: false, body: x.clone() };
+        let versions: Vec<Version<Held<T>>> = prev.iter().map(as_version).chain([as_version(&new)]).collect();
+        let narrowed = |w: &str, at: u64| { let mut st = standing(w, at); st.rights = narrow(st.rights); st };
+        let folded = rights::fold(&self.lib, &versions, narrowed);
+        for i in folded.ignored { self.refuse(what, i.writer, i.position, i.action); }
+        folded.current.map(|v| v.body)
+    }
+
+    // A changed entry, folded on what this device took before by the rights
+    // every device applies (rights::fold): a refused version leaves the
+    // last taken one, and is named. A tombstone (`freed`) is taken only from
+    // an owner, as freeing is; after it, nothing more of that id
+    fn take(&mut self, id: &str, e: Entry, standing: &dyn Fn(&str, u64) -> Standing) {
+        let prev = self.local.tracks.get(id).cloned();
+        if prev.as_ref().is_some_and(|p| p.entry == e || p.entry.freed) { return; }
+        let new = Taken { entry: e, ingested: self.position };
+        if new.entry.freed {
+            let (at, floor) = (new.entry.position, prev.as_ref().map_or(0, |p| p.entry.position));
+            let owner = match &self.lib {
+                access::Library::Personal(o) => *o == new.entry.writer,
+                access::Library::Shared(_) => at <= new.ingested && at >= floor
+                    && [at, new.ingested].iter().all(|p| standing(&new.entry.writer, *p).rung == Some(Rung::Owner)),
+            };
+            if owner {
+                self.local.tracks.insert(id.into(), new);
+                self.local.lyrics.remove(id);
+            } else {
+                self.refuse(id, new.entry.writer, new.entry.position, Action::Trash);
+            }
+            return;
+        }
+        let as_version = |t: &Taken| Version { writer: t.entry.writer.clone(), position: t.entry.position, ingested: t.ingested, trashed: t.entry.trashed.is_some(), body: t.clone() };
+        let versions: Vec<Version<Taken>> = prev.iter().map(as_version).chain([as_version(&new)]).collect();
+        let folded = rights::fold(&self.lib, &versions, standing);
+        for i in folded.ignored { self.refuse(id, i.writer, i.position, i.action); }
         match folded.current {
             Some(v) => { self.local.tracks.insert(id.into(), v.body); }
             None => { self.local.tracks.remove(id); }
@@ -434,8 +520,8 @@ impl Music {
                     own.marks.insert(space.into(), merged);
                 }
             }
-        } else if n.starts_with("music/p/h/") {
-            let ok = n["music/p/h/".len()..].split_once('/').and_then(|(d, m)| Personal::history(d, m)).is_some_and(|p| p.as_str() == n);
+        } else if let Some(rest) = n.strip_prefix("music/p/h/") {
+            let ok = rest.split_once('/').and_then(|(d, m)| Personal::history(d, m)).is_some_and(|p| p.as_str() == n);
             if let (true, Some(lines)) = (ok, history::decode(bytes)) {
                 let merged = history::merge(own.history.get(n).map_or(&[][..], Vec::as_slice), &lines);
                 own.history.insert(n.into(), merged);
@@ -452,14 +538,17 @@ impl Music {
     fn put_json<T: Serialize>(b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> { b.put(name, &serde_json::to_vec(v).map_err(|e| e.to_string())?) }
 
     fn write_entry(&mut self, b: &dyn Blobs, track: Track, trashed: Option<i64>) -> Result<(), String> {
-        let e = Entry { track, trashed, writer: self.me.clone(), position: self.position };
+        let e = Entry { track, trashed, writer: self.me.clone(), position: self.position, freed: false };
         let id = e.track.id.clone();
         Self::put_json(b, &name(Library::track(&id))?, &e)?;
         self.local.tracks.insert(id, Taken { entry: e, ingested: self.position });
         self.save()
     }
 
-    fn refers(&self, content: &str) -> bool { self.local.tracks.values().any(|t| t.entry.track.original == content) }
+    fn refers(&self, content: &str) -> bool { self.local.tracks.values().any(|t| !t.entry.freed && t.entry.track.original == content) }
+
+    fn signed<T>(&self, body: T) -> Signed<T> { Signed { body, writer: self.me.clone(), position: self.position } }
+    fn held<T>(&self, signed: Signed<T>) -> Held<T> { Held { signed, ingested: self.position } }
 
     /// A picture into the library, named by a keyed hash of its bytes (the
     /// same cover once per album; a name a box learns nothing from), and
@@ -542,15 +631,16 @@ impl Music {
         let id = random_id()?;
         let mut t = Track::from_read(&id, &content, len, read, now);
         t.edited = edited;
-        if let Some(small) = small.filter(|_| self.local.settings.small_copies) {
+        if let Some(small) = small.filter(|_| self.library_settings().small_copies) {
             self.put_small_object(b, &content, small)?;
             t.small = Some(content.clone());
         }
         if let Some(p) = read.cover() { t.art = Some(self.put_art(b, &p.data)?); }
         if t.lyrics {
-            let l = StoredLyrics { plain: read.lyrics.plain.clone(), synced: read.lyrics.synced.clone() };
+            let l = self.signed(StoredLyrics { plain: read.lyrics.plain.clone(), synced: read.lyrics.synced.clone() });
             Self::put_json(b, &name(Library::lyrics(&id))?, &l)?;
-            self.local.lyrics.insert(id.clone(), l);
+            let h = self.held(l);
+            self.local.lyrics.insert(id.clone(), h);
         }
         self.local.prints.insert(fp, content);
         self.write_entry(b, t, None)?;
@@ -580,7 +670,7 @@ impl Music {
     pub fn set_small(&mut self, b: &dyn Blobs, track: &str, small: &dyn Fn() -> std::io::Result<Box<dyn Read>>) -> Result<(), String> {
         Self::writable(b)?;
         self.may(Action::Edit)?;
-        let mut t = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        let mut t = self.entry(track).cloned().ok_or("no such track")?;
         self.put_small_object(b, &t.track.original, small)?;
         t.track.small = Some(t.track.original.clone());
         self.write_entry(b, t.track, t.trashed)
@@ -591,7 +681,7 @@ impl Music {
     pub fn edit(&mut self, b: &dyn Blobs, track: &str, f: impl FnOnce(&mut Track)) -> Result<(), String> {
         Self::writable(b)?;
         self.may(Action::Edit)?;
-        let e = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        let e = self.entry(track).cloned().ok_or("no such track")?;
         let mut t = e.track.clone();
         f(&mut t);
         (t.id, t.original, t.size) = (e.track.id, e.track.original, e.track.size);
@@ -603,9 +693,11 @@ impl Music {
         Self::writable(b)?;
         self.may(Action::Edit)?;
         if l.plain.as_ref().map_or(0, String::len) > tags::MAX_LYRICS { return Err("lyrics too long".into()); }
-        let e = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        let e = self.entry(track).cloned().ok_or("no such track")?;
+        let l = self.signed(l);
         Self::put_json(b, &name(Library::lyrics(track))?, &l)?;
-        self.local.lyrics.insert(track.into(), l);
+        let h = self.held(l);
+        self.local.lyrics.insert(track.into(), h);
         if !e.track.lyrics {
             let mut t = e.track;
             t.lyrics = true;
@@ -618,17 +710,25 @@ impl Music {
     pub fn set_details(&mut self, b: &dyn Blobs, mbid: &str, d: serde_json::Value) -> Result<(), String> {
         Self::writable(b)?;
         self.may(Action::Edit)?;
+        let d = self.signed(d);
         Self::put_json(b, &name(Library::looked_up(mbid))?, &d)?;
-        self.local.details.insert(mbid.into(), d);
+        let h = self.held(d);
+        self.local.details.insert(mbid.into(), h);
         self.save()
     }
 
-    /// The library's settings (an admin's, as editing is).
+    /// The library's settings: owners and admins only.
     pub fn set_library_settings(&mut self, b: &dyn Blobs, s: LibrarySettings) -> Result<(), String> {
         Self::writable(b)?;
-        self.may(Action::Edit)?;
+        let manager = match &self.lib {
+            access::Library::Personal(o) => *o == self.me,
+            access::Library::Shared(_) => matches!(self.standing.role, Some(rights::Role::Owner | rights::Role::Admin)) && self.standing.rung >= Some(Rung::Write),
+        };
+        if !manager { return Err("only owners and admins change the library's settings".into()); }
+        let s = self.signed(s);
         Self::put_json(b, Library::settings().as_str(), &s)?;
-        self.local.settings = s;
+        let h = self.held(s);
+        self.local.settings = Some(h);
         self.save()
     }
 
@@ -636,7 +736,7 @@ impl Music {
     pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String> {
         Self::writable(b)?;
         self.may(Action::Trash)?;
-        let e = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        let e = self.entry(track).cloned().ok_or("no such track")?;
         if e.trashed.is_some() { return Ok(()); }
         self.write_entry(b, e.track, Some(now))
     }
@@ -644,28 +744,32 @@ impl Music {
     pub fn restore(&mut self, b: &dyn Blobs, track: &str) -> Result<(), String> {
         Self::writable(b)?;
         self.may(Action::Restore)?;
-        let e = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        let e = self.entry(track).cloned().ok_or("no such track")?;
         if e.trashed.is_none() { return Ok(()); }
         self.write_entry(b, e.track, None)
     }
 
     /// The freeing pass (as Movies' and Photos'): tracks whose time in Trash
-    /// is up leave the library with their lyrics; an original and its small
-    /// copy go only when, read again from storage, no entry refers to them.
-    /// Owner only in a shared library, as all shared content.
+    /// is up leave the library with their lyrics, each entry's last version
+    /// a signed tombstone (`freed`) so no device reads a missing object as a
+    /// removal; an original and its small copy go only when, read again from
+    /// storage, no entry refers to them. Owner only in a shared library, as
+    /// all shared content.
     pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
         Self::writable(b)?;
         if !self.may_free() { return Err("only an owner empties Trash".into()); }
         let days = i64::from(TRASH_DAYS) * 86_400;
-        let gone: Vec<Track> = self.local.tracks.values().filter(|t| t.entry.trashed.is_some_and(|at| at + days <= now)).map(|t| t.entry.track.clone()).collect();
-        for t in &gone {
-            if t.lyrics { b.delete(&name(Library::lyrics(&t.id))?)?; }
-            b.delete(&name(Library::track(&t.id))?)?;
-            self.local.tracks.remove(&t.id);
-            self.local.lyrics.remove(&t.id);
+        let gone: Vec<Entry> = self.local.tracks.values().filter(|t| !t.entry.freed && t.entry.trashed.is_some_and(|at| at + days <= now)).map(|t| t.entry.clone()).collect();
+        for e in &gone {
+            if e.track.lyrics { b.delete(&name(Library::lyrics(&e.track.id))?)?; }
+            let tomb = Entry { writer: self.me.clone(), position: self.position, freed: true, ..e.clone() };
+            Self::put_json(b, &name(Library::track(&e.track.id))?, &tomb)?;
+            self.local.tracks.insert(e.track.id.clone(), Taken { entry: tomb, ingested: self.position });
+            self.local.lyrics.remove(&e.track.id);
         }
         self.save()?;
-        self.refresh(b, mine, standing)?;
+        self.refresh(b, mine, standing, now)?;
+        let gone: Vec<Track> = gone.into_iter().map(|e| e.track).collect();
         for t in &gone {
             if self.refers(&t.original) { continue; }
             let small = name(Library::small(&t.original))?;
