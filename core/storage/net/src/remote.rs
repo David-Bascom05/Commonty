@@ -6,7 +6,8 @@ use commonty_storage::keys::KeySigner;
 use commonty_storage::{piece, spot};
 use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::relay_budget::{RelayBudget, Urgency};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -138,7 +139,22 @@ pub struct RemoteStore {
     disk: u64,
     // the transport, for Net routes
     link: Option<Arc<crate::link::Link>>,
+    // the Cloudflare relay's budget this store counts against (this
+    // process's for a relay over https unless one is given: one over plain
+    // http is a stand-in of ours, a test's or a local Worker, which bills
+    // nobody), and how urgent its requests are (relay_budget.rs)
+    budget: Option<Arc<RelayBudget>>,
+    urgency: Urgency,
+    // when the routes before a preferred relay were last tried again
+    probed: AtomicU64,
+    // how long this box is left alone through the relay after the relay
+    // refused or failed for it alone (its mailbox spent, not connected)
+    box_backoff: crate::backoff::Backoff,
 }
+
+// a relay preferred since the last answer: the routes before it are tried
+// again this often, so a box found directly again leaves the relay
+pub const PROBE_EVERY: u64 = 60;
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -168,7 +184,23 @@ impl RemoteStore {
             direct: Mutex::new(HashMap::new()),
             disk: 0,
             link: None,
+            budget: None,
+            urgency: crate::relay_budget::default_urgency(),
+            probed: AtomicU64::new(0),
+            box_backoff: crate::backoff::Backoff::new(),
         }
+    }
+
+    // counted against `budget` instead of this process's
+    pub fn with_budget(mut self, budget: Arc<RelayBudget>) -> RemoteStore {
+        self.budget = Some(budget);
+        self
+    }
+
+    // how urgent its relay requests are (relay_budget::Urgency)
+    pub fn urgency(mut self, urgency: Urgency) -> RemoteStore {
+        self.urgency = urgency;
+        self
     }
 
     // the same box, asking one of its other disks
@@ -243,14 +275,56 @@ impl RemoteStore {
         Ok(answer)
     }
 
+    // Through the Cloudflare relay, within the budget: a refusal here sends
+    // nothing; a refusal or failure from the Worker stops the relay a while.
+    // A refusal either way is WouldBlock: the box was not asked
     fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
+        let url = route.url(&self.key);
+        let budget = match &self.budget {
+            Some(b) => Some(b.clone()),
+            None if url.starts_with("https://") => Some(crate::relay_budget::global()),
+            None => None,
+        };
+        let urgency = crate::relay_budget::effective(self.urgency);
+        if let Some(b) = &budget {
+            if let Some(wait) = self.box_backoff.waiting(now()) {
+                return Err(crate::relay_budget::refusal(wait));
+            }
+            b.take(urgency, now()).map_err(crate::relay_budget::refusal)?;
+        }
         let mut resp = self
             .agent
-            .post(&route.url(&self.key))
+            .post(&url)
             .header("content-type", "application/octet-stream")
+            .header(crate::relay_budget::URGENT_HEADER, if urgency == Urgency::Urgent { "1" } else { "0" })
             .send(frame)
             .map_err(other)?;
         let status = resp.status().as_u16();
+        // Who the refusal is about. This box alone (its mailbox spent for
+        // everyone or for this node, or the box not connected or not
+        // answering): only this store waits. This node (its own caps at the
+        // Worker, or the fleet quiet) or the Worker failing: every relay
+        // request of the process waits. Either wait is the Retry-After at
+        // most backoff::CAP (half an hour), however long it says.
+        if let Some(b) = &budget {
+            b.heard(resp.headers().get(crate::relay_budget::HEADER).and_then(|v| v.to_str().ok()), now());
+            let one_box = resp.headers().get(crate::relay_budget::SPENT_HEADER).is_some() || status == 502 || status == 504;
+            if one_box {
+                let wait = self.box_backoff.failed(now(), crate::backoff::retry_after(&resp));
+                b.answered();
+                if status == 429 {
+                    return Err(crate::relay_budget::refusal(wait));
+                }
+            } else if crate::backoff::backs_off(status) {
+                let wait = b.refused(now(), crate::backoff::retry_after(&resp));
+                if status == 429 {
+                    return Err(crate::relay_budget::refusal(wait));
+                }
+            } else {
+                b.answered();
+                self.box_backoff.ok();
+            }
+        }
         let body = resp
             .body_mut()
             .with_config()
@@ -302,8 +376,19 @@ impl RemoteStore {
             ));
         }
         let small = body.len() < 64 * 1024;
-        let first = self.preferred.load(Ordering::Relaxed);
+        let mut first = self.preferred.load(Ordering::Relaxed);
+        // a preferred relay: the routes before it again now and then
+        if first > 0 && matches!(self.routes.get(first), Some(Route::Relay(_))) {
+            let t = now();
+            if t.saturating_sub(self.probed.load(Ordering::Relaxed)) >= PROBE_EVERY {
+                self.probed.store(t, Ordering::Relaxed);
+                first = 0;
+            }
+        }
         let mut last = io::Error::new(io::ErrorKind::NotConnected, "no route to the box");
+        // the relay held back by its budget: the box was not asked, which
+        // says nothing of it, whatever the other routes said
+        let mut held = None;
         let mut req = Request::new(op, name, a, b, self.key, body);
         req.disk = self.disk;
         for i in 0..self.routes.len() {
@@ -325,16 +410,20 @@ impl RemoteStore {
                     }
                     Err(e) => last = io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
                 },
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => held = Some(e),
                 Err(e) => last = e,
             }
         }
         // no route answered: the box goes behind the others for reads
         // until it answers again (docs/design/storage.md, Reading on the
-        // device, rule 3)
-        if let Some((place, l)) = &self.latency {
-            l.note_failed(*place);
+        // device, rule 3); one the relay's budget held back was not asked,
+        // and keeps its place
+        if held.is_none() {
+            if let Some((place, l)) = &self.latency {
+                l.note_failed(*place);
+            }
         }
-        Err(last)
+        Err(held.unwrap_or(last))
     }
 
     fn ok(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Vec<u8>> {
@@ -615,5 +704,97 @@ mod tests {
         assert_eq!(parse_spec(&s), Some((key, routes)));
         assert_eq!(parse_spec("/srv/box"), None);
         assert_eq!(parse_spec(&format!("net:{}?nope=1", hex(&key))), None);
+    }
+
+    // A relay stand-in answering each request with the next canned answer
+    // for the box its path names, counting requests per box
+    fn canned(answers: Vec<(&'static str, String)>) -> (String, Arc<Mutex<HashMap<String, usize>>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let seen: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
+        let queue = Arc::new(Mutex::new(answers));
+        let (counted, q) = (seen.clone(), queue.clone());
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let (counted, q) = (counted.clone(), q.clone());
+                std::thread::spawn(move || {
+                    let mut r = BufReader::new(s.try_clone().unwrap());
+                    loop {
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let to = line.split_whitespace().nth(1).unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+                        let mut len = 0;
+                        loop {
+                            let mut h = String::new();
+                            r.read_line(&mut h).unwrap();
+                            if h.trim().is_empty() {
+                                break;
+                            }
+                            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                                len = v.trim().parse().unwrap();
+                            }
+                        }
+                        let mut body = vec![0; len];
+                        r.read_exact(&mut body).unwrap();
+                        *counted.lock().unwrap().entry(to.clone()).or_default() += 1;
+                        let mut queue = q.lock().unwrap();
+                        let head = match queue.iter().position(|(k, _)| to.starts_with(k)) {
+                            Some(at) => queue.remove(at).1,
+                            None => "HTTP/1.1 200 OK\r\n".to_string(),
+                        };
+                        let mut w = &s;
+                        write!(w, "{head}content-length: 0\r\n\r\n").unwrap();
+                    }
+                });
+            }
+        });
+        (url, seen)
+    }
+
+    // A refusal about one box (its mailbox spent, or not connected) holds
+    // back that box alone; one about this node (its caps at the Worker, the
+    // fleet quiet) holds back every box; a Retry-After counts half an hour
+    // at most
+    #[test]
+    fn a_refusal_about_one_box_holds_back_that_box_alone() {
+        use crate::relay_budget::{Caps, RelayBudget};
+        let (a, b) = ([0xaa; 32], [0xbb; 32]);
+        let (ha, hb) = (hex(&a), hex(&b));
+        let (url, seen) = canned(vec![
+            ("aa", "HTTP/1.1 429 Too Many\r\nretry-after: 99999999\r\nx-commonty-spent: box\r\n".into()),
+            ("bb", "HTTP/1.1 200 OK\r\n".into()),
+            ("bb", "HTTP/1.1 502 Bad Gateway\r\n".into()),
+            ("aa", "HTTP/1.1 429 Too Many\r\nretry-after: 600\r\n".into()),
+        ]);
+        let budget = Arc::new(RelayBudget::new(Caps { minute: 100, day: 1000 }));
+        let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+        let store = |k: Key| RemoteStore::new(k, signer.clone(), vec![Route::Relay(url.clone())]).with_budget(budget.clone());
+        let (sa, sb) = (store(a), store(b));
+        let n = |k: &str| seen.lock().unwrap().get(k).copied().unwrap_or(0);
+        // box a's mailbox spent: a waits, at most CAP, b goes on
+        let e = sa.free().unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
+        let wait = sa.box_backoff.waiting(now()).unwrap();
+        assert!(wait <= crate::backoff::CAP, "a Retry-After past the cap: {wait}");
+        assert_eq!(sa.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(n(&ha), 1, "a box held back asks the Worker nothing");
+        let _ = sb.free();
+        assert_eq!(n(&hb), 1, "another box goes on");
+        // box b not connected: b alone waits
+        let _ = sb.free();
+        assert_eq!(n(&hb), 2);
+        assert_eq!(sb.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(n(&hb), 2);
+        assert!(budget.take(crate::relay_budget::Urgency::Background, now()).is_ok(), "the node's own budget is not held");
+        // the Worker refusing this node: a third box is held back too
+        let sc = store([0xcc; 32]);
+        sa.box_backoff.ok();
+        assert_eq!(sa.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(n(&ha), 2);
+        assert_eq!(sc.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(n(&hex(&[0xcc; 32])), 0, "every relay request waits when the node itself is refused");
     }
 }

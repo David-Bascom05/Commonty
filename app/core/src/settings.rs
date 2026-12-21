@@ -35,6 +35,14 @@ pub struct Settings {
     /// Developer settings on before the switches: the services it served
     /// then stay on. Changed by the `agent` command, never by `set`
     pub services: Option<Vec<String>>,
+    /// crash reports from this device (docs/design/app.md, Crash reports):
+    /// off until the person turns them on
+    pub crash_reports: bool,
+    /// sent without asking; offered only once a report has been shown
+    pub crash_always: bool,
+    /// a report has been shown to the person, so Always send may be offered.
+    /// Set by the `crash` command, never by `set`
+    pub crash_seen: bool,
 }
 
 /// The services a program may use, each with its switch, in the order
@@ -59,6 +67,9 @@ impl Default for Settings {
             cache_mb: DEFAULT_CACHE_MB,
             previews: Default::default(),
             services: None,
+            crash_reports: false,
+            crash_always: false,
+            crash_seen: false,
         }
     }
 }
@@ -128,6 +139,20 @@ impl Settings {
                 }
                 self.previews.insert(service.clone(), on.as_bool().ok_or("previews are on or off")?);
             }
+            "crashReports" => {
+                self.crash_reports = value.as_bool().ok_or("crash reports are on or off")?;
+                if !self.crash_reports {
+                    self.crash_always = false;
+                }
+            }
+            "crashAlways" => {
+                let on = value.as_bool().ok_or("always send is on or off")?;
+                if on && !(self.crash_reports && self.crash_seen) {
+                    return Err("Always send is offered once you have seen a report".into());
+                }
+                self.crash_always = on;
+            }
+            "crashSeen" => return Err("set when a report is shown".into()),
             _ => return Err(format!("no setting {name:?}")),
         }
         Ok(())
@@ -138,6 +163,26 @@ impl Settings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // docs/design/app.md, Crash reports: off to start with, on a device
+    // with an older settings file too; Always send only after seeing one
+    #[test]
+    fn crash_reports_start_off() {
+        let s = Settings::default();
+        assert!(!s.crash_reports && !s.crash_always && !s.crash_seen);
+        let old = Settings::parse(br#"{"background": true, "idleMinutes": 15}"#);
+        assert!(!old.crash_reports && !old.crash_always);
+        let mut s = Settings::default();
+        assert!(s.set("crashAlways", &json!(true)).is_err(), "never before one is seen");
+        assert!(s.set("crashSeen", &json!(true)).is_err());
+        s.set("crashReports", &json!(true)).unwrap();
+        assert!(s.set("crashAlways", &json!(true)).is_err(), "on, but none seen yet");
+        s.crash_seen = true;
+        s.set("crashAlways", &json!(true)).unwrap();
+        assert!(s.crash_always);
+        s.set("crashReports", &json!(false)).unwrap();
+        assert!(!s.crash_reports && !s.crash_always, "off is off, always too");
+    }
 
     // cli.md: switches start off; a device on before them keeps what it served
     #[test]

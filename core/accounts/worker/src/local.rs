@@ -4,6 +4,7 @@
 // what it would store is kept in memory.
 
 use crate::service::Service;
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +18,9 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64) -> std::io::Result<()> {
+// `stored` is what the Durable Object's storage would hold: written as the
+// answers say, and read back when an answer needs what a cold start lacks
+fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64, stored: &mut BTreeMap<String, String>) -> std::io::Result<()> {
     // the peer as the Worker's CF-Connecting-IP names it
     let source = stream.peer_addr().ok().map(|a| a.ip().to_string());
     let mut reader = BufReader::new(stream.try_clone()?);
@@ -49,17 +52,37 @@ fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64) -> std::i
     };
     let reply = {
         let mut s = service.lock().unwrap_or_else(|e| e.into_inner());
+        let at = now() + ahead.load(Ordering::SeqCst);
         // closed accounts whose time is up expire first, on their own (closing.rs)
-        s.expire_due(now() + ahead.load(Ordering::SeqCst));
-        s.handle_from(
-            source.as_deref(),
-            &method,
-            &path,
-            query.as_deref(),
-            &body,
-            now() + ahead.load(Ordering::SeqCst),
-            &mut rand_core::OsRng,
-        )
+        let expired = s.expire_due(at);
+        for k in &expired.delete {
+            stored.remove(k);
+        }
+        stored.extend(expired.put);
+        let mut reply = s.handle_from(source.as_deref(), &method, &path, query.as_deref(), &body, at, &mut rand_core::OsRng);
+        // as the glue does: what was not loaded is handed back, then asked again
+        for _ in 0..3 {
+            if reply.need.is_empty() && reply.list.is_none() {
+                break;
+            }
+            for k in std::mem::take(&mut reply.need) {
+                s.supply(&k, stored.get(&k).cloned());
+            }
+            if let Some(prefix) = reply.list.take() {
+                let under: Vec<(String, String)> = stored.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| (k.clone(), v.clone())).collect();
+                if prefix == crate::guestbook::ROWS {
+                    s.guestbook_rows(under);
+                } else {
+                    s.supply_list(&prefix, under.into_iter().map(|(k, _)| k).collect());
+                }
+            }
+            reply = s.handle(&method, &path, query.as_deref(), &body, at, &mut rand_core::OsRng);
+        }
+        for k in &reply.writes.delete {
+            stored.remove(k);
+        }
+        stored.extend(std::mem::take(&mut reply.writes.put));
+        reply
     };
     let mut out = stream;
     let headers: String = if path == crate::held::PAGE_PATH {
@@ -102,8 +125,9 @@ pub fn serve_at(listen: &str, service: Arc<Mutex<Service>>) -> std::io::Result<S
 fn serve_with(listener: TcpListener, service: Arc<Mutex<Service>>, ahead: Arc<AtomicU64>) -> std::io::Result<SocketAddr> {
     let addr = listener.local_addr()?;
     std::thread::spawn(move || {
+        let mut stored = BTreeMap::new();
         for stream in listener.incoming().flatten() {
-            if let Err(e) = one(stream, &service, &ahead) {
+            if let Err(e) = one(stream, &service, &ahead, &mut stored) {
                 eprintln!("users (local): {e}");
             }
         }

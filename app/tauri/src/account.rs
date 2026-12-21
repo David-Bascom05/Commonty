@@ -65,6 +65,8 @@ pub enum Pending {
         // the recovery key shown, and the groups of it to type back: kept until
         // the account is made with it, so an error never loses it
         root: Option<Box<(Keys, Vec<u8>)>>,
+        // a guest's link, not a member's invite: its key is the link's
+        guest: bool,
     },
     Joining {
         name: String,
@@ -231,10 +233,11 @@ impl Device {
 
     pub(crate) fn pending_view(&self) -> (Option<Holding>, Option<Joining>) {
         match &*self.pending.lock().unwrap_or_else(|e| e.into_inner()) {
-            Pending::Hold { name, until, .. } if *until > now() => (
+            Pending::Hold { name, until, guest, .. } if *until > now() => (
                 Some(Holding {
                     name: name.clone(),
                     until: *until,
+                    guest: *guest,
                 }),
                 None,
             ),
@@ -248,6 +251,19 @@ impl Device {
             ),
             _ => (None, None),
         }
+    }
+
+    /// This device's account as the fleet's config declares it, if it is
+    /// declared (accounts.md, Declared accounts): it owns no box and keeps
+    /// no more than its declared storage
+    pub(crate) fn declared(&self) -> Option<commonty_accounts_worker::declared::Declared> {
+        let account = self.bound()?.key()?;
+        let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        if st.declared.declared_ever(&account) && st.declared.of(&account).is_none() {
+            // ended: nothing more, as a removed account
+            return None;
+        }
+        st.declared.of(&account).cloned()
     }
 
     /// The account as the checked log last showed it, for the window
@@ -335,6 +351,7 @@ impl Device {
             checkpoint_due: self.with_client(|c| Ok(c.account().checkpoint_due())).unwrap_or(false),
             old_boxes: self.with_client(|c| Ok(c.old_boxes())).unwrap_or_default(),
             admin: st.current_admin(&account),
+            kind: st.declared_kind(&account).map(String::from),
             recovery_check_due: self.recovery_check_due(now()),
             root_ask: st.signin.accounts[i].root_ask.map(|r| commonty_app_core::commands::RootAskView {
                 by: names.iter().find(|(k, _)| *k == r.by).map(|(_, n)| n.clone()).unwrap_or_else(|| "a device".into()),
@@ -389,6 +406,7 @@ impl Device {
                             commonty_accounts_core::policy::Status::Export { deadline, .. } => Some(deadline), _ => None,
                         },
                         purged: matches!(commonty_accounts_core::policy::current(&st.policies, &m.key).status, commonty_accounts_core::policy::Status::Purged { .. }),
+                        kind: st.declared_kind(&m.key).map(String::from),
                     })
                     .collect();
                 Ok(serde_json::json!(members))
@@ -418,6 +436,15 @@ impl Device {
             }
             Admin::MakeMember { key } => {
                 users.make_member(&account, &Speak(me.as_ref()), &hex_key(key)?)?;
+                let _ = self.fresh_state();
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            Admin::RemoveDeclared { key } => {
+                let target = hex_key(key)?;
+                if st.declared.of(&target).is_none() {
+                    return Err("only a declared account is removed this way".into());
+                }
+                users.remove_member(&account, &Speak(me.as_ref()), &target)?;
                 let _ = self.fresh_state();
                 Ok(serde_json::json!({ "ok": true }))
             }
@@ -928,6 +955,7 @@ impl Device {
         crate::movies::keep_keys(&self.dir, &client, inner.lock.epoch());
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
+        crate::computers::keep_key(&self.dir, &client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         let epoch = inner.lock.epoch();
@@ -1069,13 +1097,14 @@ impl Device {
 
     pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {
         // a sign-up that stopped after its keys were made goes on with Create
-        if self.set_up() && !matches!(way, SignIn::Create { .. }) {
+        if self.set_up() && !matches!(way, SignIn::Create { .. } | SignIn::Guest { .. }) {
             return self.sign_in_again(way);
         }
         match way {
             SignIn::Hold { invite, name } => self.hold(invite, name),
             SignIn::Prepare => self.prepare(),
             SignIn::Create { pin, check } => self.create(pin, check),
+            SignIn::Guest { display, pin } => self.guest_create(display, pin),
             SignIn::Join { name, pin } => self.join(name, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
@@ -1108,6 +1137,9 @@ impl Device {
 
     // sign-up, first: the invite's code and the name, held 30 minutes
     fn hold(&self, invite: &str, name: &str) -> Result<Step, String> {
+        if commonty_accounts::codes::is_guest_link(invite) {
+            return self.guest_hold(invite, name);
+        }
         let secret = parse_invite_code(invite)?;
         let ik = invite_key(&secret);
         let users = self.users()?;
@@ -1124,11 +1156,13 @@ impl Device {
             name: name.to_string(),
             until,
             root: None,
+            guest: false,
         };
         Ok(Step {
             holding: Some(Holding {
                 name: name.to_string(),
                 until,
+                guest: false,
             }),
             ..Step::default()
         })
@@ -1138,7 +1172,7 @@ impl Device {
     // often as asked, with the groups to type back
     fn prepare(&self) -> Result<Step, String> {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        let Pending::Hold { until, root, .. } = &mut *pending else {
+        let Pending::Hold { until, root, guest: false, .. } = &mut *pending else {
             return Err("pick a username first: the hold ran out or was never made".into());
         };
         if *until <= now() {
@@ -1168,6 +1202,7 @@ impl Device {
                 name,
                 until,
                 root: Some(made),
+                guest: false,
             } if *until > now() => (secret.clone(), name.clone(), made.0.clone(), made.1.clone()),
             Pending::Hold { root: None, .. } => return Err("show the recovery key first".into()),
             _ => return Err("pick a username first: the hold ran out or was never made".into()),
@@ -1204,6 +1239,7 @@ impl Device {
                 username: name,
                 account: hex::encode(account),
                 joining: false,
+                guest: false,
             },
             transport,
         )?;
@@ -1213,6 +1249,90 @@ impl Device {
             done: true,
             ..Step::default()
         })
+    }
+
+    // a guest's sign-up, first (docs/design/games.md, Guests): the link's
+    // key holds the name, as a member's invite does; an account the device
+    // has already takes the link with Games' Open instead
+    fn guest_hold(&self, link: &str, name: &str) -> Result<Step, String> {
+        let secret = commonty_accounts::codes::parse_guest_link(link)?;
+        let lk = commonty_accounts::codes::guest_key(&secret);
+        let lkp = Speaker::public(&lk);
+        let st = self.fresh_state()?;
+        let names = &st.names;
+        match commonty_accounts_core::log::guest_invite_of(&names.guest_invites, &lkp) {
+            None => return Err(crate::guests::LINK_GONE.into()),
+            Some(i) if names.guest_invites[i].until <= names.now.max(now()) => return Err(crate::guests::LINK_OLD.into()),
+            Some(_) if commonty_accounts_core::log::account_of(&names.accounts, &lkp).is_some() => return Err(crate::guests::LINK_GONE.into()),
+            Some(_) => {}
+        }
+        let until = self.users()?.hold(&lk, name).map_err(crate::guests::plain)?;
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Hold { secret, name: name.to_string(), until, root: None, guest: true };
+        Ok(Step { holding: Some(Holding { name: name.to_string(), until, guest: true }), ..Step::default() })
+    }
+
+    // a guest's sign-up, last: the name claimed with the link's key, which
+    // becomes the account's, this device its one way in, under a root made
+    // here and never shown (a guest has no recovery key: a lost device means
+    // a new link), then the link taken for the server it names: the link
+    // key's proof over the account. Nothing of the link is kept after
+    fn guest_create(&self, display: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
+        let display = display.trim();
+        if !commonty_accounts_guests::valid_name(display) {
+            return Err("a display name is 1 to 40 characters".into());
+        }
+        let (secret, name, root) = {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            let Pending::Hold { secret, name, until, root, guest: true } = &mut *pending else {
+                return Err("open the invite link again: the username's hold ran out".into());
+            };
+            if *until <= now() {
+                return Err("open the invite link again: the username's hold ran out".into());
+            }
+            if root.is_none() {
+                *root = Some(Box::new((Keys::generate().map_err(|e| e.to_string())?, vec![])));
+            }
+            (secret.clone(), name.clone(), root.as_ref().expect("made above").0.clone())
+        };
+        let lk = commonty_accounts::codes::guest_key(&secret);
+        let device = self.device_key(p)?;
+        let transport = device.transport_secret();
+        let users = self.users()?;
+        let st = self.fresh_state()?;
+        let (account, again) = match st.account_named(&name) {
+            Some(a) if rules::find(&st.signin, &a).is_some_and(|i| st.signin.accounts[i].root == root.owner()) => (a, true),
+            _ => (users.sign_up(&lk, &name, root.signer(), &Speak(&device), None).map_err(crate::guests::plain)?, false),
+        };
+        checkpoint("signed-up")?;
+        let proof = commonty_accounts_guests::prove(&commonty_accounts::codes::guest_seed(&secret), &account);
+        let accept = commonty_accounts_worker::guestbook::Act::Accept {
+            token: hex::encode(Speaker::public(&lk)),
+            name: display.to_string(),
+            proof: hex::encode(proof),
+        };
+        match users.guest_step(&account, &Speak(&device), &accept) {
+            Ok(ledger) => {
+                let _ = self.privnet_keeper();
+                self.privnet.set_ledger(&ledger, false)
+            }
+            // taken by an earlier try whose answer was lost: the ledger comes from the box
+            Err(e) if again && e.contains("NoInvite") => {}
+            Err(e) => return Err(crate::guests::plain(e)),
+        }
+        let dir = self.signin_dir();
+        let device = Arc::new(device);
+        let earlier = if dir.join("account").exists() {
+            Client::open_with(&dir, device.clone()).ok().filter(|c| c.account().root() == root.owner())
+        } else {
+            None
+        };
+        let client = match earlier {
+            Some(c) => c,
+            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device).map_err(|e| e.to_string())?,
+        };
+        self.signed_in(client, Bound { username: name, account: hex::encode(account), joining: false, guest: true }, transport)?;
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
+        Ok(Step { done: true, ..Step::default() })
     }
 
     // a new device of an account: its request in the mailbox, a code to show
@@ -1242,6 +1362,7 @@ impl Device {
                 username: name.to_string(),
                 account: hex::encode(account),
                 joining: true,
+                guest: false,
             },
         )?;
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Joining {
@@ -1344,6 +1465,7 @@ impl Device {
                 username: name.to_string(),
                 account: hex::encode(account),
                 joining: false,
+                guest: false,
             },
             transport,
         )?;
@@ -1448,6 +1570,7 @@ impl Device {
                 username: name.to_string(),
                 account: hex::encode(account),
                 joining: false,
+                guest: false,
             },
             transport,
         )?;

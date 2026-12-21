@@ -65,6 +65,8 @@ pub enum Kind {
     CloseAccount,
     RestoreAccount,
     ExpireAccount,
+    // the fleet's signed accounts.json (declared.rs)
+    Declare,
 }
 
 pub const KINDS: &[Kind] = &[
@@ -96,6 +98,7 @@ pub const KINDS: &[Kind] = &[
     Kind::CloseAccount,
     Kind::RestoreAccount,
     Kind::ExpireAccount,
+    Kind::Declare,
 ];
 
 impl Kind {
@@ -135,6 +138,7 @@ impl Kind {
             Kind::CloseAccount => "close-account",
             Kind::RestoreAccount => "restore-account",
             Kind::ExpireAccount => "expire-account",
+            Kind::Declare => "declare",
         }
     }
 
@@ -171,6 +175,7 @@ impl Kind {
             Kind::CloseAccount => 43,
             Kind::RestoreAccount => 44,
             Kind::ExpireAccount => 45,
+            Kind::Declare => 50,
         }
     }
 
@@ -186,6 +191,7 @@ impl Kind {
                 closing::Change::Restore => Kind::RestoreAccount,
                 closing::Change::Expire => Kind::ExpireAccount,
             },
+            Act::Declare(_) => Kind::Declare,
             Act::Names(e) => match &e.action {
                 Action::Claim(_) => Kind::Claim,
                 Action::Rename(_) => Kind::Rename,
@@ -225,6 +231,17 @@ pub enum Act {
     Closing(closing::Entry),
     Names(Entry),
     SignIn(Step),
+    Declare(Declaration),
+}
+
+// fleet/accounts.json as committed: its text, which the release key's SSH
+// signature covers, and what it says. `signer` is the fleet's key, `serial`
+// the file's own
+#[derive(Clone, Debug)]
+pub struct Declaration {
+    pub signer: Key,
+    pub text: String,
+    pub file: crate::declared::File,
 }
 
 impl Act {
@@ -235,6 +252,7 @@ impl Act {
             Act::Closing(e) => e.account,
             Act::Names(e) => e.signer,
             Act::SignIn(s) => s.account,
+            Act::Declare(d) => d.signer,
         }
     }
 
@@ -244,6 +262,7 @@ impl Act {
             Act::Closing(e) => e.seq,
             Act::Names(e) => e.seq,
             Act::SignIn(s) => s.seq,
+            Act::Declare(d) => d.file.serial,
         }
     }
 }
@@ -279,6 +298,9 @@ pub struct Signed {
     // the root's signature of root_bytes, when the root is not the account's key
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_proof: Option<String>,
+    // fleet/accounts.json's text, for declare
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<String>,
     #[serde(default)]
     pub signature: String,
 }
@@ -386,7 +408,21 @@ pub fn to_entry(owner: &Key, kind: Kind, s: &Signed, at: u64) -> Result<Parsed, 
     let mut proofs = Vec::new();
     let mut proven = true;
     if !matches!(kind, Kind::Ban | Kind::ExtendExport | Kind::Purge) { none(&s.policy_time)?; }
+    if kind != Kind::Declare { none(&s.declaration)?; }
     let act = match kind {
+        Kind::Declare => {
+            none(&s.name)?;
+            none(&s.key)?;
+            if s.ssh.is_none() {
+                return Err(Malformed::Signature);
+            }
+            let text = s.declaration.clone().ok_or(Malformed::Action)?;
+            let file = crate::declared::File::parse(&text).map_err(|_| Malformed::Action)?;
+            if signer != *owner || file.fleet != *owner || file.serial != s.seq {
+                return Err(Malformed::Action);
+            }
+            Act::Declare(Declaration { signer, text, file })
+        }
         Kind::Ban | Kind::ExtendExport | Kind::Purge => {
             none(&s.name)?;
             let time = s.policy_time.ok_or(Malformed::Action)?;
@@ -675,6 +711,7 @@ pub fn signed_bytes(owner: &Key, act: &Act, by: &Key) -> Vec<u8> {
     b.extend_from_slice(&act.seq().to_be_bytes());
     b.push(Kind::of(act).tag());
     match act {
+        Act::Declare(d) => b.extend_from_slice(&Sha256::digest(d.text.as_bytes())),
         Act::Policy(e) => {
             b.extend_from_slice(&e.target);
             let time = match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline };
@@ -855,6 +892,7 @@ pub fn request(act: &Act, by: &Key, sig: &Sig) -> Signed {
         ..Signed::default()
     };
     match act {
+        Act::Declare(d) => s.declaration = Some(d.text.clone()),
         Act::Policy(e) => {
             s.key = Some(hex::encode(e.target));
             s.policy_time = Some(match e.change { policy::Change::Ban { at } | policy::Change::Purge { at } => at, policy::Change::Extend { deadline } => deadline });
@@ -964,6 +1002,14 @@ pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
             return p.by == e.account && p.proofs.is_empty() && p.sig == Sig::Ed([0; 64]);
         }
     }
+    // a declaration is the committed file and its signature by a release
+    // key: the fleet's SSH keys, under a namespace of its own
+    if let Act::Declare(d) = &p.act {
+        return match &p.sig {
+            Sig::Ssh(armour) => sshsig::verify(admins, crate::declared::NAMESPACE, d.text.as_bytes(), armour),
+            Sig::Ed(_) => false,
+        };
+    }
     let msg = signed_bytes(owner, &p.act, &p.by);
     match &p.sig {
         Sig::Ed(signature) => ed_ok(&p.by, &msg, signature),
@@ -972,9 +1018,11 @@ pub fn verify(owner: &Key, admins: &[String], p: &Parsed) -> bool {
 }
 
 // The fleet's key never becomes an account, a way in or a root, and is never
-// invited: it signs invites, by an admin key, and nothing else.
+// invited: it signs invites and the fleet's declared accounts, by an admin
+// key, and nothing else.
 fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
     let named: Vec<Key> = match &p.act {
+        Act::Declare(d) => d.file.accounts.iter().map(|a| a.key).collect(),
         Act::Policy(e) => vec![e.target],
         Act::Closing(_) => vec![],
         Act::Names(e) => match &e.action {
@@ -1006,7 +1054,7 @@ fn fleet_key_ok(owner: &Key, p: &Parsed) -> bool {
     {
         return false;
     }
-    let invite = matches!(&p.act, Act::Names(e) if matches!(e.action, Action::Invite(_)));
+    let invite = matches!(&p.act, Act::Names(e) if matches!(e.action, Action::Invite(_))) || matches!(p.act, Act::Declare(_));
     match p.sig {
         Sig::Ssh(_) => invite && p.by == *owner && p.act.signer() == *owner,
         Sig::Ed(_) => p.by != *owner && p.act.signer() != *owner,

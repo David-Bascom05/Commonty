@@ -122,6 +122,10 @@ pub struct Device {
     pub(crate) key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
+    /// calls that found the client out on the network and waited for it
+    /// (`client_inner`): what the end-to-end tests hold Photos and Movies to
+    #[cfg(test)]
+    pub(crate) client_waits: std::sync::atomic::AtomicUsize,
 }
 
 impl Inner {
@@ -217,6 +221,8 @@ impl Device {
             key_gone: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
+            #[cfg(test)]
+            client_waits: Default::default(),
         }
     }
 
@@ -268,6 +274,8 @@ impl Device {
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
         let (holding, joining) = self.pending_view();
+        let guest = self.bound().is_some_and(|b| b.guest);
+        let crash_waiting = crate::crash::waiting(&settings);
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -288,10 +296,12 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::org::ORGANISATIONS,
             developer: cfg!(desktop),
-            apps: commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect(),
+            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
+            guest,
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
+            crash_waiting,
         }
     }
 
@@ -396,6 +406,7 @@ impl Device {
             crate::photos::keep_keys(&self.dir, c, epoch);
             crate::plans::at_unlock(&self.dir, c, epoch);
             crate::movies::keep_keys(&self.dir, c, epoch);
+            crate::computers::keep_key(&self.dir, c, epoch);
         }
         drop(inner);
         // the sitting known at once: reads that never wait go by it
@@ -422,7 +433,9 @@ impl Device {
         // in steps, the client back between them: a change the window asks
         // for waits for one step at most, never the whole of it (reads
         // never wait at all: reads.rs)
+        let limit = self.declared().map(|d| d.storage);
         let reached = self.with_client_away(|client| {
+            client.limit = limit;
             self.learn_boxes(client);
             self.net.connect(client);
             self.net.locate(client);
@@ -634,11 +647,7 @@ impl Device {
             self.changed.lock().unwrap_or_else(|e| e.into_inner()).extend(services);
         }
         std::thread::spawn(move || {
-            for name in after.kept_missing() {
-                if let Err(e) = after.get(&name) {
-                    eprintln!("{name} not kept on this device yet: {e}");
-                }
-            }
+            keep_missing(&after);
         });
     }
 
@@ -711,19 +720,27 @@ impl Device {
         Ok(())
     }
 
+    /// The keeper of the private networks' records, made once with the
+    /// fleet's signers
+    pub(crate) fn privnet_keeper(&self) -> Option<Arc<commonty_network::kept::Keeper>> {
+        let fleet = crate::privnet::control_key();
+        let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
+        self.privnet.keeper(&self.dir, signers)
+    }
+
     /// The private networks after each sync: the keeper made with the
     /// fleet's signers, the guests ledger read when due, what this device
     /// reads offered to its box, and the router on the transport following
     fn privnet_turn(&self, client: &Client) {
-        let fleet = crate::privnet::control_key();
-        let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
-        let Some(keeper) = self.privnet.keeper(&self.dir, signers) else { return };
+        let Some(keeper) = self.privnet_keeper() else { return };
         self.feed.set_keeper(Some(keeper.clone()));
         if let Ok(users) = self.users() {
             // the boxes' copy of the users log, read beside the Worker and
             // alone while it cannot be reached
             users.set_copy(keeper.clone());
-            if self.privnet.ledger_due() {
+            // a guest's ledger comes with its steps and from its box: the
+            // users Worker reads it to members' devices only
+            if self.privnet.ledger_due() && !self.bound().is_some_and(|b| b.guest) {
                 let device = client.device_key();
                 match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device.as_ref()))) {
                     Ok(v) => self.privnet.set_ledger(&v, true),
@@ -749,7 +766,8 @@ impl Device {
             let jitter = inner.synced.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;
             let in_front = self.in_front.load(std::sync::atomic::Ordering::SeqCst);
             let following = self.feed.following().is_some();
-            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter, following).sync {
+            let quiet = commonty_storage_net::relay_budget::quiet_now();
+            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter, following, quiet).sync {
                 return false;
             }
             changed
@@ -760,7 +778,9 @@ impl Device {
         // tried before the client is held: the window waits on no away box
         self.net.probe();
         // the client out while it syncs: the window's status never waits on it
-        let Some(result) = self.sync_steps() else {
+        // background work: through the Cloudflare relay only within its
+        // budget, and not at all while the fleet is quiet (relay_budget.rs)
+        let Some(result) = commonty_storage_net::relay_budget::background(|| self.sync_steps()) else {
             return false;
         };
         {
@@ -796,7 +816,7 @@ impl Device {
         // a signal of shared spaces only leaves this account's own alone
         let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
         if own {
-            let Some(took) = self.with_client_away(|client| client.sync_take()) else {
+            let Some(took) = commonty_storage_net::relay_budget::background(|| self.with_client_away(|client| client.sync_take())) else {
                 return false;
             };
             match took {
@@ -855,6 +875,7 @@ impl Device {
             self.views.forget();
             crate::photos::forget_keys(&self.dir);
             crate::movies::forget_keys(&self.dir);
+            crate::computers::forget_key(&self.dir);
             crate::plans::forget(&self.dir);
             self.feed.stop();
             self.privnet.stop();
@@ -874,6 +895,7 @@ impl Device {
         self.views.forget();
         // where Photos' and Movies' files are, with their keys: gone with the lock
         crate::plans::forget(&self.dir);
+        crate::computers::forget_key(&self.dir);
         let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
@@ -939,6 +961,10 @@ impl Device {
             inner.writers += 1;
         }
         let counted = inner.away;
+        #[cfg(test)]
+        if counted {
+            self.client_waits.fetch_add(1, Ordering::SeqCst);
+        }
         while inner.away && self.locking.load(Ordering::SeqCst) == 0 {
             match wait {
                 None => inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
@@ -1116,6 +1142,10 @@ impl Device {
         if let Some(b) = self.views.written(name) {
             return Ok(b.as_ref().clone());
         }
+        // on this device: read here, no thread and no deadline to wait out
+        if c.is_here(name) {
+            return c.get(name).map_err(|e| e.to_string());
+        }
         let name = name.to_string();
         crate::reads::within(crate::reads::READ_DEADLINE, move || c.get(&name).map_err(|e| e.to_string()))
     }
@@ -1212,6 +1242,8 @@ impl Device {
     /// (accounts.md, Closing an account): every file as it is now, its mail
     /// and photos included, each under its own path. Only while closed
     /// (require_closed): reading is all it does. Returns the folder and how many files.
+    // Android has no folder picker for it yet (commands.rs)
+    #[cfg(not(target_os = "android"))]
     pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String> {
         self.require_closed()?;
         let username = self.bound().map(|b| b.username).unwrap_or_else(|| "account".into());
@@ -1327,7 +1359,7 @@ impl Device {
         self.change_settings(|s| s.services = on)
     }
 
-    fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    pub(crate) fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         change(&mut next);
@@ -1436,6 +1468,23 @@ pub fn leftover_keys(storage: &Path) -> Vec<String> {
         .filter(|f| storage.join(f).exists())
         .map(|f| storage.join(f).display().to_string())
         .collect()
+}
+
+/// The small files screens draw from that are not on the device yet, read
+/// (so kept) on a read copy; stops at once when the device locks (the
+/// copy's sitting is revoked). How many were read
+fn keep_missing(after: &Client) -> usize {
+    let mut read = 0;
+    for name in after.kept_missing() {
+        if after.is_revoked() {
+            break;
+        }
+        match after.get(&name) {
+            Ok(_) => read += 1,
+            Err(e) => eprintln!("{name} not kept on this device yet: {e}"),
+        }
+    }
+    read
 }
 
 #[cfg(test)]
@@ -1923,16 +1972,28 @@ mod tests {
         let d = Arc::new(device(tmp.path()));
         d.unlock(Some("654321")).unwrap();
         d.save_file(".commonty/agent/x", b"3").unwrap();
+        // each file read once first: what a sync holds up, not the disk's
+        // first open (2026-12-21: 208 ms on a Windows runner for four cold
+        // reads, its file scanner on the first open)
+        type Read<'a> = (&'a str, &'a dyn Fn(&Device));
+        let reads: [Read; 4] = [
+            ("things", &|d| assert!(d.things().unwrap().iter().any(|t| t.name == "notes.txt"))),
+            ("notes.txt", &|d| assert_eq!(d.get_file("notes.txt").unwrap(), b"kept")),
+            ("agent/x", &|d| assert_eq!(d.get_file(".commonty/agent/x").unwrap(), b"3")),
+            ("view", &|d| assert_eq!(d.view("notes.txt").map(|_| ()), Ok(()))),
+        ];
+        for (_, read) in &reads {
+            read(&d);
+        }
         let (sync, back) = away_until(&d);
         assert!(d.inner().client.is_none(), "the client is out");
         for _ in 0..50 {
-            let began = std::time::Instant::now();
-            assert!(d.things().unwrap().iter().any(|t| t.name == "notes.txt"));
-            assert_eq!(d.get_file("notes.txt").unwrap(), b"kept");
-            assert_eq!(d.get_file(".commonty/agent/x").unwrap(), b"3");
-            assert_eq!(d.view("notes.txt").map(|_| ()), Ok(()));
-            let took = began.elapsed();
-            assert!(took < std::time::Duration::from_millis(50), "a read took {took:?} during a sync");
+            for (what, read) in &reads {
+                let began = std::time::Instant::now();
+                read(&d);
+                let took = began.elapsed();
+                assert!(took < std::time::Duration::from_millis(50), "reading {what} took {took:?} during a sync");
+            }
         }
         back.wait();
         sync.join().unwrap();
@@ -1946,6 +2007,8 @@ mod tests {
         old_device(tmp.path());
         let d = Arc::new(device(tmp.path()));
         d.unlock(Some("654321")).unwrap();
+        // read once first, as above: the disk's first open is not the upload's
+        assert_eq!(d.get_file("notes.txt").unwrap(), b"kept");
         let (held, release) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
         let (h, r, up) = (held.clone(), release.clone(), d.clone());
         let writer = std::thread::spawn(move || {
@@ -2117,5 +2180,34 @@ mod tests {
         assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
         let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap()).unwrap();
         assert_eq!(reopened.get(counter).unwrap(), b"2", "on the disk before the save returned");
+    }
+
+    // Security review 2026-12-21: a read copy still held when the device
+    // locks (a read under way, the refresh after a sync) is revoked with the
+    // sitting: it decrypts nothing more, even a file on this device, and the
+    // refresh stops before its next file
+    #[test]
+    fn lock_stops_reads_and_the_refresh_under_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let held = d.read_copy().unwrap();
+        assert_eq!(held.get("notes.txt").unwrap(), b"kept");
+        d.lock(Why::Asked);
+        assert!(held.is_revoked());
+        assert!(held.get("notes.txt").is_err(), "a held copy opens nothing after the lock");
+        assert_eq!(keep_missing(&held), 0);
+        // and no accessor yields a key from it
+        assert!(held.ring().gens.is_empty());
+        assert!(held.device_key().unseal(b"sealed").is_err());
+        assert_eq!(held.device_key().sign(b"m"), [0u8; 64]);
+        assert!(held.stores().is_empty());
+        // the next sitting has its own copies, not revoked
+        d.unlock(Some("654321")).unwrap();
+        let fresh = d.read_copy().unwrap();
+        assert!(!fresh.is_revoked());
+        assert_eq!(fresh.get("notes.txt").unwrap(), b"kept");
+        assert!(held.is_revoked(), "the old sitting's copy stays revoked");
     }
 }

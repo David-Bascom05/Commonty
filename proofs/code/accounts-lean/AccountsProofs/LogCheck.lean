@@ -105,13 +105,9 @@ def FoundOK (s : log.Names) (signer : Key) (n : username.Name) (org : Key) : Pro
   Member s signer ∧ Accounts.StandingName (nameBytes n) ∧ ¬ KeyInLog s org ∧
     (∀ a ∈ s.accounts.val, ¬ Holds a n.bytes.val) ∧ foundedBy s.accounts.val signer < 5
 
-/-- A member's guest invite: no admin; a key the log names nowhere; fewer than 20 live guests
-and open guest invites of theirs together, and fewer than 20 guests made in the last 30 days
-(gone ones included) and open guest invites together. -/
-def InviteGuestOK (s : log.Names) (signer k : Key) (t : U64) : Prop :=
-  Member s signer ∧ ¬ KeyInLog s k ∧ guestsOf s signer < 20 ∧
-    openGuests s.guest_invites.val signer t < 20 - guestsOf s signer ∧
-    recentGuests s signer t < 20 ∧ openGuests s.guest_invites.val signer t < 20 - recentGuests s signer t
+/-- A member's guest invite: no admin, no cap; a key the log names nowhere. -/
+def InviteGuestOK (s : log.Names) (signer k : Key) : Prop :=
+  Member s signer ∧ ¬ KeyInLog s k
 
 /-- A guest closes its own account: never the owner, not removed before. -/
 def CloseOK (s : log.Names) (signer : Key) : Prop :=
@@ -132,7 +128,7 @@ def ActionOK (s : log.Names) (e : log.Entry) : Prop :=
   | .Demote k => DemoteOK s e.signer k
   | .Remove k => RemoveOK s e.signer k
   | .Found n k => FoundOK s e.signer n k
-  | .InviteGuest k => InviteGuestOK s e.signer k e.at
+  | .InviteGuest k => InviteGuestOK s e.signer k
   | .Close => CloseOK s e.signer
 
 /-- Fresh: a sequence number above the signer's last, and log time not going back. -/
@@ -854,8 +850,8 @@ theorem log.check_found_spec (s : log.Names) (signer : Key) (n : username.Name) 
       exact fun h => ‹¬ m = true› (hm.2 h.1)
 
 @[step]
-theorem log.check_invite_guest_spec (s : log.Names) (signer k : Key) (t : U64) :
-    log.check_invite_guest s signer k t ⦃ r => r = .Ok () ↔ InviteGuestOK s signer k t ⦄ := by
+theorem log.check_invite_guest_spec (s : log.Names) (signer k : Key) :
+    log.check_invite_guest s signer k ⦃ r => r = .Ok () ↔ InviteGuestOK s signer k ⦄ := by
   unfold log.check_invite_guest InviteGuestOK
   step as ⟨ m, hm ⟩
   split
@@ -863,29 +859,9 @@ theorem log.check_invite_guest_spec (s : log.Names) (signer k : Key) (t : U64) :
     step as ⟨ b1, hb1 ⟩
     split
     · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-      rintro ⟨-, h, -⟩; exact h (hb1.1 ‹_›)
-    · step as ⟨ g, hg ⟩
-      simp only [log.MAX_GUESTS]
-      split
-      · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-        rintro ⟨-, -, h, -⟩; scalar_tac
-      · step as ⟨ o, ho ⟩
-        step as ⟨ d, hd ⟩
-        simp only [Vec.deref_val] at ho
-        split
-        · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-          rintro ⟨-, -, -, h, -⟩; scalar_tac
-        · step as ⟨ r, hr ⟩
-          split
-          · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-            rintro ⟨-, -, -, -, h, -⟩; scalar_tac
-          · step as ⟨ d2, hd2 ⟩
-            split
-            · simp only [WP.spec_ok, reduceCtorEq, false_iff]
-              rintro ⟨-, -, -, -, -, h⟩; scalar_tac
-            · simp only [WP.spec_ok, true_iff]
-              exact ⟨hmem, fun h => ‹¬ b1 = true› (hb1.2 h), by scalar_tac, by scalar_tac,
-                by scalar_tac, by scalar_tac⟩
+      rintro ⟨-, h⟩; exact h (hb1.1 ‹_›)
+    · simp only [WP.spec_ok, true_iff]
+      exact ⟨hmem, fun h => ‹¬ b1 = true› (hb1.2 h)⟩
   · have hnm : ¬ Member s signer := fun h => ‹¬ m = true› (hm.2 h)
     step as ⟨ b0, hb0 ⟩
     split <;> simp only [WP.spec_ok, reduceCtorEq, false_iff] <;>

@@ -173,6 +173,9 @@ struct Draft {
     id: u64,
     upload: String,
     draft: bool,
+    /// published under GitHub's immutable releases: its files can never
+    /// change, nor be added to
+    immutable: bool,
 }
 
 impl Client {
@@ -414,6 +417,7 @@ impl Client {
             id: release["id"].as_u64().context("an id")?,
             upload: upload.split('{').next().unwrap_or(upload).to_string(),
             draft: release["draft"].as_bool().unwrap_or(false),
+            immutable: release["immutable"].as_bool().unwrap_or(false),
         })
     }
 
@@ -485,6 +489,15 @@ impl Client {
                 Some(asset) => todo.push((file, Some(asset.id))),
                 None => todo.push((file, None)),
             }
+        }
+        // published, a release's files stay as they are (the repository has
+        // immutable releases): nothing is replaced or added to it
+        if !release.draft && !todo.is_empty() {
+            let names: Vec<&str> = todo.iter().map(|(f, _)| f.name.as_str()).collect();
+            bail!(
+                "{tag} is published and its files cannot change: it does not have {} as they are here",
+                names.join(", ")
+            );
         }
         // a draft holds only this release's files: an earlier build's go
         if release.draft {
@@ -610,6 +623,12 @@ impl Client {
                 Client::draft(&made.json()?)?
             }
         };
+        // a rolling release (the index, the map) is changed in place: one
+        // made or published while the repository has immutable releases can
+        // never be again (docs/internal/releases.md, Immutable releases)
+        if release.immutable {
+            bail!("the {tag} release is immutable: its files cannot be replaced (docs/internal/releases.md, Immutable releases)");
+        }
         for path in files {
             let file = Local::read(path)?;
             let name = file.name.clone();

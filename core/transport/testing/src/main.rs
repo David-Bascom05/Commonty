@@ -393,6 +393,16 @@ impl commonty_storage_net::removed::RootSource for FileRoots {
 const MEMBER_DEVICE: &str = "50";
 const GUEST: &str = "60";
 const LINK_SECRET: [u8; 32] = [61; 32];
+const GUEST_THING: &str = "games:valheim-1";
+
+// the guests ledger the relay box holds: GUEST reaches GUEST_THING
+struct GuestGranted;
+
+impl commonty_storage_net::relay_gate::GuestLedger for GuestGranted {
+    fn reaches(&self, guest: &[u8; 32], thing: &str) -> Option<bool> {
+        Some(*guest == public(&box_key(GUEST)) && thing == GUEST_THING)
+    }
+}
 
 fn chain() -> commonty_storage::account::Account {
     use commonty_storage::account::{Account, Member};
@@ -428,7 +438,8 @@ fn relay_box(rt: &tokio::runtime::Runtime, a: &[String]) {
     c.bind = vec![([0, 0, 0, 0], PORT).into(), (std::net::Ipv6Addr::UNSPECIFIED, PORT).into()];
     let t = rt.block_on(IrohTransport::bind(c)).unwrap();
     rt.spawn(relay(server.clone(), key.clone(), cf.clone()));
-    let gate = RelayGate::new(boxes, Some(Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FileRoots(members.clone())), 0))));
+    let gate = RelayGate::new(boxes, Some(Arc::new(commonty_storage_net::removed::RootGate::new(Box::new(FileRoots(members.clone())), 0))))
+        .with_guests(Arc::new(GuestGranted));
     let cert = RelayCert::load_or_make(&dir.join("tls")).unwrap();
     let peer_node = NodeKey(peer_key);
     let role = RelayRole::new(
@@ -593,7 +604,7 @@ fn as_guest(rt: &tokio::runtime::Runtime, spec_file: &str) {
     let link = commonty_accounts_guests::link_key(&LINK_SECRET).verifying_key().to_bytes();
     let host = public(&box_key("1"));
     let until = commonty_storage_net::wire::now() + 3600;
-    let thing = "games:valheim-1";
+    let thing = GUEST_THING;
     let pass = GuestPass {
         inviter: chain().encode(),
         thing: thing.into(),

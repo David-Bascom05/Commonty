@@ -35,9 +35,11 @@ pub const COMMANDS: &[&str] = &[
     "movies",
     "apps",
     "games",
+    "guests",
     "network",
     "computers",
     "ai",
+    "crash",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -93,8 +95,11 @@ pub struct Status {
     /// Developer settings is offered: a computer, whose terminal can use the
     /// app (docs/design/agent.md); phones have none
     pub developer: bool,
-    /// the apps this build has (apps::BUILT), for Settings, Apps
+    /// the apps this build has (apps::BUILT), for Settings, Apps; a guest's
+    /// account has Games alone
     pub apps: Vec<String>,
+    /// the account is a guest's (docs/design/games.md, Guests)
+    pub guest: bool,
     /// what this device still has to upload, and why it waits, if it does
     pub uploads: Uploads,
     /// a phone: Settings shows its lock screen's previews
@@ -102,6 +107,9 @@ pub struct Status {
     /// the users service showed two histories, each signed (accounts.md,
     /// Names: copies): why, in words
     pub users_forked: Option<String>,
+    /// crash reports waiting for the person to send or not (crash reports
+    /// on and Always send off; docs/design/app.md, Crash reports)
+    pub crash_waiting: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -148,6 +156,9 @@ pub struct AccountView {
     /// closed with the recovery key (accounts.md, Closing an account): it
     /// only restores or downloads now, until `until`
     pub closed: Option<ClosedView>,
+    /// declared in the fleet's config: "test" (accounts.md, Declared accounts)
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -206,6 +217,8 @@ pub struct WayView {
 pub struct Holding {
     pub name: String,
     pub until: u64,
+    /// held for a guest's link (docs/design/games.md, Guests)
+    pub guest: bool,
 }
 
 /// What a new device shows for a device already in to approve: the code to
@@ -309,6 +322,10 @@ pub enum SignIn {
     /// sign-up, last: the groups typed back, then this device and the
     /// recovery key become the ways in
     Create { pin: Option<Zeroizing<String>>, check: Zeroizing<String> },
+    /// a guest's sign-up, after the link's username is held: a display name
+    /// and this device the one way in; no recovery key, no email, no
+    /// password (docs/design/games.md, Guests), then the server the link is for
+    Guest { display: String, pin: Option<Zeroizing<String>> },
     /// a new device of an account: a code (and QR code) for a device already in
     Join { name: String, pin: Option<Zeroizing<String>> },
     /// whether the device already in approved it yet
@@ -498,6 +515,9 @@ pub enum Admin {
     /// Ban uploads/jobs, revoke fleet participation, retain thirty-day export.
     Remove { key: String },
     ExtendExport { key: String, deadline: u64 },
+    /// a declared (test) account removed at once: its name stays held, it
+    /// acts no more (accounts.md, Declared accounts)
+    RemoveDeclared { key: String },
 }
 
 /// An open invite, for admins
@@ -524,6 +544,9 @@ pub struct Member {
     pub me: bool,
     pub export_deadline: Option<u64>,
     pub purged: bool,
+    /// declared in the fleet's config (accounts.md, Declared accounts): "test"
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -547,7 +570,9 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 29);
+        assert_eq!(COMMANDS.len(), 31);
+        assert!(COMMANDS.contains(&"guests"));
+        assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
         assert!(COMMANDS.contains(&"apps"));

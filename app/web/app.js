@@ -32,6 +32,7 @@ import * as moviesScreens from "./screens/movies/movies.js";
 import * as aiScreens from "./screens/ai/ai.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
+import { askCrash } from "./crash.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -48,7 +49,7 @@ export let status = null;
 // back(), onSearch(text) for a search of its own }
 const screens = {
   login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
-  join: signin.join, pickName: signin.pickName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
+  join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
   locked: signin.locked,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
@@ -58,7 +59,7 @@ const screens = {
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
-  games: games.games, gameServer: games.gameServer,
+  games: games.games, gameServer: games.gameServer, guestServer: games.guestServer,
   ...computerScreens.screens,
   ...imageScreens.screens,
   ...org.screens,
@@ -85,7 +86,7 @@ export function go(name, params = {}) {
   if (screen.frame === "app") {
     const sub = typeof screen.sub === "function" ? screen.sub(params) : screen.sub;
     const space = spaceBar(screen);
-    header.update({ service: screen.service ?? "Commonty", search: screen.search !== false,
+    header.update({ service: screen.service ?? "Commonty", search: screen.search !== false && !status?.guest,
       placeholder: screen.placeholder ?? "",
       name: status?.username ?? "", sub: Boolean(sub), query: params.query ?? "", spaces: space });
   }
@@ -96,6 +97,7 @@ export function go(name, params = {}) {
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
   first?.focus();
+  if (screen.frame === "app") askCrash(invoke, status, toast);
 }
 
 export function here() { return current?.name; }
@@ -188,6 +190,7 @@ export async function refresh() {
   renderBanner();
   offline = Boolean(status.offline);
   renderOffline();
+  if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
 }
 

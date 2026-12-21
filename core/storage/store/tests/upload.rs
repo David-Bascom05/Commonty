@@ -449,3 +449,48 @@ fn no_stripe_is_recorded_before_every_piece_is_on_its_box() {
     assert_eq!(c.reclaim_cache(), 0);
     assert!(dir.path().join("dev/cache").join(commonty_storage::stripe::hex(&bundle)).exists());
 }
+
+// a box that stops answering when the test says: as every box is at an
+// app's start, before any is reached
+struct Away(Arc<MemStore>, Arc<std::sync::atomic::AtomicBool>);
+impl Away {
+    fn check(&self) -> std::io::Result<()> {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::Error::other("not reached"));
+        }
+        Ok(())
+    }
+}
+impl PieceStore for Away {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> { self.check()?; self.0.put(name, bytes) }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.check()?; self.0.get(name) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.check()?; self.0.get_range(name, offset, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.check()?; self.0.exists(name) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.check()?; self.0.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.check()?; self.0.list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.check()?; self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.check()?; self.0.space() }
+}
+
+// 2026-12-20: an app's uploader at its start, no box reached yet, said "no
+// room on the boxes for 3 pieces" with hundreds of GB free on each. Boxes
+// that do not answer are away; only boxes that said they are full have no room
+#[test]
+fn boxes_not_reached_are_away_not_full() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _recovery) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for i in 0..3u64 {
+        let b: Arc<dyn PieceStore> = Arc::new(Away(Arc::new(MemStore::new(1 << 40)), away.clone()));
+        c.attach(100 + i, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b);
+    }
+    c.upload_elsewhere = true;
+    c.put("notes.txt", &data(300_000, 3)).unwrap();
+    c.sync().unwrap();
+    let job = c.take_upload().expect("a sealed bundle");
+    away.store(true, std::sync::atomic::Ordering::SeqCst);
+    let e = job.prepare().err().expect("nowhere to put it").to_string();
+    assert!(!e.contains("no room"), "{e}");
+    assert!(e.contains("none of the 3 boxes answered"), "{e}");
+}

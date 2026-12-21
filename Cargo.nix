@@ -363,6 +363,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-loopback" = rec {
+      packageId = "commonty-loopback";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-loopback";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-mail" = rec {
       packageId = "commonty-mail";
       build = internal.buildRustCrateWithFeatures {
@@ -5028,6 +5038,11 @@ rec {
             target = { target, features }: ("android" == target."os" or null);
           }
           {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
             name = "ndk-context";
             packageId = "ndk-context";
             target = { target, features }: ("android" == target."os" or null);
@@ -5984,6 +5999,10 @@ rec {
             packageId = "commonty-ci-core";
           }
           {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
+          }
+          {
             name = "commonty-control-core";
             packageId = "commonty-control-core";
           }
@@ -6606,6 +6625,64 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-loopback" = rec {
+        crateName = "commonty-loopback";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/loopback; };
+        libName = "commonty_loopback";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha1";
+            packageId = "sha1 0.10.7";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rustls-webpki";
+            packageId = "rustls-webpki";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
+          }
           {
             name = "tempfile";
             packageId = "tempfile";
@@ -7467,6 +7544,10 @@ rec {
             packageId = "windows-sys 0.61.2";
             target = { target, features }: (target."windows" or false);
             features = [ "Win32_Storage_FileSystem" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
           {
             name = "zstd";

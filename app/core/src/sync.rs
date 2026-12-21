@@ -9,6 +9,9 @@ pub const SYNC_EVERY: u64 = 600;
 /// while a box is followed (docs/design/feed.md) signals bring changes, and
 /// a sync on the clock is only the safety net
 pub const SAFETY_EVERY: u64 = 3600;
+/// while the fleet is quiet (past 60% of a day's Cloudflare requests,
+/// docs/internal/cloudflare-budget.md): the clock's sync this seldom
+pub const QUIET_EVERY: u64 = 3 * 3600;
 /// and up to this much more, different each time, so devices do not sync
 /// together
 pub const SYNC_JITTER: u64 = 300;
@@ -37,9 +40,11 @@ pub struct Turn {
 }
 
 /// `following`: the live change feed follows a box, so changes come as
-/// signals and the clock's sync is the hourly safety net only
-pub fn turn(last: u64, now: u64, unlocked: bool, in_front: bool, network_changed: bool, jitter: u64, following: bool) -> Turn {
-    let every = if following { SAFETY_EVERY } else { SYNC_EVERY };
+/// signals and the clock's sync is the hourly safety net only. `quiet`: the
+/// fleet is in its quiet mode, and the clock's sync waits QUIET_EVERY
+#[allow(clippy::too_many_arguments)]
+pub fn turn(last: u64, now: u64, unlocked: bool, in_front: bool, network_changed: bool, jitter: u64, following: bool, quiet: bool) -> Turn {
+    let every = if quiet { QUIET_EVERY } else if following { SAFETY_EVERY } else { SYNC_EVERY };
     Turn { sync: unlocked && in_front && due_every(every, last, now, network_changed, jitter) }
 }
 
@@ -80,15 +85,15 @@ mod tests {
             seed ^= seed << 13;
             seed ^= seed >> 7;
             seed ^= seed << 17;
-            if turn(last, now, true, true, false, seed, false).sync {
+            if turn(last, now, true, true, false, seed, false, false).sync {
                 syncs.push(now);
                 last = now;
             }
         }
         assert!(syncs.windows(2).all(|w| w[1] - w[0] >= 300), "{syncs:?}");
         assert!(syncs.len() <= 24 * 3600 / SYNC_EVERY as usize + 1);
-        assert!(!turn(0, 10_000_000, true, false, false, 0, false).sync, "behind other windows");
-        assert!(!turn(0, 10_000_000, false, true, true, 0, false).sync, "locked");
+        assert!(!turn(0, 10_000_000, true, false, false, 0, false, false).sync, "behind other windows");
+        assert!(!turn(0, 10_000_000, false, true, true, 0, false, false).sync, "locked");
     }
 
     // Following a box: a day of the loop syncs on the clock once an hour at
@@ -99,13 +104,30 @@ mod tests {
         let mut n = 0;
         for i in 0..(24 * 3600 / 15) {
             let now = 1_000_000 + i * 15;
-            if turn(last, now, true, true, false, i, true).sync {
+            if turn(last, now, true, true, false, i, true, false).sync {
                 n += 1;
                 last = now;
             }
         }
         assert!(n <= 25, "{n}");
-        assert!(turn(1_000_000, 1_000_015, true, true, true, 0, true).sync, "a new network");
+        assert!(turn(1_000_000, 1_000_015, true, true, true, 0, true, false).sync, "a new network");
+    }
+
+    // The fleet quiet: a day of the loop syncs on the clock every three
+    // hours at most, and still at once on a new network
+    #[test]
+    fn quiet_the_clock_syncs_every_three_hours() {
+        let mut last = 0;
+        let mut n = 0;
+        for i in 0..(24 * 3600 / 15) {
+            let now = 1_000_000 + i * 15;
+            if turn(last, now, true, true, false, i, false, true).sync {
+                n += 1;
+                last = now;
+            }
+        }
+        assert!(n <= 9, "{n}");
+        assert!(turn(1_000_000, 1_000_015, true, true, true, 0, false, true).sync, "a new network");
     }
 
     #[test]

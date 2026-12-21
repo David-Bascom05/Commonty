@@ -41,3 +41,11 @@ pub const ROWS_PER_COMPUTE_REPORT: u64 = 4;
 /// rolls over: its row written, rewritten when the other kind joins it, and
 /// deleted once sent. Nothing for a hint sent at once
 pub const ROWS_PER_KEPT_HINT: u64 = 3;
+/// A member's game server made (as a computer: its record, the box's
+/// orders, its placement, the metadata, the manifest and the snapshot;
+/// measured: 6)
+pub const ROWS_PER_GAME_CREATE: u64 = 6;
+/// A chip-in given or taken back: the server's record, the manifest and
+/// the snapshot (measured: 3), and the box's orders when it stops the
+/// server
+pub const ROWS_PER_CHIP_IN: u64 = 4;

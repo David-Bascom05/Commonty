@@ -31,8 +31,10 @@
     "allow-movies",
     "allow-apps",
     "allow-games",
+    "allow-guests",
     "allow-network",
     "allow-computers",
-    "allow-ai"
+    "allow-ai",
+    "allow-crash"
   ]
 }
