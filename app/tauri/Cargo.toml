@@ -68,6 +68,7 @@ commonty-storage-net = { path = "../../core/storage/net" }
 commonty-transport = { path = "../../core/transport" }
 # the live change feed (docs/design/feed.md)
 commonty-feed = { path = "../../core/feed" }
+commonty-drive = { path = "../../core/drive" }
 # the private networks (docs/design/compute.md, Networking)
 commonty-network = { path = "../../core/network" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }

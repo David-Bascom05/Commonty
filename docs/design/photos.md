@@ -549,6 +549,9 @@ Storage     sealed bundles until they are Stored on the boxes     no other copy
             and checked there piece by piece, then gone
 WebKit      disk cache                                            cut past 100 MB
 Files, Mail read through storage; nothing kept beside it          none
+Drive       pins ("Keep on this device"), sealed                  small
+            files opened lately (not yet: each system's layer)    Keep recently opened files
+            pinned files (not yet: each system's layer)           the person's choice
 Git         mirrors of the person's own repositories opened here  not capped yet
 ```
 

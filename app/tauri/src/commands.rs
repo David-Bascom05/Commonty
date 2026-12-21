@@ -140,6 +140,7 @@ pub fn set_setting(
     crate::background::apply(&app, &settings);
     // one budget for Photos' and Movies' recent pictures, the map's tiles and Git's copies
     if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); }
+    if name == "driveCacheMb" { crate::drive::recap(&device); }
     Ok(settings)
 }
 
@@ -355,6 +356,14 @@ pub fn games(device: State<'_, Device>, action: serde_json::Value) -> Result<ser
 pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     device.computers(&action)
+}
+
+/// The Files drive (docs/design/files-drive.md): what is kept on this
+/// device, and "Keep on this device" on a file or folder
+#[tauri::command(async)]
+pub fn drive(device: State<'_, Device>, action: crate::drive::Action) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.drive(action)
 }
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that

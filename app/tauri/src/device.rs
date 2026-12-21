@@ -244,12 +244,14 @@ impl Device {
     }
 
     pub fn status(&self) -> Status {
-        let (unlocked, settings) = {
+        let (unlocked, mut settings) = {
             let mut inner = self.inner();
             let why = inner.lock.tick(now());
             self.locked_now(&mut inner, why);
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
+        // "Keep recently opened files" as it is, the default until chosen
+        settings.drive_cache_mb.get_or_insert_with(|| crate::drive::default_mb(self));
         let (holding, joining) = self.pending_view();
         Status {
             set_up: self.set_up(),
@@ -751,6 +753,7 @@ impl Device {
         if locked {
             crate::photos::forget_keys(&self.dir);
             crate::movies::forget_keys(&self.dir);
+            crate::drive::forget(&self.dir);
             crate::plans::forget(&self.dir);
             self.feed.stop();
             self.privnet.stop();
@@ -777,6 +780,7 @@ impl Device {
         self.net.stop_transport(epoch);
         crate::photos::forget(self);
         crate::movies::forget(self);
+        crate::drive::forget(&self.dir);
         // the users service's way for git held this device's key
         commonty_git::order::clear();
         self.locking.fetch_sub(1, Ordering::SeqCst);
@@ -978,8 +982,8 @@ impl Device {
             Ok(c.list()
                 .into_iter()
                 // the inbox's own files show in the inbox, the app's own
-                // settings nowhere
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
+                // settings nowhere: the drive's filter, so both show the same
+                .filter(|l| commonty_drive::tree::shows(&l.name))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,
