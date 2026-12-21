@@ -4544,6 +4544,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
+          }
+          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }

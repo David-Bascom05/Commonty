@@ -1263,6 +1263,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-drive",
  "commonty-feed",
  "commonty-photos-core",
  "commonty-photos-store",

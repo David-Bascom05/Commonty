@@ -32,6 +32,7 @@ pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
 
 const O_ACCMODE: i32 = 0o3;
 const O_TRUNC: i32 = 0o1000;
+const O_EXCL: i32 = 0o200;
 pub(crate) const KEEP: &str = "user.commonty.keep";
 
 /// What the drive shows: the tree, and while unlocked each own file's plan
@@ -572,13 +573,9 @@ impl Fs {
 
     pub fn getattr(&self, ino: u64) -> Res<FileAttr> {
         let k = self.key(ino)?;
-        let mut e = self.entry(&k).ok_or(Errno::ENOENT)?;
-        // a file being written: its size as written so far
-        if let Some(h) = lock(&self.handles).values().find(|h| *lock(&h.key) == k) {
-            if let HBody::Scratch(s) = &*lock(&h.body) {
-                e.size = s.size();
-            }
-        }
+        // a file being written: its size as written so far, from the scratch
+        // its last writer recorded (never another handle's older one)
+        let e = self.entry(&k).ok_or(Errno::ENOENT)?;
         Ok(self.attr(ino, &e))
     }
 
@@ -640,11 +637,22 @@ impl Fs {
             }
         }
         let key = lock(&h.key).clone();
-        let Key::Store(spot) = key else { return Err(Errno::EROFS) };
-        let below = if truncate { None } else { self.below(&body).map_err(|e| read_errno(&e))? };
+        let Key::Store(spot) = key.clone() else { return Err(Errno::EROFS) };
+        // the file as it is now: changed since this handle opened (another
+        // handle's write, a truncate the kernel sent apart), the writes go
+        // over that, never over what the handle saw at its open
+        let now = match self.entry(&key).map(|e| e.body) {
+            Some(Body::Scratch(id)) => self.scratch(id).map(HBody::Scratch),
+            _ => None,
+        };
+        let below = match (truncate, &now) {
+            (true, _) => None,
+            (false, Some(n)) => self.below(n).map_err(|e| read_errno(&e))?,
+            (false, None) => self.below(&body).map_err(|e| read_errno(&e))?,
+        };
         // the version it was opened at, carried in the handle: a save on it
         let base = match &*body {
-            HBody::Stored { version, .. } => Some(*version),
+            HBody::Stored { version, .. } if now.is_none() => Some(*version),
             _ => None,
         };
         let s = self.new_scratch(below)?;
@@ -822,6 +830,19 @@ impl Fs {
         let e = self.entry(&key).ok_or(Errno::EIO)?;
         let ino = self.ino(&key);
         Ok((self.attr(ino, &e), fh))
+    }
+
+    /// open(2) with O_CREAT: a new file, or without O_EXCL the one already
+    /// there, opened as asked (O_TRUNC truncates it)
+    pub fn create_open(&self, parent: u64, name: &OsStr, flags: i32, pid: u32) -> Res<(FileAttr, u64)> {
+        match self.create(parent, name, pid) {
+            Err(e) if e == Errno::EEXIST && flags & O_EXCL == 0 => {
+                let a = self.lookup(parent, name)?;
+                let (fh, _) = self.open(a.ino.0, flags, pid)?;
+                Ok((self.getattr(a.ino.0)?, fh))
+            }
+            r => r,
+        }
     }
 
     pub fn mkdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<FileAttr> {

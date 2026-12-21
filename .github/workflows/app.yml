@@ -42,6 +42,7 @@ jobs:
       app: ${{ steps.changes.outputs.app }}
       android: ${{ steps.changes.outputs.android }}
       packaging: ${{ steps.changes.outputs.packaging }}
+      drive: ${{ steps.changes.outputs.drive }}
       bundles: ${{ steps.bundles.outputs.bundles }}
       tree: ${{ steps.proven.outputs.tree }}
       test_proven: ${{ steps.proven.outputs.test_proven }}
@@ -93,13 +94,13 @@ jobs:
 
   app-required:
     if: always()
-    needs: [changes, test, android, bundle, linux-clean]
+    needs: [changes, test, android, bundle, linux-clean, drive-mount]
     runs-on: ubuntu-24.04
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "changes, test, android, bundle, linux-clean: $RESULTS"
+          echo "changes, test, android, bundle, linux-clean, drive-mount: $RESULTS"
           for r in $RESULTS; do
             case $r in success|skipped) ;; *) exit 1 ;; esac
           done
@@ -235,6 +236,42 @@ jobs:
           name: native-ui-logs
           path: ${{ runner.temp }}/commonty-native-ui
           if-no-files-found: ignore
+
+  # The Files drive mounted for real on the runner's kernel, outside Nix
+  # (the build sandbox has no /dev/fuse): the drive's tests with its real
+  # mount required, a round trip through the kernel and the unmount
+  # (files-drive.md, Tests)
+  drive-mount:
+    needs: changes
+    if: needs.changes.outputs.drive == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # the test job's dependencies, read only: main's runs write them
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: deps-nodebug-steps
+          save-if: false
+      - name: Linux libraries and FUSE
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086 # one package per word
+          sudo apt-get install -y $LINUX_DEPS fuse3
+          test -c /dev/fuse
+          command -v fusermount3
+      - name: The drive, mounted for real
+        timeout-minutes: 60
+        run: COMMONTY_DRIVE_MOUNT=required cargo test -p commonty-app --lib drive:: -- --nocapture
 
   android:
     needs: changes

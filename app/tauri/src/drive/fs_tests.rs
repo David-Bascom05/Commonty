@@ -909,13 +909,14 @@ fn photo_dates_as_iso_8601() {
     assert_eq!(chrono_like(1_766_225_700, -300), "2025-12-20T05:15:00-05:00");
 }
 
-// The drive mounted for real where the system has FUSE (this laptop, a
-// NixOS VM with /dev/fuse); in a build sandbox without it there is nothing
-// to mount and it says so
+// The drive mounted for real where the system has FUSE (this laptop, the
+// app workflow's drive-mount job, which requires it); in a build sandbox
+// without it there is nothing to mount and it says so
 #[test]
 fn a_real_mount_serves_the_kernel() {
     let fusermount = ["/run/wrappers/bin/fusermount3", "/usr/bin/fusermount3", "/bin/fusermount3"].into_iter().find(|p| std::path::Path::new(p).exists());
     if !std::path::Path::new("/dev/fuse").exists() || fusermount.is_none() {
+        assert!(std::env::var("COMMONTY_DRIVE_MOUNT").as_deref() != Ok("required"), "the real mount is required here, and there is no /dev/fuse or fusermount3");
         eprintln!("no /dev/fuse or fusermount3 here: nothing to mount");
         return;
     }
@@ -938,9 +939,26 @@ fn a_real_mount_serves_the_kernel() {
     let e = std::os::unix::fs::symlink("b.txt", at.join("Files/link")).unwrap_err();
     assert_eq!(e.raw_os_error(), Some(1), "links refused");
     assert!(std::fs::write(at.join("new-at-top.txt"), b"x").is_err(), "nothing new at the top");
+    // truncated and appended through the kernel, read back whole
+    std::fs::write(at.join("Files/docs/moved.txt"), b"short").unwrap();
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(at.join("Files/docs/moved.txt")).unwrap();
+        f.write_all(b" and more").unwrap();
+    }
+    assert_eq!(std::fs::read(at.join("Files/docs/moved.txt")).unwrap(), b"short and more");
+    std::fs::create_dir(at.join("Files/made")).unwrap();
+    std::fs::remove_file(at.join("Files/b.txt")).unwrap();
     session.umount_and_join().unwrap();
-    w.commit(SETTLE + 1);
-    assert_eq!(w.stored("docs/moved.txt").unwrap(), b"written through the kernel");
+    assert!(std::fs::read_dir(&at).unwrap().next().is_none(), "unmounted: the folder is empty again");
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.stored("docs/moved.txt").unwrap(), b"short and more");
+    assert!(w.stored("b.txt").is_none(), "the deletion committed, kept in history");
+    assert!(w.c.folders().iter().any(|f| f == "made"));
+    // mounted again: what was committed is there
+    let session = super::fuse::mount(w.fs.clone(), &at).unwrap();
+    assert_eq!(std::fs::read(at.join("Files/docs/moved.txt")).unwrap(), b"short and more");
+    session.umount_and_join().unwrap();
 }
 
 const ACME: &str = "acacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac";
@@ -1196,7 +1214,7 @@ fn a_save_over_a_moved_space_version_is_a_conflict() {
 // as no file, any other error fails the save
 #[test]
 fn threat_conflicts_in_a_row_overwrite_nothing() {
-    use super::linux::save_target;
+    use commonty_drive::space::save_target;
     use commonty_drive::VersionId;
     let v = |n: u64| Some(VersionId { device: 1, seq: n });
     let heads: std::collections::HashMap<&str, Option<VersionId>> =
@@ -1244,4 +1262,48 @@ fn threat_kept_chunks_never_shared_across_spaces_nor_deleted_from_under() {
     assert!(at.exists());
     let offline = Env { kept: &kept, offline: &|| true, deadline: Instant::now() + Duration::from_secs(5) };
     assert_eq!(chunk(&offline, &src(&a2), 0).unwrap(), same, "healed, kept for the others");
+}
+
+// A file written anew over one being written (an editor's save: open with
+// O_TRUNC, or a truncate then an open, as the kernel does without atomic
+// O_TRUNC), then appended: the new bytes alone, nothing of the old
+#[test]
+fn truncated_then_appended_reads_the_new_bytes_alone() {
+    let mut w = world();
+    w.put_up(&[("keep.txt", b"k")]);
+    for (n, how) in [(0, 0), (1, 1), (2, 2), (3, 3)] {
+        let by_setattr = how == 1;
+        let name = format!("f{n}.txt");
+        w.write_new(&["Files"], &name, b"written through the kernel");
+        let ino = w.ino(&["Files", &name]);
+        // a reader still holding the old bytes
+        let (old, _) = w.fs.open(ino, 0, 0).unwrap();
+        // the kernel's create on a name that is there, without O_EXCL
+        let (_, created) = w.fs.create_open(w.ino(&["Files"]), OsStr::new(&name), WRITE, 0).unwrap();
+        w.fs.release(created).unwrap();
+        assert_eq!(w.fs.create_open(w.ino(&["Files"]), OsStr::new(&name), WRITE | 0o200, 0).map(|_| ()), Err(Errno::EEXIST));
+        let fh = if by_setattr {
+            w.fs.set_size(ino, 0, None, 0).unwrap();
+            w.fs.open(ino, WRITE, 0).unwrap().0
+        } else if how == 3 {
+            // as the kernel sends O_TRUNC without atomic O_TRUNC: the open,
+            // then the size set apart from it, then the open's writes
+            let fh = w.fs.open(ino, WRITE, 0).unwrap().0;
+            w.fs.set_size(ino, 0, None, 0).unwrap();
+            fh
+        } else if how == 2 {
+            w.fs.create_open(w.ino(&["Files"]), OsStr::new(&name), WRITE | TRUNC, 0).unwrap().1
+        } else {
+            w.fs.open(ino, WRITE | TRUNC, 0).unwrap().0
+        };
+        assert_eq!(w.fs.getattr(ino).unwrap().size, 0, "{name}");
+        w.fs.write(fh, 0, b"short").unwrap();
+        w.fs.release(fh).unwrap();
+        let (fh, _) = w.fs.open(ino, WRITE, 0).unwrap();
+        w.fs.write(fh, 5, b" and more").unwrap();
+        w.fs.release(fh).unwrap();
+        assert_eq!(w.fs.getattr(ino).unwrap().size, 14, "{name}");
+        assert_eq!(w.read_all(&["Files", &name]).unwrap(), b"short and more", "{name}");
+        w.fs.release(old).unwrap();
+    }
 }

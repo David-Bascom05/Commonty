@@ -72,6 +72,10 @@ JOBS = {
     # the packages' own settings and the clean install's test
     "packaging": SHARED + ["app/tauri/tauri.conf.json", "app/tauri/Cargo.toml", "app/clean-linux-video.sh",
                            ".github/workflows/app.yml"],
+    # the Files drive mounted for real on the runner's kernel (app.yml,
+    # drive-mount): its layer, the core and storage under it
+    "drive": SHARED + RUST + closure(["commonty-drive"]) + ["app/tauri/src/drive", "app/tauri/src/drive.rs",
+                                                          "app/tauri/Cargo.toml", ".github/workflows/app.yml"],
     "proofs_current": SHARED + EXTRACTED + ["proofs/code", ".github/workflows/proofs.yml"],
     "proofs_models": SHARED + ["proofs/model", ".github/workflows/proofs.yml"],
     "proofs_code": SHARED + ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],
