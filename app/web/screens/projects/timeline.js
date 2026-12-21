@@ -27,7 +27,11 @@ export function ruler(lo, hi, px) {
   for (let d = lo; d <= hi; d++) {
     const date = new Date(d * DAY);
     if (date.getUTCDate() !== 1 && d !== lo) continue;
-    r.append(el("span", { className: "pj-month", style: `left:${(d - lo) * px}px`, text: `${MONTHS[date.getUTCMonth()]}${date.getUTCMonth() === 0 || d === lo ? ` ${date.getUTCFullYear()}` : ""}` }));
+    // each month as wide as its days in the window
+    let next = d + 1;
+    while (next <= hi && new Date(next * DAY).getUTCDate() !== 1) next++;
+    const word = `${MONTHS[date.getUTCMonth()]}${date.getUTCMonth() === 0 || d === lo ? ` ${date.getUTCFullYear()}` : ""}`;
+    r.append(el("span", { className: "pj-month", style: `width:${(next - d) * px}px`, text: word, title: word }));
   }
   return r;
 }
@@ -47,7 +51,7 @@ export function dragBar(bar, item, lo, px) {
       moved = Math.round((m.clientX - x0) / px);
       const s = edge ? s0 : s0 + moved;
       const en = Math.max(s, e0 + moved);
-      bar.style.left = `${(s - lo) * px}px`;
+      bar.style.marginLeft = `${(s - lo) * px}px`;
       bar.style.width = `${Math.max(1, en - s + 1) * px}px`;
     };
     const onup = () => {
@@ -66,31 +70,31 @@ export function dragBar(bar, item, lo, px) {
 export function timeline(items, today, { px = 6 } = {}) {
   const [lo, hi] = span(items, today);
   const width = (hi - lo + 1) * px;
-  const body = el("div", { className: "pj-tl-body", style: `width:${width}px` });
+  const body = el("div", { className: "pj-tl-body", style: `width:${width}px;--today:${(toDays(today) - lo) * px}px` });
   const names = el("div", { className: "pj-tl-names" });
   const groups = [...new Set(items.map((i) => i.group))];
   for (const g of groups) {
-    names.append(el("div", { className: "pj-tl-group", text: g }));
+    names.append(el("div", { className: "pj-tl-group", text: g, title: g }));
     body.append(el("div", { className: "pj-tl-grouprow" }));
     for (const i of items.filter((x) => x.group === g)) {
-      names.append(el("button", { type: "button", className: "pj-tl-name", text: i.label, onclick: () => i.open?.() }));
+      names.append(el("button", { type: "button", className: "pj-tl-name", text: i.label, title: i.label, onclick: () => i.open?.() }));
       const row = el("div", { className: "pj-tl-row" });
       if (i.start && i.end) {
         const s = toDays(i.start);
         const e = Math.max(s, toDays(i.end));
         const bar = el("div", { className: `pj-tl-bar t-${i.tone ?? ""}`, role: "button", tabIndex: 0, ariaLabel: `${i.label}, ${i.start} to ${i.end}`,
-          style: `left:${(s - lo) * px}px;width:${(e - s + 1) * px}px`, onkeydown: (k) => { if (k.key === "Enter") i.open?.(); } },
-        el("span", { className: "fill", style: `width:${Math.round((i.done ?? 0) * 100)}%` }), el("span", { className: "label", text: i.label }), el("span", { className: "pj-edge" }));
+          title: `${i.label}, ${i.start} to ${i.end}`, style: `margin-left:${(s - lo) * px}px;width:${(e - s + 1) * px}px;--done:${Math.round((i.done ?? 0) * 100)}%`, onkeydown: (k) => { if (k.key === "Enter") i.open?.(); } },
+        el("span", { className: "label", text: i.label }), el("span", { className: "pj-edge" }));
         dragBar(bar, i, lo, px);
         row.append(bar);
       } else {
-        row.append(el("button", { type: "button", className: "pj-tl-place", style: `left:${(toDays(today) - lo) * px}px`, text: "Set dates",
+        row.append(el("button", { type: "button", className: "pj-tl-place", style: `margin-left:${(toDays(today) - lo) * px}px`, text: "Set dates",
           onclick: () => i.move?.(today, fromDays(toDays(today) + 30)) }));
       }
       body.append(row);
     }
   }
-  body.prepend(ruler(lo, hi, px), el("div", { className: "pj-today", style: `left:${(toDays(today) - lo) * px}px`, title: "Today" }));
+  body.prepend(ruler(lo, hi, px));
   const scroller = el("div", { className: "pj-tl-scroll" }, body);
   queueMicrotask(() => { scroller.scrollLeft = Math.max(0, (toDays(today) - lo) * px - 200); });
   if (!items.length) return el("div", { className: "pj-none", text: "No projects yet" });
