@@ -660,9 +660,13 @@ T18 Pasted HTML runs                   never inserted as HTML
     leaves plain blocks
 T19 A guest creates pages              refused by devices
     test: a guest's signed new page is refused
-T20 A revoked device edits offline     updates refused after the revoke's
-    and syncs                          access position
-    test: its later updates never appear on any other device
+T20 A revoked or lowered device       a device's claimed access position never
+    edits offline, or backdates its    goes back past one it already used nor
+    updates to when it had rights      past the receiver's newest; once revoked,
+                                       nothing past the last sequence number
+                                       taken before the revoke
+    test: whatever position and sequence number a revoked device claims,
+    nothing new of it is taken (a property test)
 ```
 
 ## Build plan
@@ -729,7 +733,8 @@ Built:
   boundaries (inheriting, sharing further, restricting, who holds the keys,
   when an epoch moves, where a boundary sits in the sidebar), the signed
   update header and its check (T4, T5, T19, T20, and the size and signature
-  part of T6), storage names and the comment ticket's reach, flushing and
+  part of T6; the document's kind from the receiver's own records, never
+  the header), storage names and the comment ticket's reach, flushing and
   compaction timing, gaps and repeats (T8, T9), snapshot claims (T7), the
   formula language (T17) and database views.
 - `core/pages/engine`, Loro behind our types: pages as block trees with

@@ -346,21 +346,73 @@ fn truthy(v: &Value) -> bool {
     }
 }
 
+// a value as text, cut at MAX_TEXT bytes (for showing and sorting)
 pub fn text_of(v: &Value) -> String {
+    let mut out = String::new();
+    let _ = write_text(v, &mut out);
+    out
+}
+
+// a value as text, refused as soon as it passes MAX_TEXT: nothing longer is
+// ever built
+pub fn text_bounded(v: &Value) -> Result<String, Error> {
+    let mut out = String::new();
+    write_text(v, &mut out)?;
+    Ok(out)
+}
+
+fn push_bounded(out: &mut String, s: &str) -> Result<(), Error> {
+    if out.len() + s.len() > MAX_TEXT {
+        let room = MAX_TEXT - out.len();
+        let mut cut = room.min(s.len());
+        while !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.push_str(&s[..cut]);
+        return Err(Error::TooBig);
+    }
+    out.push_str(s);
+    Ok(())
+}
+
+fn write_text(v: &Value, out: &mut String) -> Result<(), Error> {
     match v {
-        Value::Empty => String::new(),
+        Value::Empty => Ok(()),
         Value::Num(n) => {
-            if n.fract() == 0.0 && n.abs() < 1e15 {
-                format!("{}", *n as i64)
-            } else {
-                format!("{n}")
+            let s = if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", *n as i64) } else { format!("{n}") };
+            push_bounded(out, &s)
+        }
+        Value::Text(t) => push_bounded(out, t),
+        Value::Bool(b) => push_bounded(out, if *b { "true" } else { "false" }),
+        Value::Date(d) => push_bounded(out, &format_date(*d)),
+        Value::List(l) => {
+            for (i, x) in l.iter().enumerate() {
+                if i > 0 {
+                    push_bounded(out, ", ")?;
+                }
+                write_text(x, out)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+// upper or lower case, stopping at MAX_TEXT
+fn recase(s: &str, upper: bool) -> Result<String, Error> {
+    let mut out = String::with_capacity(s.len().min(MAX_TEXT));
+    let mut buf = [0u8; 4];
+    for c in s.chars() {
+        if upper {
+            for u in c.to_uppercase() {
+                push_bounded(&mut out, u.encode_utf8(&mut buf))?;
+            }
+        } else {
+            for u in c.to_lowercase() {
+                push_bounded(&mut out, u.encode_utf8(&mut buf))?;
             }
         }
-        Value::Text(t) => t.clone(),
-        Value::Bool(b) => b.to_string(),
-        Value::Date(d) => format_date(*d),
-        Value::List(l) => l.iter().map(text_of).collect::<Vec<_>>().join(", "),
     }
+    Ok(out)
 }
 
 fn num(v: &Value) -> Result<f64, Error> {
@@ -487,10 +539,8 @@ impl Eval<'_, '_> {
         Ok(match op {
             Op::Add => match (&x, &y) {
                 (Value::Text(_), _) | (_, Value::Text(_)) => {
-                    let t = text_of(&x) + &text_of(&y);
-                    if t.len() > MAX_TEXT {
-                        return Err(Error::TooBig);
-                    }
+                    let mut t = text_bounded(&x)?;
+                    write_text(&y, &mut t)?;
                     Value::Text(t)
                 }
                 (Value::Date(d), n) | (n, Value::Date(d)) => Value::Date(d + (num(n)? * DAY as f64) as i64),
@@ -585,42 +635,55 @@ impl Eval<'_, '_> {
             "contains" | "join" | "at" | "round" => self.args(f, args, 1..=2)?,
             _ => self.args(f, args, 1..=1)?,
         };
-        let t = |v: &Value| text_of(v);
+        let t = text_bounded;
         Ok(match f {
             "now" => Value::Date(self.row.now_ms),
             "list" => Value::List(a),
             "concat" => {
-                let s: String = a.iter().map(t).collect();
-                if s.len() > MAX_TEXT {
-                    return Err(Error::TooBig);
+                let mut s = String::new();
+                for v in &a {
+                    write_text(v, &mut s)?;
                 }
                 Value::Text(s)
             }
             "length" => match &a[0] {
                 Value::List(l) => Value::Num(l.len() as f64),
-                v => Value::Num(t(v).chars().count() as f64),
+                v => Value::Num(t(v)?.chars().count() as f64),
             },
             "empty" => Value::Bool(!truthy(&a[0]) && !matches!(a[0], Value::Bool(false) | Value::Num(_))),
             "contains" => match &a[0] {
                 Value::List(l) => Value::Bool(a.get(1).is_some_and(|x| l.contains(x))),
-                v => Value::Bool(a.get(1).is_some_and(|x| t(v).contains(&t(x)))),
+                v => {
+                    let needle = match a.get(1) {
+                        Some(x) => t(x)?,
+                        None => return Ok(Value::Bool(false)),
+                    };
+                    Value::Bool(t(v)?.contains(&needle))
+                }
             },
-            "upper" => Value::Text(t(&a[0]).to_uppercase()),
-            "lower" => Value::Text(t(&a[0]).to_lowercase()),
+            "upper" => Value::Text(recase(&t(&a[0])?, true)?),
+            "lower" => Value::Text(recase(&t(&a[0])?, false)?),
             "replace" => {
-                let s = t(&a[0]).replace(&t(&a[1]), &a.get(2).map(t).unwrap_or_default());
-                if s.len() > MAX_TEXT {
+                let (s, pat) = (t(&a[0])?, t(&a[1])?);
+                let rep = match a.get(2) {
+                    Some(x) => t(x)?,
+                    None => String::new(),
+                };
+                // the result's length, worked out before anything is built
+                let n = if pat.is_empty() { s.chars().count() + 1 } else { s.matches(pat.as_str()).count() };
+                let len = (s.len() - n * pat.len()) as u128 + n as u128 * rep.len() as u128;
+                if len > MAX_TEXT as u128 {
                     return Err(Error::TooBig);
                 }
-                Value::Text(s)
+                Value::Text(s.replace(&pat, &rep))
             }
             "slice" => {
-                let s: Vec<char> = t(&a[0]).chars().collect();
+                let s: Vec<char> = t(&a[0])?.chars().collect();
                 let from = (num(&a[1])?.max(0.0) as usize).min(s.len());
                 let to = a.get(2).map(num).transpose()?.map_or(s.len(), |x| (x.max(0.0) as usize).min(s.len()));
                 Value::Text(s[from..to.max(from)].iter().collect())
             }
-            "format" => Value::Text(t(&a[0])),
+            "format" => Value::Text(t(&a[0])?),
             "toNumber" => match &a[0] {
                 Value::Text(s) => s.trim().parse().map(Value::Num).unwrap_or(Value::Empty),
                 Value::Date(d) => Value::Num(*d as f64),
@@ -650,9 +713,20 @@ impl Eval<'_, '_> {
                     })
                 }
             }
-            "join" => Value::Text(
-                list(a[0].clone())?.iter().map(t).collect::<Vec<_>>().join(&a.get(1).map(t).unwrap_or(", ".into())),
-            ),
+            "join" => {
+                let sep = match a.get(1) {
+                    Some(x) => t(x)?,
+                    None => ", ".into(),
+                };
+                let mut s = String::new();
+                for (i, v) in list(a[0].clone())?.iter().enumerate() {
+                    if i > 0 {
+                        push_bounded(&mut s, &sep)?;
+                    }
+                    write_text(v, &mut s)?;
+                }
+                Value::Text(s)
+            }
             "at" => {
                 let l = list(a[0].clone())?;
                 let i = a.get(1).map(num).transpose()?.unwrap_or(0.0) as i64;
@@ -668,7 +742,7 @@ impl Eval<'_, '_> {
             "dateAdd" | "dateSubtract" => {
                 let Value::Date(d) = a[0] else { return Err(Error::Type("a date")) };
                 let n = num(&a[1])? * if f == "dateSubtract" { -1.0 } else { 1.0 };
-                let u = t(&a[2]);
+                let u = t(&a[2])?;
                 Value::Date(match u.as_str() {
                     "months" | "month" => add_months(d, n as i64),
                     "years" | "year" => add_months(d, n as i64 * 12),
@@ -677,7 +751,7 @@ impl Eval<'_, '_> {
             }
             "dateBetween" => {
                 let (Value::Date(x), Value::Date(y)) = (&a[0], &a[1]) else { return Err(Error::Type("two dates")) };
-                let u = t(&a[2]);
+                let u = t(&a[2])?;
                 let diff = match u.as_str() {
                     "months" | "month" | "years" | "year" => {
                         let (y1, m1, d1) = civil_from_days(x.div_euclid(DAY));

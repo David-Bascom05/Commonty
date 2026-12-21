@@ -51,19 +51,24 @@ fn a_device_hands_out_only_its_own_edits() {
     assert!(a.take().unwrap().is_none());
 }
 
-// T6: mangled updates are refused and leave the document as it was
+// T6: a mangled update is refused with the document as it was, or (a byte
+// the format does not use) takes exactly the real change: never anything else
 #[test]
 fn mangled_updates_are_refused_and_change_nothing() {
-    let (mut a, mut b, id) = pair("hello world");
+    let (a0, mut b, id) = pair("hello world");
+    let snap = a0.snapshot().unwrap();
     b.splice(&id, 0, 0, "abc").unwrap();
     let u = b.take().unwrap().unwrap();
-    let before = a.json();
-    for i in (0..u.len()).step_by(3) {
+    let before = a0.json();
+    for i in 0..u.len() {
+        let mut a = Doc::load(ID, &dev(1), &snap).unwrap();
         let mut bad = u.clone();
         bad[i] ^= 0x5a;
         let _ = a.import(&bad);
-        assert_eq!(a.json(), before, "byte {i} changed the document");
+        let now = a.json();
+        assert!(now == before || now == b.json(), "byte {i} made another document: {now}");
     }
+    let mut a = Doc::load(ID, &dev(1), &snap).unwrap();
     assert!(a.import(&u[..u.len() / 2]).is_err());
     assert!(a.import(&[]).is_err());
     a.import(&u).unwrap();
@@ -188,7 +193,10 @@ fn concurrent_formatting_converges() {
     a.mark(&id, 0, 5, "bold", &json!(true)).unwrap();
     b.splice(&id, 5, 0, "!!").unwrap();
     exchange(&mut a, &mut b);
-    assert_eq!(text(&a, &id)[0], ("hello".into(), vec!["bold".into()]));
+    // bold grows at its end, so the concurrent "!!" may join it; either way
+    // "hello" stays bold and both devices agree
+    let first = &text(&a, &id)[0];
+    assert!(first.0.starts_with("hello") && first.1 == vec!["bold".to_string()], "{first:?}");
 
     let (mut a, mut b, id) = pair("hello world");
     a.mark(&id, 0, 11, "link", &json!("https://a")).unwrap();
@@ -226,16 +234,43 @@ fn typing_at_one_place_on_two_devices_does_not_interleave() {
 fn an_update_that_creates_pages_is_seen_before_import() {
     let mut a = Doc::new(ID, &dev(1)).unwrap();
     a.add_page(None, 0, "p0", "Home", "page").unwrap();
+    a.add_row("r1", 0).unwrap();
+    let blk = a.add_block(None, 0, "paragraph").unwrap();
     let snap = a.snapshot().unwrap();
-    let mut g = Doc::load(ID, &dev(9), &snap).unwrap();
     let first = a.pages()[0].id.clone();
+    // each case from a fresh guest device, so its update depends only on what `a` has
+    let guest = |n: u8| Doc::load(ID, &dev(n), &snap).unwrap();
+    let mut g = guest(9);
     g.set_page(&first, "title", "Renamed").unwrap();
-    let rename = g.take().unwrap().unwrap();
-    assert!(!a.would_create(&rename).unwrap());
+    g.splice(&blk, 0, 0, "hello").unwrap();
+    g.add_block(None, 1, "todo").unwrap();
+    g.set_cell("r1", "Done", &Value::Bool(true)).unwrap();
+    let ordinary = g.take().unwrap().unwrap();
+    assert!(!a.would_create(&ordinary).unwrap(), "ordinary editing creates nothing");
+    let mut g = guest(10);
     g.add_page(None, 1, "p1", "New", "page").unwrap();
-    let create = g.take().unwrap().unwrap();
-    assert!(a.would_create(&create).unwrap());
+    assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
     assert_eq!(a.pages().len(), 1, "asking changed nothing");
+    // made and deleted in one update: still a creation
+    let mut g = guest(11);
+    let p = g.add_page(None, 1, "p2", "Gone", "page").unwrap();
+    g.delete_page(&p).unwrap();
+    assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
+    let mut g = guest(12);
+    g.add_row("r2", 1).unwrap();
+    g.delete_row("r2").unwrap();
+    assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
+    let mut g = guest(13);
+    g.set_block_type(&blk, "page").unwrap();
+    g.set_block_type(&blk, "paragraph").unwrap();
+    assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
+    // an update whose earlier changes are missing cannot be judged yet
+    let mut g = guest(14);
+    g.set_page(&first, "icon", "x").unwrap();
+    g.take().unwrap();
+    g.add_page(None, 1, "p3", "Later", "page").unwrap();
+    let later = g.take().unwrap().unwrap();
+    assert_eq!(a.would_create(&later), Err(Error::Waiting));
 }
 
 #[test]

@@ -107,7 +107,7 @@ pub fn compute(rows: &BTreeMap<RowId, Values>, manual: &[RowId], view: &View) ->
     }
     let mut ids: Vec<&RowId> = rows
         .iter()
-        .filter(|(_, v)| view.filter.as_ref().map_or(true, |f| matches(f, v)))
+        .filter(|(_, v)| view.filter.as_ref().is_none_or(|f| matches(f, v)))
         .map(|(id, _)| id)
         .collect();
     ids.sort_by(|a, b| {

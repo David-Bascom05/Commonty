@@ -87,16 +87,21 @@ mod sig {
 }
 
 pub fn seal(doc: DocId, kind: DocKind, seq: u64, at: u64, body: &[u8], key: &SigningKey) -> Signed {
+    seal_with(doc, kind, seq, at, body, key.verifying_key().to_bytes(), &|m| key.sign(m).to_bytes())
+}
+
+// the same with a device key that signs where it is kept (a TPM, a keystore)
+pub fn seal_with(doc: DocId, kind: DocKind, seq: u64, at: u64, body: &[u8], device: DeviceKey, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Signed {
     let header = Header {
         doc,
         kind,
-        device: key.verifying_key().to_bytes(),
+        device,
         seq,
         at,
         body_len: body.len() as u64,
         body_hash: *blake3::keyed_hash(&blake3::derive_key("commonty pages body v1", &doc), body).as_bytes(),
     };
-    let sig = key.sign(&header.message()).to_bytes();
+    let sig = sign(&header.message());
     Signed { header, sig }
 }
 
@@ -107,6 +112,50 @@ pub trait Record {
     fn level_at(&self, device: &DeviceKey, at: u64) -> Option<(Level, Kind)>;
     // the position of the revoke that removed this device, if any
     fn revoked_at(&self, device: &DeviceKey) -> Option<u64>;
+    // the newest access record position this receiver holds
+    fn now_at(&self) -> u64;
+}
+
+// What this receiver has taken from each device in one document: the newest
+// position it wrote at and its highest sequence number, frozen at a revoke.
+// A device never claims a position older than one it already used, and sends
+// nothing new once revoked (T20)
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ledger {
+    devices: std::collections::BTreeMap<DeviceKey, Taken>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Taken {
+    last_at: u64,
+    last_seq: u64,
+    // the highest sequence number taken before its revoke
+    frozen: Option<u64>,
+}
+
+impl Ledger {
+    pub fn last_at(&self, d: &DeviceKey) -> u64 {
+        self.devices.get(d).map_or(0, |t| t.last_at)
+    }
+    pub fn last_seq(&self, d: &DeviceKey) -> u64 {
+        self.devices.get(d).map_or(0, |t| t.last_seq)
+    }
+    // the receiver learnt of a device's revoke: nothing newer is taken from it
+    pub fn revoked(&mut self, d: &DeviceKey) {
+        let t = self.devices.entry(*d).or_default();
+        t.frozen.get_or_insert(t.last_seq);
+    }
+    fn frozen(&self, d: &DeviceKey) -> Option<u64> {
+        self.devices.get(d).and_then(|t| t.frozen)
+    }
+    // after `check` passed and the update was imported
+    pub fn took(&mut self, h: &Header) {
+        let t = self.devices.entry(h.device).or_default();
+        t.last_at = t.last_at.max(h.at);
+        if t.frozen.is_none() {
+            t.last_seq = t.last_seq.max(h.seq);
+        }
+    }
 }
 
 // what the engine crate read from the body before importing it
@@ -121,14 +170,19 @@ pub enum Refusal {
     BadSignature,
     BodyMismatch,
     WrongDoc,
+    WrongKind,
     ForeignPeer,
     NotListed,
     AfterRevoke,
+    Backdated,
+    Ahead,
     BelowLevel,
     GuestCreates,
 }
 
-pub fn check(s: &Signed, doc: &DocId, body: &[u8], read: &Read, rec: &impl Record) -> Result<(), Refusal> {
+// `doc` and `kind` come from the receiver's own records of the document,
+// never from the header
+pub fn check(s: &Signed, doc: &DocId, kind: DocKind, body: &[u8], read: &Read, rec: &impl Record, ledger: &Ledger) -> Result<(), Refusal> {
     let h = &s.header;
     if body.len() > MAX_UPDATE || h.body_len as usize != body.len() {
         return Err(Refusal::TooLarge);
@@ -138,6 +192,9 @@ pub fn check(s: &Signed, doc: &DocId, body: &[u8], read: &Read, rec: &impl Recor
     }
     let vk = VerifyingKey::from_bytes(&h.device).map_err(|_| Refusal::BadSignature)?;
     vk.verify(&h.message(), &Signature::from_bytes(&s.sig)).map_err(|_| Refusal::BadSignature)?;
+    if h.kind != kind {
+        return Err(Refusal::WrongKind);
+    }
     let want = blake3::keyed_hash(&blake3::derive_key("commonty pages body v1", doc), body);
     if want.as_bytes() != &h.body_hash {
         return Err(Refusal::BodyMismatch);
@@ -146,17 +203,90 @@ pub fn check(s: &Signed, doc: &DocId, body: &[u8], read: &Read, rec: &impl Recor
     if read.peers.iter().any(|p| *p != me) {
         return Err(Refusal::ForeignPeer);
     }
-    if let Some(r) = rec.revoked_at(&h.device) {
-        if h.at >= r {
+    let revoke = rec.revoked_at(&h.device);
+    if revoke.is_some() || ledger.frozen(&h.device).is_some() {
+        // only what was taken before the revoke, which changes nothing again
+        let frozen = ledger.frozen(&h.device).unwrap_or(ledger.last_seq(&h.device));
+        if h.seq > frozen || revoke.is_some_and(|r| h.at >= r) {
             return Err(Refusal::AfterRevoke);
         }
     }
-    let (level, kind) = rec.level_at(&h.device, h.at).ok_or(Refusal::NotListed)?;
-    if read.creates_pages && !allows(Some(level), kind, Action::Create) {
-        return Err(if kind == Kind::Guest { Refusal::GuestCreates } else { Refusal::BelowLevel });
+    if h.at > rec.now_at() {
+        return Err(Refusal::Ahead);
     }
-    if !allows(Some(level), kind, needs(h.kind)) {
+    if h.at < ledger.last_at(&h.device) {
+        return Err(Refusal::Backdated);
+    }
+    let (level, who) = rec.level_at(&h.device, h.at).ok_or(Refusal::NotListed)?;
+    if read.creates_pages && !allows(Some(level), who, Action::Create) {
+        return Err(if who == Kind::Guest { Refusal::GuestCreates } else { Refusal::BelowLevel });
+    }
+    if !allows(Some(level), who, needs(kind)) {
         return Err(Refusal::BelowLevel);
     }
     Ok(())
+}
+
+const MAGIC: &[u8; 4] = b"CPU1";
+const PACKED_HEAD: usize = 4 + 16 + 1 + 32 + 8 + 8 + 8 + 32 + 64;
+
+fn kind_byte(k: DocKind) -> u8 {
+    k as u8
+}
+fn byte_kind(b: u8) -> Option<DocKind> {
+    Some(match b {
+        0 => DocKind::Page,
+        1 => DocKind::Database,
+        2 => DocKind::Sidebar,
+        3 => DocKind::Comments,
+        4 => DocKind::Inbox,
+        _ => return None,
+    })
+}
+
+// one stored object or live frame: the signed header, then the engine's bytes
+pub fn pack(s: &Signed, body: &[u8]) -> Vec<u8> {
+    let h = &s.header;
+    let mut out = Vec::with_capacity(PACKED_HEAD + body.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&h.doc);
+    out.push(kind_byte(h.kind));
+    out.extend_from_slice(&h.device);
+    out.extend_from_slice(&h.seq.to_le_bytes());
+    out.extend_from_slice(&h.at.to_le_bytes());
+    out.extend_from_slice(&h.body_len.to_le_bytes());
+    out.extend_from_slice(&h.body_hash);
+    out.extend_from_slice(&s.sig);
+    out.extend_from_slice(body);
+    out
+}
+
+// read back what `pack` wrote; nothing is trusted until `check` passes
+pub fn unpack(bytes: &[u8]) -> Result<(Signed, &[u8]), Refusal> {
+    if bytes.len() < PACKED_HEAD || &bytes[..4] != MAGIC {
+        return Err(Refusal::TooLarge);
+    }
+    if bytes.len() - PACKED_HEAD > MAX_UPDATE {
+        return Err(Refusal::TooLarge);
+    }
+    let mut at = 4;
+    let mut take = |n: usize| {
+        let s = &bytes[at..at + n];
+        at += n;
+        s
+    };
+    let doc: DocId = take(16).try_into().unwrap();
+    let kind = byte_kind(take(1)[0]).ok_or(Refusal::WrongKind)?;
+    let device: DeviceKey = take(32).try_into().unwrap();
+    let u = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+    let seq = u(take(8));
+    let at_pos = u(take(8));
+    let body_len = u(take(8));
+    let body_hash: [u8; 32] = take(32).try_into().unwrap();
+    let sig: [u8; 64] = take(64).try_into().unwrap();
+    let body = &bytes[PACKED_HEAD..];
+    if body_len != body.len() as u64 {
+        return Err(Refusal::BodyMismatch);
+    }
+    Ok((Signed { header: Header { doc, kind, device, seq, at: at_pos, body_len, body_hash }, sig }, body))
 }

@@ -13,19 +13,29 @@ pub struct Seen {
     above: BTreeMap<DeviceKey, BTreeSet<u64>>,
 }
 
+// how far past what a device has a sequence number may jump: a device
+// flushes at most every two seconds, so this is days of edits held back
+pub const MAX_AHEAD: u64 = 100_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Take {
     New,
     Again,
+    // refused: too far past what is had, not counted
+    TooFar,
 }
 
 impl Seen {
     // sequence numbers start at 1
     pub fn take(&mut self, d: &DeviceKey, seq: u64) -> Take {
-        let upto = self.upto.entry(*d).or_insert(0);
-        if seq <= *upto {
+        let have = self.upto.get(d).copied().unwrap_or(0);
+        if seq <= have {
             return Take::Again;
         }
+        if seq - have > MAX_AHEAD {
+            return Take::TooFar;
+        }
+        let upto = self.upto.entry(*d).or_insert(0);
         let above = self.above.entry(*d).or_default();
         if !above.insert(seq) {
             return Take::Again;
@@ -40,17 +50,17 @@ impl Seen {
         self.upto.get(d).is_some_and(|u| seq <= *u) || self.above.get(d).is_some_and(|a| a.contains(&seq))
     }
 
-    // the sequence numbers missing below the highest seen of each device
-    pub fn gaps(&self) -> Vec<(DeviceKey, u64)> {
+    // the runs of sequence numbers missing below the highest seen of each
+    // device, as inclusive ranges: one entry per run, however long
+    pub fn gaps(&self) -> Vec<(DeviceKey, u64, u64)> {
         let mut out = vec![];
         for (d, a) in &self.above {
-            let upto = self.upto.get(d).copied().unwrap_or(0);
-            if let Some(max) = a.iter().next_back() {
-                for s in upto + 1..*max {
-                    if !a.contains(&s) {
-                        out.push((*d, s));
-                    }
+            let mut next = self.upto.get(d).copied().unwrap_or(0) + 1;
+            for s in a {
+                if *s > next {
+                    out.push((*d, next, s - 1));
                 }
+                next = s + 1;
             }
         }
         out
