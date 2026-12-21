@@ -47,6 +47,11 @@ tempfile = { version = "3", optional = true }
 # a box's mail fetcher, for the tests' boxes (account.rs, testing)
 commonty-mail-box = { path = "../../core/mail/box", optional = true }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# the phone's screens and services, through app/android's Kotlin (android.rs)
+jni = "0.21"
+ndk-context = "0.1"
+
 [target.'cfg(unix)'.dependencies]
 # crash reports' signal handlers (crash.rs)
 libc = "0.2"
