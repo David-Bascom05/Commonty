@@ -861,6 +861,11 @@ Not yet:
   staged saves (`take_inbox`) before the worker commits it: a plain save
   lands once (the same bytes on the same base), but a stored file both
   renamed and changed while locked can end as a conflict beside itself.
+- The mass-change guard counts by program (on Linux its executable, its
+  device and inode, and its user; callers it cannot identify counted
+  together and never allowed on). Programs that are different executables
+  each stay under the line on their own; one count across all of them is
+  David's question.
 - The window-frame target with downloads under way (the walk does not
   drive the mount); a VM test with the app itself mounting.
 - macOS compares names without Unicode normalization; two names APFS takes

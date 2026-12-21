@@ -272,11 +272,17 @@ pub(crate) fn program(pid: u32) -> String {
     let uid = std::fs::metadata(format!("/proc/{pid}")).map(|m| m.uid());
     match (exe, file, uid) {
         (Ok(exe), Ok(f), Ok(uid)) => format!("{} [{}:{} uid {uid}]", exe.display(), f.dev(), f.ino()),
-        // gone already, or not to be looked at: a key of its own (the pid
-        // and when that process started), never allowed on (`unidentified`)
+        // gone already, or not to be looked at: every such caller of one
+        // user counted together (a new process per batch starts no count
+        // afresh), and never allowed on (`unidentified`)
         _ => {
-            let started = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| s.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(19).map(str::to_string)));
-            format!("{UNKNOWN} (pid {pid}, started {})", started.as_deref().unwrap_or("?"))
+            let uid = std::fs::read_to_string(format!("/proc/{pid}/status"))
+                .ok()
+                .and_then(|s| s.lines().find_map(|l| l.strip_prefix("Uid:").and_then(|u| u.split_whitespace().next().map(str::to_string))));
+            match uid {
+                Some(uid) => format!("{UNKNOWN} [uid {uid}]"),
+                None => UNKNOWN.to_string(),
+            }
         }
     }
 }
