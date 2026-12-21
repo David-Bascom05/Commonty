@@ -976,7 +976,7 @@ in
           ];
         }
         ''
-          mkdir stick store
+          mkdir -p stick store/nix
           export MTOOLS_SKIP_CHECK=1
           mcopy -s -n -i ${usb}/commonty-usb.img@@1M ::/ stick/
           unsquashfs -q -d store/nix/store stick/nix-store.squashfs
