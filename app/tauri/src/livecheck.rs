@@ -456,7 +456,14 @@ fn seed_photos(t: &T) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
+// files are dropped on a window on computers only; the live check runs under Xvfb
+#[cfg(target_os = "android")]
+fn seed_film(_: &T) -> Result<(), String> {
+    Err("Movies takes dropped files on computers only".into())
+}
+
 // the film, by Movies' own drop and Add, unless a title of its name is there
+#[cfg(not(target_os = "android"))]
 fn seed_film(t: &T) -> Result<(), String> {
     let film = film()?;
     t.go("movies");
