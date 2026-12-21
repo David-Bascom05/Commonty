@@ -1,0 +1,20 @@
+[package]
+name = "commonty-app-backup"
+description = "The app's side of device backups: folder backups and restores, the settings and schedule, the store over the storage client, the Backups page's views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.90"
+
+[dependencies]
+commonty-backup = { path = "../../core/backup" }
+commonty-storage = { path = "../../core/storage/store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+# extended attributes, and the Mac's exclusion mark
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
