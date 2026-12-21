@@ -548,6 +548,36 @@ fn threat_ransomware_mass_delete_stops_and_asks() {
     assert_eq!(w.c.list().len(), 230);
 }
 
+// A process names itself (comm) as it likes: renamed after an allowed
+// program, or a new name for each deletion, it is still the one program
+// the guard counts and holds
+#[test]
+fn threat_ransomware_renaming_itself_is_still_held() {
+    let mut w = world();
+    let names: Vec<String> = (0..230).map(|i| format!("r{i:03}.txt")).collect();
+    for n in &names {
+        w.c.put(n, n.as_bytes()).unwrap();
+    }
+    w.refresh();
+    let me = std::process::id();
+    let before = super::fs::program(me);
+    let comm = std::fs::read_to_string("/proc/self/comm").unwrap();
+    let files = w.ino(&["Files"]);
+    for (i, n) in names.iter().enumerate() {
+        std::fs::write("/proc/self/comm", ["rsync", "nautilus", "dolphin", &format!("x{i}")][i % 4]).unwrap();
+        w.fs.unlink(files, OsStr::new(n), me).unwrap();
+    }
+    let after = super::fs::program(me);
+    std::fs::write("/proc/self/comm", comm.trim()).unwrap();
+    assert_eq!(before, after, "the executable, never the name it gives itself");
+    assert!(!after.contains("rsync") && !after.contains("nautilus"));
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 230, "held: nothing deleted");
+    let q = w.fs.stage.lock().unwrap().guard.questions(w.fake.now());
+    assert_eq!(q.len(), 1, "one program, whatever it called itself");
+    assert_eq!(q[0].program, before);
+}
+
 #[test]
 fn threat_hostile_names_never_climb_out() {
     let w = world();

@@ -260,9 +260,21 @@ fn read_errno(e: &ReadErr) -> Errno {
     }
 }
 
-/// The program behind a call, for the mass-change guard
+/// The program behind a call, for the mass-change guard: its executable as
+/// the kernel resolves it, that file's device and inode (a binary replaced
+/// at the same path is another program) and the user it runs as. Never its
+/// `comm`, which a process sets itself: renaming itself after an allowed
+/// program, or a new name for each deletion, is still the same program
 pub(crate) fn program(pid: u32) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/comm")).map(|s| s.trim().to_string()).unwrap_or_else(|_| format!("pid {pid}"))
+    use std::os::unix::fs::MetadataExt;
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe"));
+    let file = std::fs::metadata(format!("/proc/{pid}/exe"));
+    let uid = std::fs::metadata(format!("/proc/{pid}")).map(|m| m.uid());
+    match (exe, file, uid) {
+        (Ok(exe), Ok(f), Ok(uid)) => format!("{} [{}:{} uid {uid}]", exe.display(), f.dev(), f.ino()),
+        // gone already, or not this user's to look at: one unknown program
+        _ => "an unknown program".to_string(),
+    }
 }
 
 fn name_str(name: &OsStr) -> Res<&str> {
