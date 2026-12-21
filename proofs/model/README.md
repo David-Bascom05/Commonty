@@ -940,3 +940,19 @@ can see the library; others' boxes only when not opted out and the viewer has ro
 ranking, so whatever box is chosen is one of those given and its owner can see the library
 (`choose_permitted`, `never_stranger`); for a personal library, only its owner's boxes
 (`personal_own_boxes`). The rule is `placement::choose` in `core/movies/core/src/placement.rs`.
+
+## Projects: the scheduling pass (`Projects/`; projects.md)
+
+The loop rule and the pass (`Projects/Schedule.lean`), over working-day numbers: the team's
+calendar numbers its working days in order, so adding working days is addition. The loop rule
+sets aside, step by step, the relation with the highest id among those that close a loop
+(`pick_on_cycle`, `pick_highest`), with as many steps as there are relations; that is enough, as
+nothing kept afterwards closes a loop (`setAside_ends`). Every closed walk of relations has at
+least one relation set aside (`loop_loses_one`), and nothing is added (`kept_sub`). The pass gives
+each issue, in an order that lists what it follows first, the latest of its "not before" and each
+kept predecessor's start plus duration plus lag: a follower starts no earlier than that
+(`follower_after`), nor before its "not before" (`notBefore_kept`). The code is `set_aside` and
+`plan` in `core/projects/src/schedule.rs`. The code takes one round per strongly connected part at
+once, setting aside each part's highest id; a part's loops use only its own relations, so this
+sets aside the same relations as the model's one at a time. Not modelled: parents spanning their children, the
+calendar's numbering itself, negative lags and manual issues.

@@ -425,7 +425,10 @@ device.
   closes a cycle in what it holds; for cycles that arrive by merging, the
   relation with the highest id in each cycle is set aside (ignored for
   scheduling, marked on both issues: "This dependency makes a loop"), the
-  same choice on every device.
+  same choice on every device. Built (core/projects schedule.rs): a loop
+  is a strongly connected part of the follows graph, a parent's span
+  counted; each round sets aside the highest id in each part, until none
+  is left. A child that follows its own parent is such a loop.
 - Only within one boundary (David, 2026-12-20, for the first version). A
   relation to an issue in another boundary never moves dates by itself:
   devices that cannot open the other side would compute other dates.
@@ -654,7 +657,10 @@ issues, and people join the two with links where they want them.
 ## Reports
 
 Computed on the device from the issues and their activity logs. Charts are
-our own SVG from the kit (no chart library).
+our own (no chart library). Built in core/projects reports.rs as data:
+each report is its series and a table, and the table is its CSV. How the
+page draws them waits for David's input on the screens (the page's script
+audit bans setting SVG attributes, so not SVG built by script).
 
 - Cycle: scope, started, completed (in issues and in estimate) per day of
   the cycle, as a burndown (Taiga's) and a burnup; added after the start
@@ -711,6 +717,10 @@ and a mapping: their statuses to ours, their people to members or to names
 kept as text, their custom fields to ours. A large import writes one
 snapshot per document, not an update per field.
 
+- Built in the second pull request: every format's export file, and the
+  API (with a pasted token, through the app's own HTTP client) for GitHub
+  and GitLab only. Linear's, Jira's and Asana's APIs are later; their
+  export files cover the same fields.
 - Linear: its API (GraphQL), teams, issues, comments, cycles, projects,
   labels, relations, attachments; or its CSV export.
 - GitHub and GitLab issues: their REST APIs, issues, comments, labels,
@@ -816,7 +826,9 @@ P15 A member backdates or postdates   times held to five minutes ahead and
     receiver's clock plus five minutes
 P16 An import exploits a parser or    limits, fuzzed parsers, tokens never
     leaks the token                   leave the device
-    test: import_fuzz (one cargo-fuzz target per format, in CI for a fixed
+    test: import_fuzz (built as proptest over every format, raw bytes and
+    shaped JSON and CSV, since cargo-fuzz would be a new library; the
+    first plan was one cargo-fuzz target per format, in CI for a fixed
     time); import_token_stays: no request but to the named service carries
     the token, and it is gone after the import
 P17 A filter or search input hangs    our parser, bounded

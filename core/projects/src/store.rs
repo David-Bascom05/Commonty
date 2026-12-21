@@ -17,6 +17,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
+mod extras;
+pub use extras::{cost_id, rate_id, time_id};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Stamp {
     pub lamport: u64,
@@ -40,12 +43,20 @@ pub enum Entity {
     View,
     Comment,
     Template,
+    /// hours logged (Time, costs and budgets)
+    Time,
+    /// a custom field's definition
+    Field,
+    /// the money boundary's records, kept in its own store
+    Rate,
+    Cost,
+    Budget,
 }
 
 impl Entity {
     /// Registers that judging reads: a change to one judges everything again
     fn settles(self) -> bool {
-        matches!(self, Entity::Team | Entity::Status | Entity::Label | Entity::Role | Entity::Person | Entity::Template)
+        matches!(self, Entity::Team | Entity::Status | Entity::Label | Entity::Role | Entity::Person | Entity::Template | Entity::Field)
     }
 }
 
@@ -427,6 +438,7 @@ impl Team {
                 "guestIssues" => s.guest_issues = v.as_bool().unwrap_or(true),
                 "private" => s.private = v.as_bool().unwrap_or(false),
                 "branch" => s.branch = v.as_str().unwrap_or("").into(),
+                "workload" => s.workload = v.as_bool().unwrap_or(false),
                 "archiveMonths" => s.archive_months = v.as_u64().unwrap_or(3).clamp(1, 120) as u32,
                 _ => {}
             }
@@ -528,6 +540,19 @@ impl Team {
                 };
                 !guest && may(Rung::Write, None) && (owner == c.author || base >= Rung::Manage) && !(closing && role.forbids(Limit::Complete))
             }
+            Entity::Field => !guest && base >= Rung::Manage,
+            Entity::Time => !guest && may(Rung::Write, Some(Limit::LogTime)) && self.time_allowed(c, &role),
+            // the money store's own access says who holds the grant
+            Entity::Rate | Entity::Budget => !guest && base >= Rung::Manage,
+            Entity::Cost => {
+                if guest || rung < Rung::Write {
+                    return false;
+                }
+                match c.key.field.as_str() {
+                    "created" => c.value.get("nonce").and_then(|n| n.as_str()).is_some_and(|n| cost_id(&c.author, n) == c.key.id),
+                    _ => self.reg(&Key::new(Entity::Cost, &c.key.id, "created")).is_some_and(|r| r.author == c.author) || base >= Rung::Manage,
+                }
+            }
             Entity::View => !guest && may(Rung::Write, Some(Limit::ManageViews)),
             Entity::Cycle => !guest && may(Rung::Write, Some(Limit::EditCycles)),
             Entity::Project | Entity::Milestone => !guest && may(Rung::Write, Some(Limit::EditProjects)),
@@ -576,6 +601,9 @@ impl Team {
             "accepted" | "declineReason" | "snoozed" => may(Some(Limit::Triage)),
             "archived" => may(None),
             "start" | "finish" | "duration" | "notBefore" | "mode" => may(Some(Limit::EditSchedule)),
+            f if f.starts_with("dismiss:") => may(Some(Limit::EditSchedule)),
+            // a custom value counts only when it fits its field
+            f if f.starts_with("custom:") => may(others) && self.custom_fits(&f[7..], &c.value),
             _ => may(others),
         }
     }
@@ -728,7 +756,7 @@ impl Team {
                             i.labels.push(l.to_string());
                         }
                     } else if let Some(cf) = f.strip_prefix("custom:") {
-                        if !v.is_null() {
+                        if !v.is_null() && self.custom_fits(cf, v) {
                             i.custom.insert(cf.to_string(), v.clone());
                         }
                     }

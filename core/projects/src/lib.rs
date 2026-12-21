@@ -10,17 +10,27 @@
 //! - `views`: lists, groups and boards
 //! - `workspace`: a person's teams on one device, and the window's actions
 //! - `local`: in-memory stand-ins until the store is on Pages' crates
+//! - `schedule`: the Gantt chart's dates, computed (the extras from here on)
+//! - `reports`, `workload`: charts and tables as data
+//! - `csv`, `import`, `zip`: reading other trackers' files, writing exports
+pub mod csv;
 pub mod date;
+pub mod fields;
 pub mod filter;
+pub mod import;
 pub mod local;
 pub mod model;
 pub mod numbers;
 pub mod order;
+pub mod reports;
 pub mod rules;
+pub mod schedule;
 pub mod search;
 pub mod store;
 pub mod views;
+pub mod workload;
 pub mod workspace;
+pub mod zip;
 
 pub use store::{Access, Change, Entity, Key, Team};
 pub use workspace::Workspace;
