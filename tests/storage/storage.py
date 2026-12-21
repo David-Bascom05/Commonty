@@ -196,14 +196,14 @@ with subtest("regions are the Worker's, homes are what the boxes saw of each oth
         for p in held[n]:
             stripes.setdefault(p.rsplit(".", 1)[0], set()).add(boxes[n]["home"])
     assert stripes and all(h == {1, 2} for h in stripes.values()), stripes
-    # the owner's own name overrides, told to the boxes as an opaque label;
-    # an empty name gives the box back to the home the boxes saw
-    fleet("home", f"--box {key_of['b2']} --home garage")
-    until("the owner's name", lambda: homes_listed()[1]["b2"].startswith("owner:"), 120)
+    # a name for a home counts only from a device of the box's own owner:
+    # these boxes have none (they serve the users log's members), so every
+    # box refuses a member's name and the homes stay as the boxes saw them
+    # (an owner's name taken and handed back: core/storage/net/tests/net.rs)
+    out = laptop.fail(f"commonty-storage fleet home --worker {relay} --box {key_of['b2']} --home garage 2>&1")
+    assert "no box took the name" in out, out
     listing, ids = homes_listed()
-    assert "garage" not in listing, listing
-    fleet("home", f"--box {key_of['b2']} --home ''")
-    until("the name handed back", lambda: homes_listed()[1]["b2"] == ids["b1"], 120)
+    assert all(ids[n].startswith("unknown") for n in named) and "garage" not in listing, listing
 
 with subtest("a second owner's files live apart on the same boxes"):
     def space(name, who):
