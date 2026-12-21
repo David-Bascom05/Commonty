@@ -518,6 +518,32 @@ fn a_save_over_a_version_that_moved_on_is_a_conflict_beside_it() {
     assert_eq!(std::fs::read(w.p(&format!("Files\\{conflict}"))).unwrap(), b"mine after!");
 }
 
+// A conflict's copy whose bytes cannot be taken off the disk yet: never
+// left in sync with bytes of another version, never copied again, tried
+// again until it is off
+#[test]
+fn threat_a_conflicts_copy_is_never_in_sync_until_its_bytes_are_off() {
+    let mut w = world();
+    w.put_up(&[("report.txt", b"mine before")]);
+    std::fs::write(w.p("Files\\report.txt"), b"mine after!").unwrap();
+    w.c.put("report.txt", b"theirs").unwrap();
+    w.refresh();
+    w.until("the save staged", |w| w.staged() > 0);
+    w.drive.fail_dehydrates.store(2, Ordering::SeqCst);
+    w.commit(SETTLE + 1);
+    assert!(w.drive.settling("Files\\report.txt"), "queued");
+    assert!(!w.state("Files\\report.txt").in_sync, "not in sync while its bytes are another version's");
+    w.drive.events();
+    assert_eq!(w.staged(), 0, "never copied again");
+    w.drive.settle();
+    assert!(w.drive.settling("Files\\report.txt") && !w.state("Files\\report.txt").in_sync, "still failing: still queued");
+    w.drive.settle();
+    assert!(!w.drive.settling("Files\\report.txt"));
+    let s = w.state("Files\\report.txt");
+    assert!(s.in_sync && !s.hydrated());
+    assert_eq!(std::fs::read(w.p("Files\\report.txt")).unwrap(), b"theirs");
+}
+
 // Word saves by writing a temporary file, renaming the original away,
 // renaming the temporary file in its place and deleting the original
 #[test]

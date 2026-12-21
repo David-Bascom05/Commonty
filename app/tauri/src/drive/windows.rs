@@ -81,6 +81,11 @@ pub(crate) struct WinDrive {
     placed: Mutex<HashMap<String, Option<VersionId>>>,
     // where each file's last fetch ended: the next from there reads in order
     ends: Mutex<HashMap<String, u64>>,
+    // places whose committed copy went beside a newer version: made that
+    // version once their bytes are off the disk
+    settling: Mutex<HashMap<String, (String, Node)>>,
+    #[cfg(test)]
+    pub fail_dehydrates: std::sync::atomic::AtomicU32,
     // a file the drive waits on was closed: tried again at once
     pub closed: AtomicBool,
     // pinned files to put on the disk (a new pin, a pinned file changed elsewhere)
@@ -107,6 +112,9 @@ impl WinDrive {
             evict_later: Mutex::new(BTreeSet::new()),
             placed: Mutex::new(HashMap::new()),
             ends: Mutex::new(HashMap::new()),
+            settling: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            fail_dehydrates: std::sync::atomic::AtomicU32::new(0),
             closed: AtomicBool::new(false),
             hydrate: Mutex::new(BTreeSet::new()),
         })
@@ -326,6 +334,11 @@ impl WinDrive {
             lock(&self.dirty).remove(rel);
             return;
         };
+        // its bytes are committed already, beside a newer version it becomes
+        if self.settling(rel) {
+            lock(&self.dirty).remove(rel);
+            return;
+        }
         if s.folder || (s.placeholder && s.in_sync) {
             lock(&self.dirty).remove(rel);
             return;
@@ -518,25 +531,65 @@ impl WinDrive {
             if s.changed != changed {
                 continue;
             }
-            let other = made.is_none() || n.version != *made;
-            // marked in sync first, then (a conflict) its bytes taken off: the
-            // filter dehydrates only what is in sync
-            let done = if s.placeholder { cf::update(&p, n, false, true) } else { cf::convert(&p, n, false) };
-            match done {
-                Ok(()) => self.placed(&rel, n),
-                Err(e) => {
-                    eprintln!("drive: {rel} not marked in sync: {e}");
-                    continue;
+            if made.is_some() && n.version == *made {
+                let done = if s.placeholder { cf::update(&p, n, false, true) } else { cf::convert(&p, n, false) };
+                match done {
+                    Ok(()) => self.placed(&rel, n),
+                    Err(e) => eprintln!("drive: {rel} not marked in sync: {e}"),
                 }
-            }
-            if other {
-                if let Err(e) = cf::dehydrate(&p) {
-                    eprintln!("drive: {rel} keeps bytes of the version beside it: {e:?}");
-                    lock(&self.evict_later).insert(rel);
-                }
+            } else {
+                // the save met a newer version and went beside it: this place
+                // becomes that version, its bytes off the disk
+                lock(&self.settling).insert(key(&rel), (rel.clone(), n.clone()));
             }
         }
+        self.settle();
         lock(&self.copies).retain(|id, _| self.local.scratch(*id).is_some());
+    }
+
+    /// Each place whose committed copy went beside a newer version made
+    /// that version, dehydrated, and only then in sync: never in sync with
+    /// bytes of another version. Whatever fails stays not in sync, never
+    /// copied again, and is tried again at every turn
+    pub fn settle(&self) {
+        let todo: Vec<(String, (String, Node))> = lock(&self.settling).iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (k, (rel, n)) in todo {
+            let p = self.path(&rel);
+            let Some(s) = cf::state(&p) else {
+                lock(&self.settling).remove(&k);
+                continue;
+            };
+            // in one call: in sync and dehydrated together
+            let r = if s.placeholder { cf::update(&p, &n, true, true) } else { cf::convert(&p, &n, true) };
+            let off = r.is_ok() && !self.fail_dehydrate() && cf::state(&p).is_some_and(|s| s.placeholder && !s.hydrated());
+            if off {
+                lock(&self.settling).remove(&k);
+                self.placed(&rel, &n);
+            } else {
+                if let Err(e) = cf::not_in_sync(&p) {
+                    eprintln!("drive: {rel} not marked out of sync: {e}");
+                }
+                eprintln!("drive: {rel} keeps bytes of the version beside it; tried again");
+            }
+        }
+    }
+
+    // the tests' seam: the next dehydrations taken as failed
+    fn fail_dehydrate(&self) -> bool {
+        #[cfg(test)]
+        {
+            let left = self.fail_dehydrates.load(Ordering::SeqCst);
+            if left > 0 {
+                self.fail_dehydrates.store(left - 1, Ordering::SeqCst);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether a place waits to become another version (a conflict's)
+    pub fn settling(&self, rel: &str) -> bool {
+        lock(&self.settling).contains_key(&key(rel))
     }
 
     /// The places put back after "Put them back": made again
@@ -611,7 +664,14 @@ impl WinDrive {
                 // back to the version it carries, dehydrated
                 let node = s.identity.as_ref().and_then(|i| node_of(&told, i, &rel)).cloned();
                 match (s.placeholder, node) {
-                    (true, Some(n)) => cf::update(&p, &n, true, true).map_err(cf::busy),
+                    (true, Some(n)) => cf::update(&p, &n, true, true).map_err(cf::busy).and_then(|_| {
+                        // never in sync with bytes still on the disk: out of sync and tried again
+                        if cf::state(&p).is_some_and(|s| s.hydrated()) {
+                            let _ = cf::not_in_sync(&p);
+                            return Err(Busy::Open);
+                        }
+                        Ok(())
+                    }),
                     _ => self.convert_new(&rel, &p),
                 }
             } else {
@@ -993,6 +1053,7 @@ impl Windows {
             }
             common::drop_staged(&self.drive.local, &self.storage);
         }
+        self.drive.settle();
         self.questions();
         self.cache(device);
         self.drive.hydrate_now();

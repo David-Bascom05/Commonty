@@ -598,6 +598,12 @@ pub(crate) fn set_pin(path: &Path, on: bool) -> Result<(), String> {
     unsafe { CfSetPinState(h.0, p, CF_SET_PIN_FLAG_NONE, None) }.map_err(|e| e.message())
 }
 
+/// A placeholder marked out of sync (its bytes are not the version it carries)
+pub(crate) fn not_in_sync(path: &Path) -> Result<(), String> {
+    let h = Handle(open(path, FILE_WRITE_ATTRIBUTES.0, ALL).map_err(|e| e.message())?);
+    unsafe { CfSetInSyncState(h.0, CF_IN_SYNC_STATE_NOT_IN_SYNC, CF_SET_IN_SYNC_FLAG_NONE, None) }.map_err(|e| e.message())
+}
+
 /// A placeholder gone from the folder (an empty folder for a folder)
 pub(crate) fn remove(path: &Path, folder: bool) -> Result<(), String> {
     let r = unsafe { if folder { RemoveDirectoryW(&wide(path)) } else { DeleteFileW(&wide(path)) } };
