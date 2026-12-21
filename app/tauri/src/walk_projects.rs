@@ -90,10 +90,81 @@ fn seed() -> Workspace {
     w
 }
 
+// The extras, added by the walk once the core's screens are walked: the
+// Gate service project with its Gantt chart (a chain of follows, sub-issues
+// a parent spans, a manual issue that starts too early), hours logged,
+// rates, a cost and a budget (david holds Eng's Money grant), custom fields,
+// people's capacity and the workload view
+fn extras(w: &mut Workspace) {
+    let t = now();
+    let ask = |w: &mut Workspace, a: Value| w.handle(&a, t).expect("the walk's extras");
+    let today = commonty_projects::date::Date::from_unix(t);
+    let home = ask(w, json!({ "do": "home" }));
+    let eng = home["teams"][0]["id"].as_str().unwrap_or_default().to_string();
+    let meta = ask(w, json!({ "do": "team", "team": eng }));
+    let gate = meta["projects"].as_array().into_iter().flatten().find(|p| p["name"] == "Gate service").and_then(|p| p["id"].as_str()).unwrap_or_default().to_string();
+    ask(w, json!({ "do": "setExtras", "project": gate, "extras": { "gantt": true, "time": true, "costs": true } }));
+    let list = ask(w, json!({ "do": "list", "team": eng, "scope": format!("project:{gate}"), "order": "number", "group": "none" }));
+    let mut ids: Vec<(u64, String)> = list["rows"].as_object().into_iter().flatten().map(|(id, r)| (r["key"].as_str().unwrap_or("").rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(0), id.clone())).collect();
+    ids.sort();
+    let ids: Vec<String> = ids.into_iter().map(|x| x.1).collect();
+    let monday = today.add_days(-(today.weekday() as i32) - 14);
+    if let Some(first) = ids.first() {
+        ask(w, json!({ "do": "schedule", "id": first, "notBefore": monday.to_string(), "duration": 3 }));
+    }
+    for k in 1..ids.len().min(9) {
+        ask(w, json!({ "do": "schedule", "id": ids[k], "duration": 2 + k % 3 }));
+        ask(w, json!({ "do": "relate", "kind": "follows", "from": ids[k], "to": ids[k - 1], "lag": if k == 4 { 1 } else { 0 } }));
+    }
+    if ids.len() >= 12 {
+        // two sub-issues their parent spans, and a manual issue too early
+        for k in [9, 10] {
+            ask(w, json!({ "do": "set", "ids": [ids[k]], "field": "parent", "value": ids[8] }));
+            ask(w, json!({ "do": "schedule", "id": ids[k], "notBefore": monday.add_days(21 + k as i32).to_string(), "duration": 2 }));
+        }
+        ask(w, json!({ "do": "schedule", "id": ids[11], "mode": "manual" }));
+        ask(w, json!({ "do": "schedule", "id": ids[11], "start": monday.add_days(7).to_string(), "finish": monday.add_days(9).to_string() }));
+        ask(w, json!({ "do": "relate", "kind": "follows", "from": ids[11], "to": ids[5] }));
+    }
+    for (k, id) in ids.iter().take(6).enumerate() {
+        for d in 0..3 {
+            ask(w, json!({ "do": "logTime", "issue": id, "hours": 1.5 + (k + d) as f64 % 3.0, "date": monday.add_days(d * 2 + k as i32).to_string(), "note": ["Read the logs", "Wrote the test", "Review"][d as usize] }));
+        }
+        if k % 2 == 0 {
+            ask(w, json!({ "do": "logTime", "issue": id, "person": "ann", "hours": 2, "date": monday.add_days(k as i32 + 1).to_string(), "note": "Pairing" }));
+        }
+    }
+    let year = monday.add_days(-200).to_string();
+    ask(w, json!({ "do": "setRate", "team": eng, "person": "david", "from": year, "perHour": 85 }));
+    ask(w, json!({ "do": "setRate", "team": eng, "person": "ann", "from": year, "perHour": 70 }));
+    ask(w, json!({ "do": "addCost", "team": eng, "project": gate, "amount": 240, "what": "Test devices" }));
+    ask(w, json!({ "do": "setBudget", "team": eng, "project": gate, "hours": 120, "labour": 9000, "other": 600 }));
+    ask(w, json!({ "do": "addField", "team": eng, "name": "Area", "kind": "select", "options": ["Gate", "App", "Docs"] }));
+    ask(w, json!({ "do": "addField", "team": eng, "name": "Customer", "kind": "text" }));
+    ask(w, json!({ "do": "setCalendar", "team": eng, "workload": true }));
+    for (p, h) in [("david", 32), ("ann", 40), ("sam", 24)] {
+        ask(w, json!({ "do": "setCapacity", "team": eng, "person": p, "hours": h, "daysOff": [] }));
+    }
+}
+
 pub fn projects(action: &Value) -> Result<Value, String> {
     let mut g = WORLD.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
         *g = Some(seed());
     }
-    g.as_mut().expect("seeded").handle(action, now())
+    let w = g.as_mut().expect("seeded");
+    match action["do"].as_str() {
+        Some("walkExtras") => {
+            extras(w);
+            Ok(json!({}))
+        }
+        // the walk saves nowhere: it says what would be saved
+        Some("save") => {
+            let ans = w.handle(&action["action"], now())?;
+            let (name, bytes) = crate::projects::file_of(&ans)?;
+            Ok(json!({ "saved": true, "name": name, "bytes": bytes.len() }))
+        }
+        Some("importApi") => Err("reading another service needs the network".into()),
+        _ => w.handle(action, now()),
+    }
 }

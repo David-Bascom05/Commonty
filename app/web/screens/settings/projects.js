@@ -5,6 +5,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
+import { extraSections } from "../projects/settings-extras.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -73,7 +74,8 @@ function body() {
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
     section("Labels", ...m.labels.map((l) => el("c-row", { icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?`,
       onaction: () => set(m.id, "removeLabel", l.id) })), newLabel),
-    section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))));
+    section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))),
+    ...extraSections(m, manage, section, row, async () => { await load(); draw(); }));
   return out;
 }
 
