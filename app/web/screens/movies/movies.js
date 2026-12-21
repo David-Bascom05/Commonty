@@ -29,7 +29,10 @@ const may = () => lib?.space?.write !== false;
 const art = (name) => (name && base ? `${base}ma/${name}` : null);
 const videoUrl = (id) => `${base}mv/${id}`;
 // what timing the walk reads
-window.__movies = { first: -1, shell: -1, play: -1, seek: -1 };
+window.__movies = { first: -1, shell: -1, play: -1, seek: -1, trace: [] };
+// the player's last steps, for a test that finds it stuck to say where
+const trace = (...what) => { const t = window.__movies.trace; t.push(`${Math.round(performance.now())} ${what.join(" ")}`); if (t.length > 60) t.shift(); };
+const ranges = (b) => { const r = []; for (let i = 0; i < (b?.length ?? 0); i++) r.push(`${b.start(i).toFixed(1)}-${b.end(i).toFixed(1)}`); return r.join(",") || "-"; };
 // the library before it answers: its head and Import, nothing more
 const nothing = (here) => ({ titles: {}, continuing: [], recent: [], shows: [], films: [], listed: [], next: {}, film: {}, credit: false,
   space: here ? { shared: true, ready: true, write: false } : { shared: false, ready: true, write: true } });
@@ -484,7 +487,7 @@ function play(t, v, resume, convert = false, burn = null) {
   // GStreamer 1.24, 2026-12-17)
   let nextSeek = null;
   const seekTo = (t) => { if (video.seeking) nextSeek = t; else video.currentTime = t; };
-  video.addEventListener("seeked", () => { if (nextSeek === null) return; const t = nextSeek; nextSeek = null; video.currentTime = t; });
+  video.addEventListener("seeked", () => { trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? ""); if (nextSeek === null) return; const t = nextSeek; nextSeek = null; video.currentTime = t; });
   const skip = (d) => {
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
     seekTo(Math.max(0, Math.min((video.duration || 0) - 1, (nextSeek ?? video.currentTime) + d)));
@@ -830,6 +833,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   const begin = async (at) => {
     const mine = ++gen;
     starting = at;
+    trace("begin", gen, at.toFixed(1));
     if (session) ask({ do: "convertStop", session }).catch(() => {});
     let r;
     const t0 = performance.now(), mark = (k) => { if (window.__movies.stages && n < 3) window.__movies.stages[k] = Math.round(performance.now() - t0); };
@@ -839,6 +843,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
     session = r.session;
     n = 0;
     mark("answered");
+    trace("answered", mine, r.on ?? "", r.offset ?? "");
     if (!sb) {
       if (!MediaSource.isTypeSupported(r.mime)) { cannot("no H.264 here"); return; }
       sb = source.addSourceBuffer(r.mime);
@@ -849,6 +854,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       // updates threw, and this stream never began: a far seek never landed)
       await idle();
       if (stopped || mine !== gen) return;
+      trace("clear", mine, source.readyState, ranges(sb.buffered));
       if (source.readyState === "open") sb.abort();
       if (sb.buffered.length) { sb.remove(0, Infinity); await idle(); }
       if (stopped || mine !== gen) return;
@@ -861,7 +867,7 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       // a refusal of its ended session, is not the film's end
       if (stopped || mine !== gen) return;
       // not made yet (the file reads slowly): asked again, never taken for the end
-      if (res?.status === 503) continue;
+      if (res?.status === 503) { trace("503", mine, n); continue; }
       // the end of the film; before any of it, the conversion stopped:
       // said, never a black screen waiting
       if (!res?.ok) {
@@ -877,8 +883,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       // a piece of a stream that has since begun again elsewhere is never appended
       await idle();
       if (stopped || mine !== gen) return;
-      try { sb.appendBuffer(piece); } catch (e) { cannot(String(e)); return; }
+      try { sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, n, e); cannot(String(e)); return; }
       await idle();
+      if (n < 3) trace("appended", mine, n, ranges(sb.buffered), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
       mark(`appended ${n}`);
       n++;
       // far enough ahead: wait for the player to catch up
@@ -888,7 +895,9 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
   const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + 0.1 && t < sb.buffered.end(i)) return true; return false; };
   const seeking = () => {
     const t = video.currentTime;
-    if (!sb || here(t) || (starting !== null && Math.abs(t - starting) < 1)) return;
+    const why = !sb ? "no buffer" : here(t) ? "here" : starting !== null && Math.abs(t - starting) < 1 ? "starting" : "";
+    trace("seeking", t.toFixed(1), why || "begin", ranges(sb?.buffered));
+    if (why) return;
     begin(t);
   };
   video.addEventListener("seeking", seeking);

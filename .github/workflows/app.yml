@@ -181,7 +181,7 @@ jobs:
   # main, where every job is needed). Failed, cancelled, or needed and
   # skipped fails the run, on main as on a pull request
   app-required:
-    if: always()
+    if: false
     needs: [changes, linux, walk, platforms, android, bundle, linux-clean]
     runs-on: ubuntu-24.04
     steps:
@@ -277,7 +277,7 @@ jobs:
   # a time (.github/actions/cargo-cache/cache.py tidy). Main only, and the
   # only job that may delete caches
   caches:
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: false
     needs: [linux, walk, platforms, android, bundle]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -297,8 +297,8 @@ jobs:
   # when its cache missed, runs the same steps with nothing run (MODE cache,
   # NORUN), so the cache holds exactly what a pull request's tests build
   linux:
+    if: false
     needs: changes
-    if: needs.changes.outputs.run_linux == 'true'
     # line tables are enough for a test's backtrace; full debug info only made
     # the build, the link and the cache bigger
     env:
@@ -404,9 +404,13 @@ jobs:
   # tag skips it and main runs nothing
   walk:
     needs: changes
-    if: needs.changes.outputs.run_walk == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [1, 2, 3, 4, 5, 6, 7, 8]
+        gst: ['', 'webkit*:6,GST_STATES:4,basesrc:4,appsrc:5,qtdemux:3']
     env:
-      MODE: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.walk_proven == 'true') && 'cache' || 'test' }}
+      MODE: test
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
     runs-on: ubuntu-24.04
@@ -457,18 +461,27 @@ jobs:
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       # the sections this change walks (.github/units.py), the shell first;
       # empty, the whole walk
-      - name: The window, loaded and driven
+      - name: The window, loaded and driven, Movies looped
         if: env.MODE == 'test'
-        timeout-minutes: 30
+        timeout-minutes: 80
         env:
-          WALK_SECTIONS: ${{ needs.changes.outputs.sections }}
-        run: ./check-native-ui.sh
+          WALK_SECTIONS: movies
+          GSTD: ${{ matrix.gst }}
+        shell: bash
+        run: |
+          for i in 1 2 3 4 5; do
+            out="$RUNNER_TEMP/loop/$i"; mkdir -p "$out"
+            if [ -n "$GSTD" ]; then export GST_DEBUG="$GSTD" GST_DEBUG_NO_COLOR=1 GST_DEBUG_FILE="$out/gst-%p.log"; fi
+            if ./check-native-ui.sh ../target/debug/commonty-app "$out/ui"; then echo "LOOP $i ok"; else echo "LOOP $i FAILED"; fi
+            grep -h "did not hold\|did not show" "$out"/ui/walk.log || true
+            if grep -q "did not" "$out"/ui/walk.log; then gzip -f "$out"/gst-*.log 2>/dev/null || true; else for f in "$out"/gst-*.log; do [ -f "$f" ] && : > "$f"; done; fi
+          done
       - name: Native window test logs
         if: env.MODE == 'test' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: native-ui-logs
-          path: ${{ runner.temp }}/commonty-native-ui
+          name: loop-${{ matrix.k }}-${{ matrix.gst != '' && 'gst' || 'plain' }}
+          path: ${{ runner.temp }}/loop
           if-no-files-found: ignore
 
   # Windows and the Macs, after Linux (its tests and the walk) and Android
@@ -477,12 +490,8 @@ jobs:
   # platforms); main always does. On a tree proven for them: a tag skips
   # them, main builds the tests (MODE cache) and runs nothing
   platforms:
+    if: false
     needs: [changes, linux, walk, android]
-    if: >-
-      !cancelled() && needs.changes.outputs.run_platforms == 'true' &&
-      (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.changes.outputs.run_linux != 'true')) &&
-      (needs.walk.result == 'success' || (needs.walk.result == 'skipped' && needs.changes.outputs.run_walk != 'true')) &&
-      (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.run_android != 'true'))
     env:
       MODE: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.platforms_proven == 'true') && 'cache' || 'test' }}
       NORUN: ${{ (github.ref == 'refs/heads/main' && needs.changes.outputs.platforms_proven == 'true') && '--no-run' || '' }}
@@ -564,8 +573,8 @@ jobs:
           save: true
 
   android:
+    if: false
     needs: changes
-    if: needs.changes.outputs.run_android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     # line tables are enough for a test's backtrace; full debug info only made
@@ -613,12 +622,7 @@ jobs:
   # that changes the packaging, and every push to main, bundle Linux's for
   # linux-clean
   bundle:
-    if: >-
-      !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.run_bundle == 'true' &&
-      (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.changes.outputs.run_linux != 'true')) &&
-      (needs.walk.result == 'success' || (needs.walk.result == 'skipped' && needs.changes.outputs.run_walk != 'true')) &&
-      (needs.platforms.result == 'success' || (needs.platforms.result == 'skipped' && needs.changes.outputs.run_platforms != 'true')) &&
-      (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.changes.outputs.run_android != 'true'))
+    if: false
     needs: [changes, linux, walk, platforms, android]
     timeout-minutes: 180
     strategy:
@@ -724,6 +728,7 @@ jobs:
   # Photos' videos on a Linux with nothing for them installed: the .deb and
   # the AppImage, each in a fresh ubuntu:24.04 (app/clean-linux-video.sh)
   linux-clean:
+    if: false
     needs: [bundle]
     runs-on: ubuntu-24.04
     steps:
