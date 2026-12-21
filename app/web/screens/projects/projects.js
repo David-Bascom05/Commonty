@@ -298,21 +298,18 @@ function groupDefaults(g) {
     ? { [s.group]: s.group === "priority" ? Number(g.key) : g.key } : {};
 }
 
-// A card as markup: a board holds hundreds, and the page parses them at once
-// instead of making each element by hand; its clicks and drags are heard by
-// the board (drawBoard), not by each card
-const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const colour = (c) => (/^#[0-9a-f]{3,8}$/i.test(c ?? "") ? c : "#8a97a8");
-
-function cardHtml(r) {
+// A card: its clicks and drags are heard by the board (drawBoard), not by
+// each card
+function cardEl(r) {
   const m = meta(r.team);
-  const labels = (r.labels ?? []).map((l) => m?.labels.find((x) => x.id === l)).filter(Boolean).slice(0, 3);
-  return `<div class="pj-card${selected.has(r.id) ? " picked" : ""}" draggable="true" tabindex="-1" data-id="${esc(r.id)}">`
-    + `<div class="top"><span class="key">${esc(r.key)}</span><span class="prio" title="${esc(PRIORITY[r.priority])}">${esc(PRIORITY_MARK[r.priority])}</span></div>`
-    + `<div class="title">${esc(r.title)}</div>`
-    + `<div class="foot">${labels.map((l) => `<span class="pj-label" style="--c:${colour(l.color)}">${esc(l.name)}</span>`).join("")}`
-    + `${r.estimate ? `<span class="pj-est">${esc(r.estimate)}</span>` : ""}`
-    + `${r.assignee ? `<span class="pj-avatar">${esc(initials(personName(m, r.assignee)))}</span>` : ""}</div></div>`;
+  const labels = (r.labels ?? []).map((l) => m?.labels.find((x) => x.id === l)).filter(Boolean);
+  return el("div", { className: `pj-card${selected.has(r.id) ? " picked" : ""}`, draggable: true, tabIndex: -1, dataset: { id: r.id } },
+    el("div", { className: "top" }, el("span", { className: "key", text: r.key }), el("span", { className: "prio", text: PRIORITY_MARK[r.priority], title: PRIORITY[r.priority] })),
+    el("div", { className: "title", text: r.title }),
+    el("div", { className: "foot" },
+      ...labels.slice(0, 3).map((l) => el("span", { className: "pj-label", style: `--c:${l.color}`, text: l.name })),
+      r.estimate ? el("span", { className: "pj-est", text: String(r.estimate) }) : null,
+      r.assignee ? el("span", { className: "pj-avatar", text: initials(personName(m, r.assignee)) }) : null));
 }
 
 function drawBoard(ans, s) {
@@ -345,14 +342,14 @@ function drawBoard(ans, s) {
       const cell = el("div", { className: `pj-cell-col${col.over ? " over" : ""}`, dataset: { key: col.key },
         ondragover: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; },
         ondrop: (e) => { e.preventDefault(); dropCard(e, col, s, cell); } });
-      let html = "";
+      const frag = document.createDocumentFragment();
       for (const id of ids) {
         const r = ans.rows[id];
         if (!r) continue;
         shownRows.push(id);
-        html += cardHtml(r);
+        frag.append(cardEl(r));
       }
-      cell.innerHTML = html;
+      cell.append(frag);
       row.append(cell);
     });
     lane.append(row);
