@@ -22,6 +22,7 @@ pub mod reader;
 pub mod repair;
 pub mod shared;
 pub mod spot;
+pub mod staging;
 pub mod stripe;
 pub mod time_evidence;
 
