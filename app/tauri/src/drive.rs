@@ -2,7 +2,8 @@
 //! device" and what is kept, on the drive core's pins, kept sealed in this
 //! device's folder with a key sealed to the device key; the budget, "Keep
 //! recently opened files"; and each system's layer (Linux: FUSE at
-//! ~/Commonty, `linux.rs`).
+//! ~/Commonty, `linux.rs`; Windows: Cloud Files at %USERPROFILE%\Commonty,
+//! `windows.rs`).
 use crate::device::Device;
 use commonty_drive::cache::{default_budget, Cache, Pins, Room, MB};
 use commonty_drive::names::System;
@@ -15,20 +16,32 @@ use std::sync::{Mutex, OnceLock};
 
 #[cfg(target_os = "linux")]
 mod bookmarks;
+#[cfg(any(target_os = "linux", windows))]
+mod common;
 #[cfg(target_os = "linux")]
 mod fs;
 #[cfg(target_os = "linux")]
 mod fuse;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
+mod local;
+#[cfg(any(target_os = "linux", windows))]
 mod read;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod scratch;
 #[cfg(target_os = "linux")]
 mod walk_load;
 #[cfg(all(test, target_os = "linux"))]
 mod fs_tests;
+#[cfg(windows)]
+mod cf;
+#[cfg(any(windows, all(test, target_os = "linux")))]
+mod win;
+#[cfg(windows)]
+mod windows;
+#[cfg(all(test, windows))]
+mod win_tests;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
@@ -123,7 +136,7 @@ fn save_pins(dir: &Path, held: &Held) -> Result<(), String> {
 
 /// The same with the pins already held, never read in (that needs the
 /// client): what the drive's callbacks use. None while locked
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub(crate) fn held_cache<T>(dir: &Path, f: impl FnOnce(&mut Cache) -> T, save: bool) -> Option<T> {
     let mut h = held().lock().unwrap_or_else(|e| e.into_inner());
     let held = h.get_mut(dir)?;
@@ -146,7 +159,9 @@ pub(crate) fn recent_held(device: &Device) -> u64 {
 pub(crate) fn start(app: &tauri::AppHandle) {
     #[cfg(target_os = "linux")]
     linux::start(app);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    windows::start(app);
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = app;
 }
 
@@ -155,7 +170,9 @@ pub(crate) fn start(app: &tauri::AppHandle) {
 pub(crate) fn switched(device: &Device) {
     #[cfg(target_os = "linux")]
     let _ = linux::status(device);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let _ = windows::status(device);
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = device;
 }
 
@@ -163,6 +180,8 @@ pub(crate) fn switched(device: &Device) {
 pub(crate) fn revoked() {
     #[cfg(target_os = "linux")]
     linux::revoked();
+    #[cfg(windows)]
+    windows::revoked();
 }
 
 /// At an unlock: staged saves left from before (a quit, a crash) taken in;
@@ -171,6 +190,10 @@ pub(crate) fn revoked() {
 pub(crate) fn take_staged(client: &mut commonty_storage::client::Client) {
     #[cfg(target_os = "linux")]
     if linux::take_leftovers_now(client) {
+        return;
+    }
+    #[cfg(windows)]
+    if windows::take_leftovers_now(client) {
         return;
     }
     if let Err(e) = client.take_staged() {
@@ -193,7 +216,9 @@ pub(crate) fn walk(action: &Value) -> Result<Value, String> {
 pub(crate) fn synced(device: &Device, c: &commonty_storage::client::Client) {
     #[cfg(target_os = "linux")]
     linux::synced(device, c);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    windows::synced(device, c);
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = (device, c);
 }
 
@@ -202,6 +227,8 @@ pub(crate) fn forget(dir: &Path) {
     held().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
     #[cfg(target_os = "linux")]
     linux::locked();
+    #[cfg(windows)]
+    windows::locked();
 }
 
 /// "Keep recently opened files" changed.
@@ -286,7 +313,7 @@ impl Device {
                     return Err("no such file".into());
                 }
                 let room = room(self);
-                with_cache(
+                let out = with_cache(
                     self,
                     |c| {
                         if on {
@@ -297,13 +324,21 @@ impl Device {
                         Ok::<_, String>(kept(self, &t, c))
                     },
                     true,
-                )?
+                )??;
+                // Explorer's own pin set the same, and read back
+                #[cfg(windows)]
+                windows::keep(&id, on)?;
+                Ok(out)
             }
             #[cfg(target_os = "linux")]
             Action::Status => Ok(linux::status(self)),
             #[cfg(target_os = "linux")]
             Action::Answer { program, delete, upto } => linux::answer(&program, delete, upto),
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(windows)]
+            Action::Status => Ok(windows::status(self)),
+            #[cfg(windows)]
+            Action::Answer { program, delete, upto } => windows::answer(&program, delete, upto),
+            #[cfg(not(any(target_os = "linux", windows)))]
             Action::Status | Action::Answer { .. } => Ok(json!({ "on": self.settings().drive, "mounted": false })),
         }
     }

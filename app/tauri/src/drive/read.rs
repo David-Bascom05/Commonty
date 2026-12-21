@@ -88,6 +88,7 @@ impl Kept {
         if fresh || !self.path(n).exists() {
             let mut b = std::fs::DirBuilder::new();
             b.recursive(true);
+            #[cfg(unix)]
             std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
             if b.create(&self.dir).is_err() || commonty_storage::boxes::atomic_write(&self.dir, &hex::encode(n), sealed, None).is_err() {
                 return;
@@ -195,6 +196,18 @@ impl Source {
 
     pub fn len(&self) -> u64 {
         self.names.iter().map(|(_, l)| l).sum()
+    }
+
+    /// Where chunk `i` starts in the file
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn chunk_start(&self, i: usize) -> u64 {
+        self.starts[i]
+    }
+
+    /// Where chunk `i` ends in the file
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn chunk_end(&self, i: usize) -> u64 {
+        self.starts[i] + self.names[i].1
     }
 
     /// The chunks covering [offset, offset+len)

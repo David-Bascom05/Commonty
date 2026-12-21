@@ -9,7 +9,6 @@ use super::read::ReadErr;
 use commonty_drive::store::StageId;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -46,6 +45,45 @@ pub(crate) struct Scratch {
     st: Mutex<St>,
 }
 
+#[cfg(unix)]
+fn read_exact_at(f: &File, buf: &mut [u8], at: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(f, buf, at)
+}
+
+#[cfg(unix)]
+fn write_all_at(f: &File, buf: &[u8], at: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(f, buf, at)
+}
+
+// Windows' positioned reads and writes may stop short: carried on until whole
+#[cfg(windows)]
+fn read_exact_at(f: &File, mut buf: &mut [u8], mut at: u64) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        match std::os::windows::fs::FileExt::seek_read(f, buf, at)? {
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            n => {
+                buf = &mut buf[n..];
+                at += n as u64;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn write_all_at(f: &File, mut buf: &[u8], mut at: u64) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        match std::os::windows::fs::FileExt::seek_write(f, buf, at)? {
+            0 => return Err(std::io::ErrorKind::WriteZero.into()),
+            n => {
+                buf = &buf[n..];
+                at += n as u64;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn sealed_len() -> u64 {
     BLOCK + commonty_storage::crypto::OVERHEAD as u64
 }
@@ -54,10 +92,15 @@ impl Scratch {
     pub fn new(dir: &Path, id: StageId, below: Option<Arc<dyn Below>>) -> Result<Arc<Scratch>, ReadErr> {
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true);
+        #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         b.create(dir).map_err(ReadErr::io)?;
         let path = dir.join(format!("{:016x}", id.0));
-        let file = OpenOptions::new().read(true).write(true).create(true).truncate(true).mode(0o600).open(&path).map_err(ReadErr::io)?;
+        let mut o = OpenOptions::new();
+        o.read(true).write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let file = o.open(&path).map_err(ReadErr::io)?;
         let key = zeroize::Zeroizing::new(commonty_storage::crypto::random_bytes().map_err(|e| ReadErr::Failed(e.to_string()))?);
         let below_len = below.as_ref().map_or(0, |b| b.len());
         Ok(Arc::new(Scratch {
@@ -85,7 +128,7 @@ impl Scratch {
     fn block(&self, st: &St, i: u64) -> Result<Vec<u8>, ReadErr> {
         if let Some(count) = st.written.get(&i) {
             let mut sealed = vec![0u8; sealed_len() as usize];
-            self.file.read_exact_at(&mut sealed, i * sealed_len()).map_err(ReadErr::io)?;
+            read_exact_at(&self.file, &mut sealed, i * sealed_len()).map_err(ReadErr::io)?;
             return commonty_storage::crypto::open(&self.key, &self.aad(i, *count), &sealed).map_err(|_| ReadErr::Failed("a staged block failed its check".into()));
         }
         let mut out = match &st.below {
@@ -99,7 +142,7 @@ impl Scratch {
     fn put_block(&self, st: &mut St, i: u64, plain: &[u8]) -> Result<(), ReadErr> {
         st.count += 1;
         let sealed = commonty_storage::crypto::seal(&self.key, &self.aad(i, st.count), plain).map_err(|e| ReadErr::Failed(e.to_string()))?;
-        self.file.write_all_at(&sealed, i * sealed_len()).map_err(ReadErr::io)?;
+        write_all_at(&self.file, &sealed, i * sealed_len()).map_err(ReadErr::io)?;
         st.written.insert(i, st.count);
         Ok(())
     }
@@ -142,6 +185,8 @@ impl Scratch {
     }
 
     /// Cut or grown to `size`; what it gains reads as zeros
+    // a FUSE handle writes in place; Windows copies whole closed files
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn truncate(&self, size: u64) -> Result<(), ReadErr> {
         let mut st = self.st();
         if size < st.size {
@@ -166,6 +211,8 @@ impl Scratch {
 
     /// Everything still read from below copied in, so a commit reads
     /// nothing but this device's disk
+    // a FUSE handle writes in place; Windows copies whole closed files
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn settle(&self) -> Result<(), ReadErr> {
         let mut st = self.st();
         let Some(below) = st.below.clone() else { return Ok(()) };
@@ -182,10 +229,14 @@ impl Scratch {
         Ok(())
     }
 
+    // a FUSE handle writes in place; Windows copies whole closed files
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn sync(&self) -> Result<(), ReadErr> {
         self.file.sync_data().map_err(ReadErr::io)
     }
 
+    // a FUSE handle writes in place; Windows copies whole closed files
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn writing(&self, on: bool) {
         let mut st = self.st();
         if on {

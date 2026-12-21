@@ -61,12 +61,18 @@ impl PieceStore for Slow {
 
 struct Quiet;
 
-impl Backend for Quiet {
+impl super::local::Host for Quiet {
     fn offline(&self) -> bool {
         false
     }
     fn tell(&self, _: Notice) {}
     fn kick(&self) {}
+    fn now(&self) -> u64 {
+        crate::device::now()
+    }
+}
+
+impl Backend for Quiet {
     fn pinned(&self, _: &Id) -> bool {
         false
     }
@@ -76,9 +82,6 @@ impl Backend for Quiet {
     fn opened(&self, _: &Id, _: u64) {}
     fn fetched(&self, _: &Id, _: u64) {}
     fn closed(&self, _: &Id) {}
-    fn now(&self) -> u64 {
-        crate::device::now()
-    }
 }
 
 #[derive(Default)]

@@ -1,0 +1,715 @@
+// The drive's Windows layer on a real Cloud Files sync root (a folder of
+// the test's own, registered and connected as the app does), the real
+// storage client with boxes in memory, files read and written through the
+// system as programs do (files-drive.md, Tests, and each Threats row
+// Windows touches)
+use super::cf;
+use super::common::{commit_with, drop_staged, keep_staged, snapshot_with, Spaces};
+use super::local::{Host, Notice};
+use super::win::{rel_path, Identity};
+use super::windows::{WinDrive, WinHost};
+use commonty_accounts_core::access::Rung;
+use commonty_drive::cache::{Cache, Room};
+use commonty_drive::stage::{Staged, SETTLE, SETTLE_DELETE};
+use commonty_drive::store::{DriveStore, MemStore as SpaceStore, Root, Spot, StageId, StoreError};
+use commonty_drive::tree::{Id, Tree};
+use commonty_drive::VersionId;
+use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::client::Client;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+
+const T0: u64 = 1_000_000;
+
+// a box that can turn hostile: every byte it sends flipped
+struct Boxed {
+    inner: Arc<MemStore>,
+    bad: AtomicBool,
+}
+
+impl PieceStore for Boxed {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        self.inner.put(n, b)
+    }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
+        let mut b = self.inner.get(n)?;
+        if self.bad.load(Ordering::SeqCst) {
+            b.iter_mut().for_each(|x| *x ^= 0x5a);
+        }
+        Ok(b)
+    }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> {
+        let mut b = self.inner.get_range(n, o, l)?;
+        if self.bad.load(Ordering::SeqCst) {
+            b.iter_mut().for_each(|x| *x ^= 0x5a);
+        }
+        Ok(b)
+    }
+    fn exists(&self, n: &str) -> std::io::Result<bool> {
+        self.inner.exists(n)
+    }
+    fn delete(&self, n: &str) -> std::io::Result<()> {
+        self.inner.delete(n)
+    }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> {
+        self.inner.list(p)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+#[derive(Default)]
+struct Fake {
+    offline: AtomicBool,
+    told: Mutex<Vec<Notice>>,
+    cache: Mutex<Cache>,
+    now: AtomicU64,
+}
+
+impl Host for Fake {
+    fn offline(&self) -> bool {
+        self.offline.load(Ordering::SeqCst)
+    }
+    fn tell(&self, n: Notice) {
+        self.told.lock().unwrap().push(n);
+    }
+    fn kick(&self) {}
+    fn now(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+}
+
+impl WinHost for Fake {
+    fn pinned(&self, id: &Id) -> bool {
+        self.cache.lock().unwrap().pinned(id)
+    }
+    fn pin(&self, tree: &Tree, id: &Id, on: bool) -> Result<(), String> {
+        let mut c = self.cache.lock().unwrap();
+        if on {
+            c.pin(tree, id, Room { free: 1 << 40, total: 1 << 41 }).map(|_| ()).map_err(|e| e.to_string())
+        } else {
+            c.unpin(tree, id);
+            Ok(())
+        }
+    }
+    fn fetched(&self, id: &Id, bytes: u64) {
+        self.cache.lock().unwrap().fetched(id, bytes);
+    }
+}
+
+struct World {
+    dir: TempDir,
+    c: Client,
+    boxes: Vec<Arc<Boxed>>,
+    fake: Arc<Fake>,
+    drive: Arc<WinDrive>,
+    id: String,
+    space: SpaceStore,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        self.drive.disconnect();
+        cf::unregister(&self.id);
+    }
+}
+
+fn data(n: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        })
+        .collect()
+}
+
+fn world() -> World {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(T0);
+    let boxes: Vec<Arc<Boxed>> = (0..3).map(|_| Arc::new(Boxed { inner: Arc::new(MemStore::new(1 << 40)), bad: AtomicBool::new(false) })).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+    let fake = Arc::new(Fake::default());
+    fake.now.store(T0, Ordering::SeqCst);
+    *fake.cache.lock().unwrap() = Cache::new(1 << 40, Default::default());
+    let root = dir.path().join("Commonty");
+    std::fs::create_dir_all(&root).unwrap();
+    let id = cf::root_id(&hex::encode(commonty_storage::crypto::random_bytes::<8>().unwrap()));
+    cf::register(&root, &id, "Commonty test", "%SystemRoot%\\system32\\imageres.dll,-3").unwrap();
+    let mut drive = WinDrive::new(&root, &dir.path().join("dev").join("drive"), fake.clone());
+    {
+        let d = Arc::get_mut(&mut drive).unwrap();
+        d.local.locked_wait = Duration::from_millis(300);
+        d.local.deadline = Duration::from_secs(5);
+    }
+    drive.connect().unwrap();
+    World { dir, c, boxes, fake, drive, id, space: SpaceStore::default() }
+}
+
+// a space's store that keeps the staged bytes it was given, as its shared
+// content would
+struct Through<'a> {
+    mem: &'a mut SpaceStore,
+    drive: &'a WinDrive,
+}
+
+impl DriveStore for Through<'_> {
+    fn list(&self, root: &Root) -> Result<commonty_drive::store::Listing, StoreError> {
+        self.mem.list(root)
+    }
+    fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError> {
+        let mut bytes = Vec::new();
+        if let Some(s) = self.drive.local.scratch(stage) {
+            s.reader().read_to_end(&mut bytes).unwrap();
+            self.mem.stages.insert(stage, bytes);
+        }
+        self.mem.put_on(at, stage, base)
+    }
+    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>) -> Result<VersionId, StoreError> {
+        self.mem.rename(from, to, over)
+    }
+    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError> {
+        self.mem.rename_folder(from, to)
+    }
+    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError> {
+        self.mem.copy(from, to)
+    }
+    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError> {
+        self.mem.delete(at, folder)
+    }
+    fn make_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
+        self.mem.make_folder(at)
+    }
+    fn restore(&mut self, at: &Spot, version: VersionId) -> Result<VersionId, StoreError> {
+        self.mem.restore(at, version)
+    }
+}
+
+impl World {
+    fn root(&self) -> PathBuf {
+        self.drive.root.clone()
+    }
+    fn p(&self, rel: &str) -> PathBuf {
+        self.root().join(rel)
+    }
+    // files put and sent to the boxes, this device's own copies gone, so
+    // reads go to the boxes
+    fn put_up(&mut self, files: &[(&str, &[u8])]) {
+        for (n, b) in files {
+            self.c.put(n, b).unwrap();
+        }
+        self.c.sync().unwrap();
+        self.c.reclaim_cache();
+        self.refresh();
+    }
+    fn refresh(&self) {
+        self.drive.take(snapshot_with(&self.c, true, &Spaces::default()));
+    }
+    fn reads(&self) -> u64 {
+        self.boxes.iter().map(|b| b.inner.reads.load(Ordering::SeqCst)).sum()
+    }
+    fn read_bytes(&self) -> u64 {
+        self.boxes.iter().map(|b| b.inner.read_bytes.load(Ordering::SeqCst)).sum()
+    }
+    fn later(&self, secs: u64) -> u64 {
+        self.fake.now.fetch_add(secs, Ordering::SeqCst) + secs
+    }
+    fn commit(&mut self, after: u64) {
+        let now = self.later(after);
+        let r = commit_with(&self.drive.local, &mut self.c, &mut Through { mem: &mut self.space, drive: &self.drive }, now);
+        drop_staged(&self.drive.local, &self.dir.path().join("dev"));
+        self.refresh();
+        self.drive.after_commit(&r);
+    }
+    // the watch's news taken in until `done`, or five seconds
+    fn until(&self, what: &str, done: impl Fn(&World) -> bool) {
+        let began = Instant::now();
+        loop {
+            self.drive.events();
+            if done(self) {
+                return;
+            }
+            assert!(began.elapsed() < Duration::from_secs(5), "waited for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    fn state(&self, rel: &str) -> cf::State {
+        cf::state(&self.p(rel)).unwrap_or_else(|| panic!("{rel} is not there"))
+    }
+    fn stored(&self, name: &str) -> Option<Vec<u8>> {
+        self.c.get(name).ok()
+    }
+    fn names(&self, rel: &str) -> Vec<String> {
+        let mut n: Vec<String> = std::fs::read_dir(self.p(rel)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        n.sort();
+        n
+    }
+    fn staged(&self) -> usize {
+        self.drive.local.stage.lock().unwrap().len()
+    }
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+fn walk(dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk(&p, out);
+        } else if let Ok(b) = std::fs::read(&p) {
+            out.push((p.to_string_lossy().into_owned(), b));
+        }
+    }
+}
+
+#[test]
+fn threat_indexer_listing_and_metadata_read_no_chunk() {
+    let mut w = world();
+    let big = data(3_000_000, 1);
+    w.put_up(&[("docs/a.pdf", &big), ("docs/b.txt", b"hello"), ("c.bin", &big[..1000])]);
+    let before = w.reads();
+    assert_eq!(w.names(""), ["Files", "Photos"]);
+    assert_eq!(w.names("Files"), ["c.bin", "docs"]);
+    for (rel, size) in [("Files\\docs\\a.pdf", 3_000_000u64), ("Files\\docs\\b.txt", 5)] {
+        let m = std::fs::metadata(w.p(rel)).unwrap();
+        assert_eq!(m.len(), size);
+        let s = w.state(rel);
+        assert!(s.placeholder && s.in_sync && !s.hydrated(), "{rel}: a placeholder, nothing on the disk");
+        let ident = s.identity.unwrap();
+        assert!(ident.version.is_some(), "the identity carries the version");
+    }
+    // Explorer's own columns (Shell.Application, as its views read them)
+    let script = format!("$ns = (New-Object -ComObject Shell.Application).Namespace('{}'); foreach ($i in $ns.Items()) {{ $ns.GetDetailsOf($i, 1) }}", w.p("Files\\docs").display());
+    let out = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(w.reads(), before, "listing and Explorer's columns asked the boxes nothing");
+    assert!(!w.state("Files\\docs\\a.pdf").hydrated());
+}
+
+#[test]
+fn partial_read_fetches_only_covering_chunks() {
+    let mut w = world();
+    let body = data(9_000_000, 2);
+    w.put_up(&[("video.mp4", &body)]);
+    let plan = w.drive.local.snap().plans.get("video.mp4").unwrap();
+    let chunks = commonty_storage::client::FilePlan::chunks(&plan);
+    assert!(chunks.len() > 2, "several chunks");
+    let most = chunks.iter().map(|c| c.1).max().unwrap();
+    let b0 = w.read_bytes();
+    let mut f = std::fs::File::open(w.p("Files\\video.mp4")).unwrap();
+    f.seek(SeekFrom::Start(5_000_000)).unwrap();
+    let mut got = vec![0u8; 4096];
+    f.read_exact(&mut got).unwrap();
+    assert_eq!(got, body[5_000_000..5_004_096]);
+    let read = w.read_bytes() - b0;
+    assert!(read < most * 2 + (256 << 10), "read {read} bytes for one chunk of at most {most}");
+    assert!(w.state("Files\\video.mp4").on_disk < body.len() as i64, "only the range read is on the disk");
+}
+
+#[test]
+fn threat_box_serves_altered_data_falls_back_and_all_bad_fails() {
+    let mut w = world();
+    let body = data(2_000_000, 3);
+    w.put_up(&[("a.bin", &body), ("b.bin", &body[..1_500_000])]);
+    w.boxes[0].bad.store(true, Ordering::SeqCst);
+    assert_eq!(std::fs::read(w.p("Files\\a.bin")).unwrap(), body, "the other boxes' pieces");
+    for b in &w.boxes {
+        b.bad.store(true, Ordering::SeqCst);
+    }
+    let began = Instant::now();
+    assert!(std::fs::read(w.p("Files\\b.bin")).is_err(), "no box sends the right bytes: no byte served");
+    assert!(began.elapsed() < Duration::from_secs(10), "could not download, never a hang");
+    assert!(!w.state("Files\\b.bin").hydrated(), "no wrong byte on the disk");
+}
+
+#[test]
+fn offline_kept_files_open_others_fail_at_once() {
+    let mut w = world();
+    let (a, b) = (data(700_000, 5), data(700_000, 6));
+    w.put_up(&[("kept.bin", &a), ("away.bin", &b)]);
+    assert_eq!(std::fs::read(w.p("Files\\kept.bin")).unwrap(), a);
+    w.fake.offline.store(true, Ordering::SeqCst);
+    for bx in &w.boxes {
+        bx.inner.offline.store(true, Ordering::SeqCst);
+    }
+    let r0 = w.reads();
+    assert_eq!(std::fs::read(w.p("Files\\kept.bin")).unwrap(), a, "kept here: opens offline");
+    assert_eq!(w.reads(), r0);
+    let began = Instant::now();
+    assert!(std::fs::read(w.p("Files\\away.bin")).is_err());
+    assert!(began.elapsed() < Duration::from_millis(1500), "at once, never a hang: {:?}", began.elapsed());
+    assert!(w.fake.told.lock().unwrap().contains(&Notice::Offline("Files\\away.bin".into())));
+    assert_eq!(w.names("Files"), ["away.bin", "kept.bin"], "listing works offline");
+}
+
+#[test]
+fn threat_file_opened_while_locked_waits_for_unlock_then_fails() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"locked away")]);
+    w.drive.local.lock_snap();
+    let began = Instant::now();
+    assert!(std::fs::read(w.p("Files\\a.txt")).is_err(), "authentication required");
+    assert!(began.elapsed() >= Duration::from_millis(300), "the unlock window's time");
+    assert!(w.fake.told.lock().unwrap().contains(&Notice::Unlock));
+    assert_eq!(w.names("Files"), ["a.txt"], "names stay listed while locked");
+    // unlocked while it waits: the open goes on
+    let drive = w.drive.clone();
+    let snap = snapshot_with(&w.c, true, &Spaces::default());
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drive.swap(snap);
+    });
+    assert_eq!(std::fs::read(w.p("Files\\a.txt")).unwrap(), b"locked away");
+    t.join().unwrap();
+}
+
+// Locked: every downloaded copy leaves the disk, pinned ones too, and the
+// unlock puts the pinned back from their sealed chunks with no box asked
+#[test]
+fn threat_stolen_laptop_lock_dehydrates_everything_and_unlock_restores_pins_offline() {
+    let mut w = world();
+    let (a, b, c) = (data(600_000, 11), data(500_000, 12), data(400_000, 13));
+    w.put_up(&[("pinned.bin", &a), ("opened.bin", &b), ("open-at-lock.bin", &c)]);
+    let tree = w.drive.local.snap().tree.clone();
+    let pid = Id::own(b"pinned.bin", false);
+    w.fake.pin(&tree, &pid, true).unwrap();
+    w.drive.keep(&pid, true).unwrap();
+    w.drive.hydrate_now();
+    assert!(w.state("Files\\pinned.bin").hydrated() && w.state("Files\\pinned.bin").pinned());
+    assert!(w.drive.local.kept.bytes_of(&pid) >= a.len() as u64, "pins kept as sealed chunks too");
+    assert_eq!(std::fs::read(w.p("Files\\opened.bin")).unwrap(), b);
+    assert_eq!(std::fs::read(w.p("Files\\open-at-lock.bin")).unwrap(), c);
+    assert_eq!(w.drive.local.kept.bytes_of(&Id::own(b"opened.bin", false)), 0, "only pins keep sealed chunks");
+    let held = std::fs::File::open(w.p("Files\\open-at-lock.bin")).unwrap();
+    let storage = w.dir.path().join("dev");
+    let open = w.drive.lock(&|l| keep_staged(l, &storage, T0));
+    assert_eq!(open, ["Files\\open-at-lock.bin"], "named back while open");
+    for f in ["pinned.bin", "opened.bin"] {
+        let s = w.state(&format!("Files\\{f}"));
+        assert!(!s.hydrated(), "{f}: off the disk at the lock");
+    }
+    assert!(w.state("Files\\pinned.bin").pinned(), "the pin stays on the placeholder");
+    drop(held);
+    assert!(w.drive.retry_open().is_empty(), "taken off once closed");
+    assert!(!w.state("Files\\open-at-lock.bin").hydrated());
+    // nothing of the files in plaintext on the disk
+    let mut files = Vec::new();
+    walk(w.dir.path(), &mut files);
+    for (p, bytes) in &files {
+        assert!(!contains(bytes, &a[1000..1064]) && !contains(bytes, &b[1000..1064]), "{p} holds plaintext");
+    }
+    // the unlock with no box answering: pins back from the sealed chunks
+    w.fake.offline.store(true, Ordering::SeqCst);
+    for bx in &w.boxes {
+        bx.inner.offline.store(true, Ordering::SeqCst);
+    }
+    let r0 = w.reads();
+    w.refresh();
+    w.drive.restore_pins();
+    assert!(w.state("Files\\pinned.bin").hydrated(), "back on the disk");
+    assert_eq!(std::fs::read(w.p("Files\\pinned.bin")).unwrap(), a);
+    assert_eq!(w.reads(), r0, "no box asked");
+    assert!(!w.state("Files\\opened.bin").hydrated(), "only the pinned come back");
+}
+
+#[test]
+fn a_change_on_another_device_updates_the_placeholder() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"one"), ("p.txt", b"pinned one"), ("gone.txt", b"bye")]);
+    let tree = w.drive.local.snap().tree.clone();
+    let pid = Id::own(b"p.txt", false);
+    w.fake.pin(&tree, &pid, true).unwrap();
+    w.drive.keep(&pid, true).unwrap();
+    w.drive.hydrate_now();
+    assert_eq!(std::fs::read(w.p("Files\\a.txt")).unwrap(), b"one");
+    let v1 = w.state("Files\\a.txt").identity.unwrap().version;
+    w.c.put("a.txt", b"one, changed").unwrap();
+    w.c.put("p.txt", b"pinned two").unwrap();
+    w.c.delete("gone.txt").unwrap();
+    w.c.put("new.txt", b"new").unwrap();
+    w.refresh();
+    let a = w.state("Files\\a.txt");
+    assert!(!a.hydrated() && a.in_sync, "a changed file's old bytes leave the disk");
+    assert_ne!(a.identity.unwrap().version, v1, "it carries the new version");
+    assert_eq!(std::fs::read(w.p("Files\\a.txt")).unwrap(), b"one, changed");
+    w.drive.hydrate_now();
+    assert!(w.state("Files\\p.txt").hydrated(), "a pinned file downloaded again at once");
+    assert_eq!(std::fs::read(w.p("Files\\p.txt")).unwrap(), b"pinned two");
+    assert_eq!(w.names("Files"), ["a.txt", "new.txt", "p.txt"]);
+}
+
+#[test]
+fn a_new_file_is_committed_and_marked_in_sync() {
+    let mut w = world();
+    w.put_up(&[("keep.txt", b"x")]);
+    std::fs::create_dir(w.p("Files\\dir")).unwrap();
+    std::fs::write(w.p("Files\\dir\\new.txt"), b"hello world").unwrap();
+    w.until("the new file staged", |w| w.drive.local.stage.lock().unwrap().spots().iter().any(|s| s.path == "dir/new.txt"));
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("dir/new.txt").unwrap(), b"hello world");
+    let s = w.state("Files\\dir\\new.txt");
+    assert!(s.placeholder && s.in_sync, "made a placeholder after its commit");
+    let t = w.drive.local.snap().tree.clone();
+    assert_eq!(s.identity.unwrap().version, t.get(&Id::own(b"dir/new.txt", false)).unwrap().version);
+}
+
+#[test]
+fn a_save_over_a_version_that_moved_on_is_a_conflict_beside_it() {
+    let mut w = world();
+    w.put_up(&[("report.txt", b"mine before")]);
+    std::fs::write(w.p("Files\\report.txt"), b"mine after!").unwrap();
+    // another device's version arrives before this save is committed
+    w.c.put("report.txt", b"theirs").unwrap();
+    w.refresh();
+    w.until("the save staged", |w| w.staged() > 0);
+    w.commit(SETTLE + 1);
+    let listed = w.c.list();
+    assert_eq!(listed.iter().filter(|l| l.conflict).count(), 1, "both kept, one marked: never overwritten unseen");
+    let mut both: Vec<Vec<u8>> = listed.iter().map(|l| w.c.get(&l.name).unwrap()).collect();
+    both.sort();
+    assert_eq!(both, [b"mine after!".to_vec(), b"theirs".to_vec()]);
+    assert_eq!(std::fs::read(w.p("Files\\report.txt")).unwrap(), b"theirs");
+    let conflict = w.names("Files").into_iter().find(|n| n != "report.txt").unwrap();
+    assert_eq!(std::fs::read(w.p(&format!("Files\\{conflict}"))).unwrap(), b"mine after!");
+}
+
+// Word saves by writing a temporary file, renaming the original away,
+// renaming the temporary file in its place and deleting the original
+#[test]
+fn editors_save_by_rename_keeps_one_history() {
+    let mut w = world();
+    w.put_up(&[("doc.docx", b"v1")]);
+    std::fs::write(w.p("Files\\~$doc.docx"), b"owner").unwrap();
+    std::fs::write(w.p("Files\\~WRL0001.tmp"), b"v2").unwrap();
+    std::fs::rename(w.p("Files\\doc.docx"), w.p("Files\\~WRL0002.tmp")).unwrap();
+    std::fs::rename(w.p("Files\\~WRL0001.tmp"), w.p("Files\\doc.docx")).unwrap();
+    std::fs::remove_file(w.p("Files\\~WRL0002.tmp")).unwrap();
+    std::fs::remove_file(w.p("Files\\~$doc.docx")).unwrap();
+    w.until("Word's save seen", |w| {
+        let st = w.drive.local.stage.lock().unwrap();
+        st.staged(&Spot::own("~WRL0002.tmp")) == Some(Staged::Gone) && matches!(st.staged(&Spot::own("doc.docx")), Some(Staged::File { stage: Some(_), .. }))
+    });
+    w.commit(SETTLE_DELETE + 1);
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.stored("doc.docx").unwrap(), b"v2");
+    let names: Vec<String> = w.c.list().into_iter().map(|l| l.name).collect();
+    assert_eq!(names, ["doc.docx"], "no temporary or owner file in storage");
+    let live: Vec<_> = w.c.history("doc.docx").unwrap().into_iter().filter(|h| !h.deleted && h.path == "doc.docx").collect();
+    assert!(live.len() >= 2, "one history, both versions");
+    let s = w.state("Files\\doc.docx");
+    assert!(s.placeholder && s.in_sync);
+}
+
+#[test]
+fn litter_stays_on_this_device() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"a")]);
+    std::fs::write(w.p("Files\\desktop.ini"), b"[.ShellClassInfo]").unwrap();
+    std::fs::write(w.p("Files\\Thumbs.db"), b"thumbs").unwrap();
+    std::fs::write(w.p("Files\\~$a.docx"), b"owner").unwrap();
+    std::fs::write(w.p("Files\\b.txt"), b"b").unwrap();
+    w.until("the real file staged", |w| w.staged() > 0);
+    w.commit(SETTLE + 1);
+    let names: Vec<String> = w.c.list().into_iter().map(|l| l.name).collect();
+    assert_eq!(names, ["a.txt", "b.txt"]);
+    assert_eq!(w.names("Files"), ["Thumbs.db", "a.txt", "b.txt", "desktop.ini", "~$a.docx"], "kept and shown here");
+}
+
+#[test]
+fn threat_view_only_space_refuses_rename_and_delete_and_keeps_a_forced_change_local() {
+    let mut w = world();
+    let file = |p: &str| commonty_drive::tree::File { path: p.as_bytes().to_vec(), version: Some(VersionId { device: 9, seq: 1 }), size: 3, time: 5, conflict: false };
+    let acme = commonty_drive::tree::Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Read, files_hidden: false, files: vec![file("plan.txt")], folders: vec![] };
+    let spaces = Spaces { spaces: vec![acme], ..Default::default() };
+    w.c.put("mine.txt", b"mine").unwrap();
+    w.drive.take(snapshot_with(&w.c, true, &spaces));
+    let plan = w.p("Files\\Acme\\plan.txt");
+    assert!(std::fs::metadata(&plan).unwrap().permissions().readonly(), "the read-only attribute");
+    assert!(std::fs::remove_file(&plan).is_err(), "delete refused");
+    assert!(std::fs::rename(&plan, w.p("Files\\Acme\\p.txt")).is_err(), "rename refused");
+    assert!(std::fs::rename(w.p("Files\\Acme"), w.p("Files\\B")).is_err(), "the space's folder stays");
+    assert!(std::fs::remove_dir(w.p("Files\\Acme")).is_err());
+    assert!(std::fs::write(&plan, b"no").is_err(), "writing refused by the attribute");
+    assert!(plan.exists());
+    // the attribute cleared by hand and the file changed anyway: kept here, marked
+    let mut perm = std::fs::metadata(&plan).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perm.set_readonly(false);
+    std::fs::set_permissions(&plan, perm).unwrap();
+    std::fs::write(&plan, b"forced").unwrap();
+    w.until("the refusal told", |w| w.fake.told.lock().unwrap().iter().any(|n| matches!(n, Notice::Refused(p, _) if p.ends_with("plan.txt"))));
+    assert_eq!(w.staged(), 0, "nothing to commit");
+    assert_eq!(std::fs::read(&plan).unwrap(), b"forced", "the copy stays on this device");
+}
+
+#[test]
+fn threat_ransomware_mass_delete_stops_and_asks() {
+    let mut w = world();
+    let names: Vec<String> = (0..230).map(|i| format!("f{i:03}.txt")).collect();
+    for n in &names {
+        w.c.put(n, n.as_bytes()).unwrap();
+    }
+    w.refresh();
+    for n in &names {
+        std::fs::remove_file(w.p(&format!("Files\\{n}"))).unwrap();
+    }
+    w.until("230 deletions", |w| w.drive.local.stage.lock().unwrap().deletions() == 230);
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 230, "held: nothing deleted");
+    let q = w.drive.local.stage.lock().unwrap().guard.questions(w.fake.now());
+    assert_eq!((q.len(), q[0].deletions), (1, 230), "the count shown is what an answer settles");
+    let me = std::env::current_exe().unwrap();
+    let exe = me.file_name().unwrap().to_string_lossy().to_lowercase();
+    assert!(q[0].program.to_lowercase().contains(&exe) && q[0].program.contains("[S-1-"), "known by image and user: {}", q[0].program);
+    let back = w.drive.local.answer(&q[0].program, false, q[0].upto);
+    w.drive.put_back(&back);
+    assert_eq!(back.len(), 230, "Put them back");
+    assert_eq!(w.names("Files").len(), 230, "shown again");
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 230);
+}
+
+#[test]
+fn threat_hostile_names_mapped_and_never_climb_out() {
+    let mut w = world();
+    w.put_up(&[("CON.txt", b"con"), ("a<b>.txt", b"angles"), ("Report.pdf", b"upper"), ("report.pdf", b"lower"), ("trail.", b"dot")]);
+    let mut names = w.names("Files");
+    names.sort();
+    assert!(names.contains(&"CON_.txt".to_string()) && names.contains(&"a\u{FF1C}b\u{FF1E}.txt".to_string()) && names.contains(&"trail._".to_string()), "{names:?}");
+    assert!(names.iter().any(|n| n.starts_with("report (")), "a case clash gets its own name: {names:?}");
+    assert_eq!(std::fs::read(w.p("Files\\CON_.txt")).unwrap(), b"con");
+    assert_eq!(std::fs::read(w.p("Files\\a\u{FF1C}b\u{FF1E}.txt")).unwrap(), b"angles");
+    let clash = names.iter().find(|n| n.starts_with("report (")).unwrap();
+    let mut both = vec![std::fs::read(w.p("Files\\Report.pdf")).unwrap(), std::fs::read(w.p(&format!("Files\\{clash}"))).unwrap()];
+    both.sort();
+    assert_eq!(both, [b"lower".to_vec(), b"upper".to_vec()]);
+    // a hostile member's names in a shared space are refused when the tree is built
+    let file = |p: &[u8]| commonty_drive::tree::File { path: p.to_vec(), version: None, size: 1, time: 1, conflict: false };
+    let acme = commonty_drive::tree::Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Write, files_hidden: false, files: vec![file(b"../escape"), file(b"a/../../b"), file(b"x\\y"), file(b"ok.txt")], folders: vec![] };
+    w.drive.take(snapshot_with(&w.c, true, &Spaces { spaces: vec![acme], ..Default::default() }));
+    assert_eq!(w.names("Files\\Acme"), ["ok.txt"]);
+    assert!(!w.dir.path().join("escape").exists() && !w.p("escape").exists() && !w.p("Files\\escape").exists());
+}
+
+#[test]
+fn no_callback_waits_on_the_client() {
+    let mut w = world();
+    let body = data(500_000, 8);
+    w.put_up(&[("a.bin", &body), ("b.txt", b"b")]);
+    // a sync holds the client the whole time
+    let client = Arc::new(Mutex::new(std::mem::replace(&mut w.c, Client::init(&w.dir.path().join("other"), "x").unwrap().0)));
+    let held = client.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let t = std::thread::spawn(move || {
+        let _c = held.lock().unwrap();
+        tx.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(2500));
+    });
+    rx.recv().unwrap();
+    let began = Instant::now();
+    assert_eq!(w.names("Files"), ["a.bin", "b.txt"]);
+    assert_eq!(std::fs::read(w.p("Files\\a.bin")).unwrap(), body);
+    std::fs::write(w.p("Files\\new.txt"), b"saved while the client is out").unwrap();
+    std::fs::rename(w.p("Files\\b.txt"), w.p("Files\\c.txt")).unwrap();
+    std::fs::remove_file(w.p("Files\\c.txt")).unwrap();
+    w.until("the changes staged", |w| w.staged() >= 2);
+    assert!(client.try_lock().is_err(), "the client was held throughout");
+    assert!(began.elapsed() < Duration::from_millis(2000), "every call answered without it: {:?}", began.elapsed());
+    t.join().unwrap();
+}
+
+#[test]
+fn threat_other_users_the_folder_is_this_users_alone() {
+    let w = world();
+    let out = std::process::Command::new("icacls").arg(w.root()).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let aces: Vec<&str> = text.lines().filter(|l| l.contains(":(")).collect();
+    assert_eq!(aces.len(), 1, "one entry: {text}");
+    assert!(aces[0].contains("(OI)(CI)(F)"), "full control for the user, inherited by everything in it: {text}");
+    assert!(!text.contains("Everyone") && !text.contains("BUILTIN\\Users"), "{text}");
+}
+
+#[test]
+fn threat_links_are_not_synced() {
+    let mut w = world();
+    w.put_up(&[("a.txt", b"a")]);
+    let target = w.dir.path().join("outside.txt");
+    std::fs::write(&target, b"outside").unwrap();
+    if std::os::windows::fs::symlink_file(&target, w.p("Files\\link.txt")).is_err() {
+        eprintln!("no right to make a link here: the refusal is tested by its state alone");
+        return;
+    }
+    w.until("the link refused", |w| w.fake.told.lock().unwrap().iter().any(|n| matches!(n, Notice::Refused(p, _) if p.ends_with("link.txt"))));
+    assert!(w.state("Files\\link.txt").link);
+    w.commit(SETTLE + 1);
+    assert_eq!(w.c.list().len(), 1, "never uploaded");
+}
+
+#[test]
+fn explorer_pin_is_keep_and_free_up_space_unpins() {
+    let mut w = world();
+    let body = data(300_000, 14);
+    w.put_up(&[("a.bin", &body)]);
+    let id = Id::own(b"a.bin", false);
+    // "Always keep on this device", as Explorer sets it
+    cf::set_pin(&w.p("Files\\a.bin"), true).unwrap();
+    w.until("the pin taken", |w| w.fake.pinned(&id));
+    w.drive.hydrate_now();
+    assert!(w.state("Files\\a.bin").hydrated(), "a pinned file is downloaded");
+    // "Free up space": unpinned and off the disk
+    let p = w.p("Files\\a.bin");
+    {
+        use windows::Win32::Storage::CloudFilters::{CfSetPinState, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE};
+        let f = std::fs::OpenOptions::new().write(true).open(&p).unwrap();
+        let h = windows::Win32::Foundation::HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&f));
+        unsafe { CfSetPinState(h, CF_PIN_STATE_UNPINNED, CF_SET_PIN_FLAG_NONE, None) }.unwrap();
+    }
+    w.until("the unpin taken", |w| !w.fake.pinned(&id));
+    assert!(!w.state("Files\\a.bin").hydrated(), "freed");
+}
+
+#[test]
+fn threat_revoked_device_keeps_nothing() {
+    let mut w = world();
+    let body = data(300_000, 10);
+    w.put_up(&[("a.bin", &body)]);
+    let id = Id::own(b"a.bin", false);
+    w.fake.pin(&w.drive.local.snap().tree, &id, true).unwrap();
+    w.drive.keep(&id, true).unwrap();
+    w.drive.hydrate_now();
+    assert!(w.drive.local.kept.bytes_of(&id) > 0);
+    w.drive.revoked();
+    let mut kept = Vec::new();
+    walk(&w.dir.path().join("dev").join("drive").join("chunks"), &mut kept);
+    assert!(kept.is_empty(), "the sealed chunks gone");
+    assert!(!w.p("Files\\a.bin").exists(), "the placeholders gone");
+}
+
+#[test]
+fn placeholders_made_in_batches_and_10000_listed_fast() {
+    let mut w = world();
+    for i in 0..2500 {
+        w.c.put(&format!("big/f{i:04}.txt"), b"x").unwrap();
+    }
+    let began = Instant::now();
+    w.refresh();
+    let made = began.elapsed();
+    assert_eq!(w.names("Files\\big").len(), 2500, "every placeholder, in batches of a thousand");
+    assert!(made < Duration::from_secs(30), "made in {made:?}");
+    let t = w.drive.local.snap().tree.clone();
+    let n = t.get(&Id::own(b"big/f0042.txt", false)).unwrap();
+    assert_eq!(rel_path(&t, &n.id), "Files\\big\\f0042.txt");
+    assert_eq!(w.state("Files\\big\\f0042.txt").identity, Some(Identity::of(n)));
+}

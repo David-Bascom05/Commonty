@@ -113,13 +113,23 @@ zbus = { version = "5", default-features = false, features = ["blocking-api", "a
 fuser = { version = "0.23", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-# the session's lock notification
+# the session's lock notification; the Files drive's Cloud Files sync root
+# (docs/design/files-drive.md, Dependencies)
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
     "Win32_System_RemoteDesktop",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_Storage_CloudFilters",
+    "Win32_System_CorrelationVector",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Storage_Provider",
+    "Storage_Search",
+    "Storage_Streams",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

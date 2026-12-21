@@ -3,6 +3,7 @@
 // Tests, and each Threats row Linux touches)
 use super::bookmarks::{self, Places};
 use super::fs::{chrono_like, Backend, Fs, Key, Notice, Res, Snap, KEEP};
+use super::local::Host;
 use super::linux::{commit_with, drop_staged, invalidations, keep_staged, snapshot, snapshot_with, Spaces};
 use super::read::{Chunked, ReadErr};
 use commonty_drive::store::{DriveStore, MemStore as SpaceStore, Root, Spot};
@@ -72,7 +73,7 @@ struct Fake {
     now: AtomicU64,
 }
 
-impl Backend for Fake {
+impl super::local::Host for Fake {
     fn offline(&self) -> bool {
         self.offline.load(Ordering::SeqCst)
     }
@@ -80,6 +81,12 @@ impl Backend for Fake {
         self.told.lock().unwrap().push(n);
     }
     fn kick(&self) {}
+    fn now(&self) -> u64 {
+        self.now.load(Ordering::SeqCst)
+    }
+}
+
+impl Backend for Fake {
     fn pinned(&self, id: &Id) -> bool {
         self.cache.lock().unwrap().pinned(id)
     }
@@ -100,9 +107,6 @@ impl Backend for Fake {
     }
     fn closed(&self, id: &Id) {
         self.cache.lock().unwrap().closed(id);
-    }
-    fn now(&self) -> u64 {
-        self.now.load(Ordering::SeqCst)
     }
 }
 
@@ -1169,7 +1173,7 @@ fn a_space_file_is_pinned_kept_and_cleared_with_its_grant() {
     let id = commonty_drive::tree::Id::space(ACME, b"plan.txt", false);
     let room = commonty_drive::cache::Room { free: 1 << 40, total: 1 << 41 };
     let snap = w.fs.snap();
-    let fetch = cache_turn(&w.fs, &mut w.fake.cache.lock().unwrap(), &snap, room, 0);
+    let (fetch, _) = cache_turn(&w.fs, &mut w.fake.cache.lock().unwrap(), &snap, room, 0);
     assert_eq!(fetch, std::slice::from_ref(&id));
     let got = fetch_pinned(&w.fs, &snap, &fetch, &|| false);
     assert_eq!(got, [(id.clone(), 22)]);
