@@ -301,7 +301,8 @@ impl Workspace {
             "cycles": team.cycles(), "views": team.views(), "roles": team.roles(), "branch": s.branch,
             "people": self.people().iter().map(|p| json!({ "account": p.account, "name": p.name, "kind": p.kind })).collect::<Vec<_>>(),
             "rung": rung, "role": role.id, "limits": role.limits, "version": team.version,
-            "fields": team.field_defs(), "money": self.holds_money(&team.id), "workload": s.workload, "calendar": s.calendar,
+            "fields": team.field_defs(), "money": self.holds_money(&team.id),
+            "projectExtras": team.projects().iter().map(|p| (p.id.clone(), json!(team.extras(&p.id)))).collect::<serde_json::Map<_, _>>(), "workload": s.workload, "calendar": s.calendar,
             "capacity": team.capacity(),
         })
     }
