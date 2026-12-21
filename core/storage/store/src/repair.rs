@@ -334,10 +334,9 @@ pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 // signed fingerprint. A box answering "yes" proves nothing; this costs a few
 // kilobytes, and the Worker's spot checks cover the data behind it.
 // Some(whether the box holds the piece whole at its header), or None when
-// the box did not answer: a missing piece is NotFound, anything else unknown,
-// a request its relay budget held back (WouldBlock, core/storage/net
-// relay_budget.rs) among them: the holder counts as silent, never as having
-// lost the piece, and no rebuild or holder change follows from it
+// the box did not answer (a request its relay budget held back, WouldBlock in
+// core/storage/net relay_budget.rs, among them): such a holder counts as
+// silent, not as having lost the piece, until its silence is long enough
 fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
     let Some(fp) = st.fingerprints.get(piece as usize) else {
         return Some(false);
@@ -348,8 +347,23 @@ fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool>
             Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
             Err(_) => false,
         }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
-        Err(_) => None,
+        Err(e) => match e.kind() {
+            // no answer: a timeout, a busy box, the relay's budget, a broken
+            // connection. Silent, and only as long as the box stays unheard
+            // does that last (its silence then escalates to a rebuild)
+            std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::NotConnected
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof
+            | std::io::ErrorKind::Interrupted => None,
+            // an answer that is not the piece: missing, refused, a bad or
+            // forged answer, the box's own failure. Lost, at once
+            _ => Some(false),
+        },
     }
 }
 
@@ -1049,7 +1063,69 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{distinct_places, Lease, Throttle};
+    use super::{distinct_places, header_state, Lease, Throttle};
+
+    // a box that answers with something other than the piece has lost it at
+    // once; one that does not answer is only silent
+    #[test]
+    fn an_answer_that_is_not_the_piece_is_lost_and_no_answer_is_silent() {
+        use crate::boxes::PieceStore;
+        use std::io::{Error, ErrorKind};
+        struct Answers(ErrorKind);
+        impl PieceStore for Answers {
+            fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
+            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Err(Error::from(self.0)) }
+            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Err(Error::from(self.0)) }
+            fn exists(&self, _: &str) -> std::io::Result<bool> { Ok(false) }
+            fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+            fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn free(&self) -> std::io::Result<u64> { Ok(0) }
+        }
+        let st = crate::stripe::Stripe {
+            bundle: [1; 32], k: 2, m: 1, piece_len: 100, len: 200,
+            fingerprints: vec![[0; 32]; 3], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
+        };
+        for lost in [ErrorKind::NotFound, ErrorKind::PermissionDenied, ErrorKind::InvalidInput, ErrorKind::InvalidData, ErrorKind::Other] {
+            assert_eq!(header_state(&Answers(lost), &st, 0), Some(false), "{lost:?}");
+        }
+        for silent in [ErrorKind::TimedOut, ErrorKind::WouldBlock, ErrorKind::ConnectionRefused, ErrorKind::NotConnected] {
+            assert_eq!(header_state(&Answers(silent), &st, 0), None, "{silent:?}");
+        }
+        // a corrupt header answered whole is lost too
+        struct Corrupt;
+        impl PieceStore for Corrupt {
+            fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
+            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Ok(vec![7; 64]) }
+            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Ok(vec![7; 64]) }
+            fn exists(&self, _: &str) -> std::io::Result<bool> { Ok(true) }
+            fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+            fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn free(&self) -> std::io::Result<u64> { Ok(0) }
+        }
+        assert_eq!(header_state(&Corrupt, &st, 0), Some(false));
+    }
+
+    // a holder that stays silent is rebuilt once its silence passes the
+    // relaxed deadline, never sooner
+    #[test]
+    fn a_holder_silent_past_the_deadline_is_rebuilt() {
+        use commonty_storage_core::durable::Holder;
+        use commonty_storage_core::repair::{plan, Report, RELAXED_AFTER};
+        let places: Vec<commonty_storage_core::place::Place> = (1..=4u64)
+            .map(|id| commonty_storage_core::place::Place { id, home: id, region: id, box_id: id, free: 1 << 30, up: true })
+            .collect();
+        let seen = |silent: u64| -> Vec<Report> {
+            vec![
+                Report { holder: Holder { piece: 0, place: 1, gen: 0 }, alive: true, silent_for: 0 },
+                Report { holder: Holder { piece: 1, place: 2, gen: 0 }, alive: true, silent_for: 0 },
+                Report { holder: Holder { piece: 2, place: 3, gen: 0 }, alive: false, silent_for: silent },
+            ]
+        };
+        let soon = plan(2, 1, &seen(60), &places, 1000, &[]).unwrap();
+        assert!(soon.tasks.is_empty(), "rebuilt while only briefly silent");
+        let late = plan(2, 1, &seen(RELAXED_AFTER + 1), &places, 1000, &[]).unwrap();
+        assert!(!late.tasks.is_empty(), "never rebuilt however long it stays silent");
+    }
 
     fn rebuild(n: u8) -> Lease {
         Lease {
