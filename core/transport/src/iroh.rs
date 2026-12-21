@@ -363,8 +363,17 @@ impl IrohTransport {
         use ::iroh::Watcher;
         // iroh picks the home relay from a net report. A report whose probes
         // miss their 3 s window (a loaded host) is retried only by the 20-26 s
-        // periodic timer, so with no home relay chosen after a round, ask for
-        // a new report rather than wait for that timer.
+        // periodic timer; and a periodic report made at once after the first
+        // (iroh schedules one "immediately") names no relay while the relay
+        // connection is still being made, after which iroh keeps no home
+        // although that connection is up (traced in net.rs's relay test,
+        // 2026-12-21). So with no home relay after a round, the relays are
+        // given to iroh again: a relay map change is what makes it run a full
+        // report, with the connection now up. A network change does not:
+        // iroh only acts on one when its interfaces changed. No test pins the
+        // race: whether the empty report is handled before iroh publishes the
+        // relay as home is iroh's own ordering, out of reach from here
+        // (transport.rs has a readiness smoke test).
         let deadline = tokio::time::Instant::now() + max;
         let mut round = Duration::from_secs(3);
         loop {
@@ -377,9 +386,18 @@ impl IrohTransport {
                 return false;
             }
             if self.ep.home_relay_status().get().is_empty() {
-                self.ep.network_change().await;
+                self.report_again().await;
             }
             round = (round * 2).min(Duration::from_secs(10));
+        }
+    }
+
+    // the relays iroh holds, given to it again: a full net report
+    async fn report_again(&self) {
+        let r = self.relays.lock().await;
+        let token = self.token.lock().await.clone();
+        for (url, c) in relay_configs(&r.urls, &r.pinned, &token).unwrap_or_default() {
+            self.ep.insert_relay(url, c).await;
         }
     }
 

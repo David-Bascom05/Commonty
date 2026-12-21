@@ -325,6 +325,24 @@ async fn a_pinned_relay_is_taken_by_its_pin_alone() {
     assert!(!d.online(Duration::from_secs(5)).await);
 }
 
+// A readiness smoke test, not a pin of iroh's report race (report_again in
+// src/iroh.rs): a node given a fresh pinned relay has it as home in seconds
+#[tokio::test(flavor = "multi_thread")]
+async fn readiness_smoke_a_fresh_pinned_relay_is_home_in_seconds() {
+    use commonty_transport::iroh::pin_of;
+    use commonty_transport::RelaySpec;
+    let (_server, url, cert) = relay().await;
+    let addr: std::net::SocketAddr = url.trim_start_matches("https://").trim_end_matches('/').parse().unwrap();
+    let spec = RelaySpec::new(addr, 7842, pin_of(&cert));
+    let mut c = Config::new(secret(100), Roster::new());
+    c.alpns = vec![ALPN.to_vec()];
+    c.relay_only = true;
+    let t = IrohTransport::bind(c).await.unwrap();
+    t.set_pinned(std::slice::from_ref(&spec)).await.unwrap();
+    assert!(t.online(Duration::from_secs(10)).await, "no home relay in 10 s");
+    t.close().await;
+}
+
 #[test]
 fn a_relay_spec_reads_only_as_written() {
     use commonty_transport::RelaySpec;
