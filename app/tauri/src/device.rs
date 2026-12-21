@@ -1950,7 +1950,8 @@ mod tests {
         // each file read once first: what a sync holds up, not the disk's
         // first open (2026-12-21: 208 ms on a Windows runner for four cold
         // reads, its file scanner on the first open)
-        let reads: [(&str, &dyn Fn(&Device)); 4] = [
+        type Read<'a> = (&'a str, &'a dyn Fn(&Device));
+        let reads: [Read; 4] = [
             ("things", &|d| assert!(d.things().unwrap().iter().any(|t| t.name == "notes.txt"))),
             ("notes.txt", &|d| assert_eq!(d.get_file("notes.txt").unwrap(), b"kept")),
             ("agent/x", &|d| assert_eq!(d.get_file(".commonty/agent/x").unwrap(), b"3")),
