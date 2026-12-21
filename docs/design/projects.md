@@ -931,10 +931,10 @@ sections above:
   "Link issue" on a pull request's page in Git and closing at once when a
   pull request is merged in the app (the core's side, `mergedHere`, is
   built).
-- The screens (Inbox, notification settings, links on the issue and
-  project pages, Link pull request and Link repository) wait for David's
-  word on a mockup (2026-12-20); the core's window actions for them are
-  built (`inbox.rs`).
+- Notification settings are a Projects page (You, Notifications), not a
+  page of Settings; a team's Git steps are in its Settings, Projects page.
+  Links on an issue and a project are chips with one Link button that asks
+  what to link (David's mockup, 2026-12-20).
 
 ## New libraries for approval
 

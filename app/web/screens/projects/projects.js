@@ -9,6 +9,8 @@ import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 import { timeline } from "./timeline.js";
+import * as inbox from "./inbox.js";
+import * as links from "./links.js";
 
 const ask = (action) => invoke("projects", { action });
 
@@ -92,11 +94,16 @@ async function refresh() {
     else if (p.kind === "cycles") cycleAns.set(p.team, await ask({ do: "cycles", team: p.team }));
     if (p.kind === "project") projectAns.set(p.project, await ask({ do: "project", id: p.project }));
     if (["list", "mine", "project"].includes(p.kind)) await loadList(p);
+    await Promise.all([inbox.load(p), links.load(p)]);
   } catch (e) { fail(e); }
   if (placeKey(place) === k && root?.isConnected) draw();
 }
 
 // ---- the screen ----
+
+const kit = { ask, picker: (...a) => picker(...a), moveTo: (p) => moveTo(p), openIssue: (id) => openIssue(id), draw: () => draw(), refresh: () => refresh(), fail, toast };
+inbox.init(kit);
+links.init(kit);
 
 export const screens = {
   projects: {
@@ -133,6 +140,8 @@ function draw() {
   else if (place.kind === "projects") main.append(drawProjects());
   else if (place.kind === "project") main.append(drawProject());
   else if (place.kind === "cycles") main.append(drawCycles());
+  else if (place.kind === "inbox") main.append(inbox.drawInbox());
+  else if (place.kind === "notify") main.append(inbox.drawSettings());
   else main.append(drawList());
   root.replaceChildren(nav, main);
 }
@@ -154,6 +163,7 @@ function drawNav() {
   }
   nav.append(
     el("button", { type: "button", className: "pj-new", onclick: () => createIssue() }, icon("plus", 16), el("span", { text: "New issue" }), el("kbd", { text: "C" })),
+    navItem("Inbox", { kind: "inbox" }, { ic: "inbox", count: home?.unread }),
     navItem("My issues", { kind: "mine" }, { ic: "person", count: home?.mine }),
     navItem("Roadmap", { kind: "roadmap" }, { ic: "clock" }),
   );
@@ -167,6 +177,7 @@ function drawNav() {
       navItem("Cycles", { kind: "cycles", team: t.id }, { ic: "clock", sub: true }),
       ...t.views.map((v) => navItem(v.name, { kind: "list", team: t.id, scope: "", view: v.id }, { ic: "filter", sub: true })));
   }
+  nav.append(el("div", { className: "pj-team-you", text: "You" }), navItem("Notifications", { kind: "notify" }, { ic: "bell", sub: true }));
   nav.append(el("button", { type: "button", className: "pj-nav-item quiet", onclick: () => newTeam() }, icon("plus", 16), el("span", { className: "label", text: "New team" })),
     el("button", { type: "button", className: "pj-nav-item quiet", onclick: () => go("settings", { tab: "projects", team: place.team ?? home?.teams[0]?.id }) }, icon("menu", 16), el("span", { className: "label", text: "Settings" })));
   return nav;
@@ -433,7 +444,7 @@ function onKey(e) {
   const k = e.key;
   if (pendingG && Date.now() - pendingG < 1200) {
     pendingG = 0;
-    const to = { i: { kind: "mine" }, m: { kind: "mine" }, t: firstTeamPlace("triage"), r: { kind: "roadmap" } }[k.toLowerCase()];
+    const to = { i: { kind: "inbox" }, m: { kind: "mine" }, t: firstTeamPlace("triage"), r: { kind: "roadmap" } }[k.toLowerCase()];
     if (to) { e.preventDefault(); moveTo(to); }
     return;
   }
@@ -469,7 +480,7 @@ function back() {
 const KEYS = [
   ["C", "New issue"], ["J / K", "Move down / up"], ["X", "Pick"], ["Shift X", "Pick a range"], ["Enter", "Open"], ["Esc", "Back"],
   ["S", "Status"], ["P", "Priority"], ["A", "Assign"], ["I", "Assign to me"], ["L", "Labels"], ["E", "Estimate"], ["Shift D", "Due date"],
-  ["Ctrl B", "Copy branch name"], ["G then I", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["/", "Filter"], ["Ctrl K", "Commands"], ["?", "These keys"],
+  ["Ctrl B", "Copy branch name"], ["G then I", "Inbox"], ["G then M", "My issues"], ["G then T", "Triage"], ["G then R", "Roadmap"], ["/", "Filter"], ["Ctrl K", "Commands"], ["?", "These keys"],
 ];
 
 function keyList() {
@@ -741,7 +752,8 @@ function drawIssue() {
     el("button", { type: "button", className: "pj-back", onclick: () => back() }, icon("back", 16), el("span", { text: "Back" })),
     el("span", { className: "pj-crumb", text: `${m.name} › ${r.key}` }),
     v.parentIssue ? el("button", { type: "button", className: "pj-parent", onclick: () => openIssue(v.parentIssue.id), text: `Sub-issue of ${v.parentIssue.key} ${v.parentIssue.title}` }) : null,
-    el("button", { type: "button", className: "pj-branch", title: "Copy branch name (Ctrl B)", onclick: () => copyBranch() }, icon("branch", 14), el("span", { text: v.branch })));
+    el("button", { type: "button", className: "pj-branch", title: "Copy branch name (Ctrl B)", onclick: () => copyBranch() }, icon("branch", 14), el("span", { text: v.branch })),
+    ...links.issueButtons(r.id));
   const notes = [];
   if (r.triage) notes.push(el("p", { className: "pj-note", text: "In triage: someone with Write accepts it before it is planned." }));
   if (r.clash) notes.push(el("p", { className: "pj-note bad", text: `Another issue holds ${r.key}: the number counter signed it twice.` }));
@@ -756,7 +768,7 @@ function drawIssue() {
       el("button", { type: "button", className: "pj-x", ariaLabel: "Remove relation", onclick: async () => { await ask({ do: "unrelate", issue: r.id, id: x.id }).catch(fail); refresh(); } }, icon("x", 12)))),
     el("button", { type: "button", className: "pj-addline", onclick: () => addRelation(r) }, icon("plus", 14), el("span", { text: "Add relation" })));
   wrap.append(head, el("div", { className: "pj-issue-cols" },
-    el("div", { className: "pj-issue-main" }, titleIn, ...notes, desc, subs, rels, drawThread(v)), bar));
+    el("div", { className: "pj-issue-main" }, titleIn, ...notes, desc, links.issueSection(r.id, m.id), subs, rels, drawThread(v)), bar));
   return wrap;
 }
 
@@ -885,7 +897,7 @@ function drawProject() {
   const ans = lists.get(placeKey());
   const issuesBox = el("section", { className: "pj-project-issues" }, el("h3", { text: "Issues" }), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
   if (!ans) loadList().then(() => { if (place.kind === "project") draw(); }, fail);
-  box.append(head, el("div", { className: "pj-project-cols" }, issuesBox, el("div", { className: "pj-project-side" }, miles, ups)));
+  box.append(head, el("div", { className: "pj-project-cols" }, issuesBox, el("div", { className: "pj-project-side" }, miles, ups, links.projectSection(p.id, m.id))));
   void s;
   return box;
 }
@@ -967,6 +979,7 @@ function commandMenu() {
   const ids = targets();
   const cmds = [
     ["New issue", () => createIssue()], ["New team", () => newTeam()], ["New project", () => place.team && newProject()],
+    ["Go to Inbox", () => moveTo({ kind: "inbox" })], ["Notification settings", () => moveTo({ kind: "notify" })],
     ["Go to My issues", () => moveTo({ kind: "mine" })], ["Go to Roadmap", () => moveTo({ kind: "roadmap" })],
     ...(home?.teams ?? []).flatMap((t) => [
       [`Go to ${t.name} triage`, () => moveTo({ kind: "list", team: t.id, scope: "triage" })],
@@ -979,7 +992,8 @@ function commandMenu() {
     cmds.unshift(["Change status", () => pickStatus(ids)], ["Set priority", () => pickPriority(ids)], ["Assign", () => pickAssignee(ids)],
       ["Assign to me", () => setField(ids, "assignee", home?.me)], ["Labels", () => pickLabels(ids)], ["Estimate", () => pickEstimate(ids)],
       ["Due date", () => pickDue(ids)], ["Move to cycle", () => pickCycle(ids)], ["Move to project", () => pickProject(ids)],
-      ["Copy branch name", () => copyBranch()], ["Delete", async () => { try { await ask({ do: "delete", ids }); } catch (e) { fail(e); } if (place.kind === "issue") back(); refresh(); }]);
+      ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
+      ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", async () => { try { await ask({ do: "delete", ids }); } catch (e) { fail(e); } if (place.kind === "issue") back(); refresh(); }]);
   }
   picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { onpick: (i) => setTimeout(() => cmds[i][1](), 0) });
 }
