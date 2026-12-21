@@ -203,7 +203,6 @@ pub struct Repairer {
     // turn fell since (FullCheck)
     scan: Mutex<Option<Scan>>,
     startup_cycles: std::sync::atomic::AtomicU8,
-    last_round: Mutex<Option<u64>>,
     // the Cloudflare relay's budget the stores made from the list count
     // against: this process's (relay_budget::global) unless given
     relay_budget: Option<Arc<crate::relay_budget::RelayBudget>>,
@@ -341,7 +340,6 @@ impl Repairer {
             listed_stores: Mutex::new(HashMap::new()),
             scan: Mutex::new(None),
             startup_cycles: std::sync::atomic::AtomicU8::new(1),
-            last_round: Mutex::new(None),
             relay_budget: None,
         })
     }
