@@ -77,8 +77,23 @@ jobs:
           shared-key: storage-feedback
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # a test binary still running after 15 minutes is hung (the
+      # slowest takes about 5): every thread's stack is printed, then it fails
       - name: Storage core, store and network tests
-        run: cargo test --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
+        run: |
+          cargo test --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
+          suite=$!
+          while kill -0 "$suite" 2>/dev/null; do
+            for pid in $(pgrep -f '/target/(debug|release)/(deps|build)/' || true); do
+              [ "$(ps -o etimes= -p "$pid" | tr -d ' ')" -gt 900 ] 2>/dev/null || continue
+              echo "::error::a test binary ran 15 minutes: $(ps -o args= -p "$pid")"
+              command -v gdb >/dev/null || sudo apt-get install -y -qq gdb >/dev/null
+              sudo gdb -batch -ex 'thread apply all bt 40' -p "$pid" || true
+              kill "$pid"
+            done
+            sleep 20
+          done
+          wait "$suite"
       # 1,000,000 pins and 1,000,000 accounted entries, peak heap and time bounded
       - name: Storage scale tests
         run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
