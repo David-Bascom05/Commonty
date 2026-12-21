@@ -14,6 +14,16 @@ pub enum System {
     Android,
 }
 
+/// A character as NTFS compares it: its simple capital when that is one
+/// character, else itself (NTFS's upcase table maps one unit to one)
+pub fn upcase(c: char) -> char {
+    let mut u = c.to_uppercase();
+    match (u.next(), u.next()) {
+        (Some(one), None) => one,
+        _ => c,
+    }
+}
+
 pub const ALL: [System; 4] = [System::Windows, System::MacOs, System::Linux, System::Android];
 
 // Windows' reserved names, with any extension
@@ -43,10 +53,10 @@ impl System {
 
     /// How the system compares names in one folder
     pub fn key(self, name: &str) -> String {
-        if self.ignores_case() {
-            name.to_lowercase()
-        } else {
-            name.to_string()
+        match self {
+            System::Windows => name.chars().map(upcase).collect(),
+            System::MacOs => name.to_lowercase(),
+            System::Linux | System::Android => name.to_string(),
         }
     }
 

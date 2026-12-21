@@ -811,3 +811,39 @@ fn a_panicking_callback_answers_an_error_and_the_app_goes_on() {
     drop(conn);
     cf::unregister(&id);
 }
+
+// "Files in the file manager" turned off (the entry point the setting's
+// worker calls): a changed space file leaves no plaintext, a file open then
+// stays and the person is told which
+#[test]
+fn threat_switching_the_drive_off_leaves_no_plaintext_and_names_what_stays() {
+    let mut w = world();
+    let at = Spot::space("r1", "plan.txt");
+    let v = w.space.seed(&at, b"old plan");
+    let file = commonty_drive::tree::File { path: b"plan.txt".to_vec(), version: Some(v), size: 8, time: 5, conflict: false };
+    let acme = commonty_drive::tree::Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Write, files_hidden: false, files: vec![file], folders: vec![] };
+    let spaces = Spaces { spaces: vec![acme], ..Default::default() };
+    w.c.put("open.txt", b"OPEN-AT-SWITCH-OFF").unwrap();
+    w.c.sync().unwrap();
+    w.drive.take(snapshot_with(&w.c, true, &spaces));
+    let marker = b"SWITCHED-OFF-SPACE-MARKER";
+    std::fs::write(w.p("Files\\Acme\\plan.txt"), marker).unwrap();
+    w.until("the change staged", |w| w.staged() > 0);
+    assert_eq!(std::fs::read(w.p("Files\\open.txt")).unwrap(), b"OPEN-AT-SWITCH-OFF");
+    let held = std::fs::File::open(w.p("Files\\open.txt")).unwrap();
+    let storage = w.dir.path().join("dev");
+    let open = w.drive.switch_off(&|l| keep_staged(l, &storage, T0));
+    assert_eq!(open, ["Files\\open.txt"]);
+    assert!(w.fake.told.lock().unwrap().contains(&Notice::PlainLeft(vec!["Files\\open.txt".into()])), "told plainly");
+    assert!(!w.drive.connected());
+    drop(held);
+    let mut files = Vec::new();
+    walk(w.dir.path(), &mut files);
+    for (p, bytes) in &files {
+        assert!(!contains(bytes, marker), "{p} holds the space file's plaintext");
+    }
+    assert!(w.drive.local.snap().unlocked, "the sitting goes on: only the folder was let go");
+    let now = w.later(SETTLE + 1);
+    commit_with(&w.drive.local, &mut w.c, &mut Through { mem: &mut w.space, drive: &w.drive }, now);
+    assert!(w.space.files.keys().any(|k| k.root == at.root && w.space.bytes(k) == Some(&marker[..])), "the change still commits");
+}

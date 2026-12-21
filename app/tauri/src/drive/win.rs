@@ -349,9 +349,10 @@ pub(crate) fn under_root(root: &str, full: &str) -> Option<String> {
     inside(&drop_volume(root), &drop_volume(full))
 }
 
-// one name the same as another as Windows compares names (case ignored)
+// one name the same as another as NTFS compares names: each character to
+// its one simple capital (its upcase table), never one that grows
 fn same_name(a: &str, b: &str) -> bool {
-    a == b || a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
+    a == b || a.chars().map(commonty_drive::names::upcase).eq(b.chars().map(commonty_drive::names::upcase))
 }
 
 /// What of `path` is inside the folder `dir`, part by part with case
@@ -494,11 +495,20 @@ mod tests {
             let rel = format!("Files\\{name}");
             assert_eq!(node_at(&t, &rel).map(|n| n.name.as_str()), Some(name));
             let full = format!("C:\\Users\\\u{130}lker\\Commonty\\{rel}");
-            assert_eq!(under_root("c:\\users\\i\u{307}lker\\commonty", &full).as_deref(), Some(rel.as_str()), "{name}");
+            assert_eq!(under_root("c:\\USERS\\\u{130}LKER\\commonty", &full).as_deref(), Some(rel.as_str()), "{name}");
             assert_eq!(under_root("C:\\Users\\\u{130}lker\\Commonty", &full).as_deref(), Some(rel.as_str()));
-            assert_eq!(inside(&format!("Files\\{}", name.to_lowercase()), &format!("{rel}\\a\u{3A3}.txt")).as_deref(), Some("a\u{3A3}.txt"));
+            let upper: String = name.chars().map(commonty_drive::names::upcase).collect();
+            assert_eq!(inside(&format!("FILES\\{upper}"), &format!("{rel}\\a\u{3A3}.txt")).as_deref(), Some("a\u{3A3}.txt"));
         }
         assert_eq!(inside("Files\\ab", "Files\\abc\\x"), None, "a part, never a prefix of one");
+        // two names NTFS keeps apart, which lowercasing would take for one
+        assert_eq!(inside("Files\\\u{130}", "Files\\i\u{307}\\x"), None);
+        assert_eq!(inside("Files\\\u{130}", "Files\\\u{130}\\x").as_deref(), Some("x"));
+        let t = tree_of(vec![file("\u{130}.txt", 1, 1), file("i\u{307}.txt", 1, 2)], vec![]);
+        assert_eq!(t.list(&Id::files()).len(), 2);
+        let a = node_at(&t, "Files\\\u{130}.txt").unwrap();
+        let b = node_at(&t, "Files\\i\u{307}.txt").unwrap();
+        assert_ne!(a.id, b.id, "each found as itself");
     }
 
     #[test]

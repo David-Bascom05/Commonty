@@ -43,8 +43,9 @@ pub(crate) trait WinHost: Host {
     fn fetched(&self, id: &Id, bytes: u64);
 }
 
+// a place as NTFS compares it
 fn key(rel: &str) -> String {
-    rel.to_lowercase()
+    commonty_drive::names::System::Windows.key(rel)
 }
 
 fn tree_id(s: &Spot, folder: bool) -> Id {
@@ -548,12 +549,34 @@ impl WinDrive {
     /// dehydrated. Files open now are named back, and taken off once closed
     pub fn lock(&self, seal: &dyn Fn(&Local)) -> Vec<String> {
         self.local.lock_snap();
+        self.off_the_disk(seal)
+    }
+
+    // every change sealed, every downloaded copy off the disk: what stays open
+    fn off_the_disk(&self, seal: &dyn Fn(&Local)) -> Vec<String> {
         self.events();
         seal(&self.local);
         for (rel, _) in cf::walk(&self.root) {
             lock(&self.still_open).insert(rel);
         }
         self.retry_open()
+    }
+
+    /// The switch turned off: nothing downloaded stays behind, as at the
+    /// lock (changes sealed first, everything dehydrated), then the folder
+    /// is let go. Files open now stay in plain on the disk, and the person
+    /// is told which (`plainLeft`). The sitting goes on as it was
+    pub fn switch_off(&self, seal: &dyn Fn(&Local)) -> Vec<String> {
+        let mut open = Vec::new();
+        if self.connected() {
+            open = self.off_the_disk(seal);
+            lock(&self.still_open).clear();
+            if !open.is_empty() {
+                self.host.tell(Notice::PlainLeft(open.clone()));
+            }
+        }
+        self.disconnect();
+        open
     }
 
     /// The files open at the lock (or since) tried again: what is left open
@@ -895,15 +918,9 @@ impl Windows {
 
     // the switch turned off: nothing downloaded stays behind it, as at the lock
     fn turn_off(&self) {
-        if self.drive.connected() {
-            let now = crate::device::now();
-            let storage = self.storage.clone();
-            let open = self.drive.lock(&|l| common::keep_staged(l, &storage, now));
-            if !open.is_empty() {
-                self.drive.host.tell(Notice::PlainLeft(open));
-            }
-        }
-        self.drive.disconnect();
+        let now = crate::device::now();
+        let storage = self.storage.clone();
+        self.drive.switch_off(&|l| common::keep_staged(l, &storage, now));
         if let Some(id) = lock(&self.id).take() {
             cf::unregister(&id);
         }
