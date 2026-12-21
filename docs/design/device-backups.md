@@ -59,6 +59,13 @@ To the questions the first draft left open:
   removes itself when done.
 - SMS and MMS are backed up and readable in Commonty; putting them back
   into a phone is a later version.
+- Backups is not an app (David, reviewing the mockup): no Home tile. It is
+  one page reached from the account menu (the initial in the header:
+  Settings, Backups, Lock), like Settings, with Back to where one came
+  from. The page: the device list (Computers, Phones, Old devices, Recently
+  deleted) on its left, the selected device on its right with "Back up this
+  computer now", "Make a restore USB", the backups table, Folders and
+  Schedule tabs. The USB's installer screens are as drawn.
 - Approved: the USB's programs listed under Dependencies, and the extra
   `windows` crate features. No other new library without asking.
 - Compression: as Compression recommends (zstd per chunk, a level-1 probe,
@@ -1024,4 +1031,67 @@ For David:
 
 ## Built and not yet
 
-Nothing built yet.
+Built (storage, `core/storage/store/src/backup.rs`; API and where it differs
+in core/storage/NOTES.md, Backups):
+
+- Backup records and chunk lists at `.commonty/backups/<device>/<time>`,
+  committed only once every bundle they name is Stored; upload sessions
+  whose pins are on the device's disk, survive a crash and lapse after 14
+  days untouched, with synced checkpoints of an upload's chunks; a device
+  never acknowledges a cleanup mark on a bundle it still needs.
+- Cleanup reads every backup's chunk list (listed, recently deleted, in
+  flight) again just before freeing; deletions sync; "Recently deleted" for
+  30 days, then forgotten.
+- Adaptive zstd per chunk (probe at 1, raw under 2%, 3 to 19 from measured
+  speeds, every compressed chunk decoded and compared), with no format
+  change; read-back from the boxes, per chunk and per piece; sizes and the
+  estimate.
+- Tests: `backup_not_listed_until_stored`, `readback_detects_missing_piece`,
+  `cleanup_keeps_chunks_of_every_backup`, `deleted_backup_restorable_for_30_days`,
+  `backup_list_never_rolls_back`, `backup_objects_open_with_no_box_key`,
+  `box_view_has_no_names`, `dedup_never_crosses_spaces`, and the compression
+  tests (`store/tests/backups.rs`). Proof 5 extended
+  (`proofs/model/Storage/BackupGC.lean`).
+
+Built (the engine, `core/backup`, `commonty-backup`; storage reached
+through its `BackupStore` trait, with an in-memory store for tests):
+
+- The snapshot record (versioned, one encoding per value), trees with every
+  attribute listed under Trees, the full chunk list, commit (completeness,
+  chunk list, every chunk stored, then the record, then the pins dropped).
+- Image streams: the partition table kept whole (both GPT copies, the MBR
+  and every extended boot record, the post-MBR gap), file-order streams
+  for files of 64 KiB or more cut with storage's own chunker, the
+  volume-order rest, the extent map, the file index; restore and
+  read-back; single files from the index.
+- Used-block maps by our own code: FAT12/16/32, NTFS (`$Bitmap` through
+  the MFT and its run list), ext2/3/4 (group bitmaps, flex_bg,
+  BLOCK_UNINIT, meta_bg), XFS (by-block free-space btrees), btrfs (chunk
+  and device trees, single device), swap, LUKS1/2 (header raw, content
+  through the opened mapping), LVM2 (metadata raw, linear volumes through
+  their segments), ZFS and anything else as non-zero blocks. FIEMAP
+  through libc (btrfs's logical addresses mapped); the
+  `RetrievalPointers` trait for the Windows part.
+- Restore planning (write order, read-back, ids kept, the boot entry from
+  efibootmgr's record or the fallback path, refusal while the source disk
+  is attached, shrink per filesystem with the overflow in memory, XFS, LVM,
+  LUKS and ZFS refused with the size needed); paths only below the target.
+- Retention, the size estimate with its compression sample, resume state,
+  the time-left estimate, the checks (completeness, full, added, monthly
+  1% and 20 files, damage), the read path past the page cache (O_DIRECT),
+  the live-image rounds, and the erase permit with its gate.
+- Tests: unit and property tests in the crate, and `tests/filesystems.rs`,
+  which makes each filesystem on an image file with its own mkfs and
+  compares the map with `dumpe2fs`, `fsck.fat`, `ntfsinfo`, `xfs_db
+  freesp`, `btrfs inspect-internal` and `cryptsetup luksDump`, then
+  restores onto a second file and runs the filesystem's own check (the Nix
+  check `backup` puts the tools on PATH and fails if one is missing).
+  Threat tests: `restore_never_escapes_target`, `thinning_keeps_newest_and_pinned`,
+  `mass_change_holds_thinning`, `image_drops_device_key_file`,
+  `restore_refuses_altered_chunk`, `live_image_marks_unsettled`, every
+  erase-permit test in Threats, and engine-level `restore_keeps_disk_and_partition_ids`,
+  `restore_recreates_boot_entry`, `shrink_refused_for_xfs`.
+
+Not yet: the engine's drivers per system (VSS and the helper, the Linux
+helper, folder walks), multi-device btrfs and LUKS inside an LVM volume
+(kept as non-zero blocks), the screens, the USB, phones (Build plan).
