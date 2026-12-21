@@ -578,6 +578,37 @@ fn threat_ransomware_renaming_itself_is_still_held() {
     assert_eq!(q[0].program, before);
 }
 
+// A caller the drive cannot identify (gone, or not to be looked at) has a
+// key of its own, and "Delete them" lets only its held deletions go: its
+// next ones are held again, never allowed on
+#[test]
+fn threat_ransomware_unidentified_callers_are_never_allowed_on() {
+    let (a, b) = (4_000_000, 4_000_001);
+    let (ka, kb) = (super::fs::program(a), super::fs::program(b));
+    assert!(super::fs::unidentified(&ka) && super::fs::unidentified(&kb));
+    assert_ne!(ka, kb, "two unknown callers never share a key");
+    let mut w = world();
+    let names: Vec<String> = (0..450).map(|i| format!("u{i:03}.txt")).collect();
+    for n in &names {
+        w.c.put(n, n.as_bytes()).unwrap();
+    }
+    w.refresh();
+    let files = w.ino(&["Files"]);
+    for n in &names[..230] {
+        w.fs.unlink(files, OsStr::new(n), a).unwrap();
+    }
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 450, "held");
+    assert!(w.fs.answer(&ka, true).is_empty());
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 220, "the deletions held went");
+    for n in &names[230..] {
+        w.fs.unlink(files, OsStr::new(n), a).unwrap();
+    }
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 220, "its next ones are held again: no allowance");
+}
+
 #[test]
 fn threat_hostile_names_never_climb_out() {
     let w = world();

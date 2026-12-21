@@ -101,6 +101,17 @@ impl Guard {
         }
     }
 
+    /// "Delete these ones", for a program that cannot be told apart from
+    /// another: the deletions held go, the count starts again, and its next
+    /// ones are held past the line as before
+    pub fn allow_held(&mut self, program: &str) {
+        if let Some(s) = self.programs.get_mut(program) {
+            s.holding = false;
+            s.deletes.clear();
+            s.rewrites.clear();
+        }
+    }
+
     /// "Put them back": the count starts again, and the deletions already
     /// committed within the window come back to be restored
     pub fn put_back(&mut self, program: &str) -> Vec<(Spot, VersionId)> {

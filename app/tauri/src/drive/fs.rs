@@ -272,9 +272,21 @@ pub(crate) fn program(pid: u32) -> String {
     let uid = std::fs::metadata(format!("/proc/{pid}")).map(|m| m.uid());
     match (exe, file, uid) {
         (Ok(exe), Ok(f), Ok(uid)) => format!("{} [{}:{} uid {uid}]", exe.display(), f.dev(), f.ino()),
-        // gone already, or not this user's to look at: one unknown program
-        _ => "an unknown program".to_string(),
+        // gone already, or not to be looked at: a key of its own (the pid
+        // and when that process started), never allowed on (`unidentified`)
+        _ => {
+            let started = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| s.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(19).map(str::to_string)));
+            format!("{UNKNOWN} (pid {pid}, started {})", started.as_deref().unwrap_or("?"))
+        }
     }
+}
+
+const UNKNOWN: &str = "an unknown program";
+
+/// A caller the drive could not identify: "Delete them" lets its held
+/// deletions go, never its next ones
+pub(crate) fn unidentified(program: &str) -> bool {
+    program.starts_with(UNKNOWN)
 }
 
 fn name_str(name: &OsStr) -> Res<&str> {
@@ -1090,7 +1102,16 @@ impl Fs {
     /// Questions answered: "Delete them" or "Put them back"
     pub fn answer(&self, program: &str, delete: bool) -> Vec<Spot> {
         let snap = self.snap();
-        let back = lock(&self.stage).answer(&snap.tree, program, delete, self.backend.now());
+        let back = {
+            let mut stage = lock(&self.stage);
+            // a caller not identified is never allowed on: its held deletions go, no more
+            if delete && unidentified(program) {
+                stage.guard.allow_held(program);
+                vec![]
+            } else {
+                stage.answer(&snap.tree, program, delete, self.backend.now())
+            }
+        };
         self.backend.kick();
         back
     }
