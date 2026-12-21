@@ -903,37 +903,31 @@ parsing and matching, the multi-room protocol.
 
 ## Build plan
 
-Each a reviewable pull request, in order:
+David, 2026-12-20: the whole service is the feature, so Music lands as
+three pull requests, each a meaningful whole, this page folded into the
+first:
 
-1. This page. (The canvas is drawn with step 6, before the screens.)
-2. `core/music/core`: the tag reader, grouping, rights, history merge,
-   matching; property and fuzz tests; the proofs (Access, Private,
-   Rights).
-3. `core/music/store`: the library in storage, originals, small copies'
-   slot, playlists, history, Trash; the family library namespace "music",
-   started as Movies' is.
-4. `core/music/play`: Symphonia, libopus, cpal; gapless; reading by
-   range; the device cache.
-5. Import: the screen, tags, the Opus copies, pictures from files.
-6. The Music screen: library, ribbon, now playing, queue; the walk's
-   timing targets.
-7. The in-app Subsonic server over HTTPS on the shared loopback crate
-   (with Passwords' step 1), tested against the OpenAPI files and,
-   headless in CI, against Tempus, Feishin and Supersonic; Symfonium by
-   hand.
-8. Media controls: Media3 and Android Auto, MPRIS, SMTC, Now Playing;
-   playing while locked.
-9. Metadata and lyrics: MusicBrainz, Cover Art Archive, LRCLIB, embedded
-   lyrics; AcoustID optional.
-10. Quality on metered networks; downloads; the smart cache.
-11. Playlist import; sharing playlists as lists.
-12. Podcasts.
-13. Radio Browser and the free catalogues.
-14. Other Subsonic servers as sources.
-15. Casting: Cast, UPnP, Sonos.
-16. Multi-room between Commonty devices; then Sendspin and Snapcast
-    speakers (their libraries to David first).
-17. CD ripping (optional; its libraries to David first).
+1. The library and playing: this page; `core/music/core` (the tag reader,
+   grouping, rights, history, matching, with property tests and the
+   proofs Access, Private and Rights); `core/music/store` (the library in
+   storage, originals and small copies, playlists, history, Trash, the
+   family library namespace "music" started as Movies' is); `core/music/play`
+   (Symphonia, libopus, cpal, gapless, reading by range, playing while
+   locked within the queue); Import (tags, the Opus copies, pictures from
+   files); the Music screen (library, ribbon, now playing, queue, the
+   walk's timing targets); quality on metered networks, downloads and the
+   smart cache.
+2. Beyond the library: the in-app Subsonic server over HTTPS on the
+   shared loopback crate (with Passwords' step 1), tested against the
+   OpenAPI files; the free catalogues and Radio Browser; podcasts;
+   MusicBrainz, the Cover Art Archive, LRCLIB and embedded lyrics,
+   AcoustID optional; other Subsonic servers as sources; playlist import
+   and sharing playlists as lists.
+3. Out of the device: casting (Cast, UPnP, Sonos and DLNA); multi-room
+   between Commonty devices, then Sendspin and Snapcast speakers (their
+   libraries to David first); media controls (Media3 and Android Auto,
+   MPRIS, SMTC, Now Playing); CD ripping (optional; its libraries to David
+   first).
 
 ## Open
 
