@@ -647,6 +647,10 @@ in
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
+  # Projects' core: the merge rule, role judging, guests' issues into
+  # triage, numbers from blocks, timer rules, the filter language
+  # (docs/design/projects.md, Threats and tests)
+  projects = pkgs.callPackage ../core/projects/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (

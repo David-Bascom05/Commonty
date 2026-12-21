@@ -21,6 +21,7 @@ mod walk_org;
 mod walk_games;
 mod walk_computers;
 mod walk_crash;
+mod projects;
 mod walk_movies;
 
 // the device and the services, each a crate of its own (services.rs), by
@@ -91,6 +92,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::projects,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
