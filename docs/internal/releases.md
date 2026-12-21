@@ -364,8 +364,10 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
 4. Write `update.json` with the version, and each platform's package address
    and `.sig` contents; Android's is `android-aarch64`, the signed
-   `commonty-0.N.apk`. Publish `app-v0.N` with all of it, never as latest:
-   `gh release create app-v0.N --latest=false ...`.
+   `commonty-0.N.apk`. Make `app-v0.N` with all of it as a DRAFT, never as
+   latest: `gh release create app-v0.N --draft --latest=false ...`. It is
+   published at step 6, once `SHA256SUMS` is on it too: a published release
+   can never be added to (Immutable releases, below).
 5. Write `app.json` and sign it the same way (any trusted comment):
 
    ```
@@ -380,7 +382,9 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    `app/sign-sums.sh <folder of the files> 0.N <update.key>` writes it for
    every file commonty.org offers (installers, packages, the Mac disk
    images, the APK) and `SHA256SUMS.sig` with `file:SHA256SUMS
-   version:0.N.0` in the trusted comment; upload both to `app-v0.N`. It
+   version:0.N.0` in the trusted comment; upload both to the `app-v0.N`
+   draft, check its files, then publish it:
+   `gh release edit app-v0.N --draft=false --latest=false`. It
    signs nothing blind: every file, the disk images included, must carry
    its own signature from step 3 that verifies with the update key for its
    own name and version, and it shows the files, sizes and hashes and
@@ -417,3 +421,20 @@ The new agent also falls back to `latest/download` when it cannot download
 (`release::latest` in `core/cli/src/shared/release.rs`, its use in `locate`, and in
 `previous` in `core/cli/src/releases/publish.rs`). After that, OS releases no longer
 need to be marked latest.
+
+## Immutable releases
+
+The repository has GitHub's immutable releases on (2026-12-21): once a
+release is published its files can never be changed, removed or added to.
+So every release is made whole as a draft and published last: the OS
+release train's `v0.N` stays a draft until every file is there and checked
+(`core/cli/src/releases/github.rs`, which refuses to touch a published
+release whose files differ), and an app release is published only after
+its `SHA256SUMS` (App releases, steps 4 and 6). Assets of published
+releases cannot be swapped later, which the download page relies on.
+
+The rolling releases, `index` and `map`, are changed in place with each
+release. They were published before immutability was turned on, so they
+stay mutable. Never delete or remake them: a new one would be immutable,
+and the publisher refuses an immutable one before uploading anything. If one
+is lost, immutable releases have to be turned off while it is made again.
