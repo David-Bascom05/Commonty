@@ -36,6 +36,7 @@ members = [
     "core/movies/convert",
     "core/music/core",
     "core/music/play",
+    "core/music/store",
     "core/games/core",
     "core/games/mods",
     "core/games/runner",

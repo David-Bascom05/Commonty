@@ -1984,3 +1984,88 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
     assert!(matches!(next(&grx, Duration::from_secs(2)), Some(Event::Changed { .. })));
     assert_eq!(next(&mrx, Duration::from_millis(300)), None);
 }
+
+// Music's family library (music.md, T5 and T16): the namespace "music" one
+// per record, its thing derived as Movies', started by an Open change. The
+// shared-content removal and rollback checks run on it: a member removed
+// reads nothing written after and authors no entry; an older head is never
+// taken back, and a forged one is refused.
+#[test]
+fn the_music_family_library_removes_and_never_rolls_back() {
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_storage::boxes::MemStore;
+    let w = world();
+    let (dw, rw) = (key(2), key(12));
+    let ravi = w.person(10, "ravi", 11, 12);
+    w.change(json!({"do":"add", "key":hex::encode(ravi), "role":"member"}));
+    let mut owner = w.honest("owner", w.david, key(2));
+    let mut member = w.honest("member", ravi, key(12));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+    let thing = hex::encode(blake3::derive_key("commonty music family library v1", &w.record));
+    let namespace = Namespace { record: hex::encode(w.record), service: "music".into(), thing };
+    // nothing opens before the Open change makes Music's key set
+    assert!(Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace.clone(), &boxes).is_err());
+    w.change(json!({"do":"open", "service":"music"}));
+    settle(&mut [&mut owner, &mut member], &w.record);
+    let song: Vec<u8> = (0..1_500_000usize).map(|i| (i / 991 % 253) as u8).collect();
+    let first = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace.clone(), &boxes).unwrap();
+        c.put("music/o/0123456789abcdef0123456789abcdef", &song, 1).unwrap();
+        c.commit().unwrap()
+    };
+    {
+        let mut c = Content::open(&member.users, member.t.as_ref(), ravi, &rw, &mut member.ring, namespace.clone(), &boxes).unwrap();
+        assert_eq!(c.get("music/o/0123456789abcdef0123456789abcdef").unwrap(), song);
+        c.put("music/t/ravis", b"a member's entry", 2).unwrap();
+        c.commit().unwrap();
+    }
+    for b in &boxes {
+        for n in b.store.list("s/").unwrap() {
+            assert!(!n.contains("music/o") && !n.contains("music/t"), "{n}");
+            let raw = b.store.get(&n).unwrap();
+            assert!(!raw.windows(64).any(|x| x == &song[1000..1064]));
+        }
+    }
+    // T5: removed, the key set moves; songs added after are out of reach
+    w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
+    settle(&mut [&mut owner], &w.record);
+    let next = {
+        let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace.clone(), &boxes).unwrap();
+        assert!(c.needs_reseal());
+        c.put("music/t/after", b"added after the removal", 3).unwrap();
+        c.commit().unwrap()
+    };
+    let (f, n) = (first.request.version.parsed().unwrap(), next.request.version.parsed().unwrap());
+    assert!(n.epoch > f.epoch || n.generation > f.generation);
+    let (record, _, _) = namespace.parsed().unwrap();
+    let _ = member.ring.sync(&member.users, member.t.as_ref(), &record);
+    assert!(member.ring.key_at(&record, &n.keyset, (n.epoch, n.generation)).is_none());
+    assert!(Content::open(&member.users, member.t.as_ref(), ravi, &rw, &mut member.ring, namespace.clone(), &boxes).is_err());
+    let chain = owner.users.access_read(&record, &w.david, &dw).unwrap();
+    let names_key = owner.users.pinned_names_key().unwrap();
+    let mut h = n;
+    h.names = owner.users.records().len() as u64;
+    h.access = chain.changes.len() as u64;
+    let now = owner.users.info().unwrap()["now"].as_u64().unwrap();
+    let check_at = |account: Key, way: &SigningKey| {
+        let bytes = b"a music entry".to_vec();
+        let sig = hex::encode(Speaker::sign(way, &bytes));
+        commonty_accounts_worker::content::entry_policy(&owner.users.owner(), &names_key, owner.users.admins(), &owner.users.records(), &chain.changes,
+            &namespace, &account, &Speaker::public(way), now, &h, &bytes, &sig)
+    };
+    assert!(check_at(w.david, &dw).is_ok());
+    assert!(check_at(ravi, &rw).is_err(), "a removed member authors no music entry");
+    // T16: the older head is not taken back, a forged one is refused
+    owner.users.remember_content(std::slice::from_ref(&next)).unwrap();
+    owner.users.remember_content(std::slice::from_ref(&first)).unwrap();
+    assert_eq!(owner.users.content_seen(), std::slice::from_ref(&next));
+    let mut fork = next.clone();
+    fork.request.version.ciphertext = hex::encode([99; 32]);
+    fork.request.signature = hex::encode(Speaker::sign(&dw, &fork.request.bytes(&w.fleet)));
+    fork.signature = hex::encode(ed25519_dalek::Signer::sign(&key(77), &fork.bytes(&w.fleet)).to_bytes());
+    assert!(owner.users.remember_content(&[fork]).is_err());
+    let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace, &boxes).unwrap();
+    assert_eq!(c.get("music/t/after").unwrap(), b"added after the removal");
+}

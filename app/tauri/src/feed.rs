@@ -34,7 +34,7 @@ pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::conten
     Some(n)
 }
 
-// the namespace's service: "files", "photos", "movies" or "git"
+// the namespace's service: "files", "photos", "movies", "music" or "git"
 fn shared_service(prefix: &str) -> Option<&str> {
     prefix.strip_prefix("s/")?.split('/').nth(1)
 }
@@ -65,19 +65,21 @@ impl Pending {
         let t = |x: Topic| all || self.topics.contains(&(x as u8));
         // the person's own storage: their files, photos and settings, and
         // Movies' places, ratings and list (movies/p/, another device's
-        // position shows as Continue watching here)
+        // position shows as Continue watching here), and Music's playlists,
+        // marks, history and queue (music/p/)
         if t(Topic::Files) {
-            out.extend(["files", "photos", "home", "movies"]);
+            out.extend(["files", "photos", "home", "movies", "music"]);
         }
         // a shared space's own service; a sealed signal names none: all
         if self.topics.contains(&(Topic::Shared as u8)) && self.shared.is_empty() {
-            out.extend(["files", "photos", "home", "git", "movies"]);
+            out.extend(["files", "photos", "home", "git", "movies", "music"]);
         }
         for p in &self.shared {
             match shared_service(p) {
                 Some("files") => out.extend(["files", "home"]),
                 Some("photos") => out.extend(["photos", "home"]),
                 Some("movies") => out.extend(["movies", "home"]),
+                Some("music") => out.extend(["music", "home"]),
                 Some("git") => out.push("git"),
                 _ => {}
             }
@@ -449,7 +451,7 @@ mod tests {
         f.signal(Pending { topics: [Topic::Files as u8].into(), ..Default::default() });
         let p = f.wait(Duration::from_millis(10));
         assert!(p.has(Topic::Mail) && p.has(Topic::Files) && !p.has(Topic::Git));
-        assert_eq!(p.services(), vec!["bell", "files", "home", "mail", "movies", "photos"]);
+        assert_eq!(p.services(), vec!["bell", "files", "home", "mail", "movies", "music", "photos"]);
         assert!(!f.wait(Duration::from_millis(10)).any(), "taken once");
         let gap = Pending { topics: BTreeSet::new(), gap: true, ..Default::default() };
         assert!(gap.services().contains(&"git"));

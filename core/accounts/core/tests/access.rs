@@ -632,3 +632,40 @@ fn movies_keys_come_by_open() {
     assert_eq!(sections(&a, &c), vec![Service::Movies]);
     assert!(!allows(&a, &c, &Where::Service(Service::Photos), Rung::Read));
 }
+
+#[test]
+fn music_keys_come_by_open_after_movies() {
+    let (o, m, g) = (key(1), key(3), key(4));
+    let mut a = new_access(o, Kind::Family, 0);
+    run(&mut a, &o, Op::Add(m, Role::Member)).unwrap();
+    run(&mut a, &o, Op::Add(g, Role::Guest)).unwrap();
+    let music = Where::Service(Service::Music);
+    // a record folds as before Music: the founded sets only
+    assert!(!has_set(&a, music));
+    assert_eq!(SERVICES, FOUNDED + 2);
+    assert_eq!(a.next_epoch, FOUNDED as u64);
+    // opened in either order, each once, each at its own fresh epoch
+    assert_eq!(run(&mut a, &g, Op::Open(Service::Music)), Err(Refused::NotAllowed));
+    run(&mut a, &m, Op::Open(Service::Music)).unwrap();
+    run(&mut a, &m, Op::Open(Service::Movies)).unwrap();
+    assert_eq!(epoch(&a, music), 3);
+    assert_eq!(epoch(&a, Where::Service(Service::Movies)), 4);
+    assert_eq!(run(&mut a, &o, Op::Open(Service::Music)), Err(Refused::Opened));
+    for k in [o, m, g] {
+        assert!(holds(&a, &k, &music));
+    }
+    assert!(sections(&a, &m).contains(&Service::Music));
+    let lib = Where::Thing(Service::Music, ALBUM);
+    assert_eq!(keyset_of(&a, Service::Music, &ALBUM).epoch, 3);
+    assert!(allows(&a, &m, &lib, Rung::Write));
+    assert!(!allows(&a, &g, &lib, Rung::Write));
+    // someone removed: the Music set moves on, out of their reach
+    run(&mut a, &o, Op::Remove(m)).unwrap();
+    assert!(epoch(&a, music) > 4);
+    assert!(!holds(&a, &m, &music));
+    // a grant on Music alone reaches Music, not Movies
+    let c = key(6);
+    run(&mut a, &o, grant(Who::Person(c), Rung::Read, music)).unwrap();
+    assert_eq!(sections(&a, &c), vec![Service::Music]);
+    assert!(!allows(&a, &c, &Where::Service(Service::Movies), Rung::Read));
+}
