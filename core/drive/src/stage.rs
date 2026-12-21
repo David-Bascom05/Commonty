@@ -769,8 +769,11 @@ impl Stage {
         for p in self.plan(tree, now) {
             // a held program's deletions wait, however they were staged, and
             // so do its copies into another root (each half of a move)
-            if matches!(p.op, Op::Delete { .. } | Op::Copy { .. }) && self.guard.holding(&p.by) {
-                continue;
+            if matches!(p.op, Op::Delete { .. } | Op::Copy { .. }) {
+                let at = p.spots.iter().filter_map(|s| self.overlay.get(s)).map(|e| e.at).max().unwrap_or(now);
+                if self.guard.holds(&p.by, at) {
+                    continue;
+                }
             }
             if !writable(tree, p.op.root()) {
                 for s in &p.spots {

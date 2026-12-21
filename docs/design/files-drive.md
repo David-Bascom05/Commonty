@@ -307,10 +307,17 @@ platform:
   Symbolic links, hard links and device files are refused in the folder
   (Linux and Android refuse them; Windows does not sync a reparse point and
   marks it with an error).
-- Mass changes: when one program deletes or rewrites more than 200 files
-  in five minutes, the drive stops committing that program's deletions and
-  asks in the app: "A program deleted 1,240 files in Commonty. Delete them
-  / Put them back." Rewrites go on (history keeps the old versions) but are
+- Mass changes: when one program, or all programs together, delete more
+  than 200 files in five minutes, the drive stops committing those
+  deletions and asks in the app: "A program deleted 1,240 files in
+  Commonty. Delete them / Put them back." A program is known by what it
+  cannot change (on Linux its executable, that file's device and inode,
+  and its user; never the name a process gives itself), and callers the
+  drive cannot identify are counted together and never allowed on: "Delete
+  them" lets their held deletions go, not their next ones. An answer for
+  one program lifts what it deleted so far; while all programs together
+  are held its next deletions wait too. When one program rewrites more
+  than 200, the rewrites go on (history keeps the old versions) but are
   shown in the same notice. Ransomware cannot delete for good either way.
 
 ### From other devices to the folder
@@ -772,8 +779,8 @@ Built:
     rules for the tests.
   - `photos`: each edit in the Photos folder as the one library change in
     the table above; none deletes bytes.
-  - `guard`: over 200 deletions or rewrites by one program in five minutes
-    holds its deletions and asks; deletions wait 60 s before committing, so
+  - `guard`: over 200 deletions by one program, or by all programs
+    together, in five minutes holds them and asks; deletions wait 60 s before committing, so
     a fast burst is held whole, and those committed before the question are
     restored by "Put them back"; rewrites go on and are reported.
   - The app keeps the settings ("Files in the file manager", on by default;
@@ -861,11 +868,6 @@ Not yet:
   staged saves (`take_inbox`) before the worker commits it: a plain save
   lands once (the same bytes on the same base), but a stored file both
   renamed and changed while locked can end as a conflict beside itself.
-- The mass-change guard counts by program (on Linux its executable, its
-  device and inode, and its user; callers it cannot identify counted
-  together and never allowed on). Programs that are different executables
-  each stay under the line on their own; one count across all of them is
-  David's question.
 - The window-frame target with downloads under way (the walk does not
   drive the mount); a VM test with the app itself mounting.
 - macOS compares names without Unicode normalization; two names APFS takes

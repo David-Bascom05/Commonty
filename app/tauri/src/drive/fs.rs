@@ -1112,7 +1112,7 @@ impl Fs {
             let mut stage = lock(&self.stage);
             // a caller not identified is never allowed on: its held deletions go, no more
             if delete && unidentified(program) {
-                stage.guard.allow_held(program);
+                stage.guard.allow_held(program, self.backend.now());
                 vec![]
             } else {
                 stage.answer(&snap.tree, program, delete, self.backend.now())
