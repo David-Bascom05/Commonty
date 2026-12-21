@@ -70,6 +70,27 @@ fn held() -> &'static Mutex<HashMap<PathBuf, Held>> {
     H.get_or_init(Default::default)
 }
 
+// how many times each device locked: a key read before a lock is never
+// held after it
+fn locks() -> &'static Mutex<HashMap<PathBuf, u64>> {
+    static L: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+    L.get_or_init(Default::default)
+}
+fn locks_of(dir: &Path) -> u64 {
+    locks().lock().unwrap_or_else(|e| e.into_inner()).get(dir).copied().unwrap_or(0)
+}
+
+// the pins and their key, read with no lock held, kept only when no lock
+// came meanwhile; otherwise dropped (the key zeroized) and the call is locked
+fn admit(dir: &Path, read_at: u64, h: Held) -> Result<(), String> {
+    let mut all = held().lock().unwrap_or_else(|e| e.into_inner());
+    if locks_of(dir) != read_at {
+        return Err("locked".into());
+    }
+    all.entry(dir.to_path_buf()).or_insert(h);
+    Ok(())
+}
+
 const PINS: &str = "pins";
 
 // this device's drive key, sealed to its device key: made the first time
@@ -99,6 +120,7 @@ fn with_cache<T>(device: &Device, f: impl FnOnce(&mut Cache) -> T, save: bool) -
     // read with no lock of the drive's held: the client, and the other
     // recent caches, may be waiting on it (recent.rs asks what it holds)
     if !held().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&device.dir) {
+        let read_at = locks_of(&device.dir);
         let device_key = device.with_client(|c| Ok(c.device_key()))?;
         let key = drive_key(&dir, device_key.as_ref())?;
         let pins: Pins = match std::fs::read(dir.join(PINS)) {
@@ -111,7 +133,7 @@ fn with_cache<T>(device: &Device, f: impl FnOnce(&mut Cache) -> T, save: bool) -
         };
         let mut cache = Cache::new(crate::recent::budget(device), pins);
         cache.set_others(crate::recent::others(device, crate::recent::Who::Drive));
-        held().lock().unwrap_or_else(|e| e.into_inner()).entry(device.dir.clone()).or_insert(Held { key, cache });
+        admit(&device.dir, read_at, Held { key, cache })?;
     }
     let mut h = held().lock().unwrap_or_else(|e| e.into_inner());
     let held = h.get_mut(&device.dir).ok_or("locked")?;
@@ -233,7 +255,11 @@ pub(crate) fn synced(device: &Device, c: &commonty_storage::client::Client) {
 
 /// The device locked: the pins and their key leave memory.
 pub(crate) fn forget(dir: &Path) {
-    held().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
+    {
+        let mut all = held().lock().unwrap_or_else(|e| e.into_inner());
+        *locks().lock().unwrap_or_else(|e| e.into_inner()).entry(dir.to_path_buf()).or_default() += 1;
+        all.remove(dir);
+    }
     #[cfg(target_os = "linux")]
     linux::locked();
 }
@@ -437,6 +463,26 @@ impl Device {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    // a lock between reading the drive's key and keeping it: the key is
+    // not kept, and the call is locked
+    #[test]
+    fn a_key_read_before_the_lock_is_not_held_after_it() {
+        let dir = PathBuf::from("/walk/a-lock-between");
+        let read_at = locks_of(&dir);
+        let h = Held { key: zeroize::Zeroizing::new([7; 32]), cache: Cache::new(0, Pins::default()) };
+        forget(&dir);
+        assert_eq!(admit(&dir, read_at, h), Err("locked".to_string()));
+        assert!(!held().lock().unwrap().contains_key(&dir));
+        // with no lock meanwhile it is kept, and the lock takes it away
+        let read_at = locks_of(&dir);
+        admit(&dir, read_at, Held { key: zeroize::Zeroizing::new([7; 32]), cache: Cache::new(0, Pins::default()) }).unwrap();
+        assert!(held().lock().unwrap().contains_key(&dir));
+        forget(&dir);
+        assert!(!held().lock().unwrap().contains_key(&dir));
+    }
+
     // the drive never shows what the Files screen hides: one filter for both
     #[test]
     fn the_drive_hides_what_files_hides() {
