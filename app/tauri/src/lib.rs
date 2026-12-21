@@ -33,6 +33,7 @@ mod photos_mend;
 mod photos_import;
 mod photos_backup;
 mod ownership;
+mod passwords;
 mod shared;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
@@ -129,6 +130,7 @@ fn handler() -> Handler {
         commands::network,
         commands::computers,
         commands::crash,
+        commands::passwords,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -363,6 +365,11 @@ pub fn run() {
             // the walk or the tests' made-up devices
             if !walk::on() && !agenttest::on() && !frametest::on() {
                 crash::start(&dir, &settings);
+            }
+            // Passwords' server, where it was set up and turned on (passwords.md)
+            device.passwords.attach(std::sync::Arc::new(passwords::PwHost(app.handle().clone())));
+            if settings.passwords {
+                device.passwords.start_if_set_up();
             }
             app.manage(device);
             app.manage(agent::Agent::default());

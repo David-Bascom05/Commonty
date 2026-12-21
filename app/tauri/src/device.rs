@@ -120,6 +120,8 @@ pub struct Device {
     pub(crate) again: std::sync::atomic::AtomicBool,
     /// the last unlock found the device's key gone
     pub(crate) key_gone: std::sync::atomic::AtomicBool,
+    /// Passwords' server on loopback (docs/design/passwords.md)
+    pub(crate) passwords: commonty_passwords::Passwords,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
     /// calls that found the client out on the network and waited for it
@@ -219,6 +221,7 @@ impl Device {
             privnet: Default::default(),
             again: Default::default(),
             key_gone: Default::default(),
+            passwords: commonty_passwords::Passwords::new(dir, std::sync::Arc::new(commonty_loopback::Certificate::new(dir, std::env::var_os("HOME").map(PathBuf::from)))),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
             #[cfg(test)]
@@ -415,6 +418,7 @@ impl Device {
         // a lock from now on wins: its epoch is later than this one
         self.net.start_transport(&transport_secret, &self.cfg.transport_relays, epoch);
         drop(transport_secret);
+        self.passwords.unlocked();
         eprintln!("unlock: key opened {unsealed} ms, files {opened} ms, standing {checked} ms");
         Ok(())
     }
@@ -793,6 +797,8 @@ impl Device {
             eprintln!("{e}");
             self.lock(Why::Asked);
         }
+        // Passwords' open index reads its records again (passwords.md, Push)
+        self.passwords.synced();
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
@@ -844,6 +850,10 @@ impl Device {
                 eprintln!("shared album on a signal: {e}");
             }
         }
+        // Passwords' open index reads its records again (passwords.md, Push)
+        if own {
+            self.passwords.synced();
+        }
         // the account moved: everything a full sync does; a device the
         // account dropped locks at once
         if p.has(commonty_feed::Topic::Account) {
@@ -874,6 +884,7 @@ impl Device {
         inner.locked(why);
         if locked {
             self.views.forget();
+            self.passwords.locked();
             crate::photos::forget_keys(&self.dir);
             crate::movies::forget_keys(&self.dir);
             crate::computers::forget_key(&self.dir);
@@ -897,6 +908,7 @@ impl Device {
         // where Photos' and Movies' files are, with their keys: gone with the lock
         crate::plans::forget(&self.dir);
         crate::computers::forget_key(&self.dir);
+        self.passwords.locked();
         let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
@@ -1370,6 +1382,83 @@ impl Device {
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
+    }
+
+    /// Settings, Passwords (docs/design/passwords.md): what this device's
+    /// Bitwarden server is doing, and setting it up, trusting its
+    /// authority, turning it on and off, removing it
+    pub fn passwords(&self, action: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let p = &self.passwords;
+        let minutes = self.settings().passwords_minutes;
+        let view = |p: &commonty_passwords::Passwords, on: bool| -> Result<serde_json::Value, String> {
+            let mut v = serde_json::to_value(p.status()).map_err(|e| e.to_string())?;
+            v["on"] = serde_json::json!(on);
+            v["minutes"] = serde_json::json!(minutes);
+            Ok(v)
+        };
+        let follow = |p: &commonty_passwords::Passwords| if self.session().is_some() { p.unlocked() } else { p.locked() };
+        match action["do"].as_str() {
+            Some("status") => view(p, self.settings().passwords),
+            Some("turn") => {
+                let on = action["on"].as_bool().ok_or("on or off")?;
+                if on && !commonty_passwords::SUPPORTED {
+                    return Err("Passwords is not on this system yet".into());
+                }
+                self.change_settings(|s| s.passwords = on)?;
+                if on {
+                    p.start_if_set_up();
+                } else {
+                    p.stop();
+                }
+                follow(p);
+                view(p, on)
+            }
+            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile") if !self.settings().passwords => Err("turn Passwords on first".into()),
+            Some("setUp") => {
+                p.set_up()?;
+                follow(p);
+                view(p, true)
+            }
+            Some("trust") => {
+                p.trust()?;
+                view(p, true)
+            }
+            // the PIN step for a Bitwarden app's sign-in, asked in the window
+            Some("approve") => {
+                let id = action["id"].as_str().ok_or("which sign-in")?;
+                self.passwords_approve(id, action["pin"].as_str())?;
+                view(p, true)
+            }
+            Some("refuse") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                api.refuse(action["id"].as_str().ok_or("which sign-in")?);
+                view(p, true)
+            }
+            Some("signOut") => {
+                let api = p.api().ok_or("the app is still starting")?;
+                api.sign_out(action["session"].as_str().ok_or("which app")?);
+                view(p, true)
+            }
+            Some("close") => {
+                p.close();
+                view(p, true)
+            }
+            // the authority as a file, for the command line client
+            // (NODE_EXTRA_CA_CERTS): where it was saved
+            Some("authorityFile") => {
+                let pem = p.authority_pem().ok_or("Passwords is not set up on this device")?;
+                let file = self.dir.join("loopback").join("authority.pem");
+                fs::write(&file, pem).map_err(|e| e.to_string())?;
+                let mut v = view(p, true)?;
+                v["file"] = file.display().to_string().into();
+                Ok(v)
+            }
+            Some("remove") => {
+                p.remove()?;
+                view(p, true)
+            }
+            _ => Err("no such Passwords action".into()),
+        }
     }
 
     /// The account's apps, this device's copy (apps.rs); only apps.rs

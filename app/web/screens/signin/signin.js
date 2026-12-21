@@ -332,39 +332,58 @@ export const recoveryCheck = {
   },
 };
 
+// The lock card: the person, what is locked, the device PIN and Unlock.
+// Commonty's own lock screen and Passwords' unlock (over the page) are this
+// one card. `unlock(pin)` gets the PIN taken from the field (emptied before
+// it is awaited, so nothing in the page keeps it) and throws to show why
+// not; `below` are links under the button
+export function lockCard({ id, state, unlock, below = [] }) {
+  const who = status?.username ?? "";
+  const problem = el("c-notice", { tone: "warn", hidden: true });
+  const f = el("form", { noValidate: true },
+    needsPin() ? el("c-pin", { id, label: "Device PIN", autofocus: true }) : null,
+    el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
+    problem,
+    ...below);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    problem.hidden = true;
+    const call = unlock(status.needsPin ? take(id) : null);
+    try {
+      await call;
+    } catch (err) {
+      problem.text = String(err);
+      problem.hidden = false;
+    }
+  });
+  return el("div", { className: "card-in" },
+    el("span", { className: "avatar", text: (who || "?").slice(0, 1).toUpperCase() }),
+    el("div", { className: "who" }, el("h1", { text: who }),
+      el("span", { className: "state" }, icon("lock"), state)),
+    f);
+}
+
 export const locked = {
   frame: "locked",
   render() {
-    const who = status?.username ?? "";
-    const problem = el("c-notice", { tone: "warn", hidden: true });
-    const f = el("form", { noValidate: true },
-      needsPin() ? el("c-pin", { id: "pin", label: "Device PIN", autofocus: true }) : null,
-      el("c-button", { label: "Unlock", type: "submit", full: true, autofocus: !needsPin() }),
-      problem,
-      needsPin() || status?.keyGone
-        ? el("button", { type: "button", className: "link", text: "Forgot PIN? Sign in another way", onclick: () => go("login", { again: true }) })
-        : null);
-    f.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      problem.hidden = true;
-      // the PIN goes from the field straight into the one call, and the field
-      // is emptied before it is awaited: nothing in the page keeps it
-      const call = invoke("unlock", { pin: status.needsPin ? take("pin") : null });
-      try {
-        await call;
-        await refresh();
-      } catch (err) {
-        problem.text = String(err);
-        problem.hidden = false;
-        // the key cannot be opened here any more: straight to signing in again
-        await refresh();
-        if (status?.keyGone) go("login", { again: true });
-      }
-    });
-    return el("div", { className: "locked" }, el("div", { className: "card-in" },
-      el("span", { className: "avatar", text: (who || "?").slice(0, 1).toUpperCase() }),
-      el("div", { className: "who" }, el("h1", { text: who }),
-        el("span", { className: "state" }, icon("lock"), "Locked")),
-      f));
+    const forgot = needsPin() || status?.keyGone
+      ? el("button", { type: "button", className: "link", text: "Forgot PIN? Sign in another way", onclick: () => go("login", { again: true }) })
+      : null;
+    return el("div", { className: "locked" }, lockCard({
+      id: "pin",
+      state: "Locked",
+      below: [forgot],
+      unlock: async (pin) => {
+        try {
+          await invoke("unlock", { pin });
+          await refresh();
+        } catch (err) {
+          // the key cannot be opened here any more: straight to signing in again
+          await refresh();
+          if (status?.keyGone) go("login", { again: true });
+          throw err;
+        }
+      },
+    }));
   },
 };

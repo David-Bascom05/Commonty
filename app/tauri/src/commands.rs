@@ -675,6 +675,14 @@ pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serd
     device.apps(&action)
 }
 
+/// Settings, Passwords (docs/design/passwords.md): the loopback server
+/// for this device's Bitwarden apps
+#[tauri::command(async)]
+pub fn passwords(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.passwords(&action)
+}
+
 #[cfg(test)]
 mod isolation {
     // the isolation frame lets through exactly the app's commands: one

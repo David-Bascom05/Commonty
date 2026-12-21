@@ -338,7 +338,7 @@ jobs:
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools
       - timeout-minutes: 60
-        run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app -p commonty-loopback --all-targets -- -D warnings
+        run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app -p commonty-loopback -p commonty-passwords --all-targets -- -D warnings
       # the sign-in test runs the admin's command
       - name: The admin's command, for the sign-in test
         timeout-minutes: 45
@@ -358,15 +358,37 @@ jobs:
         timeout-minutes: 30
         shell: bash
         run: cargo test $NORUN -p commonty-agent
+      # Passwords' contract test drives the real Bitwarden command line
+      # client at the version core/passwords/clients.toml pins, its download
+      # checked against the pinned hash before it is installed
+      - name: The pinned Bitwarden command line client
+        if: env.MODE == 'test'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          pins="$GITHUB_WORKSPACE/core/passwords/clients.toml"
+          version=$(sed -n '/^\[cli\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$pins")
+          want=$(sed -n '/^\[cli\]/,/^\[/s/^integrity = "\(.*\)"/\1/p' "$pins")
+          dir="$RUNNER_TEMP/bw"
+          mkdir -p "$dir"
+          cd "$dir"
+          npm pack --silent "@bitwarden/cli@$version" > /dev/null
+          got="sha512-$(openssl dgst -sha512 -binary "bitwarden-cli-$version.tgz" | base64 -w0)"
+          [ "$got" = "$want" ] || { echo "::error::@bitwarden/cli $version does not match its pinned hash"; exit 1; }
+          npm install --silent --no-audit --no-fund --ignore-scripts "./bitwarden-cli-$version.tgz"
+          echo "COMMONTY_BW=$dir/node_modules/.bin/bw" >> "$GITHUB_ENV"
       - name: Tests, the key store's and getting back in against a software TPM and a private keyring
         timeout-minutes: 60
         # the loopback servers' trust stores against NSS and a real Chrome,
-        # and their walls refusing another user (sudo -u nobody): required here
+        # their walls refusing another user (sudo -u nobody), and Passwords'
+        # contract test against the pinned Bitwarden command line: required here
         env:
           COMMONTY_TRUST_TEST: "1"
           COMMONTY_OTHER_USER: "1"
+          COMMONTY_CLI_TEST: "1"
         run: |
-          cargo test $NORUN -p commonty-loopback
+          cargo test $NORUN -p commonty-loopback -p commonty-passwords
           cargo test $NORUN -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
           sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore
           # getting back in with the device keys in software TPMs of its own

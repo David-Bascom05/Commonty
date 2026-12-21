@@ -39,6 +39,7 @@ pub const COMMANDS: &[&str] = &[
     "network",
     "computers",
     "crash",
+    "passwords",
 ];
 
 /// A code read from a new device's screen, as the approving device would

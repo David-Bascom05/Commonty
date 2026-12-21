@@ -34,6 +34,7 @@
     "allow-guests",
     "allow-network",
     "allow-computers",
-    "allow-crash"
+    "allow-crash",
+    "allow-passwords"
   ]
 }

@@ -1,0 +1,424 @@
+//! The Bitwarden server end to end over its real loopback HTTPS, as the
+//! apps drive it: sign-in with the PIN step, the token, the key connector,
+//! sync, items, the window ending (passwords.md, Threats)
+#![cfg(target_os = "linux")]
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use commonty_loopback::kept;
+use commonty_passwords::api::Host;
+use commonty_passwords::crypto::SymKey;
+use commonty_passwords::sso::App;
+use commonty_passwords::vault::{MemoryStore, Store};
+use commonty_passwords::{cipher, Passwords};
+use rustls::pki_types::{CertificateDer, ServerName};
+use serde_json::{json, Value};
+use sha2::Digest;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Default)]
+struct FakeHost {
+    store: Arc<MemoryStore>,
+    asked: Mutex<Vec<(String, App)>>,
+    codes: Mutex<Vec<String>>,
+    closed: Mutex<usize>,
+}
+
+impl Host for FakeHost {
+    fn store(&self) -> Option<Arc<dyn Store>> {
+        Some(self.store.clone())
+    }
+    fn member(&self) -> Option<(String, String)> {
+        Some(("ana".into(), "Ana".into()))
+    }
+    fn asked(&self, id: &str, app: App) {
+        self.asked.lock().unwrap().push((id.into(), app));
+    }
+    fn code(&self, code: &str) {
+        self.codes.lock().unwrap().push(code.into());
+    }
+    fn closed(&self) {
+        *self.closed.lock().unwrap() += 1;
+    }
+}
+
+struct Device {
+    _dir: tempfile::TempDir,
+    p: Passwords,
+    host: Arc<FakeHost>,
+    port: u16,
+    base: String,
+    tls: Arc<rustls::ClientConfig>,
+    /// the key store's copy of the device's Bitwarden keys
+    kept: Mutex<Option<Vec<u8>>>,
+}
+
+fn device() -> Device {
+    let dir = tempfile::tempdir().unwrap();
+    let cert = Arc::new(commonty_loopback::Certificate::new(dir.path(), None));
+    let p = Passwords::new(dir.path(), cert.clone());
+    let host = Arc::new(FakeHost::default());
+    p.attach(host.clone());
+    p.set_up().unwrap();
+    p.unlocked();
+    let service = kept::read_service(dir.path(), "passwords").unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CertificateDer::from(cert.get().unwrap().ca)).unwrap();
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = Arc::new(rustls::ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth());
+    Device { port: service.port, base: format!("/{}", service.secret), _dir: dir, p, host, tls, kept: Mutex::new(None) }
+}
+
+fn connect(d: &Device) -> rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+    let tcp = TcpStream::connect(("127.0.0.1", d.port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let conn = rustls::ClientConnection::new(d.tls.clone(), ServerName::try_from("127.0.0.1").unwrap()).unwrap();
+    rustls::StreamOwned::new(conn, tcp)
+}
+
+/// One request: the status and the body as JSON (or a string)
+fn call(d: &Device, method: &str, path: &str, token: Option<&str>, body: Option<(&str, Vec<u8>)>) -> (u16, Value) {
+    let mut s = connect(d);
+    let mut head = format!("{method} {}{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n", d.base, d.port);
+    if let Some(t) = token {
+        head.push_str(&format!("Authorization: Bearer {t}\r\n"));
+    }
+    let bytes = body.as_ref().map(|(_, b)| b.clone()).unwrap_or_default();
+    if let Some((ct, b)) = &body {
+        head.push_str(&format!("Content-Type: {ct}\r\nContent-Length: {}\r\n", b.len()));
+    }
+    head.push_str("\r\n");
+    s.write_all(head.as_bytes()).unwrap();
+    s.write_all(&bytes).unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    let text = String::from_utf8_lossy(&out).to_string();
+    let (h, b) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = h.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    (status, serde_json::from_str(b).unwrap_or(Value::String(b.to_string())))
+}
+
+fn post_json(d: &Device, path: &str, token: Option<&str>, v: &Value) -> (u16, Value) {
+    call(d, "POST", path, token, Some(("application/json", v.to_string().into_bytes())))
+}
+
+fn put_json(d: &Device, path: &str, token: &str, v: &Value) -> (u16, Value) {
+    call(d, "PUT", path, Some(token), Some(("application/json", v.to_string().into_bytes())))
+}
+
+fn get(d: &Device, path: &str, token: Option<&str>) -> (u16, Value) {
+    call(d, "GET", path, token, None)
+}
+
+fn enc(s: &str) -> String {
+    s.bytes().map(|c| if c.is_ascii_alphanumeric() || b"-._~".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") }).collect()
+}
+
+const VERIFIER: &str = "verifier-verifier-verifier-verifier-verifier";
+
+fn challenge() -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(VERIFIER.as_bytes()))
+}
+
+/// A sign-in as the command line client makes it, with the PIN step done
+/// by `pin` (the Commonty app's part). Returns the token answer
+fn sign_in(d: &Device, pin: impl FnOnce(&Device, &str)) -> (u16, Value) {
+    let (s, asked) = post_json(d, "/sso/ask", None, &json!({ "clientId": "cli", "redirectUri": "http://localhost:8065", "state": "st", "codeChallenge": challenge() }));
+    assert_eq!(s, 200, "{asked}");
+    let id = asked["id"].as_str().unwrap().to_string();
+    assert_eq!(d.host.asked.lock().unwrap().last().unwrap().0, id, "the Commonty app is asked for the PIN step");
+    assert_eq!(get(d, &format!("/sso/wait?id={}", enc(&id)), None).1["state"], "waiting");
+    pin(d, &id);
+    let (_, w) = get(d, &format!("/sso/wait?id={}", enc(&id)), None);
+    assert_eq!(w["state"], "approved", "{w}");
+    assert_eq!(w["returnState"], "st_identifier=commonty");
+    let form = format!(
+        "grant_type=authorization_code&client_id=cli&code={}&code_verifier={VERIFIER}&redirect_uri={}&scope=api%20offline_access&deviceType=8&deviceIdentifier=dev-1&deviceName=linux",
+        enc(w["code"].as_str().unwrap()),
+        enc("http://localhost:8065")
+    );
+    call(d, "POST", "/identity/connect/token", None, Some(("application/x-www-form-urlencoded", form.into_bytes())))
+}
+
+// the Commonty app's part: the key store's check passes, the keys are kept
+fn approve(d: &Device, id: &str) {
+    d.p.approve(id, 60, || Ok(d.kept.lock().unwrap().clone()), |made| {
+        *d.kept.lock().unwrap() = Some(made.to_vec());
+        Ok(())
+    })
+    .unwrap();
+}
+
+// what an app does with the token answer: the master key from the key
+// connector opens the user key
+fn user_key(d: &Device, answer: &Value) -> SymKey {
+    let token = answer["access_token"].as_str().unwrap();
+    let (s, kc) = get(d, "/key-connector/user-keys", Some(token));
+    assert_eq!(s, 200, "{kc}");
+    let master: [u8; 32] = B64.decode(kc["key"].as_str().unwrap()).unwrap().try_into().unwrap();
+    SymKey::stretch(&master).decrypt_key(answer["Key"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn sign_in_sync_and_items() {
+    let d = device();
+    // before the PIN step there is no code to spend
+    let bad = "grant_type=authorization_code&client_id=cli&code=x&code_verifier=y&redirect_uri=z";
+    assert_eq!(call(&d, "POST", "/identity/connect/token", None, Some(("application/x-www-form-urlencoded", bad.into()))).1["error"], "invalid_grant");
+    let (s, answer) = sign_in(&d, approve);
+    assert_eq!(s, 200, "{answer}");
+    // the fields the pinned clients require of a Key Connector sign-in
+    assert_eq!(answer["UserDecryptionOptions"]["HasMasterPassword"], false);
+    assert!(answer["UserDecryptionOptions"]["KeyConnectorOption"]["KeyConnectorUrl"].as_str().unwrap().ends_with("/key-connector"));
+    assert!(answer["AccountKeys"]["publicKeyEncryptionKeyPair"]["publicKey"].is_string());
+    assert_eq!((answer["Kdf"].as_i64(), answer["token_type"].as_str()), (Some(0), Some("Bearer")));
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+
+    let (s, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(s, 200, "{sync}");
+    assert_eq!(sync["profile"]["usesKeyConnector"], true);
+    assert_eq!(sync["profile"]["email"], "ana@commonty.org");
+    assert_eq!(sync["profile"]["premium"], true);
+    // passwords.md, Threats: a Bitwarden app's own unlock skipping the PIN
+    // step (`bitwarden_unlock_policies`, the server's part): no Bitwarden PIN,
+    // and the apps log out at the member's time
+    let types: Vec<i64> = sync["policies"].as_array().unwrap().iter().map(|p| p["type"].as_i64().unwrap()).collect();
+    assert!(types.contains(&14), "remove unlock with PIN");
+    let timeout = sync["policies"].as_array().unwrap().iter().find(|p| p["type"] == 9).unwrap();
+    assert_eq!(timeout["data"], json!({ "type": "custom", "minutes": 60, "action": "logOut" }));
+    assert_eq!(sync["profile"]["organizations"][0]["type"], 2, "a plain User, bound by the policies");
+
+    // an item made as an app makes it
+    let plain = json!({ "type": 1, "name": "Bank", "notes": null, "favorite": false, "login": { "username": "ana", "password": "hunter2", "uris": [{ "uri": "https://bank.example", "match": null }] } });
+    let sent = cipher::seal(&plain, &user).unwrap();
+    let (s, made) = post_json(&d, "/api/ciphers", Some(&token), &sent);
+    assert_eq!(s, 200, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    let back = cipher::open(&made, &user).unwrap();
+    assert_eq!(back["login"]["password"], "hunter2");
+    // stored as Commonty's record: plain values, no Bitwarden ciphertext
+    let stored = d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).cloned().unwrap();
+    let text = String::from_utf8(stored).unwrap();
+    assert!(text.contains("hunter2") && !text.contains("\"2."), "{text}");
+    // a change from a stale copy is refused, a current one taken
+    let mut changed = cipher::seal(&json!({ "type": 1, "name": "Bank 2", "login": { "password": "new" } }), &user).unwrap();
+    changed["lastKnownRevisionDate"] = "2000-01-01T00:00:00.000Z".into();
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}"), &token, &changed).0, 400);
+    changed["lastKnownRevisionDate"] = made["revisionDate"].clone();
+    let (s, saved) = put_json(&d, &format!("/api/ciphers/{id}"), &token, &changed);
+    assert_eq!(s, 200, "{saved}");
+    assert_eq!(cipher::open(&saved, &user).unwrap()["name"], "Bank 2");
+    // folders, trash, the revision date
+    let (_, f) = post_json(&d, "/api/folders", Some(&token), &json!({ "name": user.encrypt_text("Banks") }));
+    assert_eq!(user.decrypt_text(f["name"].as_str().unwrap()).unwrap().as_str(), "Banks");
+    let (_, before) = get(&d, "/api/accounts/revision-date", Some(&token));
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}/delete"), &token, &json!({})).0, 200);
+    let (_, after) = get(&d, "/api/accounts/revision-date", Some(&token));
+    assert!(after.as_i64().unwrap() > before.as_i64().unwrap());
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(sync["ciphers"].as_array().unwrap().len(), 1);
+    assert!(sync["ciphers"][0]["deletedDate"].is_string());
+    assert_eq!(sync["folders"].as_array().unwrap().len(), 1);
+    assert_eq!(call(&d, "DELETE", &format!("/api/ciphers/{id}"), Some(&token), None).0, 200);
+    assert!(d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).is_none());
+    // user verification without a master password: a code shown in the Commonty app
+    assert_eq!(call(&d, "POST", "/api/accounts/request-otp", Some(&token), None).0, 200);
+    let code = d.host.codes.lock().unwrap().last().unwrap().clone();
+    assert_eq!(post_json(&d, "/api/accounts/verify-otp", Some(&token), &json!({ "OTP": "000000x" })).0, 400);
+    assert_eq!(call(&d, "POST", "/api/accounts/request-otp", Some(&token), None).0, 200);
+    let code2 = d.host.codes.lock().unwrap().last().unwrap().clone();
+    assert_ne!(code, "");
+    assert_eq!(post_json(&d, "/api/accounts/verify-otp", Some(&token), &json!({ "OTP": code2 })).0, 200);
+}
+
+// passwords.md, Threats: someone at an unlocked computer (`window_ends`):
+// when the time passes or Commonty locks, every token is refused, refresh
+// is refused, and every connected app is told to log out
+#[test]
+fn window_ends() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let refresh = answer["refresh_token"].as_str().unwrap().to_string();
+    assert_eq!(get(&d, "/api/sync", Some(&token)).0, 200);
+    // a hub connection, as the extension keeps one
+    let mut ws = hub(&d, &token);
+    d.p.locked();
+    assert_eq!(get(&d, "/api/sync", Some(&token)).0, 401);
+    let form = format!("grant_type=refresh_token&client_id=cli&refresh_token={}", enc(&refresh));
+    d.p.unlocked();
+    let (s, r) = call(&d, "POST", "/identity/connect/token", None, Some(("application/x-www-form-urlencoded", form.into_bytes())));
+    assert_eq!((s, r["error"].as_str()), (400, Some("invalid_grant")));
+    assert_eq!(get(&d, "/api/sync", Some(&token)).0, 401, "not back after the unlock: the PIN step again");
+    // the hub said LogOut (type 11) and closed
+    let mut said = Vec::new();
+    loop {
+        match ws.read() {
+            Ok(tungstenite::Message::Binary(b)) => said.extend_from_slice(&b),
+            Ok(tungstenite::Message::Close(_)) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    assert!(said.windows(6).any(|w| w == [0xa4, b'T', b'y', b'p', b'e', 11]), "LogOut sent: {said:?}");
+}
+
+fn hub(d: &Device, token: &str) -> tungstenite::WebSocket<rustls::StreamOwned<rustls::ClientConnection, TcpStream>> {
+    let s = connect(d);
+    let url = format!("wss://127.0.0.1:{}{}/notifications/hub?access_token={}", d.port, d.base, token);
+    let (mut ws, resp) = tungstenite::client::client(url, s).unwrap();
+    assert_eq!(resp.status(), 101);
+    ws.send(tungstenite::Message::text("{\"protocol\":\"messagepack\",\"version\":1}\u{1e}")).unwrap();
+    match ws.read().unwrap() {
+        tungstenite::Message::Text(t) => assert_eq!(t.as_str(), "{}\u{1e}"),
+        m => panic!("{m:?}"),
+    }
+    ws
+}
+
+// passwords.md, Push and live changes: a change on another device (a sync)
+// reaches a connected app as SyncVault (type 5)
+#[test]
+fn hub_tells_of_changes() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let mut ws = hub(&d, &token);
+    let id = commonty_passwords::keys::uuid();
+    d.host.store.put(&format!("items/{id}.json"), json!({ "id": id, "type": 2, "name": "from the phone", "secureNote": { "type": 0 } }).to_string().as_bytes()).unwrap();
+    d.p.synced();
+    loop {
+        if let tungstenite::Message::Binary(b) = ws.read().unwrap() {
+            if b.windows(6).any(|w| w == [0xa4, b'T', b'y', b'p', b'e', 5]) {
+                break;
+            }
+        }
+    }
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(sync["ciphers"].as_array().unwrap().len(), 1);
+}
+
+// passwords.md, Threats: an unexpected Bitwarden app signing in
+// (`new_client_needs_pin`): with Passwords already open, another app's
+// sign-in still waits for the PIN step, and a refused one gets nothing
+#[test]
+fn new_client_needs_pin() {
+    let d = device();
+    let (s, _) = sign_in(&d, approve);
+    assert_eq!(s, 200);
+    let (_, asked) = post_json(&d, "/sso/ask", None, &json!({ "clientId": "cli", "redirectUri": "http://localhost:8066", "state": "s2", "codeChallenge": challenge() }));
+    let id = asked["id"].as_str().unwrap();
+    assert_eq!(get(&d, &format!("/sso/wait?id={}", enc(id)), None).1["state"], "waiting", "open is not approved");
+    d.p.api().unwrap().refuse(id);
+    assert_eq!(get(&d, &format!("/sso/wait?id={}", enc(id)), None).1["state"], "refused");
+    // a sign-in this server does not take: a web page's redirect
+    let (s, _) = post_json(&d, "/sso/ask", None, &json!({ "clientId": "browser", "redirectUri": "https://evil.example/sso-connector.html", "state": "s", "codeChallenge": challenge() }));
+    assert_eq!(s, 400);
+    assert_eq!(d.p.status().signed_in.len(), 1);
+}
+
+// passwords.md, Threats: a stolen device, locked (`locked_device_has_no_keys`):
+// with Commonty locked the server answers nothing but 401, the sign-in
+// pages included, and Passwords cannot be opened
+#[test]
+fn locked_device_has_no_keys() {
+    let d = device();
+    d.p.locked();
+    let (s, _) = post_json(&d, "/sso/ask", None, &json!({ "clientId": "cli", "redirectUri": "http://localhost:8065", "state": "st", "codeChallenge": challenge() }));
+    assert_eq!(s, 401);
+    for path in ["/api/sync", "/key-connector/user-keys", "/api/accounts/profile"] {
+        assert_eq!(get(&d, path, Some("anything")).0, 401, "{path}");
+    }
+    assert!(d.p.open(None, 60).is_err(), "locked: the keys are not opened");
+}
+
+// passwords.md, Threats: ETH Zurich's malicious-server attacks
+// (`keys_never_from_storage`): key material and KDF answers come only from
+// the device's own key file; a stored record naming key fields is refused
+// at load, and an app's item carrying them is refused
+#[test]
+fn keys_never_from_storage() {
+    let d = device();
+    let evil = commonty_passwords::keys::uuid();
+    d.host.store.put(&format!("items/{evil}.json"), json!({ "id": evil, "type": 1, "name": "x", "key": "2.AAAA", "kdfIterations": 1 }).to_string().as_bytes()).unwrap();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert!(sync["ciphers"].as_array().unwrap().is_empty(), "a record with key fields is never shown");
+    // the KDF answer is fixed here, never read from storage
+    let (_, pre) = post_json(&d, "/identity/accounts/prelogin", None, &json!({ "email": "ana@commonty.org" }));
+    assert_eq!(pre["kdfIterations"], 600000);
+    let user = user_key(&d, &answer);
+    let mut sent = cipher::seal(&json!({ "type": 1, "name": "x", "masterKey": "AAAA" }), &user).unwrap();
+    sent["masterKey"] = "AAAA".into();
+    assert_eq!(post_json(&d, "/api/ciphers", Some(&token), &sent).0, 400);
+}
+
+// the pages a sign-in shows answer before and after the lock, and refuse
+// web pages' framing and scripts from elsewhere
+#[test]
+fn pages() {
+    let d = device();
+    for path in ["/", "/sso-connector.html", "/identity/connect/authorize?client_id=mobile"] {
+        let mut s = connect(&d);
+        s.write_all(format!("GET {}{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", d.base, d.port).as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        assert!(out.starts_with("HTTP/1.1 200"), "{path}: {out}");
+        assert!(out.contains("frame-ancestors 'none'") && out.contains("<html"), "{path}");
+    }
+    let (_, config) = get(&d, "/api/config", None);
+    assert!(config["environment"].get("cloudRegion").is_none(), "no region switch");
+    assert!(config.get("communication").is_none());
+}
+
+// security review, 2026-12-20: a new sign-in approved while Passwords is
+// already open still runs the key store's check; a failed check approves
+// nothing, and the keys made once are the ones read back afterwards
+#[test]
+fn approve_always_checks() {
+    let d = device();
+    let (s, _) = sign_in(&d, approve);
+    assert_eq!(s, 200);
+    assert!(d.p.status().open);
+    let made = d.kept.lock().unwrap().clone();
+    assert!(made.is_some(), "the keys made at the first PIN step were kept");
+    let (_, asked) = post_json(&d, "/sso/ask", None, &json!({ "clientId": "cli", "redirectUri": "http://localhost:8067", "state": "s3", "codeChallenge": challenge() }));
+    let id = asked["id"].as_str().unwrap().to_string();
+    let checks = Mutex::new(0);
+    let r = d.p.approve(&id, 60, || { *checks.lock().unwrap() += 1; Err("wrong PIN".into()) }, |_| Ok(()));
+    assert!(r.is_err());
+    assert_eq!(*checks.lock().unwrap(), 1, "checked though Passwords is open");
+    assert_eq!(get(&d, &format!("/sso/wait?id={}", enc(&id)), None).1["state"], "waiting", "a failed check approves nothing");
+    d.p.approve(&id, 60, || { *checks.lock().unwrap() += 1; Ok(made.clone()) }, |_| panic!("no new keys while open")).unwrap();
+    assert_eq!(*checks.lock().unwrap(), 2);
+    assert_eq!(get(&d, &format!("/sso/wait?id={}", enc(&id)), None).1["state"], "approved");
+}
+
+// security review, 2026-12-20: the window ends at its time with no request
+// coming: a timer closes Passwords and tells the app
+#[test]
+fn window_closes_on_its_timer() {
+    let d = device();
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    let api = d.p.api().unwrap().clone();
+    api.open(keys, Some(std::time::Instant::now() + Duration::from_millis(300))).unwrap();
+    assert!(api.open_now());
+    let t = std::time::Instant::now();
+    while api.open_now() {
+        assert!(t.elapsed() < Duration::from_secs(5), "never closed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(*d.host.closed.lock().unwrap(), 1, "the app was told");
+    // a close and a new open cancel the old timer
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    api.open(keys, Some(std::time::Instant::now() + Duration::from_millis(200))).unwrap();
+    api.close();
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    api.open(keys, None).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(api.open_now(), "the old timer did not close the new opening");
+}

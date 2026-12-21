@@ -1363,12 +1363,14 @@ dependencies = [
  "commonty-games-core",
  "commonty-games-mods",
  "commonty-git",
+ "commonty-loopback",
  "commonty-mail",
  "commonty-mail-box",
  "commonty-movies-convert",
  "commonty-movies-core",
  "commonty-movies-store",
  "commonty-network",
+ "commonty-passwords",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-render",
@@ -1934,6 +1936,30 @@ dependencies = [
  "ssh-key",
  "tokio",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "commonty-passwords"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.4",
+ "argon2",
+ "base64 0.22.1",
+ "cbc",
+ "commonty-loopback",
+ "getrandom 0.2.17",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "rsa",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "tempfile",
+ "tungstenite",
+ "zeroize",
 ]
 
 [[package]]

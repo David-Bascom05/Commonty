@@ -443,6 +443,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-passwords" = rec {
+      packageId = "commonty-passwords";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-passwords";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-codecs" = rec {
       packageId = "commonty-photos-codecs";
       build = internal.buildRustCrateWithFeatures {
@@ -4908,6 +4918,10 @@ rec {
             packageId = "commonty-git";
           }
           {
+            name = "commonty-loopback";
+            packageId = "commonty-loopback";
+          }
+          {
             name = "commonty-mail";
             packageId = "commonty-mail";
           }
@@ -4930,6 +4944,10 @@ rec {
           {
             name = "commonty-network";
             packageId = "commonty-network";
+          }
+          {
+            name = "commonty-passwords";
+            packageId = "commonty-passwords";
           }
           {
             name = "commonty-photos-core";
@@ -7118,6 +7136,98 @@ rec {
             name = "tracing-subscriber";
             packageId = "tracing-subscriber";
             features = [ "env-filter" ];
+          }
+        ];
+
+      };
+      "commonty-passwords" = rec {
+        crateName = "commonty-passwords";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/passwords; };
+        libName = "commonty_passwords";
+        dependencies = [
+          {
+            name = "aes";
+            packageId = "aes 0.9.4";
+          }
+          {
+            name = "argon2";
+            packageId = "argon2";
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "cbc";
+            packageId = "cbc";
+            features = [ "alloc" "block-padding" ];
+          }
+          {
+            name = "commonty-loopback";
+            packageId = "commonty-loopback";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            rename = "getrandom-sys";
+            features = [ "sys_rng" ];
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.13.0";
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.13.0";
+          }
+          {
+            name = "rsa";
+            packageId = "rsa";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha1";
+            packageId = "sha1 0.11.0";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.3";
+          }
+          {
+            name = "tungstenite";
+            packageId = "tungstenite";
+            usesDefaultFeatures = false;
+            features = [ "handshake" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

@@ -1,0 +1,754 @@
+//! The Bitwarden API the official apps call (passwords.md, Bitwarden API it
+//! implements), answered from the device's own keys and records. Paths,
+//! fields and enum values were checked against the pinned clients' source
+//! (cli, browser and desktop 2026.11.2, Android, sdk-internal) before
+//! being relied on
+
+use crate::cipher;
+use crate::crypto::{rsa_encrypt, SymKey};
+use crate::hub::Hub;
+use crate::keys::DeviceKeys;
+use crate::sso::{redirect_ok, App, Signins};
+use crate::tokens::{self, Claims, Sessions};
+use crate::vault::{iso, now_ms, Store, Vault, VaultError};
+use commonty_loopback::http::{decode, Request, Response};
+use commonty_loopback::server::{Ctx, Handler, State};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// The server version the apps are told: Android turns item keys on from
+/// 2024.2.0; nothing else gates on it (checked in the pinned clients)
+pub const VERSION: &str = "2025.12.0";
+
+/// What the server asks of the app around it
+pub trait Host: Send + Sync {
+    /// the vault's files, while Commonty is unlocked
+    fn store(&self) -> Option<Arc<dyn Store>>;
+    /// the member: username and display name
+    fn member(&self) -> Option<(String, String)>;
+    /// a Bitwarden app asks to sign in: the Commonty app shows the PIN step
+    fn asked(&self, id: &str, app: App);
+    /// a one-time code for a Bitwarden app's user verification, shown in the
+    /// Commonty app
+    fn code(&self, code: &str);
+    /// Passwords closed on its own (its time ran out)
+    fn closed(&self) {}
+}
+
+struct Open {
+    keys: DeviceKeys,
+    vault: Vault,
+    store: Arc<dyn Store>,
+    /// None: open until Commonty locks
+    until: Option<Instant>,
+    org_key: SymKey,
+    code: Option<(String, Instant)>,
+    /// the user key's id, as an app reports it (the SDK's key id backfill);
+    /// sync tells it back so the apps stop asking
+    user_key_id: Option<String>,
+}
+
+#[derive(Default)]
+struct Inner {
+    open: Option<Open>,
+    signins: Signins,
+    sessions: Sessions,
+}
+
+pub struct Api {
+    host: Arc<dyn Host>,
+    inner: Mutex<Inner>,
+    pub hub: Hub,
+    /// the stay-open time, in minutes (0: until Commonty locks), for the
+    /// vault timeout policy
+    minutes: Mutex<u32>,
+    /// the server's own address, as the last request named it
+    base: Mutex<String>,
+    /// which opening the timer watches: a close or a new open moves it, so
+    /// an older timer does nothing
+    opening: std::sync::atomic::AtomicU64,
+}
+
+const PAGE: &str = include_str!("../pages/sso.html");
+const CONNECTOR: &str = include_str!("../pages/sso-connector.html");
+
+fn error(status: u16, message: &str) -> Response {
+    Response::json(
+        status,
+        &json!({ "message": message, "validationErrors": { "": [message] }, "object": "error", "errorModel": { "message": message, "object": "error" } }),
+    )
+}
+
+fn grant_error(what: &str) -> Response {
+    Response::json(400, &json!({ "error": what, "error_description": what }))
+}
+
+fn vault_error(e: VaultError) -> Response {
+    match e {
+        VaultError::NotFound => error(404, &e.to_string()),
+        VaultError::Storage(_) => error(503, &e.to_string()),
+        _ => error(400, &e.to_string()),
+    }
+}
+
+fn list(data: Vec<Value>) -> Value {
+    json!({ "data": data, "object": "list", "continuationToken": null })
+}
+
+fn page(body: &str) -> Response {
+    Response::text(200, "text/html; charset=utf-8", body)
+        .with("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'")
+        .with("x-frame-options", "DENY")
+}
+
+fn form(body: &[u8]) -> Vec<(String, String)> {
+    String::from_utf8_lossy(body)
+        .split('&')
+        .filter_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            Some((decode(k)?, decode(v)?))
+        })
+        .collect()
+}
+
+impl Api {
+    pub fn new(host: Arc<dyn Host>) -> Api {
+        Api { host, inner: Mutex::new(Inner::default()), hub: Hub::default(), minutes: Mutex::new(crate::DEFAULT_STAY_OPEN), base: Mutex::new(String::new()), opening: Default::default() }
+    }
+
+    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set_minutes(&self, m: u32) {
+        *self.minutes.lock().unwrap_or_else(|e| e.into_inner()) = m;
+    }
+
+    /// The PIN step done: the device's keys opened, the records indexed.
+    /// With an end, a timer closes Passwords at it whether or not any request
+    /// comes, so tokens never outlive the window
+    pub fn open(self: &Arc<Self>, keys: DeviceKeys, until: Option<Instant>) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        let store = self.host.store().ok_or("Commonty is locked")?;
+        let vault = Vault::load(store.as_ref())?;
+        let org_key = org_key(&keys);
+        let opening = {
+            let mut i = self.inner();
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None });
+            self.opening.fetch_add(1, Ordering::SeqCst) + 1
+        };
+        if let Some(t) = until {
+            let api = Arc::downgrade(self);
+            std::thread::Builder::new()
+                .name("passwords-window".into())
+                .spawn(move || loop {
+                    let left = t.saturating_duration_since(Instant::now());
+                    std::thread::sleep(left.min(std::time::Duration::from_millis(250)));
+                    let Some(api) = api.upgrade() else { return };
+                    if api.opening.load(Ordering::SeqCst) != opening {
+                        return;
+                    }
+                    if Instant::now() >= t {
+                        api.expire();
+                        return;
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.expire();
+        self.inner().open.is_some()
+    }
+
+    /// Passwords closed: keys and index forgotten, every token refused,
+    /// every connected app told to log out
+    pub fn close(&self) {
+        let mut i = self.inner();
+        self.opening.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let was = i.open.take().is_some();
+        i.signins.clear();
+        i.sessions.clear();
+        drop(i);
+        if was {
+            self.hub.log_out_all();
+        }
+    }
+
+    /// Open now, without closing it if its time passed (what the timer does)
+    pub fn open_now(&self) -> bool {
+        self.inner().open.is_some()
+    }
+
+    // past its time, Passwords closes by itself
+    fn expire(&self) {
+        let ended = matches!(&self.inner().open, Some(o) if o.until.is_some_and(|t| Instant::now() >= t));
+        if ended {
+            self.close();
+            self.host.closed();
+        }
+    }
+
+    /// The person did the PIN step for a sign-in: its code
+    pub fn approve(&self, id: &str) -> Result<(), String> {
+        let mut i = self.inner();
+        if i.open.is_none() {
+            return Err("Passwords is closed".into());
+        }
+        i.signins.approve(id, Instant::now()).map(|_| ()).ok_or_else(|| "that sign-in has ended".into())
+    }
+
+    pub fn refuse(&self, id: &str) {
+        self.inner().signins.refuse(id);
+    }
+
+    /// The sign-ins waiting for the PIN step, with the app's words
+    pub fn waiting(&self) -> Vec<(String, &'static str)> {
+        self.inner().signins.pending(Instant::now()).into_iter().map(|(id, app)| (id, app.words())).collect()
+    }
+
+    /// The Bitwarden apps signed in: (session id, app, device name)
+    pub fn signed_in(&self) -> Vec<(String, &'static str, String)> {
+        self.inner().sessions.list().into_iter().map(|s| (s.id, s.app.words(), s.device_name)).collect()
+    }
+
+    pub fn sign_out(&self, id: &str) {
+        self.inner().sessions.end(id);
+        self.hub.log_out(id);
+    }
+
+    /// Storage changed under the index (a sync): read again, and tell the
+    /// connected apps when anything moved
+    pub fn synced(&self) {
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else { return };
+        let Ok(mut fresh) = Vault::load(o.store.as_ref()) else { return };
+        let same = fresh.items == o.vault.items && fresh.folders == o.vault.folders && fresh.copies.len() == o.vault.copies.len();
+        if same {
+            return;
+        }
+        fresh.revision = now_ms().max(o.vault.revision + 1);
+        o.vault = fresh;
+        let user = o.keys.user.clone();
+        drop(i);
+        self.hub.sync_vault(&user);
+    }
+
+    fn member(&self) -> (String, String) {
+        self.host.member().unwrap_or_else(|| ("member".into(), "Member".into()))
+    }
+
+
+    // the session a request's bearer token speaks for
+    fn authed(&self, req: &Request) -> Option<String> {
+        let token = req.header("authorization").and_then(|h| h.strip_prefix("Bearer ")).map(str::to_string).or_else(|| req.param("access_token"))?;
+        let i = self.inner();
+        let o = i.open.as_ref()?;
+        let id = tokens::check(&o.keys.token, &token)?;
+        i.sessions.get(&id).map(|s| s.id.clone())
+    }
+
+    fn token_answer(&self, o: &Open, session: &tokens::Session, refresh: &str) -> Value {
+        let (username, name) = self.member();
+        let email = format!("{username}@commonty.org");
+        let access = tokens::access_token(
+            &o.keys.token,
+            &Claims { user: &o.keys.user, email: &email, name: &name, session: &session.id, client: session.app.id(), device: &session.device, stamp: &o.keys.stamp },
+            tokens::ACCESS_LIFE,
+        );
+        json!({
+            "access_token": access,
+            "expires_in": tokens::ACCESS_LIFE.as_secs(),
+            "token_type": "Bearer",
+            "refresh_token": refresh,
+            "scope": "api offline_access",
+            "Key": o.keys.sealed_user_key(),
+            "PrivateKey": o.keys.sealed_private_key(),
+            "AccountKeys": { "publicKeyEncryptionKeyPair": { "wrappedPrivateKey": o.keys.sealed_private_key(), "publicKey": o.keys.public_key() } },
+            "Kdf": 0,
+            "KdfIterations": 600000,
+            "KdfMemory": null,
+            "KdfParallelism": null,
+            "ForcePasswordReset": false,
+            "ResetMasterPassword": false,
+            "MasterPasswordPolicy": null,
+            "UserDecryptionOptions": {
+                "HasMasterPassword": false,
+                "KeyConnectorOption": { "KeyConnectorUrl": format!("{}/key-connector", self.base()) },
+                "Object": "userDecryptionOptions"
+            },
+        })
+    }
+
+    fn base(&self) -> String {
+        self.base.lock().map(|b| b.clone()).unwrap_or_default()
+    }
+
+    fn token(&self, req: &Request) -> Response {
+        let f = form(&req.body);
+        let get = |k: &str| f.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let mut i = self.inner();
+        if i.open.is_none() {
+            return grant_error("invalid_grant");
+        }
+        match get("grant_type").as_deref() {
+            Some("authorization_code") => {
+                let (Some(code), Some(client), Some(verifier), Some(redirect)) = (get("code"), get("client_id"), get("code_verifier"), get("redirect_uri")) else {
+                    return grant_error("invalid_request");
+                };
+                let app = match i.signins.spend(&code, &client, &verifier, &redirect, Instant::now()) {
+                    Ok(a) => a,
+                    Err(_) => return grant_error("invalid_grant"),
+                };
+                let device = get("deviceIdentifier").unwrap_or_default();
+                let device_name = get("deviceName").unwrap_or_else(|| app.words().to_string());
+                let (session, refresh) = i.sessions.open(app, &device, &device_name);
+                let o = i.open.as_ref().expect("open");
+                Response::json(200, &self.token_answer(o, &session, &refresh))
+            }
+            Some("refresh_token") => {
+                let Some(r) = get("refresh_token") else { return grant_error("invalid_request") };
+                let Some((session, next)) = i.sessions.refresh(&r) else { return grant_error("invalid_grant") };
+                let o = i.open.as_ref().expect("open");
+                let mut answer = self.token_answer(o, &session, &next);
+                // a refresh answers the tokens only
+                if let Some(m) = answer.as_object_mut() {
+                    m.retain(|k, _| matches!(k.as_str(), "access_token" | "expires_in" | "token_type" | "refresh_token" | "scope"));
+                }
+                Response::json(200, &answer)
+            }
+            // no master password, no API keys: password and client_credentials refused
+            _ => grant_error("unsupported_grant_type"),
+        }
+    }
+
+    fn profile(&self, o: &Open) -> Value {
+        let (username, name) = self.member();
+        json!({
+            "object": "profile",
+            "id": o.keys.user,
+            "name": name,
+            "email": format!("{username}@commonty.org"),
+            "emailVerified": true,
+            "premium": true,
+            "premiumFromOrganization": false,
+            "culture": "en-US",
+            "twoFactorEnabled": false,
+            "key": o.keys.sealed_user_key(),
+            "privateKey": o.keys.sealed_private_key(),
+            "accountKeys": { "publicKeyEncryptionKeyPair": { "wrappedPrivateKey": o.keys.sealed_private_key(), "publicKey": o.keys.public_key() } },
+            "securityStamp": o.keys.stamp,
+            "forcePasswordReset": false,
+            "usesKeyConnector": true,
+            "avatarColor": null,
+            "creationDate": iso(0),
+            "verifyDevices": false,
+            "organizations": [self.home_org(o)],
+            "providers": [],
+            "providerOrganizations": [],
+        })
+    }
+
+    // the Passwords home organisation: no items, it carries the policies
+    fn home_org(&self, o: &Open) -> Value {
+        let id = home_org_id(&o.keys.user);
+        let key = rsa_encrypt(&o.keys.rsa.public_spki(), &o.org_key.to_bytes()).map(|e| e.to_string()).unwrap_or_default();
+        json!({
+            "object": "profileOrganization",
+            "id": id,
+            "name": "Commonty",
+            "identifier": "commonty",
+            "type": 2,
+            "status": 2,
+            "enabled": true,
+            "usePolicies": true,
+            "useTotp": true,
+            "use2fa": false,
+            "useEvents": false,
+            "useApi": false,
+            "useGroups": false,
+            "useDirectory": false,
+            "useSso": true,
+            "useKeyConnector": false,
+            "useResetPassword": false,
+            "useRiskInsights": false,
+            "usersGetPremium": true,
+            "selfHost": true,
+            "seats": 1,
+            "maxCollections": 0,
+            "keyConnectorEnabled": false,
+            "keyConnectorUrl": null,
+            "ssoBound": false,
+            "permissions": { "manageResetPassword": false, "managePolicies": false },
+            "key": key,
+            "resetPasswordEnrolled": false,
+            "hasPublicAndPrivateKeys": false,
+            "familySponsorshipAvailable": false,
+            "planProductType": 0,
+            "productTierType": 0,
+        })
+    }
+
+    fn policies(&self, o: &Open) -> Vec<Value> {
+        let org = home_org_id(&o.keys.user);
+        let minutes = *self.minutes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut p = vec![json!({ "object": "policy", "id": derive_id(&org, "pin"), "organizationId": org, "type": 14, "data": null, "enabled": true, "revisionDate": iso(0) })];
+        if minutes > 0 {
+            p.push(json!({
+                "object": "policy", "id": derive_id(&org, "timeout"), "organizationId": org, "type": 9,
+                "data": { "type": "custom", "minutes": minutes, "action": "logOut" }, "enabled": true, "revisionDate": iso(0)
+            }));
+        }
+        p
+    }
+
+    fn sealed(&self, o: &Open, record: &Value, editable: bool) -> Result<Value, Response> {
+        let mut c = cipher::seal(record, &o.keys.user_key).map_err(|e| error(500, &e.to_string()))?;
+        if !editable {
+            c["edit"] = false.into();
+        }
+        Ok(c)
+    }
+
+    fn folder_view(o: &Open, f: &Value) -> Value {
+        json!({
+            "object": "folder",
+            "id": f["id"],
+            "name": o.keys.user_key.encrypt_text(f["name"].as_str().unwrap_or("")),
+            "revisionDate": f["revisionDate"],
+        })
+    }
+
+    fn sync(&self, o: &Open, exclude_domains: bool) -> Result<Value, Response> {
+        let ciphers: Vec<Value> = o.vault.all_items().iter().map(|(r, e)| self.sealed(o, r, *e)).collect::<Result<_, _>>()?;
+        let folders: Vec<Value> = o.vault.folders.values().map(|f| Self::folder_view(o, f)).collect();
+        let policies = self.policies(o);
+        Ok(json!({
+            "object": "sync",
+            "profile": self.profile(o),
+            "folders": folders,
+            "collections": [],
+            "ciphers": ciphers,
+            "policies": policies,
+            "sends": [],
+            "domains": if exclude_domains { Value::Null } else { domains() },
+            "userDecryption": match &o.user_key_id { Some(id) => json!({ "userKeyId": id }), None => Value::Null },
+        }))
+    }
+
+    fn opened(&self, sent: &Value, o: &Open) -> Result<Value, Response> {
+        let body = sent.get("cipher").unwrap_or(sent);
+        let r = cipher::open(body, &o.keys.user_key).map_err(|e| error(400, &e.to_string()))?;
+        if r.as_object().is_some_and(Vault::key_fields) {
+            return Err(error(400, "an item never carries keys"));
+        }
+        Ok(r)
+    }
+
+    fn api(&self, req: &Request, path: &str) -> Response {
+        let m = req.method.as_str();
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        let body: Value = if req.body.is_empty() { Value::Null } else { serde_json::from_slice(&req.body).unwrap_or(Value::Null) };
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else { return error(401, "Passwords is closed") };
+        let r = (|| -> Result<Response, Response> {
+            let store = o.store.clone();
+            let ok = |v: Value| Ok(Response::json(200, &v));
+            match (m, parts.as_slice()) {
+                ("GET", ["accounts", "profile"]) => ok(self.profile(o)),
+                ("PUT" | "POST", ["accounts", "profile"]) => ok(self.profile(o)),
+                ("GET", ["accounts", "revision-date"]) => ok(json!(o.vault.revision)),
+                ("POST", ["accounts", "request-otp"]) => {
+                    let n = u32::from_be_bytes(crate::crypto::random::<4>()) % 1_000_000;
+                    let code = format!("{n:06}");
+                    o.code = Some((code.clone(), Instant::now()));
+                    self.host.code(&code);
+                    Ok(Response::bare(200))
+                }
+                ("POST", ["accounts", "verify-otp"]) => {
+                    let sent = body.get("OTP").or_else(|| body.get("otp")).and_then(Value::as_str).unwrap_or("");
+                    let good = matches!(&o.code, Some((c, at)) if at.elapsed().as_secs() < 300 && crate::crypto::same(c.as_bytes(), sent.as_bytes()));
+                    o.code = None;
+                    if good { Ok(Response::bare(200)) } else { Err(error(400, "Invalid OTP code.")) }
+                }
+                ("POST", ["accounts", "set-key-connector-key"]) => Err(error(400, "This account already has keys.")),
+                // the SDK records the user key's id once per account (found by
+                // the command line contract test); an id, never a key
+                ("POST", ["accounts", "key-management", "user-key-id"]) => {
+                    let id = body.get("userKeyId").and_then(Value::as_str).filter(|s| s.len() <= 128 && s.bytes().all(|c| c.is_ascii_graphic()));
+                    let id = id.ok_or_else(|| error(400, "a key id"))?;
+                    o.user_key_id = Some(id.to_string());
+                    Ok(Response::bare(200))
+                }
+                ("GET", ["sync"]) => ok(self.sync(o, req.param("excludeDomains").as_deref() == Some("true"))?),
+                ("GET", ["ciphers"]) => {
+                    let all: Vec<Value> = o.vault.all_items().iter().map(|(r, e)| self.sealed(o, r, *e)).collect::<Result<_, _>>()?;
+                    ok(list(all))
+                }
+                ("POST", ["ciphers"]) | ("POST", ["ciphers", "create"]) => {
+                    let r = self.opened(&body, o)?;
+                    let made = o.vault.create(store.as_ref(), r).map_err(vault_error)?;
+                    ok(self.sealed(o, &made, true)?)
+                }
+                // the bulk forms first: their paths would read as an item id
+                ("PUT" | "POST", ["ciphers", "delete"]) | ("PUT" | "POST", ["ciphers", "restore"]) | ("DELETE", ["ciphers"]) | ("POST", ["ciphers", "delete-permanent"]) => {
+                    let ids: Vec<String> = body.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+                    let mut restored = Vec::new();
+                    for id in ids {
+                        if o.vault.item(&id).is_none() {
+                            continue;
+                        }
+                        match (m, parts.last()) {
+                            ("DELETE", _) | (_, Some(&"delete-permanent")) => o.vault.purge(store.as_ref(), &id).map(|_| ()),
+                            (_, Some(&"delete")) => o.vault.trash(store.as_ref(), &id, true).map(|_| ()),
+                            _ => o.vault.trash(store.as_ref(), &id, false).map(|r| restored.push(r)),
+                        }
+                        .map_err(vault_error)?;
+                    }
+                    if parts.last() == Some(&"restore") {
+                        let all: Vec<Value> = restored.iter().map(|r| self.sealed(o, r, true)).collect::<Result<_, _>>()?;
+                        return ok(list(all));
+                    }
+                    Ok(Response::bare(200))
+                }
+                ("PUT" | "POST", ["ciphers", "move"]) => {
+                    let folder = body.get("folderId").and_then(Value::as_str).map(str::to_string);
+                    for id in body.get("ids").and_then(Value::as_array).cloned().unwrap_or_default() {
+                        let Some(id) = id.as_str() else { continue };
+                        let fav = o.vault.items.get(id).and_then(|r| r["favorite"].as_bool()).unwrap_or(false);
+                        if o.vault.items.contains_key(id) {
+                            o.vault.partial(store.as_ref(), id, folder.clone(), fav).map_err(vault_error)?;
+                        }
+                    }
+                    Ok(Response::bare(200))
+                }
+                ("POST", ["ciphers", "import"]) => {
+                    // folders by index, then each item to its folder
+                    let mut folder_ids = Vec::new();
+                    for f in body.get("folders").and_then(Value::as_array).cloned().unwrap_or_default() {
+                        let name = f.get("name").and_then(Value::as_str).ok_or_else(|| error(400, "a folder has a name"))?;
+                        let name = o.keys.user_key.decrypt_text(name).map_err(|e| error(400, &e.to_string()))?;
+                        let made = o.vault.save_folder(store.as_ref(), None, &name).map_err(vault_error)?;
+                        folder_ids.push(made["id"].as_str().unwrap_or_default().to_string());
+                    }
+                    let mut to_folder = std::collections::HashMap::new();
+                    for rel in body.get("folderRelationships").and_then(Value::as_array).cloned().unwrap_or_default() {
+                        if let (Some(k), Some(v)) = (rel["key"].as_u64(), rel["value"].as_u64()) {
+                            to_folder.insert(k as usize, v as usize);
+                        }
+                    }
+                    let ciphers = body.get("ciphers").and_then(Value::as_array).cloned().unwrap_or_default();
+                    if ciphers.len() > 100_000 {
+                        return Err(error(400, "at most 100,000 items at once"));
+                    }
+                    let opened: Vec<Value> = ciphers.iter().map(|c| self.opened(c, o)).collect::<Result<_, _>>()?;
+                    for (n, mut r) in opened.into_iter().enumerate() {
+                        r["folderId"] = to_folder.get(&n).and_then(|f| folder_ids.get(*f)).cloned().map(Value::from).unwrap_or(Value::Null);
+                        o.vault.create(store.as_ref(), r).map_err(vault_error)?;
+                    }
+                    Ok(Response::bare(200))
+                }
+                ("GET", ["ciphers", id]) | ("GET", ["ciphers", id, "details"]) | ("GET", ["ciphers", id, "full-details"]) => {
+                    let (r, e) = o.vault.item(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(self.sealed(o, &r, e)?)
+                }
+                ("PUT" | "POST", ["ciphers", id]) => {
+                    let id = known(&o.vault, id)?;
+                    let r = self.opened(&body, o)?;
+                    let known = body.get("lastKnownRevisionDate").and_then(Value::as_str).map(str::to_string);
+                    let saved = o.vault.update(store.as_ref(), &id, r, known.as_deref()).map_err(vault_error)?;
+                    ok(self.sealed(o, &saved, true)?)
+                }
+                ("PUT" | "POST", ["ciphers", id, "partial"]) => {
+                    let id = known(&o.vault, id)?;
+                    let folder = body.get("folderId").and_then(Value::as_str).map(str::to_string);
+                    let fav = body.get("favorite").and_then(Value::as_bool).unwrap_or(false);
+                    let saved = o.vault.partial(store.as_ref(), &id, folder, fav).map_err(vault_error)?;
+                    ok(self.sealed(o, &saved, true)?)
+                }
+                ("PUT" | "POST", ["ciphers", id, "delete"]) => {
+                    let id = known(&o.vault, id)?;
+                    o.vault.trash(store.as_ref(), &id, true).map_err(vault_error)?;
+                    Ok(Response::bare(200))
+                }
+                ("PUT" | "POST", ["ciphers", id, "restore"]) => {
+                    let id = known(&o.vault, id)?;
+                    let saved = o.vault.trash(store.as_ref(), &id, false).map_err(vault_error)?;
+                    ok(self.sealed(o, &saved, true)?)
+                }
+                ("DELETE", ["ciphers", id]) => {
+                    let id = known(&o.vault, id)?;
+                    o.vault.purge(store.as_ref(), &id).map_err(vault_error)?;
+                    Ok(Response::bare(200))
+                }
+                ("GET", ["folders"]) => ok(list(o.vault.folders.values().map(|f| Self::folder_view(o, f)).collect())),
+                ("POST", ["folders"]) | ("PUT" | "POST", ["folders", _]) => {
+                    let id = parts.get(1).copied();
+                    let name = body.get("name").and_then(Value::as_str).ok_or_else(|| error(400, "a folder has a name"))?;
+                    let name = o.keys.user_key.decrypt_text(name).map_err(|e| error(400, &e.to_string()))?;
+                    let f = o.vault.save_folder(store.as_ref(), id, &name).map_err(vault_error)?;
+                    ok(Self::folder_view(o, &f))
+                }
+                ("GET", ["folders", id]) => {
+                    let f = o.vault.folders.get(*id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(Self::folder_view(o, f))
+                }
+                ("DELETE", ["folders", id]) | ("POST", ["folders", id, "delete"]) => {
+                    o.vault.delete_folder(store.as_ref(), id).map_err(vault_error)?;
+                    Ok(Response::bare(200))
+                }
+                ("GET" | "PUT" | "POST", ["settings", "domains"]) => ok(domains()),
+                ("PUT" | "POST", ["devices", "identifier", _, "token"]) | ("PUT" | "POST", ["devices", "identifier", _, "clear-token"]) => Ok(Response::bare(200)),
+                ("GET", ["devices"]) => ok(list(vec![])),
+                ("GET", ["auth-requests"]) | ("GET", ["auth-requests", "pending"]) => ok(list(vec![])),
+                ("GET", ["notifications"]) => ok(list(vec![])),
+                ("GET", ["organizations", _, "policies"]) => ok(list(self.policies(o))),
+                _ => Err(error(404, "Not found.")),
+            }
+        })();
+        r.unwrap_or_else(|e| e)
+    }
+}
+
+// an item the vault holds, by the id in a path
+fn known(v: &Vault, id: &str) -> Result<String, Response> {
+    if v.item(id).is_some() {
+        Ok(id.to_string())
+    } else {
+        Err(error(404, "Resource not found."))
+    }
+}
+
+/// The home organisation's id, from the account's Bitwarden id
+pub fn home_org_id(user: &str) -> String {
+    derive_id(user, "home")
+}
+
+fn derive_id(from: &str, what: &str) -> String {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(format!("commonty-passwords\0{from}\0{what}").as_bytes());
+    let mut b: [u8; 16] = h[..16].try_into().expect("16");
+    b[6] = (b[6] & 0x0f) | 0x80;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let x: String = b.iter().map(|v| format!("{v:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &x[..8], &x[8..12], &x[12..16], &x[16..20], &x[20..])
+}
+
+// the home organisation's key: derived from the device's token key, so it
+// stays the same while the device keeps its keys
+fn org_key(keys: &DeviceKeys) -> SymKey {
+    let hk = hkdf::Hkdf::<sha2::Sha256>::from_prk(keys.token.as_slice()).expect("32 bytes");
+    let mut b = zeroize::Zeroizing::new([0u8; 64]);
+    hk.expand(b"commonty home organisation", b.as_mut()).expect("64 bytes");
+    SymKey::from_bytes(b.as_ref()).expect("64 bytes")
+}
+
+fn domains() -> Value {
+    json!({ "object": "domains", "equivalentDomains": [], "globalEquivalentDomains": [] })
+}
+
+fn config(base: &str) -> Value {
+    json!({
+        "object": "config",
+        "version": VERSION,
+        "gitHash": "commonty",
+        "server": { "name": "Commonty", "url": "https://commonty.org" },
+        "environment": { "vault": base, "api": format!("{base}/api"), "identity": format!("{base}/identity"), "notifications": format!("{base}/notifications"), "sso": "" },
+        "featureStates": {},
+        "push": { "pushTechnology": 0, "vapidPublicKey": null },
+        "settings": { "disableUserRegistration": true },
+    })
+}
+
+impl Handler for Api {
+    fn handle(&self, req: &Request, ctx: &Ctx) -> Response {
+        if let Ok(mut b) = self.base.lock() {
+            if *b != ctx.base {
+                *b = ctx.base.clone();
+            }
+        }
+        self.expire();
+        let path = ctx.path.as_str();
+        let m = req.method.as_str();
+        // the sign-in pages and the server's own address answer locked too
+        match (m, path) {
+            ("GET", "/") | ("GET", "/index.html") | ("GET", "/identity/connect/authorize") => return page(PAGE),
+            ("GET", "/sso-connector.html") => return page(CONNECTOR),
+            ("GET", "/alive") => return Response::text(200, "text/plain; charset=utf-8", "Commonty Passwords"),
+            ("GET", "/api/config") | ("GET", "/config") => return Response::json(200, &config(&ctx.base)),
+            ("GET", "/api/devices/knowndevice") | ("GET", "/api/devices/knowndevice/") => return Response::json(200, &json!(false)),
+            ("POST", "/identity/accounts/prelogin") => {
+                return Response::json(200, &json!({ "kdf": 0, "kdfIterations": 600000, "kdfMemory": null, "kdfParallelism": null }))
+            }
+            ("GET", "/identity/sso/prevalidate") => return Response::json(200, &json!({ "token": "commonty" })),
+            ("POST", "/api/organizations/domain/sso/verified") => {
+                return Response::json(200, &json!({ "data": [{ "organizationName": "Commonty", "organizationIdentifier": "commonty", "domainName": "commonty.org" }] }))
+            }
+            ("POST", "/events/collect") => return Response::bare(200),
+            _ => {}
+        }
+        if ctx.state == State::Locked {
+            return error(401, "Commonty is locked");
+        }
+        match (m, path) {
+            ("POST", "/sso/ask") => return self.ask(req, &ctx.base),
+            ("GET", "/sso/wait") => return self.wait(req),
+            ("POST", "/identity/connect/token") => return self.token(req),
+            _ => {}
+        }
+        let Some(session) = self.authed(req) else { return error(401, "Unauthorized") };
+        match (m, path) {
+            ("GET", "/key-connector/user-keys") => {
+                let i = self.inner();
+                match &i.open {
+                    Some(o) => Response::json(200, &json!({ "key": o.keys.master_b64() })),
+                    None => error(401, "Passwords is closed"),
+                }
+            }
+            ("POST", "/key-connector/user-keys") => error(400, "Keys are made by the Commonty app"),
+            ("GET", "/notifications/hub") => self.hub.upgrade(req, &session, &self.user()),
+            _ => match path.strip_prefix("/api/") {
+                Some(rest) => self.api(req, rest),
+                None => error(404, "Not found."),
+            },
+        }
+    }
+}
+
+impl Api {
+    fn user(&self) -> String {
+        self.inner().open.as_ref().map(|o| o.keys.user.clone()).unwrap_or_default()
+    }
+
+    // the sign-in page asks: a PIN step for this app is shown in the Commonty app
+    fn ask(&self, req: &Request, base: &str) -> Response {
+        let v: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let Some(app) = App::from_id(&s("clientId")) else { return error(400, "an unknown app") };
+        let (redirect, challenge, state) = (s("redirectUri"), s("codeChallenge"), s("state"));
+        if !redirect_ok(app, &redirect, base) || challenge.len() != 43 || state.is_empty() || state.len() > 512 {
+            return error(400, "not a sign-in this server takes");
+        }
+        let id = self.inner().signins.ask(app, &redirect, &challenge, &state, Instant::now());
+        self.host.asked(&id, app);
+        Response::json(200, &json!({ "id": id, "app": app.words() }))
+    }
+
+    fn wait(&self, req: &Request) -> Response {
+        let id = req.param("id").unwrap_or_default();
+        let i = self.inner();
+        match i.signins.get(&id) {
+            None => Response::json(200, &json!({ "state": "ended" })),
+            Some(a) if a.refused => Response::json(200, &json!({ "state": "refused" })),
+            Some(a) => match &a.code {
+                // the state comes back with the organisation's identifier, as
+                // Bitwarden's own page appends it (the command line reads it)
+                Some(code) => Response::json(200, &json!({ "state": "approved", "code": code, "redirect": a.redirect, "returnState": format!("{}_identifier=commonty", a.state) })),
+                None => Response::json(200, &json!({ "state": "waiting" })),
+            },
+        }
+    }
+}

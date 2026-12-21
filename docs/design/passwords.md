@@ -1,7 +1,12 @@
 # Passwords
 
-Status: designed 2026-12-20 from David's decisions of that day. Nothing
-built. The earlier explorations (Vaultwarden on a box, Vaultwarden on each
+Status: designed 2026-12-20 from David's decisions of that day. The first
+pull request builds steps 1 to 5 of the build plan on Linux: loopback
+HTTPS (`core/loopback`, shared with Music), Bitwarden's formats, sign-in
+with the PIN step, records and sync, live changes. David asked on
+2026-12-20 for at most three pull requests: this one; sharing, passkeys,
+Sends, emergency access and attachments; the Passwords screen and the
+importers. The earlier explorations (Vaultwarden on a box, Vaultwarden on each
 device) and the prior-art survey are kept under Background; where they
 differ from the design, the design wins.
 
@@ -81,8 +86,15 @@ By David, later on 2026-12-20, answering the open questions:
 - The server is part of the Commonty app (Rust, in its process), not a
   sidecar: it reads the same unlocked storage client the window uses, and
   it stops when the app quits. It is a new crate, `core/passwords` for the
-  server, records and Bitwarden formats, with the platform pieces (trust
-  stores, Android service, key-store prompts) in `app/`.
+  server, records and Bitwarden formats, with the platform pieces (Android
+  service, key-store prompts) in `app/`. The loopback HTTPS itself (the
+  device's authority and certificate, the trust stores, the walls: secret
+  path, owner check, `Host`, `Origin`, the HTTP reader) is a neutral crate,
+  `core/loopback`, which Music's OpenSubsonic server shares: one authority
+  and one certificate per device, each service on its own port with its
+  own secret (`loopback/certificate.json`, `loopback/service-<name>.json`
+  in the app's data folder). Removing the last service takes the authority
+  out of every store.
 - Bitwarden's apps never talk to anything but this server. The server never
   talks to Bitwarden. The only outside fetches are website icons (Website
   icons).
@@ -141,14 +153,15 @@ Only what the official extension, desktop app, Android app and command
 line client call. Bitwarden's web vault is not served; its own pages
 (organisations, emergency access, two-step login) are replaced by the
 Passwords screen. The list is the contract the tests pin (Keeping up with
-Bitwarden); exact paths and fields are checked against the pinned clients
-in step 3.
+Bitwarden). Checked on 2026-12-20 against the pinned clients' source (cli,
+browser and desktop 2026.11.2, the Android app and the Rust SDK they share);
+the corrections it made to the first draft are marked "(checked)".
 
 ```
 identity
-  POST /identity/accounts/prelogin          KDF answer (unused with SSO, kept so clients do not fail)
-  GET  /identity/sso/prevalidate            token for the SSO step
-  GET  /identity/connect/authorize          SSO: PIN step in the Commonty app, then code to redirect_uri
+  POST /identity/accounts/prelogin          KDF answer (no client calls it for SSO; kept)
+  GET  /identity/sso/prevalidate            the Android app only: {"token"} it sends back (checked)
+  GET  /identity/connect/authorize          the Android app only opens this; the same page as `/`
   POST /identity/connect/token              grant authorization_code (PKCE S256) and refresh_token;
                                             password and client_credentials grants refused
 key connector
@@ -157,13 +170,17 @@ key connector
   POST /key-connector/user-keys             refused: keys are made by the server, never by a client
 api
   GET  /api/config                          server version, feature flags, environment
-  POST /api/organizations/domain/sso/details   the member's SSO identifier from their address
+  POST /api/organizations/domain/sso/verified  the Android app's identifier lookup (checked: no
+                                            client calls .../sso/details)
   GET  /api/accounts/profile                usesKeyConnector, premium, organisations
   PUT  /api/accounts/profile                name only
   GET  /api/accounts/revision-date
   POST /api/accounts/request-otp            user verification without a master password: code shown
   POST /api/accounts/verify-otp             in the Commonty app after the PIN step
   POST /api/accounts/set-key-connector-key  refused (the account already has keys)
+  POST /api/accounts/key-management/user-key-id   the SDK's backfill of the user key's id: taken,
+                                            and told back in sync's userDecryption (found by the
+                                            command line contract test)
   GET  /api/sync                            profile, folders, collections, policies, ciphers, domains
   GET|POST          /api/ciphers, /api/ciphers/create
   GET|PUT|DELETE    /api/ciphers/{id}
@@ -176,15 +193,25 @@ api
   GET|PUT  /api/settings/domains            equivalent domains
   GET  /api/devices/knowndevice
   PUT  /api/devices/identifier/{id}/token   push token: taken and dropped (no relay)
-  GET  /api/auth-requests                   always empty (no login with a device)
+  GET  /api/auth-requests/pending           always empty (no login with a device) (checked)
+  GET  /api/notifications                   always empty
+  GET  /api/ciphers/{id}/details            what the hub's change messages make the apps fetch
   POST /events/collect                      taken and dropped
 notifications
-  POST /notifications/hub/negotiate, GET /notifications/hub (WebSocket, SignalR)
+  GET  /notifications/hub?access_token=     WebSocket, SignalR, MessagePack; no negotiate: the
+                                            clients connect with skipNegotiation (checked)
 icons
   GET  /icons/{domain}/icon.png
 pages (ours, static, served from the app)
-  GET  /                                    the SSO hand-off for `#/sso` links
-  GET  /sso-connector.html                  where the browser extension reads the code
+  GET  /                                    the SSO hand-off for `{base}/#/sso` links: the
+                                            extension, desktop app and command line open it
+                                            under the server's address, which is their web
+                                            vault address (checked)
+  GET  /sso-connector.html                  where the browser extension reads the code: it
+                                            posts {command: "authResult", code, state}
+  POST /sso/ask, GET /sso/wait              the page's own: ask the Commonty app, wait for the
+                                            PIN step, then the code and the state (with
+                                            `_identifier=commonty`, which the command line reads)
 ```
 
 - Not implemented: organisation administration, invites and confirms,
@@ -216,6 +243,12 @@ service `passwords`, thing `vault`: `s/<member>/passwords/vault/`. Its keys
 follow grants as any namespace's do, which today means the member's own
 devices only. A namespace of its own, not the personal space, so emergency
 access can hand over this key set alone and nothing else of the member's.
+
+Built so far (the first pull request): the records are files under
+`.commonty/passwords/` in the member's own storage, sealed by its keys,
+which today are the member's devices' alone. They move into the `vault`
+namespace with the sharing and emergency-access pull request, which is
+where a key set of their own is first needed.
 
 A shared folder is a thing of its own in the sharer's access record (a
 person's or an organisation's), `s/<record>/passwords/<folder>/`, holding
@@ -291,27 +324,44 @@ Two layers, kept apart:
 
 Signing in a Bitwarden app (once per app, and again after each log-out):
 
-1. The member chooses "Log in with SSO" in the app. The server's SSO
-   details answer fills in the identifier.
-2. The app opens `/identity/connect/authorize` (phones and the desktop app
-   straight, the extension through `/#/sso`). The page asks the Commonty
-   app; the Commonty app shows "Bitwarden in Firefox wants to open your
-   passwords" and asks for the PIN (biometrics where the device has them).
-   On Android this is a notification that opens the prompt.
+1. The member chooses "Log in with SSO" in the app (the identifier, where
+   asked, is `commonty`; the Android app finds it by the verified-domain
+   lookup).
+2. The extension, desktop app and command line open `{base}/#/sso` with
+   the app's client id, redirect address, state and PKCE challenge in the
+   fragment; the Android app opens `/identity/connect/authorize` with the
+   same in OAuth's names (checked: the desktop app goes through `#/sso`,
+   only Android goes straight). The page asks the Commonty app; the
+   Commonty app comes forward and shows "Bitwarden: the browser extension"
+   and asks for the PIN (biometrics where the device has them). On Android
+   this is a notification that opens the prompt.
 3. With the PIN step done, the page redirects to the app's own redirect
    address with a one-use code, good for 60 seconds, bound to the PKCE
    challenge and the redirect address. Redirect addresses are checked
-   against the forms the pinned clients use (`bitwarden://sso-callback`, a
-   loopback port, our own `sso-connector.html`).
+   against the forms the pinned clients use: `{base}/sso-connector.html`
+   for the extension, `bitwarden://sso-callback` for the desktop app and
+   Android, `http://localhost:8065` to `8070` for the desktop AppImage and
+   the command line (checked).
 4. The token answer carries the user key sealed under the stretched master
-   key, the private key, `HasMasterPassword: false` and the key connector's
-   address. The app fetches the master key from `/key-connector/user-keys`
-   with its new token, opens the user key, and syncs.
+   key (`Key`), the private key both as `PrivateKey` and as `AccountKeys`
+   (which the extension, desktop app and command line require), `Kdf` and
+   `KdfIterations` (required although nothing is derived), and
+   `UserDecryptionOptions` with `HasMasterPassword: false` and
+   `KeyConnectorOption.KeyConnectorUrl` (checked). The access token is a
+   JWT whose claims the apps read (`sub`, `exp`, `email`, `premium`,
+   `amr: ["external"]`, and `client_id`, which the apps copy into each
+   refresh). The app fetches the master key from `/key-connector/user-keys`
+   (`{"key": base64 of 32 bytes}`) with its new token, opens the user key,
+   and syncs. `profile.usesKeyConnector` true keeps the apps from offering
+   to move to a key connector.
 
 The PIN step:
 
 - It is the key store's own check, fresh, not a dialog of ours: the device's
-  Bitwarden keys are sealed so they open only with a new user verification
+  Bitwarden keys are kept in the device's key store under the name
+  `passwords-keys`, read with the PIN each time (a store whose key needs no
+  PIN asks the system for the person first, as for revoking a device);
+  so they open only with a new user verification
   (a TPM object with the PIN as its auth value, under the TPM's lockout, on
   Linux and Windows; Windows Hello where set up; Android keystore with
   user authentication required for every use, through BiometricPrompt with
@@ -319,16 +369,27 @@ The PIN step:
   Argon2id, as the Linux fallback does, since the Mac app has no Secure
   Enclave). With
   no PIN step, the server cannot make the token answer.
-- The Passwords screen asks the same way when first opened.
-- Then Passwords stays open for the member's time (Settings, Passwords,
-  "Stay open for": 1, 5, 15 or 60 minutes, the default, or until Commonty
-  locks), measured
+- The Passwords screen asks the same way when first opened: Commonty's own
+  lock card (the person, a lock marked "Passwords", the device PIN, Unlock,
+  Cancel) as a popup over the page, never a lock page of its own (David's
+  design, 2026-12-20). A Bitwarden app's sign-in shows the same card, the
+  app named beside the lock.
+- Then Passwords stays open for the member's time (the Passwords screen's
+  settings, "Stay open after unlock": 15 minutes, 1 hour, the default, 4
+  hours, or until Commonty locks; from David's design), measured
   on the system's monotonic clock from the PIN step, not from last use.
   Commonty locking (closing, idle, the computer locking) ends it at once.
 - When it ends, the server forgets the Bitwarden keys and the record index,
   revokes every access and refresh token, and sends `LogOut` on the hub to
   every connected app, which logs out and wipes its local copy. The next
-  fill asks for SSO and the PIN again.
+  fill asks for SSO and the PIN again. A hub message reaches only apps
+  connected then (checked: the extension drops its connection after five
+  idle minutes and the desktop app after ten, and the command line has no
+  hub), so what holds is the refusal: every API call answers 401 and every
+  refresh `invalid_grant`, on which every client logs out at its next
+  request. The apps' own vault timeout, which the policy sets to the
+  member's time, counts from their last activity, not from the PIN step,
+  so it is the second wall, not the first.
 - Bitwarden's own unlock cannot get round it: the vault timeout policy
   makes the apps log out (not lock) after the member's time, and the PIN
   unlock policy removes Bitwarden's own PIN. Bitwarden's biometric unlock,
@@ -484,16 +545,21 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 
 ### Push and live changes
 
-- Between devices: Commonty's change feed (feed.md). Signals for the
-  Passwords namespaces carry a new topic, `passwords`. On a signal the app
-  reads the new records, updates the open index, moves the revision date,
-  and tells the connected Bitwarden apps.
+- Between devices: Commonty's change feed (feed.md). On a signal for the
+  member's own space (and after every sync) the app reads the records
+  again, updates the open index, moves the revision date, and tells the
+  connected Bitwarden apps (`SyncVault`). A topic of Passwords' own comes
+  with the `vault` namespace; until then the own space's signals carry it.
 - To the Bitwarden apps on the device: the notifications hub, SignalR over
   WebSocket as Bitwarden's server speaks it (MessagePack, our own small
-  encoder for the few messages): `SyncCipherCreate`, `SyncCipherUpdate`,
-  `SyncCipherDelete`, `SyncFolder*`, `SyncVault` after big changes, and
-  `LogOut` when Passwords closes. Browser extensions and desktop apps show a
-  change from another device within seconds.
+  encoder for the few messages): the JSON handshake
+  `{"protocol":"messagepack","version":1}` answered `{}`, then
+  `ReceiveMessage` invocations carrying `{Type, Payload, ContextId}`
+  (types, checked: 0 SyncCipherUpdate, 1 SyncCipherCreate, 3
+  SyncFolderDelete, 5 SyncVault, 7 SyncFolderCreate, 8 SyncFolderUpdate, 9
+  SyncCipherDelete, 11 LogOut) and a ping every ten seconds. Browser
+  extensions and desktop apps connected then show a change from another
+  device within seconds.
 - Phones: FCM wakes the Commonty app as for any space (feed.md, Away and
   push), which applies the records. The Bitwarden Android app sees them
   when it next syncs (opened, unlocked, pull to refresh); it cannot be
@@ -618,6 +684,11 @@ Android
   Bitwarden app       trusts user CAs (its network security config has
                       <certificates src="user"/>)
   Chrome (SSO page)   trusts user CAs
+Every system
+  Bitwarden command   reads none of these: it is Node, with Node's own bundled
+  line client         roots (checked in its source, 2026-12-20). It is pointed
+                      at the authority with NODE_EXTRA_CA_CERTS, a file the
+                      Passwords screen offers to save
 ```
 
 - Each line is a contract test on real systems (GitHub's Windows, macOS
@@ -626,8 +697,17 @@ Android
   checked per system in steps 1 and 8; where one fails, the
   certificate is made to suit (a shorter life renewed by a new authority
   and one more trust step, or no constraints).
-- Firefox on Linux, if a profile is locked (Firefox running), is written
-  when it next closes, or the guide shows Firefox's own Import button.
+- Firefox on Linux, if a profile is locked (Firefox running), is not
+  written: Settings, Passwords shows "Firefox is open: close it, then
+  trust again" for that profile, and its Trust button writes it once
+  Firefox is closed.
+- Built in step 1 (Linux): the authority (name-constrained to 127.0.0.1
+  and ::1, and to DNS names under `invalid` only, since constraints bind
+  each kind of name on its own), written through NSS's softoken
+  (`libsoftokn3`, opened at run time) into `~/.pki/nssdb`, Snap and
+  Flatpak homes and each Firefox profile, as a certificate and an NSS
+  trust object (servers only, `C,,`). Tests: certutil reads it back, a
+  headless Chrome trusts the server with the store and not without it.
 - Fallback, for an app that will not trust a user root on some system
   (none known): a per-device name with a random label, `<label>.lo.commonty.org`,
   whose public DNS records answer `127.0.0.1` and `::1`, with a Let's
@@ -780,13 +860,16 @@ Each with the test that holds it. Tests live in `core/passwords` (unit),
 
 ## Build plan
 
-One pull request per step, each reviewable alone, each with its tests.
-Steps 1 to 7 run on Linux; the others follow.
+Grouped into three pull requests (David, 2026-12-20): steps 1 to 5;
+then 10 to 15; then 6, 7, 16 (the screen, the importers, the daily run).
+Steps 8 and 9 (Windows, macOS, Android) follow their platform pieces.
 
 1. Loopback HTTPS: the server skeleton in `core/passwords`, the device's
    authority and certificate, the secret path, the owner check, NSS trust
    install on Linux, Settings, Passwords' setup page; app.md's exception.
-   Behind a setting off by default.
+   Behind a setting off by default (Settings, Passwords, "Passwords on
+   this device"). The owner check is Linux's here; Windows' and macOS'
+   come with step 8.
 2. Bitwarden formats: EncString, key derivation, RSA-OAEP, attachment
    encryption, password-protected export, with test vectors taken from
    Bitwarden's SDK and clients. `aes` and `cbc` (approved) for AES-CBC.
