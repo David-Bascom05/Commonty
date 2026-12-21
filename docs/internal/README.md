@@ -10,6 +10,11 @@ Code, tests and OS use the same areas.
     `shared/` is what both use.
   - `storage/`: the storage layer, three crates: `core` (pure, proved in
     `proofs/code/`), `store` and `net`.
+  - `backup/`: device backups' engine (`commonty-backup`): the snapshot
+    record, trees, image streams and the extent map, used-block maps read
+    from each filesystem's own records, restore planning, retention, the
+    checks and the installer's erase permit. Storage is reached through its
+    `BackupStore` trait. [Device backups](../design/device-backups.md).
   - `accounts/`: two crates: `core` (pure rules: usernames, the names log,
     organisations, storage limits; proved in `proofs/code/` and modelled in
     `proofs/model/Accounts`), `guests` (the guest accounts' rules, modelled in
@@ -105,6 +110,7 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 | `scripts`          | The shell scripts lint                        |
 | `cli`              | The admin's command and the agent: unit tests |
 | `storage`          | Storage: unit, property, crash, simulation    |
+| `backup`           | Device backups' engine, used-block maps against each filesystem's own tools |
 | `accounts`         | Accounts: the rules' property tests, the Worker's logic |
 | `mail`             | Mail: the rules' property tests, sealing and opening, the box's fetcher |
 | `mail-config`      | A box takes mail only when it stores, the fleet and its secrets say so |
