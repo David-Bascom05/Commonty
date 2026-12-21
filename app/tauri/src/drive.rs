@@ -403,9 +403,11 @@ fn own_folders(device: &Device, space: &Option<String>) -> Result<Vec<String>, S
     }
 }
 
-// the folders made in each space in this sitting, gone at the lock
-fn space_folders() -> &'static Mutex<HashMap<(PathBuf, String), Vec<String>>> {
-    static F: OnceLock<Mutex<HashMap<(PathBuf, String), Vec<String>>>> = OnceLock::new();
+// the folders made in each space in this sitting, by device and space,
+// gone at the lock
+type SpaceFolders = HashMap<(PathBuf, String), Vec<String>>;
+fn space_folders() -> &'static Mutex<SpaceFolders> {
+    static F: OnceLock<Mutex<SpaceFolders>> = OnceLock::new();
     F.get_or_init(Default::default)
 }
 
@@ -434,10 +436,13 @@ pub(crate) enum SpaceChange {
     Delete { name: String, folder: bool },
 }
 
+/// By each shared namespace: the moves (from, to) and removals in it
+pub(crate) type Edits = Vec<(String, Vec<(String, String)>, Vec<String>)>;
+
 /// The space's own edits for a change: by each shared namespace, the
 /// moves (from, to) and removals in it. A name that is there already is
 /// never written over
-pub(crate) fn space_edits(things: &[commonty_app_core::commands::Thing], change: &SpaceChange) -> Result<Vec<(String, Vec<(String, String)>, Vec<String>)>, String> {
+pub(crate) fn space_edits(things: &[commonty_app_core::commands::Thing], change: &SpaceChange) -> Result<Edits, String> {
     let (name, folder) = match change {
         SpaceChange::Rename { name, folder, .. } | SpaceChange::Delete { name, folder } => (name, *folder),
     };
@@ -446,7 +451,7 @@ pub(crate) fn space_edits(things: &[commonty_app_core::commands::Thing], change:
     if hit.is_empty() {
         return Err("no such file".into());
     }
-    let mut out: Vec<(String, Vec<(String, String)>, Vec<String>)> = Vec::new();
+    let mut out: Edits = Vec::new();
     for t in hit {
         let ns = t.namespace.clone().ok_or("missing shared namespace")?;
         let at = match out.iter().position(|e| e.0 == ns) {
