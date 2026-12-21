@@ -357,6 +357,10 @@ pub struct Client {
     // read (`keep/`, docs/design/storage.md, Reading on the device): none
     // unless the app names them
     pub keep_prefixes: Vec<String>,
+    // a read copy's sitting: set when the device locks, after which the copy
+    // decrypts nothing more (checked before every chunk is opened), whoever
+    // still holds it
+    pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// The largest file whose chunks are kept on the device (`keep_prefixes`)
@@ -768,6 +772,7 @@ impl Client {
             log_len: 0,
             copy: false,
             keep_prefixes: Vec::new(),
+            revoked: None,
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
             worker_key: None,
@@ -2150,12 +2155,26 @@ impl Client {
             log_len: self.log_len,
             copy: true,
             keep_prefixes: self.keep_prefixes.clone(),
+            revoked: self.revoked.clone(),
         }
     }
 
     /// Whether this is a read copy (`read_copy`)
     pub fn is_copy(&self) -> bool {
         self.copy
+    }
+
+    /// Whether this copy's sitting ended (`revoked`): it opens nothing more
+    pub fn is_revoked(&self) -> bool {
+        self.revoked.as_ref().is_some_and(|r| r.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    // before anything is decrypted or a key handed out
+    fn still_open(&self) -> Result<(), Error> {
+        if self.is_revoked() {
+            return Err(Error::Refused("locked".into()));
+        }
+        Ok(())
     }
 
     pub fn now(&self) -> u64 {
@@ -3123,6 +3142,7 @@ impl Client {
     }
 
     pub fn read_version(&self, v: &Version) -> Result<Vec<u8>, Error> {
+        self.still_open()?;
         let keep = self.kept_kind(&v.path, v.size);
         let refs = self
             .cat
@@ -3215,6 +3235,7 @@ impl Client {
     // `keep`; a kept chunk is opened with its key and id like any other, so
     // a changed or another chunk's bytes are refused, and then read again
     fn read_chunk_as(&self, r: &ChunkRef, out: &mut [u8], keep: bool) -> Result<(), Error> {
+        self.still_open()?;
         let loc = self
             .cat
             .chunks
@@ -3242,10 +3263,12 @@ impl Client {
             if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
+                self.still_open()?;
                 return crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
             }
         }
         let kept = self.dir.join(KEEP).join(hex(&r.id));
+        self.still_open()?;
         if let Ok(mut sealed) = fs::read(&kept) {
             if sealed.len() == loc.sealed as usize && crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out).is_ok() {
                 // read now: the last to go when the bound is passed
@@ -3257,6 +3280,7 @@ impl Client {
             let _ = fs::remove_file(&kept);
         }
         let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+        self.still_open()?;
         let mut opened = sealed.clone();
         crypto::open_chunk(key, self.ring.naming(), &r.id, &mut opened, out)?;
         if keep
@@ -3313,6 +3337,7 @@ impl Client {
     // written here. A chunk from before chunk keys, or not uploaded yet, is
     // refused: no generation key is ever handed out.
     pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error> {
+        self.still_open()?;
         let v = self.resolve(name)?.clone();
         let chunks = self
             .manifest(&v)?

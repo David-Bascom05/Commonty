@@ -243,3 +243,38 @@ fn no_box_answers_is_an_error() {
     assert!(r.get("docs/four.bin").is_err());
     assert!(began.elapsed().as_secs() < 5);
 }
+
+// Security review 2026-12-21: a lock revokes a read copy's sitting, and a
+// copy still held (a read under way, the refresh after a sync) decrypts
+// nothing more: not a cached or kept chunk, not the next chunk of a file
+// half read, and it hands out no key or plan. A kept chunk is not thrown
+// away for it.
+#[test]
+fn a_revoked_copy_decrypts_nothing_more() {
+    use std::io::Read;
+    use std::sync::atomic::AtomicBool;
+    let mut w = world(3);
+    let big = data(9_000_000, 21);
+    w.c.put("docs/big.bin", &big).unwrap();
+    w.c.put(".commonty/apps", b"photos").unwrap();
+    let (d, mut r) = reader(&mut w);
+    let flag = Arc::new(AtomicBool::new(false));
+    r.revoked = Some(flag.clone());
+    let copy = r.read_copy();
+    assert_eq!(copy.get(".commonty/apps").unwrap(), b"photos");
+    let mut f = copy.reader("docs/big.bin").unwrap();
+    let mut first = vec![0u8; 1000];
+    f.read_exact(&mut first).unwrap();
+    assert_eq!(first, big[..1000]);
+    // locked mid-read
+    flag.store(true, Ordering::SeqCst);
+    assert!(copy.is_revoked() && r.is_revoked());
+    let mut rest = Vec::new();
+    assert!(f.read_to_end(&mut rest).is_err(), "the next chunk of a file half read is not opened");
+    assert!(copy.get(".commonty/apps").is_err(), "nor a kept one");
+    assert!(copy.get("docs/big.bin").is_err());
+    assert!(copy.plan("docs/big.bin").is_err());
+    assert!(copy.keyed_file("docs/big.bin").is_err());
+    assert!(copy.plans(&["docs/"]).is_empty());
+    assert_eq!(std::fs::read_dir(d.path().join("dev/keep")).unwrap().count(), 1, "the kept chunk stays for the next sitting");
+}

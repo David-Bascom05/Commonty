@@ -637,11 +637,7 @@ impl Device {
             self.changed.lock().unwrap_or_else(|e| e.into_inner()).extend(services);
         }
         std::thread::spawn(move || {
-            for name in after.kept_missing() {
-                if let Err(e) = after.get(&name) {
-                    eprintln!("{name} not kept on this device yet: {e}");
-                }
-            }
+            keep_missing(&after);
         });
     }
 
@@ -1445,6 +1441,23 @@ pub fn leftover_keys(storage: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The small files screens draw from that are not on the device yet, read
+/// (so kept) on a read copy; stops at once when the device locks (the
+/// copy's sitting is revoked). How many were read
+fn keep_missing(after: &Client) -> usize {
+    let mut read = 0;
+    for name in after.kept_missing() {
+        if after.is_revoked() {
+            break;
+        }
+        match after.get(&name) {
+            Ok(_) => read += 1,
+            Err(e) => eprintln!("{name} not kept on this device yet: {e}"),
+        }
+    }
+    read
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2124,5 +2137,29 @@ mod tests {
         assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
         let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap()).unwrap();
         assert_eq!(reopened.get(counter).unwrap(), b"2", "on the disk before the save returned");
+    }
+
+    // Security review 2026-12-21: a read copy still held when the device
+    // locks (a read under way, the refresh after a sync) is revoked with the
+    // sitting: it decrypts nothing more, even a file on this device, and the
+    // refresh stops before its next file
+    #[test]
+    fn lock_stops_reads_and_the_refresh_under_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        let held = d.read_copy().unwrap();
+        assert_eq!(held.get("notes.txt").unwrap(), b"kept");
+        d.lock(Why::Asked);
+        assert!(held.is_revoked());
+        assert!(held.get("notes.txt").is_err(), "a held copy opens nothing after the lock");
+        assert_eq!(keep_missing(&held), 0);
+        // the next sitting has its own copies, not revoked
+        d.unlock(Some("654321")).unwrap();
+        let fresh = d.read_copy().unwrap();
+        assert!(!fresh.is_revoked());
+        assert_eq!(fresh.get("notes.txt").unwrap(), b"kept");
+        assert!(held.is_revoked(), "the old sitting's copy stays revoked");
     }
 }
