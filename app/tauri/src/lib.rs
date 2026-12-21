@@ -26,9 +26,15 @@ mod walk_movies;
 // the names the shell has always used for them
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::android;
-pub(crate) use commonty_app_device::{control, crash, device, net, privnet};
+pub(crate) use commonty_app_device::{control, crash, device, net};
+#[cfg(target_os = "android")]
+pub(crate) use commonty_app_device::{feed, notify, signin};
+#[cfg(target_os = "linux")]
+pub(crate) use commonty_app_device::privnet;
 pub(crate) use commonty_app_photos::{map, photos, photos_backup};
-pub(crate) use commonty_app_movies::{movies, movies_convert};
+#[cfg(desktop)]
+pub(crate) use commonty_app_movies::movies;
+pub(crate) use commonty_app_movies::movies_convert;
 #[cfg(any(desktop, target_os = "android"))]
 pub(crate) use commonty_app_updater::updater;
 #[allow(unused_imports)]
