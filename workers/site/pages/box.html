@@ -1,0 +1,75 @@
+{{> head}}
+<body class="dark">
+<a class="skip" href="#main">Skip to content</a>
+<div class="sky-box">
+  <div class="wrap w1180">
+    <nav class="topnav" aria-label="Site">
+      <a class="brand" href="/">{{> mark}}Commonty</a>
+      <div class="navlinks"><a href="/#how">How it works</a><a href="/box/" aria-current="page">Run a box</a><a href="/privacy/">Privacy</a><a href="/docs/">Docs</a><a class="pill" href="/download/">Download</a></div>
+    </nav>
+
+    <section class="boxhero" aria-labelledby="top">
+      <div>
+        <div class="eyebrow e-gold">Run a box</div>
+        <h1 id="top" class="h1box">Your spare PC, your own cloud.</h1>
+        <p class="lead20">Put the box OS on a computer you're not using and add it to your Commonty. It holds locked pieces for everyone, streams films, builds code and runs computers. It can never read any of it.</p>
+        <div class="actions">
+          <a class="cta" href="#steps">See the steps</a>
+          <a class="ghost" href="#needs">What it needs →</a>
+        </div>
+        <p class="small">For now, a box joins a Commonty through its admin. Bringing your box to someone else's Commonty is coming.</p>
+      </div>
+      <div class="status-wrap float" aria-hidden="true">
+        <div class="status"><div>
+          <div class="st-head"><b>home2</b><span><span class="blink">●</span> healthy</span></div>
+          <div class="st-grid">
+            <div><small>Holding</small><b>1.2 TB</b></div>
+            <div><small>Free</small><b>384 GB</b></div>
+          </div>
+          <div class="bar"><i></i></div>
+        </div></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<main id="main">
+<section id="steps" class="wrap w1180 steps-sec" aria-labelledby="steps-h">
+  <h2 id="steps-h" class="h2mid">Four steps</h2>
+  <div class="cards4">
+    <div class="card"><div class="n" aria-hidden="true">01</div><h3>Write the box OS to a USB stick</h3><p>Your Commonty's admin writes it with the <code>commonty stick</code> command.</p></div>
+    <div class="card"><div class="n" aria-hidden="true">02</div><h3>Boot the computer from it</h3><p>Plugged into your router with a cable. The admin confirms which disks it may erase and installs it with one command.</p></div>
+    <div class="card"><div class="n" aria-hidden="true">03</div><h3>Type the code it shows into the app</h3><p>In Settings, Hardware, Add a box. That makes it yours and puts it to work.</p></div>
+    <div class="card"><div class="n" aria-hidden="true">04</div><h3>Walk away</h3><p>It updates, repairs and reports by itself.</p></div>
+  </div>
+</section>
+
+<section id="needs" class="wrap w1180 two-col" aria-label="What it needs and what it can never do">
+  <div>
+    <h2>What it needs</h2>
+    <ul class="checks">
+      <li><span class="y" aria-hidden="true">✓</span>A 64-bit PC (x86-64), at least 4 threads</li>
+      <li><span class="y" aria-hidden="true">✓</span>8 GB of memory</li>
+      <li><span class="y" aria-hidden="true">✓</span>A 128 GB disk for the system, plus any disks to share</li>
+      <li><span class="y" aria-hidden="true">✓</span>UEFI with a TPM 2.0 chip and Secure Boot (most PCs from 2016 on)</li>
+      <li><span class="y" aria-hidden="true">✓</span>A wired network connection</li>
+      <li><span class="y" aria-hidden="true">✓</span>Set to turn on again after a power cut</li>
+      <li><span class="w" aria-hidden="true">!</span>It takes over the whole computer: no desktop, no dual boot</li>
+    </ul>
+  </div>
+  <div class="green">
+    <h2>What a box can never do</h2>
+    <p>Read anyone's files, photos, films or mail, including yours. Everything arrives already locked, and the keys stay on people's own phones and laptops. Every box is treated as a stranger, so even a box that's been tampered with can only slow things down, never see or change them.</p>
+    <a class="mintlink" href="/privacy/">How we make sure →</a>
+  </div>
+</section>
+
+<section class="wrap w1180 closing" aria-labelledby="more-h">
+  <h2 id="more-h" class="h2close">More boxes, safer data.</h2>
+  <p>With boxes in three homes, you can lose any one of them entirely and lose nothing. Every box you add makes everyone's data safer and faster.</p>
+  <a class="cta" href="/download/">Get the app</a>
+</section>
+</main>
+{{> foot-dark}}
+</body>
+</html>
