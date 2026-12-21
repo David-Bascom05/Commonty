@@ -94,6 +94,10 @@ JOBS = {
     "proofs_code": SHARED + ["proofs/code", "proofs/model", ".github/workflows/proofs.yml"],
     # what evaluating a box reads: every Nix file, the fleet, the os, the
     # lock files and the few files the os modules read while evaluating
+    # Cargo.nix is what crate2nix makes from the manifests and the lock: a
+    # dependency added without regenerating it breaks every Nix build
+    "cargo_nix": SHARED + ["*Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock", "tests/default.nix",
+                           ".github/workflows/os.yml"],
     "boxes": SHARED + ["*.nix", "*Cargo.toml", "fleet", "os", "flake.lock", "Cargo.lock",
                        "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/workflows/os.yml"],
 }

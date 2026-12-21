@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       boxes: ${{ steps.changes.outputs.boxes }}
+      cargo_nix: ${{ steps.changes.outputs.cargo_nix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +56,7 @@ jobs:
 
   os-required:
     if: always()
-    needs: [changes, boxes]
+    needs: [changes, boxes, cargo-nix]
     runs-on: ubuntu-24.04
     steps:
       # a draft is never checked, so its gate never passes: drafts run
@@ -74,7 +75,7 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           MAIN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         run: |
-          echo "changes, boxes: $RESULTS"
+          echo "changes, boxes, cargo-nix: $RESULTS"
           for r in $RESULTS; do
             case $r in
               success) ;;
@@ -82,6 +83,21 @@ jobs:
               *) exit 1 ;;
             esac
           done
+
+  # Cargo.nix as crate2nix makes it from the manifests and the lock, byte
+  # for byte (tests/default.nix, cargo-nix): a stale one breaks every build
+  cargo-nix:
+    needs: changes
+    if: needs.changes.outputs.cargo_nix == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Cargo.nix is current
+        run: nix build -L --no-link .#checks.x86_64-linux.cargo-nix
 
   boxes:
     needs: changes

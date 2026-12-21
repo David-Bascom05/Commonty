@@ -1234,10 +1234,10 @@ fn reads_rank_boxes_by_measured_round_trips() {
     let _ = far.free();
     near.free().unwrap();
     assert!(n.latency.get(1).is_some());
-    // no answer: behind the others until it answers (main's 4eaac357,
-    // storage.md, Reading on the device, rule 3)
-    assert!(n.distance(2) > n.distance(1), "a box that did not answer is not behind");
-    // measured round trips move the order
+    // no answer: counted as far as a box can be until it answers
+    assert_eq!(n.latency.get(2), Some(commonty_storage_net::remote::FAILED_US));
+    assert!(n.distance(1) < n.distance(2));
+    // measured round trips move the order; an answer replaces the penalty
     n.latency.note(2, 10);
     for _ in 0..50 {
         n.latency.note(1, 1_000_000);
