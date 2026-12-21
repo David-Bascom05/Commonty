@@ -1,7 +1,7 @@
 //! `monty-bench`: the benchmark tool (docs/design/monty.md, Model choice and
 //! benchmark plan). One binary, one table.
 //!
-//!   monty-bench accuracy --server http://127.0.0.1:8080 [--save run.jsonl] [--misses]
+//!   monty-bench accuracy --server http://127.0.0.1:8080 [--save run.jsonl] [--misses] [--no-grammar]
 //!   monty-bench accuracy --decider floor|oracle|scripted:FILE
 //!   monty-bench latency  --server http://127.0.0.1:8080 [--runs 10] [--sizes 300,600,1000]
 //!
@@ -34,9 +34,9 @@ fn main() -> ExitCode {
 
 fn real() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
-    let cmd = args.next().ok_or("usage: monty-bench accuracy|latency [--server URL] [--decider D] [--save FILE] [--runs N] [--sizes A,B,C] [--root DIR]")?;
-    let (mut server, mut decider, mut save, mut runs, mut sizes, mut root, mut misses, mut seed) =
-        (None, "floor".to_string(), None::<PathBuf>, 10usize, vec![300usize, 600, 1000], default_root(), false, 0u64);
+    let cmd = args.next().ok_or("usage: monty-bench accuracy|latency [--server URL] [--decider D] [--save FILE] [--no-grammar] [--runs N] [--sizes A,B,C] [--root DIR]")?;
+    let (mut server, mut decider, mut save, mut runs, mut sizes, mut root, mut misses, mut seed, mut no_grammar) =
+        (None, "floor".to_string(), None::<PathBuf>, 10usize, vec![300usize, 600, 1000], default_root(), false, 0u64, false);
     while let Some(a) = args.next() {
         let mut val = |n: &str| args.next().ok_or(format!("{n} needs a value"));
         match a.as_str() {
@@ -48,7 +48,13 @@ fn real() -> Result<(), String> {
             "--root" => root = PathBuf::from(val("--root")?),
             "--seed" => seed = val("--seed")?.parse().map_err(|_| "bad --seed")?,
             "--misses" => misses = true,
+            "--no-grammar" => no_grammar = true,
             o => return Err(format!("unknown option {o}")),
+        }
+    }
+    if no_grammar {
+        if let Some(s) = server.as_mut() {
+            s.grammar = false;
         }
     }
     let suite = load(&root)?;

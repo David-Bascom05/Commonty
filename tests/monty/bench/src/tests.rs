@@ -162,3 +162,13 @@ fn the_harness_runs_every_cell_of_the_table() {
     assert!(sent.iter().all(|b| b.contains("\"grammar\"")));
     assert_eq!(table(&rows).lines().count(), 13);
 }
+
+#[test]
+fn without_the_grammar_none_is_sent() {
+    let (port, h) = fake_server(1);
+    let mut s = Server::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+    s.grammar = false;
+    s.complete("p", "root ::= \"x\"", 1, 8).unwrap();
+    let seen = h.join().unwrap();
+    assert!(!seen[0].contains("grammar"));
+}
