@@ -138,9 +138,19 @@ pub fn set_setting(
     crate::frametest::verdict(&name, &value);
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
+    if name.starts_with("crash") {
+        crate::crash::set(&settings);
+    }
     // one budget for Photos' and Movies' recent pictures, the map's tiles and Git's copies
     if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); }
     Ok(settings)
+}
+
+/// Crash reports (docs/design/app.md, Crash reports): the next waiting, to
+/// show as it would go, and Send, Don't send or Always send
+#[tauri::command(async)]
+pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    crate::crash::command(&device, &action)
 }
 
 /// The inbox: listing (after taking in what the boxes hold), opening,

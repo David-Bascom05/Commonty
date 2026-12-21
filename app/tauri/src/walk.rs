@@ -146,7 +146,9 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1 },
+        "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -410,6 +412,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         "games" => crate::walk_games::games(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        "crash" => crate::walk_crash::crash(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
         "agent" => {
             let began = std::time::Instant::now();
@@ -824,6 +827,9 @@ fn rename_box(id: &str, name: &str) -> Result<Value, String> {
 }
 
 fn set_setting(name: String, value: Value) -> Result<Value, String> {
+    if let Some(done) = crate::walk_crash::set(&name, &value) {
+        return done;
+    }
     if name == "space" {
         world().space = value.as_str().map(String::from);
         return Ok(json!({"space": value}));
@@ -851,6 +857,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_import(on);
         }
         crate::walk_movies::set(&value);
+        crate::walk_crash::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
         }
@@ -1457,6 +1464,12 @@ fn desktop() -> Vec<Step> {
         // nothing viewed need be kept on this device (photos.md, Browsing)
         s("SettingsKeepNothing", "__w.click('c-sidenav button', 'Storage')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
+        // crash reports (app.md, Crash reports): off to start with, one
+        // sentence of what goes; a report waiting is shown whole, then not sent
+        s("CrashReportsOff", "", "=(() => { const r = [...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports'); return r && r.querySelector('c-toggle button')?.ariaChecked === 'false' && r.querySelector('.meta')?.textContent.startsWith('After a crash, sends') && !document.querySelector('.crash-ask'); })()"),
+        s("CrashReportsOn", "[...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports').querySelector('c-toggle button').click()", "=[...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports')?.querySelector('c-toggle button')?.ariaChecked === 'true' && !document.querySelector('.crash-ask')"),
+        s("CrashAsked", "__w.world({ crashWaiting: 1 }).then(() => import('./app.js')).then((a) => a.refresh())", "=(() => { const p = document.querySelector('.crash-ask'); const t = p?.querySelector('pre.crash-report')?.textContent ?? ''; return p && JSON.parse(t).kind === 'panic' && JSON.parse(t).at === 'app/tauri/src/movies.rs:120:9' && [...p.querySelectorAll('.c-popup-foot button')].map((b) => b.textContent).join() === \"Don't send,Always send,Send\"; })()"),
+        s("CrashNotSent", "__w.click('.crash-ask .c-popup-foot button', \"Don't send\")", "=!document.querySelector('.crash-ask')"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
         s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),

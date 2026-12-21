@@ -446,11 +446,24 @@ function device() {
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
     section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
     lockScreen(s),
+    crashReports(s, toggle),
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
       el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
       el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }))));
+}
+
+// Crash reports (docs/design/app.md, Crash reports): off to start with;
+// Send without asking shows once it is on, to turn it back off
+function crashReports(s, toggle) {
+  return section("Crash reports", rows(
+    el("c-row", { icon: "info", title: "Send crash reports",
+      meta: "After a crash, sends the app's version, your system's version and where in the app's code it failed, never your files, names or anything you wrote.",
+      end: toggle("Send crash reports", Boolean(s.crashReports), "crashReports") }),
+    s.crashReports && s.crashAlways
+      ? el("c-row", { icon: "upload", title: "Send without asking", end: toggle("Send without asking", true, "crashAlways") })
+      : null));
 }
 
 // A phone's lock screen (docs/design/feed.md, Notify-only key): with the app
