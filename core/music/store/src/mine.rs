@@ -1,0 +1,165 @@
+//! The person's own records (music.md, The library: `music/p/...`), kept in
+//! their own storage whichever library the songs are in, and how two
+//! devices' copies of one merge: the same result on every device, whatever
+//! order the copies meet in.
+use commonty_music_core::entry::TrackRef;
+use commonty_music_core::names::ok_id;
+use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+
+/// Most tracks one playlist or one queue holds.
+pub const MOST_TRACKS: usize = 20_000;
+/// Longest playlist name, in bytes.
+pub const MOST_NAME: usize = 200;
+
+// Later wins; at the same second the larger encoding, so every device
+// picks the same one
+fn later<T: Serialize + Clone>(a: &T, at_a: i64, b: &T, at_b: i64) -> T {
+    match at_a.cmp(&at_b) {
+        Ordering::Greater => a.clone(),
+        Ordering::Less => b.clone(),
+        Ordering::Equal => {
+            if serde_json::to_vec(a).unwrap_or_default() >= serde_json::to_vec(b).unwrap_or_default() { a.clone() } else { b.clone() }
+        }
+    }
+}
+
+fn ok_ref(r: &TrackRef) -> bool { ok_id(&r.space) && ok_id(&r.id) }
+
+/// A playlist (`music/p/pl/<id>`): references in order, a name, a picture.
+/// Removing one leaves `deleted` behind, so a device that still had it does
+/// not bring it back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    pub tracks: Vec<TrackRef>,
+    pub changed: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+impl Playlist {
+    pub fn merge(&self, other: &Playlist) -> Playlist { later(self, self.changed, other, other.changed) }
+    pub fn valid(&self) -> bool {
+        ok_id(&self.id) && self.name.len() <= MOST_NAME && !self.name.chars().any(char::is_control) && self.tracks.len() <= MOST_TRACKS
+            && self.tracks.iter().all(ok_ref) && self.picture.as_deref().is_none_or(ok_id)
+    }
+}
+
+/// A star and a rating (1 to 5) on one track, album or artist.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    #[serde(default)]
+    pub star: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<u8>,
+    pub at: i64,
+}
+
+/// What a mark is on: a track by id, an album by its group id, an artist by
+/// its group key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    Track(String),
+    Album(String),
+    Artist(String),
+}
+
+impl Item {
+    pub fn key(&self) -> String {
+        match self {
+            Item::Track(t) => format!("t:{t}"),
+            Item::Album(a) => format!("al:{a}"),
+            Item::Artist(a) => format!("ar:{a}"),
+        }
+    }
+}
+
+/// One library's marks (`music/p/marks/<space>`), merged item by item.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    pub items: BTreeMap<String, Mark>,
+}
+
+/// Most marks one library's object keeps.
+pub const MOST_MARKS: usize = 100_000;
+
+impl Marks {
+    pub fn merge(&self, other: &Marks) -> Marks {
+        let mut items = self.items.clone();
+        for (k, m) in &other.items {
+            let v = match items.get(k) { Some(here) => later(here, here.at, m, m.at), None => m.clone() };
+            items.insert(k.clone(), v);
+        }
+        Marks { items }
+    }
+    pub fn valid(&self) -> bool {
+        self.items.len() <= MOST_MARKS && self.items.iter().all(|(k, m)| k.len() <= 200 && m.rating.is_none_or(|r| (1..=5).contains(&r)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Repeat {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+/// The queue (`music/p/queue`): what plays, where, shuffled or repeated, so
+/// another device carries on. The latest word wins.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Queue {
+    pub tracks: Vec<TrackRef>,
+    pub index: usize,
+    pub position_ms: u64,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default)]
+    pub repeat: Repeat,
+    pub changed: i64,
+    pub device: String,
+}
+
+impl Queue {
+    pub fn merge(&self, other: &Queue) -> Queue { later(self, self.changed, other, other.changed) }
+    pub fn valid(&self) -> bool {
+        self.tracks.len() <= MOST_TRACKS && (self.tracks.is_empty() || self.index < self.tracks.len()) && self.tracks.iter().all(ok_ref)
+            && (self.device.is_empty() || ok_id(&self.device))
+    }
+}
+
+/// Settings, Music (`music/p/settings`), the same on every device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// the original plays on mobile data too (Quality)
+    #[serde(default)]
+    pub original_on_data: bool,
+    /// downloads' and the smart cache's caps in bytes; none for the defaults
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_cap: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_cap: Option<u64>,
+    /// MusicBrainz, the Cover Art Archive and LRCLIB are asked
+    #[serde(default = "on")]
+    pub lookups: bool,
+    #[serde(default)]
+    pub history_paused: bool,
+    #[serde(default)]
+    pub changed: i64,
+}
+
+fn on() -> bool { true }
+
+impl Default for Settings {
+    fn default() -> Settings { Settings { original_on_data: false, download_cap: None, cache_cap: None, lookups: true, history_paused: false, changed: 0 } }
+}
+
+impl Settings {
+    pub fn merge(&self, other: &Settings) -> Settings { later(self, self.changed, other, other.changed) }
+}

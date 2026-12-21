@@ -39,8 +39,8 @@ fn writer_index(w: &str) -> usize {
 }
 
 fn versions() -> impl Strategy<Value = Vec<Version<u8>>> {
-    proptest::collection::vec(("[a-c]", 0u64..4, any::<bool>(), any::<u8>()), 0..12)
-        .prop_map(|v| v.into_iter().map(|(w, p, t, b)| Version { writer: w, position: p, trashed: t, body: b }).collect())
+    proptest::collection::vec(("[a-c]", 0u64..4, 0u64..4, any::<bool>(), any::<u8>()), 0..12)
+        .prop_map(|v| v.into_iter().map(|(w, p, i, t, b)| Version { writer: w, position: p, ingested: i, trashed: t, body: b }).collect())
 }
 
 proptest! {
@@ -59,10 +59,15 @@ proptest! {
         let mut ignored = 0;
         for v in &vs {
             let acts = rights::actions(cur.map(|c| c.trashed), v.trashed);
+            let placed = v.position <= v.ingested && v.position >= cur.map_or(0, |c| c.position);
             let s = standing(&v.writer, v.position);
-            if acts.iter().all(|a| rights::may(*a, &v.writer, &s)) {
-                prop_assert!(s.rung >= Some(Rung::Write));
-                prop_assert!(!matches!(s.role, None | Some(Role::Guest)));
+            let then = standing(&v.writer, v.ingested);
+            if placed && acts.iter().all(|a| rights::may(*a, &v.writer, &s) && rights::may(*a, &v.writer, &then)) {
+                prop_assert!(v.position >= cur.map_or(0, |c| c.position));
+                for x in [&s, &then] {
+                    prop_assert!(x.rung >= Some(Rung::Write));
+                    prop_assert!(!matches!(x.role, None | Some(Role::Guest)));
+                }
                 cur = Some(v);
             } else {
                 ignored += 1;
@@ -70,6 +75,27 @@ proptest! {
         }
         prop_assert_eq!(f.current.as_ref(), cur);
         prop_assert_eq!(f.ignored.len(), ignored);
+    }
+
+    /// A writer whose right was taken away at position `cut` names an older
+    /// position, when they still had it: the version is ignored, because the
+    /// record at ingest (after the cut) refuses them.
+    #[test]
+    fn revoked_writer_naming_old_position_is_ignored(cut in 1u64..10, named in 0u64..10, extra in 0u64..10, trashed in any::<bool>()) {
+        let named = named.min(cut - 1);
+        let ingested = cut + extra;
+        let r = Rights { add: Holders::Everyone, edit: Holders::Everyone, delete: Holders::Everyone };
+        let standing = |who: &str, pos: u64| {
+            let role = if who == "admin" { Some(Role::Admin) } else if pos < cut { Some(Role::Member) } else { None };
+            Standing { role, rung: role.map(|_| Rung::Write), rights: r.clone() }
+        };
+        let lib = Library::Shared("fam".into());
+        let first = Version { writer: "admin".to_string(), position: 0, ingested: 0, trashed: false, body: 1u8 };
+        let late = Version { writer: "gone".to_string(), position: named, ingested, trashed, body: 2u8 };
+        let f = rights::fold(&lib, &[first.clone(), late], standing);
+        prop_assert_eq!(f.current, Some(first));
+        prop_assert_eq!(f.ignored.len(), 1);
+        prop_assert_eq!(f.ignored[0].writer.as_str(), "gone");
     }
 
     /// Owners and admins with Write may everything, whatever the rights.

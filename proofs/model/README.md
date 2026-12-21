@@ -990,8 +990,10 @@ only with `names::Personal`, which the store writes only to personal storage; `n
 never names anything under `music/p/`.
 
 Rights (`Music/Rights.lean`): a track's signed versions are folded taking a version only when
-its writer held every right its change needs (`actions`: add, edit, trash, restore) at the
-position it names. Whatever the fold ends on is a version given, written by someone with a role
+its writer held every right its change needs (`actions`: add, edit, trash, restore) both at the
+position it names and at the position storage recorded when it took the version in, the named one
+never after that nor before the last version taken: a revoked writer naming an old position
+changes nothing (`revoked_at_ingest_no_change`, `misplaced_no_change`). Whatever the fold ends on is a version given, written by someone with a role
 and Write (`fold_taken_wrote`); a writer without Write or a role, or a guest, changes nothing
 (`no_write_no_change`, `guest_no_change`); owners and admins with Write may everything
 (`managers_may`); under the default rights a member adds and nothing else (`default_member`); a

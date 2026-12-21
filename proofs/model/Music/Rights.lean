@@ -7,6 +7,10 @@ from a writer who held every right its change needs at the record position it na
 
 - `fold_taken_wrote`: whatever version the fold ends on is one of those given, and its writer
   stood with Write and a role (never a guest) at its position.
+- `revoked_at_ingest_no_change`, `misplaced_no_change`: rights are checked at the position the
+  version names and at the one storage recorded when it took the version in; a writer whose right
+  was gone by then, or a named position after that one or before the last version taken, changes
+  nothing, so naming an old position does not help a revoked writer.
 - `no_write_no_change`: a version from a writer without Write, without a role, or a guest,
   changes nothing.
 - `managers_may`: owners and admins with Write may every change, whatever the rights say.
@@ -81,12 +85,19 @@ def actions : Option Bool → Bool → List Action
 structure Version (Account Body : Type) where
   writer : Account
   position : Nat
+  /-- the record position storage recorded when it took the version in, not the writer's claim -/
+  ingested : Nat
   trashed : Bool
   body : Body
 
+/-- The named position is not after the ingest one, nor before the last version taken. -/
+def placed (cur : Option (Version Account Body)) (v : Version Account Body) : Bool :=
+  decide (v.position ≤ v.ingested) && decide ((cur.map (·.position)).getD 0 ≤ v.position)
+
 def allowed (st : Account → Nat → Standing Account) (cur : Option (Version Account Body))
     (v : Version Account Body) : Bool :=
-  (actions (cur.map (·.trashed)) v.trashed).all (fun a => may a v.writer (st v.writer v.position))
+  placed cur v && (actions (cur.map (·.trashed)) v.trashed).all
+    (fun a => may a v.writer (st v.writer v.position) && may a v.writer (st v.writer v.ingested))
 
 def step (st : Account → Nat → Standing Account) (cur : Option (Version Account Body))
     (v : Version Account Body) : Option (Version Account Body) :=
@@ -119,13 +130,20 @@ theorem may_can_write (a : Action) (who : Account) (s : Standing Account)
     simp [holds] at h
 
 theorem allowed_can_write (st : Account → Nat → Standing Account) (cur : Option (Version Account Body))
-    (v : Version Account Body) (h : allowed st cur v = true) : CanWrite (st v.writer v.position) := by
+    (v : Version Account Body) (h : allowed st cur v = true) :
+    CanWrite (st v.writer v.position) ∧ CanWrite (st v.writer v.ingested) := by
   unfold allowed at h
   have hne := actions_ne_nil (cur.map (·.trashed)) v.trashed
   obtain ⟨a, as, he⟩ := List.exists_cons_of_ne_nil hne
   rw [he] at h
   simp only [List.all_cons, Bool.and_eq_true] at h
-  exact may_can_write a v.writer _ h.1
+  exact ⟨may_can_write a v.writer _ h.2.1.1, may_can_write a v.writer _ h.2.1.2⟩
+
+theorem allowed_placed (st : Account → Nat → Standing Account) (cur : Option (Version Account Body))
+    (v : Version Account Body) (h : allowed st cur v = true) : placed cur v = true := by
+  unfold allowed at h
+  simp only [Bool.and_eq_true] at h
+  exact h.1
 
 /-- The invariant of the fold: none yet, or one of the versions seen, whose writer could write. -/
 def Good (st : Account → Nat → Standing Account) (seen : List (Version Account Body))
@@ -144,7 +162,7 @@ theorem foldl_good (st : Account → Nat → Standing Account) (seen vs : List (
       split at hw
       · rename_i ha
         cases hw
-        exact ⟨by simp, allowed_can_write st cur v ha⟩
+        exact ⟨by simp, (allowed_can_write st cur v ha).1⟩
       · obtain ⟨m, c⟩ := h w hw
         exact ⟨by simp [m], c⟩
     have := ih (seen ++ [v]) (step st cur v) h'
@@ -161,7 +179,7 @@ theorem no_write_no_change (st : Account → Nat → Standing Account) (cur : Op
   unfold step
   split
   · rename_i ha
-    exact absurd (allowed_can_write st cur v ha) h
+    exact absurd (allowed_can_write st cur v ha).1 h
   · rfl
 
 theorem guest_no_change (st : Account → Nat → Standing Account) (cur : Option (Version Account Body))
@@ -171,6 +189,30 @@ theorem guest_no_change (st : Account → Nat → Standing Account) (cur : Optio
   rw [g] at hr
   cases hr
   exact hne rfl
+
+/-- A writer whose right was gone when storage took the version in changes nothing, whatever
+older position they name. -/
+theorem revoked_at_ingest_no_change (st : Account → Nat → Standing Account)
+    (cur : Option (Version Account Body)) (v : Version Account Body)
+    (h : ¬ CanWrite (st v.writer v.ingested)) : step st cur v = cur := by
+  unfold step
+  split
+  · rename_i ha
+    exact absurd (allowed_can_write st cur v ha).2 h
+  · rfl
+
+/-- A version naming a position after its ingest one, or before the last version taken,
+changes nothing. -/
+theorem misplaced_no_change (st : Account → Nat → Standing Account)
+    (cur : Option (Version Account Body)) (v : Version Account Body)
+    (h : v.ingested < v.position ∨ v.position < (cur.map (·.position)).getD 0) : step st cur v = cur := by
+  unfold step
+  split
+  · rename_i ha
+    have hp := allowed_placed st cur v ha
+    simp only [placed, Bool.and_eq_true, decide_eq_true_eq] at hp
+    omega
+  · rfl
 
 theorem managers_may (a : Action) (who : Account) (s : Standing Account)
     (hw : writes s.rung = true) (hr : s.role = some .owner ∨ s.role = some .admin) :
