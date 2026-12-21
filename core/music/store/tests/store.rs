@@ -645,3 +645,48 @@ fn every_shared_object_folds_by_the_rights_and_nothing_is_removed_unsigned() {
     assert!(!late.stale());
     assert_eq!(late.tracks().count(), 1, "read again once fresh");
 }
+
+// Only the lyrics an add stored come with the add right; a stale view of
+// the access record frees nothing
+#[test]
+fn add_lyrics_are_bound_to_the_add_and_a_stale_view_purges_nothing() {
+    use commonty_music_store::Signed;
+    let rights = Rights { add: Holders::Everyone, edit: Holders::Managers, delete: Holders::Everyone };
+    let standing = move |w: &str, _: u64| match w {
+        "own" => Standing { role: Some(Role::Owner), rung: Some(Rung::Owner), rights: rights.clone() },
+        _ => Standing { role: Some(Role::Member), rung: Some(Rung::Write), rights: rights.clone() },
+    };
+    let fam = Mem::default();
+    let open = |dir: &std::path::Path, who: &str, seen: i64| {
+        let mut m = Music::open(dir, [1; 32], [2; 32], [9; 32], "fam1", Library::Shared("fam1".into()), who).unwrap();
+        m.set_standing(10, standing(who, 10), seen);
+        m
+    };
+    let (db, dv, d2, dow) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut bo = open(db.path(), "bo", 1_000);
+    let first = bo.add_file(&fam, &*opener(&bytes(700, 3)), &read("Bo", "B", "C", None, Some("the file's words")), Tags::default(), None, 100).unwrap();
+    let second = bo.add_file(&fam, &*opener(&bytes(800, 4)), &read("Bo 2", "B", "C", None, Some("more words")), Tags::default(), None, 100).unwrap();
+    // the same writer, the same position, other lyrics: an edit, refused
+    let other = Signed { body: commonty_music_store::StoredLyrics { plain: Some("swapped in later".into()), synced: vec![] }, writer: "bo".into(), position: 10 };
+    fam.put(&format!("music/l/{second}"), &serde_json::to_vec(&other).unwrap()).unwrap();
+    let mut viewer = open(dv.path(), "dee", 1_000);
+    viewer.refresh(&fam, &Mine(&Mem::default()), &standing, 1_000).unwrap();
+    assert_eq!(viewer.lyrics(&first).unwrap().plain.as_deref(), Some("the file's words"));
+    assert!(viewer.lyrics(&second).is_none());
+    assert_eq!(viewer.refused().last().map(|r| (r.writer.as_str(), r.action)), Some(("bo", Action::Add)));
+
+    // an owner whose view of the record is old frees nothing and says so
+    let mut owner = open(dow.path(), "own", 1_000);
+    owner.refresh(&fam, &Mine(&Mem::default()), &standing, 1_000).unwrap();
+    owner.remove(&fam, &first, 1_000).unwrap();
+    let later = 1_000 + 31 * 86_400;
+    let before = fam.list("music/").unwrap();
+    assert!(owner.purge(&fam, &Mine(&Mem::default()), later, &standing).is_err());
+    assert_eq!(fam.list("music/").unwrap(), before, "nothing written or deleted");
+    // with a fresh view it frees
+    owner.set_standing(10, standing("own", 10), later);
+    assert_eq!(owner.purge(&fam, &Mine(&Mem::default()), later, &standing).unwrap(), 1);
+    let mut fresh = open(d2.path(), "dee", later);
+    fresh.refresh(&fam, &Mine(&Mem::default()), &standing, later).unwrap();
+    assert!(fresh.track(&first).is_none() && fresh.track(&second).is_some());
+}
