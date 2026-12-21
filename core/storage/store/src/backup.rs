@@ -206,7 +206,7 @@ fn decode_record(b: &[u8]) -> Result<(BackupRecord, Hash), Error> {
 
 fn sorted_refs(refs: &[ChunkRef]) -> Vec<ChunkRef> {
     let mut v = refs.to_vec();
-    v.sort_by(|a, b| a.id.cmp(&b.id));
+    v.sort_by_key(|r| r.id);
     v.dedup_by(|a, b| a.id == b.id);
     v
 }
@@ -603,7 +603,7 @@ impl Client {
                 BackupEntry { id, saved, deleted: Some(head.time) }
             })
             .collect();
-        out.sort_by(|a, b| b.deleted.cmp(&a.deleted));
+        out.sort_by_key(|e| std::cmp::Reverse(e.deleted));
         out
     }
 
