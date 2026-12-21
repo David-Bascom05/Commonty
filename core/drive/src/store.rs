@@ -114,6 +114,8 @@ pub struct MemStore {
     pub stages: HashMap<StageId, Vec<u8>>,
     /// roots whose writes the edge refuses
     pub refuse: BTreeSet<Root>,
+    /// roots that cannot be reached now (a space's boxes away)
+    pub away: BTreeSet<Root>,
     pub down: bool,
     /// every call made, in order
     pub calls: Vec<String>,
@@ -128,7 +130,7 @@ impl MemStore {
     }
     fn check(&mut self, call: String, root: &Root) -> Result<(), StoreError> {
         self.calls.push(call);
-        if self.down {
+        if self.down || self.away.contains(root) {
             return Err(StoreError::Later("offline".into()));
         }
         if self.refuse.contains(root) {

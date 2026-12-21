@@ -163,6 +163,19 @@ pub(crate) fn revoked() {
     linux::revoked();
 }
 
+/// At an unlock: staged saves left from before (a quit, a crash) taken in;
+/// the drive's own from this sitting wait for its worker, which commits
+/// them in order with the renames and deletions around them
+pub(crate) fn take_staged(client: &mut commonty_storage::client::Client) {
+    #[cfg(target_os = "linux")]
+    if linux::take_leftovers_now(client) {
+        return;
+    }
+    if let Err(e) = client.take_staged() {
+        eprintln!("staged saves not taken in yet: {e}");
+    }
+}
+
 /// The client in hand at an unlock or a sync: the drive's tree and plans
 pub(crate) fn synced(device: &Device, c: &commonty_storage::client::Client) {
     #[cfg(target_os = "linux")]

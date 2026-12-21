@@ -178,7 +178,8 @@ pub enum Staged {
 #[derive(Debug, Default)]
 pub struct Batch {
     todo: Vec<(Planned, Vec<(Spot, u64)>)>,
-    done: Vec<Result<Option<VersionId>, StoreError>>,
+    // each call's result, None for one not made (yet)
+    done: Vec<Option<Result<Option<VersionId>, StoreError>>>,
     refused: Vec<(Spot, String)>,
 }
 
@@ -190,16 +191,27 @@ impl Batch {
     pub fn ops(&self) -> impl Iterator<Item = &Op> {
         self.todo.iter().map(|(p, _)| &p.op)
     }
-    /// Each call made through `store`, in order; the first "not now" stops
-    /// the rest
+    /// Each call made through `store`, in order; a "not now" stops the rest
+    /// in its root only, so a space that cannot be reached never holds up
+    /// the person's own files
     pub fn run(&mut self, store: &mut dyn DriveStore) {
-        for (p, _) in &self.todo {
-            let r = run(store, &p.op);
-            let later = matches!(r, Err(StoreError::Later(_)));
-            self.done.push(r);
-            if later {
-                break;
+        self.run_where(store, &|_| true);
+    }
+
+    /// The same for the calls `pick` takes (each store its own: the own
+    /// files with the client lent, a space's through its own content)
+    pub fn run_where(&mut self, store: &mut dyn DriveStore, pick: &dyn Fn(&Op) -> bool) {
+        self.done.resize_with(self.todo.len(), || None);
+        let mut stopped: HashSet<Root> = HashSet::new();
+        for (i, (p, _)) in self.todo.iter().enumerate() {
+            if self.done[i].is_some() || !pick(&p.op) || p.op.roots().iter().any(|r| stopped.contains(*r)) {
+                continue;
             }
+            let r = run(store, &p.op);
+            if matches!(r, Err(StoreError::Later(_))) {
+                stopped.extend(p.op.roots().into_iter().cloned());
+            }
+            self.done[i] = Some(r);
         }
     }
 }
@@ -217,6 +229,14 @@ pub enum Op {
 }
 
 impl Op {
+    /// Every root the call reads or writes in
+    pub fn roots(&self) -> Vec<&Root> {
+        match self {
+            Op::Rename { from, to, .. } | Op::RenameFolder { from, to } | Op::Copy { from, to, .. } if from.root != to.root => vec![&from.root, &to.root],
+            _ => vec![self.root()],
+        }
+    }
+
     /// The root the call writes in
     pub fn root(&self) -> &Root {
         match self {
@@ -819,7 +839,7 @@ impl Stage {
         let mut report = Report { refused: batch.refused, ..Default::default() };
         let mut done = batch.done.into_iter();
         for (p, seqs) in batch.todo {
-            let Some(r) = done.next() else { break };
+            let Some(Some(r)) = done.next() else { continue };
             // only an entry as it was taken: a change recorded since stays
             let same = |s: &Spot, e: &Pending| seqs.iter().any(|(x, q)| x == s && *q == e.seq);
             match r {
@@ -855,9 +875,9 @@ impl Stage {
                     }
                     report.committed.push(p.op);
                 }
+                // waits for the next step, the rest of its root with it
                 Err(StoreError::Later(e)) => {
                     report.later = Some(e);
-                    break;
                 }
                 Err(StoreError::Refused(e)) => {
                     for s in &p.spots {

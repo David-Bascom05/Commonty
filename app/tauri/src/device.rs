@@ -446,9 +446,12 @@ impl Device {
             crate::plans::renew(self, client);
             crate::drive::synced(self, client);
             if content {
-                if let Err(e) = client.take_inbox() {
+                if let Err(e) = client.take_inbox_items() {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
+                // big saves: the drive's own from this sitting it commits in
+                // order with its other changes; those from before, now
+                crate::drive::take_staged(client);
             }
         });
         if reached.is_none() {

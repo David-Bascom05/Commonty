@@ -915,6 +915,12 @@ impl Client {
     // What was saved while locked, opened and saved as any file; each item
     // goes once its save is in the catalog. How many were taken.
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
+        Ok(self.take_inbox_items()? + self.take_staged()?)
+    }
+
+    /// The inbox's small items alone: the drive takes its staged saves in
+    /// itself, in order with the changes they belong to
+    pub fn take_inbox_items(&mut self) -> Result<usize, Error> {
         let mut n = 0;
         for name in inbox::items(&self.dir)? {
             let at = self.dir.join(inbox::INBOX).join(&name);
@@ -924,7 +930,7 @@ impl Client {
             fs::remove_file(&at)?;
             n += 1;
         }
-        Ok(n + self.take_staged()?)
+        Ok(n)
     }
 
     // boxes another device added, reachable as directories here

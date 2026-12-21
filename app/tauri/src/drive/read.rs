@@ -195,6 +195,58 @@ impl Source {
     }
 }
 
+/// A file of a space, read by range through its own content (the
+/// shared-content client's `SharedFile`, each chunk held to its signed
+/// entry before it is handed out)
+pub(crate) trait RangeRead: Send + Sync {
+    fn size(&self) -> u64;
+    fn range(&self, at: u64, len: u64) -> Result<Vec<u8>, String>;
+}
+
+impl RangeRead for commonty_accounts_keys::content::SharedFile {
+    fn size(&self) -> u64 {
+        commonty_accounts_keys::content::SharedFile::size(self)
+    }
+    fn range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
+        self.read_range(at, len)
+    }
+}
+
+/// What an open stored file reads from: the person's own by plan, or a
+/// space's by its shared file
+#[derive(Clone)]
+pub(crate) enum Src {
+    Own(Arc<Source>),
+    Shared(Arc<dyn RangeRead>),
+}
+
+impl Src {
+    pub fn len(&self) -> u64 {
+        match self {
+            Src::Own(s) => s.len(),
+            Src::Shared(s) => s.size(),
+        }
+    }
+}
+
+/// [at, at+len) of a space's file, on a thread of its own, waited for until
+/// the deadline; offline, at once
+pub(crate) fn shared_range(r: &Arc<dyn RangeRead>, at: u64, len: u64, offline: bool, deadline: Duration) -> Result<Vec<u8>, ReadErr> {
+    if offline {
+        return Err(ReadErr::Offline);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let r = r.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(r.range(at, len));
+    });
+    match rx.recv_timeout(deadline) {
+        Ok(Ok(b)) => Ok(b),
+        Ok(Err(e)) => Err(ReadErr::Failed(e)),
+        Err(_) => Err(ReadErr::Late),
+    }
+}
+
 /// What a read needs of the device
 pub(crate) struct Env<'a> {
     pub kept: &'a Kept,
