@@ -327,6 +327,12 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    which Tauri's code generation draws at random in every build (61
    bytes); everything else is the same. A bit-for-bit match needs a patch
    to Tauri that draws them from the sources instead.
+   Linux's bundle (`app-linux-x86_64`) holds only our three packages,
+   `appimage/Commonty_0.N.0_amd64.AppImage`, `deb/Commonty_0.N.0_amd64.deb`
+   and `rpm/Commonty-0.N.0-1.x86_64.rpm` (never linuxdeploy's own AppImages
+   in `appimage/tools`); `linux-clean` fails a bundle with anything else.
+   No bundle carries signatures: CI's, made with a key for that run only,
+   are deleted.
 3. Offline, sign each updater package, and from 0.13 the two Mac disk
    images (`.dmg`, taken from CI's artifacts) too, so that its trusted
    comment names the file and the version: the app refuses a package whose signature does not

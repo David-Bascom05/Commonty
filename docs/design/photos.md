@@ -214,7 +214,8 @@ at the size it is shown. It is met by making loading and drawing fast:
   fails silently.
 - H.264 and HEVC are covered by patents. On Linux, GStreamer decodes with
   the computer's hardware decoders first (VA-API, NVIDIA, which come with
-  the system's licensed drivers). FFmpeg's software decoders in gst-libav
+  the system's licensed drivers), VA-API before NVIDIA's NVDEC, whose start
+  alone (a CUDA context per video) cost HEVC its 300 ms. FFmpeg's software decoders in gst-libav
   are used only when none can. The .deb and .rpm packages depend on the
   system's GStreamer plugins; the AppImage carries its own, dynamically
   linked, with their LGPL and GPL notices (Settings, About, Licences, and
