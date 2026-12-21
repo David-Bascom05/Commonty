@@ -316,6 +316,15 @@ impl Stage {
         })
     }
 
+    // the stored file whose identity a place holds now: its own, or one
+    // renamed there
+    fn stored_file(&self, tree: &Tree, s: &Spot) -> Option<Spot> {
+        match self.current(tree, s)? {
+            Local::File { origin: Some((o, _)), .. } if stored(tree, &o).is_some_and(|n| n.kind == Kind::File) => Some(o),
+            _ => None,
+        }
+    }
+
     fn put(&mut self, s: Spot, local: Local, by: &str, now: u64) {
         self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None });
     }
@@ -403,6 +412,20 @@ impl Stage {
             may_remove(tree, &a)?;
         }
         let cur = self.current(tree, &a).ok_or(Refused::NotFound)?;
+        // a move into another root, or onto a name that never leaves this
+        // device, takes the file out of where it was: a deletion there, for
+        // the mass-change guard as any other
+        if !copy_only && (a.root != b.root || litter(b.name(), false)) {
+            let files = match cur {
+                Local::Folder { .. } => self.inside(tree, &a),
+                _ => vec![a.clone()],
+            };
+            for f in files {
+                if self.stored_file(tree, &f).is_some() {
+                    self.guard.deleted(program, now);
+                }
+            }
+        }
         match cur {
             Local::Gone { .. } => return Err(Refused::NotFound),
             Local::Folder { origin } => {
@@ -447,8 +470,15 @@ impl Stage {
         }
         gone.push((s, matches!(cur, Local::Folder { .. })));
         for (c, folder) in gone {
-            if !folder && stored(tree, &c).is_some() {
-                self.guard.deleted(program, now);
+            if !folder {
+                if let Some(o) = self.stored_file(tree, &c) {
+                    self.guard.deleted(program, now);
+                    // a stored file renamed here and deleted: its deletion
+                    // is this program's, held with the rest
+                    if let Some(e) = self.overlay.get_mut(&o).filter(|e| matches!(e.local, Local::Gone { .. })) {
+                        e.by = program.to_string();
+                    }
+                }
             }
             self.put(c, Local::Gone { folder }, program, now);
         }
@@ -507,6 +537,11 @@ impl Stage {
                     out.push(one(Op::Rename { from: o.clone(), to: p.clone(), over: replaced(p), then: *stage }, vec![p.clone(), o.clone()]));
                 }
                 Local::File { stage, origin: Some((o, _)) } => {
+                    // half of a move into another root waits as its deletion does
+                    let moving = self.overlay.get(o).is_some_and(|x| matches!(x.local, Local::Gone { .. }));
+                    if moving && e.at + SETTLE_DELETE > now {
+                        continue;
+                    }
                     out.push(one(Op::Copy { from: o.clone(), to: p.clone(), then: *stage }, vec![p.clone()]));
                 }
                 Local::File { stage: Some(stage), origin: None } => {
@@ -588,7 +623,9 @@ impl Stage {
         let plan = self.plan(tree, now);
         let mut restored = 0;
         for p in plan {
-            if matches!(p.op, Op::Delete { .. }) && self.guard.holding(&p.by) {
+            // a held program's deletions wait, however they were staged, and
+            // so do its copies into another root (each half of a move)
+            if matches!(p.op, Op::Delete { .. } | Op::Copy { .. }) && self.guard.holding(&p.by) {
                 continue;
             }
             if !writable(tree, p.op.root()) {
@@ -656,6 +693,16 @@ impl Stage {
             .collect();
         for s in &back {
             self.overlay.remove(s);
+        }
+        // and where they were moved to, into another root or onto litter
+        let moved: Vec<Spot> = self
+            .overlay
+            .iter()
+            .filter(|(_, p)| p.by == program && matches!(&p.local, Local::File { origin: Some((o, _)), .. } if back.contains(o)))
+            .map(|(s, _)| s.clone())
+            .collect();
+        for s in moved {
+            self.overlay.remove(&s);
         }
         let committed = self.guard.put_back(program);
         let mut out = back;

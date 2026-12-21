@@ -1653,11 +1653,13 @@ dependencies = [
  "blake3",
  "commonty-accounts-core",
  "commonty-photos-core",
+ "commonty-storage",
  "commonty-storage-core",
  "hex",
  "proptest",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

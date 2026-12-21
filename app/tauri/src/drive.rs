@@ -1,8 +1,9 @@
 //! The Files drive in the app (docs/design/files-drive.md). Built so far:
-//! the Files screen's "Keep on this device" and what is kept, on the drive
-//! core's pins, kept sealed in this device's folder with a key sealed to
-//! the device key; and the budget, "Keep recently opened files". The
-//! folder in the system's file manager comes with each system's layer.
+//! "Keep on this device" and what is kept, on the drive core's pins, kept
+//! sealed in this device's folder with a key sealed to the device key; and
+//! the budget, "Keep recently opened files". No page asks yet (the screens
+//! wait for David's mockup); the folder in the system's file manager comes
+//! with each system's layer.
 use crate::device::Device;
 use commonty_drive::cache::{default_budget, Cache, Pins, Room, MB};
 use commonty_drive::names::System;
@@ -108,18 +109,15 @@ pub(crate) fn recap(device: &Device) {
     }
 }
 
-/// A storage listing as the drive's tree takes it
-pub(crate) fn file(l: commonty_storage::client::Listed) -> File {
-    File { path: l.name.into_bytes(), version: Some(l.version), size: l.size, time: l.time, conflict: l.conflict }
-}
-
 // the tree of the space the Files screen shows
 fn tree(device: &Device) -> Result<(Tree, Option<String>), String> {
     let sys = System::here();
     match device.settings().space {
         None => {
-            let files = device.with_client(|c| Ok(c.list().into_iter().map(file).collect()))?;
-            Ok((tree::build(&Sources { files, ..Default::default() }, sys), None))
+            let (files, folders) = device.with_client(|c| {
+                Ok((c.list().into_iter().map(commonty_drive::client::file).collect(), c.folders().into_iter().map(String::into_bytes).collect()))
+            })?;
+            Ok((tree::build(&Sources { files, folders, ..Default::default() }, sys), None))
         }
         Some(record) => {
             let files = device

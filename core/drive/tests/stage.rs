@@ -289,6 +289,63 @@ fn threat_ransomware_slow_start_put_back_restores_committed() {
     assert!(store.bytes(&Spot::own("f/0259.doc")).is_none());
 }
 
+// threat: ransomware deletes by renaming. 300 renames onto names that
+// never leave the device, or out into another root, stop and ask like
+// deletions; "Put them back" restores them and nothing reaches storage
+#[test]
+fn threat_ransomware_renames_onto_litter_or_out_are_deletions() {
+    for out in [false, true] {
+        let mut store = MemStore::default();
+        for i in 0..300 {
+            store.seed(&Spot::own(&format!("f/{i:04}.doc")), b"x");
+        }
+        let t = tree_of(&store, Some(Rung::Write), None);
+        let mut s = Stage::new();
+        for i in 0..300u64 {
+            let to = if out { Target::Store(Spot::space(ACME, &format!("{i:04}.doc"))) } else { own(&format!("f/~${i:04}.doc")) };
+            s.record(&t, Event::Renamed { from: own(&format!("f/{i:04}.doc")), to }, "evil.exe", T0 + i / 5).unwrap();
+            s.commit(&t, &mut store, T0 + i / 5);
+        }
+        let r = s.commit(&t, &mut store, T0 + 120);
+        assert_eq!(r.questions.len(), 1, "out: {out}");
+        assert!(store.calls.is_empty(), "out: {out}: {:?}", store.calls.first());
+        assert_eq!(s.answer(&t, "evil.exe", false, T0 + 130).len(), 300);
+        assert!(s.is_empty(), "the moves are undone too");
+        s.commit(&t, &mut store, T0 + 500);
+        assert!(store.calls.is_empty());
+        assert_eq!(store.files.len(), 300);
+    }
+}
+
+// renamed, then deleted under the new name: the deletion of the stored
+// file still counts, and is held
+#[test]
+fn threat_ransomware_rename_then_delete_counts() {
+    let (mut store, t) = seeded(300);
+    let mut s = Stage::new();
+    for i in 0..300u64 {
+        s.record(&t, renamed(&format!("f/{i:04}.doc"), &format!("f/{i:04}.x")), "evil.exe", T0).unwrap();
+        s.record(&t, deleted(&format!("f/{i:04}.x")), "evil.exe", T0).unwrap();
+    }
+    let r = s.commit(&t, &mut store, T0 + SETTLE_DELETE);
+    assert_eq!(r.questions.len(), 1);
+    assert_eq!(store.deletions(), 0);
+}
+
+// ordinary renames, editors' saves by rename among them, do not trip it
+#[test]
+fn ordinary_renames_are_not_deletions() {
+    let (mut store, t) = seeded(300);
+    let mut s = Stage::new();
+    for i in 0..300u64 {
+        s.record(&t, renamed(&format!("f/{i:04}.doc"), &format!("f/{i:04} final.doc")), "explorer", T0).unwrap();
+    }
+    let r = s.commit(&t, &mut store, T0 + SETTLE);
+    assert!(r.questions.is_empty());
+    assert_eq!(r.committed.len(), 300);
+    assert_eq!(store.deletions(), 0);
+}
+
 // rewrites go on, history keeps the old versions, and they are reported
 #[test]
 fn mass_rewrites_go_on_and_are_reported() {

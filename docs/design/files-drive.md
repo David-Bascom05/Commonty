@@ -731,4 +731,72 @@ Built:
     across a quit), core/photos/core/tests/range.rs and the Lepton test
     (property tests against the original's bytes).
 
-Not yet: steps 2 to 7.
+- Step 2, the drive core (`core/drive`), with no system calls of its own
+  and tested the same on every system:
+  - `tree`: the folder from the catalog's listing and folder entries, the
+    spaces' listings and the Photos records (the person's own library, not
+    hidden, not in Trash), with the Files screen's own filter
+    (`tree::shows`, which the app's Files listing now uses too). A space's
+    folder read only at Read and Comment, and fixed; an own folder with a
+    space's name shown as "<name> (mine)"; same-named photos as
+    "IMG_0001 (3fa2).JPG", the first taken keeping the name; the date taken
+    as both times, and each photo's metadata on its node. Swapped in whole
+    (`Shared`): a listing takes the pointer only.
+  - `names`: each system's rules (Windows' forbidden characters to their
+    full-width forms, trailing dots and spaces, reserved names; 255 UTF-16
+    units on Windows and macOS, 255 bytes on Linux and Android, shortened
+    with a short hash; names not UTF-8 marked and read only), clashes
+    settled with "(2)" in stored order, every shown name mapped back
+    through its folder; climbing parts refused when the tree is built.
+  - `diff`: what to tell the system, in batches: deletions deepest first,
+    then changes, then creations shallowest first.
+  - `cache`: least recently opened first within the budget, or while the
+    disk has under a tenth free; never a pinned, unsaved or open file; the
+    budget shared with the other recent caches (`set_others`), pinned files
+    counting against neither; a pin that does not fit says how much is
+    pinned and free; a pinned folder pins what comes later; what leaves the
+    tree leaves the device, pinned or not; the lock's plan on Windows and
+    macOS and the pins to put back at the unlock.
+  - `stage`: changes recorded as the platform layer sees them, committed
+    from their net effect once the folder is quiet (2 s): saves on the
+    version they began from, renames and folder renames as one change, an
+    editor's save by a temporary file (LibreOffice, vim, Word) as a new
+    version of the original, cross-space moves as a copy and a delete (a
+    copy only out of a read-only space). Litter stays on this device; links
+    are refused; every write in a Read or Comment space is refused, at
+    recording and again before any call.
+  - `store` and `client`: the `DriveStore` trait, on the storage client for
+    the person's own files (`put_reader_on`, `rename_on`, `rename_folder`,
+    `make_folder`, `delete_folder`, `restore`); `MemStore` with storage's
+    rules for the tests.
+  - `photos`: each edit in the Photos folder as the one library change in
+    the table above; none deletes bytes.
+  - `guard`: over 200 deletions or rewrites by one program in five minutes
+    holds its deletions and asks; deletions wait 60 s before committing, so
+    a fast burst is held whole, and those committed before the question are
+    restored by "Put them back"; rewrites go on and are reported.
+  - The app keeps the settings ("Files in the file manager", on by default;
+    "Keep recently opened files", 5 GB or a tenth of the disk until
+    changed) and the pins, sealed in the device's folder (`drive/pins`,
+    under a key sealed to the device key), held while unlocked and dropped
+    at the lock; the `drive` command answers what is kept and "Keep on this
+    device". No screen uses them yet: the pages wait for David's mockup.
+  - Tests: core/drive/tests (the tree against the Files screen's filter,
+    spaces and Photos; names reversible with hostile names, a property
+    test; differences applied and any order of signals, property tests;
+    eviction against pins, a property test; the editors' saves; conflicts
+    on an old version; read-only spaces; mass deletions held and put back;
+    the Photos edits; the same plans on the real client; listing 10,000
+    files under 100 ms and the Photos folder of 50,000 under 500 ms with
+    nothing asked of storage).
+
+Not yet:
+
+- Settings, This device and the Files screen's controls (after David's
+  mockup); a space's files committed through its own storage (they wait in
+  the staging); a copy within one store reads and saves the bytes again.
+- The staging's sealed files and the drive's worker, with the first
+  system's layer; the switch and the budget take effect there.
+- macOS compares names without Unicode normalization; two names APFS takes
+  for one only by their normalization are not told apart yet.
+- Steps 3 to 7.
