@@ -19,6 +19,8 @@ pub enum Error {
     Corrupt(String),
     NoSuchBlock,
     Refused(String),
+    // an update whose earlier changes have not arrived
+    Waiting,
 }
 
 impl std::fmt::Display for Error {
@@ -172,11 +174,24 @@ impl Doc {
 
     // whether an update would add pages, blocks of type page, or rows: asked
     // of a guest's update, on a copy, before the real import (T19)
+    // Judged by the operations the update carries, not by counts after it, so
+    // a page made and deleted in the same update is still a creation
     pub fn would_create(&self, bytes: &[u8]) -> Result<bool, Error> {
+        if bytes.len() > MAX_UPDATE {
+            return Err(Error::TooLarge);
+        }
         let f = self.doc.fork();
-        let before = count_creations(&f);
-        f.import(bytes).map_err(corrupt)?;
-        Ok(count_creations(&f) > before)
+        let before = f.oplog_vv();
+        let st = f.import(bytes).map_err(corrupt)?;
+        // changes it depends on are not here yet: nothing can be said until
+        // they are, so the caller holds the update and asks again
+        if st.pending.is_some() {
+            return Err(Error::Waiting);
+        }
+        let after = f.oplog_vv();
+        let ops = f.export_json_updates(&before, &after).map_err(corrupt)?;
+        let ops = serde_json::to_value(&ops).map_err(corrupt)?;
+        Ok(ops["changes"].as_array().into_iter().flatten().flat_map(|c| c["ops"].as_array().into_iter().flatten()).any(creates))
     }
 
     // whether the last import left changes waiting for ones not yet here
@@ -209,7 +224,7 @@ impl Doc {
     pub fn state_hash(&self) -> [u8; 32] {
         self.commit();
         let v = canonical(&self.doc.get_deep_value());
-        *blake3::derive_key("commonty pages state v1", serde_json::to_string(&v).unwrap().as_bytes()).as_ref()
+        blake3::derive_key("commonty pages state v1", serde_json::to_string(&v).unwrap().as_bytes())
     }
 
     pub fn json(&self) -> serde_json::Value {
@@ -286,7 +301,10 @@ impl Doc {
 
     pub fn set_block_prop(&mut self, id: &str, key: &str, value: &serde_json::Value) -> Result<(), Error> {
         let meta = self.block_meta(id)?;
-        let props = meta.get_or_create_container("props", LoroMap::new()).map_err(corrupt)?;
+        let props = match meta.get("props") {
+            Some(ValueOrContainer::Container(Container::Map(m))) => m,
+            _ => meta.insert_container("props", LoroMap::new()).map_err(corrupt)?,
+        };
         props.insert(key, json_to_loro(value)).map_err(corrupt)?;
         self.commit();
         Ok(())
@@ -522,26 +540,17 @@ impl Doc {
     }
 }
 
-fn count_creations(d: &LoroDoc) -> usize {
-    let alive = |t: LoroTree| t.nodes().into_iter().filter(|n| !t.is_node_deleted(n).unwrap_or(true)).count();
-    let rows = match d.get_map("rows").get_value() {
-        LoroValue::Map(m) => m.len(),
-        _ => 0,
-    };
-    let page_blocks = {
-        let t = d.get_tree("blocks");
-        t.nodes()
-            .into_iter()
-            .filter(|n| !t.is_node_deleted(n).unwrap_or(true))
-            .filter(|n| {
-                t.get_meta(*n).ok().and_then(|m| m.get("type")).is_some_and(|v| match v {
-                    ValueOrContainer::Value(LoroValue::String(s)) => s.as_str() == "page" || s.as_str() == "database",
-                    _ => false,
-                })
-            })
-            .count()
-    };
-    alive(d.get_tree("pages")) + rows + page_blocks
+// one operation of an update, as Loro writes it in JSON: a page in the
+// sidebar, a row, a place in the row order, or a block made a page or database
+fn creates(op: &serde_json::Value) -> bool {
+    let c = op["container"].as_str().unwrap_or("");
+    let content = &op["content"];
+    let kind = content["type"].as_str().unwrap_or("");
+    let root = |name: &str| c.starts_with(&format!("cid:root-{name}:"));
+    (root("pages") && kind == "create")
+        || (root("rows") && kind == "insert")
+        || (root("order") && kind == "insert")
+        || (kind == "insert" && content["key"] == "type" && matches!(content["value"].as_str(), Some("page" | "database")))
 }
 
 fn census(t: &LoroTree) -> (usize, usize) {

@@ -90,6 +90,23 @@ fn the_worst_formulas_stop_within_their_bounds() {
     assert!(matches!(run(&doubling, &[]), Err(Error::TooBig) | Err(Error::OutOfSteps) | Err(Error::TooLong)));
 }
 
+// T17: text never grows past MAX_TEXT, whichever function builds it
+#[test]
+fn text_stops_at_its_limit_before_it_is_built() {
+    let big = t(&"a".repeat(MAX_TEXT / 2));
+    let row = [("Big", big.clone()), ("Many", Value::List(vec![big.clone(); 5_000]))];
+    assert_eq!(run(r#"replace(prop("Big"), "a", "aaaa")"#, &row), Err(Error::TooBig));
+    assert_eq!(run(r#"replace(prop("Big"), "", "xx")"#, &row), Err(Error::TooBig));
+    assert!(matches!(run(r#"replace(prop("Big"), "a", "b")"#, &row), Ok(Value::Text(s)) if s.len() == MAX_TEXT / 2));
+    assert_eq!(run(r#"join(prop("Many"), "-")"#, &row), Err(Error::TooBig));
+    assert_eq!(run(r#"length(prop("Many") + "")"#, &row), Err(Error::TooBig));
+    assert_eq!(run(r#"concat(prop("Big"), prop("Big"), "x")"#, &row), Err(Error::TooBig));
+    // ΐ upper-cases to three letters, three times as long
+    let sharp = [("S", t(&"ΐ".repeat(MAX_TEXT / 4)))];
+    assert_eq!(run(r#"upper(prop("S"))"#, &sharp), Err(Error::TooBig));
+    assert!(text_of(&row[1].1).len() <= MAX_TEXT);
+}
+
 proptest! {
     // the parser and evaluator take any text without panicking
     #[test]

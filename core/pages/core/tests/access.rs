@@ -96,6 +96,26 @@ fn guests_edit_what_is_shared_with_them_and_create_nothing() {
     }
 }
 
+// restricting keeps people only by the rules of sharing: never above the
+// restricter's level, a guest at most edit, and nothing changes when one fails
+#[test]
+fn restricting_keeps_people_only_by_the_rules_of_sharing() {
+    let mut t = family();
+    t.grant(&b(2), &w(1), g(6, Kind::Person, Level::Full)).unwrap();
+    let before = t.clone();
+    assert_eq!(t.restrict(&b(2), &w(6), &[g(8, Kind::Guest, Level::Full)]), Err(Refused::GuestAboveEdit));
+    assert_eq!(t, before);
+    let mut t2 = family();
+    t2.add(Boundary { id: b(5), parent: None, inherit: true, owner: w(1), grants: vec![g(9, Kind::Person, Level::Full)] }).unwrap();
+    t2.add(Boundary { id: b(6), parent: Some(b(5)), inherit: true, owner: w(1), grants: vec![] }).unwrap();
+    // Full is the top level, so "above" can only be tried through a guest; a
+    // commenter cannot restrict at all
+    t2.grant(&b(6), &w(9), g(10, Kind::Person, Level::Comment)).unwrap();
+    assert_eq!(t2.restrict(&b(6), &w(10), &[]), Err(Refused::NotFull));
+    t.restrict(&b(2), &w(6), &[g(8, Kind::Guest, Level::Edit)]).unwrap();
+    assert_eq!(t.reach(&b(2), &w(8)), Some(Level::Edit));
+}
+
 #[test]
 fn a_boundary_cannot_be_its_own_ancestor() {
     let mut t = family();

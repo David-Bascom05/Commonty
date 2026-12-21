@@ -138,7 +138,7 @@ impl Boundaries {
                 return Some(Level::Full);
             }
             for g in &b.grants {
-                if &g.who == who && best.map_or(true, |x| g.level > x) {
+                if &g.who == who && best.is_none_or(|x| g.level > x) {
                     best = Some(g.level);
                 }
             }
@@ -219,12 +219,7 @@ impl Boundaries {
         if !allows(Some(mine), self.kind_of(id, by), Action::Share) {
             return Err(Refused::NotFull);
         }
-        if g.level > mine {
-            return Err(Refused::AboveOwnLevel);
-        }
-        if g.kind == Kind::Guest && g.level > Level::Edit {
-            return Err(Refused::GuestAboveEdit);
-        }
+        check_grant(mine, &g)?;
         let b = self.all.get_mut(id).ok_or(Refused::NoSuchBoundary)?;
         b.grants.retain(|x| x.who != g.who);
         b.grants.push(g);
@@ -252,6 +247,10 @@ impl Boundaries {
         if !allows(mine, self.kind_of(id, by), Action::Restrict) {
             return Err(Refused::NotFull);
         }
+        // each kept grant meets the same rules as a new one, all before any change
+        for g in keep {
+            check_grant(mine.unwrap_or(Level::View), g)?;
+        }
         let b = self.all.get_mut(id).ok_or(Refused::NoSuchBoundary)?;
         b.inherit = false;
         for g in keep {
@@ -263,4 +262,14 @@ impl Boundaries {
         }
         Ok(())
     }
+}
+
+fn check_grant(mine: Level, g: &Grant) -> Result<(), Refused> {
+    if g.level > mine {
+        return Err(Refused::AboveOwnLevel);
+    }
+    if g.kind == Kind::Guest && g.level > Level::Edit {
+        return Err(Refused::GuestAboveEdit);
+    }
+    Ok(())
 }
