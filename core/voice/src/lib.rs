@@ -1,0 +1,19 @@
+//! Dictation (docs/design/dictation.md): everything between the microphone
+//! (or a decoded file) and the text, with no system calls of its own. The
+//! platform layers in the app capture audio and type the result; engines
+//! run through `commonty-ai`.
+
+pub mod audio;
+pub mod claims;
+pub mod cleanup;
+pub mod commands;
+pub mod history;
+pub mod library;
+pub mod meeting;
+pub mod pipeline;
+pub mod session;
+pub mod settings;
+pub mod spoken;
+pub mod text;
+pub mod transcript;
+pub mod vocab;

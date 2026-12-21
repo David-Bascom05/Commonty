@@ -17,6 +17,8 @@ members = [
     "core/transport",
     "core/transport/testing",
     "core/feed",
+    "core/ai/runtime",
+    "core/voice",
     "core/network",
     "core/network/testing",
     "core/accounts/core",
@@ -52,7 +54,6 @@ members = [
     "app/authn",
     "app/tauri",
     "app/agent",
-    "core/ai/runtime",
     "core/ai/core",
 ]
 # the proofs' toy crates, each its own workspace

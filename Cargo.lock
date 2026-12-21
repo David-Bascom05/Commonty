@@ -1340,22 +1340,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-ai"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "commonty-ai-runtime",
- "ed25519-dalek 2.2.0",
- "getrandom 0.2.17",
- "hex",
- "p256 0.14.0",
- "proptest",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "commonty-ai-runtime"
 version = "0.1.0"
 dependencies = [
@@ -1366,13 +1350,13 @@ dependencies = [
  "sha2 0.10.9",
  "ssh-key",
  "tempfile",
+ "ureq",
 ]
 
 [[package]]
 name = "commonty-app"
 version = "0.13.0"
 dependencies = [
- "axum",
  "base64 0.22.1",
  "blake3",
  "block2",
@@ -1382,7 +1366,6 @@ dependencies = [
  "commonty-accounts-keys",
  "commonty-accounts-worker",
  "commonty-agent",
- "commonty-ai",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
@@ -2144,6 +2127,16 @@ dependencies = [
 [[package]]
 name = "commonty-updates-core"
 version = "0.1.0"
+
+[[package]]
+name = "commonty-voice"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai-runtime",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
 
 [[package]]
 name = "concurrent-queue"

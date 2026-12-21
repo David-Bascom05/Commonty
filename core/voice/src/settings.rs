@@ -1,0 +1,142 @@
+//! Dictation's settings (dictation.md, Vocabulary and corrections): the
+//! account's, synced and sealed in `o/<member>/.commonty/dictation/`, and
+//! each device's own.
+
+use serde::{Deserialize, Serialize};
+
+use crate::claims::Auto;
+use crate::history::Retention;
+use crate::pipeline::Mode;
+
+/// Where the account's dictation files live in the member's own space.
+pub const DIR: &str = ".commonty/dictation";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppMode {
+    /// The app's name as the system reports it ("Thunderbird").
+    pub app: String,
+    pub mode: Mode,
+    /// Never dictate into this app (password managers).
+    #[serde(default)]
+    pub never: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Account {
+    pub clean_up: bool,
+    pub history: Retention,
+    pub recordings: Auto,
+    pub subtitles_for_movies: bool,
+    pub modes: Vec<AppMode>,
+    /// Seconds since the epoch of the last change; the later file wins.
+    pub edited: u64,
+}
+
+const NEVER: &[&str] = &["KeePassXC", "1Password", "Bitwarden", "KeePass", "Enpass", "Keychain Access"];
+
+impl Default for Account {
+    fn default() -> Self {
+        Account {
+            clean_up: true,
+            history: Retention::Month,
+            recordings: Auto::Off,
+            subtitles_for_movies: false,
+            modes: NEVER.iter().map(|a| AppMode { app: a.to_string(), mode: Mode::Raw, never: true }).collect(),
+            edited: 0,
+        }
+    }
+}
+
+impl Account {
+    /// The mode for an app, and whether to dictate there at all.
+    pub fn mode_for(&self, app: Option<&str>) -> Option<Mode> {
+        let default = if self.clean_up { Mode::Clean } else { Mode::Raw };
+        let Some(app) = app else { return Some(default) };
+        match self.modes.iter().find(|m| m.app.eq_ignore_ascii_case(app)) {
+            Some(m) if m.never => None,
+            Some(m) => Some(m.mode),
+            None => Some(default),
+        }
+    }
+
+    /// The later of two conflicting copies.
+    pub fn merge(self, other: Account) -> Account {
+        if other.edited > self.edited {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Script {
+    #[default]
+    Simplified,
+    Traditional,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Device {
+    /// Empty: detect. One: forced. Several: detection narrowed to them.
+    pub languages: Vec<String>,
+    pub chinese: Script,
+    pub hotkey: String,
+    pub command_hotkey: String,
+    /// Let the member's other devices use this one (computers: on).
+    pub helper: bool,
+}
+
+impl Device {
+    pub fn defaults(phone: bool, mac: bool) -> Device {
+        Device {
+            languages: Vec::new(),
+            chinese: Script::Simplified,
+            hotkey: if mac { "Fn".into() } else { "Ctrl+Alt+Space".into() },
+            command_hotkey: if mac { "Fn+Shift".into() } else { "Ctrl+Alt+Shift+Space".into() },
+            helper: !phone,
+        }
+    }
+}
+
+impl Default for Device {
+    fn default() -> Self {
+        Device::defaults(false, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_managers_are_never_dictated_into() {
+        let a = Account::default();
+        assert_eq!(a.mode_for(Some("keepassxc")), None);
+        assert_eq!(a.mode_for(Some("Firefox")), Some(Mode::Clean));
+        assert_eq!(a.mode_for(None), Some(Mode::Clean));
+        let raw = Account { clean_up: false, ..Account::default() };
+        assert_eq!(raw.mode_for(Some("Firefox")), Some(Mode::Raw));
+    }
+
+    #[test]
+    fn later_settings_win_and_old_files_still_read() {
+        let a = Account { edited: 5, history: Retention::Week, ..Account::default() };
+        let b = Account { edited: 9, history: Retention::Year, ..Account::default() };
+        assert_eq!(a.clone().merge(b.clone()).history, Retention::Year);
+        assert_eq!(b.merge(a).history, Retention::Year);
+        let partial: Account = serde_json::from_str(r#"{"clean_up":false}"#).unwrap();
+        assert_eq!(partial.history, Retention::Month);
+        assert!(!partial.clean_up);
+    }
+
+    #[test]
+    fn phones_are_not_helpers_by_default() {
+        assert!(!Device::defaults(true, false).helper);
+        assert!(Device::defaults(false, true).helper);
+        assert_eq!(Device::defaults(false, true).hotkey, "Fn");
+    }
+}

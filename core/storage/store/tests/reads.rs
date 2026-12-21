@@ -1,0 +1,245 @@
+// Reading on the device (docs/design/storage.md, Reading on the device):
+// read copies, small state kept on the device, and reads that ask one box.
+// Each test is the code side of a threat in that section's table; the Lean
+// side is proofs/model/Storage/LocalRead.lean and OneBox.lean.
+use commonty_storage::boxes::MemStore;
+use commonty_storage::client::{Client, KEEP_FILE_MAX, KEEP_TOTAL_MAX};
+use commonty_storage::keys::Keys;
+use commonty_storage::stripe::piece_name;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use tempfile::TempDir;
+
+static ROOTS: std::sync::Mutex<Vec<([u8; 32], Keys)>> = std::sync::Mutex::new(Vec::new());
+
+struct World {
+    _dir: TempDir,
+    c: Client,
+    boxes: Vec<Arc<MemStore>>,
+}
+
+fn data(len: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut out = Vec::with_capacity(len + 8);
+    while out.len() < len {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    out.truncate(len);
+    out
+}
+
+fn attach(c: &mut Client, boxes: &[Arc<MemStore>]) {
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(100 + i as u64, &format!("region{}", i % 3), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+}
+
+fn world(n: usize) -> World {
+    let dir = TempDir::new().unwrap();
+    let (mut c, rk) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    ROOTS.lock().unwrap().push((c.owner(), Keys::from_recovery(&rk).unwrap()));
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<MemStore>> = (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
+    attach(&mut c, &boxes);
+    World { _dir: dir, c, boxes }
+}
+
+// a second device of the same owner with nothing cached: its reads go to
+// the boxes until something is kept
+fn reader(w: &mut World) -> (TempDir, Client) {
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    let master = {
+        let roots = ROOTS.lock().unwrap();
+        *roots.iter().find(|(o, _)| *o == w.c.owner()).unwrap().1.master()
+    };
+    let dir = TempDir::new().unwrap();
+    let mut c = Client::create(&dir.path().join("dev"), "reader", Keys::from_master(master)).unwrap();
+    c.clock = w.c.clock;
+    attach(&mut c, &w.boxes);
+    c.sync().unwrap();
+    c.keep_prefixes = vec![".commonty/".into()];
+    (dir, c)
+}
+
+fn reads(w: &World) -> Vec<u64> {
+    w.boxes.iter().map(|b| b.reads.load(Ordering::SeqCst)).collect()
+}
+
+fn zero(w: &World) {
+    for b in &w.boxes {
+        b.reads.store(0, Ordering::SeqCst);
+    }
+}
+
+fn offline(w: &World, on: bool) {
+    for b in &w.boxes {
+        b.offline.store(on, Ordering::SeqCst);
+    }
+}
+
+// The model's `view_monotone`/`read_not_older`: a read copy holds exactly the
+// client as it was, a later change of the client is not in it, and it can
+// never write: it is a snapshot, not a second writer.
+#[test]
+fn read_copy_is_the_client_as_it_was_and_writes_nothing() {
+    let mut w = world(3);
+    w.c.put("a", b"one").unwrap();
+    w.c.save().unwrap();
+    let mut copy = w.c.read_copy();
+    assert!(copy.is_copy());
+    assert!(w.c.cat.is_shared(), "the copy shares the catalog, it is not copied up front");
+    assert_eq!(copy.get("a").unwrap(), b"one");
+    w.c.put("a", b"two").unwrap();
+    w.c.put("b", b"new").unwrap();
+    assert!(!w.c.cat.is_shared(), "the client's change copied the catalog away from the copy");
+    assert_eq!(copy.get("a").unwrap(), b"one", "the copy is the client as it was");
+    assert!(copy.get("b").is_err());
+    assert_eq!(w.c.get("a").unwrap(), b"two");
+    assert!(copy.save().is_err(), "a read copy saves nothing");
+    assert!(copy.publish().is_err(), "a read copy tells the boxes nothing");
+    // a copy made after the change has it: copies only move forward
+    let newer = w.c.read_copy();
+    assert_eq!(newer.get("a").unwrap(), b"two");
+    assert_eq!(newer.get("b").unwrap(), b"new");
+}
+
+// Local first: a small state file read once is read again with every box
+// away; a file outside the named folders, or too large, is not kept.
+#[test]
+fn kept_small_files_are_read_from_the_device() {
+    let mut w = world(3);
+    w.c.put(".commonty/agent/x", b"7").unwrap();
+    w.c.put("docs/note.txt", b"a library file").unwrap();
+    let big = data(KEEP_FILE_MAX as usize + 1, 3);
+    w.c.put(".commonty/big", &big).unwrap();
+    let (_d, r) = reader(&mut w);
+    let missing = r.kept_missing();
+    assert!(missing.contains(&".commonty/agent/x".to_string()), "{missing:?}");
+    assert!(!missing.iter().any(|m| m == "docs/note.txt" || m == ".commonty/big"), "{missing:?}");
+    assert_eq!(r.get(".commonty/agent/x").unwrap(), b"7");
+    assert_eq!(r.get("docs/note.txt").unwrap(), b"a library file");
+    assert_eq!(r.get(".commonty/big").unwrap(), big);
+    assert!(r.kept_missing().is_empty());
+    offline(&w, true);
+    zero(&w);
+    assert_eq!(r.get(".commonty/agent/x").unwrap(), b"7", "read from the device");
+    assert!(r.get("docs/note.txt").is_err(), "a library file is never kept");
+    assert!(r.get(".commonty/big").is_err(), "a large file is never kept");
+}
+
+// A kept chunk is checked like any chunk from a box: changed bytes are
+// refused and read again, never returned.
+#[test]
+fn kept_chunk_tampered_is_refused() {
+    let mut w = world(3);
+    w.c.put(".commonty/apps", b"photos,movies").unwrap();
+    let (d, r) = reader(&mut w);
+    assert_eq!(r.get(".commonty/apps").unwrap(), b"photos,movies");
+    let kept: Vec<_> = std::fs::read_dir(d.path().join("dev/keep")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(kept.len(), 1);
+    let mut b = std::fs::read(&kept[0]).unwrap();
+    let last = b.len() - 1;
+    b[last] ^= 1;
+    std::fs::write(&kept[0], &b).unwrap();
+    offline(&w, true);
+    assert!(r.get(".commonty/apps").is_err(), "a changed kept chunk is never returned");
+    offline(&w, false);
+    assert_eq!(r.get(".commonty/apps").unwrap(), b"photos,movies", "read again from the boxes");
+    offline(&w, true);
+    assert_eq!(r.get(".commonty/apps").unwrap(), b"photos,movies", "and kept again");
+}
+
+// Kept state is bounded: past KEEP_TOTAL_MAX the least recently read go.
+#[test]
+fn keep_is_small_state_only() {
+    let mut w = world(3);
+    let n = (KEEP_TOTAL_MAX / KEEP_FILE_MAX) as usize + 2;
+    for i in 0..n {
+        w.c.put(&format!(".commonty/s{i}"), &data(KEEP_FILE_MAX as usize - 64, i as u64)).unwrap();
+    }
+    let (d, r) = reader(&mut w);
+    for i in 0..n {
+        r.get(&format!(".commonty/s{i}")).unwrap();
+    }
+    let held: u64 = std::fs::read_dir(d.path().join("dev/keep")).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
+    assert!(held <= KEEP_TOTAL_MAX, "{held} kept");
+    assert!(held > 0);
+}
+
+// One box a piece: a file read on a device with nothing cached asks, for
+// each piece it needs, one box (the nearest holder) and no other. The file
+// spans the bundle's k data pieces; the parity holder is never asked.
+#[test]
+fn one_box_read_asks_one_box() {
+    let mut w = world(3);
+    let file = data(200_000, 9);
+    w.c.put("docs/one.bin", &file).unwrap();
+    let (_d, r) = reader(&mut w);
+    let st = r.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let parity: Vec<u64> = st.holders.iter().filter(|h| h.piece >= st.k as u64).map(|h| h.place).collect();
+    zero(&w);
+    assert_eq!(r.get("docs/one.bin").unwrap(), file);
+    let asked = reads(&w).iter().filter(|n| **n > 0).count();
+    assert!(asked as u32 <= st.k, "boxes read: {:?}", reads(&w));
+    for p in parity {
+        assert_eq!(w.boxes[(p - 100) as usize].reads.load(Ordering::SeqCst), 0, "a parity holder was asked: {:?}", reads(&w));
+    }
+}
+
+// The box that holds the data piece is away: the read goes to the next box
+// and still returns the file (the model's `read_available`).
+#[test]
+fn one_box_falls_back_to_the_next() {
+    let mut w = world(3);
+    let file = data(200_000, 10);
+    w.c.put("docs/two.bin", &file).unwrap();
+    let (_d, r) = reader(&mut w);
+    zero(&w);
+    assert_eq!(r.get("docs/two.bin").unwrap(), file);
+    let first = reads(&w).iter().position(|n| *n > 0).unwrap();
+    let (_d2, r2) = reader(&mut w);
+    w.boxes[first].offline.store(true, Ordering::SeqCst);
+    assert_eq!(r2.get("docs/two.bin").unwrap(), file);
+}
+
+// The nearest box sends a changed piece: it is refused against the signed
+// fingerprints and the next is asked; the bytes returned are the file's
+// (the model's `read_verified`).
+#[test]
+fn one_box_bad_piece_falls_back() {
+    let mut w = world(3);
+    let file = data(200_000, 11);
+    w.c.put("docs/three.bin", &file).unwrap();
+    let (_d, r) = reader(&mut w);
+    zero(&w);
+    assert_eq!(r.get("docs/three.bin").unwrap(), file);
+    let first = reads(&w).iter().position(|n| *n > 0).unwrap();
+    let st = r.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let mut changed = 0;
+    for p in 0..st.n() as u32 {
+        if w.boxes[first].tamper(&piece_name(&st.bundle, st.k, st.m, p), 4096) {
+            changed += 1;
+        }
+    }
+    assert!(changed > 0);
+    let (_d2, r2) = reader(&mut w);
+    zero(&w);
+    assert_eq!(r2.get("docs/three.bin").unwrap(), file, "only checked bytes come back");
+    assert!(reads(&w).iter().enumerate().any(|(i, n)| i != first && *n > 0), "the next box was asked");
+}
+
+// Every box away: a read says so, quickly, and never returns wrong bytes.
+#[test]
+fn no_box_answers_is_an_error() {
+    let mut w = world(3);
+    w.c.put("docs/four.bin", &data(10_000, 12)).unwrap();
+    let (_d, r) = reader(&mut w);
+    offline(&w, true);
+    let began = std::time::Instant::now();
+    assert!(r.get("docs/four.bin").is_err());
+    assert!(began.elapsed().as_secs() < 5);
+}
