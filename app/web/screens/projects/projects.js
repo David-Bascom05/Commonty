@@ -234,7 +234,7 @@ function rowEl(r, depth, triage) {
   const st = statusOf(m, r.status);
   const labels = (r.labels ?? []).map((l) => m?.labels.find((x) => x.id === l)).filter(Boolean);
   const on = selected.has(r.id);
-  const row = el("div", { className: `pj-row${on ? " picked" : ""}${r.clash ? " clash" : ""}`, role: "row", tabIndex: -1, dataset: { id: r.id }, ariaSelected: String(on),
+  const row = el("div", { className: `pj-row${on ? " picked" : ""}${r.clash ? " clash" : ""}`, role: "row", tabIndex: -1, dataset: { id: r.id }, ariaSelected: String(on), title: `${r.key} ${r.title}`,
     onclick: (e) => {
       if (e.target.closest("button")) return;
       if (e.shiftKey || e.metaKey || e.ctrlKey) { toggle(r.id, e.shiftKey); return; }

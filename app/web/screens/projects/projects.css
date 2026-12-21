@@ -75,6 +75,7 @@
 
 /* the board */
 .pj-board { padding: var(--s4) var(--s6) var(--s10); overflow-x: auto; }
+.pj-board > .pj-cols, .pj-lane { width: max-content; min-width: 100%; }
 .pj-cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); gap: var(--s3); }
 .pj-colhead { display: flex; justify-content: space-between; padding: 4px var(--s2) var(--s2); font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .pj-colhead .n { font: 600 12px var(--mono); color: var(--ink-5); }
@@ -113,6 +114,7 @@
 .pj-keys dt { text-align: right; }
 .pj-keys dd { margin: 0; }
 .pj-keys kbd, .pj-branch span { font: 600 12px var(--mono); }
+.pj-branch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-keys kbd { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--bar); }
 
 /* one issue: the text the whole width but for its properties' column */
@@ -130,7 +132,7 @@
 .pj-back:hover { background: var(--picked); color: var(--navy); }
 .pj-crumb { font-family: var(--mono); }
 .pj-parent { border: 0; background: var(--grey-bg); color: var(--ink-3); border-radius: 6px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
-.pj-branch { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--paper); border-radius: var(--r-sm); padding: 3px 8px; cursor: pointer; color: var(--ink-3); }
+.pj-branch { margin-left: auto; max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--paper); border-radius: var(--r-sm); padding: 3px 8px; cursor: pointer; color: var(--ink-3); }
 .pj-issue-title { font: 700 24px var(--sans); color: var(--navy); border: 0; outline: none; padding: 4px 0; border-bottom: 1px solid transparent; }
 .pj-issue-title:focus { border-bottom-color: var(--line); }
 .pj-fields { display: flex; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) 0; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); }
@@ -197,24 +199,30 @@
 .pj-update p { flex-basis: 100%; margin: 0; white-space: pre-wrap; color: var(--ink-2); }
 
 .pj-tl { display: grid; grid-template-columns: 220px minmax(0, 1fr); padding: 0 0 var(--s10); }
-.pj-tl-names { border-right: 1px solid var(--line-soft); padding-top: 32px; }
+.pj-tl-names { border-right: 1px solid var(--line-soft); padding-top: 32px; min-width: 0; }
 .pj-tl-group, .pj-tl-grouprow { height: 32px; }
-.pj-tl-group { padding: 8px var(--s4); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-4); }
+.pj-tl-group { padding: 8px var(--s4); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-tl-name { display: block; width: 100%; height: 36px; padding: 0 var(--s4); border: 0; background: none; text-align: left; cursor: pointer; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pj-tl-name:hover { background: var(--bar); }
 .pj-tl-scroll { overflow-x: auto; }
-.pj-tl-body { position: relative; padding-top: 32px; min-height: 100%; }
-.pj-ruler { position: absolute; top: 0; left: 0; right: 0; height: 32px; border-bottom: 1px solid var(--line-soft); }
-.pj-month { position: absolute; top: 8px; font-size: 12px; color: var(--ink-4); padding-left: 6px; border-left: 1px solid var(--line-soft); height: 100vh; }
-.pj-today { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--amber); z-index: 1; }
-.pj-tl-row { position: relative; height: 36px; }
-.pj-tl-bar { position: absolute; top: 6px; height: 24px; border-radius: 7px; background: var(--picked); border: 1px solid var(--edge); overflow: hidden; cursor: grab; touch-action: none; display: flex; align-items: center; }
-.pj-tl-bar .fill { position: absolute; inset: 0 auto 0 0; background: rgba(29, 92, 66, .22); }
-.pj-tl-bar .label { position: relative; padding: 0 var(--s2); font-size: 12px; font-weight: 600; color: var(--navy); white-space: nowrap; }
+/* every part in the flow, nothing positioned: today is the body's own line */
+.pj-tl-body { min-height: 100%; background: linear-gradient(var(--amber), var(--amber)) no-repeat; background-size: 2px 100%; background-position: var(--today, -10px) 0; }
+.pj-ruler { display: flex; height: 32px; border-bottom: 1px solid var(--line-soft); }
+.pj-month { flex-shrink: 0; padding: 8px 0 0 6px; font-size: 12px; color: var(--ink-4); border-left: 1px solid var(--line-soft); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pj-tl-row { height: 36px; padding-top: 6px; }
+.pj-tl-bar { display: flex; align-items: center; height: 24px; border-radius: 7px; border: 1px solid var(--edge); overflow: hidden; cursor: grab; touch-action: none;
+  background: linear-gradient(90deg, #C9DBD2 var(--done, 0%), var(--picked) var(--done, 0%)); }
+.pj-tl-bar .label { flex: 1; min-width: 0; padding: 0 var(--s2); font-size: 12px; font-weight: 600; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pj-tl-bar.t-atRisk { border-color: var(--amber); }
 .pj-tl-bar.t-offTrack { border-color: var(--danger); }
-.pj-edge { position: absolute; right: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
-.pj-tl-place { position: absolute; top: 6px; height: 24px; border: 1px dashed var(--edge); background: var(--paper); border-radius: 7px; font-size: 12px; color: var(--ink-4); cursor: pointer; padding: 0 var(--s2); }
+.pj-edge { flex-shrink: 0; align-self: stretch; width: 8px; cursor: ew-resize; }
+.pj-tl-place { height: 24px; border: 1px dashed var(--edge); background: var(--paper); border-radius: 7px; font-size: 12px; color: var(--ink-4); cursor: pointer; padding: 0 var(--s2); }
+
+@media (max-width: 1100px) {
+  .pj-row .labels, .pj-row .due { display: none; }
+  .pj-project-row { grid-template-columns: minmax(0, 1fr) 100px 90px 160px; }
+  .pj-project-row > :nth-child(n+5) { display: none; }
+}
 
 @media (max-width: 720px) {
   .pj-page { grid-template-columns: 1fr; height: auto; }
