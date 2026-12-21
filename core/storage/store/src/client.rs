@@ -2166,6 +2166,7 @@ impl Client {
             held: self.held,
             stripped: self.stripped,
             root_anchor: self.root_anchor,
+            limit: self.limit,
             checkpoint_caps: self.checkpoint_caps.clone(),
             told: self.told.clone(),
             taken: self.taken.clone(),
