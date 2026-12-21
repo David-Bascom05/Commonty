@@ -3,7 +3,7 @@
 // owner's files, grants nothing, takes itself out when done, and a lasting
 // device takes it out at its sync once its day is over.
 use commonty_storage::account::{Account, TEMPORARY_LIFE};
-use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::boxes::MemStore;
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};
 use commonty_storage::keys::Keys;

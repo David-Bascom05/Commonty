@@ -32,14 +32,14 @@ def skew : ℕ := 600
 structure Link (K : Type*) where
   signer : K
   devices : List K
-  until : K → Option ℕ
+  goes : K → Option ℕ
 
 variable {K : Type*}
 
 def LinkOk (prev l : Link K) : Prop :=
-  (∀ k, l.until k ≠ none → k ∈ l.devices) ∧
-    (∀ d ∈ prev.devices, d ∈ l.devices → l.until d = prev.until d) ∧
-    (prev.until l.signer ≠ none → ∀ d, d ∈ l.devices ↔ d ∈ prev.devices ∧ d ≠ l.signer)
+  (∀ k, l.goes k ≠ none → k ∈ l.devices) ∧
+    (∀ d ∈ prev.devices, d ∈ l.devices → l.goes d = prev.goes d) ∧
+    (prev.goes l.signer ≠ none → ∀ d, d ∈ l.devices ↔ d ∈ prev.devices ∧ d ≠ l.signer)
 
 /-- Every link after `prev` keeps the rule with the one before it. -/
 def TempOk : Link K → List (Link K) → Prop
@@ -47,18 +47,18 @@ def TempOk : Link K → List (Link K) → Prop
   | prev, l :: rest => LinkOk prev l ∧ TempOk l rest
 
 theorem temporary_signs_only_its_leaving (prev l : Link K) (h : LinkOk prev l)
-    (ht : prev.until l.signer ≠ none) : ∀ d ∈ l.devices, d ∈ prev.devices ∧ d ≠ l.signer :=
+    (ht : prev.goes l.signer ≠ none) : ∀ d ∈ l.devices, d ∈ prev.devices ∧ d ≠ l.signer :=
   fun d hd => (h.2.2 ht d).mp hd
 
 theorem time_never_moves (prev : Link K) (rest : List (Link K)) (h : TempOk prev rest) (d : K)
     (hd : d ∈ prev.devices) (hall : ∀ l ∈ rest, d ∈ l.devices) :
-    ∀ l ∈ rest, l.until d = prev.until d := by
+    ∀ l ∈ rest, l.goes d = prev.goes d := by
   induction rest generalizing prev with
   | nil => intro l hl; simp at hl
   | cons l rest ih =>
     intro x hx
     have hl : d ∈ l.devices := hall l (by simp)
-    have heq : l.until d = prev.until d := h.1.2.1 d hd hl
+    have heq : l.goes d = prev.goes d := h.1.2.1 d hd hl
     rcases List.mem_cons.mp hx with rfl | hx
     · exact heq
     · rw [← heq]
@@ -66,17 +66,17 @@ theorem time_never_moves (prev : Link K) (rest : List (Link K)) (h : TempOk prev
 
 /-- A box's word on device `k` at its clock `t`, by the newest link `l`. -/
 def Accepted (l : Link K) (t : ℕ) (k : K) : Prop :=
-  k ∈ l.devices ∧ ∀ u, l.until k = some u → t < u
+  k ∈ l.devices ∧ ∀ u, l.goes k = some u → t < u
 
-theorem expired_refused (l : Link K) (t u : ℕ) (k : K) (hu : l.until k = some u) (ht : u ≤ t) :
+theorem expired_refused (l : Link K) (t u : ℕ) (k : K) (hu : l.goes k = some u) (ht : u ≤ t) :
     ¬ Accepted l t k := fun h => absurd (h.2 u hu) (not_lt.mpr ht)
 
 /-- What a box at clock `t` takes of the temporary devices a link adds (`temporary_fresh`). -/
 def Fresh (prev l : Link K) (t : ℕ) : Prop :=
-  ∀ k u, l.until k = some u → k ∉ prev.devices → u ≤ t + life + skew
+  ∀ k u, l.goes k = some u → k ∉ prev.devices → u ≤ t + life + skew
 
 theorem fresh_bounded (prev l : Link K) (t : ℕ) (hf : Fresh prev l t) (hok : LinkOk prev l)
-    (k : K) (u : ℕ) (hu : l.until k = some u) : u ≤ t + life + skew ∨ prev.until k = some u := by
+    (k : K) (u : ℕ) (hu : l.goes k = some u) : u ≤ t + life + skew ∨ prev.goes k = some u := by
   by_cases hk : k ∈ prev.devices
   · right
     rw [← hu]
