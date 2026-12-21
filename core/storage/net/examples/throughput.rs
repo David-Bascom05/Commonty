@@ -1,5 +1,6 @@
 // How fast pieces go straight and through the relay, on this machine:
-//   node workers/storage/serve.mjs (with BOXES naming the box key below)
+//   node workers/storage/serve.mjs (with BOXES naming the box key below, and
+//   RELAY_SCALE=1000: the relay's caps would stop a measurement)
 //   cargo run --release --example throughput -- http://127.0.0.1:8787
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::keys::Keys;

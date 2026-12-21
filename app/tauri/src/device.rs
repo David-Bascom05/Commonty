@@ -750,7 +750,8 @@ impl Device {
             let jitter = inner.synced.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32;
             let in_front = self.in_front.load(std::sync::atomic::Ordering::SeqCst);
             let following = self.feed.following().is_some();
-            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter, following).sync {
+            let quiet = commonty_storage_net::relay_budget::quiet_now();
+            if !commonty_app_core::sync::turn(inner.synced, now(), true, in_front, changed, jitter, following, quiet).sync {
                 return false;
             }
             changed
@@ -761,7 +762,9 @@ impl Device {
         // tried before the client is held: the window waits on no away box
         self.net.probe();
         // the client out while it syncs: the window's status never waits on it
-        let Some(result) = self.sync_steps() else {
+        // background work: through the Cloudflare relay only within its
+        // budget, and not at all while the fleet is quiet (relay_budget.rs)
+        let Some(result) = commonty_storage_net::relay_budget::background(|| self.sync_steps()) else {
             return false;
         };
         {
@@ -797,7 +800,7 @@ impl Device {
         // a signal of shared spaces only leaves this account's own alone
         let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
         if own {
-            let Some(took) = self.with_client_away(|client| client.sync_take()) else {
+            let Some(took) = commonty_storage_net::relay_budget::background(|| self.with_client_away(|client| client.sync_take())) else {
                 return false;
             };
             match took {

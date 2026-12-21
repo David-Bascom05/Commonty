@@ -547,7 +547,8 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/tauri/src repo/app/core/src repo/workers/storage
+          repo/app/tauri/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
         cp ${../workers/budget/budget.test.mjs} budget/budget.test.mjs
@@ -557,6 +558,7 @@ in
         cp ${../core/accounts/worker/src/guestbook.rs} repo/core/accounts/worker/src/guestbook.rs
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
+        cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
@@ -567,6 +569,10 @@ in
         cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
+        cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
+        cp ${../workers/unlock/worker.js} repo/workers/unlock/worker.js
+        cp ${../fleet/workers.json} repo/fleet/workers.json
+        cp ${../docs/internal/cloudflare-budget.md} repo/docs/internal/cloudflare-budget.md
         HOME=$TMPDIR REPO=$PWD/repo node --test budget/budget.test.mjs
         # the app's asset links, beside the file the Worker must match
         mkdir -p links/workers/assetlinks links/app/android links/app/authn/src
