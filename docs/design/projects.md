@@ -901,6 +901,41 @@ feed's quiet follows and wakes by tag with Projects previews (P13),
 attachments as Pages' embeds, the Pages database source, and Android's
 views.
 
+## Where integrations and notifications differ
+
+Built in the third pull request (2026-12-20); where it differs from the
+sections above:
+
+- A status change that Git moved carries what moved it in the same
+  register (`{status, cite: {repo, pull or branch, event}}`), so every
+  device judges the citation with the write (P9).
+- A branch link keeps a keyed hash of the branch's name, not the name: a
+  team's records never hold a branch name or a pull request's title.
+- A pull request whose branch name names an issue links it to close, as
+  Linear does; `part of`, `refs` and `related to` in its title, text or
+  commits only link.
+- Status follows Git forward only: an issue already further on (or done)
+  is never moved back by a branch or a draft.
+- Mentions are `@account` in plain text descriptions and comments until
+  Pages' mention atoms replace them.
+- A project's updates reach its lead unless they unfollow, and whoever
+  follows it.
+- The "dates moved" kind is in the settings; scheduling (the extras' pull
+  request) makes those notifications.
+- The personal file is kept in memory, in a versioned JSON form, until
+  personal storage holds it sealed. Two devices make the same note with
+  the same id, so merged files keep one.
+- Not built: sealing preview notes to the preview key, their tags, quiet
+  follows and wakes by tag (feed.md); the app's Git records as Projects'
+  view of Git (the app's Projects reads no repository yet), and with it
+  "Link issue" on a pull request's page in Git and closing at once when a
+  pull request is merged in the app (the core's side, `mergedHere`, is
+  built).
+- The screens (Inbox, notification settings, links on the issue and
+  project pages, Link pull request and Link repository) wait for David's
+  word on a mockup (2026-12-20); the core's window actions for them are
+  built (`inbox.rs`).
+
 ## New libraries for approval
 
 None beyond what Pages asks for (`loro`, pages.md, New libraries for

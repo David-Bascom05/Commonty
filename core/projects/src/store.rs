@@ -40,6 +40,8 @@ pub enum Entity {
     View,
     Comment,
     Template,
+    /// a link to Git, Pages, Files or Photos (links.rs)
+    Link,
 }
 
 impl Entity {
@@ -206,6 +208,9 @@ pub struct Team {
     issues: HashMap<String, Issue>,
     numbers: HashMap<u64, HashSet<String>>,
     parents: std::cell::RefCell<Option<Arc<HashMap<String, String>>>>,
+    /// Git's records as this device holds them, for status changes that
+    /// cite a pull request (P9)
+    git: Arc<dyn crate::links::GitView>,
     /// moves on with every change taken, for the window's caches
     pub version: u64,
 }
@@ -224,11 +229,28 @@ impl Team {
             issues: HashMap::new(),
             numbers: HashMap::new(),
             parents: Default::default(),
+            git: Arc::new(crate::links::NoGit),
             version: 0,
         };
         t.received = vec![0; t.log.changes().len()];
         t.rebuild();
         t
+    }
+
+    /// What this device holds of Git: a status change citing a pull request
+    /// is judged again against it
+    pub fn set_git(&mut self, git: Arc<dyn crate::links::GitView>) {
+        self.git = git;
+        self.rebuild();
+    }
+
+    pub fn git(&self) -> &Arc<dyn crate::links::GitView> {
+        &self.git
+    }
+
+    /// Git's records moved on: judged again
+    pub fn git_changed(&mut self) {
+        self.rebuild();
     }
 
     pub fn access(&self) -> &Arc<dyn Access> {
@@ -533,6 +555,16 @@ impl Team {
             Entity::Project | Entity::Milestone => !guest && may(Rung::Write, Some(Limit::EditProjects)),
             Entity::Update => !guest && may(Rung::Write, None),
             Entity::Relation => !guest && may(Rung::Write, None),
+            // a link's rung follows its ends: Manage for a team's or
+            // project's repository, Write for the rest
+            Entity::Link => {
+                let ends = if c.key.field == "link" { Some(&c.value) } else { self.reg(&Key::new(Entity::Link, &c.key.id, "link")).map(|r| &r.value) };
+                match ends.and_then(|v| crate::links::parse(&c.key.id, v)) {
+                    Some((from, to)) => !guest && matches!(c.key.field.as_str(), "link" | "removed" | "closes") && may(crate::links::needs(&from, &to), None),
+                    // a kind or removal before its ends are known
+                    None => c.key.field != "link" && !guest && may(Rung::Manage, None),
+                }
+            }
             Entity::Comment => {
                 if rung < Rung::Comment {
                     return false;
@@ -569,8 +601,11 @@ impl Team {
             // the creating device's number, from its block
             "number" => created.is_some_and(|r| r.device == c.device),
             "status" => {
-                let closing = c.value.as_str().and_then(|s| self.status_kind(s)).is_some_and(|k| k.closed());
-                may(others) && (!closing || !role.forbids(Limit::Complete))
+                let closing = crate::links::status_of(&c.value).and_then(|s| self.status_kind(s)).is_some_and(|k| k.closed());
+                // a change citing Git: only as Git's signed records say,
+                // where this device can read them (P9)
+                let cited = c.value.get("cite").is_none_or(|_| crate::links::cite_of(&c.value).is_some_and(|ci| crate::links::cite_holds(self.git.as_ref(), &ci)));
+                may(others) && (!closing || !role.forbids(Limit::Complete)) && cited
             }
             "deleted" => may(Some(Limit::DeleteIssues)) && (own || !role.forbids(Limit::EditOthers)),
             "accepted" | "declineReason" | "snoozed" => may(Some(Limit::Triage)),
@@ -704,7 +739,7 @@ impl Team {
                 "title" => i.title = v.as_str().unwrap_or("").into(),
                 "description" => i.description = v.as_str().unwrap_or("").into(),
                 "status" => {
-                    i.status = v.as_str().unwrap_or("").into();
+                    i.status = crate::links::status_of(v).unwrap_or("").into();
                     status_at = r.at;
                 }
                 "assignee" => i.assignee = s(v),
