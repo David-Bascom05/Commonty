@@ -2743,20 +2743,17 @@ fn a_relay_passes_only_when_a_box_of_another_home_reaches_it() {
         3600,
         Box::new(move |k: &NodeKey| homes.iter().find(|(h, _)| h == k).map(|(_, n)| n.to_string())),
     );
-    let free = || std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let (tcp, udp) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(), free());
-    let spec = RelaySpec::new(SocketAddr::from(([127, 0, 0, 1], tcp)), udp, cert.pin());
+    // its sockets bound once and kept: a port taken, freed and bound again
+    // could be another test's by then (its address discovery never answered)
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = listener.local_addr().unwrap();
+    let url = RelaySpec::new(tcp, 0, cert.pin()).url;
     let gate = RelayGate::new(boxes.clone(), None);
-    let _relay = rt
-        .block_on(Relay::spawn_public(
-            SocketAddr::from(([127, 0, 0, 1], tcp)),
-            SocketAddr::from(([127, 0, 0, 1], udp)),
-            &cert,
-            std::slice::from_ref(&spec.url),
-            gate,
-            0,
-        ))
+    let relay = rt
+        .block_on(Relay::spawn_public_on(listener, SocketAddr::from(([127, 0, 0, 1], 0)), &cert, std::slice::from_ref(&url), gate, 0))
         .unwrap();
+    let spec = RelaySpec::new(tcp, relay.quic_addr().unwrap().port(), cert.pin());
+    assert_eq!(spec.url, url);
     assert!(role.offer(Some(spec.clone())));
     // Server::spawn binds sockets but its accept/authentication tasks start
     // asynchronously. Establish authenticated readiness before asking iroh's
