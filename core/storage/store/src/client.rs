@@ -10,6 +10,10 @@ pub use plan::{FilePlan, Plans};
 #[path = "recovery_client.rs"]
 mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
+#[path = "drive.rs"]
+mod drive;
+pub use drive::safe_name;
+use drive::{is_folder_entry, Base};
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -83,6 +87,8 @@ pub struct Listed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub version: VersionId,
+    // where it was: the path asked for, or an earlier name before a rename
+    pub path: String,
     pub time: u64,
     pub size: u64,
     pub deleted: bool,
@@ -918,7 +924,7 @@ impl Client {
             fs::remove_file(&at)?;
             n += 1;
         }
-        Ok(n)
+        Ok(n + self.take_staged()?)
     }
 
     // boxes another device added, reachable as directories here
@@ -3040,7 +3046,10 @@ impl Client {
     // Saving
 
     pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error> {
-        let path = clean_path(path)?;
+        self.put_at(clean_path(path)?, data, Base::Head)
+    }
+
+    fn put_at(&mut self, path: String, data: &[u8], base: Base) -> Result<VersionId, Error> {
         let cuts = pipeline::cut(data);
         let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
@@ -3050,14 +3059,17 @@ impl Client {
             pipeline::prepare(data, &cuts, &ids, &known)?
         };
         let refs = self.append_chunks(prepared)?;
-        let v = self.commit(&path, refs, data.len() as u64, false);
+        let v = self.commit_on(&path, refs, data.len() as u64, false, base);
         self.unpin(&ids);
         v
     }
 
     // a reader is taken in segments, so a file larger than memory can be saved
-    pub fn put_reader(&mut self, path: &str, mut reader: impl Read) -> Result<VersionId, Error> {
-        let path = clean_path(path)?;
+    pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error> {
+        self.put_reader_at(clean_path(path)?, reader, Base::Head)
+    }
+
+    fn put_reader_at(&mut self, path: String, mut reader: impl Read, base: Base) -> Result<VersionId, Error> {
         let mut refs = Vec::new();
         let mut size = 0u64;
         let mut pinned = Vec::new();
@@ -3089,7 +3101,7 @@ impl Client {
                 break;
             }
         }
-        let v = self.commit(&path, refs, size, false);
+        let v = self.commit_on(&path, refs, size, false, base);
         self.unpin(&pinned);
         v
     }
@@ -3297,10 +3309,29 @@ impl Client {
         size: u64,
         deleted: bool,
     ) -> Result<VersionId, Error> {
+        self.commit_on(path, refs, size, deleted, Base::Head)
+    }
+
+    fn commit_on(
+        &mut self,
+        path: &str,
+        refs: Vec<ChunkRef>,
+        size: u64,
+        deleted: bool,
+        base: Base,
+    ) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
+        let parent = self.parent_for(path, base);
+        // the same bytes on the same base again (a staged save taken in
+        // twice after a crash): the version already there
+        if let Some(v) = self.same_save(path, content, parent, base) {
+            if !self.pending.is_empty() {
+                self.commit_log()?;
+            }
+            return Ok(v);
+        }
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs);
-        let parent = self.head_of(path).map(|v| v.id);
         let id = self.cat.next_id();
         let v = Version {
             id,
@@ -3380,6 +3411,7 @@ impl Client {
         let idx = &self.cat.index;
         listing(idx)
             .into_iter()
+            .filter(|e| !is_folder_entry(&idx.versions[e.at as usize].path))
             .map(|e| {
                 let v = &idx.versions[e.at as usize];
                 let path = String::from_utf8_lossy(&v.path).into_owned();
@@ -4032,11 +4064,14 @@ impl Client {
 
     pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error> {
         let path = clean_path(name)?;
-        let mut out: Vec<HistoryEntry> = self.cat.index.versions[self.path_range(&path)]
+        let here = &self.cat.index.versions[self.path_range(&path)];
+        let mut out: Vec<HistoryEntry> = here
             .iter()
+            .chain(self.renamed_from(here))
             .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
             .map(|v| HistoryEntry {
                 version: v.id,
+                path: String::from_utf8_lossy(&v.path).into_owned(),
                 time: v.time,
                 size: v.size,
                 deleted: v.deleted,
@@ -5684,7 +5719,10 @@ impl Client {
             history,
             ratios,
             boxes,
-            files: listing(&self.cat.index).len(),
+            files: listing(&self.cat.index)
+                .iter()
+                .filter(|e| !is_folder_entry(&self.cat.index.versions[e.at as usize].path))
+                .count(),
             stored_bundles: stored,
             pending_bundles: pending,
             worst,

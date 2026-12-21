@@ -206,7 +206,7 @@ impl Client {
                 continue;
             }
             let v = &idx.versions[e.at as usize];
-            if v.deleted || !prefixes.iter().any(|p| v.path.starts_with(p.as_bytes())) {
+            if v.deleted || is_folder_entry(&v.path) || !prefixes.iter().any(|p| v.path.starts_with(p.as_bytes())) {
                 continue;
             }
             if let Ok(p) = self.file_plan(v, &ctx, &mut stripes) {
