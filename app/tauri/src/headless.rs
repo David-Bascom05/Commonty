@@ -156,26 +156,31 @@ pub fn isolate() -> Option<PathBuf> {
     }
     std::env::remove_var("WAYLAND_DISPLAY");
     std::env::remove_var("WAYLAND_SOCKET");
-    // no way to the person's session bus (their keyring) or sound: the run's
-    // keys are in its own file store, and nothing it plays is heard
-    std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
-    std::env::set_var("PULSE_SERVER", "unix:/nonexistent");
-    // Open terminal's stand-in (livecheck.rs): it runs what the app hands
-    // a terminal, its input two lines, and logs what came back
-    #[cfg(unix)]
+    // `--live-check` runs in the account's own folder, kept between runs, so
+    // it alone is also kept from the person's session bus (their keyring) and
+    // from sound: its keys are in its own file store, and nothing it plays is
+    // heard. The walk and the other tests keep the environment they were
+    // started in (their timings are measured in it)
     if test == "--live-check" {
-        let bin = root.join("home/live-bin");
-        let term = bin.join("live-terminal");
-        let script = "#!/bin/sh\n[ \"$1\" = -e ] && shift\n( printf 'echo live-terminal-ok\\nexit\\n' | \"$@\" >> \"$HOME/live-terminal.log\" 2>&1 ) &\nexit 0\n";
-        if std::fs::create_dir_all(&bin).is_ok() && std::fs::write(&term, script).is_ok() {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&term, std::fs::Permissions::from_mode(0o755));
-            std::env::set_var("TERMINAL", &term);
+        std::env::remove_var("DBUS_SESSION_BUS_ADDRESS");
+        std::env::set_var("PULSE_SERVER", "unix:/nonexistent");
+        let silent = root.join("asound.conf");
+        if std::fs::write(&silent, "pcm.!default { type null }\nctl.!default { type hw card 0 }\n").is_ok() {
+            std::env::set_var("ALSA_CONFIG_PATH", &silent);
         }
-    }
-    let silent = root.join("asound.conf");
-    if std::fs::write(&silent, "pcm.!default { type null }\nctl.!default { type hw card 0 }\n").is_ok() {
-        std::env::set_var("ALSA_CONFIG_PATH", &silent);
+        // Open terminal's stand-in (livecheck.rs): it runs what the app hands
+        // a terminal, its input two lines, and logs what came back
+        #[cfg(unix)]
+        {
+            let bin = root.join("home/live-bin");
+            let term = bin.join("live-terminal");
+            let script = "#!/bin/sh\n[ \"$1\" = -e ] && shift\n( printf 'echo live-terminal-ok\\nexit\\n' | \"$@\" >> \"$HOME/live-terminal.log\" 2>&1 ) &\nexit 0\n";
+            if std::fs::create_dir_all(&bin).is_ok() && std::fs::write(&term, script).is_ok() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&term, std::fs::Permissions::from_mode(0o755));
+                std::env::set_var("TERMINAL", &term);
+            }
+        }
     }
     eprintln!("{test}: on Xvfb {display}, data in {}", root.display());
     Some(root)
