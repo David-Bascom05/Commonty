@@ -327,8 +327,9 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    which Tauri's code generation draws at random in every build (61
    bytes); everything else is the same. A bit-for-bit match needs a patch
    to Tauri that draws them from the sources instead.
-3. Offline, sign each updater package so that its trusted comment names the
-   version: the app refuses a package whose signature does not
+3. Offline, sign each updater package, and from 0.13 the two Mac disk
+   images (`.dmg`, taken from CI's artifacts) too, so that its trusted
+   comment names the file and the version: the app refuses a package whose signature does not
    (`requireSignedVersion`). Tauri's key file is a minisign secret key in
    base64:
 
@@ -369,6 +370,23 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    Upload it, the file first and its signature second:
    `gh release upload index app.json --clobber`, then the same for
    `app.json.sig`.
+6. Sign the release's `SHA256SUMS` offline with the same key:
+   `app/sign-sums.sh <folder of the files> 0.N <update.key>` writes it for
+   every file commonty.org offers (installers, packages, the Mac disk
+   images, the APK) and `SHA256SUMS.sig` with `file:SHA256SUMS
+   version:0.N.0` in the trusted comment; upload both to `app-v0.N`. It
+   signs nothing blind: every file, the disk images included, must carry
+   its own signature from step 3 that verifies with the update key for its
+   own name and version, and it shows the files, sizes and hashes and
+   signs only on "y".
+   From 0.13 (`SUMS_SINCE` in `workers/site/release.mjs`) the site's deploy
+   refuses a release without it, or with a file it does not name. Releases
+   before had none: for them the site checks each file's own updater
+   signature, and offers a Mac the signed `.app.tar.gz` instead of the disk
+   image, which nothing signed.
+7. Deploy commonty.org (`workers/site/deploy.sh <account id> <zone id>
+   <workers token file>`): the download page is built from the release
+   `app.json` names, checked as the app checks it, at deploy time.
 
 The app accepts `app.json` only if it names exactly that tag and address for a
 version newer than its own. It builds `update.json`'s address itself.
