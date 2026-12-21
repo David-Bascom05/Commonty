@@ -363,6 +363,34 @@ pub struct Client {
     pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
+// what a revoked read copy hands out for the generations' keys: none
+static NO_RING: Ring = Ring { gens: BTreeMap::new() };
+
+// what a revoked read copy hands out for the device key: its public halves,
+// and nothing that unseals or signs (a signature of zeros verifies nowhere)
+struct RevokedKey {
+    public: Key,
+    seal: Key,
+}
+
+impl KeySigner for RevokedKey {
+    fn public(&self) -> Key {
+        self.public
+    }
+    fn sign(&self, _: &[u8]) -> [u8; 64] {
+        [0; 64]
+    }
+}
+
+impl DeviceKey for RevokedKey {
+    fn seal_public(&self) -> Key {
+        self.seal
+    }
+    fn unseal(&self, _: &[u8]) -> Result<Vec<u8>, Error> {
+        Err(Error::Refused("locked".into()))
+    }
+}
+
 /// The largest file whose chunks are kept on the device (`keep_prefixes`)
 pub const KEEP_FILE_MAX: u64 = 4 << 20;
 /// The most the kept chunks take on the device; the least recently read go first
@@ -1073,12 +1101,20 @@ impl Client {
         &self.account
     }
 
+    /// The generations' keys; none from a revoked read copy
     pub fn ring(&self) -> &Ring {
+        if self.is_revoked() {
+            return &NO_RING;
+        }
         &self.ring
     }
 
-    // what this device signs records and requests with
+    // what this device signs records and requests with; from a revoked read
+    // copy, a key that unseals nothing and signs nothing valid
     pub fn device_key(&self) -> Arc<dyn DeviceKey> {
+        if self.is_revoked() {
+            return Arc::new(RevokedKey { public: self.device.public(), seal: self.device.seal_public() });
+        }
         self.device.clone()
     }
 
@@ -1095,8 +1131,9 @@ impl Client {
     // recovery key's root while the account does not list the device yet
     pub fn access(&self) -> Access {
         let signer: Arc<dyn KeySigner> = match &self.root {
+            Some(_) if self.is_revoked() => self.device_key(),
             Some(root) => Arc::new(root.signer().clone()),
-            None => self.device.clone(),
+            None => self.device_key(),
         };
         Access {
             signer,
@@ -2382,12 +2419,18 @@ impl Client {
     }
 
     pub fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> {
+        if self.is_revoked() {
+            return None;
+        }
         self.stores.get(&place)
     }
 
     /// Every place's store: what a read with no client held asks
     /// (shared::RefReader over `keyed_file`).
     pub fn stores(&self) -> HashMap<u64, Arc<dyn PieceStore>> {
+        if self.is_revoked() {
+            return HashMap::new();
+        }
         self.stores.clone()
     }
 

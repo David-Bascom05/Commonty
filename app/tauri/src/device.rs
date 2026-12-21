@@ -2145,6 +2145,7 @@ mod tests {
     // refresh stops before its next file
     #[test]
     fn lock_stops_reads_and_the_refresh_under_way() {
+        use commonty_storage::keys::{DeviceKey as _, KeySigner as _};
         let tmp = tempfile::tempdir().unwrap();
         old_device(tmp.path());
         let d = Arc::new(device(tmp.path()));
@@ -2155,6 +2156,11 @@ mod tests {
         assert!(held.is_revoked());
         assert!(held.get("notes.txt").is_err(), "a held copy opens nothing after the lock");
         assert_eq!(keep_missing(&held), 0);
+        // and no accessor yields a key from it
+        assert!(held.ring().gens.is_empty());
+        assert!(held.device_key().unseal(b"sealed").is_err());
+        assert_eq!(held.device_key().sign(b"m"), [0u8; 64]);
+        assert!(held.stores().is_empty());
         // the next sitting has its own copies, not revoked
         d.unlock(Some("654321")).unwrap();
         let fresh = d.read_copy().unwrap();

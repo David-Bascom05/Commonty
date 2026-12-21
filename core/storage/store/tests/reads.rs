@@ -4,7 +4,7 @@
 // side is proofs/model/Storage/LocalRead.lean and OneBox.lean.
 use commonty_storage::boxes::MemStore;
 use commonty_storage::client::{Client, KEEP_FILE_MAX, KEEP_TOTAL_MAX};
-use commonty_storage::keys::Keys;
+use commonty_storage::keys::{DeviceKey as _, KeySigner as _, Keys};
 use commonty_storage::stripe::piece_name;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -277,4 +277,23 @@ fn a_revoked_copy_decrypts_nothing_more() {
     assert!(copy.keyed_file("docs/big.bin").is_err());
     assert!(copy.plans(&["docs/"]).is_empty());
     assert_eq!(std::fs::read_dir(d.path().join("dev/keep")).unwrap().count(), 1, "the kept chunk stays for the next sitting");
+    // no accessor yields a key, or reaches a box with one
+    assert!(copy.ring().gens.is_empty(), "no generation key");
+    let dk = copy.device_key();
+    assert!(dk.unseal(b"anything sealed").is_err(), "the device key unseals nothing");
+    assert_eq!(dk.sign(b"a request"), [0u8; 64], "and signs nothing valid");
+    assert_eq!(copy.access().signer.sign(b"a request"), [0u8; 64]);
+    assert!(copy.stores().is_empty() && copy.store(100).is_none(), "no box reachable as this device");
+}
+
+// The same accessors on a copy that is not revoked hand out the keys: the
+// gate is the revocation, nothing else
+#[test]
+fn an_open_copy_still_has_its_keys() {
+    let mut w = world(3);
+    w.c.put("a", b"x").unwrap();
+    let copy = w.c.read_copy();
+    assert!(!copy.ring().gens.is_empty());
+    assert_ne!(copy.device_key().sign(b"m"), [0u8; 64]);
+    assert!(!copy.stores().is_empty());
 }
