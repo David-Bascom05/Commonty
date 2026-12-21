@@ -14,6 +14,11 @@ let
         ./src
         ./tests
       ];
+      commonty-storage = src ../storage/store [
+        ../storage/store/Cargo.toml
+        ../storage/store/src
+        ../storage/store/benches
+      ];
       commonty-storage-core = src ../storage/core [
         ../storage/core/Cargo.toml
         ../storage/core/src

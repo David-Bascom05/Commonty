@@ -263,6 +263,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-drive" = rec {
+      packageId = "commonty-drive";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-drive";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-feed" = rec {
       packageId = "commonty-feed";
       build = internal.buildRustCrateWithFeatures {
@@ -4871,6 +4881,10 @@ rec {
             features = [ "library" ];
           }
           {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
+          }
+          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }
@@ -5997,6 +6011,59 @@ rec {
         features = {
         };
         resolvedDefaultFeatures = [ "library" ];
+      };
+      "commonty-drive" = rec {
+        crateName = "commonty-drive";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/drive; };
+        libName = "commonty_drive";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-photos-core";
+            packageId = "commonty-photos-core";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
       };
       "commonty-feed" = rec {
         crateName = "commonty-feed";
