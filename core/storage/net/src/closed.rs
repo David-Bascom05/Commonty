@@ -20,7 +20,6 @@
 //! waits for verified retirement evidence, as a removed member's does
 //! (removed.rs). Until then a due close is reported, never erased.
 use crate::wire::{hex, unhex32, Key};
-use commonty_storage::boxes::owner_prefix;
 use commonty_storage::time_evidence::{self as time, Evidence, Policy};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -207,6 +206,7 @@ impl Closures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use commonty_storage::boxes::owner_prefix;
     use commonty_storage::time_evidence::fake;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;

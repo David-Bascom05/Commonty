@@ -115,6 +115,12 @@ journaled commits locally, and gives verification a one-second slice
 (`a_sync_works_out_keep_records_only_for_what_changed`,
 `journaled_commits_are_not_read_from_the_boxes_again`).
 
+Closed accounts (main's #325, merged 2026-12-20): a box notes a close and
+counts its 90 days by signed time as main does, in its own state beside
+removed.json; when they are over the erasure is refused while retention
+holds the files (`closed.rs`), as a removed member's is, until verified
+retirement evidence for account erasure exists.
+
 Homes are fully automatic (David, 2026-12-19): protection takes each box's
 home from the homes the boxes work out from what they see of each other
 (`homes.rs`, `Client::set_observed_homes`; addresses.md, Homes), never the
