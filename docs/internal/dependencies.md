@@ -44,6 +44,7 @@ dependency, (t) target-specific.
 | chacha20 0.9 | photos-import | libsodium secretstream (Ente import) | **Keep**: crypto |
 | chacha20poly1305 0.10 | app-keystore, ci-client, ci-workflow, storage | AEAD | **Keep**: crypto |
 | clap | cli, storage, storage-net, mail-box | argument parsing | **Keep**; features trimmed to what is used |
+| cpal 0.18 | music-play | the system's audio output (ALSA, WASAPI, CoreAudio, AAudio) behind the player's `Output` | **Keep**: approved by David for Music (2026-12-20); four platform backends of our own are not reasonable. Apache-2.0; ALSA's `alsa`/`alsa-sys` (MIT/Apache-2.0) come with it on Linux |
 | crypto_box 0.9 | accounts, app, ci-*, feed, storage | sealed boxes | **Keep**: crypto (no stable 0.10 yet) |
 | crypto_secretbox | photos-import | libsodium secretbox (Ente import) | **Keep**: crypto (already in the tree through crypto_box) |
 | ctap-hid-fido2 | app-authn (t Linux, macOS) | security keys | **Keep**: security |
@@ -73,6 +74,7 @@ dependency, (t) target-specific.
 | objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication | app, app-keystore (t macOS) | macOS bindings | **Keep**: platform binding |
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
 | openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; at 0.9.2 / 0.6.0 (hpke-rs 0.7, libcrux fixed) |
+| opus 0.3 | music-play | libopus: decoding Opus files and small copies, encoding the small copy at import | **Keep**: approved by David for Music (2026-12-20); the reference codec. MIT/Apache-2.0, over `audiopus_sys` (ISC), which links the system's libopus through pkg-config (nixpkgs' `libopus`, `libopus-dev` in CI) and builds its bundled libopus (BSD-3-Clause) with CMake where there is none, as on Android's NDK. Chosen over 0.4, whose `opusic-sys` always builds its bundled copy |
 | p256 | feed, storage-net | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
 | poly1305 0.8 | photos-import | libsodium secretstream | **Keep**: crypto |
 | proptest | 15 crates (d) | property tests | **Keep**: it guards storage |
@@ -100,6 +102,7 @@ dependency, (t) target-specific.
 | smoltcp | network | userspace TCP/IP | **Keep**: network stack; at 0.14 (heapless 0.9) |
 | snow | storage-net | Noise handshake | **Keep**: crypto |
 | ssh-key | 12 crates | parsing and signing SSH keys, SSHSIG | **Keep**: key parser, signatures; at 0.7 (crypto-bigint 0.7, curve25519-dalek 5.1) |
+| symphonia 0.5 | music-play | decoding the originals (FLAC, MP3, AAC in MP4, ALAC, Vorbis, WAV, AIFF), those codecs and containers only | **Keep**: approved by David for Music (2026-12-20); a memory-safe decoder of untrusted files. MPL-2.0. At 0.5.5, not 0.6: 0.5's gapless switch is off, so the player cuts the delay and padding our own tag reader found, once |
 | tar | ci-executor, ci-testing, git, git-box (d) | archives | **Keep**: untrusted archive parser |
 | tauri, tauri-build (b), tauri-plugin-autostart, -dialog, -opener, -updater | app | the app | **Keep**: unavoidable |
 | tempfile | 24 crates (d), transport-testing | temporary directories in tests | **Keep** |

@@ -22,6 +22,14 @@ in
         // lib.genAttrs [ "reqwest" "rustls" "rustls-webpki" "tokio-rustls" "hyper-rustls" ] (
           _: attrs: { features = lib.filter (f: !(lib.hasInfix "aws" f)) (attrs.features or [ ]); }
         )
+        # the music player's libopus, found by pkg-config as under Cargo
+        # (alsa-sys, for cpal, is in nixpkgs' own overrides)
+        // {
+          audiopus_sys = _: {
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.libopus ];
+          };
+        }
         // lib.mapAttrs (_: src: _: { inherit src; }) sources;
     };
 
