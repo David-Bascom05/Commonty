@@ -1138,7 +1138,12 @@ Built (branch `backups-usb`, for PR 2):
   fleet's secrets) and `usb-vm` (OVMF with Microsoft's keys and Secure Boot
   on, then off, the stick in a USB port; the restore screen comes up, and
   `usb_writes_nothing_in_restore_mode`: the stick is byte for byte the same
-  after a shutdown).
+  after a shutdown). Found on the way: Ubuntu's shim 15.8 does not start
+  GRUB on Secure Boot firmware left in setup mode with no keys at all
+  ("Reloc 0 block size 0 is invalid"); with Microsoft's keys and Secure Boot
+  on, or Secure Boot off on firmware without it, it boots. A PC whose keys
+  were cleared needs its factory keys restored first; firmware with keys
+  and Secure Boot switched off is not tested yet.
 - `usb.json` (`app/core/src/usb.rs`): the format, the check of its signature
   and of the image's size and SHA-256 as it is downloaded, written and read
   back (`make_usb_refuses_unsigned_image`). Writing and signing it:

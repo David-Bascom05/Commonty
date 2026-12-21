@@ -994,9 +994,11 @@ in
         ''
           for sb in on off; do
             mkdir $sb
-            # Microsoft's keys enrolled, or the firmware built without Secure Boot
+            # Microsoft's keys enrolled, or firmware built without Secure Boot (Ubuntu's
+            # shim 15.8 does not start GRUB on Secure Boot firmware in setup mode, with no
+            # keys at all: "Reloc 0 block size 0 is invalid")
             if [ $sb = on ]; then fw=${ovmf}/FV/OVMF_CODE.ms.fd vars=${ovmf}/FV/OVMF_VARS.ms.fd
-            else fw=${ovmf}/FV/OVMF_CODE.fd vars=${ovmf}/FV/OVMF_VARS.fd; fi
+            else fw=${pkgs.OVMF.fd}/FV/OVMF_CODE.fd vars=${pkgs.OVMF.fd}/FV/OVMF_VARS.fd; fi
             python3 -I ${./usb/boot.py} ${usb}/commonty-usb.img ${pkgs.qemu_kvm}/bin/qemu-system-x86_64 \
               $fw $vars $sb $PWD/$sb
           done
