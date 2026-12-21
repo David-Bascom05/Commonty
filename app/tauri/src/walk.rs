@@ -406,6 +406,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             Err("type the device PIN".into()),
         "photos" => photos(&args["action"]),
         "movies" => crate::walk_movies::movies(&args["action"]),
+        "drive" => crate::drive::walk(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -1038,6 +1039,16 @@ const SCROLL_LOAD_OK: &str = "=(() => { const x = window.__sl; if (!x) return fa
   window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.byPage} tiles decoded on the page's thread, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; the old way: ${back.byPage} on the page's thread, ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
   return r.end > 20000 && r.byPage === 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.byPage > 0 && back.imgs > 0; })()";
 
+// the drive under load (drive/walk_load.rs): started, then 120 frames
+// drawn and the drive's listing timed while the programs still wait
+const DRIVE_LOAD: &str = "(async () => { window.__dl = null; const inv = (d) => window.__TAURI__.core.invoke('drive', { action: { do: d } }); await inv('walkLoad');\
+  let s = await inv('walkStatus'); while (!s.ready) { await new Promise((r) => setTimeout(r, 200)); s = await inv('walkStatus'); }\
+  const gaps = []; let last = 0, n = 0; await new Promise((done) => { const step = (t) => { if (n) gaps.push(t - last); last = t; n++; if (n < 120) requestAnimationFrame(step); else done(); }; requestAnimationFrame(step); });\
+  window.__dl = { gaps, s: await inv('walkStatus') }; })()";
+const DRIVE_LOAD_OK: &str = "=(() => { const x = window.__dl; if (!x) return false; const g = [...x.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
+  window.__note = `${x.s.pending} of 50 still downloading: the drive listed ${x.s.listed} files in ${x.s.listMs.toFixed(1)} ms; frame gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
+  return x.s.pending > 0 && x.s.listed === 50 && x.s.listMs < 100; })()";
+
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
 
@@ -1337,6 +1348,11 @@ fn desktop() -> Vec<Step> {
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
         s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "#trash-days"),
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
+        // 50 files downloading through the drive, the boxes answering 3 s a
+        // chunk: the drive's listing answers under 100 ms while the window
+        // draws (its frame gaps are said, not judged: they are the
+        // machine's, as in PhotosScrollLoad)
+        s("DriveDownloads", DRIVE_LOAD, DRIVE_LOAD_OK),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),

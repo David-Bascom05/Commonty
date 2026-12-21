@@ -1090,3 +1090,41 @@ impl DriveStore for Through<'_> {
         self.mem.restore(at, version)
     }
 }
+
+// Two of a space's shared folders holding the same name: neither is shown,
+// read or written through as the other
+#[test]
+fn threat_a_name_in_two_namespaces_overwrites_neither() {
+    use super::linux::merge;
+    let r = |b: &[u8]| Arc::new(Fixed(b.to_vec())) as Arc<dyn RangeRead>;
+    let mut out = Spaces::default();
+    let files = merge(ACME, vec![
+        ("one".into(), vec![("plan.txt".into(), 3, 1, r(b"one")), ("a.txt".into(), 1, 1, r(b"a"))]),
+        ("two".into(), vec![("plan.txt".into(), 3, 1, r(b"two")), ("b.txt".into(), 1, 1, r(b"b"))]),
+    ], &mut out);
+    let mut names: Vec<String> = files.iter().map(|f| String::from_utf8(f.path.clone()).unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["a.txt", "b.txt"]);
+    assert!(!out.readers.contains_key(&Spot::space(ACME, "plan.txt")) && !out.things.contains_key(&Spot::space(ACME, "plan.txt")));
+    assert_eq!(out.things[&Spot::space(ACME, "a.txt")], "one");
+    assert_eq!(out.things[&Spot::space(ACME, "b.txt")], "two");
+}
+
+// The spaces' readers (and their keys) go at the lock and at a revocation,
+// and come back only from a reading of this sitting
+#[test]
+fn threat_space_readers_gone_at_the_lock() {
+    use super::linux::HeldSpaces;
+    let held = HeldSpaces::default();
+    let mut s = Spaces::default();
+    s.readers.insert(Spot::space(ACME, "plan.txt"), Arc::new(Fixed(b"x".to_vec())) as Arc<dyn RangeRead>);
+    assert!(held.keep(s, || true));
+    assert!(!held.due(Duration::from_secs(120)));
+    held.forget();
+    assert!(held.get().readers.is_empty(), "no reader left after the lock");
+    assert!(held.due(Duration::from_secs(120)), "read again before any comes back");
+    let mut late = Spaces::default();
+    late.readers.insert(Spot::space(ACME, "plan.txt"), Arc::new(Fixed(b"x".to_vec())) as Arc<dyn RangeRead>);
+    assert!(!held.keep(late, || false), "a reading from before the lock is dropped");
+    assert!(held.get().readers.is_empty());
+}

@@ -181,6 +181,8 @@ pub struct Batch {
     // each call's result, None for one not made (yet)
     done: Vec<Option<Result<Option<VersionId>, StoreError>>>,
     refused: Vec<(Spot, String)>,
+    // roots a call was put off in: the calls after it touching them wait too
+    stopped: HashSet<Root>,
 }
 
 impl Batch {
@@ -198,18 +200,30 @@ impl Batch {
         self.run_where(store, &|_| true);
     }
 
-    /// The same for the calls `pick` takes (each store its own: the own
-    /// files with the client lent, a space's through its own content)
+    /// The same for the calls `pick` takes, in the batch's order (each
+    /// store its own: the own files with the client lent, a space's through
+    /// its own content). It goes no further than the first call not yet
+    /// made that `pick` leaves, so no call runs before one it may follow;
+    /// a call put off ("not now") puts off every later call touching its
+    /// roots, and theirs in turn
     pub fn run_where(&mut self, store: &mut dyn DriveStore, pick: &dyn Fn(&Op) -> bool) {
         self.done.resize_with(self.todo.len(), || None);
-        let mut stopped: HashSet<Root> = HashSet::new();
-        for (i, (p, _)) in self.todo.iter().enumerate() {
-            if self.done[i].is_some() || !pick(&p.op) || p.op.roots().iter().any(|r| stopped.contains(*r)) {
+        for i in 0..self.todo.len() {
+            if self.done[i].is_some() {
                 continue;
             }
-            let r = run(store, &p.op);
+            let op = &self.todo[i].0.op;
+            let roots: Vec<Root> = op.roots().into_iter().cloned().collect();
+            if roots.iter().any(|r| self.stopped.contains(r)) {
+                self.stopped.extend(roots);
+                continue;
+            }
+            if !pick(op) {
+                break;
+            }
+            let r = run(store, op);
             if matches!(r, Err(StoreError::Later(_))) {
-                stopped.extend(p.op.roots().into_iter().cloned());
+                self.stopped.extend(roots);
             }
             self.done[i] = Some(r);
         }
