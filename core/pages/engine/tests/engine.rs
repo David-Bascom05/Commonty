@@ -264,6 +264,21 @@ fn an_update_that_creates_pages_is_seen_before_import() {
     g.set_block_type(&blk, "page").unwrap();
     g.set_block_type(&blk, "paragraph").unwrap();
     assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
+    // moving a page back that the receiver has deleted brings it back: a creation
+    let mut b = Doc::load(ID, &dev(2), &snap).unwrap();
+    let mut g = guest(15);
+    b.delete_page(&first).unwrap();
+    a.import(&b.take().unwrap().unwrap()).unwrap();
+    assert_eq!(a.page_census().0, 0);
+    for i in 0..5 {
+        g.set_page(&first, "icon", &format!("{i}")).unwrap();
+    }
+    g.move_page(&first, None, 0).unwrap();
+    let back = g.take().unwrap().unwrap();
+    let revived = a.would_create(&back).unwrap();
+    let mut probe = Doc::load(ID, &dev(16), &a.snapshot().unwrap()).unwrap();
+    probe.import(&back).unwrap();
+    assert!(revived || probe.page_census().0 == 0, "a page came back unseen");
     // an update whose earlier changes are missing cannot be judged yet
     let mut g = guest(14);
     g.set_page(&first, "icon", "x").unwrap();

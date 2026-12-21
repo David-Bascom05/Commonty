@@ -172,15 +172,18 @@ impl Doc {
         Ok(())
     }
 
-    // whether an update would add pages, blocks of type page, or rows: asked
-    // of a guest's update, on a copy, before the real import (T19)
-    // Judged by the operations the update carries, not by counts after it, so
-    // a page made and deleted in the same update is still a creation
+    // Whether an update would add pages, blocks of type page, or rows: asked
+    // of a guest's update, on a copy, before the real import (T19). Two ways,
+    // either enough: an operation that makes one (so a page made and deleted
+    // in the same update still counts, as does moving a deleted page back),
+    // and more of them alive after than before
     pub fn would_create(&self, bytes: &[u8]) -> Result<bool, Error> {
         if bytes.len() > MAX_UPDATE {
             return Err(Error::TooLarge);
         }
         let f = self.doc.fork();
+        let alive_before = alive(&f);
+        let deleted_before = deleted_nodes(&f);
         let before = f.oplog_vv();
         let st = f.import(bytes).map_err(corrupt)?;
         // changes it depends on are not here yet: nothing can be said until
@@ -189,9 +192,14 @@ impl Doc {
             return Err(Error::Waiting);
         }
         let after = f.oplog_vv();
-        let ops = f.export_json_updates(&before, &after).map_err(corrupt)?;
+        let ops = f.export_json_updates_without_peer_compression(&before, &after).map_err(corrupt)?;
         let ops = serde_json::to_value(&ops).map_err(corrupt)?;
-        Ok(ops["changes"].as_array().into_iter().flatten().flat_map(|c| c["ops"].as_array().into_iter().flatten()).any(creates))
+        let by_ops = ops["changes"].as_array().into_iter().flatten().flat_map(|c| c["ops"].as_array().into_iter().flatten()).any(|op| {
+            creates(op) || (op["content"]["type"] == "move" && op["content"]["target"].as_str().is_some_and(|t| deleted_before.contains(t)))
+        });
+        let alive_after = alive(&f);
+        let grew = alive_after.iter().any(|x| !alive_before.contains(x));
+        Ok(by_ops || grew)
     }
 
     // whether the last import left changes waiting for ones not yet here
@@ -551,6 +559,46 @@ fn creates(op: &serde_json::Value) -> bool {
         || (root("rows") && kind == "insert")
         || (root("order") && kind == "insert")
         || (kind == "insert" && content["key"] == "type" && matches!(content["value"].as_str(), Some("page" | "database")))
+}
+
+// every live page, row and page-typed block, by ID
+fn alive(d: &LoroDoc) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let pages = d.get_tree("pages");
+    for n in pages.nodes() {
+        if !pages.is_node_deleted(&n).unwrap_or(true) {
+            out.insert(format!("page {n}"));
+        }
+    }
+    if let LoroValue::Map(m) = d.get_map("rows").get_value() {
+        out.extend(m.keys().map(|k| format!("row {k}")));
+    }
+    let blocks = d.get_tree("blocks");
+    for n in blocks.nodes() {
+        if blocks.is_node_deleted(&n).unwrap_or(true) {
+            continue;
+        }
+        let typed = blocks.get_meta(n).ok().and_then(|m| m.get("type")).is_some_and(|v| {
+            matches!(v, ValueOrContainer::Value(LoroValue::String(s)) if s.as_str() == "page" || s.as_str() == "database")
+        });
+        if typed {
+            out.insert(format!("block {n}"));
+        }
+    }
+    out
+}
+
+// nodes deleted in either tree, as Loro writes their IDs in JSON
+fn deleted_nodes(d: &LoroDoc) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for t in [d.get_tree("pages"), d.get_tree("blocks")] {
+        for n in t.nodes() {
+            if t.is_node_deleted(&n).unwrap_or(false) {
+                out.insert(n.to_string());
+            }
+        }
+    }
+    out
 }
 
 fn census(t: &LoroTree) -> (usize, usize) {

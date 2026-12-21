@@ -117,9 +117,8 @@ pub trait Record {
 }
 
 // What this receiver has taken from each device in one document: the newest
-// position it wrote at and its highest sequence number, frozen at a revoke.
-// A device never claims a position older than one it already used, and sends
-// nothing new once revoked (T20)
+// position it wrote at and its highest sequence number. A device never claims
+// a position older than one it already used (T20)
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ledger {
     devices: std::collections::BTreeMap<DeviceKey, Taken>,
@@ -129,8 +128,7 @@ pub struct Ledger {
 struct Taken {
     last_at: u64,
     last_seq: u64,
-    // the highest sequence number taken before its revoke
-    frozen: Option<u64>,
+    revoked: bool,
 }
 
 impl Ledger {
@@ -140,21 +138,16 @@ impl Ledger {
     pub fn last_seq(&self, d: &DeviceKey) -> u64 {
         self.devices.get(d).map_or(0, |t| t.last_seq)
     }
-    // the receiver learnt of a device's revoke: nothing newer is taken from it
+    // the receiver learnt of a device's revoke: nothing more is taken from it,
+    // even if a later copy of the record misses the revoke
     pub fn revoked(&mut self, d: &DeviceKey) {
-        let t = self.devices.entry(*d).or_default();
-        t.frozen.get_or_insert(t.last_seq);
-    }
-    fn frozen(&self, d: &DeviceKey) -> Option<u64> {
-        self.devices.get(d).and_then(|t| t.frozen)
+        self.devices.entry(*d).or_default().revoked = true;
     }
     // after `check` passed and the update was imported
     pub fn took(&mut self, h: &Header) {
         let t = self.devices.entry(h.device).or_default();
         t.last_at = t.last_at.max(h.at);
-        if t.frozen.is_none() {
-            t.last_seq = t.last_seq.max(h.seq);
-        }
+        t.last_seq = t.last_seq.max(h.seq);
     }
 }
 
@@ -203,13 +196,11 @@ pub fn check(s: &Signed, doc: &DocId, kind: DocKind, body: &[u8], read: &Read, r
     if read.peers.iter().any(|p| *p != me) {
         return Err(Refusal::ForeignPeer);
     }
-    let revoke = rec.revoked_at(&h.device);
-    if revoke.is_some() || ledger.frozen(&h.device).is_some() {
-        // only what was taken before the revoke, which changes nothing again
-        let frozen = ledger.frozen(&h.device).unwrap_or(ledger.last_seq(&h.device));
-        if h.seq > frozen || revoke.is_some_and(|r| h.at >= r) {
-            return Err(Refusal::AfterRevoke);
-        }
+    // nothing at all from a revoked device: what it sent before was taken
+    // then, and an update the receiver never had cannot be told from new
+    // content under an old number
+    if rec.revoked_at(&h.device).is_some() || ledger.devices.get(&h.device).is_some_and(|t| t.revoked) {
+        return Err(Refusal::AfterRevoke);
     }
     if h.at > rec.now_at() {
         return Err(Refusal::Ahead);
@@ -217,12 +208,18 @@ pub fn check(s: &Signed, doc: &DocId, kind: DocKind, body: &[u8], read: &Read, r
     if h.at < ledger.last_at(&h.device) {
         return Err(Refusal::Backdated);
     }
-    let (level, who) = rec.level_at(&h.device, h.at).ok_or(Refusal::NotListed)?;
-    if read.creates_pages && !allows(Some(level), who, Action::Create) {
-        return Err(if who == Kind::Guest { Refusal::GuestCreates } else { Refusal::BelowLevel });
-    }
-    if !allows(Some(level), who, needs(kind)) {
-        return Err(Refusal::BelowLevel);
+    // the right is needed both where the device says it wrote and now: a
+    // lowered device cannot write by naming a position from before its
+    // lowering (its edits from then that arrive after are refused, as a
+    // revoked device's are)
+    for at in [h.at, rec.now_at()] {
+        let (level, who) = rec.level_at(&h.device, at).ok_or(Refusal::NotListed)?;
+        if read.creates_pages && !allows(Some(level), who, Action::Create) {
+            return Err(if who == Kind::Guest { Refusal::GuestCreates } else { Refusal::BelowLevel });
+        }
+        if !allows(Some(level), who, needs(kind)) {
+            return Err(Refusal::BelowLevel);
+        }
     }
     Ok(())
 }
