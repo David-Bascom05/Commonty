@@ -520,9 +520,8 @@ impl Device {
         Ok(json!(results))
     }
 
-    /// Files the person picked, added to the library (Android's picker; the
-    /// end-to-end tests, which run on Linux and Mac)
-    #[cfg(any(target_os="android",all(test,unix)))]
+    /// Files the person picked, added to the library (Android's picker, the
+    /// live check and the end-to-end tests)
     pub(crate) fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
