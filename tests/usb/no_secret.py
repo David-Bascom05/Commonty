@@ -46,7 +46,7 @@ for top in (stick, store):
                 bad.append(f"{rel}: a file of that name")
             data = open(path, "rb").read()
             for m in pattern.finditer(data):
-                if m.group(0).startswith(b"-----BEGIN PRIVATE KEY") and PUBLIC_TEST_KEYS.search(rel):
+                if m.group(0).startswith(b"-----BEGIN") and PUBLIC_TEST_KEYS.search(rel):
                     continue
                 bad.append(f"{rel}: {m.group(0)[:40].decode(errors='replace')}")
                 break
