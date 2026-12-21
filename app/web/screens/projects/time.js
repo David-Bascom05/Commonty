@@ -63,13 +63,13 @@ const clock = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).
 
 function entries(list, after, withIssue) {
   if (!list.length) return el("p", { className: "pj-none", text: "No time logged" });
-  return el("table", { className: "pj-table" },
+  return el("div", { className: "pj-tablebox" }, el("table", { className: "pj-table" },
     el("thead", {}, el("tr", {}, ...["Day", "Who", ...(withIssue ? ["Issue"] : []), "Note"].map((h) => el("th", { scope: "col", text: h })), el("th", { scope: "col", className: "num", text: "Hours" }), el("th"))),
     el("tbody", {}, ...list.slice(0, 300).map((e) => el("tr", {},
       el("td", { text: x.shortDate(e.date) }), el("td", { text: e.name }),
       withIssue ? el("td", {}, el("button", { type: "button", className: "pj-link", text: `${e.key ?? ""} ${e.title ?? ""}`, onclick: () => x.openIssue(e.issue) })) : null,
       el("td", { className: "note", text: e.note, title: e.note }), el("td", { className: "num", text: e.hours.toFixed(2) }),
-      el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async () => { try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 12)) : null)))));
+      el("td", {}, e.mine ? el("button", { type: "button", className: "pj-x", ariaLabel: "Remove entry", onclick: async () => { try { await ask({ do: "editTime", id: e.id, deleted: true }); } catch (err) { fail(err); } after(); } }, icon("trash", 12)) : null))))));
 }
 
 export function logTime(team, issue, after) {
@@ -166,10 +166,10 @@ function workload(p, ans) {
       el("span", { text: name }), el("span", { className: "cap", text: ans.capacity[person] ? `${ans.capacity[person].hours} h` : "Set hours" })));
     cells.forEach((c, wk) => {
       const pct = c.capacity ? Math.min(100, (c.load / c.capacity) * 100) : c.load ? 100 : 0;
-      grid.append(el("div", { className: `pj-load-cell${c.over ? " over" : ""}`, title: c.issues.map(([id, a]) => `${ans.issues[id]?.key ?? ""} ${ans.issues[id]?.title ?? ""}: ${a}`).join("\n"), dataset: { person, week: g.weeks[wk] },
+      grid.append(el("div", { className: `pj-load-cell${c.over ? " over" : ""}`, title: c.issues.map(([id, a]) => `${ans.issues[id]?.key ?? ""} ${ans.issues[id]?.title ?? ""}: ${a}`).join("\n"), style: `--pct:${pct}%`, dataset: { person, week: g.weeks[wk] },
         ondragover: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; },
         ondrop: (e) => { e.preventDefault(); drop(p, e.dataTransfer.getData("text/plain"), person, g.weeks[wk]); } },
-      el("div", { className: "fill", style: `height:${pct}%` }), el("span", { className: "n", text: `${c.load} / ${c.capacity}` }),
+      el("span", { className: "n", text: `${c.load} / ${c.capacity}` }),
       el("div", { className: "issues" }, ...c.issues.slice(0, 4).map(([id]) => el("button", { type: "button", className: "pj-load-issue", draggable: true, text: ans.issues[id]?.key ?? "",
         ondragstart: (e) => { e.dataTransfer.setData("text/plain", JSON.stringify({ id, from: g.weeks[wk] })); e.dataTransfer.effectAllowed = "move"; },
         onclick: () => x.openIssue(id) })))));

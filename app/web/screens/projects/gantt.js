@@ -84,6 +84,9 @@ function addFollows(p, ans) {
     foot: el("c-button", { label: "Add", onclick: async () => {
       try { await ask({ do: "relate", kind: "follows", from: from.value, to: to.value, lag: Number(lag.value) || 0 }); pp.close(); } catch (e) { fail(e); }
       again(p);
+    } }) });
+}
+
 // rows of bars in the flow (each placed by its left margin, as the roadmap's
 // time line), over a month ruler, today a background line; the follows
 // connectors on one canvas in the flow under the rows, the rows pulled up
@@ -118,54 +121,40 @@ export function chart(rows, relations, today, on, { px = 18, late = new Set() } 
     }
     lines.append(row);
   });
-  const canvas = el("canvas", { className: "pj-gt-lines", ariaHidden: "true", style: `width:${width}px;height:${height}px` });
+  // the connectors: one svg in the flow under the rows (drawn, never a box in the way of the bars' labels)
+  const NS = "http://www.w3.org/2000/svg";
+  const canvas = document.createElementNS(NS, "svg");
+  canvas.setAttribute("class", "pj-gt-lines");
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.setAttribute("width", String(width));
+  canvas.setAttribute("height", String(height));
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const paint = () => {
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
-    const g = canvas.getContext("2d");
-    if (!g) return;
-    g.scale(dpr, dpr);
-    const cs = getComputedStyle(document.documentElement);
-    const quiet = cs.getPropertyValue("--ink-off").trim() || "#9AA6B4";
-    const bad = cs.getPropertyValue("--danger").trim() || "#C0392B";
-    for (const rel of relations) {
-      const a = byId.get(rel.to);
-      const b = byId.get(rel.from);
-      if (!a?.finish || !b?.start) continue;
-      const x1 = (toDays(a.finish) - lo + 1) * px;
-      const y1 = y.get(a.id);
-      const x2 = (toDays(b.start) - lo) * px;
-      const y2 = y.get(b.id);
-      g.strokeStyle = rel.aside ? bad : quiet;
-      g.fillStyle = g.strokeStyle;
-      g.lineWidth = 1.5;
-      g.setLineDash(rel.aside ? [4, 3] : []);
-      const bend = x1 + 6;
-      g.beginPath();
-      g.moveTo(x1, y1);
-      g.lineTo(bend, y1);
-      if (x2 - 6 >= bend) g.lineTo(bend, y2);
-      else {
-        // the follower starts before the end: round by the gap between rows
-        const mid = y1 + (y2 > y1 ? ROW / 2 : -ROW / 2);
-        g.lineTo(bend, mid);
-        g.lineTo(x2 - 8, mid);
-        g.lineTo(x2 - 8, y2);
-      }
-      g.lineTo(x2 - 1, y2);
-      g.stroke();
-      g.setLineDash([]);
-      g.beginPath();
-      g.moveTo(x2, y2);
-      g.lineTo(x2 - 6, y2 - 4);
-      g.lineTo(x2 - 6, y2 + 4);
-      g.closePath();
-      g.fill();
-    }
+  const mark = (tag, attrs) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    canvas.append(n);
   };
-  requestAnimationFrame(paint);
+  for (const rel of relations) {
+    const a = byId.get(rel.to);
+    const b = byId.get(rel.from);
+    if (!a?.finish || !b?.start) continue;
+    const x1 = (toDays(a.finish) - lo + 1) * px;
+    const y1 = y.get(a.id);
+    const x2 = (toDays(b.start) - lo) * px;
+    const y2 = y.get(b.id);
+    const colour = rel.aside ? "var(--danger)" : "var(--ink-off, #9AA6B4)";
+    const bend = x1 + 6;
+    let d = `M${x1} ${y1}H${bend}`;
+    if (x2 - 6 >= bend) d += `V${y2}`;
+    else {
+      // the follower starts before the end: round by the gap between rows
+      const mid = y1 + (y2 > y1 ? ROW / 2 : -ROW / 2);
+      d += `V${mid}H${x2 - 8}V${y2}`;
+    }
+    d += `H${x2 - 1}`;
+    mark("path", { d, style: `fill:none;stroke:${colour};stroke-width:1.5${rel.aside ? ";stroke-dasharray:4 3" : ""}` });
+    mark("path", { d: `M${x2} ${y2}L${x2 - 6} ${y2 - 4}V${y2 + 4}Z`, style: `fill:${colour}` });
+  }
   const body = el("div", { className: "pj-tl-body pj-gt-body", style: `width:${width}px;--today:${(toDays(today) - lo) * px}px` }, ruler(lo, hi, px), canvas, lines);
   const scroller = el("div", { className: "pj-tl-scroll" }, body);
   queueMicrotask(() => {
