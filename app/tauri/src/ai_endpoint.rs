@@ -82,32 +82,64 @@ fn err(status: u16, msg: &str) -> Response {
     reply(s, v)
 }
 
-/// The uid that owns the other end of a loopback TCP connection, from the
-/// kernel's own table
+/// An address as the kernel's TCP tables write it: the IPv4 or IPv6
+/// address in 32-bit words of host order, in hex, then the port
 #[cfg(target_os = "linux")]
-pub fn peer_uid(peer: SocketAddr, local_port: u16) -> Option<u32> {
-    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
-        let Ok(text) = std::fs::read_to_string(table) else { continue };
-        for line in text.lines().skip(1) {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            if f.len() < 8 {
-                continue;
+fn table_addr(a: SocketAddr) -> String {
+    let words: Vec<u32> = match a.ip() {
+        std::net::IpAddr::V4(v) => vec![u32::from_ne_bytes(v.octets())],
+        std::net::IpAddr::V6(v) => v.octets().chunks(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect(),
+    };
+    let ip: String = words.iter().map(|w| format!("{w:08X}")).collect();
+    format!("{ip}:{:04X}", a.port())
+}
+
+/// The uid owning the program's own end of the connection `peer` ->
+/// `ours`, from one of the kernel's TCP tables: the whole four-tuple must
+/// match, the connection must be established, and exactly one line may
+/// match, or nobody is credited
+#[cfg(target_os = "linux")]
+pub fn owner_in(table: &str, peer: SocketAddr, ours: SocketAddr) -> Result<Option<u32>, ()> {
+    let (them, us) = (table_addr(peer), table_addr(ours));
+    let mut found = None;
+    for line in table.lines().skip(1) {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 8 {
+            continue;
+        }
+        // the program's socket: its local end is the peer, its remote end us; 01 is ESTABLISHED
+        if f[1].eq_ignore_ascii_case(&them) && f[2].eq_ignore_ascii_case(&us) && f[3] == "01" {
+            if found.is_some() {
+                return Err(());
             }
-            let port = |a: &str| a.rsplit_once(':').and_then(|(_, p)| u16::from_str_radix(p, 16).ok());
-            // the program's own socket: its local port is the peer's, its remote ours
-            if port(f[1]) == Some(peer.port()) && port(f[2]) == Some(local_port) {
-                return f[7].parse().ok();
-            }
+            found = Some(f[7].parse::<u32>().map_err(|_| ())?);
         }
     }
-    None
+    Ok(found)
+}
+
+/// The uid that owns the other end of a loopback TCP connection to `ours`
+#[cfg(target_os = "linux")]
+pub fn peer_uid(peer: SocketAddr, ours: SocketAddr) -> Option<u32> {
+    let mut found = None;
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        let Ok(text) = std::fs::read_to_string(table) else { continue };
+        match owner_in(&text, peer, ours) {
+            Err(()) => return None,
+            Ok(Some(uid)) if found.is_some() && found != Some(uid) => return None,
+            Ok(Some(uid)) => found = Some(uid),
+            Ok(None) => {}
+        }
+    }
+    found
 }
 
 #[cfg(target_os = "linux")]
 fn same_user(peer: SocketAddr, local_port: u16) -> bool {
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
-    peer.ip().is_loopback() && me.is_some() && peer_uid(peer, local_port) == me
+    let ours = SocketAddr::from(([127, 0, 0, 1], local_port));
+    peer.ip().is_loopback() && me.is_some() && peer_uid(peer, ours) == me
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -258,8 +290,35 @@ mod tests {
         let c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         let (_s, peer) = l.accept().unwrap();
         let me = std::fs::metadata("/proc/self").unwrap().uid();
-        assert_eq!(peer_uid(peer, port), Some(me));
+        assert_eq!(peer_uid(peer, SocketAddr::from(([127, 0, 0, 1], port))), Some(me));
         assert!(same_user(peer, port));
         drop(c);
+    }
+
+    fn line(local: &str, remote: &str, state: &str, uid: u32) -> String {
+        format!("   0: {local} {remote} {state} 00000000:00000000 00:00000000 00000000  {uid}        0 1 1 0000000000000000 20 4 30 10 -1")
+    }
+
+    #[test]
+    fn only_one_established_line_matching_the_whole_four_tuple_names_a_user() {
+        let peer: SocketAddr = "127.0.0.1:50000".parse().unwrap();
+        let ours: SocketAddr = "127.0.0.1:41414".parse().unwrap();
+        let (p, o) = (table_addr(peer), table_addr(ours));
+        assert_eq!(o, "0100007F:A1C6");
+        let head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+        let ok = format!("{head}{}\n", line(&p, &o, "01", 1000));
+        assert_eq!(owner_in(&ok, peer, ours), Ok(Some(1000)));
+        // another user's connection with the same ports on other addresses is not ours
+        let other_addr = format!("{head}{}\n", line("0200007F:C350", "0200007F:A1C6", "01", 1001));
+        assert_eq!(owner_in(&other_addr, peer, ours), Ok(None));
+        // a forged colliding entry: two lines for one four-tuple credits nobody
+        let forged = format!("{head}{}\n{}\n", line(&p, &o, "01", 1000), line(&p, &o, "01", 1001));
+        assert_eq!(owner_in(&forged, peer, ours), Err(()));
+        // not established (a socket in TIME_WAIT keeps an old owner)
+        let waiting = format!("{head}{}\n", line(&p, &o, "06", 1001));
+        assert_eq!(owner_in(&waiting, peer, ours), Ok(None));
+        // the listening end is never mistaken for the program
+        let listen = format!("{head}{}\n", line(&o, "00000000:0000", "0A", 1000));
+        assert_eq!(owner_in(&listen, peer, ours), Ok(None));
     }
 }

@@ -1,0 +1,14 @@
+[package]
+name = "commonty-ai-box"
+description = "A box's AI service: the front before llama-server, its queue classes, fairness, abuse limits and the owner's cap (docs/design/ai.md, Box inference service)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-ai = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+proptest = "1"
