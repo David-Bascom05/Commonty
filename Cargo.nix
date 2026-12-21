@@ -5034,6 +5034,18 @@ rec {
             packageId = "commonty-movies-store";
           }
           {
+            name = "commonty-music-core";
+            packageId = "commonty-music-core";
+          }
+          {
+            name = "commonty-music-play";
+            packageId = "commonty-music-play";
+          }
+          {
+            name = "commonty-music-store";
+            packageId = "commonty-music-store";
+          }
+          {
             name = "commonty-network";
             packageId = "commonty-network";
           }

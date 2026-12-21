@@ -175,7 +175,7 @@ pub fn rung_ok(s: &str) -> bool {
 
 /// The apps an organisation may hide in its space (the users Worker's
 /// orgs.rs HIDEABLE): its services and the others shared there, never Mail
-pub const HIDEABLE: [&str; 7] = ["files", "photos", "git", "games", "computers", "sites", "movies"];
+pub const HIDEABLE: [&str; 8] = ["files", "photos", "git", "games", "computers", "sites", "movies", "music"];
 
 pub fn service_ok(s: &str) -> bool {
     matches!(s, "files" | "git" | "photos")

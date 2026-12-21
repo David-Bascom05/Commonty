@@ -21,6 +21,7 @@ mod plans;
 mod photos_agent;
 mod photos_albums;
 mod movies;
+mod music;
 mod movies_convert;
 mod movies_cast;
 mod movies_cast_auth;
@@ -113,6 +114,7 @@ fn handler() -> Handler {
         commands::games,
         commands::photos,
         commands::movies,
+        commands::music,
         commands::apps,
         commands::agent,
         commands::network,
@@ -309,6 +311,8 @@ pub fn run() {
                 // Movies' pictures (movies.rs): posters, backdrops, stills
                 let found = if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
+                    // Music's covers (music.rs)
+                    else if kind == "mu" { device.music_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
