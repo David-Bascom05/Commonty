@@ -680,6 +680,11 @@ impl<'a> Content<'a> {
     }
 }
 fn read_chunk(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, key: &Key, c: &Chunk) -> Result<Zeroizing<Vec<u8>>, String> {
+    let sealed = sealed_chunk(boxes, prefix, c)?;
+    open_sealed(salt, id, key, c, &sealed)
+}
+// a chunk as sealed, from the pieces the boxes hold (each held to its hash)
+fn sealed_chunk(boxes: &[BoxStore], prefix: &str, c: &Chunk) -> Result<Vec<u8>, String> {
     let mut pieces = Vec::new();
     for (hash, disk) in c.pieces.iter().zip(&c.disks) {
         let name = format!("{prefix}pieces/{hash}");
@@ -688,12 +693,25 @@ fn read_chunk(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, key: &Key,
         pieces.push(p);
     }
     let data = erasure::restore_data(&pieces, 2, 1, c.piece_len).map_err(err)?;
-    let mut sealed = erasure::join(&data, 2, c.sealed);
+    Ok(erasure::join(&data, 2, c.sealed))
+}
+// a sealed chunk opened and held to its key's commitment and its name
+fn open_sealed(salt: &Key, id: &Key, key: &Key, c: &Chunk, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+    let mut sealed = sealed.to_vec();
     let mut plain = Zeroizing::new(vec![0; c.size]);
     if c.commit.is_some_and(|k| k != crypto::key_commit(key)) { return Err("the shared chunk key commitment does not match".into()); }
     crypto::open_chunk(key, salt, id, &mut sealed, &mut plain)
         .map_err(|_| "the shared chunk commitment does not match")?;
     Ok(plain)
+}
+// a file's version, as the drive carries it: its length and its chunks, so
+// another member's save is another version and the same bytes the same one
+fn file_version(size: u64, ids: &[Key]) -> Key {
+    let mut h = blake3::Hasher::new();
+    h.update(b"commonty shared file version v1");
+    h.update(&size.to_le_bytes());
+    for id in ids { h.update(id); }
+    *h.finalize().as_bytes()
 }
 
 /// A shared file's chunks, read by range (`Content::range_file`). Its keys
@@ -707,6 +725,26 @@ pub struct SharedFile {
 }
 impl SharedFile {
     pub fn size(&self) -> u64 { self.size }
+    /// The file's version: another member's save is another one
+    pub fn version(&self) -> Key {
+        file_version(self.size, &self.chunks.iter().map(|c| c.0).collect::<Vec<_>>())
+    }
+    /// Each chunk's name and length, in order
+    pub fn chunks(&self) -> Vec<(Key, u64)> {
+        self.chunks.iter().map(|(id, _, c, _)| (*id, c.size as u64)).collect()
+    }
+    /// Chunk `i` as sealed, from the boxes: nothing in it is trusted until
+    /// `open_chunk` holds it to its key and name
+    pub fn sealed_chunk(&self, i: usize) -> Result<Vec<u8>, String> {
+        let (_, _, c, _) = self.chunks.get(i).ok_or("no such shared chunk")?;
+        sealed_chunk(&self.boxes, &self.prefix, c)
+    }
+    /// Sealed chunk `i` opened (bytes kept on a device's disk too, so
+    /// changed ones are refused, never served)
+    pub fn open_chunk(&self, i: usize, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        let (id, key, c, _) = self.chunks.get(i).ok_or("no such shared chunk")?;
+        open_sealed(&self.salt, id, key, c, sealed).map(|p| p.to_vec())
+    }
     /// `len` bytes from `at`, fewer only at the end.
     pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
         let end = at.saturating_add(len).min(self.size);

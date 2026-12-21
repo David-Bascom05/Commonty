@@ -823,6 +823,28 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
             assert_eq!(f.read_range(at, len).unwrap(), want, "{at}+{len}");
         }
         assert!(c.range_file("missing").is_err());
+        // chunk by chunk, as the drive keeps them sealed: each opens only
+        // as itself, and a changed one never opens
+        let chunks = f.chunks();
+        assert!(chunks.len() > 1);
+        assert_eq!(chunks.iter().map(|c| c.1).sum::<u64>(), big.len() as u64);
+        let mut at = 0usize;
+        for (i, (_, len)) in chunks.iter().enumerate() {
+            let sealed = f.sealed_chunk(i).unwrap();
+            assert!(!sealed.windows(64).any(|w| w == &big[at..at + 64]), "sealed, not plain");
+            assert_eq!(f.open_chunk(i, &sealed).unwrap(), &big[at..at + *len as usize]);
+            let mut bad = sealed.clone();
+            bad[0] ^= 1;
+            assert!(f.open_chunk(i, &bad).is_err());
+            // (two chunks of the same bytes are one chunk: dedup)
+            if i > 0 && chunks[i - 1].0 != chunks[i].0 {
+                assert!(f.open_chunk(i - 1, &sealed).is_err(), "another chunk's bytes under its name");
+            }
+            at += *len as usize;
+        }
+        // the version: the same bytes are the same one, others another
+        assert_eq!(f.version(), c.range_file("large.bin").unwrap().version());
+        assert_ne!(f.version(), c.range_file("plans/private.txt").unwrap().version());
         struct Broken;
         impl std::io::Read for Broken {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> { Err(std::io::Error::other("source failed")) }

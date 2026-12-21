@@ -113,7 +113,7 @@ impl Kept {
     }
 
     /// A file's chunks found on this device after a restart, by its plan
-    pub fn found(&self, file: &Id, plan: &FilePlan) {
+    pub fn found(&self, file: &Id, plan: &dyn Chunked) {
         for (n, len) in plan.chunks() {
             if self.path(&n).exists() {
                 self.note(file, &n, len);
@@ -161,14 +161,14 @@ impl Kept {
 
 /// A stored file opened for reading: the plan of the version it opened at
 pub(crate) struct Source {
-    pub plan: Arc<FilePlan>,
+    pub plan: Arc<dyn Chunked>,
     pub file: Id,
     starts: Vec<u64>,
     names: Vec<(Name, u64)>,
 }
 
 impl Source {
-    pub fn new(plan: Arc<FilePlan>, file: Id) -> Source {
+    pub fn new(plan: Arc<dyn Chunked>, file: Id) -> Source {
         let names = plan.chunks();
         let mut starts = Vec::with_capacity(names.len());
         let mut at = 0;
@@ -195,55 +195,46 @@ impl Source {
     }
 }
 
-/// A file of a space, read by range through its own content (the
-/// shared-content client's `SharedFile`, each chunk held to its signed
-/// entry before it is handed out)
-pub(crate) trait RangeRead: Send + Sync {
-    fn size(&self) -> u64;
-    fn range(&self, at: u64, len: u64) -> Result<Vec<u8>, String>;
-}
-
-impl RangeRead for commonty_accounts_keys::content::SharedFile {
-    fn size(&self) -> u64 {
-        commonty_accounts_keys::content::SharedFile::size(self)
-    }
-    fn range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
-        self.read_range(at, len)
+/// A file read chunk by chunk: the person's own by its plan, a space's by
+/// its shared file. Each chunk is fetched sealed, kept sealed, and held to
+/// its name (and its key's commitment) before a byte of it is handed out
+pub(crate) trait Chunked: Send + Sync {
+    fn chunks(&self) -> Vec<([u8; 32], u64)>;
+    fn sealed_chunk(&self, i: usize) -> Result<Vec<u8>, ReadErr>;
+    fn open_chunk(&self, i: usize, sealed: &[u8]) -> Result<Vec<u8>, ReadErr>;
+    /// already on this device (storage's own cache): no box asked
+    fn chunk_here(&self, _i: usize) -> bool {
+        false
     }
 }
 
-/// What an open stored file reads from: the person's own by plan, or a
-/// space's by its shared file
-#[derive(Clone)]
-pub(crate) enum Src {
-    Own(Arc<Source>),
-    Shared(Arc<dyn RangeRead>),
-}
-
-impl Src {
-    pub fn len(&self) -> u64 {
-        match self {
-            Src::Own(s) => s.len(),
-            Src::Shared(s) => s.size(),
-        }
+impl Chunked for FilePlan {
+    fn chunks(&self) -> Vec<([u8; 32], u64)> {
+        FilePlan::chunks(self)
+    }
+    fn sealed_chunk(&self, i: usize) -> Result<Vec<u8>, ReadErr> {
+        FilePlan::sealed_chunk(self, i).map_err(|e| match e {
+            commonty_storage::Error::NotEnoughPieces { .. } => ReadErr::Offline,
+            e => ReadErr::Failed(e.to_string()),
+        })
+    }
+    fn open_chunk(&self, i: usize, sealed: &[u8]) -> Result<Vec<u8>, ReadErr> {
+        FilePlan::open_chunk(self, i, sealed).map_err(|e| ReadErr::Failed(e.to_string()))
+    }
+    fn chunk_here(&self, i: usize) -> bool {
+        FilePlan::chunk_here(self, i)
     }
 }
 
-/// [at, at+len) of a space's file, on a thread of its own, waited for until
-/// the deadline; offline, at once
-pub(crate) fn shared_range(r: &Arc<dyn RangeRead>, at: u64, len: u64, offline: bool, deadline: Duration) -> Result<Vec<u8>, ReadErr> {
-    if offline {
-        return Err(ReadErr::Offline);
+impl Chunked for commonty_accounts_keys::content::SharedFile {
+    fn chunks(&self) -> Vec<([u8; 32], u64)> {
+        commonty_accounts_keys::content::SharedFile::chunks(self)
     }
-    let (tx, rx) = std::sync::mpsc::channel();
-    let r = r.clone();
-    std::thread::spawn(move || {
-        let _ = tx.send(r.range(at, len));
-    });
-    match rx.recv_timeout(deadline) {
-        Ok(Ok(b)) => Ok(b),
-        Ok(Err(e)) => Err(ReadErr::Failed(e)),
-        Err(_) => Err(ReadErr::Late),
+    fn sealed_chunk(&self, i: usize) -> Result<Vec<u8>, ReadErr> {
+        commonty_accounts_keys::content::SharedFile::sealed_chunk(self, i).map_err(ReadErr::Failed)
+    }
+    fn open_chunk(&self, i: usize, sealed: &[u8]) -> Result<Vec<u8>, ReadErr> {
+        commonty_accounts_keys::content::SharedFile::open_chunk(self, i, sealed).map_err(ReadErr::Failed)
     }
 }
 
@@ -273,7 +264,7 @@ pub(crate) fn chunk(env: &Env<'_>, src: &Source, i: usize) -> Result<Vec<u8>, Re
         return Err(ReadErr::Offline);
     }
     let sealed = fetch(env, src, i)?;
-    let plain = src.plan.open_chunk(i, &sealed).map_err(|e| ReadErr::Failed(e.to_string()))?;
+    let plain = src.plan.open_chunk(i, &sealed)?;
     env.kept.put(&src.file, &n, len, &sealed);
     Ok(plain)
 }
@@ -299,10 +290,7 @@ fn fetch(env: &Env<'_>, src: &Source, i: usize) -> Result<Vec<u8>, ReadErr> {
         let fl = flight.clone();
         let flights = env.kept.flights.clone();
         std::thread::spawn(move || {
-            let got = plan.sealed_chunk(i).map_err(|e| match e {
-                commonty_storage::Error::NotEnoughPieces { .. } => ReadErr::Offline,
-                e => ReadErr::Failed(e.to_string()),
-            });
+            let got = plan.sealed_chunk(i);
             *fl.done.lock().unwrap_or_else(|e| e.into_inner()) = Some(got);
             fl.cv.notify_all();
             flights.lock().unwrap_or_else(|e| e.into_inner()).remove(&n);

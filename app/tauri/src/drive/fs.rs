@@ -6,7 +6,7 @@
 //! with the drive core's stage, which the worker commits between the
 //! sync's steps. `fuse.rs` puts this on `/dev/fuse`; the tests call it
 //! directly.
-use super::read::{self, Env, Kept, RangeRead, ReadErr, Source, Src};
+use super::read::{self, Chunked, Env, Kept, ReadErr, Source};
 use super::scratch::{Below, Scratch};
 use commonty_drive::guard::Question;
 use commonty_drive::names;
@@ -41,7 +41,7 @@ pub(crate) struct Snap {
     pub plans: Plans,
     pub unlocked: bool,
     /// each space file's reader, while unlocked (its keys go at the lock)
-    pub shared: HashMap<Spot, Arc<dyn RangeRead>>,
+    pub shared: HashMap<Spot, Arc<dyn Chunked>>,
 }
 
 /// What the app is told (the page shows it when it is ready to)
@@ -180,7 +180,7 @@ enum HBody {
     Empty,
     // a stored file and the plan of the version it opened at (None while
     // locked: plans and their keys leave at the lock)
-    Stored { spot: Spot, version: Option<VersionId>, src: Option<Src> },
+    Stored { spot: Spot, version: Option<VersionId>, src: Option<Arc<Source>> },
     Scratch(Arc<Scratch>),
 }
 
@@ -297,7 +297,7 @@ fn name_str(name: &OsStr) -> Res<&str> {
 
 // a stored file read by its plan, under what a scratch was not written
 struct StoredBelow {
-    src: Src,
+    src: Arc<Source>,
     kept: Arc<Kept>,
     offline: Arc<dyn Fn() -> bool + Send + Sync>,
     deadline: Duration,
@@ -308,13 +308,8 @@ impl Below for StoredBelow {
         self.src.len()
     }
     fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, ReadErr> {
-        match &self.src {
-            Src::Own(src) => {
-                let env = Env { kept: &self.kept, offline: &*self.offline, deadline: Instant::now() + self.deadline };
-                read::range(&env, src, offset, len, &Mutex::new(None))
-            }
-            Src::Shared(r) => read::shared_range(r, offset, len, (self.offline)(), self.deadline),
-        }
+        let env = Env { kept: &self.kept, offline: &*self.offline, deadline: Instant::now() + self.deadline };
+        read::range(&env, &self.src, offset, len, &Mutex::new(None))
     }
     fn remote(&self) -> bool {
         true
@@ -609,20 +604,14 @@ impl Fs {
         Ok(out)
     }
 
-    fn stored_source(&self, snap: &Snap, spot: &Spot, id: Option<&Id>) -> Result<Src, ReadErr> {
+    fn stored_source(&self, snap: &Snap, spot: &Spot, id: Option<&Id>) -> Result<Arc<Source>, ReadErr> {
+        let id = id.cloned().unwrap_or_else(|| tree_id(spot, false));
         if spot.root != Root::Own {
-            return snap.shared.get(spot).cloned().map(Src::Shared).ok_or_else(|| ReadErr::Failed(format!("no reader for {}", spot.path)));
-        }
-        self.own_source(snap, spot, id).map(Src::Own)
-    }
-
-    fn own_source(&self, snap: &Snap, spot: &Spot, id: Option<&Id>) -> Result<Arc<Source>, ReadErr> {
-        if spot.root != Root::Own {
-            // a space's files are read through its own storage, not yet here
-            return Err(ReadErr::Failed("a space's files are not in the drive yet".into()));
+            let r = snap.shared.get(spot).cloned().ok_or_else(|| ReadErr::Failed(format!("no reader for {}", spot.path)))?;
+            return Ok(Arc::new(Source::new(r, id)));
         }
         let plan = snap.plans.get(&spot.path).ok_or_else(|| ReadErr::Failed(format!("no plan for {}", spot.path)))?;
-        Ok(Arc::new(Source::new(plan, id.cloned().unwrap_or_else(|| tree_id(spot, false)))))
+        Ok(Arc::new(Source::new(plan, id)))
     }
 
     fn below(&self, body: &HBody) -> Result<Option<Arc<dyn Below>>, ReadErr> {
@@ -712,11 +701,7 @@ impl Fs {
             }
         };
         if let (Some(id), HBody::Stored { src: Some(src), .. }) = (&e.id, &body) {
-            let kept = match src {
-                Src::Own(s) => self.kept.bytes_of(&s.file),
-                Src::Shared(_) => 0,
-            };
-            self.backend.opened(id, kept);
+            self.backend.opened(id, self.kept.bytes_of(&src.file));
         }
         let h = Handle {
             key: Mutex::new(k),
@@ -768,16 +753,6 @@ impl Fs {
             }
         };
         let offline = self.offline_fn();
-        let src = match src {
-            Src::Own(s) => s,
-            Src::Shared(r) => {
-                let got = read::shared_range(&r, offset, size as u64, offline(), self.deadline);
-                if got == Err(ReadErr::Offline) {
-                    self.backend.tell(Notice::Offline(lock(&h.key).spot().map_or_else(String::new, |s| s.path.clone())));
-                }
-                return got.map_err(|e| read_errno(&e));
-            }
-        };
         let env = Env { kept: &self.kept, offline: &*offline, deadline: Instant::now() + self.deadline };
         let got = read::range(&env, &src, offset, size as u64, &h.memo);
         match &got {

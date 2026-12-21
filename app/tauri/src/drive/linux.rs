@@ -7,7 +7,7 @@
 //! what changed. No call from the system waits on any of it.
 use super::bookmarks::{self, Places};
 use super::fs::{Backend, Fs, Notice, Res, Snap};
-use super::read::{self, Env, RangeRead, Source};
+use super::read::{self, Chunked, Env, Source};
 use crate::device::Device;
 use commonty_drive::client::Own;
 use commonty_drive::diff::{diff, Change};
@@ -155,7 +155,7 @@ fn tell(app: &AppHandle, n: Notice) {
 #[derive(Default)]
 pub(crate) struct Spaces {
     pub spaces: Vec<tree::Space>,
-    pub readers: HashMap<Spot, Arc<dyn RangeRead>>,
+    pub readers: HashMap<Spot, Arc<dyn Chunked>>,
     pub things: HashMap<Spot, String>,
 }
 
@@ -182,6 +182,26 @@ pub(crate) fn snapshot_with(c: &Client, unlocked: bool, spaces: &Spaces) -> Snap
         Default::default()
     };
     Snap { tree: Arc::new(tree), plans, unlocked, shared }
+}
+
+/// A space file's version as the drive carries it (the shared file's
+/// version: its length and chunks)
+pub(crate) fn version_id(v: [u8; 32]) -> VersionId {
+    let half = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
+    VersionId { device: half(&v[..8]), seq: half(&v[8..16]) }
+}
+
+// "report.pdf" -> "report (conflict).pdf", beside the file a save on an
+// old version met
+fn conflict_name(path: &str) -> String {
+    let (dir, name) = match path.rsplit_once('/') {
+        Some((d, n)) => (format!("{d}/"), n),
+        None => (String::new(), path),
+    };
+    match name.rfind('.') {
+        Some(i) if i > 0 => format!("{dir}{} (conflict){}", &name[..i], &name[i..]),
+        _ => format!("{dir}{name} (conflict)"),
+    }
 }
 
 // a shared content error: the edge refusing (a view-only member, a grant
@@ -249,17 +269,21 @@ impl DriveStore for SpaceStore<'_> {
         let s = self.spaces.spaces.iter().find(|s| s.record == *record).ok_or_else(|| StoreError::Missing(record.clone()))?;
         Ok(Listing { files: s.files.clone(), folders: s.folders.clone() })
     }
-    fn put_on(&mut self, at: &Spot, stage: StageId, _base: Option<VersionId>) -> Result<VersionId, StoreError> {
+    fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         let mut r = (self.staged)(stage).map_err(|e| StoreError::Missing(e.to_string()))?;
         if at.root == Root::Own {
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut r, &mut bytes).map_err(|e| StoreError::Later(e.to_string()))?;
             return self.put_bytes(at, &bytes);
         }
-        // a save that met a newer head is kept as a conflict by the content's own commit
+        // on the version the edit began from: if another member saved since,
+        // the new bytes go beside it as a conflict, never over it
         self.with(at, true, |c| {
-            c.put_reader(&at.path, &mut r, crate::device::now())?;
-            c.commit().map(|_| VersionId { device: 0, seq: 0 })
+            let now = c.range_file(&at.path).ok().map(|f| version_id(f.version()));
+            let to = if now.is_some() && now != base { conflict_name(&at.path) } else { at.path.clone() };
+            c.put_reader(&to, &mut r, crate::device::now())?;
+            let made = c.range_file(&to).map(|f| version_id(f.version()))?;
+            c.commit().map(|_| made)
         })
     }
     fn rename(&mut self, from: &Spot, to: &Spot, _over: Option<VersionId>) -> Result<VersionId, StoreError> {
@@ -312,8 +336,8 @@ impl DriveStore for SpaceStore<'_> {
     }
 }
 
-/// A file a shared namespace holds: its name, size, time and reader
-pub(crate) type Found = (String, u64, u64, Arc<dyn RangeRead>);
+/// A file a shared namespace holds: its name, size, time, version and reader
+pub(crate) type Found = (String, u64, u64, Option<VersionId>, Arc<dyn Chunked>);
 
 /// One space's namespaces merged into its listing. A name more than one
 /// namespace holds is shown by none: neither may read as, or be written
@@ -327,13 +351,13 @@ pub(crate) fn merge(record: &str, found: Vec<(String, Vec<Found>)>, out: &mut Sp
     }
     let mut files = Vec::new();
     for (thing, got) in found {
-        for (name, size, time, reader) in got {
+        for (name, size, time, version, reader) in got {
             if seen[&name] > 1 {
                 eprintln!("drive: a name in two of a space's shared folders is not shown");
                 continue;
             }
             let spot = Spot::space(record, &name);
-            files.push(tree::File { path: name.into_bytes(), version: None, size, time, conflict: false });
+            files.push(tree::File { path: name.into_bytes(), version, size, time, conflict: false });
             out.readers.insert(spot.clone(), reader);
             out.things.insert(spot, thing.clone());
         }
@@ -400,7 +424,8 @@ pub(crate) fn read_spaces(device: &Device) -> Result<Spaces, String> {
                 let mut got = Vec::new();
                 for e in content.entries() {
                     let reader = content.range_file(&e.name)?;
-                    got.push((e.name, e.size, e.time, Arc::new(reader) as Arc<dyn RangeRead>));
+                    let version = Some(version_id(reader.version()));
+                    got.push((e.name, e.size, e.time, version, Arc::new(reader) as Arc<dyn Chunked>));
                 }
                 Ok(got)
             })?;
@@ -631,7 +656,7 @@ impl Linux {
             for n in snap.tree.nodes().filter(|n| n.kind == Kind::File) {
                 if let tree::Home::Own(p) = &n.home {
                     if let Some(plan) = std::str::from_utf8(p).ok().and_then(|p| snap.plans.get(p)) {
-                        fs.kept.found(&n.id, &plan);
+                        fs.kept.found(&n.id, &*plan);
                         let b = fs.kept.bytes_of(&n.id);
                         if b > 0 {
                             super::held_cache(&device.dir, |c| c.fetched(&n.id, b), false);
@@ -694,35 +719,46 @@ impl Linux {
         let snap = fs.snap();
         let others = crate::photos::recent_held(device) + crate::movies::recent_held(device) + crate::map::held(device) + crate::git::held(device);
         let room = super::room(device);
-        let Some((out, gone, fetch)) = super::held_cache(
-            &device.dir,
-            |c| {
-                c.set_others(others);
-                let a = c.arrived(&snap.tree);
-                let out = c.evict(room);
-                let fetch: Vec<Id> = c.pins().files.iter().filter(|id| !c.is_kept(id)).cloned().collect();
-                (out, a.drop, fetch)
-            },
-            false,
-        ) else {
-            return;
-        };
-        for id in out.iter().chain(&gone) {
-            fs.kept.drop_file(id);
-        }
+        let Some(fetch) = super::held_cache(&device.dir, |c| cache_turn(fs, c, &snap, room, others), false) else { return };
         let offline = || !device.net.answering_any();
-        for id in fetch {
-            let Some(n) = snap.tree.get(&id) else { continue };
-            let tree::Home::Own(p) = &n.home else { continue };
-            let Some(plan) = std::str::from_utf8(p).ok().and_then(|p| snap.plans.get(p)) else { continue };
-            let src = Source::new(plan, id.clone());
-            let env = Env { kept: &fs.kept, offline: &offline, deadline: Instant::now() + fs.deadline };
-            if (0..plan_len(&src)).all(|i| read::chunk(&env, &src, i).is_ok()) {
-                let b = fs.kept.bytes_of(&id);
-                super::held_cache(&device.dir, |c| c.fetched(&id, b), false);
-            }
+        for (id, b) in fetch_pinned(fs, &snap, &fetch, &offline) {
+            super::held_cache(&device.dir, |c| c.fetched(&id, b), false);
         }
     }
+}
+
+/// The budget shared with the other recent caches, what left the tree or
+/// the budget taken off the device (a grant taken back: its files' kept
+/// chunks, pinned or not), and the pinned files still to fetch
+pub(crate) fn cache_turn(fs: &Fs, c: &mut commonty_drive::cache::Cache, snap: &Snap, room: commonty_drive::cache::Room, others: u64) -> Vec<Id> {
+    c.set_others(others);
+    let gone = c.arrived(&snap.tree).drop;
+    let out = c.evict(room);
+    for id in out.iter().chain(&gone) {
+        fs.kept.drop_file(id);
+    }
+    c.pins().files.iter().filter(|id| !c.is_kept(id)).cloned().collect()
+}
+
+/// Pinned files fetched whole into the sealed chunks, own or a space's:
+/// each with what it keeps now
+pub(crate) fn fetch_pinned(fs: &Fs, snap: &Snap, ids: &[Id], offline: &dyn Fn() -> bool) -> Vec<(Id, u64)> {
+    let mut out = Vec::new();
+    for id in ids {
+        let Some(n) = snap.tree.get(id) else { continue };
+        let reader: Option<Arc<dyn Chunked>> = match &n.home {
+            tree::Home::Own(p) => std::str::from_utf8(p).ok().and_then(|p| snap.plans.get(p)).map(|p| p as Arc<dyn Chunked>),
+            tree::Home::Space { record, path } => std::str::from_utf8(path).ok().and_then(|p| snap.shared.get(&Spot::space(record, p)).cloned()),
+            _ => None,
+        };
+        let Some(reader) = reader else { continue };
+        let src = Source::new(reader, id.clone());
+        let env = Env { kept: &fs.kept, offline, deadline: Instant::now() + fs.deadline };
+        if (0..plan_len(&src)).all(|i| read::chunk(&env, &src, i).is_ok()) {
+            out.push((id.clone(), fs.kept.bytes_of(id)));
+        }
+    }
+    out
 }
 
 /// Staged saves from before this sitting (a quit, a crash) taken in, once;
