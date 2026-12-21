@@ -1,0 +1,750 @@
+//! The player (music.md, Playing; Playing while locked): the queue and its
+//! controls, a decoding thread per track, the next track opened and
+//! decoded ahead for gapless play, and the output pulling from it all.
+use crate::decode::Decoder;
+use crate::gain::{self, Gain};
+use crate::output::{OutFormat, Output};
+use crate::quality::{self, Network, Version};
+use crate::queue::{self, Item, Library, LockedQueue, Repeat, State};
+use crate::resample::{self, Resampler};
+use crate::Error;
+use commonty_music_core::entry::TrackRef;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+
+/// Output frames per message from a decoding thread.
+const CHUNK: usize = 4096;
+/// How far a decoding thread runs ahead of the play head. With the next
+/// track's own buffer this bounds what the player holds: about 2 × 3 s of
+/// device-rate samples, whatever the file says.
+pub const AHEAD_MS: u64 = 3000;
+/// Previous restarts the track when past this.
+pub const RESTART_MS: u64 = 3000;
+
+/// Why a control did nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// locked: only play, pause, next, previous and seek within the queue
+    Locked,
+    /// that track is not in the current queue
+    NotInQueue,
+    /// there is no queue
+    Empty,
+    /// a state that does not fit its queue
+    Mismatch,
+}
+
+/// What the window and the media controls show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub track: Option<TrackRef>,
+    pub at: usize,
+    pub position_ms: u64,
+    pub length_ms: Option<u64>,
+    pub playing: bool,
+    pub locked: bool,
+    /// decoded and waiting, current and next track together
+    pub buffered_ms: u64,
+    /// the next track's decoded lead, once it has been opened
+    pub next_ready_ms: Option<u64>,
+    /// the last track that ended on an error, and why
+    pub last_error: Option<(TrackRef, String)>,
+}
+
+enum Msg {
+    Audio(Vec<f32>),
+    End(Option<String>),
+}
+
+/// One track being decoded on its own thread.
+struct Stream {
+    index: usize,
+    rx: Option<Receiver<Msg>>,
+    buf: Vec<f32>,
+    off: usize,
+    ended: bool,
+    error: Option<String>,
+    stop: Arc<AtomicBool>,
+    /// the decoder has reached the file's end
+    finishing: Arc<AtomicBool>,
+    /// frames sent and not yet played
+    queued: Arc<AtomicU64>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Stream {
+    fn spawn(index: usize, item: Arc<Item>, version: Version, start_ms: u64, out: OutFormat, factor: f32) -> Stream {
+        let cap = (AHEAD_MS as usize * out.rate as usize / 1000).div_ceil(CHUNK).max(1);
+        let (tx, rx) = sync_channel(cap);
+        let stop = Arc::new(AtomicBool::new(false));
+        let finishing = Arc::new(AtomicBool::new(false));
+        let queued = Arc::new(AtomicU64::new(0));
+        let (s, f, q) = (stop.clone(), finishing.clone(), queued.clone());
+        let thread = std::thread::Builder::new().name("music-decode".into()).spawn(move || {
+            let txe = tx.clone();
+            // a broken or hostile file ends its own track, never the app
+            let r = catch_unwind(AssertUnwindSafe(|| decode(&item, version, start_ms, out, factor, &tx, &s, &f, &q)));
+            let end = match r {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(e.to_string()),
+                Err(_) => Some("the decoder failed".into()),
+            };
+            f.store(true, Ordering::Release);
+            let _ = txe.send(Msg::End(end));
+        });
+        let (rx, thread, ended, error) = match thread {
+            Ok(t) => (Some(rx), Some(t), false, None),
+            Err(e) => (None, None, true, Some(e.to_string())),
+        };
+        Stream { index, rx, buf: Vec::new(), off: 0, ended, error, stop, finishing, queued, thread }
+    }
+
+    /// Copy what is decoded into `out`; with `wait`, wait for the decoder
+    /// rather than leave a gap. Returns samples written.
+    fn take(&mut self, out: &mut [f32], wait: bool, ch: usize) -> usize {
+        let mut n = 0;
+        while n < out.len() {
+            if self.off < self.buf.len() {
+                let k = (self.buf.len() - self.off).min(out.len() - n);
+                out[n..n + k].copy_from_slice(&self.buf[self.off..self.off + k]);
+                self.off += k;
+                n += k;
+                self.queued.fetch_sub((k / ch) as u64, Ordering::AcqRel);
+                continue;
+            }
+            if self.ended {
+                break;
+            }
+            let Some(rx) = &self.rx else {
+                self.ended = true;
+                break;
+            };
+            let msg = if wait {
+                rx.recv().ok()
+            } else {
+                match rx.try_recv() {
+                    Ok(m) => Some(m),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => None,
+                }
+            };
+            match msg {
+                Some(Msg::Audio(v)) => {
+                    self.buf = v;
+                    self.off = 0;
+                }
+                Some(Msg::End(e)) => {
+                    self.ended = true;
+                    self.error = e;
+                }
+                None => self.ended = true,
+            }
+        }
+        n
+    }
+
+    fn done(&self) -> bool {
+        self.ended && self.off >= self.buf.len()
+    }
+
+    fn queued_frames(&self) -> u64 {
+        self.queued.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        // the thread stops at its next step or send; joining it means its
+        // file handle (and key) is gone when this returns
+        self.stop.store(true, Ordering::Release);
+        self.rx = None;
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode(
+    item: &Item,
+    version: Version,
+    start_ms: u64,
+    out: OutFormat,
+    factor: f32,
+    tx: &SyncSender<Msg>,
+    stop: &AtomicBool,
+    finishing: &AtomicBool,
+    queued: &AtomicU64,
+) -> Result<(), Error> {
+    let (handle, delay, padding) = match (version, &item.small) {
+        // the small copy is Opus: its pre-skip and end are in the file
+        (Version::Small, Some(s)) => (s.clone(), 0, 0),
+        _ => (item.original.clone(), item.track.delay, item.track.padding),
+    };
+    let src = handle.open()?;
+    let mut dec = Decoder::open(src, delay, padding, None)?;
+    let rate = dec.rate();
+    if start_ms > 0 {
+        dec.seek(start_ms.saturating_mul(u64::from(rate)) / 1000)?;
+    }
+    let ch = dec.channels();
+    let och = usize::from(out.channels);
+    let mut rs = Resampler::needed(rate, out.rate).then(|| Resampler::new(rate, out.rate, och));
+    let (mut raw, mut mapped, mut ready) = (Vec::new(), Vec::new(), Vec::new());
+    let send = |ready: &mut Vec<f32>, all: bool| -> bool {
+        while ready.len() >= CHUNK * och || (all && !ready.is_empty()) {
+            let k = ready.len().min(CHUNK * och);
+            let chunk: Vec<f32> = ready.drain(..k).collect();
+            queued.fetch_add((k / och) as u64, Ordering::AcqRel);
+            if tx.send(Msg::Audio(chunk)).is_err() {
+                return false;
+            }
+        }
+        true
+    };
+    loop {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        raw.clear();
+        let more = dec.read(&mut raw)?;
+        mapped.clear();
+        resample::channels(&raw, ch, och, &mut mapped);
+        for s in &mut mapped {
+            *s = (*s * factor).clamp(-1.0, 1.0);
+        }
+        match &mut rs {
+            Some(r) => {
+                r.process(&mapped, &mut ready);
+                if !more {
+                    r.flush(&mut ready);
+                }
+            }
+            None => ready.append(&mut mapped),
+        }
+        if !more {
+            finishing.store(true, Ordering::Release);
+        }
+        if !send(&mut ready, !more) {
+            return Ok(());
+        }
+        if !more {
+            return Ok(());
+        }
+    }
+}
+
+struct Inner {
+    out: OutFormat,
+    queue: Option<LockedQueue>,
+    order: Vec<usize>,
+    at: usize,
+    playing: bool,
+    shuffle: bool,
+    repeat: Repeat,
+    seed: u64,
+    locked: bool,
+    gain: Gain,
+    network: Network,
+    original_on_data: bool,
+    current: Option<Stream>,
+    next: Option<Stream>,
+    /// where the current stream began, and what has played of it
+    start_ms: u64,
+    played: u64,
+    last_error: Option<(TrackRef, String)>,
+    /// streams let go of, to be joined outside the lock
+    dead: Vec<Stream>,
+}
+
+impl Inner {
+    fn item(&self, at: usize) -> Option<Arc<Item>> {
+        let i = *self.order.get(at)?;
+        self.queue.as_ref()?.item(i)
+    }
+
+    fn spawn(&self, at: usize, start_ms: u64) -> Option<Stream> {
+        let item = self.item(at)?;
+        let version = quality::choose(item.small.is_some(), self.network, self.original_on_data);
+        let factor = gain::factor(self.gain, &item.track.tags());
+        Some(Stream::spawn(at, item, version, start_ms, self.out, factor))
+    }
+
+    fn position_ms(&self) -> u64 {
+        self.start_ms + self.played * 1000 / u64::from(self.out.rate.max(1))
+    }
+
+    /// Start the track at `at` from `ms`, dropping what was playing.
+    fn go(&mut self, at: usize, ms: u64) {
+        self.drop_current();
+        self.drop_next();
+        self.at = at;
+        self.start_ms = ms;
+        self.played = 0;
+        self.current = self.spawn(at, ms);
+    }
+
+    /// Where play goes when a track ends by itself.
+    fn after(&self, at: usize) -> Option<usize> {
+        let n = self.order.len();
+        match self.repeat {
+            Repeat::One => Some(at),
+            _ if at + 1 < n => Some(at + 1),
+            Repeat::All if n > 0 => Some(0),
+            _ => None,
+        }
+    }
+
+    /// The current track has ended: on to the next, gaplessly when it was
+    /// opened ahead.
+    fn advance(&mut self) {
+        if let Some(c) = self.current.take() {
+            if let (Some(e), Some(item)) = (&c.error, self.item(c.index)) {
+                self.last_error = Some((item.track_ref.clone(), e.clone()));
+            }
+            self.dead.push(c);
+        }
+        self.start_ms = 0;
+        self.played = 0;
+        match self.after(self.at) {
+            Some(n) => {
+                self.at = n;
+                self.current = match self.next.take() {
+                    Some(s) if s.index == n => Some(s),
+                    other => {
+                        self.dead.extend(other);
+                        self.spawn(n, 0)
+                    }
+                };
+            }
+            None => {
+                self.drop_next();
+                self.playing = false;
+            }
+        }
+    }
+
+    /// Open the next track once the current one is decoded to its end, or
+    /// is near it by the entry's length (a slow read must not leave a gap).
+    fn prefetch(&mut self) {
+        let Some(c) = &self.current else { return };
+        if self.next.is_some() {
+            return;
+        }
+        let left = self.item(self.at).and_then(|i| i.track.length_ms).map(|l| l.saturating_sub(self.position_ms()));
+        if !c.finishing.load(Ordering::Acquire) && !left.is_some_and(|l| l <= AHEAD_MS + 1000) {
+            return;
+        }
+        if let Some(n) = self.after(self.at) {
+            self.next = self.spawn(n, 0);
+        }
+    }
+
+    fn fill(&mut self, out: &mut [f32], wait: bool) {
+        let ch = usize::from(self.out.channels);
+        let mut i = 0;
+        while i < out.len() {
+            if !self.playing {
+                break;
+            }
+            let Some(cur) = self.current.as_mut() else {
+                self.playing = false;
+                break;
+            };
+            let n = cur.take(&mut out[i..], wait, ch);
+            i += n;
+            self.played += (n / ch) as u64;
+            if cur.done() {
+                self.advance();
+                continue;
+            }
+            self.prefetch();
+            if n == 0 {
+                // the decoder is behind: a gap, never a stall of the device
+                break;
+            }
+        }
+        out[i..].fill(0.0);
+        self.prefetch();
+    }
+
+    /// Streams leave through `dead`, joined once the lock is let go (`Guard`),
+    /// so a decoder busy in a slow read never holds up the player.
+    fn drop_current(&mut self) {
+        self.dead.extend(self.current.take());
+    }
+
+    fn drop_next(&mut self) {
+        self.dead.extend(self.next.take());
+    }
+
+    fn clear(&mut self) {
+        self.drop_current();
+        self.drop_next();
+        self.queue = None;
+        self.order.clear();
+        self.at = 0;
+        self.playing = false;
+        self.start_ms = 0;
+        self.played = 0;
+    }
+}
+
+struct Shared {
+    inner: Mutex<Inner>,
+}
+
+impl Shared {
+    fn lock(&self) -> Guard<'_> {
+        Guard(Some(self.inner.lock().unwrap_or_else(|e| e.into_inner())))
+    }
+}
+
+/// The lock on the player. Letting go of it joins the streams dropped while
+/// it was held, after the mutex is free: their file handles (and keys) are
+/// gone when the call that dropped them returns, and nobody waits on the
+/// lock meanwhile.
+struct Guard<'a>(Option<MutexGuard<'a, Inner>>);
+
+impl std::ops::Deref for Guard<'_> {
+    type Target = Inner;
+    fn deref(&self) -> &Inner {
+        self.0.as_deref().expect("held until dropped")
+    }
+}
+
+impl std::ops::DerefMut for Guard<'_> {
+    fn deref_mut(&mut self) -> &mut Inner {
+        self.0.as_deref_mut().expect("held until dropped")
+    }
+}
+
+impl Drop for Guard<'_> {
+    fn drop(&mut self) {
+        let dead = self.0.as_mut().map(|g| std::mem::take(&mut g.dead));
+        self.0 = None;
+        drop(dead);
+    }
+}
+
+/// What an output pulls samples from.
+#[derive(Clone)]
+pub struct Feed(Arc<Shared>);
+
+impl Feed {
+    /// Fill `out` with interleaved samples at the output's format; what
+    /// is not decoded yet is silence. For a device's callback.
+    pub fn fill(&self, out: &mut [f32]) {
+        self.0.lock().fill(out, false);
+    }
+
+    /// Fill `out`, waiting for the decoder: for virtual clocks only.
+    pub fn fill_waiting(&self, out: &mut [f32]) {
+        self.0.lock().fill(out, true);
+    }
+}
+
+pub struct Player {
+    shared: Arc<Shared>,
+    output: Mutex<Option<Box<dyn Output>>>,
+}
+
+impl Player {
+    /// A player writing to `output`. `seed` drives the shuffle.
+    pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error> {
+        let out = output.format();
+        if out.rate == 0 || out.channels == 0 {
+            return Err(Error::Output("no format".into()));
+        }
+        let inner = Inner {
+            out,
+            queue: None,
+            order: Vec::new(),
+            at: 0,
+            playing: false,
+            shuffle: false,
+            repeat: Repeat::Off,
+            seed,
+            locked: false,
+            gain: Gain::default(),
+            network: Network::default(),
+            original_on_data: false,
+            current: None,
+            next: None,
+            start_ms: 0,
+            played: 0,
+            last_error: None,
+            dead: Vec::new(),
+        };
+        let shared = Arc::new(Shared { inner: Mutex::new(inner) });
+        output.start(Feed(shared.clone()))?;
+        Ok(Player { shared, output: Mutex::new(Some(output)) })
+    }
+
+    fn inner(&self) -> Guard<'_> {
+        self.shared.lock()
+    }
+
+    fn unlocked(&self) -> Result<Guard<'_>, Refused> {
+        let g = self.inner();
+        if g.locked {
+            return Err(Refused::Locked);
+        }
+        Ok(g)
+    }
+
+    /// Play `queue` from its track `start`, replacing the old queue (and
+    /// dropping its keys). Not while locked.
+    pub fn set_queue(&self, queue: LockedQueue, start: usize) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        if queue.is_empty() {
+            return Err(Refused::Empty);
+        }
+        let n = queue.len();
+        let start = start.min(n - 1);
+        g.clear();
+        let mut seed = g.seed;
+        g.order = if g.shuffle { queue::shuffled(n, start, &mut seed) } else { (0..n).collect() };
+        g.seed = seed;
+        g.queue = Some(queue);
+        let at = g.order.iter().position(|&i| i == start).unwrap_or(0);
+        g.go(at, 0);
+        g.playing = true;
+        Ok(())
+    }
+
+    /// Drop the queue and its keys, and stop.
+    pub fn clear(&self) {
+        self.inner().clear();
+    }
+
+    /// The device was locked out or removed: the queue's keys go now.
+    pub fn lock_out(&self) {
+        let mut g = self.inner();
+        g.clear();
+        g.locked = true;
+    }
+
+    /// Commonty locked: from now only play, pause, next, previous and seek
+    /// within the queue work.
+    pub fn lock(&self) {
+        self.inner().locked = true;
+    }
+
+    /// Commonty unlocked; the open library is the proof.
+    pub fn unlock(&self, _library: &dyn Library) {
+        self.inner().locked = false;
+    }
+
+    pub fn play(&self) -> Result<(), Refused> {
+        let mut g = self.inner();
+        if g.queue.is_none() {
+            return Err(Refused::Empty);
+        }
+        if g.current.is_none() {
+            let (at, ms) = (g.at, g.position_ms());
+            g.go(at, ms);
+        }
+        g.playing = true;
+        Ok(())
+    }
+
+    pub fn pause(&self) {
+        self.inner().playing = false;
+    }
+
+    pub fn toggle(&self) -> Result<(), Refused> {
+        if self.inner().playing {
+            self.pause();
+            Ok(())
+        } else {
+            self.play()
+        }
+    }
+
+    /// The next track in the play order; at the end, the first with repeat
+    /// on, else stop.
+    pub fn next(&self) -> Result<(), Refused> {
+        let mut g = self.inner();
+        let n = g.order.len();
+        if n == 0 {
+            return Err(Refused::Empty);
+        }
+        if g.at + 1 < n {
+            let at = g.at + 1;
+            g.go(at, 0);
+        } else if g.repeat != Repeat::Off {
+            g.go(0, 0);
+        } else {
+            g.drop_current();
+            g.drop_next();
+            g.playing = false;
+            g.start_ms = 0;
+            g.played = 0;
+        }
+        Ok(())
+    }
+
+    /// Back to the start of the track when past `RESTART_MS`, else the one
+    /// before.
+    pub fn previous(&self) -> Result<(), Refused> {
+        let mut g = self.inner();
+        let n = g.order.len();
+        if n == 0 {
+            return Err(Refused::Empty);
+        }
+        let at = if g.position_ms() > RESTART_MS {
+            g.at
+        } else if g.at > 0 {
+            g.at - 1
+        } else if g.repeat == Repeat::All {
+            n - 1
+        } else {
+            g.at
+        };
+        let playing = g.playing;
+        g.go(at, 0);
+        g.playing = playing;
+        Ok(())
+    }
+
+    /// Go to `ms` in the current track.
+    pub fn seek(&self, ms: u64) -> Result<(), Refused> {
+        let mut g = self.inner();
+        if g.queue.is_none() {
+            return Err(Refused::Empty);
+        }
+        let len = g.item(g.at).and_then(|i| i.track.length_ms);
+        let ms = len.map_or(ms, |l| ms.min(l));
+        let at = g.at;
+        g.go(at, ms);
+        Ok(())
+    }
+
+    /// Play a track of the queue. A track outside the queue is refused,
+    /// locked or not: a new queue is made from the library instead.
+    pub fn play_ref(&self, r: &TrackRef) -> Result<(), Refused> {
+        let mut g = self.inner();
+        let i = g.queue.as_ref().ok_or(Refused::Empty)?.index_of(r).ok_or(Refused::NotInQueue)?;
+        let at = g.order.iter().position(|&o| o == i).ok_or(Refused::NotInQueue)?;
+        g.go(at, 0);
+        g.playing = true;
+        Ok(())
+    }
+
+    pub fn set_shuffle(&self, on: bool) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        if g.shuffle == on {
+            return Ok(());
+        }
+        g.shuffle = on;
+        let n = g.order.len();
+        if n > 0 {
+            let cur = g.order[g.at];
+            let mut seed = g.seed;
+            g.order = if on { queue::shuffled(n, cur, &mut seed) } else { (0..n).collect() };
+            g.seed = seed;
+            g.at = g.order.iter().position(|&i| i == cur).unwrap_or(0);
+        }
+        g.drop_next();
+        Ok(())
+    }
+
+    pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        g.repeat = r;
+        g.drop_next();
+        Ok(())
+    }
+
+    pub fn set_gain(&self, mode: Gain) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        g.gain = mode;
+        g.drop_next();
+        Ok(())
+    }
+
+    /// The setting "original on mobile data".
+    pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        g.original_on_data = on;
+        g.drop_next();
+        Ok(())
+    }
+
+    /// The system's network changed; tracks opened from now follow it.
+    pub fn set_network(&self, network: Network) {
+        let mut g = self.inner();
+        g.network = network;
+        g.drop_next();
+    }
+
+    pub fn status(&self) -> Status {
+        let g = self.inner();
+        let item = g.item(g.at);
+        Status {
+            track: item.as_ref().map(|i| i.track_ref.clone()),
+            at: g.at,
+            position_ms: g.position_ms(),
+            length_ms: item.and_then(|i| i.track.length_ms),
+            playing: g.playing,
+            locked: g.locked,
+            buffered_ms: (g.current.as_ref().map_or(0, Stream::queued_frames) + g.next.as_ref().map_or(0, Stream::queued_frames)) * 1000
+                / u64::from(g.out.rate),
+            next_ready_ms: g.next.as_ref().map(|s| s.queued_frames() * 1000 / u64::from(g.out.rate)),
+            last_error: g.last_error.clone(),
+        }
+    }
+
+    /// The state to hand another device.
+    pub fn snapshot(&self) -> State {
+        let g = self.inner();
+        State {
+            queue: g.queue.as_ref().map(LockedQueue::refs).unwrap_or_default(),
+            order: g.order.clone(),
+            at: g.at,
+            position_ms: g.position_ms(),
+            playing: g.playing,
+            shuffle: g.shuffle,
+            repeat: g.repeat,
+        }
+    }
+
+    /// Carry on from another device's state, with the queue built from its
+    /// `queue` here. Not while locked.
+    pub fn restore(&self, queue: LockedQueue, state: &State) -> Result<(), Refused> {
+        let mut g = self.unlocked()?;
+        let n = queue.len();
+        let mut seen = vec![false; n];
+        let fits = queue.refs() == state.queue
+            && state.order.len() == n
+            && state.order.iter().all(|&i| i < n && !std::mem::replace(&mut seen[i], true))
+            && (n == 0 || state.at < n);
+        if !fits {
+            return Err(Refused::Mismatch);
+        }
+        g.clear();
+        g.queue = Some(queue);
+        g.order = state.order.clone();
+        g.shuffle = state.shuffle;
+        g.repeat = state.repeat;
+        g.at = state.at;
+        g.start_ms = state.position_ms;
+        if state.playing && n > 0 {
+            g.go(state.at, state.position_ms);
+            g.playing = true;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        // quitting: the queue's keys go before the output stops
+        self.inner().clear();
+        *self.output.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
