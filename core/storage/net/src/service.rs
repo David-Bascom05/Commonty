@@ -316,7 +316,9 @@ impl Repairer {
             peers: Arc::new(crate::resource::PeerCache::default()),
             users: cfg.users_log()?.map(Arc::new),
             closures: match cfg.users {
-                Some(_) => Some(Arc::new(crate::closed::Closures::load(&cfg.data, cfg.time_policy(), Box::new(crate::closed::Roughtime))?)),
+                // beside removed.json, in the server's own state: with retention the
+                // store's root is the retention authority's
+                Some(_) => Some(Arc::new(crate::closed::Closures::load(cfg.state(), cfg.time_policy(), Box::new(crate::closed::Roughtime))?)),
                 None => None,
             },
             own_disks: Vec::new(),
