@@ -14,6 +14,11 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+/// asks for a block of numbers for a team while online
+type GiveBlock = Box<dyn FnMut(&str, u64) -> Option<Block> + Send>;
+/// what a window needs to name things: statuses, labels, projects, milestones, cycles, people, prefix
+type CtxParts = (Vec<Status>, Vec<Label>, Vec<Project>, Vec<Milestone>, Vec<Cycle>, Vec<Person>, String);
+
 pub const MAX_TITLE: usize = 500;
 pub const MAX_TEXT: usize = 100_000;
 pub const MAX_NAME: usize = 100;
@@ -36,7 +41,7 @@ pub struct Workspace {
     blocks: Arc<dyn BlockCheck>,
     /// gives this device a block of numbers while it is online (the users
     /// Worker, once the store is on Pages' engine; in memory, the device)
-    pub give_block: Box<dyn FnMut(&str, u64) -> Option<Block> + Send>,
+    pub give_block: GiveBlock,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -288,7 +293,7 @@ impl Workspace {
         })
     }
 
-    fn ctx_parts(&self, t: usize) -> (Vec<Status>, Vec<Label>, Vec<Project>, Vec<Milestone>, Vec<Cycle>, Vec<Person>, String) {
+    fn ctx_parts(&self, t: usize) -> CtxParts {
         let team = &self.teams[t].team;
         (team.statuses(), team.labels(), team.projects(), team.milestones(), team.cycles(), self.people(), team.settings().prefix)
     }
