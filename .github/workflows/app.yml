@@ -79,6 +79,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # a pull request's labels: in the merge queue, its own run leaves
+      # Windows, the Macs and the bundles to the queue's (changes.py, queued)
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,6 +107,8 @@ jobs:
           # the queue's runs: what differs from main's tree (.github/queue.py)
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
       # every system's bundles for a tag, a dispatch by hand and every push
       # to main (which keeps each system's packages' cache warm,
@@ -149,6 +154,7 @@ jobs:
           PACKAGING: ${{ steps.changes.outputs.packaging }}
           UNITS: ${{ steps.changes.outputs.units }}
           WALK: ${{ steps.changes.outputs.walk }}
+          QUEUED: ${{ steps.changes.outputs.queued }}
           LINUX_PROVEN: ${{ steps.proven.outputs.linux_proven }}
           WALK_PROVEN: ${{ steps.proven.outputs.walk_proven }}
           PLATFORMS_PROVEN: ${{ steps.proven.outputs.platforms_proven }}
@@ -168,9 +174,17 @@ jobs:
             # section is to be walked
             echo "run_linux=$(both "$(both "$APP" "$([ -n "$UNITS" ] && echo true || echo false)")" "$(unproven "$LINUX_PROVEN")")"
             echo "run_walk=$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")"
-            echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
+            # a pull request in the merge queue: Windows and the Macs only in
+            # the queue's run of it, which is what merges (docs/design/ci.md)
+            if [ "$QUEUED" = true ]; then
+              echo run_platforms=false
+            else
+              echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
+            fi
             echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && echo false || echo true)")"
-            if [ "$APP_TAG" = true ] || [ "$DISPATCH" = true ] || { { [ "$PR" = true ] || [ "$MAIN" = true ]; } && [ "$PACKAGING" = true ]; }; then
+            if [ "$QUEUED" = true ]; then
+              echo run_bundle=false
+            elif [ "$APP_TAG" = true ] || [ "$DISPATCH" = true ] || { { [ "$PR" = true ] || [ "$MAIN" = true ]; } && [ "$PACKAGING" = true ]; }; then
               echo run_bundle=true
             else
               echo run_bundle=false
@@ -341,7 +355,7 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools
       # the units this change tests (.github/units.py): every one on main
       - name: Clippy, the units tested
         timeout-minutes: 60
@@ -373,6 +387,10 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.units }}
+          # the loopback servers' trust stores against NSS and a real Chrome,
+          # and their walls refusing another user (sudo -u nobody): required here
+          COMMONTY_TRUST_TEST: "1"
+          COMMONTY_OTHER_USER: "1"
         run: |
           export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
           NODE=$(command -v node)
@@ -526,7 +544,7 @@ jobs:
         env:
           APP_UNITS: ${{ needs.changes.outputs.app_units }}
         run: |
-          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app"
+          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback"
           echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
       - timeout-minutes: 60
         shell: bash

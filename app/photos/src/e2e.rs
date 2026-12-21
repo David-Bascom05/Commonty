@@ -21,6 +21,60 @@ use commonty_app_movies::prelude::*;
 
 // Photos in the app (photos.rs): files come only from the person's own pick,
 // nothing answers while locked, and the hidden folder asks the device again
+// `region` run while a sync holds the client, the sync given back only
+// once `region` is done: nothing in it may wait for the client (counted
+// where every wait for it begins, `Device::client_inner`, so a wait that
+// gives up counts too), and one that waits on never finishes while it is
+// out (the sync gives it back after SYNC_HELD at most): both fail by
+// themselves, on any machine. And what `region` did, timed by
+// this thread's time on a CPU, which a busy machine does not stretch: the
+// wall clock also counted every moment the thread waited for a CPU, and an
+// Intel Mac runner, four tests at once beside git pushes, timed 4 ms of
+// work at 168 ms (2026-12-21, photos_an_older_library_upgrades_...)
+const SYNC_HELD: std::time::Duration = std::time::Duration::from_secs(30);
+fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration) {
+    std::thread::scope(|s| {
+        let (out_tx, out_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let away = s.spawn(move || laptop.with_client_away(|_| {
+            out_tx.send(()).unwrap();
+            done_rx.recv_timeout(SYNC_HELD).is_ok()
+        }));
+        out_rx.recv().unwrap();
+        let waits = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst);
+        let (cpu, wall) = (thread_cpu(), std::time::Instant::now());
+        let out = region();
+        let (cpu, wall) = (thread_cpu() - cpu, wall.elapsed());
+        let waited = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst) - waits;
+        let _ = done_tx.send(());
+        assert_eq!(away.join().unwrap(), Some(true), "it waited for the sync: done only after the sync gave the client back ({wall:?})");
+        assert_eq!(waited, 0, "it waited for the client {waited} times behind a sync ({wall:?})");
+        (out, cpu, wall)
+    })
+}
+
+// this thread's time on a CPU (CLOCK_THREAD_CPUTIME_ID: 3 on Linux, 16 on
+// the Mac)
+fn thread_cpu() -> std::time::Duration {
+    use std::ffi::{c_int, c_long};
+    #[repr(C)]
+    struct Timespec {
+        sec: c_long,
+        nsec: c_long,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: c_int, at: *mut Timespec) -> c_int;
+    }
+    #[cfg(target_os = "macos")]
+    const CLOCK_THREAD_CPUTIME_ID: c_int = 16;
+    #[cfg(not(target_os = "macos"))]
+    const CLOCK_THREAD_CPUTIME_ID: c_int = 3;
+    let mut at = Timespec { sec: 0, nsec: 0 };
+    // fills `at` and nothing else
+    assert_eq!(unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut at) }, 0, "no thread CPU clock");
+    std::time::Duration::new(at.sec as u64, at.nsec as u32)
+}
+
 #[test]
 fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     crate::register();
@@ -80,24 +134,13 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     crate::photos::close_library(&laptop);
-    let waited = std::thread::scope(|s| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let laptop = &laptop;
-        let away = s.spawn(move || laptop.with_client_away(|_| {
-            tx.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        }));
-        rx.recv().unwrap();
-        let t = std::time::Instant::now();
+    let ((), took, wall) = with_a_sync_out(&laptop, || {
         let o = ask(serde_json::json!({ "do": "open", "view": "timeline" })).unwrap();
         let token = o["token"].as_str().unwrap().to_string();
         assert_eq!(o["summary"][0]["count"], 2);
         assert!(laptop.photo_bytes(&format!("/{token}/g/{id}")).is_ok());
-        let waited = t.elapsed();
-        away.join().unwrap();
-        waited
     });
-    assert!(waited < std::time::Duration::from_millis(100), "Photos waited {waited:?} for a sync");
+    assert!(took < std::time::Duration::from_millis(100), "Photos took {took:?} behind a sync ({wall:?} by the wall clock)");
     // Movies the same (2026-12-11: an empty library stayed blank behind a
     // sync): used here once, then after an unlock it opens from this
     // device's copy, empty, without waiting for the client
@@ -114,22 +157,11 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     commonty_app_movies::movies::close_libraries(&laptop);
-    let waited = std::thread::scope(|s| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let laptop = &laptop;
-        let away = s.spawn(move || laptop.with_client_away(|_| {
-            tx.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        }));
-        rx.recv().unwrap();
-        let t = std::time::Instant::now();
+    let ((), took, wall) = with_a_sync_out(&laptop, || {
         let home = movies("open").unwrap();
         assert!(home["token"].is_string() && home["titles"] == serde_json::json!({}));
-        let waited = t.elapsed();
-        away.join().unwrap();
-        waited
     });
-    assert!(waited < std::time::Duration::from_millis(100), "Movies waited {waited:?} for a sync");
+    assert!(took < std::time::Duration::from_millis(100), "Movies took {took:?} behind a sync ({wall:?} by the wall clock)");
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 
@@ -260,15 +292,7 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     }
     crate::photos::close_library(&laptop);
     let ask = |v: serde_json::Value| laptop.photos(&v);
-    let waited = std::thread::scope(|s| {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let laptop = &laptop;
-        let away = s.spawn(move || laptop.with_client_away(|_| {
-            tx.send(()).unwrap();
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        }));
-        rx.recv().unwrap();
-        let t = std::time::Instant::now();
+    let ((), took, wall) = with_a_sync_out(&laptop, || {
         let o = ask(serde_json::json!({ "do": "open", "view": "timeline", "dpr": 2 })).unwrap();
         let token = o["token"].as_str().unwrap().to_string();
         let total: u64 = o["summary"].as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum();
@@ -279,11 +303,8 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
                 assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg", "{size} {id}");
             }
         }
-        let waited = t.elapsed();
-        assert!(away.join().unwrap().is_some());
-        waited
     });
-    assert!(waited < std::time::Duration::from_millis(100), "Photos waited {waited:?} for a sync");
+    assert!(took < std::time::Duration::from_millis(100), "Photos took {took:?} behind a sync ({wall:?} by the wall clock)");
     // opened: settled, yet nothing went, for nothing here is on the boxes
     let now = names();
     for n in &left { assert!(now.contains(n), "{n} was deleted, with no other copy on the boxes"); }

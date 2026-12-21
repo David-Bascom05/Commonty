@@ -45,6 +45,7 @@ members = [
     "core/git/box",
     "core/git/testing",
     "core/cli",
+    "core/loopback",
     "core/updates/core",
     "core/updates/provenance",
     "app/core",

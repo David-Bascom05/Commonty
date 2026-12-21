@@ -137,6 +137,13 @@ class Plan(unittest.TestCase):
         out, _ = decide(None)
         self.assertTrue(all(out.values()), out)
 
+    def test_a_manifest_or_the_lock_checks_cargo_nix(self):
+        for files in (["app/keystore/Cargo.toml"], ["Cargo.lock"], ["Cargo.nix"], ["Cargo.toml"]):
+            out, _ = decide(files)
+            self.assertTrue(out["cargo_nix"], files)
+        out, _ = decide(["app/web/app.css", "core/photos/core/src/lib.rs"])
+        self.assertFalse(out["cargo_nix"])
+
     def test_android_and_packaging(self):
         out, _ = decide(["app/keystore/src/lib.rs"])
         self.assertTrue(out["android"])
@@ -180,6 +187,8 @@ class Main(unittest.TestCase):
 
     def test_main_runs_everything_whatever_the_range(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"})
+        # every job; queued says whether a pull request is in the queue
+        self.assertEqual(out.pop("queued"), "false")
         self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"true"}, out)
         self.assertIn("commonty-app", out["units"].split())
         self.assertIn("commonty-storage-core", out["units"].split())
@@ -191,6 +200,61 @@ class Main(unittest.TestCase):
         self.assertEqual({out[k] for k in self.LISTS}, {""}, out)
 
 
+
+class Queued(unittest.TestCase):
+    # a pull request the queue holds leaves Windows, the Macs and the bundles
+    # to the queue's run; its labels come from the API, never the event
+    def test_a_queued_pull_request_says_so(self):
+        asked = []
+
+        def labels_of(n):
+            asked.append(n)
+            return ["queue", "other"]
+        env = {"GITHUB_EVENT_NAME": "pull_request", "PR_NUMBER": "12"}
+        self.assertTrue(changes.queued(env, labels_of))
+        self.assertEqual(asked, ["12"])
+
+    def test_without_the_label_everything_runs(self):
+        env = {"GITHUB_EVENT_NAME": "pull_request", "PR_NUMBER": "12"}
+        self.assertFalse(changes.queued(env, lambda n: ["queue-failed"]))
+        self.assertFalse(changes.queued(env, lambda n: []))
+
+    def test_only_a_pull_request_run_is_queued(self):
+        never = lambda n: self.fail("labels read for a run that is no pull request's")  # noqa: E731
+        for event in ("push", "workflow_dispatch", "schedule"):
+            self.assertFalse(changes.queued({"GITHUB_EVENT_NAME": event, "PR_NUMBER": "12"}, never))
+        self.assertFalse(changes.queued({"GITHUB_EVENT_NAME": "pull_request"}, never))
+
+    def test_labels_not_read_run_everything(self):
+        env = {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_API_URL": "http://127.0.0.1:9", "GH_TOKEN": "x"}
+        old = dict(os.environ)
+        os.environ.update(env)
+        try:
+            self.assertEqual(changes.api_labels("12"), [])
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_the_plan_skips_only_windows_the_macs_and_the_bundles(self):
+        with open(os.path.join(os.path.dirname(HERE), "workflows", "app.yml")) as f:
+            text = f.read()
+        plan = text[text.index("      - id: plan"):]
+        run = plan[plan.index("        run: |"):]
+        script = run[:run.index("\n\n")].replace("$GITHUB_OUTPUT", "/dev/null")
+        env = {"APP": "true", "PLATFORMS": "true", "ANDROID": "true", "PACKAGING": "true", "PR": "true",
+               "OFF_MAIN": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
+               "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false",
+               # a unit to test and a section to walk (units.py)
+               "UNITS": "commonty-app", "WALK": "true"}
+        body = "\n".join(l[10:] for l in script.splitlines()[1:])
+
+        def outputs(queued):
+            r = subprocess.run(["bash", "-c", body], env=dict(env, QUEUED=queued), capture_output=True, text=True, check=True)
+            return dict(l.split("=", 1) for l in r.stdout.split())
+        self.assertEqual(outputs("false"), {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
+                                            "run_android": "true", "run_bundle": "true"})
+        self.assertEqual(outputs("true"), {"run_linux": "true", "run_walk": "true", "run_platforms": "false",
+                                           "run_android": "true", "run_bundle": "false"})
 
 class Apt(unittest.TestCase):
     # every apt-get update goes through .github/apt-update.sh, which sets the

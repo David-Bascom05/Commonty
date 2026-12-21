@@ -223,6 +223,7 @@ crate::device: pub struct Device :: pub asking: Mutex<Option<(Keys, u64, Vec<u8>
 crate::device: pub struct Device :: pub bound_kept: Mutex<Option<Option<crate::signin::Bound>>>
 crate::device: pub struct Device :: pub cfg: Config
 crate::device: pub struct Device :: pub changed: Mutex<std::collections::BTreeSet<&'static str>>
+crate::device: pub struct Device :: pub client_waits: std::sync::atomic::AtomicUsize
 crate::device: pub struct Device :: pub dir: PathBuf
 crate::device: pub struct Device :: pub feed: crate::feed::Feed
 crate::device: pub struct Device :: pub in_front: std::sync::atomic::AtomicBool
