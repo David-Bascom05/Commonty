@@ -63,6 +63,11 @@ impl Cli {
             .env("HOME", &self.data)
             .env_remove("BW_SESSION")
             .stdin(Stdio::null());
+        // bw does not honour NO_PROXY for 127.0.0.1: a proxy in the environment
+        // would carry its loopback calls away and reset them
+        for v in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+            c.env_remove(v);
+        }
         if let Some(s) = session {
             c.env("BW_SESSION", s);
         }
