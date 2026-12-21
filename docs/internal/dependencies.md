@@ -37,7 +37,7 @@ dependency, (t) target-specific.
 | argon2 | accounts-worker, app-keystore | password hashing | **Keep**: crypto |
 | axum | git-box | the box's HTTP git service | **Keep**: parses untrusted HTTP; hyper underneath is the audited part |
 | base64 0.22 | 17 crates | standard and URL-safe base64 | **Keep** (0.21 and 0.23 come in through other crates) |
-| blake3 | 14 crates | content hashing, storage addressing | **Keep**: crypto, data integrity |
+| blake3 | 15 crates | content hashing, storage addressing | **Keep**: crypto, data integrity |
 | block2 | app, app-keystore (t macOS) | Objective-C blocks | **Keep**: platform binding |
 | bytes | feed, network, transport | `Bytes` datagrams | **Keep** in network, transport (iroh's own API type, in the tree through iroh anyway); **Remove** from feed (unused) |
 | cap-std | games-runner | capability file access inside the game VM | **Keep**: path-traversal safety on untrusted mod archives |
@@ -50,11 +50,11 @@ dependency, (t) target-specific.
 | curve25519-dalek 4 | storage-net | X25519 public key for Noise | **Keep**: crypto |
 | ed25519-dalek 2 | 24 crates | signatures | **Keep**: signatures; **Remove** from mail-box (unused) |
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
-| fastcdc | storage | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
+| fastcdc | storage (backup through storage's `pipeline::cut`) | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
 | flate2 | git, photos-store | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
-| getrandom 0.2 / 0.3 | 16 crates | OS randomness | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
+| getrandom 0.2 / 0.3 | 17 crates | OS randomness | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
 | gix, gix-pack | git, git-view, git-box | reading and writing git objects and packs | **Keep**: untrusted parser, data loss |
 | hex | 26 crates | hex encode/decode | **Keep** |
 | hkdf 0.12 | accounts, feed | key derivation | **Keep**: crypto |
@@ -65,7 +65,7 @@ dependency, (t) target-specific.
 | jni, ndk-context | app, app-authn, app-keystore (t Android) | Android bindings | **Keep**: platform binding |
 | jpeg-encoder | photos-render, photos-store (d) | JPEG out | **Keep**: codec, image data |
 | lepton_jpeg | photos-codecs | lossless JPEG recompression | **Keep**: compression, data loss |
-| libc | agent, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls | **Keep**: platform binding |
+| libc | agent, backup, compute-box, games-runner, movies-convert, network*, loopback (t unix) | system calls (backup: FIEMAP, O_DIRECT, `posix_fadvise`) | **Keep**: platform binding |
 | mail-builder | app-core | writing MIME messages | **Keep**: header injection and encoding |
 | mail-parser | app-core | reading received mail | **Keep**: untrusted parser |
 | minisign (d), minisign-verify | app-core, app | release signatures | **Keep**: signatures (minisign only makes test keys) |
@@ -75,7 +75,7 @@ dependency, (t) target-specific.
 | openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; at 0.9.2 / 0.6.0 (hpke-rs 0.7, libcrux fixed) |
 | p256 | feed, storage-net | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
 | poly1305 0.8 | photos-import | libsodium secretstream | **Keep**: crypto |
-| proptest | 15 crates (d) | property tests | **Keep**: it guards storage |
+| proptest | 16 crates (d) | property tests | **Keep**: it guards storage |
 | qrcode | app | the sign-in QR code | **Keep** |
 | rand_chacha (d) | control-worker | a seeded RNG for a test RSA key | **Keep**, at 0.10 (rsa 0.10's); 0.3 went with rsa 0.9 |
 | rand_core 0.6 | accounts, accounts-worker | `OsRng` for crypto_box and opaque-ke APIs | **Keep**: those APIs take it |
@@ -93,7 +93,7 @@ dependency, (t) target-specific.
 | secret-service, zvariant | app-keystore (t Linux) | the desktop keyring | **Keep**: platform binding (zbus_names/zvariant unmaintained warnings come with it) |
 | security-framework | app-keystore (t macOS) | Keychain | **Keep**: platform binding |
 | serde | 32 crates | (de)serialisation | **Keep**: data; **Remove** from accounts client and network-testing (unused) |
-| serde_json | 37 crates | JSON | **Keep**: untrusted parser; at 1.0.157 (RUSTSEC-2026-0649, -0650, -0659 fixed) |
+| serde_json | 38 crates | JSON | **Keep**: untrusted parser; at 1.0.157 (RUSTSEC-2026-0649, -0650, -0659 fixed) |
 | serde_yaml | ci-executor, ci-workflow | reading workflow YAML | **Replaced** by yaml_serde (the YAML organisation's continuation of serde_yaml: same parser, emitter and refusals); serde_yaml was deprecated and the input is untrusted |
 | sha1 0.10 | git, loopback | git object ids; the SHA-1 NSS keeps beside a trusted certificate | **Keep**: crypto |
 | sha2 0.10 | 19 crates | SHA-256/512 | **Keep**: crypto |
@@ -102,7 +102,7 @@ dependency, (t) target-specific.
 | ssh-key | 12 crates | parsing and signing SSH keys, SSHSIG | **Keep**: key parser, signatures; at 0.7 (crypto-bigint 0.7, curve25519-dalek 5.1) |
 | tar | ci-executor, ci-testing, git, git-box (d) | archives | **Keep**: untrusted archive parser |
 | tauri, tauri-build (b), tauri-plugin-autostart, -dialog, -opener, -updater | app | the app | **Keep**: unavoidable |
-| tempfile | 24 crates (d), transport-testing | temporary directories in tests | **Keep** |
+| tempfile | 25 crates (d), transport-testing | temporary directories in tests | **Keep** |
 | tokio | 12 crates | async runtime | **Keep**: unavoidable for iroh, axum |
 | tokio-tungstenite, tungstenite | app, storage-net, transport-testing, control-agent, mail-box | websockets | **Keep**: untrusted frame parser; one stack (tokio-tungstenite wraps the same tungstenite) |
 | tokio-util | git-box | `ReaderStream` for a download body | **Keep**: in the tree through hyper's h2 and iroh anyway; one line here |
@@ -116,7 +116,7 @@ dependency, (t) target-specific.
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |
 | zeroize | 12 crates | wiping secrets | **Keep**: security; **Remove** from git (unused) |
 | zip | games-runner | mod archives | **Keep**: untrusted archive parser |
-| zstd | git, photos-import, storage | compression | **Keep**: compression |
+| zstd | backup, git, photos-import, storage | compression; device backups use levels 1 to 19 of the same crate (adaptive level, `crypto::Compression`), no new feature | **Keep**: compression |
 | zxcvbn | accounts | password strength | **Keep**: security; its dictionaries are the point |
 
 Unused internal dependency, removed with the above: ci-client's
