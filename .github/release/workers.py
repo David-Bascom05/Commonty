@@ -396,7 +396,7 @@ def one(cf, name, worker, fleet, repo, mode, rev, build):
         return []
     # deploy, while Cloudflare's free day has room (budget.py): a deploy's
     # restarts and checks cost requests, and a burned day takes Workers down
-    over = budget_burning(cf)
+    over = budget_hold(cf, name, os.environ.get("BUDGET_OVERRIDE", ""))
     if over:
         print(f"::warning title=release train::{name} not deployed: Cloudflare's free day is being burned ({'; '.join(over)})")
         return []
@@ -425,6 +425,15 @@ def one(cf, name, worker, fleet, repo, mode, rev, build):
         cf.ask("POST", f"workers/scripts/{script}/subdomain", json.dumps({"enabled": bool(worker.get("workers_dev"))}).encode())
     _, settings = live_state(cf, script)
     return wrong + check(cf, name, worker, fleet, repo, settings, expect=d, version=version)
+
+
+def budget_hold(cf, name, override):
+    """What holds this Worker's deploy back: nothing past the hold (an urgent
+    dispatch, or held days past holds.py's cap), else budget.py's verdict"""
+    if override in ("urgent", "cap"):
+        print(f"::warning title=release train::{name} deploys past the budget hold ({override})")
+        return []
+    return budget_burning(cf)
 
 
 def budget_burning(cf):
