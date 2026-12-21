@@ -560,6 +560,11 @@ in
   # game servers' rules: the catalogue, the settings form, who may do what,
   # chipping in, auto-stop (docs/design/games.md)
   games = pkgs.callPackage ../core/games/package.nix { runTests = true; };
+  # Commonty AI: the runtime (signed model list, store, fit, scheduler, the
+  # llama.cpp server's fixed flags against the pinned --help, attestation
+  # checks) and the rest (routing, providers, chat, rules, allowance, the
+  # endpoint) (docs/design/ai.md)
+  ai = pkgs.callPackage ../core/ai/package.nix { runTests = true; };
   # a game server's VM image evaluates: the runner, SteamCMD, Wine and the
   # runtimes eggs call (building it is the image's own job)
   games-guest = pkgs.writeText "games-guest" (

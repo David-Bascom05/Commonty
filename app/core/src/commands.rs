@@ -37,6 +37,7 @@ pub const COMMANDS: &[&str] = &[
     "games",
     "network",
     "computers",
+    "ai",
 ];
 
 /// A code read from a new device's screen, as the approving device would

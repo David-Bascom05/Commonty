@@ -35,7 +35,7 @@ dependency, (t) target-specific.
 | ammonia | app-core | sanitising mail HTML before it is shown | **Keep**: untrusted-input parser, XSS |
 | anyhow | cli (24 files) | error context in the admin's command | **Keep** |
 | argon2 | accounts-worker, app-keystore | password hashing | **Keep**: crypto |
-| axum | git-box | the box's HTTP git service | **Keep**: parses untrusted HTTP; hyper underneath is the audited part |
+| axum | git-box, app | the box's HTTP git service; the app's loopback AI endpoint (ai_endpoint.rs) | **Keep**: parses untrusted HTTP; hyper underneath is the audited part |
 | base64 0.22 | 17 crates | standard and URL-safe base64 | **Keep** (0.21 and 0.23 come in through other crates) |
 | blake3 | 14 crates | content hashing, storage addressing | **Keep**: crypto, data integrity |
 | block2 | app, app-keystore (t macOS) | Objective-C blocks | **Keep**: platform binding |
@@ -73,7 +73,7 @@ dependency, (t) target-specific.
 | objc2, objc2-foundation, objc2-app-kit, objc2-local-authentication | app, app-keystore (t macOS) | macOS bindings | **Keep**: platform binding |
 | opaque-ke 4 | accounts-worker | OPAQUE password sign-in | **Keep**: crypto |
 | openmls, openmls_rust_crypto, openmls_traits | accounts-keys | MLS groups | **Keep**: MLS; at 0.9.2 / 0.6.0 (hpke-rs 0.7, libcrux fixed) |
-| p256 | feed, storage-net | ECDSA P-256, ECIES notify seal, TPM bindings | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
+| p256 | feed, storage-net, ai-runtime | ECDSA P-256, ECIES notify seal, TPM bindings, a box's TPM quote (AI attestation) | **Keep**: crypto; at 0.14 (crypto-bigint 0.7) |
 | poly1305 0.8 | photos-import | libsodium secretstream | **Keep**: crypto |
 | proptest | 15 crates (d) | property tests | **Keep**: it guards storage |
 | qrcode | app | the sign-in QR code | **Keep** |
@@ -99,7 +99,7 @@ dependency, (t) target-specific.
 | sha2 0.10 | 19 crates | SHA-256/512 | **Keep**: crypto |
 | smoltcp | network | userspace TCP/IP | **Keep**: network stack; at 0.14 (heapless 0.9) |
 | snow | storage-net | Noise handshake | **Keep**: crypto |
-| ssh-key | 12 crates | parsing and signing SSH keys, SSHSIG | **Keep**: key parser, signatures; at 0.7 (crypto-bigint 0.7, curve25519-dalek 5.1) |
+| ssh-key | 13 crates | parsing and signing SSH keys, SSHSIG (the signed model list, ai-runtime) | **Keep**: key parser, signatures; at 0.7 (crypto-bigint 0.7, curve25519-dalek 5.1) |
 | tar | ci-executor, ci-testing, git, git-box (d) | archives | **Keep**: untrusted archive parser |
 | tauri, tauri-build (b), tauri-plugin-autostart, -dialog, -opener, -updater | app | the app | **Keep**: unavoidable |
 | tempfile | 24 crates (d), transport-testing | temporary directories in tests | **Keep** |

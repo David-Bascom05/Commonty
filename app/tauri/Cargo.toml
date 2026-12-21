@@ -62,6 +62,10 @@ commonty-movies-convert = { path = "../../core/movies/convert" }
 commonty-git = { path = "../../core/git/remote" }
 # Developer settings: programs on this computer use the app (docs/design/agent.md)
 commonty-agent = { path = "../agent" }
+# Commonty AI: chat, provider keys, the endpoint (docs/design/ai.md)
+commonty-ai = { path = "../../core/ai/core" }
+# the OpenAI-compatible endpoint on the loopback (ai_endpoint.rs): untrusted HTTP parsed by hyper underneath
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 # the app's own connections to the boxes, straight or through the relay
 commonty-storage-net = { path = "../../core/storage/net" }
 # the one transport to the boxes (docs/design/transport.md)
@@ -74,7 +78,7 @@ commonty-accounts-guests = { path = "../../core/accounts/guests" }
 # its fallback socket at the storage Worker, when no box answers
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync"] }
 # custom-protocol: the window serves only the bundled pages, never a dev server
 tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 serde = { version = "1", features = ["derive"] }

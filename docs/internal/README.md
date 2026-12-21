@@ -28,6 +28,11 @@ Code, tests and OS use the same areas.
     `testing` (tests only: `commonty-test-agent`, answering for devices
     whose keys are in files).
     [Git](../design/git.md).
+  - `ai/`: Commonty AI ([ai](../design/ai.md)). `runtime` (`commonty-ai-runtime`):
+    the local-model runtime shared with Dictation: the signed model list,
+    the store, backends, the scheduler. `core` (`commonty-ai`): fitting,
+    the llama.cpp server for boxes, attestation checks, routing, providers,
+    chat records, the member's data, rules, allowance, the endpoint.
   - `games/`: game servers ([games](../design/games.md)). `catalogue/`:
     `resolve.py` makes `core/src/catalogue.json` (every recipe) from Pelican's eggs and
     `curated.json` (what eggs do not say: ports, memory, world folders, mods,
@@ -113,6 +118,7 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 | `git-vm`           | A box serving a public repository, cloned over HTTP from another machine |
 | `app`              | The app's crates' tests, and its config audit |
 | `photos-video`     | Photos' video player in Chromium, on phone-like samples |
+| `ai`               | AI: the runtime, routing, providers, chat, rules, allowance, the endpoint |
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |

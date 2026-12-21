@@ -114,7 +114,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
 });
 
 // the window, for what the app tells the page on its own (online.rs)
-static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+pub(crate) static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 fn world() -> std::sync::MutexGuard<'static, World> {
     WORLD.lock().unwrap_or_else(|e| e.into_inner())
@@ -389,6 +389,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         }
         "games" => crate::walk_games::games(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        "ai" => crate::walk_ai::ai(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
         "agent" => Ok(agent(&args["action"])),
         "apps" => apps(&args["action"]),

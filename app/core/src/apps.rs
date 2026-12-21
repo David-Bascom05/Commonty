@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Every app the window knows, in Home's order
-pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "git", "games", "computers", "sites"];
+pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "git", "ai", "games", "computers", "sites"];
 
 /// Those this build has: the others are listed once they are built
-pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "git", "computers"];
+pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "git", "ai", "computers"];
 
 /// Where the choice is kept in the account's storage (Files hides the folder)
 pub const FILE: &str = ".commonty/apps";

@@ -22,11 +22,12 @@ run; they keep nothing.
 It builds on the shared local-model runtime from Dictation (dictation.md,
 Shared runtime; on the `dictation-design` branch, not yet on main): its
 catalogue, model store, backends, resident set, scheduler and the
-device-to-device protocol `commonty/ai/1`. Dictation is not built yet, so
-AI builds that runtime first, once, in a crate of its own that knows
-nothing of chat or speech: `core/ai/runtime` (`commonty-ai-runtime`).
-Dictation adds its ggml backends (whisper.cpp, linked llama.cpp) and
-`core/voice` on top of it; nothing is built twice.
+device-to-device protocol `commonty/ai/1`. One runtime, one crate,
+`core/ai/runtime` (`commonty-ai-runtime`), owned by Dictation and shared:
+the model list (AI's signed and logged format, The model list), the store,
+the `Backend` trait and its jobs, the scheduler and resident set, at one
+pinned llama.cpp. AI adds what only it needs in its own crates; nothing is
+built twice.
 
 ## David's decisions (2026-12-20)
 
@@ -203,12 +204,13 @@ Recommended: write the agent harness ourselves, in Rust, in the app.
 ```
 
 - The crates:
-  - `core/ai/runtime` (`commonty-ai-runtime`): the shared runtime, no chat
-    and no speech in it: the model list and its signature and log, the
-    store, the fit estimator, the `Backend` trait and jobs, the resident
-    set, the scheduler, the llama.cpp server backend, attestation checks.
-    Dictation's ggml backends and `core/voice` build on it.
-  - `core/ai/core` (`commonty-ai`): what AI adds: `route` (where a job
+  - `core/ai/runtime` (`commonty-ai-runtime`): the shared runtime
+    (Dictation's): the model list and its signature and log, the store,
+    the `Backend` trait and jobs, the resident set, the scheduler.
+  - `core/ai/core` (`commonty-ai`): what AI adds: `fit` (the fit
+    estimator), `llama` (the llama.cpp server backend for boxes, its fixed
+    flags), `attest` (attestation checks), `oai` (the OpenAI shape),
+    `route` (where a job
     runs), `provider` (the provider keys and their APIs), `chat` (history
     records), `context` (the member's data, searched on the device),
     `openai` (the endpoint and app keys), `rules`, `allowance`, `box` (the
@@ -259,7 +261,7 @@ My devices only          device, helpers
 `route::choose(task, allowed, context_limits)`:
 
 1. Gather candidates the policy allows: this device's loaded or
-   downloadable models; helpers' sealed records (`ai/helpers/<device>`,
+   downloadable models; helpers' sealed records (`.commonty/ai/helpers/<device>`,
    Dictation's record extended with each helper's models and measured
    speed); own and family boxes; community boxes from the controller's
    list for that task.
@@ -313,7 +315,7 @@ Any other            OpenAI-compatible        a base URL the member types  Beare
   so adding one is a line in the table.
 - "Add a key": the provider, the key, an optional name. The key is checked
   once with the provider's model list and kept sealed in the member's
-  space (`ai/keys/<id>`), shared by the member's devices. It is sent only
+  space (`.commonty/ai/keys/<id>`), shared by the member's devices. It is sent only
   from the member's devices (or through compute's broker for cloud
   sessions, Cloud sessions), only over HTTPS to the provider's own host,
   never in a URL, never to a box, and never shown again, only its last four
@@ -494,7 +496,7 @@ clear(slot)         drop a slot's cache before another session uses it
 ### History
 
 - Each chat is a folder of sealed records in the member's space,
-  `ai/chats/<chat id>/`: one record per message with its provenance, plus
+  `.commonty/ai/chats/<chat id>/`: one record per message with its provenance, plus
   a title record. Synced by storage like any file, conflicts kept (two
   devices replying in one chat become two branches).
 - Search over chats is on the device, over the device's own index.
@@ -524,8 +526,11 @@ clear(slot)         drop a slot's cache before another session uses it
 
 ### Your data in chat
 
-Settings, AI, Your data. David (answer 4): per service, the member
-chooses which routes its data may go to:
+The AI app's Connectors page. David (answer 4): per service, the member
+chooses which routes its data may go to. The page offers them as one
+choice per service, each wider than the one before: your devices only,
+your devices and boxes (the default), anywhere in Commonty, anywhere with
+provider keys too. The record keeps the four routes apart:
 
 ```
             on      my devices   my boxes   community boxes   provider keys
@@ -551,7 +556,7 @@ Passwords   never (not listed)
   through the app's own clients, chunks text (mail bodies, documents,
   photo captions and labels, calendar entries, commit messages and issues)
   and embeds it with the catalogue's embedding model, beside a keyword
-  index. The index is sealed in the member's space (`ai/index/`), so
+  index. The index is sealed in the member's space (`.commonty/ai/index/`), so
   phones use it without building it.
 - At question time, on the device: keyword and embedding search over the
   index, the top passages re-ranked, and only those passages (at most a
@@ -700,7 +705,7 @@ local session.
      after the fleet setting's time (default 24 hours) as a refusal. The
      same holds for a local session in Auto mode with the app locked.
 - The session's transcript streams to the member's devices over the same
-  link and is kept sealed in the member's space (`ai/agent/<session>/`).
+  link and is kept sealed in the member's space (`.commonty/ai/agent/<session>/`).
   Ending the session stops and deletes the VM (to Trash, as compute
   does), unless the member keeps it.
 
@@ -790,8 +795,10 @@ JSON"):
 ### Examples
 
 ```
+"git.push(david/notes)" in allow, nothing for git.push in ask, mode Ask
+  push to david/notes runs; push to david/site asks (the mode decides)
 "git.push(david/notes)" in allow, "git.push(david/*)" in ask
-  push to david/notes runs; push to david/site asks
+  both ask: ask is read before allow
 "files.*(/Private/**)" in deny, "files.get(/Private/tax.pdf)" in allow
   the get is refused: deny wins
 "mail.send(to:david@commonty.org)" in allow
@@ -1196,4 +1203,45 @@ None from the first draft: David answered all ten (David's answers).
 
 ## Built and not yet
 
-Nothing built.
+Built (first pull request):
+
+- `core/ai/runtime`, the shared runtime, until Dictation's copy of it
+  replaces it on its branch: the signed and logged model list (refusing a
+  stranger's signature, a list not the log's newest, a log cut short,
+  rewritten or forked, and an older list), the store (hashed as it
+  arrives, resumed, refused on any changed, missing or extra byte), the
+  `Backend` trait and its jobs, the scheduler's classes and the resident
+  set.
+- `core/ai/core`: the fit estimator; the llama.cpp server backend with
+  its fixed flags, held to the pinned version's `--help` by a test; the
+  attestation check (a TPM quote's signature, nonce and key binding,
+  release and PCRs; attested, promised or refused); the router with every
+  route, the account's setting, pins and fall-backs; each service's routes
+  enforced on the passages before anything is sent; provenance and its
+  signatures; the provider table and both request shapes with streaming,
+  tools and pictures, the key only in a header and scrubbed from errors;
+  chat records and branches; the member's data index (keywords) and the
+  passage picker within its budget, framed as data; the rules (format,
+  precedence, risky steps, folder rules, program rules, modes); allowance
+  units, earning at 1.0 and the base share from idle capacity with its
+  fading; the OpenAI-compatible request and answer shapes and app keys.
+- The app: the AI app (New chat, Connectors, Recents, the reading column,
+  the composer with pictures and the where-it-runs picker, answers
+  streamed, regenerate, edit and branch, delete with no history), voice
+  mode's orb (offered once the device can hear and speak), Settings, AI
+  (where AI runs, provider keys, apps on this computer), and the
+  OpenAI-compatible endpoint on the loopback (Linux first), each request's
+  user checked with the kernel.
+
+Not yet:
+
+- Models on this device and the member's other devices: they wait for
+  Dictation's linked llama.cpp and `commonty/ai/1`; until then a chat runs
+  with a provider key.
+- Boxes, the search service, allowance tokens and the controller's part
+  (the second pull request); the agent, its sandboxes and the SDK (the
+  third).
+- Voice: hearing and the neural voice come with Dictation's runtime.
+- Connectors to other apps (MCP), running code, making images and skills,
+  shown in the approved design: not built.
+- Embeddings in the data index; the index is keyword search for now.

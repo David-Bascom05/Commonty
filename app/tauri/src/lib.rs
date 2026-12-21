@@ -67,6 +67,10 @@ mod walk_org;
 mod walk_games;
 mod walk_computers;
 mod computers;
+// Commonty AI: chat, keys, the endpoint (docs/design/ai.md)
+mod ai;
+mod ai_endpoint;
+mod walk_ai;
 mod images;
 mod walk_movies;
 
@@ -117,6 +121,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::ai,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -343,6 +348,7 @@ pub fn run() {
             background::apply(app.handle(), &settings);
             app.manage(device);
             app.manage(agent::Agent::default());
+            app.manage(ai::Ai::default());
             agent::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
