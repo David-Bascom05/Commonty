@@ -235,6 +235,28 @@ impl Passwords {
         api.approve(id)
     }
 
+    /// The Passwords screen's own unlock (no Bitwarden app asking): the key
+    /// store's check, then the keys opened for the member's time
+    pub fn unlock(
+        &self,
+        minutes: u32,
+        check: impl FnOnce() -> Result<Option<Vec<u8>>, String>,
+        keep: impl FnOnce(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let api = self.api.get().ok_or("the app is still starting")?.clone();
+        let kept = check()?;
+        if api.is_open() {
+            return Ok(());
+        }
+        if let Some(made) = self.open(kept.as_deref(), minutes)? {
+            if let Err(e) = keep(&made) {
+                self.close();
+                return Err(format!("the keys could not be kept: {e}"));
+            }
+        }
+        Ok(())
+    }
+
     /// Passwords closed (its time, or by hand): tokens refused, apps logged out
     pub fn close(&self) {
         if let Some(api) = self.api.get() {

@@ -113,17 +113,18 @@ impl Device {
     /// own, fresh, every time it is asked, with the device's Bitwarden keys
     /// read under the PIN (None the first time, before any were made)
     fn passwords_check(&self, pin: Option<&str>) -> Result<Option<Vec<u8>>, String> {
-        let store = self.store.as_ref();
-        if store.needs_pin() {
-            if pin.is_none() {
-                return Err("enter your PIN".into());
-            }
-        } else {
-            // a store whose key wants no PIN asks the system for the person
-            store.presence("Open your passwords").map_err(|e| e.to_string())?;
-        }
-        let kept = store.get(commonty_passwords::KEY_NAME, pin).map_err(|e| e.to_string())?;
-        Ok(kept.map(|k| k.to_vec()))
+        check_in(self.store.as_ref(), crate::devkey::DEVICE_KEY, pin)
+    }
+
+    /// The Passwords screen opened with the PIN (the lock card over the page)
+    pub(crate) fn passwords_unlock(&self, pin: Option<&str>) -> Result<(), String> {
+        let pin = pin.filter(|p| !p.is_empty());
+        let minutes = self.settings().passwords_minutes;
+        self.passwords.unlock(
+            minutes,
+            || self.passwords_check(pin),
+            |made| self.store.put(commonty_passwords::KEY_NAME, made, pin).map_err(|e| e.to_string()),
+        )
     }
 
     /// A Bitwarden app's sign-in approved in the window: the check runs
@@ -140,8 +141,49 @@ impl Device {
     }
 }
 
+/// The PIN step's check against a key store: the PIN proven on the device's
+/// own key first (the key store's check, under its lockout), so the first
+/// use, before any Passwords keys exist, never takes a PIN unchecked; a
+/// store whose key wants no PIN asks the system for the person. Then the
+/// device's Bitwarden keys, if any were made
+pub(crate) fn check_in(store: &dyn commonty_app_keystore::KeyStore, device_key: &str, pin: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+    if store.needs_pin() {
+        let pin = pin.ok_or("enter your PIN")?;
+        match store.get(device_key, Some(pin)) {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err("this device's key is missing: sign in again".into()),
+            Err(e) => return Err(e.to_string()),
+        }
+    } else {
+        store.presence("Open your passwords").map_err(|e| e.to_string())?;
+    }
+    let kept = store.get(commonty_passwords::KEY_NAME, pin).map_err(|e| e.to_string())?;
+    Ok(kept.map(|k| k.to_vec()))
+}
+
 #[cfg(test)]
 mod tests {
+    use commonty_app_keystore::{FileStore, KeyStore};
+
+    // security review, 2026-12-20: on first use (no Passwords keys yet) a
+    // wrong PIN is refused, checked on the device's own key; the right one
+    // passes, and finds no Passwords keys yet
+    #[test]
+    fn first_use_checks_the_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FileStore::new(dir.path().join("keys"));
+        assert!(store.needs_pin());
+        store.put(crate::devkey::DEVICE_KEY, &[7u8; 32], Some("123456")).unwrap();
+        assert!(super::check_in(&store, crate::devkey::DEVICE_KEY, Some("654321")).is_err(), "a wrong PIN");
+        assert!(super::check_in(&store, crate::devkey::DEVICE_KEY, None).is_err(), "no PIN");
+        assert_eq!(super::check_in(&store, crate::devkey::DEVICE_KEY, Some("123456")).unwrap(), None);
+        store.put(commonty_passwords::KEY_NAME, b"keys", Some("123456")).unwrap();
+        assert_eq!(super::check_in(&store, crate::devkey::DEVICE_KEY, Some("123456")).unwrap().as_deref(), Some(&b"keys"[..]));
+        // a device whose own key is gone is never taken as a first use
+        let empty = FileStore::new(dir.path().join("none"));
+        assert!(super::check_in(&empty, crate::devkey::DEVICE_KEY, Some("123456")).is_err());
+    }
+
     #[test]
     fn paths_stay_inside() {
         assert_eq!(super::path("items/a.json").unwrap(), ".commonty/passwords/items/a.json");

@@ -1,0 +1,275 @@
+// Passwords (docs/design/passwords.md, The Passwords screen; David's design
+// of 2026-12-20, layout A): the left pane is its navigation (the category
+// picker and the items), the right pane the item, its fields as label-over-
+// value rows in a card. Opening it while Passwords is closed shows
+// Commonty's own lock card over the page. The outer frame is drawn in one
+// place (frame()), so the navigation can change shape without touching the
+// views
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import { invoke, fail, toast, go } from "../../app.js";
+import { lockCard } from "../signin/signin.js";
+
+const ask = (action) => invoke("passwords", { action });
+
+// what the screen holds while open: drawn from it at once, refreshed behind
+let data = null;
+let kind = "all";
+let picked = null;
+let editing = null;
+let shown = new Set();
+
+const KINDS = [
+  { key: "all", label: "All items", test: () => true },
+  { key: "login", label: "Logins", test: (r) => r.type === 1 },
+  { key: "card", label: "Cards", test: (r) => r.type === 3 },
+  { key: "note", label: "Notes", test: (r) => r.type === 2 },
+  { key: "identity", label: "Identities", test: (r) => r.type === 4 },
+  { key: "passkey", label: "Passkeys", test: (r) => (r.login?.fido2Credentials ?? []).length > 0 },
+];
+const TYPE_WORD = { 1: "Login", 2: "Note", 3: "Card", 4: "Identity", 5: "SSH key" };
+const TILES = ["#1D4470", "#1D5C42", "#8F3215", "#6B4510", "#2E6F8E", "#5B3E96", "#16304F"];
+const tileColour = (name) => TILES[[...(name || "?")].reduce((a, c) => a + c.charCodeAt(0), 0) % TILES.length];
+const tile = (r, big) => el("span", { className: `pw-tile${big ? " big" : ""}`, style: `background:${tileColour(r.name)}`, text: (r.name || "?").slice(0, 1).toUpperCase(), ariaHidden: "true" });
+
+// ---- TOTP (RFC 6238), shown live: the key never leaves the page's memory ----
+function base32(s) {
+  const a = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const clean = s.replace(/[\s=-]/g, "").toUpperCase();
+  let bits = 0, value = 0;
+  const out = [];
+  for (const c of clean) {
+    const v = a.indexOf(c);
+    if (v < 0) return null;
+    value = (value << 5) | v;
+    bits += 5;
+    if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return new Uint8Array(out);
+}
+
+function totpParams(t) {
+  if (!t) return null;
+  if (t.startsWith("otpauth://")) {
+    const u = new URL(t);
+    return { secret: u.searchParams.get("secret") ?? "", digits: Number(u.searchParams.get("digits") ?? 6), period: Number(u.searchParams.get("period") ?? 30) };
+  }
+  return { secret: t, digits: 6, period: 30 };
+}
+
+async function totp(t, now = Date.now()) {
+  const p = totpParams(t);
+  const key = p && base32(p.secret);
+  if (!key?.length) return null;
+  const counter = Math.floor(now / 1000 / p.period);
+  const msg = new ArrayBuffer(8);
+  new DataView(msg).setUint32(4, counter);
+  new DataView(msg).setUint32(0, Math.floor(counter / 2 ** 32));
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const h = new Uint8Array(await crypto.subtle.sign("HMAC", k, msg));
+  const o = h[h.length - 1] & 15;
+  const n = ((h[o] & 127) << 24 | h[o + 1] << 16 | h[o + 2] << 8 | h[o + 3]) % 10 ** p.digits;
+  return { code: String(n).padStart(p.digits, "0"), left: p.period - (Math.floor(now / 1000) % p.period), period: p.period };
+}
+
+// a password's strength in a word, by its length and kinds of characters
+function strength(pw) {
+  if (!pw) return null;
+  const sets = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
+  const score = pw.length * (sets + 1);
+  return score >= 80 ? ["Strong", "green"] : score >= 40 ? ["Fair", "amber"] : ["Weak", "red"];
+}
+
+function generate(length = 20) {
+  const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_=+";
+  const r = crypto.getRandomValues(new Uint32Array(length));
+  return [...r].map((x) => a[x % a.length]).join("");
+}
+
+async function copy(text, what) {
+  try { await navigator.clipboard.writeText(text); toast(`${what} copied`); }
+  catch { toast(`${what} could not be copied`, "error"); }
+}
+
+const pill = (label, onclick) => el("button", { type: "button", className: "pw-pill", text: label, onclick });
+
+// one field: its label over its value, its actions to the right
+function field(label, value, ...actions) {
+  return el("div", { className: "pw-field" },
+    el("div", { className: "pw-fv" }, el("span", { className: "pw-label", text: label }), value),
+    el("div", { className: "pw-acts" }, ...actions.filter(Boolean)));
+}
+
+// ---- the frame: navigation left, the view right (one place to reshape) ----
+function frame(nav, view) {
+  return el("div", { className: "pw-page" }, el("aside", { className: "pw-nav" }, ...nav), el("section", { className: "pw-view" }, view));
+}
+
+function navPane(page) {
+  const items = (data?.items ?? []).filter((r) => !r.deletedDate);
+  const counts = Object.fromEntries(KINDS.map((k) => [k.key, items.filter(k.test).length]));
+  const picker = el("div", { className: "pw-kinds", role: "tablist" }, ...KINDS.filter((k) => k.key === "all" || counts[k.key]).map((k) =>
+    el("button", { type: "button", role: "tab", className: `pw-kind${kind === k.key ? " on" : ""}`, ariaSelected: String(kind === k.key),
+      text: k.key === "all" ? `${k.label} · ${counts.all}` : k.label, onclick: () => { kind = k.key; redraw(page); } })));
+  const add = el("c-button", { label: "New item", size: "small", onclick: () => { editing = { type: 1, name: "", login: { username: "", password: "", uris: [] } }; picked = null; redraw(page); } });
+  const list = el("div", { className: "pw-list" });
+  const shownItems = items.filter(KINDS.find((k) => k.key === kind).test).sort((a, b) => a.name.localeCompare(b.name));
+  if (!data) list.append(el("div", { className: "empty", text: "" }));
+  else if (!shownItems.length) list.append(el("div", { className: "empty", text: items.length ? "None here" : "No passwords yet" }));
+  for (const r of shownItems) {
+    const row = el("button", { type: "button", className: `pw-row${picked === r.id && !editing ? " on" : ""}`, onclick: () => { picked = r.id; editing = null; shown = new Set(); redraw(page); } },
+      tile(r),
+      el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: r.name }), el("span", { className: "pw-ru", text: r.login?.username || TYPE_WORD[r.type] || "" })));
+    if (!r.editable) row.append(el("c-badge", { text: "Conflict", tone: "amber" }));
+    list.append(row);
+  }
+  const settings = el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("settings", { tab: "passwords" }) });
+  return [el("div", { className: "pw-head" }, picker, add), list, settings];
+}
+
+// ---- the item ----
+function detail(page, r) {
+  const login = r.login ?? {};
+  const pw = login.password ?? "";
+  const reveal = shown.has("pw");
+  const s = strength(pw);
+  const rows = [];
+  if (login.username) rows.push(field("username", el("span", { className: "pw-value", text: login.username }), pill("Copy", () => copy(login.username, "Username"))));
+  if (pw) rows.push(field("password",
+    el("span", { className: "pw-value mono", text: reveal ? pw : "•".repeat(Math.min(pw.length, 16)) }, s ? el("c-badge", { text: s[0], tone: s[1] }) : null),
+    pill(reveal ? "Hide" : "Reveal", () => { reveal ? shown.delete("pw") : shown.add("pw"); redraw(page); }),
+    pill("Copy", () => copy(pw, "Password"))));
+  if (login.totp) {
+    const code = el("span", { className: "pw-value mono pw-totp", text: "······" });
+    const ring = el("span", { className: "pw-ring" });
+    const tick = async () => {
+      if (!code.isConnected) return;
+      const t = await totp(login.totp).catch(() => null);
+      if (!t) { code.textContent = "Not a valid key"; return; }
+      code.textContent = `${t.code.slice(0, 3)} ${t.code.slice(3)}`;
+      ring.style.setProperty("--p", `${(t.left / t.period) * 100}%`);
+      setTimeout(tick, 1000);
+    };
+    tick();
+    rows.push(field("one-time password", el("span", { className: "pw-otp" }, code, ring), pill("Copy", () => copy(code.textContent.replace(" ", ""), "Code"))));
+  }
+  for (const p of login.fido2Credentials ?? []) rows.push(field("passkey", el("span", { className: "pw-value", text: `Saved on this item · ${p.rpId ?? ""}` })));
+  if (r.type === 3 && r.card) {
+    if (r.card.number) rows.push(field("number", el("span", { className: "pw-value mono", text: shown.has("cn") ? r.card.number : `•••• ${r.card.number.slice(-4)}` }), pill(shown.has("cn") ? "Hide" : "Reveal", () => { shown.has("cn") ? shown.delete("cn") : shown.add("cn"); redraw(page); }), pill("Copy", () => copy(r.card.number, "Number"))));
+    if (r.card.expMonth || r.card.expYear) rows.push(field("expires", el("span", { className: "pw-value", text: `${r.card.expMonth ?? ""}/${r.card.expYear ?? ""}` })));
+    if (r.card.code) rows.push(field("security code", el("span", { className: "pw-value mono", text: shown.has("cc") ? r.card.code : "•••" }), pill(shown.has("cc") ? "Hide" : "Reveal", () => { shown.has("cc") ? shown.delete("cc") : shown.add("cc"); redraw(page); })));
+  }
+  const more = [];
+  for (const u of login.uris ?? []) {
+    if (u.uri) more.push(field("website", el("span", { className: "pw-value", text: u.uri }), /^https?:\/\//.test(u.uri) ? pill("Open", () => ask({ do: "openSite", url: u.uri }).catch(fail)) : null));
+  }
+  if (r.notes) more.push(field("notes", el("span", { className: "pw-value pw-notes", text: r.notes })));
+  for (const f of r.fields ?? []) if (f.name) more.push(field(f.name, el("span", { className: "pw-value", text: f.type === 1 ? "••••••" : f.value ?? "" }), pill("Copy", () => copy(f.value ?? "", f.name))));
+  const folder = data.folders.find((f) => f.id === r.folderId)?.name;
+  const edited = r.revisionDate ? new Date(r.revisionDate).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
+  const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
+  return el("div", { className: "pw-item" },
+    el("div", { className: "pw-ihead" }, tile(r, true),
+      el("div", { className: "pw-it" }, el("h1", { text: r.name }), el("span", { className: "pw-sub", text: [TYPE_WORD[r.type], folder].filter(Boolean).join(" · ") })),
+      r.editable ? el("c-button", { label: "Edit", size: "small", onclick: () => { editing = structuredClone(r); redraw(page); } }) : null),
+    rows.length ? el("div", { className: "card pw-card" }, ...rows) : null,
+    more.length ? el("div", { className: "card pw-card" }, ...more) : null,
+    el("div", { className: "pw-foot" }, edited ? `Edited ${edited}` : "", history ? ` · ${history} older password${history > 1 ? "s" : ""}` : ""));
+}
+
+// ---- new and edit: the same field cards, with inputs ----
+function editor(page, r) {
+  const login = (r.login ??= { username: "", password: "", uris: [] });
+  const input = (value, onput, opts = {}) => el("input", { className: `pw-input${opts.mono ? " mono" : ""}`, value: value ?? "", placeholder: opts.placeholder ?? "", type: "text", autocomplete: "off", spellcheck: false, oninput: (e) => onput(e.target.value) });
+  const name = input(r.name, (v) => { r.name = v; }, { placeholder: "Name" });
+  name.classList.add("pw-name-input");
+  const pwInput = input(login.password, (v) => { login.password = v; tag.replaceChildren(...badge(v)); }, { mono: true });
+  const badge = (v) => { const s = strength(v); return s ? [el("c-badge", { text: s[0], tone: s[1] })] : []; };
+  const tag = el("span", {}, ...badge(login.password));
+  const uri = (login.uris ??= [])[0]?.uri ?? "";
+  const folders = el("select", { className: "pw-input", onchange: (e) => { r.folderId = e.target.value || null; } },
+    el("option", { value: "", text: "None", selected: !r.folderId }), ...data.folders.map((f) => el("option", { value: f.id, text: f.name, selected: r.folderId === f.id })));
+  const card1 = el("div", { className: "card pw-card" },
+    field("username", input(login.username, (v) => { login.username = v; })),
+    field("password", el("span", { className: "pw-inrow" }, pwInput, tag), pill("New", () => { login.password = generate(); pwInput.value = login.password; tag.replaceChildren(...badge(login.password)); })),
+    field("one-time password key", input(login.totp, (v) => { login.totp = v || null; }, { mono: true })),
+    field("website", input(uri, (v) => { login.uris = v ? [{ uri: v, match: null }] : []; }, { placeholder: "https://" })));
+  const notes = el("textarea", { className: "pw-input pw-textarea", value: r.notes ?? "", oninput: (e) => { r.notes = e.target.value || null; } });
+  const card2 = el("div", { className: "card pw-card" }, field("folder", folders), field("notes", notes));
+  const save = async () => {
+    if (!r.name.trim()) { toast("Give it a name", "error"); return; }
+    try {
+      const saved = await ask({ do: "save", item: r, revisionDate: r.revisionDate ?? null });
+      editing = null;
+      picked = saved.id;
+      await load(page);
+      toast("Saved");
+    } catch (e) { fail(e); }
+  };
+  const trash = r.id ? el("c-row", { icon: "trash", title: "Move to Trash", action: "Move to Trash", danger: true, confirm: "Move to Trash?" }) : null;
+  if (trash) trash.onaction = async () => {
+    try { await ask({ do: "trash", id: r.id, on: true }); editing = null; picked = null; await load(page); toast("Moved to Trash"); }
+    catch (e) { fail(e); }
+  };
+  return el("div", { className: "pw-item" },
+    el("div", { className: "pw-ihead" }, tile(r, true), el("div", { className: "pw-it" }, name),
+      el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: () => { editing = null; redraw(page); } }),
+      el("c-button", { label: "Save", size: "small", onclick: save })),
+    card1, card2, trash ? el("div", { className: "card rows" }, trash) : null);
+}
+
+function viewPane(page) {
+  if (editing) return editor(page, editing);
+  const r = data?.items.find((x) => x.id === picked);
+  if (r) return detail(page, r);
+  return el("div", { className: "empty", text: "" });
+}
+
+function redraw(page) {
+  if (!page.isConnected && page.__drawn) return;
+  page.__drawn = true;
+  page.replaceChildren(frame(navPane(page), viewPane(page)));
+}
+
+async function load(page) {
+  const d = await ask({ do: "items" });
+  data = d;
+  if (!picked && !editing) picked = [...d.items].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
+  redraw(page);
+}
+
+// Passwords closed: Commonty's lock card over the page; Cancel goes Home
+function unlockOver(page) {
+  document.querySelector(".locked.over")?.remove();
+  const veil = el("div", { className: "locked over", role: "dialog", ariaLabel: "Unlock Passwords" }, lockCard({
+    id: "passwords-open-pin",
+    state: "Passwords",
+    below: [el("button", { type: "button", className: "link", text: "Cancel", onclick: () => { veil.remove(); go("home"); } })],
+    unlock: async (pin) => {
+      await ask({ do: "unlock", pin });
+      veil.remove();
+      await load(page);
+    },
+  }));
+  document.body.append(veil);
+}
+
+export const passwords = {
+  frame: "app",
+  service: "Passwords",
+  render() {
+    const page = el("div", { className: "pw" });
+    redraw(page);
+    ask({ do: "status" }).then((s) => {
+      if (!s.on || !s.setUp) { go("settings", { tab: "passwords" }); return; }
+      if (s.open) load(page).catch(fail);
+      else unlockOver(page);
+    }).catch(fail);
+    return page;
+  },
+  leave() { document.querySelector(".locked.over")?.remove(); data = null; editing = null; shown = new Set(); },
+};
+
+export const screens = { passwords };
+window.addEventListener("commonty-passwords-closed", () => { data = null; if (document.querySelector(".pw")) go("home"); });

@@ -210,6 +210,50 @@ impl Api {
         self.inner().signins.pending(Instant::now()).into_iter().map(|(id, app)| (id, app.words())).collect()
     }
 
+    /// The Passwords screen's reads and writes (passwords.md, The Passwords
+    /// screen): the same records, plain, only while Passwords is open. A
+    /// change made here reaches the connected Bitwarden apps as SyncVault
+    pub fn screen(&self, action: &Value) -> Result<Value, String> {
+        let mut i = self.inner();
+        let o = i.open.as_mut().ok_or("Passwords is closed")?;
+        let store = o.store.clone();
+        let user = o.keys.user.clone();
+        let id = || action["id"].as_str().map(str::to_string).ok_or_else(|| "which item".to_string());
+        let changed = |r: Result<Value, VaultError>| r.map_err(|e| e.to_string());
+        let out = match action["do"].as_str() {
+            Some("items") => {
+                let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| { r["editable"] = editable.into(); r }).collect();
+                let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
+                return Ok(json!({ "items": items, "folders": folders, "revision": o.vault.revision }));
+            }
+            Some("save") => {
+                let mut record = action["item"].clone();
+                if record.as_object().is_none_or(Vault::key_fields) {
+                    return Err("an item never carries keys".into());
+                }
+                record.as_object_mut().map(|m| { m.remove("editable"); });
+                match record.get("id").and_then(Value::as_str).map(str::to_string) {
+                    Some(id) => changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?,
+                    None => changed(o.vault.create(store.as_ref(), record))?,
+                }
+            }
+            Some("trash") => changed(o.vault.trash(store.as_ref(), &id()?, action["on"].as_bool().unwrap_or(true)))?,
+            Some("purge") => {
+                o.vault.purge(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
+                Value::Null
+            }
+            Some("folder") => changed(o.vault.save_folder(store.as_ref(), action["id"].as_str(), action["name"].as_str().unwrap_or("")))?,
+            Some("deleteFolder") => {
+                o.vault.delete_folder(store.as_ref(), &id()?).map_err(|e| e.to_string())?;
+                Value::Null
+            }
+            _ => return Err("no such Passwords action".into()),
+        };
+        drop(i);
+        self.hub.sync_vault(&user);
+        Ok(out)
+    }
+
     /// The Bitwarden apps signed in: (session id, app, device name)
     pub fn signed_in(&self) -> Vec<(String, &'static str, String)> {
         self.inner().sessions.list().into_iter().map(|s| (s.id, s.app.words(), s.device_name)).collect()

@@ -359,8 +359,9 @@ jobs:
         shell: bash
         run: cargo test $NORUN -p commonty-agent
       # Passwords' contract test drives the real Bitwarden command line
-      # client at the version core/passwords/clients.toml pins, its download
-      # checked against the pinned hash before it is installed
+      # client: Bitwarden's standalone build at the version
+      # core/passwords/clients.toml pins, checked against its pinned sha256
+      # before it runs (no npm dependency tree to trust)
       - name: The pinned Bitwarden command line client
         if: env.MODE == 'test'
         timeout-minutes: 10
@@ -368,16 +369,15 @@ jobs:
         run: |
           set -euo pipefail
           pins="$GITHUB_WORKSPACE/core/passwords/clients.toml"
-          version=$(sed -n '/^\[cli\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$pins")
-          want=$(sed -n '/^\[cli\]/,/^\[/s/^integrity = "\(.*\)"/\1/p' "$pins")
+          url=$(sed -n '/^\[cli\]/,/^\[/s/^url = "\(.*\)"/\1/p' "$pins")
+          want=$(sed -n '/^\[cli\]/,/^\[/s/^sha256 = "\(.*\)"/\1/p' "$pins")
           dir="$RUNNER_TEMP/bw"
           mkdir -p "$dir"
-          cd "$dir"
-          npm pack --silent "@bitwarden/cli@$version" > /dev/null
-          got="sha512-$(openssl dgst -sha512 -binary "bitwarden-cli-$version.tgz" | base64 -w0)"
-          [ "$got" = "$want" ] || { echo "::error::@bitwarden/cli $version does not match its pinned hash"; exit 1; }
-          npm install --silent --no-audit --no-fund --ignore-scripts "./bitwarden-cli-$version.tgz"
-          echo "COMMONTY_BW=$dir/node_modules/.bin/bw" >> "$GITHUB_ENV"
+          curl -sfL -o "$dir/bw.zip" "$url"
+          echo "$want  $dir/bw.zip" | sha256sum -c -
+          unzip -q "$dir/bw.zip" -d "$dir"
+          chmod +x "$dir/bw"
+          echo "COMMONTY_BW=$dir/bw" >> "$GITHUB_ENV"
       - name: Tests, the key store's and getting back in against a software TPM and a private keyring
         timeout-minutes: 60
         # the loopback servers' trust stores against NSS and a real Chrome,

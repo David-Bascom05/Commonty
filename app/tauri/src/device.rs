@@ -1413,7 +1413,7 @@ impl Device {
                 follow(p);
                 view(p, on)
             }
-            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile") if !self.settings().passwords => Err("turn Passwords on first".into()),
+            Some("setUp" | "trust" | "remove" | "approve" | "authorityFile" | "unlock") if !self.settings().passwords => Err("turn Passwords on first".into()),
             Some("setUp") => {
                 p.set_up()?;
                 follow(p);
@@ -1422,6 +1422,14 @@ impl Device {
             Some("trust") => {
                 p.trust()?;
                 view(p, true)
+            }
+            // the Passwords screen: its unlock, then its reads and writes
+            Some("unlock") => {
+                self.passwords_unlock(action["pin"].as_str())?;
+                view(p, true)
+            }
+            Some("items" | "save" | "trash" | "purge" | "folder" | "deleteFolder") => {
+                p.api().ok_or("the app is still starting")?.screen(action)
             }
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {

@@ -3,10 +3,11 @@
 # A green run against a newer release moves a pin by a pull request of its own.
 
 [cli]
-# the command line client, from npm: tests/cli.rs drives it end to end
-package = "@bitwarden/cli"
+# the command line client: Bitwarden's own standalone build (no npm tree to
+# trust), from the bitwarden/clients release; tests/cli.rs drives it end to end
 version = "2026.11.2"
-integrity = "sha512-ep9FYxjlTOJalzMxs+84GVSuF6HmNgFNwr3hO4/MW+13P+bbZposiiK4LmosOKyzAIi6yAsas0uxfe95iILL7Q=="
+url = "https://github.com/bitwarden/clients/releases/download/cli-v2026.11.2/bw-oss-linux-2026.11.2.zip"
+sha256 = "c03ed7f6612a39e9850b53db9154358e301679a162b06f31acd428be3fa6bd88"
 
 # Read for the contract (the paths, fields and enum values the server
 # answers), not yet driven by a test: the browser extension and desktop app

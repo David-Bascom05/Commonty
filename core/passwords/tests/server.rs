@@ -422,3 +422,36 @@ fn window_closes_on_its_timer() {
     std::thread::sleep(Duration::from_millis(600));
     assert!(api.open_now(), "the old timer did not close the new opening");
 }
+
+// the Passwords screen's reads and writes: the same records, only while
+// open, and a change made there reaches a connected app as SyncVault
+#[test]
+fn screen_reads_and_writes() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    assert!(api.screen(&json!({ "do": "items" })).is_err(), "closed: nothing");
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let mut ws = hub(&d, &token);
+    let made = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "p" } } })).unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    loop {
+        if let tungstenite::Message::Binary(b) = ws.read().unwrap() {
+            if b.windows(6).any(|w| w == [0xa4, b'T', b'y', b'p', b'e', 5]) {
+                break;
+            }
+        }
+    }
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(list["items"][0]["login"]["password"], "p");
+    assert_eq!(list["items"][0]["editable"], true);
+    let mut changed = made.clone();
+    changed["name"] = "Bank 2".into();
+    api.screen(&json!({ "do": "save", "item": changed, "revisionDate": made["revisionDate"] })).unwrap();
+    let f = api.screen(&json!({ "do": "folder", "name": "Money" })).unwrap();
+    assert_eq!(f["name"], "Money");
+    api.screen(&json!({ "do": "trash", "id": id, "on": true })).unwrap();
+    api.screen(&json!({ "do": "purge", "id": id })).unwrap();
+    assert!(api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().is_empty());
+    assert!(api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "x", "key": "2.AAAA" } })).is_err(), "never keys");
+}
