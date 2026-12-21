@@ -128,10 +128,10 @@ pub(crate) fn forget(device: &Device) {
     crate::map::forget(device);
 }
 
-// The recent cache's cap: the person's "Keep recently viewed", less what
-// the map's tiles and Movies' pictures take of it (one budget for all)
+// The recent cache's cap: "Space for recent things", less what the other
+// recent caches take of it (one budget for all, recent.rs)
 fn recent_cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::map::held(device)).saturating_sub(crate::movies::recent_held(device)).saturating_sub(crate::git::held(device)).saturating_sub(crate::drive::recent_held(device))
+    crate::recent::share(device, crate::recent::Who::Photos)
 }
 
 /// What the recent cache holds now (the map's share of the budget).

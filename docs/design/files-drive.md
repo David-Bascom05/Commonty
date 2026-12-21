@@ -233,10 +233,11 @@ platform:
 
 ## The cache, eviction and pinning
 
-- What is kept: files opened lately, within the drive's budget ("Keep
-  recently opened files", Settings, This device; 5 GB or a tenth of the
-  disk, whichever is smaller, unless the person changes it), and what the
-  person pinned, outside the budget.
+- What is kept: files opened lately, within the device's one budget for
+  recent things ("Space for recent things", Settings, This device; 5 GB or
+  a tenth of the disk, whichever is smaller, unless the person changes it),
+  shared with Photos, Movies, the map and Git (David, 2026-12-20), and what
+  the person pinned, outside the budget.
 - Where the bytes are:
   - Windows and macOS keep hydrated bytes in the placeholder itself, as
     the systems require: plaintext on the disk while unlocked, protected by
@@ -783,12 +784,10 @@ Built:
     together, in five minutes holds them and asks; deletions wait 60 s before committing, so
     a fast burst is held whole, and those committed before the question are
     restored by "Put them back"; rewrites go on and are reported.
-  - The app keeps the settings ("Files in the file manager", on by default;
-    "Keep recently opened files", 5 GB or a tenth of the disk until
-    changed) and the pins, sealed in the device's folder (`drive/pins`,
-    under a key sealed to the device key), held while unlocked and dropped
-    at the lock; the `drive` command answers what is kept and "Keep on this
-    device". No screen uses them yet: the pages wait for David's mockup.
+  - The app keeps the settings ("Files in the file manager", on by default)
+    and the pins, sealed in the device's folder (`drive/pins`, under a key
+    sealed to the device key), held while unlocked and dropped at the lock;
+    the `drive` command answers what is kept and "Keep on this device".
   - Tests: core/drive/tests (the tree against the Files screen's filter,
     spaces and Photos; names reversible with hostile names, a property
     test; differences applied and any order of signals, property tests;
@@ -878,10 +877,55 @@ Built:
     100 ms) with the reads still waiting, the frame gaps said (as the walk
     does for PhotosScrollLoad: they are the machine's).
 
+- The screens, to David's mockup (2026-12-20, "B Quiet" and "Settings one
+  column"):
+  - Files has a sidebar (the kit's `c-sidebar`, for other apps' sidebars
+    later): New (a folder), My files, Recent, Shared with me, the spaces,
+    Kept on this device with its size, Trash, the sync errors ("1 sync
+    error · Show"), Files settings, and the account's storage meter. No
+    status column: a file here shows nothing, one online only is greyed, a
+    kept one carries a pin, and only syncing (a thin bar and its percent),
+    "Waiting to upload" and "Sync error" with Retry speak on the row;
+    Conflict and View only stay pills. A right-click menu (Open, Keep on
+    this device or Free up space, Retry, Rename, Delete) and the pane beside
+    the list (Keep on this device, size, changed, a sync error with Retry, a
+    pin that does not fit, a view-only copy with Save to my Files, a
+    conflict's two versions each renamed or deleted). Renames, deletions
+    asked in the row, new folders, and Trash with Put back, on storage's
+    own (`Client::deleted`, `restore`).
+  - Settings is one column with its own sidebar, "Back to <app>" at its
+    top. This device starts with Files: the drive's switch (turning it off
+    asks in its row), "Space for recent things", the room kept and recent
+    things take, and what is kept, each with Free up space.
+  - One budget for recent things (`recent.rs`): "Space for recent things"
+    drives the drive's cache and Photos', Movies', the map's and Git's; the
+    old "Keep recently viewed" is read once as its value unless it was
+    still the old default (200 MB).
+  - The drive's notes (`drive_notes.rs`), said by each platform layer and
+    drawn by the page: the first run (in the file manager; needs fuse3;
+    allow in System Settings), a mass deletion held (a banner on every
+    screen: Put them back, Delete them asked again in place), syncing,
+    waiting and failing files, a file opened offline ("needs the boxes"),
+    a change refused in a view-only space, a file that is not a photo, files
+    still open at the lock, and a file opened while locked (the locked
+    screen names it: Unlock and open). Linux's notices (`Notice`) go
+    through them: Unlock, Offline, Refused (a sync error with its reason),
+    the mass-change Question (answered with its `upto`); its status gives
+    the first run (`no-fuse`, `not-empty`, or mounted and not said before on
+    this device). Answers go to the layer (`mass_answer`, a kick of the
+    worker for Try again and Retry, the folder opened for Open folder) and
+    to any other layer's hook (`drive_notes::on_answer`).
+  - Tests: the app walk (Files' sidebar, the quiet states, Retry, right-click
+    Keep and Free up space, the pane's switch, a pin too big, rename,
+    delete, Trash and Put back, a new folder, the mass deletion both ways,
+    the first run, the other notes, Settings in one column with Back to
+    Files, the one budget, Free up space there, the locked screen naming a
+    file; Files and This device drawn under 100 ms on an 800 ms network);
+    the settings' move to one budget; Trash in storage.
+
 Not yet:
 
-- Settings, This device and the Files screen's controls (the UI branch);
-  a copy within one store reads and saves the bytes again.
+- A copy within one store reads and saves the bytes again.
 - The Photos folder's files on Linux (step 6): it is listed empty and read
   only; the xattrs for photo metadata are written but have no files yet.
 - No VM test mounts the app itself: no test in tests/default.nix starts
@@ -889,7 +933,14 @@ Not yet:
   sandbox, which has no /dev/fuse), and one would build the whole app a
   second time. The kernel mount is tested by the app's own test where
   /dev/fuse is (a_real_mount_serves_the_kernel), and says so where not.
-
+- The Files screen renames, deletes and makes folders in the person's own
+  files only (the drive's folder does spaces too).
+- Kept on this device in Settings lists the space shown in Files, not every
+  space at once; Free up space takes the pin off and leaves the copy to the
+  recent budget.
+- Syncing, waiting to upload, view-only and not-a-photo notes have their
+  calls (`drive_notes::syncing`, `waiting`, `view_only`, `not_photo`,
+  `open_at_lock`, `restoring`), which no layer makes yet.
 - macOS compares names without Unicode normalization; two names APFS takes
   for one only by their normalization are not told apart yet.
 - Steps 4 to 7.

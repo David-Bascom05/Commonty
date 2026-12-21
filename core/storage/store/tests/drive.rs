@@ -292,6 +292,31 @@ fn an_empty_folder_syncs_and_deletes_on_every_device() {
     assert_eq!(c.folders(), w.c.folders());
 }
 
+// Files' Trash: what was deleted, newest first, put back from its last
+// version; a rename's old name is not in it
+#[test]
+fn trash_lists_deletions_not_renames_and_puts_back() {
+    let mut w = world();
+    w.c.put("a.txt", b"one").unwrap();
+    w.c.put("b.txt", b"two").unwrap();
+    w.c.put("c.txt", b"three").unwrap();
+    w.c.make_folder("Empty").unwrap();
+    w.c.clock = Some(1_000_010);
+    w.c.delete("a.txt").unwrap();
+    w.c.clock = Some(1_000_020);
+    w.c.delete("b.txt").unwrap();
+    w.c.rename("c.txt", "d.txt").unwrap();
+    w.c.delete_folder("Empty").unwrap();
+    let t = w.c.deleted();
+    assert_eq!(t.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), vec!["b.txt", "a.txt"]);
+    assert_eq!((t[0].size, t[0].time), (3, 1_000_020));
+    w.c.restore("a.txt", t[1].version).unwrap();
+    assert_eq!(w.c.get("a.txt").unwrap(), b"one");
+    assert_eq!(w.c.deleted().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), vec!["b.txt"]);
+    w.c.put("b.txt", b"new").unwrap();
+    assert!(w.c.deleted().is_empty(), "a name written again is no longer in Trash");
+}
+
 // Threat: a hostile name in a shared space (`..`, empty parts, backslashes)
 #[test]
 fn a_hostile_name_in_a_shared_space_is_refused() {

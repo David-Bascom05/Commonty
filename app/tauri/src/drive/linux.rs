@@ -66,7 +66,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn mount_point() -> Option<PathBuf> {
+pub(crate) fn mount_point() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join(FOLDER))
 }
 
@@ -130,22 +130,16 @@ impl Backend for AppBackend {
     }
 }
 
-// the window told, as an event on it (no permission needed to listen); a
-// file opened while locked shows the unlock window
+// the window told through the drive's notes (drive_notes.rs), which the
+// page reads on `commonty-drive`; a file opened while locked shows the
+// unlock window
 fn tell(app: &AppHandle, n: Notice) {
-    let detail = match &n {
-        Notice::Unlock => json!({ "unlock": true }),
-        Notice::Offline(name) => json!({ "offline": name }),
-        Notice::Refused(name, why) => json!({ "refused": name, "why": why }),
-        Notice::Question(q) => json!({ "question": { "program": q.program, "deletions": q.deletions, "rewrites": q.rewrites } }),
-    };
-    if let Some(w) = app.get_webview_window("main") {
-        if n == Notice::Unlock {
-            let _ = w.show();
-            let _ = w.unminimize();
-            let _ = w.set_focus();
-        }
-        let _ = w.eval(format!("window.dispatchEvent(new CustomEvent('commonty-drive', {{ detail: {detail} }}));"));
+    use crate::drive_notes as notes;
+    match n {
+        Notice::Unlock => notes::open_locked(app, Some("")),
+        Notice::Offline(name) => notes::offline_open(app, &name),
+        Notice::Refused(name, why) => notes::sync_error(app, None, &name, Some(&why)),
+        Notice::Question(q) => notes::mass(app, Some(notes::Mass { program: q.program, deleted: q.deletions as u64, changed: q.rewrites as u64, upto: q.upto })),
     }
 }
 
@@ -744,7 +738,7 @@ impl Linux {
     fn cache(&self, device: &Device) {
         let fs = &self.fs;
         let snap = fs.snap();
-        let others = crate::photos::recent_held(device) + crate::movies::recent_held(device) + crate::map::held(device) + crate::git::held(device);
+        let others = crate::recent::others(device, crate::recent::Who::Drive);
         let room = super::room(device);
         let Some(fetch) = super::held_cache(&device.dir, |c| cache_turn(fs, c, &snap, room, others), false) else { return };
         let offline = || !device.net.answering_any();
