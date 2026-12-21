@@ -803,9 +803,13 @@ goes by itself.
 How it works:
 
 - Order is when `queue` was added (last added, last served).
-- One driver at a time (concurrency group `queue`), started by the label,
-  by a push to or the closing of a queued pull request, by hand, and hourly
-  in case one died. It polls every 90 seconds until the queue is empty and
+- One driver at a time (concurrency group `queue`), started by the label
+  (`queue-label.yml`), by hand, and every 15 minutes, which also takes up a
+  push to or the closing of a queued pull request while none runs and
+  replaces one that died. The label's workflow runs on `pull_request`, with
+  no secret and only `actions: write`, and does nothing but dispatch main's
+  `queue.yml`: GitHub refuses `pull_request_target` on public repositories
+  by default, and at worst a branch's copy starts a driver early. It polls every 90 seconds until the queue is empty and
   hands over to a new run before GitHub's six hours.
 - The first four queued pull requests A, B, C, D are built as merges on
   throwaway branches: `queue/A` is main+A, `queue/B` is main+A+B, and so on.
@@ -904,14 +908,14 @@ deps.yml     contents: read
 check.yml    contents: read
 queue.yml    nothing at the top; its one job: contents, pull-requests,
              issues, actions and checks write. Optional QUEUE_TOKEN secret
+queue-label.yml  nothing at the top; its one job: actions write, no secret
 ```
 
 - The driver runs main's own `queue.yml` and `queue.py`
-  (`pull_request_target`, schedule, dispatch), never a pull request's: it
-  checks out main and only reads pull requests' commits with git
-  (`merge-tree`, `commit-tree`); nothing from a pull request runs with its
-  token. A `pull_request_target` event from a pull request not aimed at main
-  does not start it.
+  (schedule, dispatch), never a pull request's: it checks out main and only
+  reads pull requests' commits with git (`merge-tree`, `commit-tree`);
+  nothing from a pull request runs with its token or QUEUE_TOKEN. The
+  label's workflow can only dispatch it, on main.
 - It queues only pull requests from this repository's own branches, opened
   by the owner, aimed at main and not drafts. Anyone else's is labelled
   `queue-failed` and never built: a fork's code never reaches a queue branch

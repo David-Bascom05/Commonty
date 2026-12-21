@@ -6,13 +6,13 @@
 name: queue
 
 on:
-  # main's copy of this file, whatever the pull request holds
-  pull_request_target:
-    types: [labeled, unlabeled, synchronize, closed, reopened]
+  # started by the `queue` label (queue-label.yml) and by hand, always on
+  # main's copy of this file
   workflow_dispatch:
-  # a driver that died (a lost runner) is replaced within the hour
+  # a driver that died (a lost runner), or a push to or the closing of a
+  # queued pull request while none runs, is taken up within 15 minutes
   schedule:
-    - cron: "23 * * * *"
+    - cron: "8,23,38,53 * * * *"
 
 permissions: {}
 
@@ -22,10 +22,8 @@ concurrency:
 
 jobs:
   queue:
-    if: >-
-      github.event_name != 'pull_request_target' ||
-      (github.event.pull_request.base.ref == 'main' &&
-       (github.event.label.name == 'queue' || contains(github.event.pull_request.labels.*.name, 'queue')))
+    # main's copy only: a dispatch on another branch does nothing
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
