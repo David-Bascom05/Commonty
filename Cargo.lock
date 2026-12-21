@@ -1869,6 +1869,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-music-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-music-core",
+ "commonty-photos-core",
+ "commonty-photos-store",
+ "commonty-storage",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-network"
 version = "0.1.0"
 dependencies = [

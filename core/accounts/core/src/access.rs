@@ -53,11 +53,12 @@ pub enum Service {
     Files,
     Git,
     Photos,
-    // added after records were first made: its key set comes by `Op::Open`
+    // added after records were first made: their key sets come by `Op::Open`
     Movies,
+    Music,
 }
 
-pub const SERVICES: usize = 4;
+pub const SERVICES: usize = 5;
 // the services every record starts with a key set for; a later one's set is
 // made by an `Open` change, so a record folds the same under every version
 pub const FOUNDED: usize = 3;
@@ -67,7 +68,8 @@ pub fn service_at(i: usize) -> Service {
         0 => Service::Files,
         1 => Service::Git,
         2 => Service::Photos,
-        _ => Service::Movies,
+        3 => Service::Movies,
+        _ => Service::Music,
     }
 }
 
@@ -78,6 +80,7 @@ pub fn same_service(a: Service, b: Service) -> bool {
             | (Service::Git, Service::Git)
             | (Service::Photos, Service::Photos)
             | (Service::Movies, Service::Movies)
+            | (Service::Music, Service::Music)
     )
 }
 
@@ -499,7 +502,7 @@ pub struct ThingReach {
 #[derive(Clone, Debug)]
 pub struct Reach {
     pub ever: u8,
-    pub svc: [u8; 4],
+    pub svc: [u8; 5],
     // sorted by service and id, one each
     pub things: Vec<ThingReach>,
 }
@@ -510,6 +513,7 @@ pub fn svc_index(s: Service) -> u8 {
         Service::Git => 1,
         Service::Photos => 2,
         Service::Movies => 3,
+        Service::Music => 4,
     }
 }
 
@@ -626,7 +630,7 @@ fn dedup_things(v: &[ThingReach]) -> Vec<ThingReach> {
 pub fn reach_of(a: &Access, k: &Key) -> Reach {
     let mut r = Reach {
         ever: 0,
-        svc: [0, 0, 0, 0],
+        svc: [0, 0, 0, 0, 0],
         things: Vec::new(),
     };
     if a.closed {
