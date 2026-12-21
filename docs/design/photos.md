@@ -518,6 +518,12 @@ Built:
   PhotosFirstPaint (first paint under 100 ms), PhotosFirstPaintCold (the
   same with nothing kept, each month's tiles read from the boxes),
   PhotosImportPaint (during an import), SettingsKeepNothing.
+- An original read by range from its kept form, for the Files drive
+  (`kept::Original`, files-drive.md, Build plan 1): kept as it came, the
+  same bytes; kept streamable, the media read where it moved and the
+  original's index rebuilt in memory, so a range reads only what covers
+  it; Lepton, decoded whole once and served from memory. Property-tested
+  against the original's bytes.
 - Not yet: links for people without Commonty.
 
 Not yet: everything from the library on.
