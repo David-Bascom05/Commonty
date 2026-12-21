@@ -29,6 +29,7 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as backupScreens from "./screens/backups/backups.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
 
@@ -63,6 +64,7 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...backupScreens.screens,
 };
 
 let current = null;
@@ -106,7 +108,7 @@ export function hasScreen(name) { return Boolean(screens[name]); }
 function spaceBar(screen) {
   const list = spaceList();
   // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings") return null;
+  if (list.length < 2 || screen.service === "Settings" || screen.service === "Backups") return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -367,6 +369,10 @@ header.addEventListener("search", (e) => {
   else go("search", { query: e.detail });
 });
 header.addEventListener("settings", () => go("settings"));
+// Backups, as Settings is: one page, with a way back to where the person was
+header.addEventListener("backups", () => {
+  if (current?.name !== "backups") go("backups", { from: current ? { name: current.name, params: current.params } : null });
+});
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");

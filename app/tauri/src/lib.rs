@@ -67,6 +67,7 @@ mod walk_org;
 mod walk_games;
 mod walk_computers;
 mod computers;
+mod backups;
 mod images;
 mod walk_movies;
 
@@ -117,6 +118,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::backups,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -354,6 +356,12 @@ pub fn run() {
                     let device = handle.state::<Device>();
                     device.photos_backup_pass(device::now() as i64);
                     device.photos_resume();
+                });
+                // device backups' schedule (backups.rs)
+                let handle = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(backups::EVERY);
+                    handle.state::<Device>().backups_tick(&handle);
                 });
             }
 

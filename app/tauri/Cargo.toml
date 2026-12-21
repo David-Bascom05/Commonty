@@ -50,6 +50,7 @@ num-bigint = "0.5"
 # the join code as a QR code, drawn by the window
 qrcode = { version = "0.14", default-features = false }
 commonty-storage = { path = "../../core/storage/store" }
+commonty-app-backup = { path = "../backup" }
 commonty-photos-core = { path = "../../core/photos/core" }
 commonty-photos-store = { path = "../../core/photos/store" }
 commonty-photos-render = { path = "../../core/photos/render" }
@@ -116,6 +117,9 @@ windows = { version = "0.62", features = [
     "Win32_System_LibraryLoader",
     "Win32_System_RemoteDesktop",
     "Win32_UI_WindowsAndMessaging",
+    # backups: the battery, and whether the network costs by the byte
+    "Win32_System_Power",
+    "Networking_Connectivity",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
