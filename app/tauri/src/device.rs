@@ -1117,6 +1117,10 @@ impl Device {
         if let Some(b) = self.views.written(name) {
             return Ok(b.as_ref().clone());
         }
+        // on this device: read here, no thread and no deadline to wait out
+        if c.is_here(name) {
+            return c.get(name).map_err(|e| e.to_string());
+        }
         let name = name.to_string();
         crate::reads::within(crate::reads::READ_DEADLINE, move || c.get(&name).map_err(|e| e.to_string()))
     }
@@ -1943,16 +1947,27 @@ mod tests {
         let d = Arc::new(device(tmp.path()));
         d.unlock(Some("654321")).unwrap();
         d.save_file(".commonty/agent/x", b"3").unwrap();
+        // each file read once first: what a sync holds up, not the disk's
+        // first open (2026-12-21: 208 ms on a Windows runner for four cold
+        // reads, its file scanner on the first open)
+        let reads: [(&str, &dyn Fn(&Device)); 4] = [
+            ("things", &|d| assert!(d.things().unwrap().iter().any(|t| t.name == "notes.txt"))),
+            ("notes.txt", &|d| assert_eq!(d.get_file("notes.txt").unwrap(), b"kept")),
+            ("agent/x", &|d| assert_eq!(d.get_file(".commonty/agent/x").unwrap(), b"3")),
+            ("view", &|d| assert_eq!(d.view("notes.txt").map(|_| ()), Ok(()))),
+        ];
+        for (_, read) in &reads {
+            read(&d);
+        }
         let (sync, back) = away_until(&d);
         assert!(d.inner().client.is_none(), "the client is out");
         for _ in 0..50 {
-            let began = std::time::Instant::now();
-            assert!(d.things().unwrap().iter().any(|t| t.name == "notes.txt"));
-            assert_eq!(d.get_file("notes.txt").unwrap(), b"kept");
-            assert_eq!(d.get_file(".commonty/agent/x").unwrap(), b"3");
-            assert_eq!(d.view("notes.txt").map(|_| ()), Ok(()));
-            let took = began.elapsed();
-            assert!(took < std::time::Duration::from_millis(50), "a read took {took:?} during a sync");
+            for (what, read) in &reads {
+                let began = std::time::Instant::now();
+                read(&d);
+                let took = began.elapsed();
+                assert!(took < std::time::Duration::from_millis(50), "reading {what} took {took:?} during a sync");
+            }
         }
         back.wait();
         sync.join().unwrap();
@@ -1966,6 +1981,8 @@ mod tests {
         old_device(tmp.path());
         let d = Arc::new(device(tmp.path()));
         d.unlock(Some("654321")).unwrap();
+        // read once first, as above: the disk's first open is not the upload's
+        assert_eq!(d.get_file("notes.txt").unwrap(), b"kept");
         let (held, release) = (Arc::new(std::sync::Barrier::new(2)), Arc::new(std::sync::Barrier::new(2)));
         let (h, r, up) = (held.clone(), release.clone(), d.clone());
         let writer = std::thread::spawn(move || {
