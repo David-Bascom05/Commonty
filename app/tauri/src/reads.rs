@@ -8,9 +8,12 @@
 //! to the catalog; the catalog itself is copied only when the client next
 //! changes it while a read still holds the old one. Files saved while the client is
 //! out wait in the device's inbox, sealed to the account, and are read back
-//! from memory here until the client takes them in.
+//! from memory here until the client takes them in. A lock revokes every
+//! copy of the sitting: one still held by a read under way decrypts nothing
+//! more, and its keys are wiped when the last holder lets it go.
 use commonty_storage::client::Client;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -76,6 +79,10 @@ struct State {
     view: Option<(u64, Arc<Client>)>,
     // files saved into the inbox while the client was out, by name
     written: HashMap<String, Arc<Vec<u8>>>,
+    // the sitting's revocation, shared by every copy made in it: set at the
+    // lock, so a copy still held by a read under way or the refresh opens
+    // nothing more (storage's `Client::revoked`)
+    revoked: Option<(u64, Arc<AtomicBool>)>,
 }
 
 fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -87,8 +94,18 @@ impl Views {
     /// `epoch`: its copy from now on. Called with the device's state held,
     /// so copies come in order: a newer one never gives way to an older one.
     pub(crate) fn changed(&self, c: &Client, epoch: u64) {
-        let copy = Arc::new(c.read_copy());
-        guard(&self.inner).view = Some((epoch, copy));
+        let mut copy = c.read_copy();
+        let mut s = guard(&self.inner);
+        let flag = match &s.revoked {
+            Some((e, f)) if *e == epoch => f.clone(),
+            _ => {
+                let f = Arc::new(AtomicBool::new(false));
+                s.revoked = Some((epoch, f.clone()));
+                f
+            }
+        };
+        copy.revoked = Some(flag);
+        s.view = Some((epoch, Arc::new(copy)));
     }
 
     /// The copy of sitting `epoch`, None while there is none (locked)
@@ -117,6 +134,9 @@ impl Views {
     /// Locked: every copy and every file read back goes, with their keys
     pub(crate) fn forget(&self) {
         let mut s = guard(&self.inner);
+        if let Some((_, f)) = s.revoked.take() {
+            f.store(true, Ordering::SeqCst);
+        }
         s.view = None;
         s.written.clear();
     }

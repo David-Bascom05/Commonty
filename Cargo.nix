@@ -7405,6 +7405,10 @@ rec {
             features = [ "Win32_Storage_FileSystem" ];
           }
           {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+          {
             name = "zstd";
             packageId = "zstd";
             usesDefaultFeatures = false;

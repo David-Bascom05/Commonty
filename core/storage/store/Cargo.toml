@@ -26,6 +26,8 @@ hex = "0.4"
 # signed time (time_evidence.rs): Roughtime's SHA-512, and the pinned keys as published
 sha2 = "0.10"
 base64 = "0.22"
+# the generations' keys wiped when the last holder drops them
+zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
