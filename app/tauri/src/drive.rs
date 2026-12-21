@@ -25,6 +25,8 @@ mod linux;
 mod read;
 #[cfg(target_os = "linux")]
 mod scratch;
+#[cfg(target_os = "linux")]
+mod walk_load;
 #[cfg(all(test, target_os = "linux"))]
 mod fs_tests;
 
@@ -173,6 +175,17 @@ pub(crate) fn take_staged(client: &mut commonty_storage::client::Client) {
     }
     if let Err(e) = client.take_staged() {
         eprintln!("staged saves not taken in yet: {e}");
+    }
+}
+
+/// The walk's drive under load (walk_load.rs)
+pub(crate) fn walk(action: &Value) -> Result<Value, String> {
+    #[cfg(target_os = "linux")]
+    return walk_load::walk(action);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = action;
+        Err("the drive's layer is not on this system yet".into())
     }
 }
 

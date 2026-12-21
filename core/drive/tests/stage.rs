@@ -562,3 +562,35 @@ fn a_space_away_never_holds_up_own_files() {
     s.commit(&t, &mut store, T0 + SETTLE + 1);
     assert_eq!(store.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"two"[..]));
 }
+
+// Calls through two stores keep the batch's order: a move of an own file
+// into a space waits while an own call before it was put off, and the
+// space's store never runs ahead of an own call it may follow
+#[test]
+fn calls_for_two_stores_keep_their_order() {
+    use commonty_drive::stage::Op;
+    let own_only = |op: &Op| op.roots().iter().all(|r| **r == Root::Own);
+    let mut store = MemStore::default();
+    store.seed(&Spot::own("x.txt"), b"x");
+    let t = tree_of(&store, Some(Rung::Write), None);
+    let mut s = Stage::new();
+    s.record(&t, Event::Made { at: own("d") }, "files", T0).unwrap();
+    s.record(&t, Event::Renamed { from: own("x.txt"), to: Target::Store(Spot::space(ACME, "x.txt")) }, "files", T0).unwrap();
+    store.away.insert(Root::Own);
+    let mut batch = s.take(&t, T0 + SETTLE_DELETE + 1);
+    assert!(batch.ops().any(|o| matches!(o, Op::Copy { .. })));
+    batch.run_where(&mut store, &own_only);
+    batch.run_where(&mut store, &|o| !own_only(o));
+    assert!(!store.calls.iter().any(|c| c.starts_with("copy")), "the move waits for the own call before it: {:?}", store.calls);
+    s.finish(batch, T0 + SETTLE_DELETE + 1);
+    assert!(store.bytes(&Spot::space(ACME, "x.txt")).is_none());
+    store.away.clear();
+    let mut batch = s.take(&t, T0 + SETTLE_DELETE + 2);
+    batch.run_where(&mut store, &own_only);
+    batch.run_where(&mut store, &|o| !own_only(o));
+    s.finish(batch, T0 + SETTLE_DELETE + 2);
+    let made = store.calls.iter().position(|c| c.starts_with("mkdir")).unwrap();
+    let copied = store.calls.iter().position(|c| c.starts_with("copy")).unwrap();
+    assert!(made < copied, "in the batch's order: {:?}", store.calls);
+    assert_eq!(store.bytes(&Spot::space(ACME, "x.txt")), Some(&b"x"[..]));
+}

@@ -851,25 +851,45 @@ Built:
     a save while locked taken in after a quit, the bookmarks, and a real
     mount where /dev/fuse is).
 
+  - Spaces: each family or organisation the person is in shows under Files
+    at their rung on its Files (Write and above writable, else 0444/0555
+    and EROFS), read again on the worker every two minutes (the users
+    service, each shared namespace opened): a reader per file, read by
+    range through its shared file with a deadline; writes, renames and
+    deletions through the space's own content, a move between a space and
+    the person's own files as a copy and a deletion. A name two of a
+    space's shared folders hold is shown by neither. The calls keep the
+    batch's order across the two stores (`Batch::run_where`): one put off
+    puts off every later call touching its roots, so a space away or
+    refusing never holds up the own files, and a refusal stays on this
+    device, marked. The readers go at the lock and a revocation and come
+    back only from a reading of the new sitting.
+  - Saves made while locked: the unlock's own pass takes the inbox and the
+    staged saves left from before (`take_inbox_items`, then the drive's
+    leftovers); the drive commits its own in order with the renames around
+    them, so a stored file changed and renamed while locked is one file
+    with one history.
+  - The walk's DriveDownloads step: 50 files read through the drive's
+    handlers at once, the boxes answering 3 s a chunk, while the window
+    draws on the Files screen; judged on the drive's listing (all 50, under
+    100 ms) with the reads still waiting, the frame gaps said (as the walk
+    does for PhotosScrollLoad: they are the machine's).
+
 Not yet:
 
 - Settings, This device and the Files screen's controls (the UI branch);
   a copy within one store reads and saves the bytes again.
-- Spaces in the drive. The tree takes no space yet and `client.rs` answers
-  Later for them: a space's listing and reads go through the shared-content
-  client (`Device::with_shared`), which takes the client and asks the users
-  service, so its listing must be taken on the worker into the snapshot,
-  its reads need a plan per shared file (`RefReader` ranges) and its writes
-  a `DriveStore` on `Content`. A Later from a space would also stop the
-  own files' commits behind it (`Batch::run` stops at the first Later).
 - The Photos folder's files on Linux (step 6): it is listed empty and read
   only; the xattrs for photo metadata are written but have no files yet.
-- A save made while locked is also taken in by the unlock's own pass over
-  staged saves (`take_inbox`) before the worker commits it: a plain save
-  lands once (the same bytes on the same base), but a stored file both
-  renamed and changed while locked can end as a conflict beside itself.
-- The window-frame target with downloads under way (the walk does not
-  drive the mount); a VM test with the app itself mounting.
+- A space's files are not kept on the device (no sealed chunks, no pins):
+  they open while the boxes answer; their files carry no version, so a
+  save is a new head the space's own commit settles.
+- No VM test mounts the app itself: no test in tests/default.nix starts
+  the app (the walk and the frame test run it under Xvfb in the build
+  sandbox, which has no /dev/fuse), and one would build the whole app a
+  second time. The kernel mount is tested by the app's own test where
+  /dev/fuse is (a_real_mount_serves_the_kernel), and says so where not.
+
 - macOS compares names without Unicode normalization; two names APFS takes
   for one only by their normalization are not told apart yet.
 - Steps 4 to 7.

@@ -57,9 +57,7 @@ pub(crate) struct Linux {
     // the chunks kept before a restart found again once
     found: AtomicBool,
     told: Mutex<Vec<commonty_drive::guard::Question>>,
-    // the spaces as last read, and when
-    spaces: Mutex<Arc<Spaces>>,
-    spaces_read: Mutex<Option<Instant>>,
+    spaces: HeldSpaces,
 }
 
 static LINUX: OnceLock<Arc<Linux>> = OnceLock::new();
@@ -314,6 +312,72 @@ impl DriveStore for SpaceStore<'_> {
     }
 }
 
+/// A file a shared namespace holds: its name, size, time and reader
+pub(crate) type Found = (String, u64, u64, Arc<dyn RangeRead>);
+
+/// One space's namespaces merged into its listing. A name more than one
+/// namespace holds is shown by none: neither may read as, or be written
+/// through as, the other (the Files screen asks which one, shared_view)
+pub(crate) fn merge(record: &str, found: Vec<(String, Vec<Found>)>, out: &mut Spaces) -> Vec<tree::File> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for (_, got) in &found {
+        for (name, ..) in got {
+            *seen.entry(name.clone()).or_default() += 1;
+        }
+    }
+    let mut files = Vec::new();
+    for (thing, got) in found {
+        for (name, size, time, reader) in got {
+            if seen[&name] > 1 {
+                eprintln!("drive: a name in two of a space's shared folders is not shown");
+                continue;
+            }
+            let spot = Spot::space(record, &name);
+            files.push(tree::File { path: name.into_bytes(), version: None, size, time, conflict: false });
+            out.readers.insert(spot.clone(), reader);
+            out.things.insert(spot, thing.clone());
+        }
+    }
+    files
+}
+
+/// The spaces as last read in this sitting, and when: gone at the lock
+/// and when the device is revoked, and read again before any of their
+/// readers comes back
+#[derive(Default)]
+pub(crate) struct HeldSpaces {
+    // the spaces, and when they were read (None: to read now)
+    held: Mutex<(Arc<Spaces>, Option<Instant>)>,
+}
+
+impl HeldSpaces {
+    pub fn get(&self) -> Arc<Spaces> {
+        lock(&self.held).0.clone()
+    }
+
+    /// Never read since the unlock, or not for `every`
+    pub fn due(&self, every: Duration) -> bool {
+        lock(&self.held).1.is_none_or(|t| t.elapsed() >= every)
+    }
+
+    /// Spaces just read, kept if `still` (the sitting they were read in is
+    /// the device's still), checked with them held so a lock's `forget`
+    /// comes after
+    pub fn keep(&self, s: Spaces, still: impl FnOnce() -> bool) -> bool {
+        let mut h = lock(&self.held);
+        if !still() {
+            return false;
+        }
+        *h = (Arc::new(s), Some(Instant::now()));
+        true
+    }
+
+    /// Locked or revoked: every reader and its keys go
+    pub fn forget(&self) {
+        *lock(&self.held) = (Arc::new(Spaces::default()), None);
+    }
+}
+
 /// The spaces read again: the organisations the person is in, each one's
 /// Files listing and a reader for each file. On the worker: it asks the
 /// users service and opens each shared namespace
@@ -329,24 +393,20 @@ pub(crate) fn read_spaces(device: &Device) -> Result<Spaces, String> {
         }
         let hidden = o["hidden"].as_array().is_some_and(|s| s.iter().any(|x| x == "files"));
         let rung = if o["filesWrite"] == true { Rung::Write } else { Rung::Read };
-        let mut files = Vec::new();
+        let mut found = Vec::new();
         for ns in device.shared_namespaces(record, Service::Files)? {
             let thing = ns.thing.clone();
             let got = device.with_shared(ns, false, |content| {
                 let mut got = Vec::new();
                 for e in content.entries() {
                     let reader = content.range_file(&e.name)?;
-                    got.push((e, reader));
+                    got.push((e.name, e.size, e.time, Arc::new(reader) as Arc<dyn RangeRead>));
                 }
                 Ok(got)
             })?;
-            for (e, reader) in got {
-                let spot = Spot::space(record, &e.name);
-                files.push(tree::File { path: e.name.into_bytes(), version: None, size: e.size, time: e.time, conflict: false });
-                out.readers.insert(spot.clone(), Arc::new(reader) as Arc<dyn RangeRead>);
-                out.things.insert(spot, thing.clone());
-            }
+            found.push((thing, got));
         }
+        let files = merge(record, found, &mut out);
         out.spaces.push(tree::Space { record: record.into(), name: name.into(), rung, files_hidden: hidden, files, folders: vec![] });
     }
     Ok(out)
@@ -548,7 +608,7 @@ impl Linux {
         }
         // nothing waits on the boxes once the client is held
         let waiting = lock(&fs.stage).staged_files().iter().any(|f| fs.scratch(f.1).is_some_and(|s| s.waits_on_boxes()));
-        let spaces = lock(&self.spaces).clone();
+        let spaces = self.spaces.get();
         let mut batch = (due && !waiting).then(|| take(fs, now));
         let done = device.with_client_lent(|client| {
             take_leftovers(&self.leftovers, client);
@@ -596,14 +656,18 @@ impl Linux {
     // the spaces read again every few minutes while unlocked (a grant taken
     // back takes its folder and what was kept of it at the next one)
     fn read_spaces(&self, device: &Device) {
-        if !crate::org::ORGANISATIONS || lock(&self.spaces_read).is_some_and(|t| t.elapsed() < SPACES_EVERY) {
+        if !crate::org::ORGANISATIONS || !self.spaces.due(SPACES_EVERY) {
             return;
         }
-        *lock(&self.spaces_read) = Some(Instant::now());
+        let Some(sitting) = device.session() else { return };
         match read_spaces(device) {
+            // kept only if the sitting it began in is still the device's: a
+            // lock meanwhile took the readers, and none come back after it
             Ok(s) => {
-                *lock(&self.spaces) = Arc::new(s);
-                let spaces = lock(&self.spaces).clone();
+                if !self.spaces.keep(s, || device.session() == Some(sitting)) {
+                    return;
+                }
+                let spaces = self.spaces.get();
                 if let Ok(snap) = device.with_client_lent(|c| Ok(snapshot_with(c, true, &spaces))) {
                     self.take(snap);
                 }
@@ -803,8 +867,7 @@ pub(crate) fn start(app: &AppHandle) {
         leftovers: Mutex::new(Some(leftovers)),
         found: AtomicBool::new(false),
         told: Mutex::new(Vec::new()),
-        spaces: Mutex::new(Arc::new(Spaces::default())),
-        spaces_read: Mutex::new(None),
+        spaces: HeldSpaces::default(),
     });
     if LINUX.set(l.clone()).is_err() {
         return;
@@ -826,13 +889,14 @@ pub(crate) fn synced(device: &Device, c: &Client) {
     if !l.mounted() && !device.settings().drive {
         return;
     }
-    let spaces = lock(&l.spaces).clone();
+    let spaces = l.spaces.get();
     l.take(snapshot_with(c, device.session().is_some(), &spaces));
 }
 
 /// Locked: the plans and their keys go; names stay listed
 pub(crate) fn locked() {
     if let Some(l) = LINUX.get() {
+        l.spaces.forget();
         l.fs.locked();
     }
 }
@@ -841,6 +905,7 @@ pub(crate) fn locked() {
 /// its files leaves it (files-drive.md, Threats: a revoked device)
 pub(crate) fn revoked() {
     if let Some(l) = LINUX.get() {
+        l.spaces.forget();
         l.fs.revoked();
     }
 }
