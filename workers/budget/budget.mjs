@@ -129,7 +129,60 @@ export function rates() {
     rowsNet: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_NET_ASK: u64 = (\d+);/, 'the controller\'s rows a network placements ask'),
     rowsJob: constant('core/control/worker/src/cost.rs', /pub const ROWS_PER_JOB_CALL: u64 = (\d+);/, 'the controller\'s rows a CI job call'),
     accountsWindow: constant('core/control/worker/src/glue.rs', /const ACCOUNTS_RENEW: u64 = (\d+) \* 60;/, 'the names log renewal') * 60,
+    // the alerts Worker's usage checks a day (its cron, fleet/workers.json)
+    usageChecks: usageChecks(),
   };
+}
+
+// the alerts Worker's cron as fleet/workers.json declares it: checks a day
+function usageChecks() {
+  const crons = JSON.parse(source('fleet/workers.json')).workers.alerts.crons;
+  if (crons?.length !== 1) throw new Error('the alerts Worker: one cron expected in fleet/workers.json');
+  const [minute, hour] = crons[0].split(' ');
+  if (hour !== '*') throw new Error(`the alerts cron: every hour expected, not ${crons[0]}`);
+  return 24 * minute.split(',').length;
+}
+
+// ---- the relay's hard caps (docs/internal/cloudflare-budget.md, Per path
+// caps), read from the code that enforces them: what a box and a device
+// hold themselves to (core/storage/net/src/relay_budget.rs), what the
+// storage Worker holds each box's mailbox and each sender to, and the share
+// of the day's requests past which the fleet goes quiet (alerts worker.js)
+function rustCaps(name) {
+  const m = source('core/storage/net/src/relay_budget.rs').match(new RegExp(`pub const ${name}: Caps = Caps \\{ minute: (\\d+), day: (\\d+) \\};`));
+  if (!m) throw new Error(`relay_budget.rs: ${name} not found; the budget reads it from there`);
+  return { minute: Number(m[1]), day: Number(m[2]) };
+}
+function workerCaps(name) {
+  const m = source('workers/storage/worker.js').match(new RegExp(`^export const ${name} = \\{ minute: (\\d+), day: (\\d+) \\};`, 'm'));
+  if (!m) throw new Error(`storage worker.js: ${name} not found; the budget reads it from there`);
+  return { minute: Number(m[1]), day: Number(m[2]) };
+}
+export function relayCaps() {
+  return {
+    box: rustCaps('BOX'),
+    device: rustCaps('DEVICE'),
+    quiet: rustCaps('QUIET'),
+    mailbox: workerCaps('RELAY_BOX'),
+    mailboxQuiet: workerCaps('RELAY_QUIET_BOX'),
+    from: workerCaps('RELAY_FROM'),
+    fromQuiet: workerCaps('RELAY_QUIET_FROM'),
+    quietAt: constant('workers/alerts/worker.js', /^export const USAGE_QUIET = ([\d.]+);/m, 'the fleet\'s quiet share'),
+  };
+}
+
+// The worst day the relay can cost with every node of a fleet on a bad
+// release (2026-12-20: one box's empty reach book, 144,295 object requests
+// in an hour): every box and every device sending all it may, its day's cap
+// and then the quiet caps' urgent frames. Worker requests are each node's
+// own cap (a frame refused in the Worker is still a request); object
+// requests are held besides by each box's mailbox.
+export function relayWorstDay(m, b, c = relayCaps(), use = USE) {
+  const devices = m * use.devicesPerMember;
+  const nodes = b + devices;
+  const workers = b * c.box.day + devices * c.device.day + nodes * c.quiet.day;
+  const objects = Math.min(workers, b * (c.mailbox.day + c.mailboxQuiet.day));
+  return { workers, objects };
 }
 
 // ---- the sources: what each costs a day for `m` members and `b` boxes,
@@ -147,7 +200,7 @@ export function sources(m, b, unit, r, use = USE) {
     // the boxes
     ['alerts: box reports (on change, heartbeat)', `${r.heartbeat} s`, times(unit.alertsBoxDay, b)],
     ['alerts: rollout questions and views', `${use.rolloutMinutes} min a week`, times(unit.rolloutMinute, use.rolloutMinutes / 7 * b)],
-    ['alerts: hourly usage check', '1 h', { ...zero, workers: 24 }],
+    ['alerts: usage check (the brake and quiet mode)', `${DAY / r.usageChecks} s`, { ...zero, workers: r.usageChecks, kvReads: 2 * r.usageChecks }],
     ['unlock: box check-in (KV: stolen, home, share)', `${r.unlockCheckin} s`, { ...zero, workers: b * DAY / r.unlockCheckin, kvReads: 3 * b * DAY / r.unlockCheckin, kvWrites: b }],
     ['users: names log read by busy boxes', `${r.usersLog} s`, { ...zero, workers: busy / r.usersLog, objects: Math.min(busy / r.usersLog, 2 * DAY / r.usersKept) }],
     ['storage: roots and ban tables read by the fleet object', `${r.storageRoots} s / ${r.storagePolicy} s`,
@@ -196,6 +249,34 @@ export function sources(m, b, unit, r, use = USE) {
   ];
   return list.map(([name, every, c]) => ({ name, every, ...zero, ...c }));
 }
+
+// Every source that reaches a Durable Object, with what holds it to its
+// count (docs/internal/cloudflare-budget.md, Per path caps). A new path that
+// asks an object fails the budget test until it is named here, with its cap
+// and the test that holds it.
+export const CAPS = {
+  'alerts: box reports (on change, heartbeat)': 'the report timer (os/base/alerts), one a box a heartbeat; a box past it is refused by its Box object; alerts worker.test',
+  'alerts: rollout questions and views': 'a rollout question every 5 minutes a box, only while a rollout waits; alerts worker.test',
+  'users: names log read by busy boxes': 'the box reads at most every LOG_EVERY (removed.rs); the users Worker answers from its isolate for FRESH_SECS (answers.rs); budget test',
+  'storage: roots and ban tables read by the fleet object': 'read again at most every ROOTS_EVERY and POLICY_EVERY per isolate (storage worker.js); budget test',
+  'mail: hold watch and fallback rounds, per member': 'the box mail fallback round (os/services/mail every); mail worker.test',
+  'mail: messages in, woken and fetched': 'one object request per message step; mail worker.test',
+  'mail: names table republished': 'every REPUBLISH_SECS (mailside.rs); budget test',
+  'controller: alarm': 'arm_in on work only, else 5 minutes (glue.rs); slow mode past the brake; control tests/scheduling.rs',
+  'controller: box socket reports': 'REPORT_SECONDS (v2runtime.rs), 480 s in slow mode; scheduling.rs',
+  'controller: box reconnects': 'socket backoff in the agent; scheduling.rs',
+  'controller: box job-take': 'REPORT_SECONDS, only on a hint in slow mode; scheduling.rs',
+  'controller: box network placements': 'ASK_EVERY (network.rs); budget test',
+  "users: guests ledger read by members' devices": 'READ_EVERY (guestbook.rs); budget test',
+  'controller: box owner refresh': 'owner_checked (v2runtime.rs); budget test',
+  'app: CI scan with a sync (controller, names log)': 'only with a sync (sync.rs SYNC_EVERY, SAFETY_EVERY; QUIET_EVERY while quiet); app sync tests',
+  'feed: wakes for devices away': 'WAKE_EVERY a device, BOX_WAKES a box an hour (storage worker.js); storage worker.test',
+  'feed: fallback sockets, no box reachable': 'a challenge a connect, the socket hibernating; storage worker.test',
+  "app: the fleet's boxes, from the storage Worker": 'LEARN_EVERY (net.rs); budget test',
+  'app: relay, away from the boxes': 'the relay budget: a device DEVICE, a box BOX (relay_budget.rs), each box mailbox RELAY_BOX, each sender RELAY_FROM, urgent only at the quiet caps past 60%; relay_budget.rs tests, storage worker.test, net.rs mixed-version rollout, budget test',
+  'CI: public jobs': 'the calls of a job, each a client request; control tests',
+  'sites: public visits (routes kept a minute)': 'routes kept a minute per isolate: at most 2 a minute; budget test',
+};
 
 // Sources whose fix is someone else's work under way (docs/internal/
 // cloudflare-budget.md, What is still over): each with the budget it must

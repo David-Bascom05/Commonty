@@ -70,6 +70,8 @@ impl Worker {
             .send(body.as_bytes())
             .map_err(|e| e.to_string())?;
         let status = resp.status().as_u16();
+        // the fleet's budget, as the Worker says it on every answer
+        crate::relay_budget::global().heard(resp.headers().get(crate::relay_budget::HEADER).and_then(|v| v.to_str().ok()), now());
         let text = resp
             .body_mut()
             .read_to_string()
@@ -198,6 +200,10 @@ impl Worker {
     // reach record (reach.rs), its addresses signed here, for the book.
     // `relay`: the relay this box offers, and whether a box of another home
     // found it reachable from outside (relay_check)
+    // The binding never carries this box's addresses, to any Worker, even
+    // one from before the reach book whose list old boxes read them from:
+    // during a changeover old boxes reach upgraded ones through the capped
+    // relay (David, 2026-12-21; docs/design/addresses.md, Migration)
     pub fn bind(&self, name: &str, at: u64, tpm_sig: &str, addrs: &[String], relay: Option<&(RelaySpec, bool)>) -> Result<crate::reach::Record, String> {
         let signed_at = now();
         let me = self.key.public();
@@ -433,9 +439,7 @@ pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
             let sig = ed25519_dalek::Signature::from_bytes(&sig);
             vk.verify_strict(box_message(&name, &key, at).as_bytes(), &sig).ok()?;
             let tpm_sig = e["tpm_sig"].as_str().map(str::to_string);
-            // where it answers is the box's own word, from the reach book
-            // (reach.rs, Listed): never the Worker's
-            let (addrs, relay) = (Vec::new(), None);
+            let (addrs, relay) = legacy_reach(e, &key);
             Some(FleetBox { name, key, at, tpm_sig, addrs, relay })
         })();
         let Some(b) = got else { continue };
@@ -447,6 +451,33 @@ pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
+}
+
+// Where a box answers as a storage Worker from before the reach book still
+// lists it (docs/design/addresses.md, Migration): the box's own signed
+// word, never the Worker's, so the Worker can only withhold it. Kept for the
+// release after the reach book's (0.46) and the one after: a box of the old
+// release answers no Op::Reach, and without this a box of the new one
+// reached every old box through the Cloudflare relay alone (2026-12-20).
+// The relay such a list names is never taken: it carries no Worker voucher
+// (reach.rs takes a relay only vouched). The reach book's newer record wins
+// (reach::Book::apply).
+pub fn legacy_reach(e: &Value, key: &Key) -> (Vec<String>, Option<RelayRecord>) {
+    let Ok(bk) = ed25519_dalek::VerifyingKey::from_bytes(key) else {
+        return (Vec::new(), None);
+    };
+    let addrs = (|| {
+        let addrs: Vec<String> = e["addrs"].as_array()?.iter().map(|a| a.as_str().map(str::to_string)).collect::<Option<_>>()?;
+        if addrs.is_empty() || addrs.len() > 4 || !addrs.iter().all(|a| addr_ok(a)) {
+            return None;
+        }
+        let at = e["addrs_at"].as_u64()?;
+        let sig: [u8; 64] = unhex(e["addrs_sig"].as_str()?)?.try_into().ok()?;
+        bk.verify_strict(addrs_message(key, at, &addrs).as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig)).ok()?;
+        (now().saturating_sub(at) < crate::reach::ADDRS_FRESH && at <= now().saturating_add(crate::reach::AHEAD)).then_some(addrs)
+    })()
+    .unwrap_or_default();
+    (addrs, None)
 }
 
 // The fleet's boxes from the Worker at `base`, each signed with its key
@@ -586,20 +617,45 @@ mod boxes_tests {
         assert!(parse_boxes("{}", &worker.verifying_key().to_bytes()).is_err());
     }
 
-    // where a box answers is never taken from the Worker's list, whatever
-    // it carries (docs/design/addresses.md, Reach records)
+    // An old Worker's list (before the reach book) still carries where each
+    // box answers: taken only as the box itself signed it, fresh, and only
+    // until the reach book says newer (docs/design/addresses.md, Migration)
     #[test]
-    fn a_box_list_carries_no_addresses() {
-        use super::addrs_message;
+    fn an_old_workers_list_gives_addresses_only_as_the_box_signed_them() {
+        use super::{addrs_message, now};
         let worker = SigningKey::from_bytes(&[9; 32]);
         let boxk = SigningKey::from_bytes(&[7; 32]);
         let key = boxk.verifying_key().to_bytes();
-        let addrs = vec!["http://192.168.1.21:7480".to_string()];
-        let sig = worker.sign(box_message("home1", &key, 10).as_bytes());
-        let asig = boxk.sign(addrs_message(&key, 5, &addrs).as_bytes());
-        let list = serde_json::json!({ "boxes": [{ "name": "home1", "key": hex(&key), "at": 10, "sig": hex(&sig.to_bytes()),
-            "addrs": addrs, "addrs_at": 5, "addrs_sig": hex(&asig.to_bytes()) }] }).to_string();
-        let got = parse_boxes(&list, &worker.verifying_key().to_bytes()).unwrap();
+        let entry = |addrs: &[&str], by: &SigningKey, at: u64| {
+            let addrs: Vec<String> = addrs.iter().map(|a| a.to_string()).collect();
+            let sig = worker.sign(box_message("home1", &key, 10).as_bytes());
+            let asig = by.sign(addrs_message(&key, at, &addrs).as_bytes());
+            serde_json::json!({ "boxes": [{ "name": "home1", "key": hex(&key), "at": 10, "sig": hex(&sig.to_bytes()),
+                "addrs": addrs, "addrs_at": at, "addrs_sig": hex(&asig.to_bytes()) }] }).to_string()
+        };
+        let wk = worker.verifying_key().to_bytes();
+        let t = now();
+        let got = parse_boxes(&entry(&["http://192.168.1.21:7480", "udp://192.168.1.21:7481"], &boxk, t), &wk).unwrap();
+        assert_eq!(got[0].addrs, vec!["http://192.168.1.21:7480", "udp://192.168.1.21:7481"]);
+        // signed by the Worker instead of the box, not an address, or too old: none
+        assert!(parse_boxes(&entry(&["http://192.168.1.21:7480"], &worker, t), &wk).unwrap()[0].addrs.is_empty());
+        assert!(parse_boxes(&entry(&["http://evil.example:80"], &boxk, t), &wk).unwrap()[0].addrs.is_empty());
+        let old = t - crate::reach::ADDRS_FRESH;
+        assert!(parse_boxes(&entry(&["http://192.168.1.21:7480"], &boxk, old), &wk).unwrap()[0].addrs.is_empty());
+        // a relay the old list names, even signed by the box: never taken,
+        // it carries no Worker voucher
+        let spec = "https://81.2.69.142:443 7842 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let mut with_relay: serde_json::Value = serde_json::from_str(&entry(&["http://192.168.1.21:7480"], &boxk, t)).unwrap();
+        with_relay["boxes"][0]["relay"] = serde_json::json!(spec);
+        with_relay["boxes"][0]["relay_ok"] = serde_json::json!(true);
+        with_relay["boxes"][0]["relay_at"] = serde_json::json!(t);
+        with_relay["boxes"][0]["relay_sig"] = serde_json::json!(hex(&boxk.sign(super::relay_message(&key, t, spec, true).as_bytes()).to_bytes()));
+        let got = parse_boxes(&with_relay.to_string(), &wk).unwrap();
+        assert!(got[0].relay.is_none() && got[0].addrs.len() == 1, "an unvouched relay from an old list");
+        // a Worker of the reach book lists keys only: nothing
+        let bare = serde_json::json!({ "boxes": [{ "name": "home1", "key": hex(&key), "at": 10,
+            "sig": hex(&worker.sign(box_message("home1", &key, 10).as_bytes()).to_bytes()) }] }).to_string();
+        let got = parse_boxes(&bare, &wk).unwrap();
         assert!(got[0].addrs.is_empty() && got[0].relay.is_none());
     }
 

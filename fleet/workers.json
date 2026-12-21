@@ -63,7 +63,7 @@
         { "type": "plain_text", "name": "RELEASE_KEYS", "fleet": "releaseKeysPeople" }
       ],
       "secrets": ["ACCOUNT_ID", "OWNERS", "USAGE_TOKEN"],
-      "crons": ["7 * * * *"],
+      "crons": ["7,22,37,52 * * * *"],
       "domains": ["alerts.commonty.org"],
       "health": [{ "url": "https://alerts.commonty.org/", "status": 404 }]
     },
@@ -80,6 +80,7 @@
         { "type": "plain_text", "name": "BOXES", "boxes": "key" },
         { "type": "plain_text", "name": "FROM", "text": "storage@commonty.org" },
         { "type": "send_email", "name": "MAIL", "keep": ["destination_address"] },
+        { "type": "kv_namespace", "name": "CONTROL", "namespace_id": "c7722007c43144f297ee921b4ac5b03a" },
         { "type": "durable_object_namespace", "name": "MAILBOX", "class_name": "Mailbox" },
         { "type": "plain_text", "name": "NAMES_KEY", "fleet": "usersNamesKey" },
         { "type": "plain_text", "name": "OWNER", "text": "2aba3507595c47013853367407f26ef68a148e45ccb57104bc84b3e0b5f7c388" },
