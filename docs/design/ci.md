@@ -803,6 +803,21 @@ goes by itself.
 How it works:
 
 - Order is when `queue` was added (last added, last served).
+- A queued pull request's own runs leave Windows, the Macs and the bundles
+  to the queue's run of it: free accounts get five Mac jobs at once, and a
+  pull request's run and the queue's run of it each asking for two starved
+  both until GitHub cancelled one unstarted ("not acquired by Runner"). The
+  label cancels the pull request's app runs still going
+  (`queue-label.yml`), and a later one's `changes` job reads its labels
+  from the API when it starts (`changes.py`, `queued`; never the event's
+  payload, which has the labels of when it fired) and plans Linux, the walk
+  and Android only. app-required passes those skips as planned.
+  So a queued pull request's own green app-required says nothing of
+  Windows or the Macs: it is merged only from a green queue run, by the
+  queue or, while main still requires the gate checks on the head, by an
+  administrator merging exactly the tree a green queue run tested on the
+  current main. Never by hand on its own run alone. Taken out of the
+  queue, it needs a push (or the label again) for a full run of its own.
 - One driver at a time (concurrency group `queue`), started by the label
   (`queue-label.yml`), by hand, and every 15 minutes, which also takes up a
   push to or the closing of a queued pull request while none runs and
@@ -902,6 +917,7 @@ The repository's default workflow token is read-only (Settings, Actions:
 
 ```
 app.yml      contents: read; its changes job also actions: read (proofs)
+             and pull-requests: read (the queue label)
 os.yml       contents: read
 proofs.yml   contents: read
 deps.yml     contents: read
