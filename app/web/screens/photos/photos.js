@@ -436,11 +436,12 @@ export const photos = {
     let summary = [];
     const rows = new Map(); // index -> element
     const began = performance.now();
-    // readying: screen pictures still to decode; aheadAt and scrolledAt say
-    // whether the grid has asked for them since it last moved (the walk's
-    // PhotoOpen taps once the grid has made ready what it shows)
+    // readying: screen pictures still to decode; aheadAt, scrolledAt and
+    // resizedAt say whether the grid has asked for them since it last moved
+    // or changed size (the walk's PhotoOpen taps once the grid has made
+    // ready what it shows)
     window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0,
-      aheadAt: -1, scrolledAt: -1, readying: () => decoding + wanted.length };
+      aheadAt: -1, scrolledAt: -1, resizedAt: -1, readying: () => decoding + wanted.length };
     // the longest the page went without a frame before the first paint: the
     // window busy elsewhere, as against pictures slow to come
     let frame = began;
@@ -617,8 +618,14 @@ export const photos = {
     // height that changes (the head's note, the window) only draws what is
     // now on screen, instead of every row and picture taken out and put back
     let builtFor = -1;
+    // and what is on screen made ready again: another size of window is
+    // another viewer, and maybe other photos on screen (the first open after
+    // a resize found its picture neither fitted nor decoded, 2026-12-20)
     const ro = new ResizeObserver(() => {
       if (sizer.clientWidth === builtFor) drawSoon(); else build();
+      window.__photos.resizedAt = performance.now();
+      clearTimeout(settle);
+      settle = setTimeout(onScreen, 80);
     });
     // what the grid shows: the summary as last read, drawn now, and again
     // whenever the device answers with another
