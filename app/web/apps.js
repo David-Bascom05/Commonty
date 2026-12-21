@@ -20,6 +20,8 @@ export const catalog = [
     about: "Your films and shows, on every device and your TV" },
   { key: "git", name: "Git", icon: "branch", tile: "git", screen: "git", service: "Git",
     about: "Code, repositories and pull requests" },
+  { key: "projects", name: "Projects", icon: "issue", tile: "projects", screen: "projects", service: "Projects",
+    about: "Issues, boards and plans for any team" },
   { key: "games", name: "Games", icon: "game", tile: "games", screen: "games", service: "Games",
     about: "Game servers for you and your friends" },
   { key: "computers", name: "Computers", icon: "laptop", tile: "computers", screen: "computers", service: "Computers",
