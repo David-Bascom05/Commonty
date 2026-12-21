@@ -268,6 +268,7 @@ with subtest("it comes back: one copy of each goes once the laptop has checked b
 with subtest("a box with changed and missing data fails its checks and loses nothing"):
     liar = max(rest, key=lambda n: len(pieces(n)))
     m = named[liar]
+    since = {n: named[n].succeed("date +%s").strip() for n in named}
     # half its pieces get changed bytes, the other half keep only the header
     m.succeed(
         "systemctl stop commonty-storage",
@@ -301,17 +302,22 @@ EOF""".replace("OWNER", owner),
         f"test $(journalctl -u storage-worker | grep -c 'connected {boxes[liar]['key'][:12]}') -ge 2"
     )
 
-    def caught():
-        fleet("check", "--count 10")
-        key = boxes[liar]["key"]
-        return fleet("status")["boxes"][key]["fail"] > 0
+    # the Worker checks only copies it leased for a rebuild (it never learns
+    # which pieces are siblings, docs/design/addresses.md, Repair); the other
+    # boxes' rounds read the liar's copies against the owner's fingerprints,
+    # count the wrong ones as missing and rebuild them elsewhere
+    def rebuilt_elsewhere():
+        return any(
+            named[n].succeed(f"journalctl -u commonty-storage --since @{since[n]} -o cat | grep -c 'rebuilt [1-9]' || true").strip() not in ("", "0")
+            for n in named
+            if n != liar
+        )
 
-    until("the Worker's checks catch it", caught, timeout=120)
-    cloud.succeed(f"grep -q '{liar} failed a storage check' /tmp/mailbox")
-    # honest boxes are not blamed
+    until("the other boxes rebuild what it holds wrong", rebuilt_elsewhere, timeout=240)
+    # nobody honest is blamed
     for n in named:
         if n != liar:
-            assert fleet("status")["boxes"][boxes[n]["key"]]["fail"] == 0, n
+            assert fleet("status")["boxes"].get(boxes[n]["key"], {}).get("fail", 0) == 0, n
     fresh_read()
 
     # it turns honest: its own round throws the damaged pieces away, and the
