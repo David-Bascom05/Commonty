@@ -64,11 +64,13 @@ run_case() {
   fi
   local status=0
   # a window that stops answering: every thread's stack of the app and its
-  # web process, once, into the logs (the cause of a hang, not just its time)
+  # web process, once, into the logs (the cause of a hang, not just its time);
+  # the web process first: the log's first 400 lines are printed in the job's
+  # output, and the app's own threads (500) had cut the web process's off
   ( while sleep 5; do
       grep -q 'the page stopped answering' "$ui_logs/$mode.log" 2>/dev/null || continue
       command -v gdb > /dev/null || sudo -n apt-get install -y -q gdb > /dev/null 2>&1 || true
-      for p in $(pgrep -f "$app_binary --$mode") $(pgrep -x WebKitWebProces); do
+      for p in $(pgrep -x WebKitWebProces) $(pgrep -f "$app_binary --$mode"); do
         echo "== stacks of $p ($(cat /proc/$p/comm 2>/dev/null))"
         sudo -n gdb -p "$p" -batch -ex 'thread apply all bt 12' 2>/dev/null | grep -E '^(Thread|#)' || sudo -n cat /proc/$p/task/*/stack 2>/dev/null
       done > "$ui_logs/$mode-stacks.log" 2>&1
