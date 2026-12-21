@@ -17,13 +17,33 @@ pkg=org.commonty.app
 
 say() { echo "android: $*" >&2; }
 
+# What the phone was doing when a step did not come: what answers slowly
+# (ANRs and their main threads), the busiest processes, the memory left
+why() {
+  { $adb shell dumpsys activity processes 2>/dev/null | grep -iE "notResponding|crashing" | head -10
+    $adb shell 'dumpsys activity lastanr 2>/dev/null | head -150'
+    # the image is userdebug: the traces of what stopped answering
+    $adb shell "su 0 sh -c 'ls -l /data/anr; for f in /data/anr/*; do head -150 \$f; done'" 2>/dev/null
+    $adb shell top -b -n 1 -m 12 2>/dev/null
+    $adb shell 'cat /proc/meminfo | head -5' 2>/dev/null
+  } | sed 's/^/  why: /' >&2 || true
+}
+
+# The phone's memory at a point of the walk: what is left, swap in use,
+# and what the app's process holds
+mem() {
+  local m
+  m=$($adb shell cat /proc/meminfo 2>/dev/null | awk '/MemAvailable|SwapTotal|SwapFree/ { printf "%s %d MB  ", $1, $2 / 1024 }')
+  say "memory $1: $m app $($adb shell dumpsys meminfo -s $pkg 2>/dev/null | awk '/TOTAL PSS/ { print int($3 / 1024) " MB" }')"
+}
+
 # Wait until `$@` succeeds, at most $most seconds; never a fixed sleep
 most=60
 until_ok() {
   local what=$1; shift
   local end=$(( $(date +%s) + most ))
   until "$@" > /dev/null 2>&1; do
-    if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; return 1; fi
+    if [ "$(date +%s)" -ge "$end" ]; then say "$what: not within ${most}s"; why; return 1; fi
     sleep 0.5
   done
 }
@@ -85,6 +105,7 @@ most=120 until_ok "the sign-in screen" screen_says "Join with an invite" || {
   exit 1
 }
 say "the sign-in screen shows"
+mem "at the sign-in screen"
 $adb shell am force-stop $pkg
 
 # The walk: asked for by a file only adb can put in a debuggable build's folder
@@ -156,6 +177,7 @@ notifykey=$(log | sed -n 's/^.*notify test: key //p' | tail -1)
 note=$(log | sed -n 's/^.*notify test: note //p' | tail -1)
 stranger=$(log | sed -n 's/^.*notify test: stranger //p' | tail -1)
 say "the notify store kept"
+mem "before the mail"
 
 # "You have mail" with the phone locked and the app not running: the app
 # gets an address from the phone's push distributor (a test one, as a real
