@@ -254,6 +254,8 @@ in
     shellcheck --shell=bash ${./no-addresses.sh}
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
+    shellcheck --shell=bash ${../workers/site/deploy.sh}
+    shellcheck --shell=bash ${../app/sign-sums.sh}
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
@@ -489,6 +491,9 @@ in
         nativeBuildInputs = [
           pkgs.openssh
           pkgs.nodejs
+          # commonty.org's app/sign-sums.sh, run for real
+          pkgs.minisign
+          pkgs.python3
         ];
       }
       ''
@@ -542,6 +547,27 @@ in
         cp ${../app/authn/src/lib.rs} links/app/authn/src/lib.rs
         cp ${../app/android/assetlinks.json} links/app/android/assetlinks.json
         HOME=$TMPDIR node --test links/workers/assetlinks/worker.test.mjs
+        # commonty.org: built from its pages, the docs and the app's fonts
+        mkdir -p site/workers/site site/docs site/app/web
+        cp -r ${../workers/site}/. site/workers/site/
+        cp -r ${../docs/guide} site/docs/guide
+        cp -r ${../docs/policies} site/docs/policies
+        cp -r ${../app/web/fonts} site/app/web/fonts
+        mkdir -p site/app/tauri
+        cp ${../app/sign-sums.sh} site/app/sign-sums.sh
+        cp ${../app/tauri/tauri.conf.json} site/app/tauri/tauri.conf.json
+        chmod -R u+w site
+        HOME=$TMPDIR REQUIRE_MINISIGN=1 node --test site/workers/site/worker.test.mjs
+        # crash reports (docs/design/app.md, Crash reports): the shape the app
+        # holds them to, never an IP address kept, gone before 90 days
+        mkdir -p crash/workers/crash crash/workers/unlock crash/app/core/src
+        cp ${../workers/crash/worker.js} crash/workers/crash/worker.js
+        cp ${../workers/crash/local.mjs} crash/workers/crash/local.mjs
+        cp ${../workers/crash/worker.test.mjs} crash/workers/crash/worker.test.mjs
+        cp ${../workers/crash/deploy.sh} crash/workers/crash/deploy.sh
+        cp ${../workers/unlock/worker.js} crash/workers/unlock/worker.js
+        cp ${../app/core/src/crash_fixture.json} crash/app/core/src/crash_fixture.json
+        HOME=$TMPDIR node --test crash/workers/crash/worker.test.mjs
         touch $out
       '';
 

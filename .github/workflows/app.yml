@@ -571,10 +571,22 @@ jobs:
       - uses: ./.github/actions/cargo-cache
         with:
           job: android
-      - name: The key store and the logic, for Android
-        run: >-
-          cargo clippy --target aarch64-linux-android
-          -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
+      # the window's crate too, as app/android.nix's lint build checks it: an
+      # app change that did not build for Android merged once (movies.rs,
+      # movies_import_picked, 2026-12-19). The runner's own NDK compiles the
+      # C the crates carry
+      - name: The app, its key store and its logic, for Android
+        run: |
+          ndk=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
+          tc=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
+          export CC_aarch64_linux_android=$tc/aarch64-linux-android28-clang CXX_aarch64_linux_android=$tc/aarch64-linux-android28-clang++
+          export AR_aarch64_linux_android=$tc/llvm-ar CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$tc/aarch64-linux-android28-clang
+          export ANDROID_NDK_HOME=$ndk ANDROID_NDK_ROOT=$ndk
+          export WRY_ANDROID_PACKAGE=org.commonty.app TAURI_ANDROID_PACKAGE_UNESCAPED=org.commonty.app WRY_ANDROID_LIBRARY=commonty_app
+          mkdir -p "$RUNNER_TEMP/project/app" "$RUNNER_TEMP/kotlin"
+          export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
+          cargo clippy --no-deps --target aarch64-linux-android --lib \
+            -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
       - uses: ./.github/actions/cargo-cache
         with:
           job: android
@@ -660,7 +672,27 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY=$(cat "$key") TAURI_SIGNING_PRIVATE_KEY_PASSWORD='' \
             cargo tauri build --config '{"bundle":{"externalBin":["binaries/commonty-cli","binaries/git-remote-commonty","binaries/git-lfs-commonty"]}}' -- --profile "$PROFILE"
           find "../target/$PROFILE/bundle" -name '*.sig' -delete
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      # Linux's: our three packages, never linuxdeploy's own AppImages
+      # (appimage/tools) nor the trees they were packed from
+      - name: One of each Linux package
+        if: runner.os == 'Linux'
+        working-directory: target/${{ env.PROFILE }}/bundle
+        run: |
+          for p in 'appimage/Commonty_*.AppImage' 'deb/Commonty_*.deb' 'rpm/Commonty-*.rpm'; do
+            n=$(compgen -G "$p" | wc -l)
+            [ "$n" = 1 ] || { echo "$n of $p" >&2; exit 1; }
+          done
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: app-${{ matrix.platform }}
+          path: |
+            target/${{ env.PROFILE }}/bundle/appimage/Commonty_*.AppImage
+            target/${{ env.PROFILE }}/bundle/deb/Commonty_*.deb
+            target/${{ env.PROFILE }}/bundle/rpm/Commonty-*.rpm
+          if-no-files-found: error
+      - if: runner.os != 'Linux'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: app-${{ matrix.platform }}
           path: |
@@ -689,6 +721,12 @@ jobs:
           bash tests/photos/samples.sh ffmpeg samples
           ffmpeg -hide_banner -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart samples/walk-pixel.mp4
           ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov
+      - name: Only our packages
+        run: |
+          got=$(cd bundle && find . -type f | sort | tr '\n' ' ')
+          echo "the bundle: $got"
+          [[ $got =~ ^\./appimage/Commonty_[^/]+\.AppImage\ \./deb/Commonty_[^/]+\.deb\ \./rpm/Commonty-[^/]+\.rpm\ $ ]] \
+            || { echo "the bundle carries more than, or other than, the AppImage, the .deb and the .rpm" >&2; exit 1; }
       - name: The .deb
         run: |
           deb=$(find bundle -name 'Commonty_*.deb')
@@ -696,7 +734,6 @@ jobs:
           docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh deb "/w/$deb" /w/samples
       - name: The AppImage
         run: |
-          # the app's own: the bundle also holds linuxdeploy's AppImages (appimage/tools)
-          img=$(find bundle -name 'Commonty_*.AppImage' -not -path '*/tools/*')
+          img=$(find bundle -name 'Commonty_*.AppImage')
           [ "$(echo "$img" | wc -l)" = 1 ] && [ -n "$img" ] || { echo "not one AppImage: $img" >&2; exit 1; }
           docker run --rm -v "$PWD:/w" ubuntu:24.04 bash /w/app/clean-linux-video.sh appimage "/w/$img" /w/samples

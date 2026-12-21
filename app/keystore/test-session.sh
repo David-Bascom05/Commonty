@@ -7,17 +7,16 @@
 #
 # Exactly one keyring daemon answers, the one started here, from the first
 # call to the last:
-# - the private bus can never start another. The system's service files for
-#   org.freedesktop.secrets and org.gnome.keyring each start a second
-#   gnome-keyring-daemon when a call finds the name unowned or its owner
-#   going; two daemons race for the name, and the loser leaves with calls in
-#   flight ("Message recipient disconnected from message bus without
-#   replying", secret::tests on CI, 2026-12-14 and 2026-12-20). This bus
-#   reads the system's service files but every one that starts
-#   gnome-keyring-daemon (the Secret portal's too).
+# - the private bus can never start another: it reads the system's service
+#   files but every one that starts gnome-keyring-daemon (secrets,
+#   org.gnome.keyring, the Secret portal), so a call that finds the name
+#   unowned fails instead of racing a second daemon for it
 # - the daemon runs in the foreground, so its PID is the one that must own
-#   the name; the tests start once it owns it and answers a call, and fail
-#   if it is gone when they end, with what it said
+#   the name; the tests start once it owns it and answers a call
+# - if it leaves during the tests the session fails and says how it left,
+#   what it printed and what the bus saw. That is how the CI disconnects of
+#   2026-12-14 to 20 were found to be the daemon aborting on a call that
+#   came before its caller's record (fixed in src/secret.rs, connect)
 set -eu
 work=$(mktemp -d)
 swtpm socket --tpm2 --tpmstate dir="$work" --flags not-need-init,startup-clear \
@@ -25,10 +24,14 @@ swtpm socket --tpm2 --tpmstate dir="$work" --flags not-need-init,startup-clear \
 tpm=$!
 bus=
 keyring=
+watch=
 cleanup() {
-    kill $keyring $bus $tpm 2>/dev/null || true
+    kill $watch $keyring $bus $tpm 2>/dev/null || true
 }
 trap cleanup EXIT
+# a signal ends the session through its EXIT trap too: a swtpm left behind
+# holds the port, and the next session's tests talk to it
+trap 'exit 1' HUP INT TERM PIPE
 export COMMONTY_TEST_TCTI=swtpm:host=127.0.0.1,port=2321
 export COMMONTY_TEST_SECRET_SERVICE=1
 export XDG_DATA_HOME="$work/data" XDG_RUNTIME_DIR="$work"
@@ -70,6 +73,10 @@ until [ -S "$work/bus" ]; do
     sleep 0.05
 done
 
+# what the bus sees, for a failure to say: every name's owner coming and
+# going, and every error a call got
+dbus-monitor --session "type=signal,member=NameOwnerChanged" "type=error" > "$work/bus-watch.log" 2>&1 &
+watch=$!
 printf test | gnome-keyring-daemon --foreground --unlock --components=secrets > "$work/keyring.log" 2>&1 &
 keyring=$!
 call() {
@@ -97,9 +104,38 @@ done
 
 status=0
 "$@" || status=$?
-if ! kill -0 "$keyring" 2>/dev/null || [ "$(owner_pid || true)" != "$keyring" ]; then
-    echo "the keyring daemon left the bus during the tests; it said:" >&2
-    cat "$work/keyring.log" >&2
+left=
+if ! kill -0 "$keyring" 2>/dev/null; then
+    gone=0
+    wait "$keyring" || gone=$?
+    left="exited with status $gone"
+    keyring=
+elif [ "$(owner_pid || true)" != "$keyring" ]; then
+    left="running, but no longer the name's owner"
+fi
+if [ -n "$left" ]; then
+    echo "the keyring daemon left the bus during the tests: $left" >&2
     [ "$status" != 0 ] || status=1
+fi
+if [ "$status" != 0 ]; then
+    echo "the keyring daemon said:" >&2
+    tail -n 100 "$work/keyring.log" >&2
+    echo "the bus said:" >&2
+    cat "$work/bus.log" >&2
+    echo "the bus saw (names' owners, errors):" >&2
+    sleep 0.2
+    awk '/member=NameOwnerChanged/ { t = $2; n = 0; e = 0; next }
+        /^error/ { print "  " $0; e = 1; next }
+        /^ *string/ { v = $2; gsub(/"/, "", v)
+            if (e) { print "    " substr($0, index($0, $2)); e = 0; next }
+            a[n++] = v
+            if (n == 3) { if (a[0] !~ /^:/) print "  " t, a[0] ":", (a[1] == "" ? "-" : a[1]), "->", (a[2] == "" ? "-" : a[2]); n = 0 } }' \
+        "$work/bus-watch.log" >&2 || true
+    echo "processes of this session:" >&2
+    for p in /proc/[0-9]*; do
+        if { tr '\0' '\n' < "$p/environ"; } 2>/dev/null | grep -qx "DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"; then
+            echo "  ${p#/proc/} $(tr '\0' ' ' < "$p/cmdline")" >&2
+        fi
+    done
 fi
 exit "$status"

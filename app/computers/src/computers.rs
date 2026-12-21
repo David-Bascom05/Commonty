@@ -9,6 +9,7 @@ use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
+use commonty_storage::keys::DeviceKey;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
@@ -131,6 +132,11 @@ pub fn computers_only(list: &Value, username: &str) -> Vec<Value> {
     list["computers"].as_array().into_iter().flatten()
         .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
         .map(|c| shown(c, username)).collect()
+}
+
+/// The list as the page takes it, from the controller's answer
+pub fn list_shown(all: &Value, username: &str) -> Value {
+    json!({ "computers": computers_only(all, username), "room": room(all), "images": images() })
 }
 
 /// The largest computer each choice allows now, as the page shows it: cores,
@@ -380,8 +386,12 @@ fn connected(dir: &std::path::Path, who: &str, name: &str, at: u64) {
 /// What computers.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait ComputersExt {
     fn ssh_key(&self) -> Result<SigningKey, String>;
+    fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String>;
     fn computer_call(&self, op: &str, payload: String) -> Result<Value, String>;
     fn computers(&self, action: &Value) -> Result<Value, String>;
+    fn computers_listed(&self, username: &str) -> Result<(Value, Option<String>), String>;
+    fn keep_computers(&self, username: &str, all: &Value);
+    fn computers_kept(&self, username: &str) -> Option<Value>;
     fn computer_by_id(&self, username: &str, id: &str) -> Result<Value, String>;
     fn computer_now(&self, username: &str, id: &str) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
@@ -402,9 +412,19 @@ impl ComputersExt for Device {
         Ok(SigningKey::from_bytes(&s))
     }
 
+    // the device key for the controller: the one kept for this sitting,
+    // so a sync holding the client never holds up the page
+    fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String> {
+        let kept = KEYS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned();
+        match (kept, self.session()) {
+            (Some((at, k)), Some(now)) if at == now => Ok(k),
+            _ => self.with_client(|c| Ok(c.device_key())),
+        }
+    }
+
     fn computer_call(&self, op: &str, payload: String) -> Result<Value, String> {
         let control = Control::from_fleet()?;
-        let key = self.with_client(|c| Ok(c.device_key()))?;
+        let key = self.controller_key()?;
         let device = hex::encode(key.public());
         let answer = control.call(&|m| key.sign(m), &device, op, payload)?;
         serde_json::from_str(&answer).map_err(|e| e.to_string())
@@ -414,11 +434,27 @@ impl ComputersExt for Device {
     fn computers(&self, action: &Value) -> Result<Value, String> {
         let username = self.username()?;
         match action["do"].as_str().unwrap_or("") {
+            // the controller asked when due; the last list with why a newer
+            // one did not come, when it did not
             "list" => {
-                let now = commonty_app_device::device::now();
-                let all = LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default)
-                    .get(&username, now, || self.computer_call("computers", "null".into()))?;
-                Ok(json!({ "computers": computers_only(&all, &username), "room": room(&all), "images": images() }))
+                let (all, error) = self.computers_listed(&username)?;
+                let mut v = list_shown(&all, &username);
+                if let Some(e) = error {
+                    v["error"] = json!(e);
+                }
+                Ok(v)
+            }
+            // the last list given, from this device alone and at once: the
+            // page draws it while the controller is asked (null: none yet)
+            "known" => {
+                let mem = LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).good(&username);
+                let all = match mem {
+                    Some(v) => Some(v),
+                    None => self.computers_kept(&username).inspect(|v| {
+                        LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).keep_good(&username, v.clone());
+                    }),
+                };
+                Ok(all.map(|a| list_shown(&a, &username)).unwrap_or(Value::Null))
             }
             "create" => {
                 let mut id = [0u8; 8];
@@ -451,11 +487,40 @@ impl ComputersExt for Device {
             other => Err(format!("{other:?}: not a computers action")),
         }
     }
+    // the controller's list as paced (paced_list), kept on the device when new
+    fn computers_listed(&self, username: &str) -> Result<(Value, Option<String>), String> {
+        paced_list(&LIST, username, commonty_app_device::device::now(), || {
+            let all = self.computer_call("computers", "null".into())?;
+            self.keep_computers(username, &all);
+            Ok(all)
+        })
+    }
+
+    fn keep_computers(&self, username: &str, all: &Value) {
+        let Ok(key) = self.controller_key() else { return };
+        let plain = Zeroizing::new(json!({ "who": username, "list": all }).to_string());
+        let Ok(sealed) = commonty_storage::keys::seal_to(&key.seal_public(), plain.as_bytes()) else { return };
+        if let Err(e) = commonty_storage::boxes::atomic_write(&self.dir, KEPT_LIST, &sealed, None) {
+            eprintln!("computers: the list not kept: {e}");
+        }
+    }
+
+    // the list kept on the device, with only the key kept for this sitting:
+    // never waits on the client
+    fn computers_kept(&self, username: &str) -> Option<Value> {
+        let (at, key) = KEYS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned()?;
+        if self.session() != Some(at) {
+            return None;
+        }
+        let sealed = std::fs::read(self.dir.join(KEPT_LIST)).ok()?;
+        let plain = Zeroizing::new(key.unseal(&sealed).ok()?);
+        let v: Value = serde_json::from_slice(&plain).ok()?;
+        (v["who"] == username).then(|| v["list"].clone())
+    }
+
     // one of the member's computers by id, as the controller last said
     fn computer_by_id(&self, username: &str, id: &str) -> Result<Value, String> {
-        let now = commonty_app_device::device::now();
-        let all = LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default)
-            .get(username, now, || self.computer_call("computers", "null".into()))?;
+        let (all, _) = self.computers_listed(username)?;
         all["computers"].as_array().and_then(|l| l.iter().find(|c| c["id"] == id).cloned())
             .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
             .ok_or_else(|| "no computer of yours by that id".into())
@@ -569,6 +634,12 @@ pub struct Paced {
     wait: u64,
     /// when this device last changed one, for that account
     changed: Option<(String, u64)>,
+    /// the last list the controller gave, by account: kept through a
+    /// failure, which only says why it is not newer (2026-12-20: one failed
+    /// ask emptied the page for up to an hour)
+    good: Option<(String, Value)>,
+    /// the controller being asked: another look takes the last list
+    asking: bool,
 }
 
 /// a computer with an order on its way to its box, or being purged
@@ -578,26 +649,59 @@ fn under_way(list: &Value) -> bool {
 
 impl Paced {
     pub fn get(&mut self, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
-        if let Some((w, at, answer)) = &self.last {
-            let busy = answer.as_ref().is_ok_and(under_way)
-                && self.changed.as_ref().is_some_and(|(c, t)| c == who && now < t.saturating_add(BUSY_FOR));
-            let every = if busy { LIST_BUSY_EVERY } else { self.wait.max(LIST_EVERY) };
-            if w == who && now < at.saturating_add(every) {
-                return answer.clone();
-            }
+        if let Some(answer) = self.due(who, now) {
+            return answer;
         }
         let answer = ask();
+        self.record(who, now, answer.clone());
+        answer
+    }
+
+    /// The last answer while the controller is not to be asked yet
+    fn due(&self, who: &str, now: u64) -> Option<Result<Value, String>> {
+        let (w, at, answer) = self.last.as_ref()?;
+        let busy = answer.as_ref().is_ok_and(under_way)
+            && self.changed.as_ref().is_some_and(|(c, t)| c == who && now < t.saturating_add(BUSY_FOR));
+        let every = if busy { LIST_BUSY_EVERY } else { self.wait.max(LIST_EVERY) };
+        (w == who && now < at.saturating_add(every)).then(|| answer.clone())
+    }
+
+    fn record(&mut self, who: &str, now: u64, answer: Result<Value, String>) {
         self.wait = match &answer {
             Ok(_) => LIST_EVERY,
             Err(_) => (self.wait.max(LIST_EVERY / 2) * 2).min(LIST_MOST_WAIT),
         };
-        self.last = Some((who.to_string(), now, answer.clone()));
-        answer
+        if let Ok(v) = &answer {
+            self.good = Some((who.to_string(), v.clone()));
+        }
+        self.last = Some((who.to_string(), now, answer));
+    }
+
+    /// The last list the controller gave this account
+    pub fn good(&self, who: &str) -> Option<Value> {
+        self.good.as_ref().filter(|(w, _)| w == who).map(|(_, v)| v.clone())
+    }
+
+    /// A list kept on the device, until the controller gives one
+    pub fn keep_good(&mut self, who: &str, v: Value) {
+        if self.good(who).is_none() {
+            self.good = Some((who.to_string(), v));
+        }
     }
 
     /// What a change answered is the newest word: kept as the list's
     pub fn changed(&mut self, who: &str, now: u64, c: &Value) {
         self.changed = Some((who.to_string(), now));
+        if let Some((w, list)) = &mut self.good {
+            if w == who {
+                if let Some(all) = list["computers"].as_array_mut() {
+                    all.retain(|x| x["id"] != c["id"]);
+                    if c["purged"] != true {
+                        all.push(c.clone());
+                    }
+                }
+            }
+        }
         if let Some((w, at, Ok(list))) = &mut self.last {
             if w == who {
                 if let Some(all) = list["computers"].as_array_mut() {
@@ -613,6 +717,73 @@ impl Paced {
 }
 
 static LIST: std::sync::Mutex<Option<Paced>> = std::sync::Mutex::new(None);
+
+/// The list: the controller asked when due, never with `list` held while
+/// it answers (2026-12-20: every look waited behind one slow ask); a failure
+/// said beside the last list given, an error only when there is none
+pub fn paced_list(list: &std::sync::Mutex<Option<Paced>>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String> {
+    fn held(l: &std::sync::Mutex<Option<Paced>>) -> std::sync::MutexGuard<'_, Option<Paced>> {
+        l.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    let before = {
+        let mut l = held(list);
+        let p = l.get_or_insert_with(Paced::default);
+        match (p.due(who, now), p.asking.then(|| p.good(who)).flatten()) {
+            (Some(answer), _) => Some(answer),
+            (None, Some(good)) => Some(Ok(good)),
+            (None, None) => {
+                p.asking = true;
+                None
+            }
+        }
+    };
+    let answer = match before {
+        Some(a) => a,
+        None => {
+            // asked again by the next look, a panic in `ask` included
+            struct Asked<'a>(&'a std::sync::Mutex<Option<Paced>>);
+            impl Drop for Asked<'_> {
+                fn drop(&mut self) {
+                    if let Some(p) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                        p.asking = false;
+                    }
+                }
+            }
+            let asked = Asked(list);
+            let a = ask();
+            held(list).get_or_insert_with(Paced::default).record(who, now, a.clone());
+            drop(asked);
+            a
+        }
+    };
+    match answer {
+        Ok(v) => Ok((v, None)),
+        Err(e) => match held(list).get_or_insert_with(Paced::default).good(who) {
+            Some(v) => Ok((v, Some(e))),
+            None => Err(e),
+        },
+    }
+}
+
+/// The device keys kept for the sitting, by device folder, as Photos' and
+/// Movies' keys are: the controller asked without the client
+static KEYS: std::sync::Mutex<BTreeMap<std::path::PathBuf, KeptKey>> = std::sync::Mutex::new(BTreeMap::new());
+
+// the sitting it was kept in, and the key
+type KeptKey = (u64, std::sync::Arc<dyn DeviceKey>);
+
+/// Unlocked: the device key kept for the sitting
+pub fn keep_key(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
+    KEYS.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), (epoch, c.device_key()));
+}
+
+/// Locked, by any way: the kept key goes
+pub fn forget_key(dir: &std::path::Path) {
+    KEYS.lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
+}
+
+// the last list, beside the device's files, sealed to its key
+const KEPT_LIST: &str = "computers-kept";
 
 /// SSH's wire strings: a u32 length, then the bytes
 fn ssh_string<'a>(b: &mut &'a [u8]) -> Option<&'a [u8]> {
@@ -793,6 +964,48 @@ mod tests {
         let _ = p.get("dana", start, || { n += 1; Ok(json!({})) });
         let _ = p.get("ravi", start + 1, || { n += 1; Ok(json!({})) });
         assert_eq!(n, 2);
+    }
+
+    // 2026-12-20: David's computer, running, missing from the page: a
+    // failure took the place of the list and was kept for up to an hour,
+    // and every look waited behind one slow ask with the list's lock held
+    #[test]
+    fn a_failure_keeps_the_last_list_and_a_slow_ask_holds_up_no_look() {
+        let list = std::sync::Mutex::new(None);
+        let start = 1_797_000_000u64;
+        let one = json!({ "computers": [{ "id": "4ce94784bbefa2e7", "running": true }] });
+        let (v, e) = paced_list(&list, "david", start, || Ok(one.clone())).unwrap();
+        assert_eq!((v, e), (one.clone(), None));
+        // the controller fails: the list stays, with why it is not newer
+        let (v, e) = paced_list(&list, "david", start + LIST_EVERY, || Err("INTERNAL SERVER ERROR".into())).unwrap();
+        assert_eq!(v, one);
+        assert_eq!(e.as_deref(), Some("INTERNAL SERVER ERROR"));
+        // and while it is not asked again
+        let (v, e) = paced_list(&list, "david", start + LIST_EVERY + 5, || panic!("not asked yet")).unwrap();
+        assert_eq!((v, e.as_deref()), (one.clone(), Some("INTERNAL SERVER ERROR")));
+        // never a list for another account; with none, the failure
+        assert!(paced_list(&list, "ravi", start + 200, || Err("down".into())).is_err());
+        // a slow ask: another look answers at once with the last list
+        let list = std::sync::Arc::new(std::sync::Mutex::new(None));
+        paced_list(&list, "david", start, || Ok(one.clone())).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let slow = {
+            let list = list.clone();
+            let one = one.clone();
+            std::thread::spawn(move || paced_list(&list, "david", start + LIST_EVERY, || { rx.recv().ok(); Ok(one) }).unwrap())
+        };
+        let t = std::time::Instant::now();
+        while !list.lock().unwrap().as_ref().unwrap().asking {
+            assert!(t.elapsed() < std::time::Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        let t = std::time::Instant::now();
+        let (v, _) = paced_list(&list, "david", start + LIST_EVERY + 1, || panic!("asked twice at once")).unwrap();
+        assert_eq!(v, one);
+        assert!(t.elapsed() < std::time::Duration::from_millis(100), "{:?}", t.elapsed());
+        tx.send(()).unwrap();
+        slow.join().unwrap();
+        assert!(!list.lock().unwrap().as_ref().unwrap().asking);
     }
 
     #[test]

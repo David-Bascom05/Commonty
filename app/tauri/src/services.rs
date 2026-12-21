@@ -13,10 +13,11 @@ pub mod prelude {
 }
 
 /// Each service told what the device does, in the order the device calls
-/// them: Photos and its map, Movies, Git, the updater
+/// them: Photos and its map, Movies, remote computers, Git, the updater
 pub fn register() {
     commonty_app_photos::register();
     commonty_app_movies::register();
+    commonty_app_computers::register();
     commonty_app_git::register();
     commonty_app_updater::register();
 }

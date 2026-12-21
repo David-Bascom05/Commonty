@@ -810,7 +810,7 @@ screen's path.
 | A security counter, key or grant rolled back by a crash before the inbox is taken in | only plain screen state is deferred; the rest is saved into the catalog first or refused, and the kept Allows' key rotates only after its generation is saved | `a_security_counter_never_waits_in_the_inbox` |
 | A save while the client is out is lost or read stale | sealed into the inbox first, read back from memory, taken in after | `reads_and_saves_during_a_sync`, `a_save_during_a_sync_survives_a_quit` |
 | A screen waits on the network before drawing | screens read storage commands answered from the device | walk steps `DrawsFromDevice*` (every other command slowed 3 s, each screen drawn within 300 ms) |
-| The read copy outlives a lock | dropped at the lock with the client; work under way finishes as today | `lock_drops_the_read_copy` |
+| The read copy outlives a lock | dropped at the lock with the client; every copy of the sitting revoked, so one still held by a read under way or the refresh decrypts nothing more (checked before each chunk, key or plan), and the generations' keys wiped when the last holder lets go | `lock_drops_the_read_copy`, `lock_stops_reads_and_the_refresh_under_way`, `a_revoked_copy_decrypts_nothing_more` |
 
 ## What is proved
 

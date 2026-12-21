@@ -14,18 +14,20 @@ mod tell;
 mod testexit;
 mod titlebar;
 mod walk;
+mod crash;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
 mod walk_games;
 mod walk_computers;
+mod walk_crash;
 mod walk_movies;
 
 // the device and the services, each a crate of its own (services.rs), by
 // the names the shell has always used for them
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::android;
-pub(crate) use commonty_app_device::{control, device, net, privnet};
+pub(crate) use commonty_app_device::{control, device, net, privnet, signin};
 pub(crate) use commonty_app_photos::{map, photos, photos_backup};
 pub(crate) use commonty_app_movies::{movies, movies_convert};
 #[cfg(any(desktop, target_os = "android"))]
@@ -80,6 +82,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::crash,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -306,6 +309,11 @@ pub fn run() {
             let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // crash reports: caught only while the setting is on, never in
+            // the walk or the tests' made-up devices
+            if !walk::on() && !agenttest::on() && !frametest::on() {
+                crash::start(&dir, &settings);
+            }
             app.manage(device);
             app.manage(agent::Agent::default());
             agent::start(app.handle());

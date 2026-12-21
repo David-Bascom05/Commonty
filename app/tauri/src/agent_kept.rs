@@ -69,6 +69,17 @@ impl KeptProgram {
 #[derive(Default)]
 pub struct Kept {
     lock: Mutex<()>,
+    // every change made, counted: what Developer settings shows is read
+    // again once this moves (agent.rs, Shown)
+    changes: std::sync::atomic::AtomicU64,
+}
+
+// counts a change as it ends, while the lock is still held
+struct Changed<'a>(&'a std::sync::atomic::AtomicU64);
+impl Drop for Changed<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -199,6 +210,7 @@ impl Kept {
             return Err("a program known only while it runs keeps no level: it is asked as each run".into());
         }
         let _one = guard(&self.lock);
+        let _changed = Changed(&self.changes);
         let (key, generation, mut list) = for_change(k)?;
         let programs = &mut list.programs;
         match programs.iter_mut().find(|x| x.is(p)) {
@@ -223,6 +235,7 @@ impl Kept {
             return Ok(());
         }
         let _one = guard(&self.lock);
+        let _changed = Changed(&self.changes);
         let (key, generation, mut list) = for_change(k)?;
         let programs = &mut list.programs;
         match programs.iter_mut().find(|x| x.is(p)) {
@@ -246,6 +259,7 @@ impl Kept {
     /// list goes and the error is said
     pub fn forget(&self, k: &dyn Keep, key: &str) -> Result<bool, String> {
         let _one = guard(&self.lock);
+        let _changed = Changed(&self.changes);
         let list = match checked(k) {
             Ok(Some(l)) => l,
             Ok(None) => List { programs: Vec::new(), switches: Some(Vec::new()) },
@@ -267,6 +281,7 @@ impl Kept {
     /// Developer settings turned off: nothing kept, and no older file or key checks
     pub fn clear(&self, k: &dyn Keep) -> Result<(), String> {
         let _one = guard(&self.lock);
+        let _changed = Changed(&self.changes);
         remove(k)?;
         let g = k.raise()?;
         k.rotate(g).map(|_| ())
@@ -284,6 +299,7 @@ impl Kept {
     /// list deleted from here on cannot pass for one never kept
     pub fn set_switches(&self, k: &dyn Keep, on: Vec<String>) -> Result<(), String> {
         let _one = guard(&self.lock);
+        let _changed = Changed(&self.changes);
         let (key, generation, mut list) = for_change(k)?;
         list.switches = Some(on);
         let (_, _, stored) = current(k)?;
@@ -301,10 +317,21 @@ impl Kept {
         read(k).ok()?.into_iter().map(|x| x.program()).find(|p| p.key() == key)
     }
 
+    /// Changes made so far
+    pub fn changes(&self) -> u64 {
+        self.changes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Developer settings' rows for kept programs
+    #[cfg(test)]
     pub fn rows(&self, k: &dyn Keep) -> Vec<Row> {
+        self.try_rows(k).unwrap_or_default()
+    }
+
+    /// The same, or why they could not be read
+    pub fn try_rows(&self, k: &dyn Keep) -> Result<Vec<Row>, String> {
         let _one = guard(&self.lock);
-        read(k).unwrap_or_default().iter().map(|x| {
+        Ok(read(k)?.iter().map(|x| {
             let p = x.program();
             Row {
                 key: p.key(), name: p.name(), path: p.shown_path(),
@@ -313,7 +340,7 @@ impl Kept {
                 levels: x.levels.iter().map(|(s, l)| (s.name().to_string(), *l)).collect(),
                 photos: x.services.get(&Service::Photos).cloned().flatten().map(|g| g.words()),
             }
-        }).collect()
+        }).collect())
     }
 }
 

@@ -53,17 +53,37 @@ fn view(m: &Made) -> Value {
     commonty_app_computers::computers::shown(&raw(m), "david")
 }
 
+/// the controller not answering the list while set, as a slow start or a
+/// sync holding the device's client would leave it
+pub(crate) static LIST_HANGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// the controller's list failing with this, the last answer kept
+pub(crate) static LIST_FAILS: Mutex<Option<String>> = Mutex::new(None);
+
+fn listed(w: &[Made]) -> Value {
+    let all = json!({
+        "computers": w.iter().map(raw).collect::<Vec<_>>(),
+        "room": { "any": { "cpuMillis": 28000, "memory": 120u64 << 30, "box": "home2" }, "mine": { "cpuMillis": 6000, "memory": 24u64 << 30, "box": "home3" } },
+    });
+    commonty_app_computers::computers::list_shown(&all, "david")
+}
+
 pub(crate) fn computers(action: &Value) -> Result<Value, String> {
+    if action["do"] == "list" {
+        let began = Instant::now();
+        while LIST_HANGS.load(std::sync::atomic::Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if let Some(e) = LIST_FAILS.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            let mut kept = listed(&seeded());
+            kept["error"] = json!(e);
+            return Ok(kept);
+        }
+    }
     let mut w = seeded();
     let id = action["id"].as_str().unwrap_or("").to_string();
     match action["do"].as_str().unwrap_or("") {
-        "list" => {
-            let all = json!({
-                "computers": w.iter().map(raw).collect::<Vec<_>>(),
-                "room": { "any": { "cpuMillis": 28000, "memory": 120u64 << 30, "box": "home2" }, "mine": { "cpuMillis": 6000, "memory": 24u64 << 30, "box": "home3" } },
-            });
-            Ok(json!({ "computers": commonty_app_computers::computers::computers_only(&all, "david"), "room": commonty_app_computers::computers::room(&all), "images": commonty_app_computers::computers::images() }))
-        }
+        // the last answer, kept on this device: never the network
+        "list" | "known" => Ok(listed(&w)),
         "now" => {
             let m = w.iter().find(|m| m.c["id"] == id.as_str()).ok_or("no computer of yours by that id")?;
             let running = view(m)["state"] == "running";

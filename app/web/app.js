@@ -31,6 +31,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
+import { askCrash } from "./crash.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -94,6 +95,7 @@ export function go(name, params = {}) {
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
   first?.focus();
+  if (screen.frame === "app") askCrash(invoke, status, toast);
 }
 
 export function here() { return current?.name; }
@@ -186,6 +188,7 @@ export async function refresh() {
   renderBanner();
   offline = Boolean(status.offline);
   renderOffline();
+  if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
 }
 

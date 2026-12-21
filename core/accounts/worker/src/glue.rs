@@ -250,8 +250,13 @@ impl DurableObject for Users {
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
-        self.load().await?;
         let url = req.url()?;
+        if url.path() == "/v1/version" {
+            // the upload this Durable Object runs, as the deploy named it
+            // (deploy.sh waits until it answers the new one)
+            return Response::ok(self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default());
+        }
+        self.load().await?;
         let method = req.method().to_string();
         let body = if method == "POST" || method == "PUT" {
             req.bytes().await?

@@ -37,6 +37,7 @@ pub const COMMANDS: &[&str] = &[
     "games",
     "network",
     "computers",
+    "crash",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -101,6 +102,9 @@ pub struct Status {
     /// the users service showed two histories, each signed (accounts.md,
     /// Names: copies): why, in words
     pub users_forked: Option<String>,
+    /// crash reports waiting for the person to send or not (crash reports
+    /// on and Always send off; docs/design/app.md, Crash reports)
+    pub crash_waiting: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -546,7 +550,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 29);
+        assert_eq!(COMMANDS.len(), 30);
+        assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
         assert!(COMMANDS.contains(&"apps"));
