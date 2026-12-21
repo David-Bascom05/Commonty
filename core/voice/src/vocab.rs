@@ -107,26 +107,50 @@ pub fn replace_phrase(text: &str, heard: &str, written: &str) -> String {
     if heard.trim().is_empty() {
         return text.to_string();
     }
-    let lower = text.to_lowercase();
-    let needle = heard.to_lowercase();
-    if lower.len() != text.len() {
-        // a lower-casing that changes byte lengths: exact matches only
-        return text.replace(heard, written);
+    // the text folded to lower case, with the byte in `text` of the
+    // character each folded byte came from: matches are found in the folded
+    // text and cut from the original only at its character boundaries
+    let mut folded = String::with_capacity(text.len());
+    let mut from: Vec<usize> = Vec::with_capacity(text.len() + 1);
+    for (b, c) in text.char_indices() {
+        for l in c.to_lowercase() {
+            let mut buf = [0u8; 4];
+            let n = l.encode_utf8(&mut buf).len();
+            folded.push(l);
+            from.extend(std::iter::repeat_n(b, n));
+        }
     }
+    from.push(text.len());
+    let starts_char = |f: usize| f == 0 || f >= from.len() - 1 || from[f] != from[f - 1];
+    let needle: String = heard.chars().flat_map(char::to_lowercase).collect();
     let cjk = needle.chars().any(is_cjk);
     let mut out = String::new();
-    let mut i = 0;
-    while let Some(off) = lower[i..].find(&needle) {
-        let at = i + off;
-        let end = at + needle.len();
-        let before = text[..at].chars().last();
-        let after = text[end..].chars().next();
+    let mut done = 0; // bytes of `text` already copied
+    let mut f = 0; // where to search next in `folded`
+    while let Some(off) = folded.get(f..).and_then(|rest| rest.find(&needle)) {
+        let fs = f + off;
+        let fe = fs + needle.len();
+        f = fs + folded[fs..].chars().next().map_or(1, char::len_utf8);
+        // a match must begin and end where whole characters of `text` do
+        if !starts_char(fs) || !starts_char(fe) {
+            continue;
+        }
+        let (at, end) = (from[fs], from[fe]);
+        if at < done {
+            continue;
+        }
+        let (Some(head), Some(tail)) = (text.get(..at), text.get(end..)) else { continue };
+        let before = head.chars().last();
+        let after = tail.chars().next();
         let bounded = cjk || (!before.is_some_and(|c| c.is_alphanumeric()) && !after.is_some_and(|c| c.is_alphanumeric()));
-        out.push_str(&text[i..at]);
-        out.push_str(if bounded { written } else { &text[at..end] });
-        i = end;
+        if bounded {
+            out.push_str(&text[done..at]);
+            out.push_str(written);
+            done = end;
+            f = fe;
+        }
     }
-    out.push_str(&text[i..]);
+    out.push_str(&text[done..]);
     out
 }
 
@@ -201,6 +225,33 @@ mod tests {
         assert_eq!(v.apply("I use Common Tea daily."), "I use Commonty daily.");
         assert_eq!(v.apply("uncommon teapot"), "uncommon teapot");
         assert_eq!(v.apply("跟林云说"), "跟Lingyun说");
+    }
+
+    #[test]
+    fn unicode_whose_case_changes_length_never_panics() {
+        // İ lower-cases to two characters, ẞ to one of another length
+        assert_eq!(replace_phrase("İstanbul common tea", "common tea", "Commonty"), "İstanbul Commonty");
+        assert_eq!(replace_phrase("ẞ common TEA ß", "common tea", "Commonty"), "ẞ Commonty ß");
+        assert_eq!(replace_phrase("İİİ", "i", "x"), "İİİ", "half a character is never matched");
+        assert_eq!(replace_phrase("aİb", "i̇", "x"), "aİb", "not a whole word");
+        assert_eq!(replace_phrase("a İ b", "i̇", "x"), "a x b");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn replace_phrase_never_panics(text in "\\PC{0,40}", heard in "\\PC{1,6}", written in "\\PC{0,6}") {
+            let out = replace_phrase(&text, &heard, &written);
+            let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
+            if !fold(&text).contains(&fold(&heard)) {
+                proptest::prop_assert_eq!(out, text);
+            }
+        }
+
+        #[test]
+        fn apply_never_panics(text in "[a-zA-Zİẞßı ]{0,40}") {
+            let v = vocab(&["Commonty", "İzmir"], &[("common tea", "Commonty"), ("İ", "I")]);
+            let _ = v.apply(&text);
+        }
     }
 
     #[test]

@@ -33,6 +33,13 @@ pub struct Account {
     pub edited: u64,
 }
 
+/// Terminals: as heard, never a line break, never the clean-up model, so
+/// nothing a model writes can run there (dictation.md, Threats).
+const TERMINALS: &[&str] = &[
+    "Terminal", "iTerm2", "Windows Terminal", "Command Prompt", "PowerShell", "Konsole", "GNOME Terminal", "Ptyxis",
+    "kitty", "Alacritty", "WezTerm", "foot", "xterm", "Ghostty", "Tilix", "Terminator", "Warp",
+];
+
 const NEVER: &[&str] = &["KeePassXC", "1Password", "Bitwarden", "KeePass", "Enpass", "Keychain Access"];
 
 impl Default for Account {
@@ -42,7 +49,11 @@ impl Default for Account {
             history: Retention::Month,
             recordings: Auto::Off,
             subtitles_for_movies: false,
-            modes: NEVER.iter().map(|a| AppMode { app: a.to_string(), mode: Mode::Raw, never: true }).collect(),
+            modes: NEVER
+                .iter()
+                .map(|a| AppMode { app: a.to_string(), mode: Mode::Raw, never: true })
+                .chain(TERMINALS.iter().map(|a| AppMode { app: a.to_string(), mode: Mode::Code, never: false }))
+                .collect(),
             edited: 0,
         }
     }
@@ -117,6 +128,8 @@ mod tests {
         let a = Account::default();
         assert_eq!(a.mode_for(Some("keepassxc")), None);
         assert_eq!(a.mode_for(Some("Firefox")), Some(Mode::Clean));
+        assert_eq!(a.mode_for(Some("konsole")), Some(Mode::Code), "terminals are Code by default");
+        assert_eq!(a.mode_for(Some("Windows Terminal")), Some(Mode::Code));
         assert_eq!(a.mode_for(None), Some(Mode::Clean));
         let raw = Account { clean_up: false, ..Account::default() };
         assert_eq!(raw.mode_for(Some("Firefox")), Some(Mode::Raw));
