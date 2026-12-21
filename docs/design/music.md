@@ -483,8 +483,11 @@ the tracks most likely next, downloads and the smart cache.
   owners and admins may make, as `hide` is (app.md, Apps).
 - Every entry is signed by its writer's device (storage.md, Signed
   entries). A device takes an added entry only from a writer with the add
-  right at the record's position the entry names, a changed one only from
-  one with edit, a trashed one only with delete; anything else is ignored
+  right at the record's position the entry names and at the position
+  storage recorded when it took the entry in (its ordering receipt, never
+  the writer's claim; the named one never after it, nor before the last
+  entry taken), a changed one only from one with edit, a trashed one only
+  with delete; anything else is ignored
   and the window says who tried. The rights are folded by the same rules
   on every device.
 - Storage's Write is still needed for any of them (the box gate checks

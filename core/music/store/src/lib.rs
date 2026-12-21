@@ -1,0 +1,962 @@
+//! Music on a device (docs/design/music.md). A library lives in its space's
+//! storage under "music/"; this device keeps a sealed index of it (tracks,
+//! lyrics, look-ups, covers), so the library draws with no network, and
+//! under a cache key of its own the downloads, the smart cache and the
+//! opening seconds of the tracks likely next. Each person's playlists,
+//! marks, history, queue and settings live in their own storage (`Mine`),
+//! never in a library's.
+//!
+//! In the library's storage (names only through `commonty_music_core::names`):
+//!   music/t/<id>        a track entry (`Entry`: the track, Trash, its writer)
+//!   music/l/<id>        its lyrics (`StoredLyrics`)
+//!   music/m/<mbid>      what MusicBrainz said
+//!   music/art/<name>    a picture, at the size it is drawn
+//!   music/o/<content>   an original, as it came, behind photos' kept header
+//!   music/c/<content>   its small copy (Opus, made by the importing device)
+//!   music/settings      the library's settings
+//! In the person's own storage:
+//!   music/p/pl/<id>, music/p/marks/<space>, music/p/h/<device>/<month>,
+//!   music/p/queue, music/p/settings  (mine.rs)
+pub mod mine;
+
+use commonty_music_core::access::{self, Rung};
+use commonty_music_core::entry::{Track, TrackRef};
+use commonty_music_core::history::{self, Play};
+use commonty_music_core::names::{self, Kind, Library, Personal};
+use commonty_music_core::rights::{self, Action, Standing, Version};
+use commonty_music_core::tags::{self, Tags};
+use commonty_photos_core::{fingerprint, kept};
+use commonty_photos_store::cache::{Disk, Memory};
+pub use commonty_photos_store::Blobs;
+use mine::{Item, Mark, Marks, Playlist, Queue, Settings};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Storage is read in whole blocks of this size, at offsets its multiples,
+/// whatever the player asked for (T2: a read shows no more than which block).
+pub const READ: u64 = 1 << 20;
+/// The most of a track one range returns; the player asks again for more.
+pub const MOST_READ: u64 = 4 << 20;
+/// A download's or the smart cache's part, sealed alone on this device.
+pub const PART: u64 = 4 << 20;
+/// How old this device's view of storage may be when it writes.
+pub const LAG: i64 = 86_400;
+pub const TRASH_DAYS: u32 = 30;
+/// The smart cache's cap on a phone unless the person sets one.
+pub const CACHE_PHONE: u64 = 2 << 30;
+/// The service's name in a shared namespace, and its family library's thing.
+pub const SERVICE: &str = "music";
+
+/// Downloads' cap unless the person sets one: a tenth of the free space.
+pub fn download_cap(free: u64) -> u64 { free / 10 }
+
+/// An organisation's family library: one per record, its thing derived from
+/// the record as Movies' is, its key set made by an `Open` change.
+pub fn family_thing(record: &[u8; 32]) -> String { hex_of(&blake3::derive_key("commonty music family library v1", record)) }
+
+/// The organisation's change that starts Music in its space.
+pub fn open_change() -> serde_json::Value { serde_json::json!({"do": "open", "service": SERVICE}) }
+
+/// The person's own storage: playlists, marks, history, the queue and
+/// settings go only here.
+pub struct Mine<'a>(pub &'a dyn Blobs);
+
+/// A track entry as stored: the track, whether it is in Trash (since when),
+/// and who wrote this version at which position of the access record.
+/// Storage signs the object with the writer's device key (storage.md,
+/// Signed entries); the rights are folded over these on every device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub track: Track,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trashed: Option<i64>,
+    pub writer: String,
+    pub position: u64,
+}
+
+/// Lyrics kept with a track (`music/l/<id>`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredLyrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub synced: Vec<(u32, String)>,
+}
+
+/// The library's own settings (`music/settings`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibrarySettings {
+    /// small copies are made at import (Quality's library-wide switch)
+    #[serde(default = "yes")]
+    pub small_copies: bool,
+}
+fn yes() -> bool { true }
+impl Default for LibrarySettings {
+    fn default() -> LibrarySettings { LibrarySettings { small_copies: true } }
+}
+
+/// Which stored copy of a track: the original or the small copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    Original,
+    Small,
+}
+
+/// A version not taken, for the window to say who tried what.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub track: String,
+    pub writer: String,
+    pub position: u64,
+    pub action: Action,
+}
+const MOST_REFUSED: usize = 1000;
+
+// a version taken, and the record position this device knew when it first
+// saw it (storage gives no ingest position of its own yet)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Taken {
+    entry: Entry,
+    ingested: u64,
+}
+
+/// A stored copy kept whole on this device for playing offline, in parts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
+    /// the stored object and its length, kept header included
+    pub object: String,
+    pub size: u64,
+    pub done: bool,
+    pub at: i64,
+    /// the albums and playlists that asked for it; it goes with the last
+    pub groups: BTreeSet<String>,
+}
+
+/// A stored copy the smart cache holds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cached {
+    pub size: u64,
+    /// when a track of it last played: least recently played goes first
+    pub played: i64,
+    pub tracks: BTreeSet<String>,
+    /// kept only while it is in the queue (Jamendo's terms)
+    pub queue_only: bool,
+}
+
+/// What a smart-cache request says of its track.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CacheAsk {
+    /// a Jamendo track: never cached past the queue
+    pub jamendo: bool,
+    pub in_queue: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Own {
+    #[serde(default)]
+    playlists: BTreeMap<String, Playlist>,
+    #[serde(default)]
+    marks: BTreeMap<String, Marks>,
+    // each device's month, by its object's name
+    #[serde(default)]
+    history: BTreeMap<String, Vec<Play>>,
+    #[serde(default)]
+    queue: Option<Queue>,
+    #[serde(default)]
+    settings: Settings,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Local {
+    tracks: BTreeMap<String, Taken>,
+    #[serde(default)]
+    refused: Vec<Refused>,
+    #[serde(default)]
+    details: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    lyrics: BTreeMap<String, StoredLyrics>,
+    // each object's stamp when last read, the library's and the person's
+    #[serde(default)]
+    stamps: BTreeMap<String, String>,
+    #[serde(default)]
+    mine_stamps: BTreeMap<String, String>,
+    // keyed fingerprints of originals, for storing the same bytes once
+    #[serde(default)]
+    prints: BTreeMap<String, String>,
+    #[serde(default)]
+    settings: LibrarySettings,
+    #[serde(default)]
+    own: Own,
+    #[serde(default)]
+    downloads: BTreeMap<String, Download>,
+    #[serde(default)]
+    cached: BTreeMap<String, Cached>,
+}
+
+/// What `fetch` read from storage with nothing held.
+pub struct Fetched {
+    from: Snapshot,
+    tracks: Vec<(String, String)>,
+    lyrics: Vec<(String, String)>,
+    details: Vec<(String, String)>,
+    got: BTreeMap<String, Vec<u8>>,
+    settings: Option<Vec<u8>>,
+    mine: Vec<(String, String, Vec<u8>)>,
+}
+
+/// Where a refresh starts from: the stamps this device has read, and how
+/// many changes it had made then.
+#[derive(Clone)]
+pub struct Snapshot { stamps: BTreeMap<String, String>, mine_stamps: BTreeMap<String, String>, changes: u64 }
+
+const STATE: &str = "music/state";
+
+fn hex_of(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+fn random_id() -> Result<String, String> { Ok(hex_of(&commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?)) }
+fn name(l: Option<Library>) -> Result<String, String> { l.map(|l| l.as_str().to_string()).ok_or_else(|| "not a name".into()) }
+fn part_name(object: &str, i: u64) -> String { format!("{object}#{i}") }
+fn opening_name(object: &str) -> String { format!("{object}#h") }
+fn block_name(object: &str, i: u64) -> String { format!("{object}@{i}") }
+
+pub struct Music {
+    // the index and pictures, under the device's own key
+    disk: Disk,
+    // downloads, the smart cache and openings, under the cache key
+    parts: Disk,
+    parts_dir: PathBuf,
+    art: Memory,
+    // whole blocks read lately, decrypted, in memory only
+    blocks: Memory,
+    small_sizes: Mutex<BTreeMap<String, u64>>,
+    fp_key: [u8; 32],
+    /// the library's space ("me" for the person's own)
+    space: String,
+    lib: access::Library,
+    me: String,
+    position: u64,
+    standing: Standing,
+    local: Local,
+    changes: AtomicU64,
+}
+
+impl Music {
+    /// `lib` says whose library this is; `me` is the person's account.
+    pub fn open(dir: &Path, key: [u8; 32], cache_key: [u8; 32], fp_key: [u8; 32], space: &str, lib: access::Library, me: &str) -> Result<Music, String> {
+        if !names::ok_id(space) || !names::ok_id(me) { return Err("not a space".into()); }
+        let disk = Disk::new(dir, key)?;
+        let parts_dir = dir.join("parts");
+        let parts = Disk::new(&parts_dir, cache_key)?;
+        let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let standing = Standing { role: None, rung: None, rights: Default::default() };
+        Ok(Music { disk, parts, parts_dir, art: Memory::new(64 << 20), blocks: Memory::new(64 << 20), small_sizes: Default::default(), fp_key,
+            space: space.into(), lib, me: me.into(), position: 0, standing, local, changes: AtomicU64::new(0) })
+    }
+
+    /// Where the person stands in a shared library now, at the newest access
+    /// record position this device knows: what its own writes may do.
+    pub fn set_standing(&mut self, position: u64, s: Standing) { self.position = position; self.standing = s; }
+
+    fn save(&self) -> Result<(), String> {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        self.disk.put(STATE, &serde_json::to_vec(&self.local).map_err(|e| e.to_string())?)
+    }
+
+    fn writable(b: &dyn Blobs) -> Result<(), String> {
+        match b.age() {
+            Some(a) if a <= LAG => Ok(()),
+            _ => Err("Music is catching up with your other devices; try again in a moment".into()),
+        }
+    }
+
+    // this device's own writes follow the rights every device folds by
+    fn may(&self, a: Action) -> Result<(), String> {
+        let ok = match &self.lib {
+            access::Library::Personal(owner) => *owner == self.me,
+            access::Library::Shared(_) => rights::may(a, &self.me, &self.standing),
+        };
+        if ok { Ok(()) } else { Err("you may not do that in this library".into()) }
+    }
+
+    fn may_free(&self) -> bool {
+        match &self.lib {
+            access::Library::Personal(owner) => *owner == self.me,
+            access::Library::Shared(_) => self.standing.rung == Some(Rung::Owner),
+        }
+    }
+
+    pub fn space(&self) -> &str { &self.space }
+
+    /// The library's tracks, Trash left out: what the screens draw, from
+    /// this device alone.
+    pub fn tracks(&self) -> impl Iterator<Item = &Track> {
+        self.local.tracks.values().filter(|t| t.entry.trashed.is_none()).map(|t| &t.entry.track)
+    }
+    pub fn track(&self, id: &str) -> Option<&Track> { self.local.tracks.get(id).map(|t| &t.entry.track) }
+    pub fn entry(&self, id: &str) -> Option<&Entry> { self.local.tracks.get(id).map(|t| &t.entry) }
+    /// Albums and artists, grouped on this device.
+    pub fn grouped(&self) -> commonty_music_core::group::Grouped { commonty_music_core::group::group(self.tracks()) }
+    /// What is in Trash, and since when.
+    pub fn trash(&self) -> Vec<(&Track, i64)> {
+        self.local.tracks.values().filter_map(|t| Some((&t.entry.track, t.entry.trashed?))).collect()
+    }
+    /// Versions written against the library's rights and not taken, newest last.
+    pub fn refused(&self) -> &[Refused] { &self.local.refused }
+    pub fn lyrics(&self, track: &str) -> Option<&StoredLyrics> { self.local.lyrics.get(track) }
+    pub fn details(&self, mbid: &str) -> Option<&serde_json::Value> { self.local.details.get(mbid) }
+    pub fn library_settings(&self) -> &LibrarySettings { &self.local.settings }
+
+    /// Take the library from storage (what changed since this device last
+    /// looked), and the person's own records from theirs. `standing` says
+    /// where a writer stood at a record position (the caller folds the
+    /// accounts record; the store never reads it).
+    pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine, standing: &dyn Fn(&str, u64) -> Standing) -> Result<(), String> {
+        let f = Self::fetch(self.snapshot(), b, mine)?;
+        self.apply(f, standing)?;
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot { stamps: self.local.stamps.clone(), mine_stamps: self.local.mine_stamps.clone(), changes: self.changes.load(Ordering::SeqCst) }
+    }
+
+    /// What changed in storage since `from`, read with nothing held. Only
+    /// library names are read from the library; only `music/p/` from the
+    /// person's own storage.
+    pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String> {
+        let mut got = BTreeMap::new();
+        let mut lists = Vec::new();
+        for (prefix, kind) in [("music/t/", Kind::Track), ("music/l/", Kind::Lyrics), ("music/m/", Kind::LookedUp)] {
+            let listed: Vec<(String, String)> = b.list(prefix)?.into_iter().filter(|(n, _)| Library::parse(n).is_some_and(|(k, _)| k == kind)).collect();
+            for (n, stamp) in &listed {
+                if from.stamps.get(n) == Some(stamp) { continue; }
+                got.insert(n.clone(), b.get(n)?);
+            }
+            lists.push(listed);
+        }
+        let settings = b.get(Library::settings().as_str()).ok();
+        let mut own = Vec::new();
+        for (n, stamp) in mine.0.list(names::PERSONAL_PREFIX)? {
+            if from.mine_stamps.get(&n) == Some(&stamp) { continue; }
+            own.push((n.clone(), stamp, mine.0.get(&n)?));
+        }
+        let details = lists.pop().unwrap_or_default();
+        let lyrics = lists.pop().unwrap_or_default();
+        let tracks = lists.pop().unwrap_or_default();
+        Ok(Fetched { from, tracks, lyrics, details, got, settings, mine: own })
+    }
+
+    /// What `fetch` read, taken in. False, and nothing taken, when this
+    /// device changed the library since: the caller reads again.
+    pub fn apply(&mut self, f: Fetched, standing: &dyn Fn(&str, u64) -> Standing) -> Result<bool, String> {
+        if f.from.changes != self.changes.load(Ordering::SeqCst) { return Ok(false); }
+        let mut seen = BTreeSet::new();
+        for (n, stamp) in f.tracks {
+            let Some((_, id)) = Library::parse(&n) else { continue };
+            let id = id.to_string();
+            seen.insert(id.clone());
+            if let Some(bytes) = f.got.get(&n) {
+                if let Ok(e) = serde_json::from_slice::<Entry>(bytes) {
+                    if e.track.id == id && names::ok_content(&e.track.original) { self.take(&id, e, standing); }
+                }
+            }
+            self.local.stamps.insert(n, stamp);
+        }
+        self.local.tracks.retain(|k, _| seen.contains(k));
+        let mut seen = BTreeSet::new();
+        for (n, stamp) in f.lyrics {
+            let Some((_, id)) = Library::parse(&n) else { continue };
+            seen.insert(id.to_string());
+            if let Some(l) = f.got.get(&n).and_then(|b| serde_json::from_slice::<StoredLyrics>(b).ok()) {
+                if l.plain.as_ref().map_or(0, String::len) <= tags::MAX_LYRICS && l.synced.len() <= commonty_music_core::lyrics::MAX_LINES {
+                    self.local.lyrics.insert(id.to_string(), l);
+                }
+            }
+            self.local.stamps.insert(n, stamp);
+        }
+        self.local.lyrics.retain(|k, _| seen.contains(k));
+        let mut seen = BTreeSet::new();
+        for (n, stamp) in f.details {
+            let Some((_, id)) = Library::parse(&n) else { continue };
+            seen.insert(id.to_string());
+            if let Some(d) = f.got.get(&n).and_then(|b| serde_json::from_slice(b).ok()) { self.local.details.insert(id.to_string(), d); }
+            self.local.stamps.insert(n, stamp);
+        }
+        self.local.details.retain(|k, _| seen.contains(k));
+        if let Some(s) = f.settings.and_then(|b| serde_json::from_slice(&b).ok()) { self.local.settings = s; }
+        for (n, stamp, bytes) in f.mine {
+            self.take_own(&n, &bytes);
+            self.local.mine_stamps.insert(n, stamp);
+        }
+        self.save()?;
+        Ok(true)
+    }
+
+    // A changed entry, folded on what this device took before by the rights
+    // every device applies (rights::fold): a refused version leaves the
+    // last taken one, and is named
+    fn take(&mut self, id: &str, e: Entry, standing: &dyn Fn(&str, u64) -> Standing) {
+        let prev = self.local.tracks.get(id).cloned();
+        if prev.as_ref().is_some_and(|p| p.entry == e) { return; }
+        let ingested = self.position;
+        let as_version = |t: &Taken| Version { writer: t.entry.writer.clone(), position: t.entry.position, trashed: t.entry.trashed.is_some(), body: t.clone() };
+        let new = Taken { entry: e, ingested };
+        let versions: Vec<Version<Taken>> = prev.iter().map(as_version).chain([as_version(&new)]).collect();
+        let folded = rights::fold(&self.lib, &versions, standing);
+        for i in folded.ignored {
+            self.local.refused.push(Refused { track: id.into(), writer: i.writer, position: i.position, action: i.action });
+        }
+        let over = self.local.refused.len().saturating_sub(MOST_REFUSED);
+        self.local.refused.drain(..over);
+        match folded.current {
+            Some(v) => { self.local.tracks.insert(id.into(), v.body); }
+            None => { self.local.tracks.remove(id); }
+        }
+    }
+
+    fn take_own(&mut self, n: &str, bytes: &[u8]) {
+        let own = &mut self.local.own;
+        if let Some(id) = n.strip_prefix("music/p/pl/") {
+            if let Ok(p) = serde_json::from_slice::<Playlist>(bytes) {
+                if p.id == id && p.valid() {
+                    let m = match own.playlists.get(id) { Some(here) => here.merge(&p), None => p };
+                    own.playlists.insert(id.into(), m);
+                }
+            }
+        } else if let Some(space) = n.strip_prefix("music/p/marks/") {
+            if let Ok(m) = serde_json::from_slice::<Marks>(bytes) {
+                if names::ok_id(space) && m.valid() {
+                    let merged = match own.marks.get(space) { Some(here) => here.merge(&m), None => m };
+                    own.marks.insert(space.into(), merged);
+                }
+            }
+        } else if n.starts_with("music/p/h/") {
+            let ok = n["music/p/h/".len()..].split_once('/').and_then(|(d, m)| Personal::history(d, m)).is_some_and(|p| p.as_str() == n);
+            if let (true, Some(lines)) = (ok, history::decode(bytes)) {
+                let merged = history::merge(own.history.get(n).map_or(&[][..], Vec::as_slice), &lines);
+                own.history.insert(n.into(), merged);
+            }
+        } else if n == Personal::queue().as_str() {
+            if let Ok(q) = serde_json::from_slice::<Queue>(bytes) {
+                if q.valid() { own.queue = Some(match &own.queue { Some(here) => here.merge(&q), None => q }); }
+            }
+        } else if n == Personal::settings().as_str() {
+            if let Ok(s) = serde_json::from_slice::<Settings>(bytes) { own.settings = own.settings.merge(&s); }
+        }
+    }
+
+    fn put_json<T: Serialize>(b: &dyn Blobs, name: &str, v: &T) -> Result<(), String> { b.put(name, &serde_json::to_vec(v).map_err(|e| e.to_string())?) }
+
+    fn write_entry(&mut self, b: &dyn Blobs, track: Track, trashed: Option<i64>) -> Result<(), String> {
+        let e = Entry { track, trashed, writer: self.me.clone(), position: self.position };
+        let id = e.track.id.clone();
+        Self::put_json(b, &name(Library::track(&id))?, &e)?;
+        self.local.tracks.insert(id, Taken { entry: e, ingested: self.position });
+        self.save()
+    }
+
+    fn refers(&self, content: &str) -> bool { self.local.tracks.values().any(|t| t.entry.track.original == content) }
+
+    /// A picture into the library, named by a keyed hash of its bytes (the
+    /// same cover once per album; a name a box learns nothing from), and
+    /// kept on this device.
+    pub fn put_art(&self, b: &dyn Blobs, bytes: &[u8]) -> Result<String, String> {
+        let n = hex_of(&blake3::keyed_hash(&self.fp_key, &[b"music art ".as_slice(), bytes].concat()).as_bytes()[..12]);
+        let object = name(Library::art(&n))?;
+        if !self.disk.has(&object) { b.put(&object, bytes)?; }
+        let _ = self.disk.put(&object, bytes);
+        self.art.put(&object, Arc::new(bytes.to_vec()));
+        Ok(n)
+    }
+
+    /// A picture: from this device, else storage, and kept here after
+    /// (every cover drawn stays on the device).
+    pub fn art(&self, b: &dyn Blobs, n: &str) -> Result<Arc<Vec<u8>>, String> {
+        if let Some(a) = self.art_local(n) { return Ok(a); }
+        let object = name(Library::art(n))?;
+        let got = b.get(&object)?;
+        let _ = self.disk.put(&object, &got);
+        let a = Arc::new(got);
+        self.art.put(&object, a.clone());
+        Ok(a)
+    }
+
+    /// Only what this device holds (the first paint never waits).
+    pub fn art_local(&self, n: &str) -> Option<Arc<Vec<u8>>> {
+        let object = Library::art(n)?.as_str().to_string();
+        if let Some(a) = self.art.get(&object) { return Some(a); }
+        let a = Arc::new(self.disk.get(&object)?);
+        self.art.put(&object, a.clone());
+        Some(a)
+    }
+
+    /// Covers the screens draw that this device does not hold yet.
+    pub fn art_missing(&self) -> Vec<String> {
+        let mut want: Vec<String> = self.tracks().filter_map(|t| t.art.clone()).collect();
+        want.sort();
+        want.dedup();
+        want.retain(|n| Library::art(n).is_some_and(|o| !self.disk.has(o.as_str())));
+        want
+    }
+
+    /// Add one file, as Import settled it: `read` is what the tag reader
+    /// found, `edited` what the person changed. The original is streamed
+    /// in (read once to fingerprint it, then, unless the library holds the
+    /// same bytes, stored behind the kept header, never held whole); the
+    /// small copy, when the caller made one (core/music/play encodes),
+    /// beside it; the cover and lyrics; the entry last, after its bytes.
+    pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags,
+        small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64) -> Result<String, String> {
+        Self::writable(b)?;
+        self.may(Action::Add)?;
+        let io = |e: std::io::Error| e.to_string();
+        let (mut fp, mut hash, mut len) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64);
+        let mut r = open().map_err(io)?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = r.read(&mut buf).map_err(io)?;
+            if n == 0 { break; }
+            fp.update(&buf[..n]);
+            hash.update(&buf[..n]);
+            len += n as u64;
+        }
+        let fp = fingerprint::text(&fp.finish());
+        let head = kept::stored_head(len, hash.finalize().as_bytes());
+        // the same bytes once: only when the stored copy's own header (its
+        // length and hash, read back) says they are the same
+        let same = self.local.prints.get(&fp).filter(|c| self.refers(c))
+            .filter(|c| name(Library::original(c)).is_ok_and(|o| b.get_range(&o, 0, kept::HEAD as u64).is_ok_and(|h| h == head))).cloned();
+        let content = match same {
+            Some(c) => c,
+            None => {
+                let c = random_id()?;
+                let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(open().map_err(io)?, len));
+                b.put_reader(&name(Library::original(&c))?, &mut body)?;
+                c
+            }
+        };
+        let id = random_id()?;
+        let mut t = Track::from_read(&id, &content, len, read, now);
+        t.edited = edited;
+        if let Some(small) = small.filter(|_| self.local.settings.small_copies) {
+            self.put_small_object(b, &content, small)?;
+            t.small = Some(content.clone());
+        }
+        if let Some(p) = read.cover() { t.art = Some(self.put_art(b, &p.data)?); }
+        if t.lyrics {
+            let l = StoredLyrics { plain: read.lyrics.plain.clone(), synced: read.lyrics.synced.clone() };
+            Self::put_json(b, &name(Library::lyrics(&id))?, &l)?;
+            self.local.lyrics.insert(id.clone(), l);
+        }
+        self.local.prints.insert(fp, content);
+        self.write_entry(b, t, None)?;
+        Ok(id)
+    }
+
+    // the small copy of an original, behind the kept header, once
+    fn put_small_object(&self, b: &dyn Blobs, content: &str, small: &dyn Fn() -> std::io::Result<Box<dyn Read>>) -> Result<(), String> {
+        let object = name(Library::small(content))?;
+        if b.get_range(&object, 0, kept::HEAD as u64).is_ok_and(|h| kept::head(&h).is_ok()) { return Ok(()); }
+        let (mut hash, mut len) = (blake3::Hasher::new(), 0u64);
+        let mut r = small().map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = r.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 { break; }
+            hash.update(&buf[..n]);
+            len += n as u64;
+        }
+        let head = kept::stored_head(len, hash.finalize().as_bytes());
+        let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(small().map_err(|e| e.to_string())?, len));
+        b.put_reader(&object, &mut body)
+    }
+
+    /// A small copy made later for a track without one (a change of the
+    /// entry: the edit right).
+    pub fn set_small(&mut self, b: &dyn Blobs, track: &str, small: &dyn Fn() -> std::io::Result<Box<dyn Read>>) -> Result<(), String> {
+        Self::writable(b)?;
+        self.may(Action::Edit)?;
+        let mut t = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        self.put_small_object(b, &t.track.original, small)?;
+        t.track.small = Some(t.track.original.clone());
+        self.write_entry(b, t.track, t.trashed)
+    }
+
+    /// Tags (and cover, lyrics flag) changed by someone with the edit right:
+    /// the entry written alone.
+    pub fn edit(&mut self, b: &dyn Blobs, track: &str, f: impl FnOnce(&mut Track)) -> Result<(), String> {
+        Self::writable(b)?;
+        self.may(Action::Edit)?;
+        let e = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        let mut t = e.track.clone();
+        f(&mut t);
+        (t.id, t.original, t.size) = (e.track.id, e.track.original, e.track.size);
+        self.write_entry(b, t, e.trashed)
+    }
+
+    /// Lyrics kept with a track (looked up by someone with the edit right).
+    pub fn set_lyrics(&mut self, b: &dyn Blobs, track: &str, l: StoredLyrics) -> Result<(), String> {
+        Self::writable(b)?;
+        self.may(Action::Edit)?;
+        if l.plain.as_ref().map_or(0, String::len) > tags::MAX_LYRICS { return Err("lyrics too long".into()); }
+        let e = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        Self::put_json(b, &name(Library::lyrics(track))?, &l)?;
+        self.local.lyrics.insert(track.into(), l);
+        if !e.track.lyrics {
+            let mut t = e.track;
+            t.lyrics = true;
+            return self.write_entry(b, t, e.trashed);
+        }
+        self.save()
+    }
+
+    /// What MusicBrainz said of a release or artist, kept in the library.
+    pub fn set_details(&mut self, b: &dyn Blobs, mbid: &str, d: serde_json::Value) -> Result<(), String> {
+        Self::writable(b)?;
+        self.may(Action::Edit)?;
+        Self::put_json(b, &name(Library::looked_up(mbid))?, &d)?;
+        self.local.details.insert(mbid.into(), d);
+        self.save()
+    }
+
+    /// The library's settings (an admin's, as editing is).
+    pub fn set_library_settings(&mut self, b: &dyn Blobs, s: LibrarySettings) -> Result<(), String> {
+        Self::writable(b)?;
+        self.may(Action::Edit)?;
+        Self::put_json(b, Library::settings().as_str(), &s)?;
+        self.local.settings = s;
+        self.save()
+    }
+
+    /// Removing: into Trash (the delete right), kept `TRASH_DAYS`.
+    pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String> {
+        Self::writable(b)?;
+        self.may(Action::Trash)?;
+        let e = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        if e.trashed.is_some() { return Ok(()); }
+        self.write_entry(b, e.track, Some(now))
+    }
+
+    pub fn restore(&mut self, b: &dyn Blobs, track: &str) -> Result<(), String> {
+        Self::writable(b)?;
+        self.may(Action::Restore)?;
+        let e = self.local.tracks.get(track).ok_or("no such track")?.entry.clone();
+        if e.trashed.is_none() { return Ok(()); }
+        self.write_entry(b, e.track, None)
+    }
+
+    /// The freeing pass (as Movies' and Photos'): tracks whose time in Trash
+    /// is up leave the library with their lyrics; an original and its small
+    /// copy go only when, read again from storage, no entry refers to them.
+    /// Owner only in a shared library, as all shared content.
+    pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
+        Self::writable(b)?;
+        if !self.may_free() { return Err("only an owner empties Trash".into()); }
+        let days = i64::from(TRASH_DAYS) * 86_400;
+        let gone: Vec<Track> = self.local.tracks.values().filter(|t| t.entry.trashed.is_some_and(|at| at + days <= now)).map(|t| t.entry.track.clone()).collect();
+        for t in &gone {
+            if t.lyrics { b.delete(&name(Library::lyrics(&t.id))?)?; }
+            b.delete(&name(Library::track(&t.id))?)?;
+            self.local.tracks.remove(&t.id);
+            self.local.lyrics.remove(&t.id);
+        }
+        self.save()?;
+        self.refresh(b, mine, standing)?;
+        for t in &gone {
+            if self.refers(&t.original) { continue; }
+            let small = name(Library::small(&t.original))?;
+            if t.small.is_some() || b.get_range(&small, 0, 1).is_ok() { b.delete(&small)?; }
+            b.delete(&name(Library::original(&t.original))?)?;
+            self.local.prints.retain(|_, c| *c != t.original);
+        }
+        self.save()?;
+        Ok(gone.len())
+    }
+
+    /// A track's stored object for `q` (the original when it has no small
+    /// copy) and the audio's length.
+    pub fn stored(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(String, u64), String> {
+        let t = self.track(track).ok_or("no such track")?;
+        match (q, &t.small) {
+            (Quality::Small, Some(c)) => {
+                let object = name(Library::small(c))?;
+                if let Some(n) = self.small_sizes.lock().unwrap_or_else(|e| e.into_inner()).get(&object) { return Ok((object, *n)); }
+                // its length from its kept header, in its first whole block
+                let first = self.block(b, &object, 0)?;
+                let (_, n) = kept::head(&first)?;
+                self.small_sizes.lock().unwrap_or_else(|e| e.into_inner()).insert(object.clone(), n);
+                Ok((object, n))
+            }
+            _ => Ok((name(Library::original(&t.original))?, t.size)),
+        }
+    }
+
+    // Whole block `i` of a stored object: a part or opening this device
+    // holds, a block read lately, else storage, read whole
+    fn block(&self, b: &dyn Blobs, object: &str, i: u64) -> Result<Arc<Vec<u8>>, String> {
+        let key = block_name(object, i);
+        if let Some(hit) = self.blocks.get(&key) { return Ok(hit); }
+        let p = i * READ / PART;
+        if self.local.downloads.contains_key(object) || self.local.cached.contains_key(object) {
+            if let Some(part) = self.parts.get(&part_name(object, p)) {
+                let s = (i * READ - p * PART) as usize;
+                if s < part.len() {
+                    let got = Arc::new(part[s..(s + READ as usize).min(part.len())].to_vec());
+                    self.blocks.put(&key, got.clone());
+                    return Ok(got);
+                }
+            }
+        }
+        if i == 0 {
+            if let Some(h) = self.parts.get(&opening_name(object)) {
+                let got = Arc::new(h);
+                self.blocks.put(&key, got.clone());
+                return Ok(got);
+            }
+        }
+        let got = Arc::new(b.get_range(object, i * READ, READ)?);
+        self.blocks.put(&key, got.clone());
+        Ok(got)
+    }
+
+    /// Part of a track's audio, at most `MOST_READ` from `start`, and its
+    /// whole length: assembled from whole blocks, decrypted in memory;
+    /// nothing plaintext is written to disk.
+    pub fn track_range(&self, b: &dyn Blobs, track: &str, q: Quality, start: u64, len: u64) -> Result<(Vec<u8>, u64), String> {
+        let (object, total) = self.stored(b, track, q)?;
+        if start >= total { return Err("past the track's end".into()); }
+        let len = len.min(MOST_READ).min(total - start);
+        let (from, to) = (kept::HEAD as u64 + start, kept::HEAD as u64 + start + len);
+        let mut out = Vec::with_capacity(len as usize);
+        for i in from / READ..to.div_ceil(READ) {
+            let blk = self.block(b, &object, i)?;
+            let (s, e) = (from.max(i * READ) - i * READ, to.min((i + 1) * READ) - i * READ);
+            if e as usize > blk.len() { return Err("a block cut short".into()); }
+            out.extend_from_slice(&blk[s as usize..e as usize]);
+        }
+        Ok((out, total))
+    }
+
+    /// The opening block of a track likely next, kept sealed on this
+    /// device under the cache key, so a play starts with no network.
+    pub fn warm(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(), String> {
+        let (object, _) = self.stored(b, track, q)?;
+        if self.parts.has(&opening_name(&object)) { return Ok(()); }
+        let first = self.block(b, &object, 0)?;
+        self.parts.put(&opening_name(&object), &first)
+    }
+
+    fn object_size(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(String, u64), String> {
+        let (object, len) = self.stored(b, track, q)?;
+        Ok((object, kept::HEAD as u64 + len))
+    }
+
+    pub fn downloads(&self) -> &BTreeMap<String, Download> { &self.local.downloads }
+    /// Bytes the downloads take.
+    pub fn downloaded_bytes(&self) -> u64 { self.local.downloads.values().map(|d| d.size).sum() }
+
+    /// Begin keeping a track of an album or playlist (`group`) here, its
+    /// parts fetched with `download_part`; refused past `cap`. The object
+    /// it keeps, to fetch.
+    pub fn download_start(&mut self, b: &dyn Blobs, track: &str, q: Quality, group: &str, now: i64, cap: u64) -> Result<String, String> {
+        let (object, size) = self.object_size(b, track, q)?;
+        if !self.local.downloads.contains_key(&object) && self.downloaded_bytes() + size > cap { return Err("past the downloads' size cap".into()); }
+        // a cached copy becomes a download: it no longer counts in the cache
+        self.local.cached.remove(&object);
+        let d = self.local.downloads.entry(object.clone()).or_insert(Download { object: object.clone(), size, done: false, at: now, groups: BTreeSet::new() });
+        d.groups.insert(group.into());
+        self.save()?;
+        Ok(object)
+    }
+
+    /// Part `i` of a kept object, from storage into this device's cache (a
+    /// part here already is not read again). Whether it was the last.
+    pub fn download_part(&self, b: &dyn Blobs, object: &str, i: u64) -> Result<bool, String> {
+        let size = self.local.downloads.get(object).map(|d| d.size).or_else(|| self.local.cached.get(object).map(|c| c.size)).ok_or("not kept")?;
+        let parts = size.div_ceil(PART);
+        if i >= parts { return Ok(true); }
+        let n = part_name(object, i);
+        if !self.parts.has(&n) {
+            let want = PART.min(size - i * PART);
+            let mut bytes = Vec::with_capacity(want as usize);
+            for blk in (i * PART / READ)..((i * PART + want).div_ceil(READ)) {
+                bytes.extend_from_slice(&b.get_range(object, blk * READ, READ)?);
+            }
+            if bytes.len() as u64 != want { return Err("a part cut short".into()); }
+            self.parts.put(&n, &bytes)?;
+        }
+        Ok(i + 1 == parts)
+    }
+
+    pub fn download_done(&mut self, object: &str) -> Result<(), String> {
+        if let Some(d) = self.local.downloads.get_mut(object) { d.done = true; }
+        self.save()
+    }
+
+    /// An album or playlist no longer downloaded: what no other kept goes.
+    pub fn download_remove(&mut self, group: &str) -> Result<(), String> {
+        let mut gone = Vec::new();
+        for (o, d) in self.local.downloads.iter_mut() {
+            d.groups.remove(group);
+            if d.groups.is_empty() { gone.push((o.clone(), d.size)); }
+        }
+        for (o, size) in gone {
+            self.local.downloads.remove(&o);
+            self.drop_parts(&o, size);
+        }
+        self.save()
+    }
+
+    fn drop_parts(&self, object: &str, size: u64) {
+        if self.local.downloads.contains_key(object) || self.local.cached.contains_key(object) { return; }
+        for i in 0..size.div_ceil(PART) { self.parts.remove(&part_name(object, i)); }
+        for i in 0..size.div_ceil(READ) { self.blocks.forget(&block_name(object, i)); }
+    }
+
+    pub fn cached(&self) -> &BTreeMap<String, Cached> { &self.local.cached }
+    /// Bytes the smart cache takes (downloads not counted).
+    pub fn cached_bytes(&self) -> u64 { self.local.cached.values().map(|c| c.size).sum() }
+
+    /// Keep a track in the smart cache, within `cap`: room is made from the
+    /// least recently played first, never from a download. A Jamendo track
+    /// is kept only while in the queue, and not at all outside it. Whether
+    /// it is kept; its parts come with `download_part`.
+    pub fn cache_start(&mut self, b: &dyn Blobs, track: &str, q: Quality, now: i64, cap: u64, ask: CacheAsk) -> Result<Option<String>, String> {
+        if ask.jamendo && !ask.in_queue { return Ok(None); }
+        let (object, size) = self.object_size(b, track, q)?;
+        if self.local.downloads.contains_key(&object) { return Ok(Some(object)); }
+        if let Some(c) = self.local.cached.get_mut(&object) {
+            c.tracks.insert(track.into());
+            c.queue_only &= ask.jamendo;
+            self.save()?;
+            return Ok(Some(object));
+        }
+        if size > cap { return Ok(None); }
+        self.cache_room(cap - size)?;
+        self.local.cached.insert(object.clone(), Cached { size, played: now, tracks: [track.to_string()].into(), queue_only: ask.jamendo });
+        self.save()?;
+        Ok(Some(object))
+    }
+
+    /// Down to `cap`: the least recently played go first (ties by name).
+    pub fn cache_room(&mut self, cap: u64) -> Result<(), String> {
+        let mut order: Vec<(i64, String)> = self.local.cached.iter().map(|(o, c)| (c.played, o.clone())).collect();
+        order.sort();
+        for (_, o) in order {
+            if self.cached_bytes() <= cap { break; }
+            if let Some(c) = self.local.cached.remove(&o) { self.drop_parts(&o, c.size); }
+        }
+        self.save()
+    }
+
+    /// A track played now: its cached copies are the last to go.
+    pub fn cache_played(&mut self, track: &str, now: i64) -> Result<(), String> {
+        for c in self.local.cached.values_mut().filter(|c| c.tracks.contains(track)) { c.played = c.played.max(now); }
+        self.save()
+    }
+
+    /// The queue changed: what was kept only for it and is out of it goes.
+    pub fn cache_queue(&mut self, queue: &[TrackRef]) -> Result<(), String> {
+        let ids: BTreeSet<&str> = queue.iter().filter(|r| r.space == self.space).map(|r| r.id.as_str()).collect();
+        let gone: Vec<(String, u64)> = self.local.cached.iter().filter(|(_, c)| c.queue_only && !c.tracks.iter().any(|t| ids.contains(t.as_str()))).map(|(o, c)| (o.clone(), c.size)).collect();
+        for (o, size) in gone {
+            self.local.cached.remove(&o);
+            self.drop_parts(&o, size);
+        }
+        self.save()
+    }
+
+    /// The device locked out or removed (T15): every download, cached part
+    /// and opening goes, and the cache key with them, so a copy of a part
+    /// taken before never opens again.
+    pub fn drop_cache(&mut self) -> Result<(), String> {
+        if let Ok(rd) = std::fs::read_dir(&self.parts_dir) {
+            for e in rd.flatten() { let _ = std::fs::remove_file(e.path()); }
+        }
+        let fresh = commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?;
+        self.parts = Disk::new(&self.parts_dir, fresh)?;
+        self.blocks = Memory::new(64 << 20);
+        self.local.downloads.clear();
+        self.local.cached.clear();
+        self.save()
+    }
+
+    pub fn playlists(&self) -> impl Iterator<Item = &Playlist> { self.local.own.playlists.values().filter(|p| !p.deleted) }
+    pub fn marks(&self, space: &str) -> Option<&Marks> { self.local.own.marks.get(space) }
+    pub fn queue(&self) -> Option<&Queue> { self.local.own.queue.as_ref() }
+    pub fn settings(&self) -> &Settings { &self.local.own.settings }
+    /// Every line of the person's history this device knows, oldest first.
+    pub fn history(&self) -> Vec<Play> {
+        self.local.own.history.values().fold(Vec::new(), |acc, v| history::merge(&acc, v))
+    }
+
+    /// A new, empty playlist (stored with `save_playlist`).
+    pub fn new_playlist(name: &str, now: i64) -> Result<Playlist, String> {
+        Ok(Playlist { id: random_id()?, name: name.into(), picture: None, tracks: Vec::new(), changed: now, deleted: false })
+    }
+
+    /// A playlist into the person's own storage, merged with what another
+    /// device stored there (the later wins).
+    pub fn save_playlist(&mut self, mine: &Mine, p: Playlist) -> Result<(), String> {
+        if !p.valid() { return Err("not a playlist".into()); }
+        let n = Personal::playlist(&p.id).ok_or("not a playlist")?;
+        let merged = match mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Playlist>(&b).ok()) { Some(there) => p.merge(&there), None => p };
+        Self::put_json(mine.0, n.as_str(), &merged)?;
+        let here = match self.local.own.playlists.get(&merged.id) { Some(h) => h.merge(&merged), None => merged };
+        self.local.own.playlists.insert(here.id.clone(), here);
+        self.save()
+    }
+
+    /// A star or rating on a track, album or artist of this library.
+    pub fn mark(&mut self, mine: &Mine, item: &Item, star: bool, rating: Option<u8>, now: i64) -> Result<(), String> {
+        let mut m = Marks::default();
+        m.items.insert(item.key(), Mark { star, rating, at: now });
+        if !m.valid() { return Err("not a mark".into()); }
+        let n = Personal::marks(&self.space).ok_or("not a space")?;
+        let there = mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Marks>(&b).ok()).unwrap_or_default();
+        let here = self.local.own.marks.get(&self.space).cloned().unwrap_or_default();
+        let merged = here.merge(&there).merge(&m);
+        Self::put_json(mine.0, n.as_str(), &merged)?;
+        self.local.own.marks.insert(self.space.clone(), merged);
+        self.save()
+    }
+
+    /// A play on this device: a line in its own month's object when it
+    /// counts (history::counts) and history is not paused. Whether it did.
+    pub fn played(&mut self, mine: &Mine, device: &str, track: &str, at: i64, secs: u32) -> Result<bool, String> {
+        let len = self.track(track).ok_or("no such track")?.length_s();
+        if self.local.own.settings.history_paused || !history::counts(len, secs) { return Ok(false); }
+        let n = Personal::history(device, &history::month(at)).ok_or("not a device")?;
+        let line = Play { at, track: TrackRef::new(&self.space, track), secs, device: device.into() };
+        let there = mine.0.get(n.as_str()).ok().and_then(|b| history::decode(&b)).unwrap_or_default();
+        let here = self.local.own.history.get(n.as_str()).cloned().unwrap_or_default();
+        let merged = history::merge(&history::merge(&here, &there), &[line]);
+        if merged.len() > history::MAX_LINES { return Err("this month's history is full".into()); }
+        mine.0.put(n.as_str(), &history::encode(&merged))?;
+        self.local.own.history.insert(n.as_str().into(), merged);
+        self.save()?;
+        Ok(true)
+    }
+
+    /// The queue, for another device to carry on (the later wins).
+    pub fn set_queue(&mut self, mine: &Mine, q: Queue) -> Result<(), String> {
+        if !q.valid() { return Err("not a queue".into()); }
+        let n = Personal::queue();
+        let merged = match mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Queue>(&b).ok()) { Some(there) => q.merge(&there), None => q };
+        Self::put_json(mine.0, n.as_str(), &merged)?;
+        self.local.own.queue = Some(match &self.local.own.queue { Some(h) => h.merge(&merged), None => merged });
+        self.save()
+    }
+
+    pub fn set_settings(&mut self, mine: &Mine, s: Settings) -> Result<(), String> {
+        let n = Personal::settings();
+        let merged = match mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Settings>(&b).ok()) { Some(there) => s.merge(&there), None => s };
+        Self::put_json(mine.0, n.as_str(), &merged)?;
+        self.local.own.settings = self.local.own.settings.merge(&merged);
+        self.save()
+    }
+}

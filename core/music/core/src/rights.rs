@@ -7,8 +7,12 @@
 //!
 //! Every device folds a track's signed versions by the same rule: a
 //! version is taken only from a writer who held the right its change needs
-//! at the record position the version names; anything else is ignored and
-//! named (proofs/model/Music/Rights.lean).
+//! both at the record position the version names and at the position the
+//! record had when storage took the version in, the named position never
+//! after that one nor before the last version taken. So a writer whose
+//! right was taken away cannot name an old position to be believed: the
+//! position storage recorded at ingest is not theirs to pick. Anything else
+//! is ignored and named (proofs/model/Music/Rights.lean).
 use crate::access::Rung;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -116,11 +120,14 @@ pub fn actions(prev: Option<bool>, trashed: bool) -> Vec<Action> {
 }
 
 /// One signed version of an entry: who wrote it, the record position it
-/// names, whether it puts the entry in Trash, and its body.
+/// names, the record position storage had when it took the version in
+/// (its ordering receipt, never the writer's claim), whether it puts the
+/// entry in Trash, and its body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version<T> {
     pub writer: String,
     pub position: u64,
+    pub ingested: u64,
     pub trashed: bool,
     pub body: T,
 }
@@ -132,6 +139,9 @@ pub struct Ignored {
     pub writer: String,
     pub position: u64,
     pub action: Action,
+    /// the named position was after the ingest one, or before the last
+    /// version taken
+    pub misplaced: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,13 +161,19 @@ pub fn fold<T: Clone>(lib: &crate::access::Library, versions: &[Version<T>], sta
         let refused = match lib {
             crate::access::Library::Personal(owner) => (v.writer != *owner).then(|| acts[0]),
             crate::access::Library::Shared(_) => {
-                let s = standing(&v.writer, v.position);
-                acts.iter().copied().find(|a| !may(*a, &v.writer, &s))
+                let floor = current.as_ref().map_or(0, |c| c.position);
+                if v.position > v.ingested || v.position < floor {
+                    ignored.push(Ignored { writer: v.writer.clone(), position: v.position, action: acts[0], misplaced: true });
+                    continue;
+                }
+                let named = standing(&v.writer, v.position);
+                let then = standing(&v.writer, v.ingested);
+                acts.iter().copied().find(|a| !may(*a, &v.writer, &named) || !may(*a, &v.writer, &then))
             }
         };
         match refused {
             None => current = Some(v.clone()),
-            Some(action) => ignored.push(Ignored { writer: v.writer.clone(), position: v.position, action }),
+            Some(action) => ignored.push(Ignored { writer: v.writer.clone(), position: v.position, action, misplaced: false }),
         }
     }
     Folded { current, ignored }
@@ -202,7 +218,7 @@ mod tests {
             "admin" => st(Role::Admin, Rung::Write, &r),
             _ => st(Role::Member, Rung::Write, &r),
         };
-        let v = |w: &str, p: u64, t: bool, b: &str| Version { writer: w.into(), position: p, trashed: t, body: b.to_string() };
+        let v = |w: &str, p: u64, t: bool, b: &str| Version { writer: w.into(), position: p, ingested: p, trashed: t, body: b.to_string() };
         let f = fold(&lib, &[v("mem", 1, false, "a"), v("mem", 2, false, "b"), v("admin", 3, false, "c"), v("mem", 4, true, "c")], who);
         assert_eq!(f.current.unwrap().body, "c");
         assert_eq!(f.ignored.iter().map(|i| (i.writer.as_str(), i.action)).collect::<Vec<_>>(), vec![("mem", Action::Edit), ("mem", Action::Trash)]);

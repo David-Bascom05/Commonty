@@ -24,6 +24,8 @@ import Music
 #print axioms Music.Rights.fold_taken_wrote
 #print axioms Music.Rights.no_write_no_change
 #print axioms Music.Rights.guest_no_change
+#print axioms Music.Rights.revoked_at_ingest_no_change
+#print axioms Music.Rights.misplaced_no_change
 #print axioms Music.Rights.managers_may
 #print axioms Music.Rights.default_member
 #print axioms Music.Rights.named_only
