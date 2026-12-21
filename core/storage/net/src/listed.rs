@@ -35,6 +35,9 @@ pub struct Listed {
     book: RwLock<Book>,
     // this box's own key, whose record the book keeps before the list names it
     own: RwLock<Option<Key>>,
+    // the boxes this box's settings name as its peers (offline fleets, tests):
+    // boxes of the fleet as much as the list's
+    peers: RwLock<Vec<Key>>,
     // which owners' names for homes count: those a device of the fleet's
     // owner signed (server.rs, PieceServer::fleet_named_ok); none without it
     names_ok: RwLock<Option<NameCheck>>,
@@ -44,7 +47,7 @@ pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> 
 
 impl Listed {
     pub fn new(boxes: Vec<FleetBox>) -> Listed {
-        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default(), names_ok: RwLock::default() }
+        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default() }
     }
 
     // the list kept at `path`, when it is there and still checks out against
@@ -54,7 +57,7 @@ impl Listed {
         let book = std::fs::read(path.with_file_name(crate::reach::FILE))
             .map(|b| Book::parse(&b, worker_key))
             .unwrap_or_default();
-        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default(), names_ok: RwLock::default() }
+        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default() }
     }
 
     // which names for homes the book keeps (NameCheck)
@@ -75,7 +78,17 @@ impl Listed {
         let h = self.heard.read().unwrap_or_else(|e| e.into_inner());
         let mut keys: Vec<Key> = if fresh(h.1, now()) { h.0.iter().map(|b| b.key).collect() } else { Vec::new() };
         keys.extend(*self.own.read().unwrap_or_else(|e| e.into_inner()));
+        for k in self.peers.read().unwrap_or_else(|e| e.into_inner()).iter() {
+            if !keys.contains(k) {
+                keys.push(*k);
+            }
+        }
         keys
+    }
+
+    // the peers this box's settings name (BoxConfig::peers)
+    pub fn set_peers(&self, keys: Vec<Key>) {
+        *self.peers.write().unwrap_or_else(|e| e.into_inner()) = keys;
     }
 
     // records newer than the book's, from another box: only of boxes the

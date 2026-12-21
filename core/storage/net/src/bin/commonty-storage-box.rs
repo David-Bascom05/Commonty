@@ -186,6 +186,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                 (Some(wk), Some(dir)) => commonty_storage_net::listed::Listed::kept_at(dir.join(commonty_storage_net::listed::FILE), &wk),
                 _ => commonty_storage_net::listed::Listed::default(),
             });
+            listed.set_peers(peers.clone());
             for (d, store) in stores {
                 let Some(store) = store else {
                     servers.push((d, None));
