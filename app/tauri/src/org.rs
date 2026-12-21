@@ -213,6 +213,8 @@ pub(crate) fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value 
         "role": role_of(a, me).map(role_name),
         "grantsOnly": role_of(a, me).is_none(),
         "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
+        // the drive's space folder: written to, or read only (files-drive.md)
+        "filesWrite": rung_level(a, me, &Where::Service(Service::Files)) >= level(Rung::Write),
         "manage": allows(a, me, &Where::Everything, Rung::Manage),
         // the apps hidden in its space, and whether this person may change them
         "hidden": hidden_names(a.org.settings.hidden),

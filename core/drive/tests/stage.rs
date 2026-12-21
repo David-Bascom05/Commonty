@@ -540,3 +540,25 @@ fn threat_ransomware_an_answer_covers_only_what_it_showed() {
     assert_eq!(r.questions.len(), 1);
     assert_eq!(r.questions[0].deletions, 1);
 }
+
+// A space that cannot be reached, or that refuses, never holds up the
+// person's own files: each root commits on its own
+#[test]
+fn a_space_away_never_holds_up_own_files() {
+    let mut store = MemStore::default();
+    store.seed(&Spot::space(ACME, "plan.txt"), b"one");
+    let t = tree_of(&store, Some(Rung::Write), None);
+    let mut s = Stage::new();
+    let a = wrote(&mut store, Target::Store(Spot::space(ACME, "plan.txt")), 1, "two");
+    s.record(&t, a, "editor", T0).unwrap();
+    let b = wrote(&mut store, own("mine.txt"), 2, "mine");
+    s.record(&t, b, "editor", T0).unwrap();
+    store.away.insert(Root::Space(ACME.into()));
+    let r = s.commit(&t, &mut store, T0 + SETTLE);
+    assert_eq!(store.bytes(&Spot::own("mine.txt")), Some(&b"mine"[..]), "own files commit");
+    assert!(r.later.is_some());
+    assert!(s.pending(&Spot::space(ACME, "plan.txt")), "the space's change waits");
+    store.away.clear();
+    s.commit(&t, &mut store, T0 + SETTLE + 1);
+    assert_eq!(store.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"two"[..]));
+}

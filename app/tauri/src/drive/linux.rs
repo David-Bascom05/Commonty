@@ -7,12 +7,16 @@
 //! what changed. No call from the system waits on any of it.
 use super::bookmarks::{self, Places};
 use super::fs::{Backend, Fs, Notice, Res, Snap};
-use super::read::{self, Env, Source};
+use super::read::{self, Env, RangeRead, Source};
 use crate::device::Device;
 use commonty_drive::client::Own;
 use commonty_drive::diff::{diff, Change};
 use commonty_drive::names::System;
-use commonty_drive::store::{Root, StageId};
+use commonty_drive::stage::{Batch, Op};
+use commonty_drive::store::{DriveStore, Listing, Root, Spot, StageId, StoreError};
+use commonty_drive::VersionId;
+use commonty_accounts_worker::content::Namespace;
+use std::collections::HashMap;
 use commonty_drive::tree::{self, Id, Kind, Sources, Tree};
 use commonty_storage::client::Client;
 use fuser::{Errno, INodeNo};
@@ -24,6 +28,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 const FOLDER: &str = "Commonty";
+// how often the spaces' listings are read again while unlocked
+const SPACES_EVERY: Duration = Duration::from_secs(120);
 
 /// Why the folder is not there, for the Files screen to show
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,6 +57,9 @@ pub(crate) struct Linux {
     // the chunks kept before a restart found again once
     found: AtomicBool,
     told: Mutex<Vec<commonty_drive::guard::Question>>,
+    // the spaces as last read, and when
+    spaces: Mutex<Arc<Spaces>>,
+    spaces_read: Mutex<Option<Instant>>,
 }
 
 static LINUX: OnceLock<Arc<Linux>> = OnceLock::new();
@@ -142,23 +151,205 @@ fn tell(app: &AppHandle, n: Notice) {
     }
 }
 
+/// The spaces the person belongs to, as last read on the worker: each
+/// one's Files listing and rung, a reader for each file, and the shared
+/// namespace each file is in
+#[derive(Default)]
+pub(crate) struct Spaces {
+    pub spaces: Vec<tree::Space>,
+    pub readers: HashMap<Spot, Arc<dyn RangeRead>>,
+    pub things: HashMap<Spot, String>,
+}
+
 /// The tree as the drive shows it and each own file's plan, from the
 /// client in hand: the catalog alone
+#[cfg(test)]
 pub(crate) fn snapshot(c: &Client, unlocked: bool) -> Snap {
+    snapshot_with(c, unlocked, &Spaces::default())
+}
+
+/// The same with the spaces as last read
+pub(crate) fn snapshot_with(c: &Client, unlocked: bool, spaces: &Spaces) -> Snap {
     let files = c.list().into_iter().map(commonty_drive::client::file).collect();
     let folders = c.folders().into_iter().map(String::into_bytes).collect();
-    // a space's files and the Photos folder's come with their own steps
-    let tree = tree::build(&Sources { files, folders, ..Default::default() }, System::Linux);
-    let plans = if unlocked {
+    // the Photos folder's files come with their own step
+    let tree = tree::build(&Sources { files, folders, spaces: spaces.spaces.clone(), ..Default::default() }, System::Linux);
+    let (plans, shared) = if unlocked {
         let names: Vec<String> = tree.nodes().filter(|n| n.kind == Kind::File).filter_map(|n| match &n.home {
             tree::Home::Own(p) => String::from_utf8(p.clone()).ok(),
             _ => None,
         }).collect();
-        c.plans_of(names.iter().map(String::as_str))
+        (c.plans_of(names.iter().map(String::as_str)), spaces.readers.clone())
     } else {
         Default::default()
     };
-    Snap { tree: Arc::new(tree), plans, unlocked }
+    Snap { tree: Arc::new(tree), plans, unlocked, shared }
+}
+
+// a shared content error: the edge refusing (a view-only member, a grant
+// taken back) stays on this device marked; anything else is tried again
+fn space_err(e: String) -> StoreError {
+    let refused = ["may only read", "may not", "not allowed", "invalid shared filename", "too many files"];
+    if refused.iter().any(|r| e.contains(r)) {
+        StoreError::Refused(e)
+    } else {
+        StoreError::Later(e)
+    }
+}
+
+/// A space's files committed through its own shared content (and the
+/// person's own side of a move between the two), with the client taken by
+/// each call, never lent to the drive: the space's calls run after the own
+/// files' and stop only each other
+pub(crate) struct SpaceStore<'a> {
+    pub device: &'a Device,
+    pub spaces: &'a Spaces,
+    pub staged: &'a dyn Fn(StageId) -> std::io::Result<Box<dyn std::io::Read>>,
+}
+
+impl SpaceStore<'_> {
+    // the shared namespace a path is in: its own, else the one its top
+    // folder is in, else a new one
+    fn namespace(&self, at: &Spot) -> Result<Namespace, StoreError> {
+        let Root::Space(record) = &at.root else { return Err(StoreError::Refused("not a space".into())) };
+        let top = at.path.split('/').next().unwrap_or_default();
+        let thing = self.spaces.things.get(at).cloned().or_else(|| {
+            self.spaces.things.iter().find(|(s, _)| s.root == at.root && s.path.split('/').next() == Some(top)).map(|(_, t)| t.clone())
+        });
+        let thing = match thing {
+            Some(t) => t,
+            None => hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| StoreError::Later(e.to_string()))?),
+        };
+        Ok(Namespace { record: record.clone(), service: "files".into(), thing })
+    }
+
+    fn with<T>(&self, at: &Spot, writing: bool, f: impl FnOnce(&mut commonty_accounts_keys::content::Content<'_>) -> Result<T, String>) -> Result<T, StoreError> {
+        self.device.with_shared(self.namespace(at)?, writing, f).map_err(space_err)
+    }
+
+    fn bytes(&self, at: &Spot) -> Result<Vec<u8>, StoreError> {
+        match at.root {
+            Root::Own => self.device.with_client(|c| c.get(&at.path).map_err(|e| e.to_string())).map_err(StoreError::Later),
+            Root::Space(_) => self.with(at, false, |c| c.get(&at.path)),
+        }
+    }
+
+    fn put_bytes(&self, at: &Spot, bytes: &[u8]) -> Result<VersionId, StoreError> {
+        match at.root {
+            Root::Own => self.device.with_client_mut(|c| c.put_on(&at.path, bytes, None).map_err(|e| e.to_string())).map_err(StoreError::Later),
+            Root::Space(_) => self.with(at, true, |c| {
+                c.put(&at.path, bytes, crate::device::now())?;
+                c.commit().map(|_| VersionId { device: 0, seq: 0 })
+            }),
+        }
+    }
+}
+
+impl DriveStore for SpaceStore<'_> {
+    fn list(&self, root: &Root) -> Result<Listing, StoreError> {
+        let Root::Space(record) = root else { return Err(StoreError::Later("own files list through the client".into())) };
+        let s = self.spaces.spaces.iter().find(|s| s.record == *record).ok_or_else(|| StoreError::Missing(record.clone()))?;
+        Ok(Listing { files: s.files.clone(), folders: s.folders.clone() })
+    }
+    fn put_on(&mut self, at: &Spot, stage: StageId, _base: Option<VersionId>) -> Result<VersionId, StoreError> {
+        let mut r = (self.staged)(stage).map_err(|e| StoreError::Missing(e.to_string()))?;
+        if at.root == Root::Own {
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut r, &mut bytes).map_err(|e| StoreError::Later(e.to_string()))?;
+            return self.put_bytes(at, &bytes);
+        }
+        // a save that met a newer head is kept as a conflict by the content's own commit
+        self.with(at, true, |c| {
+            c.put_reader(&at.path, &mut r, crate::device::now())?;
+            c.commit().map(|_| VersionId { device: 0, seq: 0 })
+        })
+    }
+    fn rename(&mut self, from: &Spot, to: &Spot, _over: Option<VersionId>) -> Result<VersionId, StoreError> {
+        let (a, b) = (self.namespace(from)?, self.namespace(to)?);
+        if a == b {
+            return self.with(from, true, |c| {
+                let bytes = c.get(&from.path)?;
+                c.put(&to.path, &bytes, crate::device::now())?;
+                c.remove(&from.path)?;
+                c.commit().map(|_| VersionId { device: 0, seq: 0 })
+            });
+        }
+        let v = self.copy(from, to)?;
+        self.delete(from, false)?;
+        Ok(v)
+    }
+    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError> {
+        let inside: Vec<Spot> = self.spaces.things.keys().filter(|s| s.inside(from)).cloned().collect();
+        for s in inside {
+            self.rename(&s, &s.moved(from, to), None)?;
+        }
+        Ok(())
+    }
+    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError> {
+        let bytes = self.bytes(from)?;
+        self.put_bytes(to, &bytes)
+    }
+    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError> {
+        if at.root == Root::Own {
+            return self.device.with_client_mut(|c| if folder { c.delete_folder(&at.path).map(|_| ()) } else { c.delete(&at.path) }.map_err(|e| e.to_string())).map_err(StoreError::Later);
+        }
+        if folder {
+            let inside: Vec<Spot> = self.spaces.things.keys().filter(|s| s.inside(at)).cloned().collect();
+            for s in inside {
+                self.delete(&s, false)?;
+            }
+            return Ok(());
+        }
+        self.with(at, true, |c| {
+            c.remove(&at.path)?;
+            c.commit().map(|_| ())
+        })
+    }
+    // a space keeps no empty folders: one shows while it has files
+    fn make_folder(&mut self, _at: &Spot) -> Result<(), StoreError> {
+        Ok(())
+    }
+    fn restore(&mut self, _at: &Spot, _version: VersionId) -> Result<VersionId, StoreError> {
+        Err(StoreError::Refused("a space's files are restored in the app".into()))
+    }
+}
+
+/// The spaces read again: the organisations the person is in, each one's
+/// Files listing and a reader for each file. On the worker: it asks the
+/// users service and opens each shared namespace
+pub(crate) fn read_spaces(device: &Device) -> Result<Spaces, String> {
+    use commonty_accounts_core::access::{Rung, Service};
+    let orgs = device.org(&commonty_app_core::org::Org::List)?;
+    let mut out = Spaces::default();
+    for o in orgs.as_array().into_iter().flatten().filter(|o| o["error"].is_null()) {
+        let (Some(record), Some(name)) = (o["id"].as_str(), o["title"].as_str()) else { continue };
+        let reaches = o["sections"].as_array().is_some_and(|s| s.iter().any(|x| x == "files"));
+        if !reaches {
+            continue;
+        }
+        let hidden = o["hidden"].as_array().is_some_and(|s| s.iter().any(|x| x == "files"));
+        let rung = if o["filesWrite"] == true { Rung::Write } else { Rung::Read };
+        let mut files = Vec::new();
+        for ns in device.shared_namespaces(record, Service::Files)? {
+            let thing = ns.thing.clone();
+            let got = device.with_shared(ns, false, |content| {
+                let mut got = Vec::new();
+                for e in content.entries() {
+                    let reader = content.range_file(&e.name)?;
+                    got.push((e, reader));
+                }
+                Ok(got)
+            })?;
+            for (e, reader) in got {
+                let spot = Spot::space(record, &e.name);
+                files.push(tree::File { path: e.name.into_bytes(), version: None, size: e.size, time: e.time, conflict: false });
+                out.readers.insert(spot.clone(), Arc::new(reader) as Arc<dyn RangeRead>);
+                out.things.insert(spot, thing.clone());
+            }
+        }
+        out.spaces.push(tree::Space { record: record.into(), name: name.into(), rung, files_hidden: hidden, files, folders: vec![] });
+    }
+    Ok(out)
 }
 
 /// What the kernel is told after a new tree: names gone or new, and the
@@ -316,6 +507,7 @@ impl Linux {
             return;
         }
         self.settle();
+        self.read_spaces(device);
         self.commit(device);
         self.questions();
         self.cache(device);
@@ -356,16 +548,23 @@ impl Linux {
         }
         // nothing waits on the boxes once the client is held
         let waiting = lock(&fs.stage).staged_files().iter().any(|f| fs.scratch(f.1).is_some_and(|s| s.waits_on_boxes()));
+        let spaces = lock(&self.spaces).clone();
+        let mut batch = (due && !waiting).then(|| take(fs, now));
         let done = device.with_client_lent(|client| {
-            if let Some(names) = lock(&self.leftovers).take() {
-                if let Err(e) = client.take_staged_named(&names) {
-                    eprintln!("drive: saves from before not taken in yet: {e}");
-                    *lock(&self.leftovers) = Some(names);
-                }
+            take_leftovers(&self.leftovers, client);
+            if let Some(b) = batch.as_mut() {
+                run_own(fs, b, client);
             }
-            let report = (due && !waiting).then(|| commit_with(fs, client, now));
-            Ok((report, snapshot(client, true)))
+            Ok(())
         });
+        let report = batch.map(|mut b| {
+            if done.is_ok() {
+                let staged = staged_reader(fs);
+                run_spaces(&mut b, &mut SpaceStore { device, spaces: &spaces, staged: &staged });
+            }
+            lock(&fs.stage).finish(b, now)
+        });
+        let done = device.with_client_lent(|client| Ok((report, snapshot_with(client, true, &spaces))));
         let Ok((report, snap)) = done else { return };
         if !self.found.swap(true, Ordering::SeqCst) {
             // the chunks kept before a restart, found by the plans
@@ -392,6 +591,25 @@ impl Linux {
             }
         }
         self.drop_staged(device);
+    }
+
+    // the spaces read again every few minutes while unlocked (a grant taken
+    // back takes its folder and what was kept of it at the next one)
+    fn read_spaces(&self, device: &Device) {
+        if !crate::org::ORGANISATIONS || lock(&self.spaces_read).is_some_and(|t| t.elapsed() < SPACES_EVERY) {
+            return;
+        }
+        *lock(&self.spaces_read) = Some(Instant::now());
+        match read_spaces(device) {
+            Ok(s) => {
+                *lock(&self.spaces) = Arc::new(s);
+                let spaces = lock(&self.spaces).clone();
+                if let Ok(snap) = device.with_client_lent(|c| Ok(snapshot_with(c, true, &spaces))) {
+                    self.take(snap);
+                }
+            }
+            Err(e) => eprintln!("drive: spaces not read: {e}"),
+        }
     }
 
     fn questions(&self) {
@@ -443,17 +661,63 @@ impl Linux {
     }
 }
 
+/// Staged saves from before this sitting (a quit, a crash) taken in, once;
+/// the drive's own from now on are committed by its worker, never here
+pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, client: &mut Client) {
+    let Some(names) = lock(leftovers).take() else { return };
+    if let Err(e) = client.take_staged_named(&names) {
+        eprintln!("drive: saves from before not taken in yet: {e}");
+        *lock(leftovers) = Some(names);
+    }
+}
+
+/// At an unlock, with the drive running: its leftovers taken in. False
+/// when the drive is not running here (its staged saves are all taken)
+pub(crate) fn take_leftovers_now(client: &mut Client) -> bool {
+    let Some(l) = LINUX.get() else { return false };
+    take_leftovers(&l.leftovers, client);
+    true
+}
+
 /// The staged changes that have settled committed through the client in
 /// hand: the calls taken from the stage and settled after, the stage held
 /// only for those two moments, never while storage works
-pub(crate) fn commit_with(fs: &Fs, client: &mut Client, now: u64) -> commonty_drive::stage::Report {
+#[cfg(test)]
+pub(crate) fn commit_with(fs: &Fs, client: &mut Client, spaces: &mut dyn DriveStore, now: u64) -> commonty_drive::stage::Report {
+    let mut batch = take(fs, now);
+    run_own(fs, &mut batch, client);
+    run_spaces(&mut batch, spaces);
+    lock(&fs.stage).finish(batch, now)
+}
+
+/// The settled changes' calls, the stage held only to take them
+pub(crate) fn take(fs: &Fs, now: u64) -> Batch {
     let tree = fs.snap().tree.clone();
-    let mut batch = lock(&fs.stage).take(&tree, now);
+    lock(&fs.stage).take(&tree, now)
+}
+
+// a call touching nothing but the person's own files
+fn own_only(op: &Op) -> bool {
+    op.roots().iter().all(|r| **r == Root::Own)
+}
+
+/// The own files' calls, with the client lent
+pub(crate) fn run_own(fs: &Fs, batch: &mut Batch, client: &mut Client) {
     let staged = |id: StageId| -> std::io::Result<Box<dyn std::io::Read>> {
         fs.scratch(id).map(|s| Box::new(s.reader()) as Box<dyn std::io::Read>).ok_or_else(|| std::io::Error::other("no staged bytes"))
     };
-    batch.run(&mut Own { client, staged: &staged });
-    lock(&fs.stage).finish(batch, now)
+    batch.run_where(&mut Own { client, staged: &staged }, &own_only);
+}
+
+/// Every call touching a space, through its own content: a space that
+/// cannot be reached or refuses stops only its own calls
+pub(crate) fn run_spaces(batch: &mut Batch, spaces: &mut dyn DriveStore) {
+    batch.run_where(spaces, &|op| !own_only(op));
+}
+
+/// The bytes a scratch holds, for a store to read
+pub(crate) fn staged_reader(fs: &Fs) -> impl Fn(StageId) -> std::io::Result<Box<dyn std::io::Read>> + '_ {
+    move |id| fs.scratch(id).map(|s| Box::new(s.reader()) as Box<dyn std::io::Read>).ok_or_else(|| std::io::Error::other("no staged bytes"))
 }
 
 /// Each file closed and not committed yet sealed to the account as a
@@ -539,6 +803,8 @@ pub(crate) fn start(app: &AppHandle) {
         leftovers: Mutex::new(Some(leftovers)),
         found: AtomicBool::new(false),
         told: Mutex::new(Vec::new()),
+        spaces: Mutex::new(Arc::new(Spaces::default())),
+        spaces_read: Mutex::new(None),
     });
     if LINUX.set(l.clone()).is_err() {
         return;
@@ -560,7 +826,8 @@ pub(crate) fn synced(device: &Device, c: &Client) {
     if !l.mounted() && !device.settings().drive {
         return;
     }
-    l.take(snapshot(c, device.session().is_some()));
+    let spaces = lock(&l.spaces).clone();
+    l.take(snapshot_with(c, device.session().is_some(), &spaces));
 }
 
 /// Locked: the plans and their keys go; names stay listed

@@ -3,7 +3,9 @@
 // Tests, and each Threats row Linux touches)
 use super::bookmarks::{self, Places};
 use super::fs::{chrono_like, Backend, Fs, Key, Notice, Res, Snap, KEEP};
-use super::linux::{commit_with, drop_staged, invalidations, keep_staged, snapshot};
+use super::linux::{commit_with, drop_staged, invalidations, keep_staged, snapshot, snapshot_with, Spaces};
+use super::read::RangeRead;
+use commonty_drive::store::{DriveStore, MemStore as SpaceStore, Root, Spot};
 use super::scratch::Scratch;
 use commonty_accounts_core::access::Rung;
 use commonty_drive::cache::{Cache, Room};
@@ -110,6 +112,8 @@ struct World {
     boxes: Vec<Arc<Boxed>>,
     fake: Arc<Fake>,
     fs: Arc<Fs>,
+    // a space's storage, as its shared content would keep it
+    space: SpaceStore,
 }
 
 fn data(n: usize, seed: u64) -> Vec<u8> {
@@ -138,7 +142,7 @@ fn world() -> World {
     let mut fs = Fs::new(&dir.path().join("dev").join("drive"), fake.clone());
     fs.locked_wait = Duration::from_millis(300);
     fs.deadline = Duration::from_secs(5);
-    World { dir, c, boxes, fake, fs: Arc::new(fs) }
+    World { dir, c, boxes, fake, fs: Arc::new(fs), space: SpaceStore::default() }
 }
 
 impl World {
@@ -167,7 +171,7 @@ impl World {
     }
     fn commit(&mut self, after: u64) {
         let now = self.later(after);
-        commit_with(&self.fs, &mut self.c, now);
+        commit_with(&self.fs, &mut self.c, &mut Through { mem: &mut self.space, fs: &self.fs }, now);
         drop_staged(&self.fs, &self.dir.path().join("dev"));
         self.refresh();
     }
@@ -496,7 +500,7 @@ fn space_tree() -> Tree {
 #[test]
 fn threat_view_only_space_refuses_every_write() {
     let w = world();
-    w.fs.swap(Snap { tree: Arc::new(space_tree()), plans: Default::default(), unlocked: true });
+    w.fs.swap(Snap { tree: Arc::new(space_tree()), unlocked: true, ..Default::default() });
     let acme = w.ino(&["Files", "Acme"]);
     let plan = w.ino(&["Files", "Acme", "plan.txt"]);
     let dir = w.ino(&["Files", "Acme", "dir"]);
@@ -641,7 +645,7 @@ fn threat_hostile_names_never_climb_out() {
     let src = Sources { files: vec![file(b"../escape"), file(b"a/../../b"), file(b"x\\y"), file(b"ok.txt"), file(b"./dot")], ..Default::default() };
     let t = tree::build(&src, System::Linux);
     assert!(t.refused >= 4);
-    w.fs.swap(Snap { tree: Arc::new(t), plans: Default::default(), unlocked: true });
+    w.fs.swap(Snap { tree: Arc::new(t), unlocked: true, ..Default::default() });
     assert_eq!(w.names(w.ino(&["Files"])), ["ok.txt"]);
     let files = w.ino(&["Files"]);
     for bad in ["..", ".", "a\\b"] {
@@ -709,7 +713,7 @@ fn speed_listing_10000_files_under_100ms() {
     let w = world();
     let files: Vec<File> = (0..10_000).map(|i| File { path: format!("big/f{i:05}.txt").into_bytes(), version: None, size: 10, time: 1, conflict: false }).collect();
     let t = tree::build(&Sources { files, ..Default::default() }, System::Linux);
-    w.fs.swap(Snap { tree: Arc::new(t), plans: Default::default(), unlocked: true });
+    w.fs.swap(Snap { tree: Arc::new(t), unlocked: true, ..Default::default() });
     let big = w.ino(&["Files", "big"]);
     let began = Instant::now();
     let list = w.fs.readdir(big).unwrap();
@@ -759,6 +763,42 @@ fn a_new_file_while_locked_is_staged_sealed_and_taken_in_after() {
     w.c.take_staged_named(&items).unwrap();
     assert_eq!(w.stored("final.txt").unwrap(), b"written while locked");
     assert!(w.stored("while-locked.txt").is_none());
+}
+
+// A stored file written anew and renamed while locked: the unlock's own
+// pass takes only what was left from before, and the drive commits its
+// save in order with the rename: one file, one history, no conflict
+#[test]
+fn a_stored_file_changed_and_renamed_while_locked_is_one_history() {
+    let mut w = world();
+    w.put_up(&[("draft.txt", b"first")]);
+    let dev = w.dir.path().join("dev");
+    // left by a quit before: taken in by the unlock's pass
+    let mut s = commonty_storage::staging::stage(&dev, "before.txt", None, T0).unwrap();
+    std::io::Write::write_all(&mut s, b"from before").unwrap();
+    let before = s.finish().unwrap();
+    let leftovers = Mutex::new(Some(vec![before]));
+    w.fs.locked();
+    let files = w.ino(&["Files"]);
+    let ino = w.ino(&["Files", "draft.txt"]);
+    let (fh, _) = w.fs.open(ino, WRITE | TRUNC, 0).unwrap();
+    w.fs.write(fh, 0, b"second").unwrap();
+    w.fs.release(fh).unwrap();
+    w.fs.rename(files, OsStr::new("draft.txt"), files, OsStr::new("final.txt"), false, false, 0).unwrap();
+    keep_staged(&w.fs, &dev, T0);
+    // the unlock: the inbox, then only the saves from before
+    w.c.take_inbox_items().unwrap();
+    super::linux::take_leftovers(&leftovers, &mut w.c);
+    assert_eq!(w.stored("before.txt").unwrap(), b"from before");
+    assert!(w.stored("final.txt").is_none(), "the drive's own save waits for its worker");
+    w.fs.swap(snapshot(&w.c, true));
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("final.txt").unwrap(), b"second");
+    assert!(w.stored("draft.txt").is_none());
+    assert!(w.c.list().iter().all(|l| !l.conflict), "no conflict beside itself");
+    let hist = w.c.history("final.txt").unwrap();
+    assert!(hist.iter().any(|h| h.path == "draft.txt"), "one history through the rename");
+    assert!(commonty_storage::staging::items(&dev).unwrap().is_empty(), "its staged save gone once committed");
 }
 
 #[test]
@@ -901,4 +941,152 @@ fn a_real_mount_serves_the_kernel() {
     session.umount_and_join().unwrap();
     w.commit(SETTLE + 1);
     assert_eq!(w.stored("docs/moved.txt").unwrap(), b"written through the kernel");
+}
+
+const ACME: &str = "acacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacac";
+
+// a space's file read by range, as its shared file reads
+struct Fixed(Vec<u8>);
+impl RangeRead for Fixed {
+    fn size(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
+        let end = (at + len).min(self.0.len() as u64) as usize;
+        Ok(self.0[(at as usize).min(end)..end].to_vec())
+    }
+}
+
+impl World {
+    // a commit with Acme still in the tree afterwards
+    fn commit_space(&mut self, after: u64, rung: Rung) {
+        let now = self.later(after);
+        commit_with(&self.fs, &mut self.c, &mut Through { mem: &mut self.space, fs: &self.fs }, now);
+        drop_staged(&self.fs, &self.dir.path().join("dev"));
+        self.with_space(Some(rung));
+    }
+
+    // the tree with Acme at `rung` (None: the grant taken back), from what
+    // its storage holds, each file readable
+    fn with_space(&self, rung: Option<Rung>) -> Vec<(u64, Option<String>)> {
+        let mut spaces = Spaces::default();
+        if let Some(rung) = rung {
+            let l = self.space.list(&Root::Space(ACME.into())).unwrap();
+            for f in &l.files {
+                let spot = Spot::space(ACME, std::str::from_utf8(&f.path).unwrap());
+                let bytes = self.space.bytes(&spot).unwrap().to_vec();
+                spaces.readers.insert(spot.clone(), Arc::new(Fixed(bytes)) as Arc<dyn RangeRead>);
+                spaces.things.insert(spot, "t".into());
+            }
+            spaces.spaces.push(Space { record: ACME.into(), name: "Acme".into(), rung, files_hidden: false, files: l.files, folders: l.folders });
+        }
+        let old = self.fs.swap(snapshot_with(&self.c, true, &spaces));
+        invalidations(&self.fs, &old.tree, &self.fs.snap().tree)
+    }
+}
+
+#[test]
+fn a_space_is_read_and_written_by_its_rung() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Write));
+    assert_eq!(w.names(w.ino(&["Files"])), ["Acme", "mine.txt"]);
+    assert_eq!(w.read_all(&["Files", "Acme", "plan.txt"]).unwrap(), b"the plan");
+    let acme = w.ino(&["Files", "Acme"]);
+    assert_eq!(w.fs.getattr(acme).unwrap().perm, 0o755, "Write: writable");
+    w.write_new(&["Files", "Acme"], "notes.txt", b"from the drive");
+    w.commit_space(SETTLE + 1, Rung::Write);
+    assert_eq!(w.space.bytes(&Spot::space(ACME, "notes.txt")), Some(&b"from the drive"[..]), "committed through the space's own storage");
+    w.with_space(Some(Rung::Write));
+    assert_eq!(w.read_all(&["Files", "Acme", "notes.txt"]).unwrap(), b"from the drive");
+    // locked: nothing of a space is read either
+    w.fs.locked();
+    assert_eq!(w.read_all(&["Files", "Acme", "plan.txt"]), Err(Errno::EACCES));
+}
+
+// The edge refuses (a grant narrowed meanwhile): the change stays on this
+// device, shown, and marked refused; a space away holds up nothing of the
+// person's own
+#[test]
+fn threat_view_only_member_change_stays_local_and_marked() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Write));
+    w.space.refuse.insert(Root::Space(ACME.into()));
+    w.write_new(&["Files", "Acme"], "forced.txt", b"kept here");
+    let now = w.later(SETTLE + 1);
+    let r = commit_with(&w.fs, &mut w.c, &mut Through { mem: &mut w.space, fs: &w.fs }, now);
+    assert!(r.refused.iter().any(|(s, _)| s.path == "forced.txt"), "marked");
+    assert!(w.space.bytes(&Spot::space(ACME, "forced.txt")).is_none());
+    assert_eq!(w.read_all(&["Files", "Acme", "forced.txt"]).unwrap(), b"kept here", "kept on this device");
+    // away: the space waits, own files commit
+    w.space.refuse.clear();
+    w.space.away.insert(Root::Space(ACME.into()));
+    w.write_new(&["Files", "Acme"], "later.txt", b"waits");
+    w.write_new(&["Files"], "own.txt", b"goes");
+    w.commit_space(SETTLE + 1, Rung::Write);
+    assert_eq!(w.stored("own.txt").unwrap(), b"goes");
+    assert!(w.space.bytes(&Spot::space(ACME, "later.txt")).is_none());
+    w.space.away.clear();
+    w.commit_space(SETTLE + 1, Rung::Write);
+    assert_eq!(w.space.bytes(&Spot::space(ACME, "later.txt")), Some(&b"waits"[..]));
+}
+
+// A grant taken back: at the next reading of the spaces the folder goes,
+// the kernel is told, and what was kept of its files leaves the device
+#[test]
+fn threat_grant_taken_back_removes_the_folder_and_what_was_kept() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Read));
+    let files = w.ino(&["Files"]);
+    w.read_all(&["Files", "Acme", "plan.txt"]).unwrap();
+    let id = commonty_drive::tree::Id::space(ACME, b"plan.txt", false);
+    assert!(w.fake.cache.lock().unwrap().is_kept(&id));
+    let inv = w.with_space(None);
+    assert!(inv.contains(&(files, Some("Acme".into()))), "the kernel forgets the folder");
+    assert_eq!(w.names(files), ["mine.txt"]);
+    let gone = w.fake.cache.lock().unwrap().arrived(&w.fs.snap().tree).drop;
+    assert!(gone.contains(&id), "its kept bytes leave the device");
+}
+
+// the space's storage taking a staged file's bytes from the drive's scratch
+struct Through<'a> {
+    mem: &'a mut SpaceStore,
+    fs: &'a Fs,
+}
+
+impl DriveStore for Through<'_> {
+    fn list(&self, root: &Root) -> Result<commonty_drive::store::Listing, commonty_drive::store::StoreError> {
+        self.mem.list(root)
+    }
+    fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<commonty_drive::VersionId>) -> Result<commonty_drive::VersionId, commonty_drive::store::StoreError> {
+        let mut bytes = Vec::new();
+        if let Some(s) = self.fs.scratch(stage) {
+            std::io::Read::read_to_end(&mut s.reader(), &mut bytes).unwrap();
+            self.mem.stages.insert(stage, bytes);
+        }
+        self.mem.put_on(at, stage, base)
+    }
+    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<commonty_drive::VersionId>) -> Result<commonty_drive::VersionId, commonty_drive::store::StoreError> {
+        self.mem.rename(from, to, over)
+    }
+    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), commonty_drive::store::StoreError> {
+        self.mem.rename_folder(from, to)
+    }
+    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<commonty_drive::VersionId, commonty_drive::store::StoreError> {
+        self.mem.copy(from, to)
+    }
+    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), commonty_drive::store::StoreError> {
+        self.mem.delete(at, folder)
+    }
+    fn make_folder(&mut self, at: &Spot) -> Result<(), commonty_drive::store::StoreError> {
+        self.mem.make_folder(at)
+    }
+    fn restore(&mut self, at: &Spot, version: commonty_drive::VersionId) -> Result<commonty_drive::VersionId, commonty_drive::store::StoreError> {
+        self.mem.restore(at, version)
+    }
 }
