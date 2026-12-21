@@ -413,6 +413,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-music-core" = rec {
+      packageId = "commonty-music-core";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-music-core";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-network" = rec {
       packageId = "commonty-network";
       build = internal.buildRustCrateWithFeatures {
@@ -6788,6 +6798,31 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-music-core" = rec {
+        crateName = "commonty-music-core";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/music/core; };
+        libName = "commonty_music_core";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
           }
         ];
 
