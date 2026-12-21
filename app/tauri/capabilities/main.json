@@ -32,6 +32,7 @@
     "allow-apps",
     "allow-games",
     "allow-network",
-    "allow-computers"
+    "allow-computers",
+    "allow-projects"
   ]
 }

@@ -483,6 +483,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-projects" = rec {
+      packageId = "commonty-projects";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-projects";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-provenance" = rec {
       packageId = "commonty-provenance";
       build = internal.buildRustCrateWithFeatures {
@@ -4919,6 +4929,10 @@ rec {
             packageId = "commonty-photos-store";
           }
           {
+            name = "commonty-projects";
+            packageId = "commonty-projects";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -7256,6 +7270,35 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-projects" = rec {
+        crateName = "commonty-projects";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/projects; };
+        libName = "commonty_projects";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
           }
         ];
 
