@@ -393,6 +393,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-monty-bench" = rec {
+      packageId = "commonty-monty-bench";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty-bench";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-monty-score" = rec {
+      packageId = "commonty-monty-score";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty-score";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-movies-convert" = rec {
       packageId = "commonty-movies-convert";
       build = internal.buildRustCrateWithFeatures {
@@ -6759,6 +6779,56 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-monty-bench" = rec {
+        crateName = "commonty-monty-bench";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "monty-bench";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./tests/monty/bench; };
+        dependencies = [
+          {
+            name = "commonty-monty-score";
+            packageId = "commonty-monty-score";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-monty-score" = rec {
+        crateName = "commonty-monty-score";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "monty-score";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./tests/monty; };
+        libName = "commonty_monty_score";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 

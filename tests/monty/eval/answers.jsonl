@@ -1,0 +1,76 @@
+{"id": "say-001", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "hi", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-002", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "hello monty", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-003", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "thanks", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-004", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "thank you, that worked", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-005", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "ok", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-006", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "good morning", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-007", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "never mind", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-008", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "cool", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-009", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "that is all", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-010", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "bye", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-011", "registry": "fixture:files+git+settings@v3", "state": "screen:files-taxes", "message": "which folder am i in", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-012", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "what is on this screen", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-013", "registry": "fixture:files+git+settings@v3", "state": "screen:files-taxes", "message": "how many items are in this folder", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-014", "registry": "fixture:files+git+settings@v3", "state": "screen:settings", "message": "what page is this", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-015", "registry": "fixture:files+git+settings@v3", "state": "screen:photos", "message": "which app is open", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-016", "registry": "fixture:files+git+settings@v3", "state": "screen:git-repos", "message": "how many repositories do i have", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-017", "registry": "fixture:files+git+settings@v3", "state": "screen:mail-inbox", "message": "how many unread mails", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-018", "registry": "fixture:files+git+settings@v3", "state": "screen:files-select", "message": "what is selected", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-019", "registry": "fixture:files+git+settings@v3", "state": "screen:photos", "message": "how many photos are in the library", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-020", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "what am i looking at", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-021", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "what can you do", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-022", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "who are you", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-023", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "are you listening", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-024", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "what is your name", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-025", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "can you hear me", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-026", "registry": "fixture:files+git+settings@v3", "state": "screen:files-trash", "message": "how many are in the trash", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-027", "registry": "fixture:files+git+settings@v3", "state": "screen:files-taxes", "message": "what is this folder called", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-028", "registry": "fixture:files+git+settings@v3", "state": "screen:photos-album", "message": "which album is open", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-029", "registry": "fixture:files+git+settings@v3", "state": "screen:movies", "message": "how many movies", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "say-030", "registry": "fixture:files+git+settings@v3", "state": "screen:music", "message": "what is playing", "expect": {"k": "say"}, "tags": ["say"]}
+{"id": "hand-001", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "summarise my taxes 2026 folder", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-002", "registry": "fixture:files+git+settings@v3", "state": "screen:mail-inbox", "message": "write an email to Sam saying the meeting is fine", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-003", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "why is my build failing", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-004", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "explain how end to end encryption works in commonty", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-005", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "find the acme invoice in my files and add up the totals", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-006", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "compare my 2025 and 2026 taxes", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-007", "registry": "fixture:files+git+settings@v3", "state": "screen:mail-inbox", "message": "draft a reply to the mail about the parcel", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-008", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "what does this repository do", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-009", "registry": "fixture:files+git+settings@v3", "state": "screen:photos", "message": "organise my photos into sensible albums", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-010", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "which of my files are duplicates", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-011", "registry": "fixture:files+git+settings@v3", "state": "screen:mail-inbox", "message": "translate this mail to german", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-012", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "write a commit message for my changes", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-013", "registry": "fixture:files+git+settings@v3", "state": "screen:mail-inbox", "message": "plan my week from my mail", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-014", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "what changed in the last release of commonty", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-015", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "is my storage going to run out this year", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-016", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "tidy up my downloads", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-017", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "tell me a joke about folders", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-018", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "what is the capital of france", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-019", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "how does a bloom filter work", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-020", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "write a poem about my cat", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-021", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "find every receipt over 100 euros", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-022", "registry": "fixture:files+git+settings@v3", "state": "screen:mail-inbox", "message": "which mails need an answer", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-023", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "review the latest pull request", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-024", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "explain this error: connection refused", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-025", "registry": "fixture:files+git+settings@v3", "state": "screen:mail-inbox", "message": "sort my inbox by importance", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-026", "registry": "fixture:files+git+settings@v3", "state": "screen:photos-album", "message": "describe the photo i have selected", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-027", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "what is in my holiday folder, in a sentence each", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-028", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "write a readme for this repository", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-029", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "convert my notes to a todo list", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-030", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "how much did i spend on insurance last year", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-031", "registry": "fixture:files+git+settings@v3", "state": "screen:photos", "message": "give me ideas for the kids album title", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-032", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "summarise the issues in commonty", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-033", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "what's the weather like", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-034", "registry": "fixture:files+git+settings@v3", "state": "screen:settings", "message": "is there a cheaper way to store my photos", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-035", "registry": "fixture:files+git+settings@v3", "state": "screen:settings", "message": "help me decide which box to buy", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-036", "registry": "fixture:files+git+settings@v3", "state": "screen:mail-inbox", "message": "find me all mails from Acme and list the amounts", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-037", "registry": "fixture:files+git+settings@v3", "state": "screen:git-commonty", "message": "rewrite this description to be shorter", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-038", "registry": "fixture:files+git+settings@v3", "state": "screen:home", "message": "why is it slow today", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-039", "registry": "fixture:files+git+settings@v3", "state": "screen:settings", "message": "which devices haven't backed up lately and why", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "hand-040", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "think hard about how to restructure my work folder", "expect": {"k": "hand"}, "tags": ["hand"]}
+{"id": "ctx-001", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "no, the other one", "expect": {"k": "go", "p": "files.folder", "i": "folder:Taxes 2025", "alt": {"p": "files.folder", "i": "folder:Taxes 2026"}}, "tags": ["navigation", "two-fit", "context"], "history": [{"role": "member", "text": "open the taxes folder"}, {"role": "monty", "text": "[opened Taxes 2026]"}]}
+{"id": "ctx-002", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "and the sharing for it", "expect": {"k": "go", "p": "files.sharing", "i": "folder:Holiday 2025"}, "tags": ["navigation", "context"], "history": [{"role": "member", "text": "open holiday"}, {"role": "monty", "text": "[opened Holiday 2025]"}]}
+{"id": "ctx-003", "registry": "fixture:files+git+settings@v3", "state": "screen:git-repos", "message": "now the issues there", "expect": {"k": "go", "p": "git.issues", "i": "repo:website"}, "tags": ["navigation", "context"], "history": [{"role": "member", "text": "open the website repo"}, {"role": "monty", "text": "[opened website]"}]}
+{"id": "ctx-004", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "do the same for the invoices", "expect": {"k": "do", "a": "files.move", "x": ["folder:Invoices", "folder:Work"]}, "tags": ["action", "context"], "history": [{"role": "member", "text": "move receipts into work"}, {"role": "monty", "text": "[moved Receipts into Work]"}]}
+{"id": "ctx-005", "registry": "fixture:files+git+settings@v3", "state": "screen:files-home", "message": "yes please", "expect": {"k": "run", "r": "files.share-folder"}, "tags": ["routine", "context"], "history": [{"role": "member", "text": "how do i share a folder"}, {"role": "monty", "text": "I can walk you through it. Want that?"}]}
+{"id": "ctx-006", "registry": "fixture:files+git+settings@v3", "state": "screen:files-taxes", "message": "thanks, and what was that folder called again", "expect": {"k": "say"}, "tags": ["say", "context"], "history": [{"role": "member", "text": "open taxes 2026"}, {"role": "monty", "text": "[opened Taxes 2026]"}]}

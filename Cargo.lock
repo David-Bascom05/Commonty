@@ -1848,6 +1848,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-monty-bench"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-score",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-monty-score"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-movies-convert"
 version = "0.1.0"
 dependencies = [

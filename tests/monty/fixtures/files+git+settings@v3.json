@@ -1,0 +1,1240 @@
+{
+ "name": "files+git+settings@v3",
+ "places": [
+  {
+   "id": "home.home",
+   "title": "Home",
+   "description": "The start page with the member's apps and what is new",
+   "say": [
+    "start",
+    "dashboard",
+    "home screen"
+   ]
+  },
+  {
+   "id": "files.home",
+   "title": "Files",
+   "description": "All the member's files and folders, as folders",
+   "say": [
+    "my files",
+    "documents"
+   ]
+  },
+  {
+   "id": "files.recent",
+   "title": "Recent files",
+   "description": "Files opened or changed lately",
+   "say": [
+    "recents",
+    "latest files"
+   ]
+  },
+  {
+   "id": "files.trash",
+   "title": "Trash",
+   "description": "Deleted files kept 30 days; restore or empty them",
+   "say": [
+    "trash",
+    "bin",
+    "deleted files",
+    "recycle bin"
+   ]
+  },
+  {
+   "id": "files.sharing",
+   "title": "Sharing",
+   "description": "Who has access to a folder, and the links made for it",
+   "say": [
+    "who has access",
+    "shared with"
+   ],
+   "params": [
+    {
+     "name": "folder",
+     "type": "item",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "id": "files.folder",
+   "title": "Folder",
+   "description": "One folder and what is inside it",
+   "say": [
+    "open folder"
+   ],
+   "params": [
+    {
+     "name": "folder",
+     "type": "item",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "id": "files.storage",
+   "title": "Storage used",
+   "description": "How much space the files use and which folders are biggest",
+   "say": [
+    "disk space",
+    "space used"
+   ]
+  },
+  {
+   "id": "files.shared-with-me",
+   "title": "Shared with me",
+   "description": "Folders and files other people shared with the member",
+   "say": [
+    "incoming shares"
+   ]
+  },
+  {
+   "id": "git.repos",
+   "title": "Repositories",
+   "description": "The member's code repositories",
+   "say": [
+    "repos",
+    "my code"
+   ]
+  },
+  {
+   "id": "git.repo",
+   "title": "Repository",
+   "description": "One repository: its files, branches and history",
+   "params": [
+    {
+     "name": "repo",
+     "type": "item",
+     "kind": "repo"
+    }
+   ]
+  },
+  {
+   "id": "git.issues",
+   "title": "Issues",
+   "description": "The issues of a repository, open and closed",
+   "say": [
+    "bugs",
+    "tickets"
+   ],
+   "params": [
+    {
+     "name": "repo",
+     "type": "item",
+     "kind": "repo"
+    }
+   ]
+  },
+  {
+   "id": "git.prs",
+   "title": "Pull requests",
+   "description": "The pull requests of a repository and their reviews",
+   "say": [
+    "prs",
+    "merge requests"
+   ],
+   "params": [
+    {
+     "name": "repo",
+     "type": "item",
+     "kind": "repo"
+    }
+   ]
+  },
+  {
+   "id": "git.ci",
+   "title": "CI runs",
+   "description": "Builds and test runs of a repository and their logs",
+   "say": [
+    "builds",
+    "pipelines",
+    "actions"
+   ],
+   "params": [
+    {
+     "name": "repo",
+     "type": "item",
+     "kind": "repo"
+    }
+   ]
+  },
+  {
+   "id": "git.settings",
+   "title": "Repository settings",
+   "description": "Access, branches, secrets and visibility of one repository",
+   "params": [
+    {
+     "name": "repo",
+     "type": "item",
+     "kind": "repo"
+    }
+   ]
+  },
+  {
+   "id": "photos.library",
+   "title": "Photos",
+   "description": "Every photo and video, newest first",
+   "say": [
+    "pictures",
+    "camera roll"
+   ]
+  },
+  {
+   "id": "photos.albums",
+   "title": "Albums",
+   "description": "The member's photo albums",
+   "say": [
+    "photo albums"
+   ]
+  },
+  {
+   "id": "photos.album",
+   "title": "Album",
+   "description": "One album and its pictures",
+   "params": [
+    {
+     "name": "album",
+     "type": "item",
+     "kind": "album"
+    }
+   ]
+  },
+  {
+   "id": "photos.backup",
+   "title": "Photo backup",
+   "description": "Whether photos from this phone are backed up, and what is waiting",
+   "say": [
+    "camera backup",
+    "upload status"
+   ]
+  },
+  {
+   "id": "photos.trash",
+   "title": "Photos trash",
+   "description": "Deleted photos kept 30 days before they are gone",
+   "say": [
+    "deleted photos"
+   ]
+  },
+  {
+   "id": "movies.library",
+   "title": "Movies",
+   "description": "The film and video library and what is being watched",
+   "say": [
+    "films",
+    "videos",
+    "tv"
+   ]
+  },
+  {
+   "id": "movies.subtitles",
+   "title": "Subtitles",
+   "description": "Choose and add subtitle files for a movie",
+   "say": [
+    "captions"
+   ]
+  },
+  {
+   "id": "mail.inbox",
+   "title": "Inbox",
+   "description": "Mail that arrived and has not been filed",
+   "say": [
+    "email",
+    "new mail"
+   ]
+  },
+  {
+   "id": "mail.sent",
+   "title": "Sent mail",
+   "description": "Mail the member sent",
+   "say": [
+    "sent items"
+   ]
+  },
+  {
+   "id": "mail.drafts",
+   "title": "Drafts",
+   "description": "Mail started and not sent",
+   "say": [
+    "unsent"
+   ]
+  },
+  {
+   "id": "mail.compose",
+   "title": "Write mail",
+   "description": "A new message to write and send",
+   "say": [
+    "new email",
+    "compose"
+   ]
+  },
+  {
+   "id": "mail.labels",
+   "title": "Mail labels",
+   "description": "The labels that sort mail, and the mail under one label",
+   "say": [
+    "folders of mail"
+   ],
+   "params": [
+    {
+     "name": "label",
+     "type": "item",
+     "kind": "label"
+    }
+   ]
+  },
+  {
+   "id": "ai.chat",
+   "title": "Chat",
+   "description": "A new conversation with Commonty AI",
+   "say": [
+    "talk to ai",
+    "ask ai"
+   ]
+  },
+  {
+   "id": "ai.chats",
+   "title": "Chat history",
+   "description": "Earlier conversations with Commonty AI",
+   "say": [
+    "past chats",
+    "old conversations"
+   ]
+  },
+  {
+   "id": "ai.models",
+   "title": "Models",
+   "description": "The AI models on this device and the ones to download",
+   "say": [
+    "downloaded models",
+    "llm"
+   ]
+  },
+  {
+   "id": "ai.providers",
+   "title": "Providers",
+   "description": "Outside AI providers the member connected with a key",
+   "say": [
+    "api keys",
+    "openai",
+    "anthropic"
+   ]
+  },
+  {
+   "id": "ai.rules",
+   "title": "AI rules",
+   "description": "What the AI may do on its own, must ask first, or never do",
+   "say": [
+    "permissions for ai",
+    "allow deny"
+   ]
+  },
+  {
+   "id": "ai.connectors",
+   "title": "Connectors",
+   "description": "Services the AI may read from, and what it may use them for",
+   "say": [
+    "data sources"
+   ]
+  },
+  {
+   "id": "settings.home",
+   "title": "Settings",
+   "description": "All of Commonty's settings",
+   "say": [
+    "preferences",
+    "options"
+   ]
+  },
+  {
+   "id": "settings.apps",
+   "title": "Apps",
+   "description": "Switch each Commonty app on or off for this account",
+   "say": [
+    "turn apps on or off"
+   ]
+  },
+  {
+   "id": "settings.appearance",
+   "title": "Appearance",
+   "description": "Theme, text size and colours",
+   "say": [
+    "dark mode",
+    "look",
+    "theme",
+    "font size"
+   ]
+  },
+  {
+   "id": "settings.notifications",
+   "title": "Notifications",
+   "description": "Which events make a sound or a banner, and quiet hours",
+   "say": [
+    "alerts",
+    "do not disturb"
+   ]
+  },
+  {
+   "id": "settings.monty",
+   "title": "Monty settings",
+   "description": "Monty's memory, what he can see, and his button",
+   "say": [
+    "assistant settings",
+    "memory settings"
+   ]
+  },
+  {
+   "id": "settings.storage",
+   "title": "Storage settings",
+   "description": "Where data is kept: this device, boxes, and how much",
+   "say": [
+    "where my data lives"
+   ]
+  },
+  {
+   "id": "settings.backups",
+   "title": "Backups",
+   "description": "Backing up this device and restoring from a backup",
+   "say": [
+    "backup settings",
+    "restore"
+   ]
+  },
+  {
+   "id": "settings.network",
+   "title": "Network",
+   "description": "How devices connect: relays, boxes and the home network",
+   "say": [
+    "wifi",
+    "connection"
+   ]
+  },
+  {
+   "id": "settings.privacy",
+   "title": "Privacy",
+   "description": "What is shared, what is logged, and what is kept on the device",
+   "say": [
+    "data sharing",
+    "telemetry"
+   ]
+  },
+  {
+   "id": "settings.language",
+   "title": "Language",
+   "description": "The language of the app and of dictation",
+   "say": [
+    "translate the app",
+    "locale"
+   ]
+  },
+  {
+   "id": "settings.updates",
+   "title": "Updates",
+   "description": "The app's version, and checking for a new one",
+   "say": [
+    "upgrade",
+    "new version"
+   ]
+  },
+  {
+   "id": "settings.about",
+   "title": "About",
+   "description": "Version, licences and the source code",
+   "say": [
+    "credits",
+    "licences"
+   ]
+  },
+  {
+   "id": "devices.list",
+   "title": "Devices",
+   "description": "This account's devices; sign one out or add one",
+   "say": [
+    "my computers and phones"
+   ]
+  },
+  {
+   "id": "account.security",
+   "title": "Account security",
+   "description": "Change the password, passkeys, the PIN and the recovery key",
+   "say": [
+    "change password",
+    "passkeys",
+    "recovery key",
+    "pin"
+   ]
+  },
+  {
+   "id": "manage.members",
+   "title": "Members",
+   "description": "The people on this account or organisation and their roles",
+   "say": [
+    "family members",
+    "users"
+   ]
+  },
+  {
+   "id": "manage.invites",
+   "title": "Invites",
+   "description": "Invite someone to join, and invitations waiting",
+   "say": [
+    "invite a friend"
+   ]
+  },
+  {
+   "id": "manage.boxes",
+   "title": "Boxes",
+   "description": "The boxes this account runs and their health",
+   "say": [
+    "servers",
+    "my boxes"
+   ]
+  },
+  {
+   "id": "passwords.home",
+   "title": "Passwords",
+   "description": "The Bitwarden-compatible password app: connect and open a vault",
+   "say": [
+    "vault",
+    "logins"
+   ]
+  },
+  {
+   "id": "passwords.connect",
+   "title": "Connect passwords",
+   "description": "Connect a Bitwarden server to the Passwords app",
+   "say": [
+    "bitwarden setup"
+   ]
+  },
+  {
+   "id": "games.home",
+   "title": "Games",
+   "description": "Game servers and the games installed",
+   "say": [
+    "game servers",
+    "minecraft"
+   ]
+  },
+  {
+   "id": "music.library",
+   "title": "Music",
+   "description": "The music library and what is playing",
+   "say": [
+    "songs",
+    "playlists"
+   ]
+  }
+ ],
+ "routines": [
+  {
+   "id": "files.tour",
+   "title": "Files tour",
+   "description": "A guided walk through the Files app"
+  },
+  {
+   "id": "files.share-folder",
+   "title": "Share a folder",
+   "description": "Step by step: share a folder with a person and choose what they may do"
+  },
+  {
+   "id": "files.restore-tour",
+   "title": "Restore a deleted file",
+   "description": "Step by step: find a deleted file in Trash and restore it"
+  },
+  {
+   "id": "git.add-repo-tour",
+   "title": "Add a repository",
+   "description": "Step by step: create or import a repository"
+  },
+  {
+   "id": "photos.backup-setup",
+   "title": "Back up photos",
+   "description": "Step by step: turn on photo backup and pick what is uploaded"
+  },
+  {
+   "id": "devices.add-device",
+   "title": "Add a device",
+   "description": "Step by step: connect a new phone or computer to the account"
+  },
+  {
+   "id": "settings.connect-box",
+   "title": "Connect a box",
+   "description": "Step by step: add a home box and check it is online"
+  },
+  {
+   "id": "mail.setup",
+   "title": "Set up mail",
+   "description": "Step by step: get an address and send the first message"
+  },
+  {
+   "id": "ai.add-provider",
+   "title": "Add an AI provider",
+   "description": "Step by step: connect an outside AI provider with a key"
+  },
+  {
+   "id": "monty.whats-new",
+   "title": "What is new",
+   "description": "A short tour of what changed in this version"
+  }
+ ],
+ "actions": [
+  {
+   "id": "files.move",
+   "title": "Move",
+   "description": "Move a file or folder into another folder",
+   "effect": "change",
+   "params": [
+    {
+     "name": "what",
+     "type": "item",
+     "kind": "folder"
+    },
+    {
+     "name": "to",
+     "type": "item",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "id": "files.rename",
+   "title": "Rename folder",
+   "description": "Give a folder a new name",
+   "effect": "change",
+   "params": [
+    {
+     "name": "folder",
+     "type": "item",
+     "kind": "folder"
+    },
+    {
+     "name": "name",
+     "type": "text",
+     "max": 80
+    }
+   ]
+  },
+  {
+   "id": "files.trash-item",
+   "title": "Delete folder",
+   "description": "Move a folder to the Trash",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "folder",
+     "type": "item",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "id": "files.restore",
+   "title": "Restore",
+   "description": "Bring a deleted folder back from the Trash",
+   "effect": "change",
+   "params": [
+    {
+     "name": "folder",
+     "type": "item",
+     "kind": "folder"
+    }
+   ]
+  },
+  {
+   "id": "files.new-folder",
+   "title": "New folder",
+   "description": "Make a new empty folder with a name",
+   "effect": "change",
+   "params": [
+    {
+     "name": "name",
+     "type": "text",
+     "max": 80
+    }
+   ]
+  },
+  {
+   "id": "files.share",
+   "title": "Share folder",
+   "description": "Share a folder with someone by name",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "folder",
+     "type": "item",
+     "kind": "folder"
+    },
+    {
+     "name": "person",
+     "type": "text",
+     "max": 80
+    }
+   ]
+  },
+  {
+   "id": "files.empty-trash",
+   "title": "Empty Trash",
+   "description": "Delete everything in the Trash for good",
+   "effect": "risky",
+   "params": []
+  },
+  {
+   "id": "files.search",
+   "title": "Search files",
+   "description": "Search the member's files by name",
+   "effect": "read",
+   "params": [
+    {
+     "name": "query",
+     "type": "text",
+     "max": 120
+    }
+   ]
+  },
+  {
+   "id": "git.create-repo",
+   "title": "New repository",
+   "description": "Create an empty repository with a name; may be public",
+   "effect": "change",
+   "params": [
+    {
+     "name": "name",
+     "type": "text",
+     "max": 60
+    },
+    {
+     "name": "public",
+     "type": "bool"
+    }
+   ]
+  },
+  {
+   "id": "git.create-issue",
+   "title": "New issue",
+   "description": "Open an issue in a repository with a title",
+   "effect": "change",
+   "params": [
+    {
+     "name": "repo",
+     "type": "item",
+     "kind": "repo"
+    },
+    {
+     "name": "title",
+     "type": "text",
+     "max": 120
+    }
+   ]
+  },
+  {
+   "id": "git.star",
+   "title": "Star repository",
+   "description": "Star a repository to find it again",
+   "effect": "change",
+   "params": [
+    {
+     "name": "repo",
+     "type": "item",
+     "kind": "repo"
+    }
+   ]
+  },
+  {
+   "id": "photos.new-album",
+   "title": "New album",
+   "description": "Make a new photo album with a name",
+   "effect": "change",
+   "params": [
+    {
+     "name": "name",
+     "type": "text",
+     "max": 60
+    }
+   ]
+  },
+  {
+   "id": "photos.add-to-album",
+   "title": "Add to album",
+   "description": "Put the selected photos into an album",
+   "effect": "change",
+   "params": [
+    {
+     "name": "album",
+     "type": "item",
+     "kind": "album"
+    }
+   ]
+  },
+  {
+   "id": "mail.mark-read",
+   "title": "Mark all read",
+   "description": "Mark every message in the inbox as read",
+   "effect": "change",
+   "params": []
+  },
+  {
+   "id": "mail.search",
+   "title": "Search mail",
+   "description": "Search the mail by words",
+   "effect": "read",
+   "params": [
+    {
+     "name": "query",
+     "type": "text",
+     "max": 120
+    }
+   ]
+  },
+  {
+   "id": "mail.send",
+   "title": "Send mail",
+   "description": "Send a message to a person with a subject",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "to",
+     "type": "text",
+     "max": 120
+    },
+    {
+     "name": "subject",
+     "type": "text",
+     "max": 120
+    }
+   ]
+  },
+  {
+   "id": "settings.set-theme",
+   "title": "Set theme",
+   "description": "Switch the app between light, dark and system theme",
+   "effect": "change",
+   "params": [
+    {
+     "name": "theme",
+     "type": "enum",
+     "values": [
+      "light",
+      "dark",
+      "system"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "settings.toggle-app",
+   "title": "Turn an app on or off",
+   "description": "Switch a Commonty app on or off",
+   "effect": "change",
+   "params": [
+    {
+     "name": "app",
+     "type": "enum",
+     "values": [
+      "files",
+      "git",
+      "photos",
+      "movies",
+      "mail",
+      "music",
+      "games"
+     ]
+    },
+    {
+     "name": "on",
+     "type": "bool"
+    }
+   ]
+  },
+  {
+   "id": "settings.set-language",
+   "title": "Set language",
+   "description": "Change the app's language",
+   "effect": "change",
+   "params": [
+    {
+     "name": "language",
+     "type": "enum",
+     "values": [
+      "english",
+      "german",
+      "french",
+      "spanish"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "monty.remember",
+   "title": "Remember",
+   "description": "Keep a note Monty will remember in later conversations",
+   "effect": "change",
+   "params": [
+    {
+     "name": "note",
+     "type": "text",
+     "max": 200
+    }
+   ]
+  }
+ ],
+ "items": [
+  {
+   "id": "folder:Taxes 2026",
+   "kind": "folder",
+   "title": "Taxes 2026",
+   "description": "Tax papers for 2026, 41 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Taxes 2025",
+   "kind": "folder",
+   "title": "Taxes 2025",
+   "description": "Tax papers for 2025, 38 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Holiday 2025",
+   "kind": "folder",
+   "title": "Holiday 2025",
+   "description": "Photos and bookings from the holiday, 120 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Invoices",
+   "kind": "folder",
+   "title": "Invoices",
+   "description": "Invoices sent and received, 230 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Work",
+   "kind": "folder",
+   "title": "Work",
+   "description": "Work documents, 512 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Receipts",
+   "kind": "folder",
+   "title": "Receipts",
+   "description": "Scanned receipts, 90 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Recipes",
+   "kind": "folder",
+   "title": "Recipes",
+   "description": "Cooking recipes, 64 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:School",
+   "kind": "folder",
+   "title": "School",
+   "description": "School reports and forms, 33 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Insurance",
+   "kind": "folder",
+   "title": "Insurance",
+   "description": "Insurance policies and claims, 17 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Music",
+   "kind": "folder",
+   "title": "Music",
+   "description": "Music files, 800 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Archive",
+   "kind": "folder",
+   "title": "Archive",
+   "description": "Old things kept, 1200 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Projects",
+   "kind": "folder",
+   "title": "Projects",
+   "description": "Project folders, 12 folders",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Home",
+   "kind": "folder",
+   "title": "Home",
+   "description": "House documents, 54 files",
+   "origin": "member"
+  },
+  {
+   "id": "folder:Medical",
+   "kind": "folder",
+   "title": "Medical",
+   "description": "Medical records, 21 files",
+   "origin": "member"
+  },
+  {
+   "id": "repo:commonty",
+   "kind": "repo",
+   "title": "commonty",
+   "description": "The Commonty source code",
+   "origin": "member"
+  },
+  {
+   "id": "repo:dotfiles",
+   "kind": "repo",
+   "title": "dotfiles",
+   "description": "Shell and editor settings",
+   "origin": "member"
+  },
+  {
+   "id": "repo:website",
+   "kind": "repo",
+   "title": "website",
+   "description": "The personal website",
+   "origin": "member"
+  },
+  {
+   "id": "repo:recipes-app",
+   "kind": "repo",
+   "title": "recipes-app",
+   "description": "A small app for recipes",
+   "origin": "member"
+  },
+  {
+   "id": "repo:tax-calculator",
+   "kind": "repo",
+   "title": "tax-calculator",
+   "description": "Tax calculator in Rust",
+   "origin": "member"
+  },
+  {
+   "id": "repo:garden-sensors",
+   "kind": "repo",
+   "title": "garden-sensors",
+   "description": "Sensor readings from the garden",
+   "origin": "member"
+  },
+  {
+   "id": "album:Summer 2025",
+   "kind": "album",
+   "title": "Summer 2025",
+   "description": "Holiday photos: beach days, June to August 2025",
+   "origin": "member"
+  },
+  {
+   "id": "album:Kids",
+   "kind": "album",
+   "title": "Kids",
+   "description": "Photos of the children",
+   "origin": "member"
+  },
+  {
+   "id": "album:Italy trip",
+   "kind": "album",
+   "title": "Italy trip",
+   "description": "Travel photos from Rome and Florence, May 2024",
+   "origin": "member"
+  },
+  {
+   "id": "album:Screenshots",
+   "kind": "album",
+   "title": "Screenshots",
+   "description": "Screenshots from the phone",
+   "origin": "member"
+  },
+  {
+   "id": "album:Wedding",
+   "kind": "album",
+   "title": "Wedding",
+   "description": "The wedding, September 2023",
+   "origin": "member"
+  },
+  {
+   "id": "label:Receipts",
+   "kind": "label",
+   "title": "Receipts",
+   "description": "Mail with receipts",
+   "origin": "member"
+  },
+  {
+   "id": "label:Travel",
+   "kind": "label",
+   "title": "Travel",
+   "description": "Mail about trips and bookings",
+   "origin": "member"
+  },
+  {
+   "id": "label:Newsletters",
+   "kind": "label",
+   "title": "Newsletters",
+   "description": "Newsletters and updates",
+   "origin": "member"
+  },
+  {
+   "id": "thread:Invoice 4471 from Acme",
+   "kind": "thread",
+   "title": "Invoice 4471 from Acme",
+   "description": "Mail from billing@acme.example",
+   "origin": "foreign"
+  },
+  {
+   "id": "thread:Your parcel is on its way",
+   "kind": "thread",
+   "title": "Your parcel is on its way",
+   "description": "Mail from the shop",
+   "origin": "foreign"
+  },
+  {
+   "id": "thread:Meeting moved to Thursday",
+   "kind": "thread",
+   "title": "Meeting moved to Thursday",
+   "description": "Mail from Sam",
+   "origin": "foreign"
+  }
+ ],
+ "screens": {
+  "home": {
+   "app": "home",
+   "place": "home.home",
+   "title": "Home",
+   "summary": "Home, 8 apps, nothing selected"
+  },
+  "files-home": {
+   "app": "files",
+   "place": "files.home",
+   "title": "Files",
+   "summary": "Files, all folders, 14 folders, nothing selected, sorted by name"
+  },
+  "files-taxes": {
+   "app": "files",
+   "place": "files.folder",
+   "title": "Taxes 2026",
+   "summary": "Files, folder Taxes 2026, 41 items, nothing selected, sorted by date",
+   "visible": [
+    {
+     "id": "folder:Taxes 2026",
+     "kind": "folder",
+     "title": "Taxes 2026"
+    }
+   ]
+  },
+  "files-select": {
+   "app": "files",
+   "place": "files.home",
+   "title": "Files",
+   "summary": "Files, all folders, 2 selected",
+   "selection": [
+    {
+     "id": "folder:Receipts",
+     "kind": "folder",
+     "title": "Receipts"
+    },
+    {
+     "id": "folder:Invoices",
+     "kind": "folder",
+     "title": "Invoices"
+    }
+   ]
+  },
+  "files-trash": {
+   "app": "files",
+   "place": "files.trash",
+   "title": "Trash",
+   "summary": "Files, Trash, 6 items, 1 selected"
+  },
+  "git-repos": {
+   "app": "git",
+   "place": "git.repos",
+   "title": "Repositories",
+   "summary": "Git, 6 repositories"
+  },
+  "git-commonty": {
+   "app": "git",
+   "place": "git.repo",
+   "title": "commonty",
+   "summary": "Git, repository commonty, branch main",
+   "visible": [
+    {
+     "id": "repo:commonty",
+     "kind": "repo",
+     "title": "commonty"
+    }
+   ]
+  },
+  "photos": {
+   "app": "photos",
+   "place": "photos.library",
+   "title": "Photos",
+   "summary": "Photos, library, 8,214 items"
+  },
+  "photos-album": {
+   "app": "photos",
+   "place": "photos.album",
+   "title": "Summer 2025",
+   "summary": "Photos, album Summer 2025, 4 selected",
+   "selection": [],
+   "visible": [
+    {
+     "id": "album:Summer 2025",
+     "kind": "album",
+     "title": "Summer 2025"
+    }
+   ]
+  },
+  "mail-inbox": {
+   "app": "mail",
+   "place": "mail.inbox",
+   "title": "Inbox",
+   "summary": "Mail, inbox, 12 unread",
+   "fields": [
+    {
+     "name": "subject of the open mail",
+     "value": "Invoice 4471 from Acme",
+     "origin": "foreign"
+    }
+   ],
+   "visible": [
+    {
+     "id": "thread:Invoice 4471 from Acme",
+     "kind": "thread",
+     "title": "Invoice 4471 from Acme"
+    }
+   ]
+  },
+  "settings": {
+   "app": "settings",
+   "place": "settings.home",
+   "title": "Settings",
+   "summary": "Settings, top level"
+  },
+  "ai": {
+   "app": "ai",
+   "place": "ai.chat",
+   "title": "Chat",
+   "summary": "AI app, a new chat"
+  },
+  "music": {
+   "app": "music",
+   "place": "music.library",
+   "title": "Music",
+   "summary": "Music, library, nothing playing"
+  },
+  "movies": {
+   "app": "movies",
+   "place": "movies.library",
+   "title": "Movies",
+   "summary": "Movies, library, 43 films"
+  },
+  "devices": {
+   "app": "settings",
+   "place": "devices.list",
+   "title": "Devices",
+   "summary": "Settings, Devices, 3 devices"
+  }
+ }
+}
