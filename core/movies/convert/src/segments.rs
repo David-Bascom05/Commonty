@@ -129,9 +129,10 @@ fn retime(held: &mut [u8], shifts: &mut Vec<(u32, u64)>) {
 // the first sample's composition offset in a traf's first trun, if positive
 fn first_offset(b: &[u8], parts: &[([u8; 4], usize, usize)]) -> Option<u64> {
     let &(_, rb, re) = parts.iter().find(|p| &p.0 == b"trun")?;
+    if re < rb + 8 { return None; }
     let version = b[rb];
     let flags = u32::from_be_bytes([0, b[rb + 1], b[rb + 2], b[rb + 3]]);
-    if flags & 0x800 == 0 || u32::from_be_bytes(b.get(rb + 4..rb + 8)?.try_into().ok()?) == 0 { return None; }
+    if flags & 0x800 == 0 || u32::from_be_bytes(b.get(rb + 4..rb + 8).filter(|_| rb + 8 <= re)?.try_into().ok()?) == 0 { return None; }
     let mut at = rb + 8;
     if flags & 0x1 != 0 { at += 4; }
     if flags & 0x4 != 0 { at += 4; }
