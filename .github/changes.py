@@ -7,11 +7,16 @@
 #   changes.py <base-rev|""> <head-rev>
 # With CHANGES_TREE=true (the merge queue's runs) the change is what differs
 # between the two trees: a queue commit is built on an earlier one, not on main.
+# A pull request in the merge queue (its `queue` label, read from the API when
+# the run starts) says queued=true: its own run leaves Windows, the Macs and
+# the bundles to the queue's run of it (docs/design/ci.md, Merge queue).
+import json
 import os
 import re
 import subprocess
 import sys
 import tomllib
+import urllib.request
 
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -65,7 +70,7 @@ def closure(names):
 # the crates app.yml builds and tests, and what they read from outside their
 # own folders (include_str!, the web pages, the mail Worker the e2e test runs)
 APP = closure(["commonty-app-core", "commonty-app-keystore", "commonty-app-authn", "commonty-agent",
-               "commonty-app", "commonty", "commonty-git", "commonty-git-testing"])
+               "commonty-app", "commonty", "commonty-git", "commonty-git-testing", "commonty-loopback"])
 # the window's crate is built for Android too (app.yml, android), and its
 # own folder: the web pages are embedded in it
 ANDROID = closure(["commonty-app-keystore", "commonty-app-core", "commonty-app-authn", "commonty-app"])
@@ -254,6 +259,31 @@ def main_push(env):
     return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch") and env.get("GITHUB_REF") == "refs/heads/main"
 
 
+QUEUE_LABEL = "queue"
+
+
+def queued(env, labels_of):
+    """A pull request's own run while the queue holds it: the label as the
+    API has it now (the event's payload has the labels of when it fired)"""
+    if env.get("GITHUB_EVENT_NAME") != "pull_request" or not env.get("PR_NUMBER"):
+        return False
+    return QUEUE_LABEL in labels_of(env["PR_NUMBER"])
+
+
+def api_labels(number):
+    """The pull request's labels from GitHub's API; on any failure none, so
+    the run tests everything"""
+    url = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{os.environ['GITHUB_REPOSITORY']}/pulls/{number}"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ.get('GH_TOKEN', '')}",
+                                               "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return [label["name"] for label in json.load(r).get("labels", [])]
+    except (OSError, ValueError, KeyError) as e:
+        print(f"labels of #{number} not read ({e}): everything runs", file=sys.stderr)
+        return []
+
+
 def plan(files, reasons_of):
     """name -> bool for every output; files None runs everything"""
     out = {}
@@ -284,6 +314,7 @@ def main():
         return reasons
 
     out = plan(files, reasons_of)
+    out["queued"] = queued(os.environ, api_labels)
     lines = [f"{k}={'true' if v else 'false'}" for k, v in out.items()]
     print(f"{len(files) if files is not None else 'all'} files changed", file=sys.stderr)
     for f, why in reasons[:20]:
