@@ -393,6 +393,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-monty-docs" = rec {
+      packageId = "commonty-monty-docs";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty-docs";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-movies-convert" = rec {
       packageId = "commonty-movies-convert";
       build = internal.buildRustCrateWithFeatures {
@@ -6785,6 +6795,46 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-monty-docs" = rec {
+        crateName = "commonty-monty-docs";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-monty-docs-bundle";
+            path = "src/bin/commonty-monty-docs-bundle.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/monty/docs; };
+        libName = "commonty_monty_docs";
+        dependencies = [
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 
