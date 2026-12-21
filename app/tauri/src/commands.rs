@@ -618,6 +618,7 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.movies_import_picked(picked, show)
         }
         // files dropped on the window (lib.rs keeps their paths)
+        #[cfg(not(target_os = "android"))]
         Some("importDropped") => device.movies_import_dropped(),
         // converting on this computer (movies_convert.rs)
         Some("convert") => device.movie_convert(&app, &action),

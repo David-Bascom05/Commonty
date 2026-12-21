@@ -259,10 +259,22 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: The key store and the logic, for Android
-        run: >-
-          cargo clippy --target aarch64-linux-android
-          -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
+      # the window's crate too, as app/android.nix's lint build checks it: an
+      # app change that did not build for Android merged once (movies.rs,
+      # movies_import_picked, 2026-12-19). The runner's own NDK compiles the
+      # C the crates carry
+      - name: The app, its key store and its logic, for Android
+        run: |
+          ndk=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}
+          tc=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
+          export CC_aarch64_linux_android=$tc/aarch64-linux-android28-clang CXX_aarch64_linux_android=$tc/aarch64-linux-android28-clang++
+          export AR_aarch64_linux_android=$tc/llvm-ar CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$tc/aarch64-linux-android28-clang
+          export ANDROID_NDK_HOME=$ndk ANDROID_NDK_ROOT=$ndk
+          export WRY_ANDROID_PACKAGE=org.commonty.app TAURI_ANDROID_PACKAGE_UNESCAPED=org.commonty.app WRY_ANDROID_LIBRARY=commonty_app
+          mkdir -p "$RUNNER_TEMP/project/app" "$RUNNER_TEMP/kotlin"
+          export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
+          cargo clippy --no-deps --target aarch64-linux-android --lib \
+            -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn -- -D warnings
 
   # only from a tree tested here or proven by an earlier run; a pull request
   # that changes the packaging bundles Linux's for linux-clean
