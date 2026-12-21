@@ -265,7 +265,9 @@ and `ACCOUNT_ID`.
 puts the brake on when any counter (Worker or object requests, GB-s, rows
 read or written, KV reads or writes) passes 70% of its daily limit: it
 writes `slow` (when slow mode ends, the next 00:00 UTC) into the controller's
-routes KV namespace (the alerts Worker's `CONTROL` binding), once a day. The
+routes KV namespace (the alerts Worker's `CONTROL` binding, which `commonty
+alerts deploy` binds to the namespace titled `commonty-controller-routes`),
+once a day. The
 controller's five-minute watchdog reads it (288 KV reads a day) and hands it
 to the object on its internal path; the object keeps it in memory and one
 row. Until midnight:

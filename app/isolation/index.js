@@ -31,6 +31,7 @@ const allowed = new Set([
   "games",
   "network",
   "computers",
+  "crash",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

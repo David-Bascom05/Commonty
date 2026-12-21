@@ -10,6 +10,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # a draft runs nothing; marking it ready starts the full run
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       base:
@@ -30,6 +32,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      # a draft is never checked, so its gate never passes: drafts run
+      # nothing, and marking one ready starts the full run
+      - name: Not a draft
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+        run: |
+          if [ "$DRAFT" = true ]; then
+            echo "::error title=draft::a draft pull request is not checked: mark it ready for review to run CI"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

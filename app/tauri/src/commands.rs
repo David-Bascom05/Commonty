@@ -138,9 +138,19 @@ pub fn set_setting(
     crate::frametest::verdict(&name, &value);
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
+    if name.starts_with("crash") {
+        crate::crash::set(&settings);
+    }
     // one budget for Photos' and Movies' recent pictures, the map's tiles and Git's copies
     if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); }
     Ok(settings)
+}
+
+/// Crash reports (docs/design/app.md, Crash reports): the next waiting, to
+/// show as it would go, and Send, Don't send or Always send
+#[tauri::command(async)]
+pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    crate::crash::command(&device, &action)
 }
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
@@ -390,17 +400,17 @@ pub fn agent(
         Do::Service { name, on } => {
             device.activity();
             agent.set_service(&app, &name, on)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
         Do::Level { key, service, level } => {
             device.activity();
             agent.set_level(&app, &key, &service, &level)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
         Do::Stop { key } => {
             device.activity();
             agent.stop(&app, &key)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
     }
 }
@@ -618,6 +628,7 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.movies_import_picked(picked, show)
         }
         // files dropped on the window (lib.rs keeps their paths)
+        #[cfg(not(target_os = "android"))]
         Some("importDropped") => device.movies_import_dropped(),
         // converting on this computer (movies_convert.rs)
         Some("convert") => device.movie_convert(&app, &action),

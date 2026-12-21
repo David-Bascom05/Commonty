@@ -268,6 +268,7 @@ impl Device {
             (inner.lock.is_unlocked(), inner.settings.clone())
         };
         let (holding, joining) = self.pending_view();
+        let crash_waiting = crate::crash::waiting(&settings);
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -292,6 +293,7 @@ impl Device {
             uploads: if unlocked { UPLOADS.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
+            crash_waiting,
         }
     }
 
@@ -396,6 +398,7 @@ impl Device {
             crate::photos::keep_keys(&self.dir, c, epoch);
             crate::plans::at_unlock(&self.dir, c, epoch);
             crate::movies::keep_keys(&self.dir, c, epoch);
+            crate::computers::keep_key(&self.dir, c, epoch);
         }
         drop(inner);
         // the sitting known at once: reads that never wait go by it
@@ -855,6 +858,7 @@ impl Device {
             self.views.forget();
             crate::photos::forget_keys(&self.dir);
             crate::movies::forget_keys(&self.dir);
+            crate::computers::forget_key(&self.dir);
             crate::plans::forget(&self.dir);
             self.feed.stop();
             self.privnet.stop();
@@ -874,6 +878,7 @@ impl Device {
         self.views.forget();
         // where Photos' and Movies' files are, with their keys: gone with the lock
         crate::plans::forget(&self.dir);
+        crate::computers::forget_key(&self.dir);
         let epoch = inner.lock.epoch();
         self.seen_session.store(0, Ordering::SeqCst);
         drop(inner);
@@ -1212,6 +1217,8 @@ impl Device {
     /// (accounts.md, Closing an account): every file as it is now, its mail
     /// and photos included, each under its own path. Only while closed
     /// (require_closed): reading is all it does. Returns the folder and how many files.
+    // Android has no folder picker for it yet (commands.rs)
+    #[cfg(not(target_os = "android"))]
     pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String> {
         self.require_closed()?;
         let username = self.bound().map(|b| b.username).unwrap_or_else(|| "account".into());
@@ -1327,7 +1334,7 @@ impl Device {
         self.change_settings(|s| s.services = on)
     }
 
-    fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+    pub(crate) fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         change(&mut next);

@@ -1,7 +1,8 @@
 # Every box evaluates: each fleet/boxes/<name>.json's system, its toplevel's
 # derivation instantiated and nothing built (a fleet.json block no option
-# takes, a module that does not evaluate). Runs when a Nix file, the fleet or
-# the os changed (.github/changes.py); "os-required" reports for the whole run
+# takes, a module that does not evaluate). Runs on a pull request when a Nix
+# file, the fleet or the os changed (.github/changes.py) and on every push to
+# main; "os-required" reports for the whole run
 name: os
 # the merge queue's runs carry their base in their name, which the queue
 # checks (.github/queue.py); every other run keeps GitHub's own name
@@ -11,6 +12,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # a draft runs nothing; marking it ready starts the full run
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       base:
@@ -30,6 +33,7 @@ concurrency:
 
 jobs:
   changes:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     outputs:
       boxes: ${{ steps.changes.outputs.boxes }}
@@ -41,23 +45,42 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          # a pull request's own changes, or a merge queue run's against the
+          # main it is built on; main, tags and other dispatches run everything
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'workflow_dispatch' && inputs.base || '' }}
           # the queue's runs: what differs from main's tree (.github/queue.py)
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-        run: python3 .github/changes.py "$BASE" "$HEAD"
+        run: python3 -B .github/changes.py "$BASE" "$HEAD"
 
   os-required:
     if: always()
     needs: [changes, boxes]
     runs-on: ubuntu-24.04
     steps:
+      # a draft is never checked, so its gate never passes: drafts run
+      # nothing, and marking one ready starts the full run
+      - name: Not a draft
+        env:
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+        run: |
+          if [ "$DRAFT" = true ]; then
+            echo "::error title=draft::a draft pull request is not checked: mark it ready for review to run CI"
+            exit 1
+          fi
+      # a skipped job passes on a pull request (changes.py found nothing for
+      # it), never on main, which runs everything
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          MAIN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         run: |
           echo "changes, boxes: $RESULTS"
           for r in $RESULTS; do
-            case $r in success|skipped) ;; *) exit 1 ;; esac
+            case $r in
+              success) ;;
+              skipped) if [ "$MAIN" = true ]; then echo "::error title=main is red::a job was skipped on main"; exit 1; fi ;;
+              *) exit 1 ;;
+            esac
           done
 
   boxes:

@@ -54,6 +54,11 @@
       default = null;
       description = "Where boxes report how they are. null: nowhere.";
     };
+    crashUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Where the app sends the crash reports a person chose to send (docs/design/app.md, Crash reports). Boxes send none.";
+    };
     secretsEditors = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];

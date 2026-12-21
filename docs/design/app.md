@@ -164,6 +164,48 @@ default, turned on with the PIN, every program asked about the first time
 and every risky step asked about each time, all of it ending when the app
 locks. The design is agent.md.
 
+## Crash reports
+
+Decided 2026-12-19 (David), for the privacy policy too: no usage data or
+analytics, ever. Crash reports only, and off until the person turns them on.
+
+- Settings, This device: "Send crash reports", off to start with, and one
+  sentence: what is sent is the app's version, the system's version and
+  where in the app's code it failed, never files, names or anything the
+  person wrote.
+- Off, nothing is caught, written or sent, and reports waiting are dropped.
+  On, the app catches its own panics and native crashes (a signal on Linux,
+  Mac and Android, an unhandled exception on Windows, an uncaught Java
+  exception on Android) and writes the report on the device, at most five
+  waiting.
+- A report holds the report's format, the app's version and build commit,
+  the system (Linux, Windows, Mac or Android), its architecture and
+  version, the kind (panic, crash, java), the message, where in our source
+  it failed and the stack: offsets into the app's own program (an admin
+  reads them against the same commit's build) or, from Java, our own
+  classes' methods and lines. No device, account, time, file, name, title,
+  message, key or path.
+- Messages are scrubbed in the app, and the Worker refuses what slipped
+  through. Text written into the code with no values in it (Rust hands
+  those over as fixed text) is kept. A message with values keeps only Rust's
+  own words, numbers up to six digits and punctuation; each run of anything
+  else (quoted text, paths, addresses, links, keys, names, titles) becomes
+  "…". A source location keeps only the path inside our repository, or
+  inside a library's own folder. A Java exception keeps its class, never
+  its message.
+- The next start shows the report exactly as it would go, with Send and
+  Don't send. Once the person has seen one it also offers Always send:
+  later reports go without asking, until Settings turns it back.
+- Sent with no account, key or device name to `crash.commonty.org`
+  (`workers/crash`). The Worker never reads, stores or logs the sender's
+  IP address: it reads no connection header or `request.cf`, writes no
+  log line, and its Cloudflare logs are off. It checks the shape, keeps the
+  report with the day it came (the same report that day is counted, not
+  kept twice), deletes every report 90 days after its day, and takes at most
+  1,000 a day.
+- Only admins read them: `commonty crash list`, signed with an admin key
+  as the alerts service's orders are.
+
 ## Must hold
 
 - The window runs only the app's own code: a content policy allowing only
@@ -229,6 +271,10 @@ Built (`app/NOTES.md` has where it differs from this page):
 
 - Settings, Apps: apps on and off for the account, on every device, and
   hidden in an organisation's space by whoever manages it.
+- Crash reports (Crash reports above): the switch, off to start with; the
+  panic hook, signal handlers (Linux, Mac, Android), the unhandled exception
+  filter (Windows) and Java's handler (Android); the report shown before it
+  goes; `workers/crash` and `commonty crash list`.
 
 Not yet:
 

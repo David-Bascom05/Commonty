@@ -37,6 +37,8 @@ pub enum Error {
     BadRatio,
     NotEnoughPieces { have: usize, need: usize },
     NoRoom { pieces: u64 },
+    /// no box said how much room it has: away, or not reached yet
+    BoxesAway { asked: usize },
     NotFound(String),
     NotUploaded(String),
     Refused(String),
@@ -55,6 +57,8 @@ impl std::fmt::Display for Error {
                 write!(f, "only {have} pieces could be read, {need} are needed")
             }
             Error::NoRoom { pieces } => write!(f, "no room on the boxes for {pieces} pieces"),
+            Error::BoxesAway { asked: 0 } => write!(f, "no boxes known yet to upload to"),
+            Error::BoxesAway { asked } => write!(f, "none of the {asked} boxes answered: the upload waits for them"),
             Error::NotFound(p) => write!(f, "no such file: {p}"),
             Error::NotUploaded(p) => {
                 write!(f, "{p} is saved on another device and not uploaded yet")

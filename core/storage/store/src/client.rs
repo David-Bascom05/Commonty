@@ -3901,9 +3901,7 @@ impl Client {
             let len = self.cat.bundles.get(&id).map_or(0, |b| b.len);
             let eff = self
                 .effective_for(&places, target, len)
-                .ok_or(Error::NoRoom {
-                    pieces: target.0 + target.1,
-                })?;
+                .ok_or_else(|| upload::nowhere(&places, target.0 + target.1))?;
             if eff != target {
                 report.warnings.push(shortfall(eff, target));
             }
@@ -3996,7 +3994,7 @@ impl Client {
         let places = self.without_drained(places);
         let size = files.first().map_or(0, |f| f.file.len() as u64);
         let mut chosen =
-            choose(&places, &[], k + m, size).ok_or(Error::NoRoom { pieces: k + m })?;
+            choose(&places, &[], k + m, size).ok_or_else(|| upload::nowhere(&places, k + m))?;
         // a large file keeps a data piece at home, when the spread allows it
         if self.own_home.is_some() && self.holds_large_file(rec) {
             let local = self.local_places(&places, &totals);
