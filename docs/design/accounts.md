@@ -326,6 +326,11 @@ Decided with David 2026-12-06; not implemented yet.
   (2) it finishes an ask of its own made before its removal was asked, and
       asks or finishes nothing else: an ask back stops nothing begun.
 
+  A temporary way (the Commonty USB, device-backups.md, Signing in on a
+  blank machine) uses and nothing else, whatever its state; its own removal
+  is taken at once, and it goes by itself 24 hours of log time after it
+  was added.
+
   And holding: a hold link is mailed for a vouched way's ask only to
   addresses set neither by the way asked of, nor by the way that asked,
   nor by a way in its line of adds added within a week before the ask. A witness asked of by the recovery key may

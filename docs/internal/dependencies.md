@@ -122,6 +122,22 @@ dependency, (t) target-specific.
 Unused internal dependency, removed with the above: ci-client's
 `commonty-accounts-worker`.
 
+## Programs in the Commonty USB
+
+Not crates: what the restore stick's image carries (`os/installer/usb`),
+approved as a set by David on 2026-12-20 (device-backups.md, Dependencies).
+
+| Program | For |
+|---|---|
+| Ubuntu 26.04 `shim-signed` 1.59+15.8-0ubuntu2 | `shimx64.efi.signed.latest` (Microsoft's UEFI CA 2011) as `\EFI\BOOT\BOOTX64.EFI`, and its `mmx64.efi` |
+| Ubuntu 26.04 `grub-efi-amd64-signed` 1.215+2.14-2ubuntu1 | `grubx64.efi`, signed by Canonical |
+| Ubuntu 26.04 `linux-image-7.0.0-48-generic`, `linux-modules-7.0.0-48-generic`, `linux-main-modules-zfs-7.0.0-48-generic` 7.0.0-48.48 | the signed kernel, its signed modules and ZFS; fetched from the archive or Launchpad by fixed address and SHA-256 (`ubuntu.nix`), unpacked with `dpkg-deb`, never changed |
+| `cage` | the kiosk that shows the app full screen |
+| `linux-firmware` | Wi-Fi and Ethernet chips |
+| NetworkManager | the network |
+| `cryptsetup`, `gptfdisk`, `efibootmgr`, `e2fsprogs`, `xfsprogs`, `btrfs-progs`, `dosfstools`, `ntfs-3g` | what the restore drives (shared with the installer, `os/installer/tools.nix`) |
+| ZFS (userland 2.4) | pools, with Ubuntu's kernel module 2.4.1 |
+
 ## What changed (2026-12-14)
 
 One pull request each, merged in this order:

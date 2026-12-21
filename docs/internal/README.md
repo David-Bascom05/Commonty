@@ -55,7 +55,9 @@ Code, tests and OS use the same areas.
     `disks/` (layout, and `unlock/`), `updates/` (taking releases), `alerts/`.
   - `services/`: what a box runs when the fleet turns it on: `storage/`,
     `mail/`, `git/`.
-  - `installer/`: the stick.
+  - `installer/`: the stick. `usb/`: the Commonty USB, the same installer
+    grown to boot through Ubuntu's signed chain and run from memory
+    (`nix build .#commonty-usb`).
 - `workers/`: the Cloudflare Workers, JavaScript. `unlock/`: the unlock
   service, one file with no libraries; `serve.mjs` runs the same code on an
   ordinary machine for tests. `alerts/`: the alerts service; it uses the unlock
@@ -124,6 +126,8 @@ repository](../design/ci.md#vm-tests-of-this-repository)).
 | `public-facts`     | No public file names a person or a place      |
 | `docs-links`       | Every relative link in the docs resolves      |
 | `arm`              | An ARM box evaluates                          |
+| `usb-secrets`      | The Commonty USB carries no key, ticket or secret |
+| `usb-vm`           | The Commonty USB boots with Secure Boot on and off and writes nothing to itself |
 
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.

@@ -256,6 +256,8 @@ pub fn check_more(
         if r.index != i || hex::encode(*head) != r.hash {
             return Err(Failure::Corrupt(i));
         }
+        // temporary ways whose time is up by this record's log time are gone
+        signin::expire(&mut st.signin, r.at);
         st.apply_at(&p.act, &p.by, i)?;
     }
     Ok(())
@@ -380,6 +382,7 @@ pub fn way_name(kind: u8) -> &'static str {
         signin::DEVICE => "device",
         signin::SECURITY_KEY => "security key",
         signin::PASSKEY => "passkey",
+        signin::TEMPORARY => "temporary device",
         _ => "password",
     }
 }
@@ -957,6 +960,7 @@ impl Service {
         // never before the latest access change, so every change keeps its place
         let at = now.max(self.state.names.now).max(self.access.latest_at);
         let mut state = self.state.clone();
+        signin::expire(&mut state.signin, at);
         let mut holds = self.holds.clone();
         let mut head = self.head;
         let mut made = Vec::new();
@@ -2221,6 +2225,9 @@ impl Service {
         let Some(rest) = path.strip_prefix("/v1/") else {
             return Reply::error(404, "not found");
         };
+        // a temporary way is answered only until its time is up, as a
+        // replay of the log drops it at the next record
+        signin::expire(&mut self.state.signin, now);
         let post = method == "POST";
         let got = |r: Result<Reply, Failure>| r.unwrap_or_else(Reply::failure);
         match rest {

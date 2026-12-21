@@ -599,8 +599,9 @@ installer image (`os/installer`) grown, not a second pipeline.
 ### What is on it
 
 - NixOS, built by the flake like the box OS, reproducibly; released with the
-  app and the OS, signed with the release key, named in the signed index as
-  `usb.json` beside `os.json` and `app.json` (app.md, Getting it).
+  app, named in the signed index as `usb.json` beside `os.json` and
+  `app.json` and signed like `app.json`, with the app's update key, which the
+  app that writes the stick already checks (app.md, Getting it).
 - The Commonty app's Linux build in a restore mode, shown full screen by a
   Wayland kiosk (`cage`), so it is the same screens and toolkit as the app.
 - Firmware for common Wi-Fi and Ethernet chips (`linux-firmware`),
@@ -1024,4 +1025,54 @@ For David:
 
 ## Built and not yet
 
-Nothing built yet.
+Built (branch `backups-usb`, for PR 2):
+
+- Temporary devices in accounts (`core/accounts/core/src/signin.rs`): the
+  kind `TEMPORARY`, never the first way and never vouched or endorsed, so a
+  rotation drops it; `signin::may` lets it use and nothing else; its own
+  `remove-way` of itself is taken at once (`leaves`, which asks only use);
+  `signin::expire` drops it 24 hours of log time after it was added, run by
+  the users Worker before every record (at its log time, as every replay of
+  the log does) and before every request. The client's `leave` and
+  `temporary_until`. Tests in `core/accounts/core/tests/temporary.rs`
+  (`usb_device_removes_itself`, `temporary_device_expires_after_24h`,
+  `temporary_device_cannot_grant`). The extracted `signin.rs` is proved
+  again (`proofs/code/accounts-lean`), and `proofs/model/Accounts/Temporary.lean`
+  models the rules.
+- In the storage chain (`core/storage/store/src/account.rs`): a link names
+  its temporary devices and when each goes (kind bit 4 of `CTYACCT2`, after
+  the checkpoint's state); `temporary_ok` holds a device to what the link
+  before said of it, lets a link a temporary device signs only take itself
+  out, and lets no temporary device witness a hand-over. Boxes
+  (`storage/net` `signers`, `signers_in`) and the storage Worker refuse it
+  once its time has passed by their own clocks, and take a chain only when
+  each temporary device a link adds goes within a day of their clock. The
+  approving device's `approve_temporary`, the USB's own `leave`, and every
+  lasting device's sync takes expired ones out of the chain. Tests:
+  `core/storage/store/tests/temporary.rs`, `boxes_refuse_a_temporary_device_after_its_day`
+  (`storage/net`), and the Worker's `a temporary device is in for a day and no longer`.
+  `proofs/model/Storage/Temporary.lean` models the chain rule.
+- The image, grown from `os/installer` (`os/installer/usb`, `nix build
+  .#commonty-usb`): Ubuntu 26.04's Microsoft-signed shim as
+  `\EFI\BOOT\BOOTX64.EFI`, Canonical's signed GRUB and kernel 7.0.0-48 with
+  its signed modules and ZFS, fetched by fixed address and hash; our NixOS
+  initrd and system on that kernel, copied into memory at boot (the stick is
+  mounted read-only, then unmounted); `cage` running `commonty-app
+  --restore-mode` as an unprivileged user; the approved programs; no SSH, no
+  password, no login prompt. The installer ISO shares its disk tools
+  (`os/installer/tools.nix`) and is otherwise as it was. Checks:
+  `usb-secrets` (`usb_image_contains_no_secret`: every file of the stick and
+  its store read for private keys, tickets, sealed secrets and copies of the
+  fleet's secrets) and `usb-vm` (OVMF with Microsoft's keys and Secure Boot
+  on, then off, the stick in a USB port; the restore screen comes up, and
+  `usb_writes_nothing_in_restore_mode`: the stick is byte for byte the same
+  after a shutdown).
+- `usb.json` (`app/core/src/usb.rs`): the format, the check of its signature
+  and of the image's size and SHA-256 as it is downloaded, written and read
+  back (`make_usb_refuses_unsigned_image`). Writing and signing it:
+  docs/internal/releases.md. Nothing published.
+
+Not yet: the app's restore mode in the kiosk (a placeholder stands in for
+`commonty-app --restore-mode`), "Make a restore USB", signing in on the USB,
+the restore, "Check a backup" and backing up from the USB, install mode (box
+installs still use the ISO), and publishing `usb.json` with an app release.

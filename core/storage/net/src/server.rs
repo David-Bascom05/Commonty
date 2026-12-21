@@ -1,5 +1,5 @@
 use crate::wire::{names_body, now, Answer, Key, Op, Request, Status, MOST_FRAME};
-use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
+use commonty_storage::account::{Account, Temporary, ACCOUNT, ACCOUNT_HEAD};
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::codec::Writer;
 use commonty_storage::keys::Signers;
@@ -62,7 +62,8 @@ pub struct PieceServer {
     // the fleet's public files (public.rs)
     public: Option<Arc<crate::public::PublicGate>>,
     // per owner, who signs for it: its root, and the devices its account lists now
-    signers: Mutex<HashMap<Key, Signers>>,
+    // with each owner's temporary devices, refused once their time is up
+    signers: Mutex<HashMap<Key, (Signers, Vec<Temporary>)>>,
     // the hash of each owner's chain this box stored after checking it
     checked: Mutex<HashMap<Key, [u8; 32]>>,
     roles: HashMap<Key, Role>,
@@ -450,15 +451,17 @@ impl PieceServer {
         if !self.serves(owner) {
             return Signers::root(*owner);
         }
-        if let Some(s) = self.signers.lock().unwrap_or_else(|e| e.into_inner()).get(owner) {
-            return s.clone();
+        let now = crate::wire::now();
+        if let Some((s, t)) = self.signers.lock().unwrap_or_else(|e| e.into_inner()).get(owner) {
+            return crate::service::live(s, t, now);
         }
         // read and checked outside the lock the other owners' requests wait
         // on; a newer one a put stored meanwhile stays
         let space = Scoped::new(self.store.clone(), owner);
-        let found = crate::service::signers_in(&space, owner);
+        let found = crate::service::held_signers(&space, owner);
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
-        all.entry(*owner).or_insert(found).clone()
+        let (s, t) = all.entry(*owner).or_insert(found);
+        crate::service::live(s, t, now)
     }
 
     // who signs for `owner` now: its signers, the root left out once the
@@ -811,6 +814,10 @@ impl PieceServer {
         if new.owner != *owner || !new.valid() {
             return Answer::status(Status::Refused, "not that owner's account");
         }
+        // a temporary device is in for a day at most, by this box's clock
+        if !new.temporary_fresh(0, crate::wire::now()) {
+            return Answer::status(Status::Refused, "a temporary device for longer than a day");
+        }
         // every check runs before the lock: no request holds the other
         // owners' requests up for its checks; under the lock the chain and
         // head here must still be the ones checked
@@ -891,7 +898,7 @@ impl PieceServer {
         {
             return io_answer(e);
         }
-        all.insert(*owner, new.signers());
+        all.insert(*owner, (new.signers(), new.temporary().to_vec()));
         self.checked
             .lock()
             .unwrap_or_else(|e| e.into_inner())

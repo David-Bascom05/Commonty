@@ -619,3 +619,14 @@ import Network
 #print axioms Compute.Box.users_never_shared
 #print axioms Compute.Box.disks_only_grow
 #print axioms Compute.Box.networks_one_nic_each
+
+#print axioms Accounts.Temporary.temporary_only_uses
+#print axioms Accounts.Temporary.temporary_never_vouched
+#print axioms Accounts.Temporary.leave_at_once
+#print axioms Accounts.Temporary.expired_gone
+#print axioms Accounts.Temporary.removed_stays_out
+#print axioms Accounts.Temporary.listed_less_than_a_day
+#print axioms Storage.Temporary.temporary_signs_only_its_leaving
+#print axioms Storage.Temporary.time_never_moves
+#print axioms Storage.Temporary.expired_refused
+#print axioms Storage.Temporary.fresh_bounded

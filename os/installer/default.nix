@@ -7,6 +7,7 @@ fleet:
     "${modulesPath}/installer/cd-dvd/installation-cd-minimal.nix"
     ./proof.nix
     ./firmware.nix
+    ./tools.nix
   ];
   services.openssh.enable = true;
   users.users.root.openssh.authorizedKeys.keys = fleet.adminKeys;

@@ -911,6 +911,18 @@ impl Users {
             .map(|_| ())
     }
 
+    // A temporary device (the Commonty USB) signs itself out when its work is
+    // done: taken at once, since it takes nothing from anyone else
+    pub fn leave(&self, account: &Key, me: &dyn Speaker) -> Result<(), String> {
+        self.remove_way(account, me, &me.public())
+    }
+
+    // when a temporary way goes, in the users log's time (none: not one)
+    pub fn temporary_until(st: &State, account: &Key, key: &Key) -> Option<u64> {
+        let a = signin::find(&st.signin, account)?;
+        st.signin.accounts[a].temporary.iter().find(|t| t.key == *key).map(|t| t.until)
+    }
+
     // the recovery key calls off a removal asked of `key`
     pub fn cancel_removal(&self, account: &Key, root: &dyn Speaker, key: &Key) -> Result<(), String> {
         let st = self.state()?;
