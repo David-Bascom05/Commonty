@@ -1,7 +1,9 @@
 # Commonty AI
 
-Status: designed 2026-12-20 from David's decisions of that day. Nothing
-built. Open questions for David are at the end, most important first.
+Status: designed 2026-12-20 from David's decisions of that day; his
+answers to the open questions came the same day (David's answers, below).
+Being built in three pull requests (Build plan); what is and is not yet is
+listed at the end.
 
 Three parts on one runtime:
 
@@ -17,11 +19,14 @@ Models run on the member's own devices, through the member's own API key to
 a provider, or on community boxes with GPUs. Boxes can see the prompts they
 run; they keep nothing.
 
-It builds on the shared local-model runtime `core/ai` from Dictation
-(dictation.md, Shared runtime; on the `dictation-design` branch, not yet on
-main): its catalogue, model store, ggml backends, resident set, scheduler
-and the device-to-device protocol `commonty/ai/1`. Nothing here forks it;
-this page adds to it.
+It builds on the shared local-model runtime from Dictation (dictation.md,
+Shared runtime; on the `dictation-design` branch, not yet on main): its
+catalogue, model store, backends, resident set, scheduler and the
+device-to-device protocol `commonty/ai/1`. Dictation is not built yet, so
+AI builds that runtime first, once, in a crate of its own that knows
+nothing of chat or speech: `core/ai/runtime` (`commonty-ai-runtime`).
+Dictation adds its ggml backends (whisper.cpp, linked llama.cpp) and
+`core/voice` on top of it; nothing is built twice.
 
 ## David's decisions (2026-12-20)
 
@@ -39,16 +44,18 @@ this page adds to it.
     run, accepted because most people cannot run good models locally.
 - Default: any member box with a GPU. A per-person setting restricts to
   own and family boxes, or to devices only. Every answer shows where it
-  ran.
+  ran. Each sensitive service's data has its own route choice (answer 4).
 - Boxes keep nothing: prompts in memory only, no logs, enforced by the
   signed box OS. Chat history is encrypted in the member's own space.
 - Each box and device detects its hardware and picks the best model and
   quantisation that fits, only from a curated, signed, hash-checked
   Commonty model list per task (general, coding, vision, small and fast,
-  embeddings).
+  embeddings). The list is signed and logged on its own and can change
+  between releases (answer 9).
 - GPU sharing works like storage: each person gets the equivalent of the
   GPU capacity they contribute, served from anywhere in the network, plus a
-  small base share for everyone. Owners use their own box first.
+  base share for everyone from idle capacity (answer 3). Owners use their
+  own box first.
 - Agent: on the member's computer (in a chosen folder, with permission
   modes like Claude Code's) or as a cloud session in a VM a box creates for
   it (member VMs, compute.md). Agents never get direct box access. Their
@@ -59,6 +66,42 @@ this page adds to it.
   Commonty data, only from services the member turns on, per service,
   searched on the device with only the relevant bits sent; pictures and
   files; voice (Dictation plus text to speech).
+
+## David's answers (2026-12-20)
+
+To the ten open questions of the first draft:
+
+1. Attestation: build around it, do not wait for it. The checks are
+   written and enforced the moment boxes can attest (Attestation). Until
+   then an answer from another person's box says it ran on the
+   signed-image promise, without proof.
+2. Web search: SearXNG on boxes, for members only.
+3. GPU allowance: a contributor gets the full measured capacity their
+   boxes give (give-back 1.0). The base share for everyone comes only from
+   idle capacity and may wait ("wait a bit"), and fades out once GPUs are
+   plentiful (Allowance).
+4. Sensitive services (Mail, Files and the rest): per service, the member
+   chooses which routes its data may go to: own devices, own boxes,
+   community boxes, provider keys (Your data in chat).
+5. Unattended cloud agent sessions: a request that needs the unlocked app
+   is queued with a notification, and the agent keeps working on other
+   things (Cloud sessions).
+6. Provider keys, inclusive: Anthropic, OpenAI, Google Gemini, DeepSeek,
+   Z.ai (GLM), Mistral, xAI, OpenRouter, Groq, Together, Fireworks,
+   Cerebras, Perplexity, Moonshot (Kimi), Qwen (Alibaba Cloud), and any
+   OpenAI-compatible base URL (Providers).
+7. GPU sharing on a member's box is on by default; the owner can turn it
+   off or cap it (The box owner's view).
+8. vLLM as a second backend after version one; the backend interface is
+   made for it now (Backends).
+9. The model list is its own signed file: signed with a release key,
+   every file hash-checked, logged like releases, and it can change
+   between releases (The model list).
+10. Neural text to speech on devices in version one (Voice).
+
+Libraries approved the same day: a pinned llama.cpp server on boxes, the
+NVIDIA CUDA and AMD ROCm runtimes on box images with those GPUs, SearXNG,
+and a small neural text-to-speech engine. Nothing else new without asking.
 
 ## Rules it keeps
 
@@ -79,7 +122,7 @@ dictation.md:
 - Account actions are never reachable by a program or an agent (agent.md,
   What a program may ask).
 - Libraries only where they are security-critical or unavoidable, each
-  approved by David (Libraries for approval).
+  approved by David (Libraries).
 - Every limit is a number in the fleet settings, not in code.
 
 ## Prior art and what we take
@@ -95,7 +138,7 @@ Looked at 2026-12-20.
 | llmfit (MIT, Rust; the tool David remembered) | Detects RAM, CPU and GPUs and scores every catalogue model at the best quant that fits (Q8_0 down to Q2_K, halving context if nothing fits), with estimated tokens per second | The approach, copied: walk quants from best to smallest, try full then half context, score fit, speed and quality, then measure. Not the crate: it sizes MoE models by active parameters (memory needs all experts resident or offloaded), and its catalogue is not ours. MIT, so code may be ported where useful |
 | GPUStack (Apache-2.0, Python) and gguf-parser (MIT, Go) | GPU cluster manager: workers report GPUs, a scheduler places models by estimated VRAM; backends llama-box (llama.cpp), vLLM | gguf-parser's formulas for KV cache and compute buffers (including sliding-window attention and multi-GPU splits) as the reference our estimator is tested against; the "filter by fit, then by free memory and load" placement. Not GPUStack itself: a trusted central server that sees everything |
 | llama.cpp `llama-server` (MIT) | HTTP server with parallel slots, continuous batching, unified KV cache, OpenAI-compatible API; CUDA, ROCm, Vulkan, Metal, CPU | The box's inference engine (Box inference service). Same pinned llama.cpp as Dictation's |
-| vLLM, SGLang (Apache-2.0, Python) | High-throughput servers: PagedAttention, continuous batching, prefix caching (SGLang's RadixAttention) | Not in v1: NVIDIA or AMD datacenter-class stacks, multi-GB Python images, GPTQ/AWQ rather than GGUF. They win with many concurrent users on 24 GB+ NVIDIA cards; a later backend for such boxes (Open, 8) |
+| vLLM, SGLang (Apache-2.0, Python) | High-throughput servers: PagedAttention, continuous batching, prefix caching (SGLang's RadixAttention) | Not in v1: NVIDIA or AMD datacenter-class stacks, multi-GB Python images, GPTQ/AWQ rather than GGUF. They win with many concurrent users on 24 GB+ NVIDIA cards; a second backend after version one, behind the same interface (answer 8; Backends) |
 | Petals (MIT), exo (GPL-3.0) | One model split across many machines (pipeline over the internet; over a LAN) | Not used. Each token crosses every machine in turn; over home uplinks that is seconds per token. A model runs whole on one box or device. Splitting across one member's own devices in one house is later at most |
 | Claude Code (proprietary) | Agent harness; permission rules `Tool(specifier)` in allow, ask and deny; deny then ask then allow; modes default, acceptEdits, plan, dontAsk, bypassPermissions; OS sandbox | The rule shape, the precedence, the modes, and its own warning that command-text rules are not a security boundary: the sandbox and the edge are |
 | OpenCode (MIT, TypeScript) | Agent harness, client and server split; permissions as `{action, resource, effect}` with last match winning | The client and server split (the app serves sessions; the terminal and the app's screen are clients). Not its last-match-wins precedence: deny must always win |
@@ -149,7 +192,7 @@ Recommended: write the agent harness ourselves, in Rust, in the app.
  |   router -- route policy, provenance, allowance tokens                  |
  |   context -- local index over enabled services, snippet picker          |
  |   harness -- agent loop, tools, sandbox, rules (at the agent edge)      |
- |   runtime -- catalogue, store, backends, scheduler (Dictation's)        |
+ |   runtime -- model list, store, backends, scheduler (shared with Dictation)|
  +----|-----------------|--------------------|--------------------|--------+
       | this device     | commonty/ai/1      | commonty/ai-box/1  | HTTPS
       v                 v                    v                    v
@@ -159,10 +202,21 @@ Recommended: write the agent harness ourselves, in Rust, in the app.
    history, index, settings, keys: sealed records in the member's space
 ```
 
-- `core/ai` grows four modules: `route` (where a job runs), `context`
-  (the member's data, searched on the device), `agent` (the harness) and
-  `box` (the client side of the box protocol). The box's server is
-  `core/ai/box` (`commonty-ai-box`), run as `os/services/ai`.
+- The crates:
+  - `core/ai/runtime` (`commonty-ai-runtime`): the shared runtime, no chat
+    and no speech in it: the model list and its signature and log, the
+    store, the fit estimator, the `Backend` trait and jobs, the resident
+    set, the scheduler, the llama.cpp server backend, attestation checks.
+    Dictation's ggml backends and `core/voice` build on it.
+  - `core/ai/core` (`commonty-ai`): what AI adds: `route` (where a job
+    runs), `provider` (the provider keys and their APIs), `chat` (history
+    records), `context` (the member's data, searched on the device),
+    `openai` (the endpoint and app keys), `rules`, `allowance`, `box` (the
+    client side of the box protocol).
+  - `core/ai/box` (`commonty-ai-box`): the box's server, run as
+    `os/services/ai`.
+  - `core/ai/agent` (`commonty-ai-agent`): the harness, its tools and
+    sandboxes.
 - The controller (control-plane.md) learns which boxes serve which task and
   how busy they are, never prompts and never who asks.
 - The users Worker issues allowance tokens (Allowance), as it does for
@@ -178,7 +232,7 @@ helpers     the member's other devices (Dictation's commonty/ai/1, same account 
 own         boxes the member owns
 family      boxes of the member's family organisations
 community   any other member's box with a GPU that serves AI
-provider    an API provider with the member's own key (Anthropic, OpenAI, others with an OpenAI-compatible API)
+provider    an API provider with the member's own key (Providers)
 ```
 
 ### The member's setting
@@ -195,8 +249,9 @@ My devices only          device, helpers
   for a chat (or an app key, or an agent session) by name, and that chat
   shows the provider's name in its header and on every answer: "Claude
   (Anthropic, your key): Anthropic sees this chat".
-- Each service whose data chat may read has its own "Send to" choice
-  (Your data in chat), which can only narrow the setting above.
+- Each service whose data chat may read has its own routes (Your data in
+  chat), which can only narrow the setting above and say whether its data
+  may go to a provider.
 - A per-app key and an agent session can narrow further, never widen.
 
 ### Choosing where a job runs
@@ -226,6 +281,49 @@ The member can pin a chat to a route or a model ("Always on my desktop").
 A pinned route that is away waits or says so; it never moves the chat
 elsewhere by itself.
 
+### Providers
+
+David (answer 6): inclusive. Each provider is an entry in the app's
+provider table: its name, its API's shape, its base URL, how its key is
+sent, and its model list address:
+
+```
+Anthropic            Messages API             api.anthropic.com           x-api-key
+OpenAI               Chat Completions         api.openai.com/v1           Bearer
+Google Gemini        OpenAI-compatible        generativelanguage.googleapis.com/v1beta/openai   Bearer
+DeepSeek             OpenAI-compatible        api.deepseek.com            Bearer
+Z.ai (GLM)           OpenAI-compatible        api.z.ai/api/paas/v4        Bearer
+Mistral              OpenAI-compatible        api.mistral.ai/v1           Bearer
+xAI (Grok)           OpenAI-compatible        api.x.ai/v1                 Bearer
+OpenRouter           OpenAI-compatible        openrouter.ai/api/v1        Bearer
+Groq                 OpenAI-compatible        api.groq.com/openai/v1      Bearer
+Together             OpenAI-compatible        api.together.xyz/v1         Bearer
+Fireworks            OpenAI-compatible        api.fireworks.ai/inference/v1   Bearer
+Cerebras             OpenAI-compatible        api.cerebras.ai/v1          Bearer
+Perplexity           OpenAI-compatible        api.perplexity.ai           Bearer
+Moonshot (Kimi)      OpenAI-compatible        api.moonshot.ai/v1          Bearer
+Qwen (Alibaba Cloud) OpenAI-compatible        dashscope-intl.aliyuncs.com/compatible-mode/v1   Bearer
+Any other            OpenAI-compatible        a base URL the member types  Bearer, or none
+```
+
+- Two request shapes are written: Anthropic's Messages and OpenAI's Chat
+  Completions (every other row, Gemini through Google's own
+  OpenAI-compatible endpoint), each with streaming, tools and images,
+  translated to and from one internal shape. A provider is a row of data,
+  so adding one is a line in the table.
+- "Add a key": the provider, the key, an optional name. The key is checked
+  once with the provider's model list and kept sealed in the member's
+  space (`ai/keys/<id>`), shared by the member's devices. It is sent only
+  from the member's devices (or through compute's broker for cloud
+  sessions, Cloud sessions), only over HTTPS to the provider's own host,
+  never in a URL, never to a box, and never shown again, only its last four
+  characters.
+- A custom base URL must be HTTPS, except a loopback or private-network
+  address the member types (their own server), which the app says in one
+  line. Redirects are not followed, so a key never goes to another host.
+- Each provider's answers are labelled with its name and "your key", and
+  its request id is kept in the provenance.
+
 ### Provenance
 
 Every answer carries a provenance record, kept with the message and shown
@@ -233,6 +331,7 @@ under it:
 
 ```
 ran on      device "Laptop" | helper "Desktop" | your box "home-2" | family box (Smiths) | community box, US-northeast | Anthropic (your key)
+proof       attested (the box's quote checked) | promised (signed image, not proven) | own (the member's device or box)
 model       catalogue id, quant, file SHA-256
 signed      the box's or helper's key over (request hash, answer hash, model hash, time)
 tokens      prompt, output; allowance spent
@@ -241,18 +340,42 @@ context     which of the member's items were sent (Your data in chat)
 
 - A community box is named by region only, never by owner or name
   (accounts.md, Privacy). Own and family boxes are named.
+- `proof` says what the member's device checked (Attestation). Until boxes
+  attest, every answer from another person's box, family boxes included,
+  says "promised": "Ran on a community box: it runs the signed Commonty
+  image, which this device cannot prove yet".
 - The signature makes a box's answer attributable: a poisoned answer can be
   reported with proof of which box key said it (Threats).
 - Provider answers carry the provider's request id; nothing signs them.
 
 ## Models
 
-### The catalogue
+### The model list
 
 Dictation's catalogue (dictation.md, Models) grows a `task` field and the
-numbers the fit estimator needs. One catalogue for devices and boxes,
-signed with the release key and shipped in every app and OS release; a
-model change is a release, as Dictation decided.
+numbers the fit estimator needs. One list for devices and boxes. David
+(answer 9): it is its own signed file, so a model can be added or replaced
+between releases:
+
+- `models.json` in the release tagged `index`, beside `os.json` and
+  `app.json`: a counter, the time it was made, and the models. It is
+  signed with a release key (fleet.json `releaseKeys`, an SSH signature in
+  the namespace `commonty-model-list`; CI's key signs a list only with
+  build provenance, as a release), into one file with its signature,
+  `models.signed`, so a cache never pairs a new list with an old
+  signature.
+- `models.log` beside it, as `releases.log` (docs/internal/releases.md,
+  The release log): each line names a list by its SHA-256 and its
+  counter, chains to the line before, and is signed. A device or box takes
+  a list only when the log has its very bytes, the log extends the head it
+  kept (the line it saw last is still there, unchanged), and the counter
+  is higher than the list it holds. A rewritten, shortened or forked log,
+  or an older list served as new, is refused and the list it holds stays.
+- Every app and OS release still carries the list it was built with, so a
+  new device works before it reaches the index, and a list from the index
+  is taken only if its counter is higher.
+- Every model file in a list is named by SHA-256 and size; nothing in a
+  list is run, only read as numbers and hashes.
 
 Per model, per quant file:
 
@@ -264,6 +387,7 @@ params total, params active (MoE), layers, experts
 KV bytes per token per layer (from the GGUF header, read once when the catalogue is made, from a hash-checked file)
 sliding-window layers and window, context max
 cost weights: prompt and output per 1,000 tokens (Allowance)
+probe: a fixed prompt, seed and the expected output's fingerprint (Probes)
 ```
 
 Candidates for the first catalogue, to be checked and evaluated when it is
@@ -315,6 +439,28 @@ Tests pin the estimator to gguf-parser's numbers for every catalogue file
   coding and vision by demand, at most once a day, changing a box only when
   it is idle. The owner may pin their box's task in the app.
 
+### Backends
+
+The runtime's `Backend` trait (dictation.md, Shared runtime) is what a
+model process looks like to everything above it, so a second engine is one
+more implementation, not a change to the router or the box's front:
+
+```
+describe()          engine, version, the model loaded, slots, context per slot
+load(model, fit)    with the fit's quant, context and slot count
+unload()
+run(job) -> stream  Generate { messages, tools, limits, slot } | Embed { texts } | Speak { text, voice }
+estimate(model, fit) -> bytes of GPU and host memory
+clear(slot)         drop a slot's cache before another session uses it
+```
+
+- Version one: the llama.cpp server (`llama-server`) on boxes, behind the
+  box's front; on devices, Dictation's linked llama.cpp when it lands, and
+  the same server process until then on computers.
+- After version one (answer 8): vLLM for NVIDIA and AMD boxes with 24 GB
+  or more and many users, behind the same trait and the same front, with
+  the same fixed flags and keeping-nothing rules checked by the same tests.
+
 ### Distribution and checking
 
 - Devices: as Dictation (Hugging Face at fixed commits, hashed as they
@@ -362,8 +508,9 @@ Tests pin the estimator to gguf-parser's numbers for every catalogue file
   for the pages it chooses. Answers cite pages by number; each citation
   links to the page and shows its domain.
 - Search runs through the fleet's search service: a metasearch service on
-  boxes (SearXNG, Libraries for approval), stateless, under the same
-  no-logs isolation as inference, reached only with a member token. Search
+  boxes (SearXNG, approved, answer 2), stateless, under the same no-logs
+  isolation as inference, for members only: a box answers a search only
+  with a member's allowance token, and spends one unit per ten searches. Search
   engines see the box's address, never the member's; the box sees the
   query, as it would the prompt.
 - Pages are fetched by the same service and returned as extracted text, so
@@ -377,21 +524,28 @@ Tests pin the estimator to gguf-parser's numbers for every catalogue file
 
 ### Your data in chat
 
-Settings, AI, Your data:
+Settings, AI, Your data. David (answer 4): per service, the member
+chooses which routes its data may go to:
 
 ```
-Files       [off]   send to: any route | my devices and boxes only
-Mail        [off]   send to: any route | my devices and boxes only
-Photos      [off]   ...
-Calendar    [off]
-Contacts    [off]
-Git         [off]
-Movies      [off]
+            on      my devices   my boxes   community boxes   provider keys
+Files      [off]       [x]          [x]           [ ]               [ ]
+Mail       [off]       [x]          [x]           [ ]               [ ]
+Photos     [off]       [x]          [x]           [ ]               [ ]
+Calendar   [off]       [x]          [x]           [ ]               [ ]
+Contacts   [off]       [x]          [x]           [ ]               [ ]
+Git        [off]       [x]          [x]           [ ]               [ ]
+Movies     [off]       [x]          [x]           [ ]               [ ]
 Passwords   never (not listed)
 ```
 
 - Every service off to start with. Turning one on asks nothing more; off
   stops its use at once and drops its part of the index on every device.
+- Routes per service, as above: my devices (this device and helpers), my
+  boxes (own and family), community boxes, provider keys. A new service
+  starts with my devices and my boxes; community boxes and provider keys
+  are each a deliberate tick. They only narrow "Where AI runs": a route
+  the account's setting refuses is greyed here.
 - The index: on the member's strongest computer (a helper, or this device
   if it is the computer), the context module reads the enabled services
   through the app's own clients, chunks text (mail bodies, documents,
@@ -404,9 +558,15 @@ Passwords   never (not listed)
   fixed budget of tokens, 4,000 by default) go into the prompt, each
   labelled with its source. Never whole mailboxes or folders.
 - Each answer lists what was sent ("Used: 3 mails, 1 file") with links.
-- A service set to "my devices and boxes only" is left out of the prompt
-  when the chosen route is community or a provider, and the answer says
-  it left it out.
+- A service's passages go only to its ticked routes. When the chosen
+  route is not one of them, its passages are left out of the prompt and the
+  answer says so ("Mail left out: not allowed on community boxes"); the
+  member can rerun the question on an allowed route with one tap. The
+  check is in the router, on the passages' labels, after the route is
+  chosen and before anything is sent, so no screen or program can skip it.
+- The same routes hold for the SDK's `ai.context.search` and for the
+  agent's Commonty requests that read a service's data into a model's
+  context.
 - Organisation data: a service turned on covers the person's own space; an
   organisation's things are included only when the person also turns them
   on under that organisation's heading, and never past their grants.
@@ -416,11 +576,18 @@ Passwords   never (not listed)
 - Hold to talk, or a hands-free mode with Dictation's VAD: speech is
   recognised on the device by Dictation's `core/voice` (or a helper, as
   Dictation allows); the text is sent as a message.
-- Answers are spoken by the system's own text to speech: Android
-  TextToSpeech, Windows' speech synthesis (WinRT through the `windows`
-  crate already in the tree), macOS AVSpeechSynthesizer (objc2 family),
-  Linux speech-dispatcher over D-Bus. On the device, no new library.
-  Neural voices through `core/ai` are later (Open, 10).
+- Answers are spoken by a neural voice on the device (answer 10): a
+  `Speak` job in the runtime, run by the small neural text-to-speech
+  engine David approved, on the same ggml as Dictation (one copy in the
+  binary), with a small voice model from the model list (task `speech`,
+  Apache-2.0 or MIT, hash-checked like every model). Text is spoken as it
+  streams in, a sentence at a time, so speech starts with the first
+  sentence.
+- Until the voice model is on the device (it downloads on first use, with
+  progress), the system's own voice speaks: Android TextToSpeech, Windows'
+  speech synthesis, macOS AVSpeechSynthesizer, Linux speech-dispatcher.
+  Never a box and never a provider: text to speech stays on the member's
+  devices, as audio does.
 - Speaking stops when the member starts talking.
 
 ## Agent
@@ -460,7 +627,7 @@ Chosen per session, defaulting to the member's setting:
 Ask              reads in the folder run; edits, runs and Commonty changes ask (the default)
 Accept edits     edits in the folder run; runs and Commonty changes ask
 Plan             reads only; nothing changes, nothing runs but read-only commands
-Auto             only what rules allow runs; what would ask is refused (unattended, overnight)
+Auto             only what rules allow runs at once; what would ask is queued for the member (unattended, overnight)
 Full access      no asking; only in cloud sessions, whose VM is the boundary
 ```
 
@@ -523,8 +690,15 @@ local session.
      rules no grant can express) goes to the member's app: the VM's
      `commonty` forwards the request over the private network to an
      unlocked device of the member, whose agent edge applies the rules and
-     asks. With no device unlocked, it waits (an Auto session is refused
-     at once).
+     asks. With no device unlocked (answer 5), the request is queued: the
+     member's devices get a notification ("The agent in <session> waits
+     for you: push to david/site"), the tool call answers the model "queued
+     for the member; carry on with other work", and the agent goes on with
+     what does not need it. When the member unlocks, the queue is shown
+     one ask at a time, in order; each answer is sent to the session as a
+     tool result the model sees on its next turn. A queued ask expires
+     after the fleet setting's time (default 24 hours) as a refusal. The
+     same holds for a local session in Auto mode with the app locked.
 - The session's transcript streams to the member's devices over the same
   link and is kept sealed in the member's space (`ai/agent/<session>/`).
   Ending the session stops and deletes the VM (to Trash, as compute
@@ -690,9 +864,9 @@ ai.provenance { answer id }                    the signed record
 
 ### What runs
 
-`os/services/ai` on every box with a GPU that the owner lets serve AI
-(on by default with the box's other fleet services; the owner can turn AI
-off for others, The box owner's view):
+`os/services/ai` on every box with a GPU (on by default with the box's
+other fleet services, answer 7; the owner can turn sharing off or cap it,
+The box owner's view):
 
 ```
 commonty-ai-box (Rust, the front)          transport ALPN commonty/ai-box/1, tokens, queue,
@@ -701,7 +875,7 @@ commonty-ai-box (Rust, the front)          transport ALPN commonty/ai-box/1, tok
    v
 llama-server (pinned llama.cpp)            one process per box: the box's model, its slots
    + small and embedding models on CPU, in the same process or a second llama-server
-search (SearXNG, approval pending)         stateless metasearch and page fetch, same sandbox rules
+search (SearXNG)                           stateless metasearch and page fetch, same sandbox rules, members only
 ```
 
 - One model process per box, holding the GPU; member VMs get no GPU
@@ -741,18 +915,53 @@ Enforced by the box OS, not by the services' good behaviour:
   times) for its capacity report; spent tokens for the reuse check. No
   prompt, answer, token value tied to a request, or member.
 
+### Attestation
+
 How a member knows a box runs this: the box runs only signed images (os.md,
 What is to be proved, 1), and the unit files above are part of the image,
 built reproducibly from this repository. What is not yet there is remote
 attestation: today a member's device trusts the boxes registry's word that
 a box runs a release, and the control plane itself says "a box's claimed
-release is not attestation" (control-plane-protocol.md). Compute already
-waits on it for other people's boxes ("until boxes attest", compute.md).
-With it, the device checks a TPM quote over the measured boot before
-sending a prompt. An owner with physical access can still defeat a TPM
-(compute.md, Secrets, faulTPM): that is the residual risk David accepted
-when he accepted that boxes see prompts. Open, 1 asks whether community AI
-waits for attestation.
+release is not attestation" (control-plane-protocol.md).
+
+David (answer 1): build around attestation, do not wait for it.
+
+- The check is written now, in the runtime (`attest`), and the router calls
+  it on every box candidate before a prompt is sent: a box offers its
+  evidence (a TPM quote over the measured boot and the AI unit's hash,
+  bound to the session's fresh nonce and to the box's transport key), and
+  the device checks it against the release log's measurements for that
+  release. Its answer is one of three: attested, promised (no evidence: a
+  box that cannot attest yet), or refused (evidence that does not check).
+- Refused is never used, whatever the setting: a box whose evidence fails
+  is skipped and reported.
+- Promised is used until the fleet setting `ai.requireAttestation` is
+  turned on. That is turned on once boxes can attest, by a signed fleet
+  change, never a box's word; from then a box with no evidence is skipped,
+  and the router, the provenance and the tests already handle it. An owner
+  never needs proof for their own box, and family boxes follow the same
+  rule as community boxes.
+- Every answer says which (Provenance, `proof`): "promised" says plainly
+  that the box runs the signed image on its word.
+- The box's side (making the quote) comes with the OS's TPM attestation
+  work; until then a box offers no evidence and is "promised".
+- An owner with physical access can still defeat a TPM (compute.md,
+  Secrets, faulTPM): that is the residual risk David accepted when he
+  accepted that boxes see prompts.
+
+### The box owner's view
+
+David (answer 7): sharing is on by default.
+
+- Settings, Hardware, a box with a GPU shows one AI row: "Share this box's
+  GPU" (on), and a cap: all of it (the default), or at most a share of its
+  slots (a half, a quarter), or only at night (00:00 to 07:00 in the box's
+  time zone). The owner's own requests are never capped.
+- Off: the box serves its owner (and family, if the owner allows family)
+  and nobody else, and earns nothing for those hours. The choice is a
+  signed owner record the box reads, like its other owner settings.
+- The row shows what the box earned this month and how busy it was, as
+  counts.
 
 ### Queueing and scheduling on a box
 
@@ -814,17 +1023,37 @@ image inputs per request                              8
 ### Earning, like storage
 
 - A box earns its owner `capacity * hours available * give-back` units a
-  month, where available means online, serving AI for others, and passing
-  probes; give-back is a fleet setting (default 0.7: queues and idle
-  hours mean not every unit a box offers is a unit someone can use).
+  month, where available means online, sharing (within the owner's cap),
+  and passing probes. David (answer 3): give-back is 1.0, the full
+  measured capacity the box gives; it is still a fleet setting.
 - Probes: at random times the controller sends a box a fixed probe
   request through its normal queue (fixed prompt, fixed seed) and checks
   speed and the answer's fingerprint against the catalogue's expected
   outputs for that model. An hour whose probe fails or times out is not
   available.
-- Base share: every member gets a fixed number of units a month (fleet
-  setting; start at about what 30 long chat answers a day cost on the
-  general model), whether or not they have a box.
+- Base share (answer 3): it comes only from idle capacity, and may wait.
+  - Base-share requests run only on slots no owner, family or earned
+    request wants at that moment, and never displace one: a box takes a
+    base request only into a free slot with nothing of a higher class
+    queued, and a base request queued behind higher ones waits. The
+    device says "Busy: waiting for a free GPU" with its place in the
+    queue, rather than failing ("wait a bit").
+  - Its size follows what was idle: each month every member's base
+    batch is `idle units last month * base fraction / members`, where
+    idle units are the fleet's measured capacity minus the units spent
+    (the boxes' hourly counts, which the controller sums with no account
+    in them), and the base fraction a fleet setting (default 0.5, the rest
+    kept as headroom). A floor (fleet setting, default 200 units, about
+    10 long answers a day) holds while the fleet is new.
+  - It fades out once GPUs are plentiful: when idle capacity stays above
+    the fleet setting `ai.plentiful` (default four times the units spent)
+    for a whole month, base-share requests stop being metered. Tokens are
+    still issued and spent (they carry the abuse limits and keep boxes
+    from learning who asks), but each member's month is then
+    `max(base batch, the abuse limits' month)`, so the allowance never
+    binds, and the box classes earned and base are scheduled as one. The
+    first month idle capacity falls below the mark, metering comes back.
+    Earned units never fade: a contributor always goes ahead.
 - Own hardware is free and unlimited: requests to one's own boxes cost no
   tokens. Family boxes are free for family members when the owner allows
   family, like an organisation's own boxes in compute.md.
@@ -836,7 +1065,10 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 `voprf` crate, reuse checked in padded hourly batches):
 
 1. Each month the users Worker issues each member their base share as
-   tokens, one token per unit, in one batch, blinded.
+   tokens, one token per unit, in one batch, blinded, under the month's
+   base key. Earned tokens are under a separate earned key, so a box can
+   tell the class of a token (and so of the request) without learning
+   whose it is.
 2. Earned units: each box is told by the controller its credited units
    for the month (its probes and availability, which the controller sees
    anyway) and receives blinded credit tokens from the users Worker for
@@ -883,100 +1115,84 @@ The same anonymous one-time tokens compute uses (addresses.md: VOPRF, the
 | Theft of an app key | Loopback only, user-checked, hashed at rest, per-app, revocable; the route limit caps what a stolen key reaches | Another user on the computer with the key is refused; a revoked key fails at once on that device and on others after sync |
 | Theft or replay of allowance tokens | One-time tokens, reuse caught in hourly batches; sealed at rest | A token spent twice on two boxes: the second fails at the batch check and that box is not paid for it |
 | A box inflating its capacity | Credit comes from the controller's probes and availability, not the box's word | A box that reports twice its speed earns what its probes measure |
-| A tampered model file | Catalogue SHA-256 before a file is moved into place or read; catalogue signed in the release | A changed byte, a truncated file and a swapped file on a box and a device: each refused, never loaded |
+| A tampered model file | The list's SHA-256 before a file is moved into place or read; the list signed and logged | A changed byte, a truncated file and a swapped file on a box and a device: each refused, never loaded |
 | A phone's handoff reaching someone else | Dictation's `commonty/ai/1` peer check: same account, newest link | A removed device and another member's device dial a helper: closed before a byte |
+| An old or forked model list served as new (to bring back a model with a known flaw, or to give one device a different list) | The list is signed and logged; a list is taken only when the log has its bytes, extends the kept head, and its counter is higher | A list signed by a stranger, a list not in the log, a log cut short, rewritten or forked, and an older list served again: each refused, the held list kept |
+| A box claiming attestation it does not have | The device checks the evidence itself against the release log's measurements, bound to its own nonce and the box's transport key; evidence that fails is never used, whatever the setting; with `ai.requireAttestation` on, no evidence is skipped | Evidence for another nonce, another key, another release, and none: refused, refused, refused, and promised (or skipped with the setting on); the provenance says which |
+| A sensitive service's data reaching a route the member did not tick | The router drops the service's passages after the route is chosen and before anything is sent, on the passages' source labels | Mail allowed only on my devices and boxes, a question routed to a community box and to a provider: no Mail passage in either request, and the answer says Mail was left out |
+| A provider key leaking | Sent only to the provider's own host over HTTPS, in a header, never a URL; redirects not followed; never in provenance, logs, the endpoint's answers or a box request | A fake provider that redirects to another host: the key never reaches it; every request and record a test makes is scanned for the key |
+| A queued ask answered by someone else, or replayed | Asks are answered only in the app's window, bound to the session and the ask's id, once; a queued ask expires as a refusal | A program answering its session's queued ask is refused; an answer sent twice counts once; an ask past its time is a refusal the model sees |
+| A member passing base-share requests off as earned | Earned and base tokens are under separate keys; the box schedules by the key that checks | A base token presented as earned fails the earned key's check and is refused |
+| A box serving others past its owner's cap | The front counts slots per class against the owner's signed cap | With a half cap, the third of four slots for others is refused while the owner's request still runs |
+| A web page reaching the OpenAI-compatible endpoint | Loopback only; `Host` must be the loopback name and port; no CORS headers; a key in every request | A request with a foreign `Host` (DNS rebinding) and a browser preflight: refused, no CORS header answered |
 
 ## Build plan
 
 Three pull requests, each a working whole with its tests, this page's
-Built and not yet, and `docs/internal/dependencies.md`. All three need
-Dictation's first pull request (`core/ai`) merged first.
+Built and not yet, and `docs/internal/dependencies.md`. Dictation is not
+built yet, so the first builds the shared runtime (`core/ai/runtime`)
+that Dictation then reuses; nothing waits for it.
 
-1. **Chat on the member's devices and providers.** The catalogue's task
-   fields and the fit estimator with its benchmark; the router with
-   device, helper and provider routes and provenance; the AI app (chats,
-   history records, attachments, regenerate and branch, provider keys and
-   their labels); Your data (per-service settings, the index on the
-   strongest computer, the snippet picker); voice through Dictation and
-   the systems' text to speech; the OpenAI-compatible endpoint with
-   per-app keys. Web search from the device only, for now.
+1. **Runtime, routing, providers, chat and the endpoint.** This page with
+   David's answers; `core/ai/runtime` (the signed and logged model list,
+   the store, the fit estimator, the `Backend` trait and jobs, the
+   scheduler and resident set, the llama.cpp server backend, attestation
+   checks); `core/ai/core` (the router with every route, the per-service
+   routes and provenance, the provider table and both request shapes, chat
+   history records, the rules, allowance accounting, the OpenAI-compatible
+   endpoint with per-app keys); the AI app (chats, history, regenerate
+   and branch, attachments, provider keys and their labels) and Settings,
+   AI. Web search from the device only until the second.
 2. **Boxes.** `core/ai/box` and `os/services/ai` (front, `llama-server`
    sandbox, fixed flags, keeping nothing, queue classes, fairness, abuse
-   limits, signed answers); fit and benchmark on boxes, model download and
-   box-to-box sharing; the controller's task assignment, candidate list
-   and probes; allowance tokens (base share, credits, change, reuse
-   batches) in the users Worker; own, family and community routes; the
-   search service on boxes with "Check this source"; the box owner's AI
-   settings.
+   limits, the owner's cap, signed answers); fit and benchmark on boxes,
+   model download and box-to-box sharing; the controller's task
+   assignment, candidate list and probes; allowance tokens (base share
+   from idle capacity and its fading, earned credits, change, reuse
+   batches) in the users Worker; own, family and community routes with
+   attestation's three answers; the search service on boxes with "Check
+   this source"; the box owner's AI settings.
 3. **Agent and SDK.** `core/ai/agent` (loop, tools, modes, context),
    sandboxes on Linux, macOS and Windows with the network proxy; the
    rules (format, Settings editor, enforcement at the agent edge, folder
    rules); local sessions through the app and `commonty code`; cloud
-   sessions on member VMs with compiled grants and the forwarded edge; the
-   `ai` service on the agent socket and the Rust, TypeScript and Python
-   SDK packages.
+   sessions on member VMs with compiled grants, the forwarded edge and
+   queued asks with notifications; the `ai` service on the agent socket
+   and the Rust, TypeScript and Python SDK packages.
 
-## Libraries for approval
+## Libraries
 
 David's rule: only security-critical or unavoidable, each approved.
+Approved 2026-12-20:
 
-1. llama.cpp `llama-server` on boxes (MIT): the same pinned llama.cpp
-   Dictation asks approval for, built with CUDA and ROCm on boxes. The new
-   part is running its server binary (behind our front) rather than only
-   linking `llama.h`. The alternative is our own batching loop over
-   `llama.h` (porting `server.cpp`'s slot scheduler), which removes its
-   HTTP and JSON code from the path; more code for us.
-2. CUDA and ROCm runtimes in the box image (NVIDIA's and AMD's), needed
-   for their GPUs at full speed; Vulkan alone runs on both but slower on
-   NVIDIA. Unavoidable for GPU boxes; the NVIDIA one is proprietary
-   (redistributable).
+1. llama.cpp `llama-server` on boxes (MIT), pinned: the same pinned
+   llama.cpp as Dictation, built with CUDA and ROCm on boxes, run as a
+   server process behind our front.
+2. The NVIDIA CUDA and AMD ROCm runtimes in the box image, only on boxes
+   with those GPUs.
 3. SearXNG (AGPL-3.0, Python) as the search service on boxes, in its own
-   sandbox. The alternative is our own small metasearch over a few
-   engines' public pages or APIs, which breaks whenever they change.
-4. `voprf`: already proposed in addresses.md for compute's tokens; reused
-   here, no second scheme.
-5. No new crates for the rest: sandboxes through `libc` and the `windows`
-   crate (new features), Seatbelt through `sandbox-exec`, text to speech
-   through the system (WinRT on `windows`, objc2 family, speech-dispatcher
-   over `zbus`), the loopback endpoint on the HTTP code the passwords
-   server adds, our own file walker and text search, our own GGUF numbers
-   in the catalogue (no parser on devices).
-6. Models (redistributed by address, not libraries): the catalogue
+   sandbox.
+4. A small neural text-to-speech engine on devices. Proposed: one on the
+   same ggml as Dictation, so the binary carries one copy (TTS.cpp, MIT,
+   with Kokoro-82M, Apache-2.0), chosen when Dictation's ggml pin is built.
+
+Already in the tree, no new code:
+
+5. `voprf`: the anonymous tokens addresses.md chose for compute; in the
+   tree today through `opaque-ke`. AI uses it directly (the users Worker
+   and the box), the same version, no second scheme.
+6. `ssh-key`, `ed25519-dalek`, `sha2`, `hyper` (the loopback endpoint's
+   HTTP parsing; in the tree through `reqwest` and `axum`), `ureq` (the
+   provider requests, as the app's other HTTPS calls), `libc` and the
+   `windows` crate (new features) for the sandboxes. Seatbelt through
+   `sandbox-exec`; our own file walker and text search; our own GGUF
+   numbers in the model list (no parser on devices).
+7. Models (redistributed by address, not libraries): the model list's
    candidates above, Apache-2.0 or MIT only.
 
 ## Open
 
-For David, most important first:
-
-1. Community boxes before attestation. Today a member's device cannot
-   check that another person's box runs the signed image with the no-logs
-   units; compute waits for attestation before using other people's boxes
-   (compute.md). Should community AI wait for attestation too (own,
-   family and the admin's boxes only until then), or go ahead on the
-   signed-image promise, said plainly in the provenance line?
-2. The search service: SearXNG on boxes (approval needed), our own small
-   metasearch, or search from the member's device only (their address
-   shows to engines and sites)?
-3. Earned share size: give-back of 0.7 of measured capacity, and the base
-   share at about 30 long answers a day. Are those the right starting
-   numbers, and should a member's earned units spill to their family?
-4. Default "Send to" for Mail and Files in chat: any route (the member
-   already allows community boxes) or "my devices and boxes only" until
-   the member widens it?
-5. Cloud agent sessions with no device unlocked: requests that need the
-   app wait (Auto refuses). Should an Auto session also be allowed to
-   queue them for the morning instead of failing?
-6. Which provider keys in v1: Anthropic and OpenAI by name, plus any
-   OpenAI-compatible base URL (OpenRouter, Groq, a member's own server)?
-7. The box owner's control: AI for others on by default with the box's
-   other fleet services (as storage is), with a switch to turn it off; or
-   off until the owner turns it on?
-8. vLLM later for NVIDIA boxes with 24 GB or more and many users, as a
-   second backend behind the same front?
-9. The catalogue: shipped with releases (Dictation's rule) or a separately
-   signed file that can add models between releases?
-10. Neural voices for spoken answers (a TTS model through `core/ai`) in v1,
-    or the systems' voices first?
+None from the first draft: David answered all ten (David's answers).
 
 ## Built and not yet
 
