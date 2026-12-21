@@ -307,8 +307,8 @@ links         Git links, page links, attachments (Integrations)
   Gantt and workload. Each view keeps its filter, grouping, ordering and
   shown fields; a view is personal until shared with the team.
 - The issue view: title, description, sub-issues, relations, links, the
-  thread (comments and activity together). Fields sit in a bar under the
-  title, not a side panel, so the issue uses the whole width of the window.
+  thread (comments and activity together), and its properties in a narrow
+  column on the right, as Linear has them (David, 2026-12-20).
 - Projects: the list of a team's projects with progress, lead and target;
   a project page with its issues, milestones, updates and linked pages.
 - Roadmap: the space's projects on a time line, grouped by team, dragged to
@@ -867,16 +867,20 @@ and update types (`commonty_pages_core::access`: levels, boundaries,
 epochs; `commonty_pages_core::update`: peer ids, sealing, checking) instead
 of its own copies, once those crates land; nothing above the store changes.
 
-The screens wait for David's input on a clickable mockup (2026-12-20:
-every front end is shown to him before it is built); they come in their
-own pull request after it.
+David saw a clickable mockup first (2026-12-20: every front end is shown
+to him before it is built) and asked for Linear's feel: calm, dense, fast,
+keyboard-first, quiet greys, little chrome, the left sidebar. Each pull
+request carries the screens of what it builds.
 
 1. The core. This page; `core/projects`: records and
    fields, the store and its merge, the activity log, role judging (P3,
    P19), guests' issues into triage (P2b), numbers from signed blocks (the
    device's side, P7), cycles and rollover, archiving and recurring issues
    (P14), projects, milestones, updates; search and the filter language
-   (P17); lists and boards as data; the app's `projects` command.
+   (P17); the app's `projects` command; the screens: lists, boards, the
+   issue, triage, cycles and a cycle's page, projects, the roadmap, saved
+   views, keys and the command menu, and the team's settings as a page of
+   Commonty's Settings.
 2. The extras. Scheduling (P5, P6, P21), with the Lean
    model; time tracking; money (rates with valid-from dates, costs,
    budgets; P4 where it does not need the boundary's keys); workload;
