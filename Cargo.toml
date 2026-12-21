@@ -53,6 +53,8 @@ members = [
     "app/authn",
     "app/tauri",
     "app/agent",
+    "tests/monty",
+    "tests/monty/bench",
 ]
 # the proofs' toy crates, each its own workspace
 exclude = ["proofs/code/example", "proofs/code/probe"]

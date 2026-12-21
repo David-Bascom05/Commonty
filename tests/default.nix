@@ -696,6 +696,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # Monty's decision-model evaluation: the set, the scorer and the gate on the recorded line, the benchmark's harness
+  monty-eval = pkgs.callPackage ./monty/package.nix { runTests = true; };
   # the private networks' rules, names, router and in-app stack
   network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds
