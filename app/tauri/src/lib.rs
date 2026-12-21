@@ -74,6 +74,7 @@ mod walk_org;
 mod walk_games;
 mod games;
 mod games_worlds;
+mod walk_projects;
 mod walk_computers;
 mod walk_crash;
 mod computers;
