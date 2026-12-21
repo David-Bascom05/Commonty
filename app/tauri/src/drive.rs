@@ -17,6 +17,7 @@ use std::sync::{Mutex, OnceLock};
 
 #[cfg(target_os = "linux")]
 mod bookmarks;
+mod content;
 #[cfg(target_os = "linux")]
 mod fs;
 #[cfg(target_os = "linux")]
@@ -428,56 +429,50 @@ fn checked(name: &str) -> Result<(), String> {
     }
 }
 
-/// A change the Files screen asks of a space, through its own shared
-/// content (the drive's folder commits the same way, linux.rs SpaceStore)
+/// A change the Files screen asks of a space, made through the drive's
+/// space store (commonty_drive::space), as the drive's folder commits them
 #[derive(Debug, PartialEq)]
 pub(crate) enum SpaceChange {
     Rename { name: String, to: String, folder: bool },
     Delete { name: String, folder: bool },
 }
 
-/// By each shared namespace: the moves (from, to) and removals in it
-pub(crate) type Edits = Vec<(String, Vec<(String, String)>, Vec<String>)>;
-
-/// The space's own edits for a change: by each shared namespace, the
-/// moves (from, to) and removals in it. A name that is there already is
-/// never written over
-pub(crate) fn space_edits(things: &[commonty_app_core::commands::Thing], change: &SpaceChange) -> Result<Edits, String> {
+/// A change to space `record`'s files through its space store, on the
+/// listing just read (each file with its shared namespace). A name that is
+/// there already is never written over; the store's refusal comes back as
+/// it is (a view-only member: `StoreError::Refused`)
+pub(crate) fn space_change_on(spaces: &dyn commonty_drive::space::Spaces, record: &str, listed: &[commonty_app_core::commands::Thing], change: &SpaceChange) -> Result<(), commonty_drive::store::StoreError> {
+    use commonty_drive::store::{DriveStore, Spot, StoreError};
+    let things: HashMap<Spot, String> = listed.iter().filter_map(|t| Some((Spot::space(record, &t.name), t.namespace.clone()?))).collect();
+    let listing = [Space {
+        record: record.into(),
+        name: String::new(),
+        rung: commonty_accounts_core::access::Rung::Write,
+        files_hidden: false,
+        files: listed.iter().map(|t| File { path: t.name.clone().into_bytes(), version: None, size: t.size, time: t.time, conflict: false }).collect(),
+        folders: vec![],
+    }];
+    let staged = |_| Err(std::io::Error::other("no staged bytes"));
+    let mut store = commonty_drive::space::SpaceStore { spaces, listing: &listing, things: &things, staged: &staged };
     let (name, folder) = match change {
         SpaceChange::Rename { name, folder, .. } | SpaceChange::Delete { name, folder } => (name, *folder),
     };
+    let at = Spot::space(record, name);
     let inside = |n: &str| if folder { n.starts_with(&format!("{name}/")) } else { n == name };
-    let hit: Vec<&commonty_app_core::commands::Thing> = things.iter().filter(|t| inside(&t.name)).collect();
-    if hit.is_empty() {
-        return Err("no such file".into());
+    if !listed.iter().any(|t| inside(&t.name)) {
+        return Err(StoreError::Missing("no such file".into()));
     }
-    let mut out: Edits = Vec::new();
-    for t in hit {
-        let ns = t.namespace.clone().ok_or("missing shared namespace")?;
-        let at = match out.iter().position(|e| e.0 == ns) {
-            Some(i) => i,
-            None => {
-                out.push((ns, vec![], vec![]));
-                out.len() - 1
+    match change {
+        SpaceChange::Rename { to, .. } => {
+            let moved = |n: &str| format!("{to}{}", &n[name.len()..]);
+            if let Some(t) = listed.iter().find(|t| inside(&t.name) && listed.iter().any(|x| x.name == moved(&t.name))) {
+                return Err(StoreError::Refused(format!("{} is there already", moved(&t.name))));
             }
-        };
-        match change {
-            SpaceChange::Rename { to, .. } => {
-                let moved = format!("{to}{}", &t.name[name.len()..]);
-                if things.iter().any(|x| x.name == moved) {
-                    return Err(format!("{moved} is there already"));
-                }
-                out[at].1.push((t.name.clone(), moved));
-            }
-            SpaceChange::Delete { .. } => out[at].2.push(t.name.clone()),
+            let to = Spot::space(record, to);
+            if folder { store.rename_folder(&at, &to) } else { store.rename(&at, &to, None).map(|_| ()) }
         }
+        SpaceChange::Delete { .. } => store.delete(&at, folder),
     }
-    Ok(out)
-}
-
-// an edge refusing a change to a space the person may only view
-fn refused_view_only(e: &str) -> bool {
-    ["may only read", "may not", "not allowed"].iter().any(|r| e.contains(r))
 }
 
 impl Device {
@@ -490,8 +485,9 @@ impl Device {
 
     // a change to a space's files from the Files screen: refused at once in
     // a space the person may only view (the view-only note says so), else
-    // committed through each shared namespace it touches
+    // made through the space store, refused there the same way
     fn space_change(&self, app: &tauri::AppHandle, record: &str, change: Option<SpaceChange>, name: &str) -> Result<Value, String> {
+        use commonty_drive::store::StoreError;
         let (title, write) = self.space_rung(record)?;
         let refuse = || {
             crate::drive_notes::view_only_refused(app, record, &title, name);
@@ -501,26 +497,11 @@ impl Device {
             return refuse();
         }
         let Some(change) = change else { return Ok(Value::Null) };
-        let edits = space_edits(&self.shared_things(record)?, &change)?;
-        for (thing, moves, removes) in edits {
-            let ns = commonty_accounts_worker::content::Namespace { record: record.into(), service: "files".into(), thing };
-            let done = self.with_shared(ns, true, |c| {
-                for (from, to) in &moves {
-                    let bytes = c.get(from)?;
-                    c.put(to, &bytes, crate::device::now())?;
-                    c.remove(from)?;
-                }
-                for r in &removes {
-                    c.remove(r)?;
-                }
-                c.commit().map(|_| ())
-            });
-            match done {
-                Err(e) if refused_view_only(&e) => return refuse(),
-                other => other?,
-            }
+        match space_change_on(&content::DeviceSpaces(self), record, &self.shared_things(record)?, &change) {
+            Ok(()) => Ok(Value::Null),
+            Err(StoreError::Refused(e)) if ["may only read", "may not", "not allowed"].iter().any(|r| e.contains(r)) => refuse(),
+            Err(StoreError::Missing(e) | StoreError::Refused(e) | StoreError::Later(e)) => Err(e),
         }
-        Ok(Value::Null)
     }
 
     pub fn drive(&self, app: &tauri::AppHandle, action: Action) -> Result<Value, String> {
@@ -698,24 +679,101 @@ mod tests {
         commonty_app_core::commands::Thing { namespace: Some(ns.into()), name: name.into(), size: 1, time: 0, conflict: false }
     }
 
-    // the Files screen's changes in a space: each shared namespace's moves
-    // and removals, a folder's files in whichever namespace each is, and
-    // never over a name that is there
-    #[test]
-    fn a_space_change_is_edits_in_each_namespace_it_touches() {
-        let things = [thing("Design/a.txt", "n1"), thing("Design/b/c.txt", "n2"), thing("Design.txt", "n1"), thing("Other/d.txt", "n1")];
-        let rename = |name: &str, to: &str, folder| space_edits(&things, &SpaceChange::Rename { name: name.into(), to: to.into(), folder });
-        assert_eq!(rename("Design", "Design 2026", true).unwrap(), [
-            ("n1".to_string(), vec![("Design/a.txt".to_string(), "Design 2026/a.txt".to_string())], vec![]),
-            ("n2".to_string(), vec![("Design/b/c.txt".to_string(), "Design 2026/b/c.txt".to_string())], vec![]),
-        ]);
-        assert_eq!(rename("Design.txt", "Plan.txt", false).unwrap(), [("n1".to_string(), vec![("Design.txt".to_string(), "Plan.txt".to_string())], vec![])]);
-        assert!(rename("Design/a.txt", "Other/d.txt", false).is_err(), "never over a file that is there");
-        assert!(rename("Gone", "x", true).is_err());
-        let gone = space_edits(&things, &SpaceChange::Delete { name: "Design".into(), folder: true }).unwrap();
-        assert_eq!(gone, [("n1".to_string(), vec![], vec!["Design/a.txt".to_string()]), ("n2".to_string(), vec![], vec!["Design/b/c.txt".to_string()])]);
+    // a space's shared namespaces in memory: each one's files, and whether
+    // its edge refuses writes (a view-only member)
+    #[derive(Default)]
+    struct MemSpaces {
+        files: Mutex<HashMap<String, HashMap<String, Vec<u8>>>>,
+        refuse: bool,
+    }
+    struct MemFiles<'a> {
+        files: HashMap<String, Vec<u8>>,
+        out: &'a mut HashMap<String, Vec<u8>>,
+        refuse: bool,
+    }
+    impl commonty_drive::space::SharedFiles for MemFiles<'_> {
+        fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
+            Ok(self.files.get(name).map(|b| [b.len() as u8; 32]))
+        }
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+            self.files.get(name).cloned().ok_or_else(|| commonty_drive::space::NO_FILE.to_string())
+        }
+        fn put(&mut self, name: &str, from: &mut dyn std::io::Read, _time: u64) -> Result<(), String> {
+            let mut b = Vec::new();
+            from.read_to_end(&mut b).map_err(|e| e.to_string())?;
+            self.files.insert(name.into(), b);
+            Ok(())
+        }
+        fn remove(&mut self, name: &str) -> Result<(), String> {
+            self.files.remove(name).map(|_| ()).ok_or_else(|| commonty_drive::space::NO_FILE.to_string())
+        }
+        fn commit(&mut self) -> Result<(), String> {
+            if self.refuse {
+                return Err("this member may only read".into());
+            }
+            *self.out = self.files.clone();
+            Ok(())
+        }
+    }
+    impl commonty_drive::space::Spaces for MemSpaces {
+        fn open(&self, _record: &str, thing: &str, _writing: bool, run: &mut dyn FnMut(&mut dyn commonty_drive::space::SharedFiles) -> Result<(), String>) -> Result<(), String> {
+            let mut all = self.files.lock().unwrap();
+            let out = all.entry(thing.into()).or_default();
+            run(&mut MemFiles { files: out.clone(), out, refuse: self.refuse })
+        }
+        fn new_thing(&self) -> Result<String, String> {
+            Ok("new".into())
+        }
+        fn own_get(&self, _path: &str) -> Result<Vec<u8>, String> {
+            Err("not here".into())
+        }
+        fn own_put(&self, _path: &str, _bytes: &[u8]) -> Result<commonty_drive::VersionId, String> {
+            Err("not here".into())
+        }
+        fn own_delete(&self, _path: &str, _folder: bool) -> Result<(), String> {
+            Err("not here".into())
+        }
+        fn now(&self) -> u64 {
+            0
+        }
     }
 
+    // the Files screen's changes in a space go through the drive's space
+    // store: a folder's files renamed in whichever namespace each is, a
+    // deletion, never over a name that is there, and a view-only member's
+    // change refused by the content itself
+    #[test]
+    fn the_files_screens_space_changes_go_through_the_space_store() {
+        use commonty_drive::store::StoreError;
+        let mem = MemSpaces::default();
+        let seed = [("n1", "Design/a.txt"), ("n2", "Design/b/c.txt"), ("n1", "Design.txt"), ("n1", "Other/d.txt")];
+        for (ns, name) in seed {
+            mem.files.lock().unwrap().entry(ns.into()).or_default().insert(name.into(), name.as_bytes().to_vec());
+        }
+        let listed = || -> Vec<commonty_app_core::commands::Thing> {
+            let all = mem.files.lock().unwrap();
+            let mut v: Vec<_> = all.iter().flat_map(|(ns, f)| f.keys().map(move |n| thing(n, ns))).collect();
+            v.sort_by(|a, b| a.name.cmp(&b.name));
+            v
+        };
+        // every name the space holds, whichever namespace it is in
+        let names = || listed().into_iter().map(|t| t.name).collect::<Vec<_>>();
+        let rename = |name: &str, to: &str, folder| SpaceChange::Rename { name: name.into(), to: to.into(), folder };
+        space_change_on(&mem, "r", &listed(), &rename("Design", "Design 2026", true)).unwrap();
+        assert_eq!(names(), ["Design 2026/a.txt", "Design 2026/b/c.txt", "Design.txt", "Other/d.txt"]);
+        let bytes = |n: &str| mem.files.lock().unwrap().values().find_map(|f| f.get(n).cloned());
+        assert_eq!(bytes("Design 2026/b/c.txt").as_deref(), Some(&b"Design/b/c.txt"[..]), "the bytes moved with it");
+        assert!(matches!(space_change_on(&mem, "r", &listed(), &rename("Design.txt", "Other/d.txt", false)), Err(StoreError::Refused(_))), "never over a file that is there");
+        assert_eq!(bytes("Other/d.txt").as_deref(), Some(&b"Other/d.txt"[..]));
+        assert!(matches!(space_change_on(&mem, "r", &listed(), &rename("Gone", "x", true)), Err(StoreError::Missing(_))));
+        space_change_on(&mem, "r", &listed(), &SpaceChange::Delete { name: "Design 2026".into(), folder: true }).unwrap();
+        assert_eq!(names(), ["Design.txt", "Other/d.txt"]);
+        // a view-only member: the content refuses it, and nothing changes
+        let ro = MemSpaces { files: Mutex::new(mem.files.lock().unwrap().clone()), refuse: true };
+        let r = space_change_on(&ro, "r", &listed(), &SpaceChange::Delete { name: "Design.txt".into(), folder: false });
+        assert!(matches!(r, Err(StoreError::Refused(e)) if e.contains("may only read")));
+        assert!(ro.files.lock().unwrap()["n1"].contains_key("Design.txt"));
+    }
     // Settings lists what is kept of every space and one's own at once,
     // each with its space; the rows' pins are the root shown's only
     #[test]

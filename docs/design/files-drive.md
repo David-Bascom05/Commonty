@@ -947,12 +947,16 @@ Built:
     `freed_later`, `Cache::freed`). Settings' and Files' "Kept on this
     device" list every space's kept files and one's own together, each
     freed in its own root. The Files screen renames, deletes and makes
-    folders in a space the person may write in, through that space's shared
-    content (each namespace one commit), and in a space they may only view
-    is refused with the view-only note. Inside Files the header searches
+    folders in a space the person may write in, through the drive's space
+    store (`commonty_drive::space`, the same the folder commits through,
+    opened on the app's shared content by `drive/content.rs`), and in a
+    space they may only view is refused with the view-only note. A move out
+    of a view-only space in the folder is the copy the stage plans; only a
+    move within it is refused at once. Inside Files the header searches
     files ("Search files"). Tests: free_up_space_takes_kept_chunks_off_now_or_when_closed_and_committed,
     rows_say_waiting_syncing_and_view_only, a_pinned_download_says_its_percent,
-    a_space_change_is_edits_in_each_namespace_it_touches,
+    the_files_screens_space_changes_go_through_the_space_store,
+    a_move_out_of_a_view_only_space_is_a_copy,
     kept_lists_every_space_and_ones_own, and the walk's FilesSpace* steps,
     FilesSettings with both roots, SettingsFreeUpSpaceSpace and FilesSearch.
 

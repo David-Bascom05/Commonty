@@ -1449,3 +1449,23 @@ fn truncated_then_appended_reads_the_new_bytes_alone() {
         w.fs.release(old).unwrap();
     }
 }
+
+// A move out of a space the person may only view is a copy (files-drive.md,
+// Spaces and permissions): the file lands in their own files and the space
+// keeps it; a move within that space is still refused at once
+#[test]
+fn a_move_out_of_a_view_only_space_is_a_copy() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Read));
+    let (acme, files) = (w.ino(&["Files", "Acme"]), w.ino(&["Files"]));
+    assert_eq!(w.fs.rename(acme, OsStr::new("plan.txt"), acme, OsStr::new("p.txt"), false, false, 0), Err(Errno::EROFS), "within: refused");
+    w.fs.rename(acme, OsStr::new("plan.txt"), files, OsStr::new("plan.txt"), false, false, 0).unwrap();
+    let plan = w.fs.stage.lock().unwrap().plan(&w.fs.snap().tree, w.later(SETTLE_DELETE + 1));
+    assert!(matches!(plan.iter().map(|p| &p.op).collect::<Vec<_>>()[..], [commonty_drive::stage::Op::Copy { from, to, .. }] if *from == Spot::space(ACME, "plan.txt") && *to == Spot::own("plan.txt")), "a copy, and no deletion in the space");
+    w.commit_space(1, Rung::Read);
+    assert_eq!(w.space.bytes(&Spot::own("plan.txt")), Some(&b"the plan"[..]), "copied into one's own files");
+    assert_eq!(w.space.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"the plan"[..]), "the space keeps its file");
+    assert_eq!(w.names(acme), ["plan.txt"]);
+}
