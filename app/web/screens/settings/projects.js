@@ -1,0 +1,106 @@
+// Settings, Projects (docs/design/projects.md): a team's settings in one
+// column, under Settings' own sidebar, with the way back to Projects. Drawn
+// from the last answer at once, asked again behind; a change painted at once
+"use strict";
+
+import { el, icon } from "../../kit/dom.js";
+import { invoke, go, fail } from "../../app.js";
+
+const ask = (action) => invoke("projects", { action });
+let teams = null;
+const metas = new Map();
+let picked = null;
+let root = null;
+
+function section(title, ...body) {
+  return el("section", { className: "sect pj-set" }, el("h2", { text: title }), ...body);
+}
+
+function row(label, control) {
+  return el("div", { className: "pj-set-row" }, el("span", { text: label }), control);
+}
+
+async function set(team, field, value, extra = {}) {
+  try {
+    metas.set(team, await ask({ do: "setTeam", team, field, value, ...extra }));
+  } catch (e) { fail(e); }
+  draw();
+}
+
+function toggle(label, on, change) {
+  const t = el("c-toggle", { label, checked: on });
+  t.addEventListener("change", (e) => change(e.detail));
+  return t;
+}
+
+const SCALES = [["off", "Off"], ["points", "Points (1, 2, 3, 5, 8)"], ["tshirt", "Sizes (XS to XL)"], ["hours", "Hours"]];
+
+function body() {
+  const m = metas.get(picked);
+  const out = [el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("projects") }, icon("back"), "Back to Projects"))];
+  if (!teams) return [...out, el("div", { className: "pj-loading", ariaBusy: "true" })];
+  if (!teams.length) return [...out, el("p", { className: "pj-set-none", text: "No teams yet" })];
+  if (teams.length > 1) {
+    out.push(el("label", { className: "pj-set-row" }, el("span", { text: "Team" }),
+      el("select", { ariaLabel: "Team", onchange: (e) => { picked = e.target.value; load(); draw(); } },
+        ...teams.map((t) => el("option", { value: t.id, text: t.name, selected: t.id === picked })))));
+  }
+  if (!m) return [...out, el("div", { className: "pj-loading", ariaBusy: "true" })];
+  const manage = ["manage", "owner"].includes(m.rung);
+  const name = el("input", { value: m.name, ariaLabel: "Name", maxLength: 100, disabled: !manage,
+    onchange: (e) => set(m.id, "name", e.target.value) });
+  const scale = el("select", { ariaLabel: "Estimates", disabled: !manage, onchange: (e) => set(m.id, "estimates", e.target.value) },
+    ...SCALES.map(([v, t]) => el("option", { value: v, text: t, selected: v === m.estimates })));
+  const weeks = el("select", { ariaLabel: "Cycle length", disabled: !manage, onchange: (e) => set(m.id, "cycleWeeks", Number(e.target.value)) },
+    ...[[0, "Off"], [1, "One week"], [2, "Two weeks"], [3, "Three weeks"], [4, "Four weeks"]].map(([v, t]) => el("option", { value: v, text: t, selected: v === m.cycleWeeks })));
+  const start = el("input", { type: "date", value: m.cycleStart ?? "", ariaLabel: "First cycle starts", disabled: !manage,
+    onchange: (e) => e.target.value && set(m.id, "cycleStart", e.target.value) });
+  const newLabel = el("input", { placeholder: "New label", ariaLabel: "New label", maxLength: 100, disabled: !manage,
+    onkeydown: async (e) => {
+      if (e.key !== "Enter" || !e.target.value.trim()) return;
+      try { await ask({ do: "addLabel", team: m.id, name: e.target.value }); e.target.value = ""; await load(); } catch (err) { fail(err); }
+    } });
+  out.push(
+    section("Team",
+      row("Name", name),
+      row("Prefix", el("code", { text: m.prefix })),
+      row("Estimates", scale),
+      row("Guests may make issues (into triage)", toggle("Guests may make issues", m.guestIssues, (on) => set(m.id, "guestIssues", on))),
+      row("Private: only people added", toggle("Private", m.private, (on) => set(m.id, "private", on)))),
+    section("Cycles", row("Length", weeks), row("First cycle starts", start)),
+    section("Statuses", ...m.statuses.map((s) => row(s.name,
+      el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
+        onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
+    section("Labels", ...m.labels.map((l) => el("c-row", { icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?`,
+      onaction: () => set(m.id, "removeLabel", l.id) })), newLabel),
+    section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))));
+  return out;
+}
+
+const LIMIT = { deleteIssues: "delete issues", editOthers: "edit others' issues", complete: "close issues", editCycles: "edit cycles",
+  editProjects: "edit projects", editSchedule: "edit the schedule", logTime: "log time", editOthersTime: "edit others' time",
+  triage: "triage", manageViews: "manage views" };
+
+function draw() {
+  if (!root?.isConnected) return;
+  root.replaceChildren(...body());
+}
+
+async function load() {
+  try {
+    const h = await ask({ do: "home" });
+    teams = h.teams;
+    if (!picked || !teams.some((t) => t.id === picked)) picked = teams[0]?.id ?? null;
+    if (picked) metas.set(picked, await ask({ do: "team", team: picked }));
+  } catch (e) { fail(e); }
+  draw();
+}
+
+// Settings' Projects page: what is known now, then asked again
+export function projectsTab(p = {}) {
+  if (p.team) picked = p.team;
+  root = el("div", { className: "pj-settings" });
+  root.append(...body());
+  load();
+  return root;
+}

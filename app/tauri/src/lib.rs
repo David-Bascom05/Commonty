@@ -19,6 +19,7 @@ mod walk;
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod walk_projects;
 mod walk_computers;
 mod walk_crash;
 mod projects;
