@@ -519,10 +519,21 @@ impl WinDrive {
                 continue;
             }
             let other = made.is_none() || n.version != *made;
-            let done = if s.placeholder { cf::update(&p, n, other, true) } else { cf::convert(&p, n, other) };
+            // marked in sync first, then (a conflict) its bytes taken off: the
+            // filter dehydrates only what is in sync
+            let done = if s.placeholder { cf::update(&p, n, false, true) } else { cf::convert(&p, n, false) };
             match done {
                 Ok(()) => self.placed(&rel, n),
-                Err(e) => eprintln!("drive: {rel} not marked in sync: {e}"),
+                Err(e) => {
+                    eprintln!("drive: {rel} not marked in sync: {e}");
+                    continue;
+                }
+            }
+            if other {
+                if let Err(e) = cf::dehydrate(&p) {
+                    eprintln!("drive: {rel} keeps bytes of the version beside it: {e:?}");
+                    lock(&self.evict_later).insert(rel);
+                }
             }
         }
         lock(&self.copies).retain(|id, _| self.local.scratch(*id).is_some());

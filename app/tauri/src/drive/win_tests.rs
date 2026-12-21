@@ -259,6 +259,39 @@ impl World {
     }
 }
 
+// a program other than the test's own process: the filter tells the
+// provider of no delete or rename the provider's own process makes
+fn cmd(args: &[&str]) {
+    let _ = std::process::Command::new("cmd").arg("/C").args(args).output().unwrap();
+}
+
+// a space's file read as its shared file would be, its one chunk named and
+// opened as it is (the test's own; the real reader checks each chunk)
+struct Shared(Vec<u8>);
+
+impl super::read::Chunked for Shared {
+    fn chunks(&self) -> Vec<([u8; 32], u64)> {
+        vec![(*blake3::hash(&self.0).as_bytes(), self.0.len() as u64)]
+    }
+    fn sealed_chunk(&self, _: usize) -> Result<Vec<u8>, super::read::ReadErr> {
+        Ok(self.0.clone())
+    }
+    fn open_chunk(&self, _: usize, sealed: &[u8]) -> Result<Vec<u8>, super::read::ReadErr> {
+        Ok(sealed.to_vec())
+    }
+}
+
+fn space(record: &str, name: &str, rung: Rung, files: &[(&str, &[u8], VersionId)]) -> Spaces {
+    let mut out = Spaces::default();
+    let mut listed = Vec::new();
+    for (p, b, v) in files {
+        listed.push(commonty_drive::tree::File { path: p.as_bytes().to_vec(), version: Some(*v), size: b.len() as u64, time: 5, conflict: false });
+        out.readers.insert(Spot::space(record, p), Arc::new(Shared(b.to_vec())) as Arc<dyn super::read::Chunked>);
+    }
+    out.spaces.push(commonty_drive::tree::Space { record: record.into(), name: name.into(), rung, files_hidden: false, files: listed, folders: vec![] });
+    out
+}
+
 fn contains(hay: &[u8], needle: &[u8]) -> bool {
     hay.windows(needle.len()).any(|w| w == needle)
 }
@@ -530,17 +563,21 @@ fn litter_stays_on_this_device() {
 #[test]
 fn threat_view_only_space_refuses_rename_and_delete_and_keeps_a_forced_change_local() {
     let mut w = world();
-    let file = |p: &str| commonty_drive::tree::File { path: p.as_bytes().to_vec(), version: Some(VersionId { device: 9, seq: 1 }), size: 3, time: 5, conflict: false };
-    let acme = commonty_drive::tree::Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Read, files_hidden: false, files: vec![file("plan.txt")], folders: vec![] };
-    let spaces = Spaces { spaces: vec![acme], ..Default::default() };
+    let spaces = space("r1", "Acme", Rung::Read, &[("plan.txt", b"the plan", VersionId { device: 9, seq: 1 })]);
     w.c.put("mine.txt", b"mine").unwrap();
     w.drive.take(snapshot_with(&w.c, true, &spaces));
     let plan = w.p("Files\\Acme\\plan.txt");
     assert!(std::fs::metadata(&plan).unwrap().permissions().readonly(), "the read-only attribute");
-    assert!(std::fs::remove_file(&plan).is_err(), "delete refused");
-    assert!(std::fs::rename(&plan, w.p("Files\\Acme\\p.txt")).is_err(), "rename refused");
-    assert!(std::fs::rename(w.p("Files\\Acme"), w.p("Files\\B")).is_err(), "the space's folder stays");
-    assert!(std::fs::remove_dir(w.p("Files\\Acme")).is_err());
+    // as Explorer would: another program
+    cmd(&["del", "/F", "/Q", &plan.display().to_string()]);
+    assert!(plan.exists(), "delete refused");
+    cmd(&["ren", &plan.display().to_string(), "p.txt"]);
+    assert!(plan.exists() && !w.p("Files\\Acme\\p.txt").exists(), "rename refused");
+    cmd(&["ren", &w.p("Files\\Acme").display().to_string(), "B"]);
+    assert!(w.p("Files\\Acme").exists(), "the space's folder stays");
+    cmd(&["rd", "/S", "/Q", &w.p("Files\\Acme").display().to_string()]);
+    assert!(plan.exists());
+    assert_eq!(std::fs::read(&plan).unwrap(), b"the plan");
     assert!(std::fs::write(&plan, b"no").is_err(), "writing refused by the attribute");
     assert!(plan.exists());
     // the attribute cleared by hand and the file changed anyway: kept here, marked
@@ -562,17 +599,15 @@ fn threat_ransomware_mass_delete_stops_and_asks() {
         w.c.put(n, n.as_bytes()).unwrap();
     }
     w.refresh();
-    for n in &names {
-        std::fs::remove_file(w.p(&format!("Files\\{n}"))).unwrap();
-    }
+    // one program deletes them all, as ransomware would
+    cmd(&["del", "/Q", &w.p("Files\\f*.txt").display().to_string()]);
+    assert!(!w.p("Files\\f000.txt").exists());
     w.until("230 deletions", |w| w.drive.local.stage.lock().unwrap().deletions() == 230);
     w.commit(SETTLE_DELETE + 1);
     assert_eq!(w.c.list().len(), 230, "held: nothing deleted");
     let q = w.drive.local.stage.lock().unwrap().guard.questions(w.fake.now());
     assert_eq!((q.len(), q[0].deletions), (1, 230), "the count shown is what an answer settles");
-    let me = std::env::current_exe().unwrap();
-    let exe = me.file_name().unwrap().to_string_lossy().to_lowercase();
-    assert!(q[0].program.to_lowercase().contains(&exe) && q[0].program.contains("[S-1-"), "known by image and user: {}", q[0].program);
+    assert!(q[0].program.to_lowercase().contains("cmd.exe") && q[0].program.contains("[S-1-"), "known by image and user: {}", q[0].program);
     let back = w.drive.local.answer(&q[0].program, false, q[0].upto);
     w.drive.put_back(&back);
     assert_eq!(back.len(), 230, "Put them back");
@@ -750,9 +785,7 @@ fn threat_stolen_laptop_a_changed_space_file_leaves_no_plaintext_at_the_lock() {
     let mut w = world();
     let at = Spot::space("r1", "plan.txt");
     let v = w.space.seed(&at, b"old plan");
-    let file = commonty_drive::tree::File { path: b"plan.txt".to_vec(), version: Some(v), size: 8, time: 5, conflict: false };
-    let acme = commonty_drive::tree::Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Write, files_hidden: false, files: vec![file], folders: vec![] };
-    let spaces = Spaces { spaces: vec![acme], ..Default::default() };
+    let spaces = space("r1", "Acme", Rung::Write, &[("plan.txt", b"old plan", v)]);
     w.drive.take(snapshot_with(&w.c, true, &spaces));
     let marker = b"SPACE-PLAINTEXT-MARKER-42";
     std::fs::write(w.p("Files\\Acme\\plan.txt"), marker).unwrap();
@@ -806,8 +839,11 @@ fn a_panicking_callback_answers_an_error_and_the_app_goes_on() {
     assert!(cf::create(&root.join("Files"), &[n])[0].is_none());
     let p = root.join("Files\\a.txt");
     assert!(std::fs::read(&p).is_err(), "the read fails");
-    assert!(std::fs::rename(&p, root.join("Files\\b.txt")).is_err(), "the rename is refused");
-    assert!(std::fs::remove_file(&p).is_err(), "the delete is refused");
+    // from another program: the filter tells the provider of no rename or delete its own process makes
+    cmd(&["ren", &p.display().to_string(), "b.txt"]);
+    assert!(p.exists() && !root.join("Files\\b.txt").exists(), "the rename is refused");
+    cmd(&["del", "/F", "/Q", &p.display().to_string()]);
+    assert!(p.exists(), "the delete is refused");
     drop(conn);
     cf::unregister(&id);
 }
@@ -820,9 +856,7 @@ fn threat_switching_the_drive_off_leaves_no_plaintext_and_names_what_stays() {
     let mut w = world();
     let at = Spot::space("r1", "plan.txt");
     let v = w.space.seed(&at, b"old plan");
-    let file = commonty_drive::tree::File { path: b"plan.txt".to_vec(), version: Some(v), size: 8, time: 5, conflict: false };
-    let acme = commonty_drive::tree::Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Write, files_hidden: false, files: vec![file], folders: vec![] };
-    let spaces = Spaces { spaces: vec![acme], ..Default::default() };
+    let spaces = space("r1", "Acme", Rung::Write, &[("plan.txt", b"old plan", v)]);
     w.c.put("open.txt", b"OPEN-AT-SWITCH-OFF").unwrap();
     w.c.sync().unwrap();
     w.drive.take(snapshot_with(&w.c, true, &spaces));
