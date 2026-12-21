@@ -8,5 +8,6 @@ pub mod lyrics;
 pub mod matching;
 pub mod names;
 pub mod rights;
+pub mod source;
 pub mod tags;
 pub mod text;
