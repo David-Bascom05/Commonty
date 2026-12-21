@@ -4885,6 +4885,14 @@ rec {
             packageId = "commonty-feed";
           }
           {
+            name = "commonty-games-core";
+            packageId = "commonty-games-core";
+          }
+          {
+            name = "commonty-games-mods";
+            packageId = "commonty-games-mods";
+          }
+          {
             name = "commonty-git";
             packageId = "commonty-git";
           }
@@ -5364,6 +5372,13 @@ rec {
             name = "windows-future";
             packageId = "windows-future";
             target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "blocking-api" ];
           }
           {
             name = "zeroize";
