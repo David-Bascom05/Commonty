@@ -9,8 +9,10 @@
 //! - Closed, the account reads, downloads everything and restores, and does
 //!   nothing else; restored within the 90 days, it is as it was.
 //! - Closed again and left: after the users Worker's 90 days it expires and
-//!   nothing restores it; the boxes erase its space only once signed time
-//!   agrees, never by the Worker's clock or their own, and then on every box.
+//!   nothing restores it; the boxes count its 90 days by signed time, never
+//!   by the Worker's clock or their own, and once they are over every box
+//!   still keeps its space while retention holds it (closed.rs: erasure waits
+//!   for verified retirement evidence, as a removed member's does).
 //! - Its username stays reserved, and its recovery key opens nothing.
 use crate::device::Device;
 use crate::signin::Config;
@@ -141,8 +143,12 @@ impl World {
     }
 
     // each box's repair round, as far as closed accounts go (Repairer::erase_closed)
-    fn rounds(&self) -> u64 {
-        self.disks.iter().map(|(data, log, c)| c.pass(data, &log.closures().unwrap()).unwrap()).sum()
+    // how many boxes refused an erasure that is due (retention holds it)
+    fn rounds(&self) -> usize {
+        self.disks.iter().filter(|(data, log, c)| match c.pass(data, &log.closures().unwrap()) {
+            Ok(n) => { assert_eq!(n, 0, "nothing is erased under retention"); false }
+            Err(e) => { assert!(e.to_string().contains("retention blocks"), "{e}"); true }
+        }).count()
     }
 
     fn space_on_every_box(&self, storage: &Key) -> Vec<bool> {
@@ -156,7 +162,7 @@ fn closed(d: &Device) -> Option<commonty_app_core::commands::ClosedView> {
 }
 
 #[test]
-fn closed_restored_closed_again_then_erased_everywhere_with_the_name_kept() {
+fn closed_restored_closed_again_then_kept_by_retention_with_the_name_kept() {
     let w = World::new();
     // the fleet's owner, and ann, whom it invites
     let laptop = w.device("laptop");
@@ -260,10 +266,11 @@ fn closed_restored_closed_again_then_erased_everywhere_with_the_name_kept() {
     w.signed.store(anchored + CLOSE_SECONDS - DAY, Ordering::SeqCst);
     assert_eq!(w.rounds(), 0);
     assert_eq!(w.space_on_every_box(&storage), vec![true, true]);
-    // and once the operators agree, every box erases it, and nobody else's
+    // and once the operators agree it is due on every box, which still
+    // keeps it while retention holds it
     w.signed.store(anchored + CLOSE_SECONDS + 2, Ordering::SeqCst);
-    assert!(w.rounds() > 0);
-    assert_eq!(w.space_on_every_box(&storage), vec![false, false]);
+    assert_eq!(w.rounds(), 2);
+    assert_eq!(w.space_on_every_box(&storage), vec![true, true]);
     assert_eq!(w.space_on_every_box(&david), vec![true, true]);
     assert_eq!(laptop.view("david.txt").unwrap().text.as_deref(), Some("david's"));
 
