@@ -215,7 +215,7 @@ function picture(id) {
   const [w, h] = stageBox();
   const img = el("img", { decoding: "async", src: url, alt: "" });
   v = { bytes: w * h * 4 };
-  v.p = img.decode().then(() => img, () => { if (views.get(url) === v) { views.delete(url); viewBytes -= v.bytes; } return null; });
+  v.p = img.decode().then(() => { v.done = true; return img; }, () => { if (views.get(url) === v) { views.delete(url); viewBytes -= v.bytes; } return null; });
   views.set(url, v);
   viewBytes += v.bytes;
   for (const [k, old] of views) {
@@ -230,6 +230,7 @@ function picture(id) {
 let wanted = [], decoding = 0;
 function ahead(ids) {
   const [w, h] = stageBox();
+  if (window.__photos) window.__photos.aheadSize = `${w}x${h}`;
   const fit = ids.slice(0, Math.max(1, Math.floor(MOST_VIEW_BYTES / (w * h * 4))));
   // those already decoded become the most recent, the most wanted last
   for (const id of [...fit].reverse()) { const u = viewUrl(id); const v = views.get(u); if (v) { views.delete(u); views.set(u, v); } }
@@ -759,7 +760,9 @@ export const photo = {
     window.__photoShown = -1;
     window.__videoStarted = -1;
     // where the time went, ms from the tap, for the walk's PhotoOpen note
-    const phases = (window.__photoPhases = { render: Math.round(performance.now() - opened) });
+    const had = views.get(viewUrl(p.id));
+    const phases = (window.__photoPhases = { render: Math.round(performance.now() - opened),
+      had: had ? (had.done ? "decoded" : "decoding") : "none", views: views.size, size: viewUrl("").split("/").slice(-2)[0], aheadSize: window.__photos?.aheadSize });
     const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
     const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
     const view = p.view ?? "timeline";
