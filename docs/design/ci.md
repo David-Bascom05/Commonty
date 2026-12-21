@@ -827,6 +827,11 @@ queue.yml    nothing at the top; its one job: contents, pull-requests,
   merges start main's push runs themselves. Without it the queue takes such
   a pull request out, saying so, and the owner merges it past protection
   the old way: up to date with main, every gate green on it.
+- The release train (`.github/release/gate.py`) counts only push runs on
+  main: a dispatch's inputs are chosen by whoever dispatches it. Merges by
+  GitHub's own token start no push runs, so without `QUEUE_TOKEN` a commit
+  the queue merged is never released; the next merge with push runs (by
+  `QUEUE_TOKEN` or the owner) releases everything before it.
 
 What the queue checks, so that nothing but its own runs passes a tree:
 
