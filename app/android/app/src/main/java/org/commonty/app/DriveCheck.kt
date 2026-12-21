@@ -209,15 +209,16 @@ object DriveCheck {
             for (m in mass) DocumentsContract.deleteDocument(r, doc(m.id))
             hook("commit")
             must(hook("listed", "prefix" to "mass/").getJSONArray("files").length() == 210, "deleted without asking")
+            // the 210, and this app's deletion of old.txt above, in the same five minutes
             val qs = hook("questions").getJSONArray("questions")
             must(qs.length() == 1, "questions $qs")
             val q = qs.getJSONObject(0)
-            must(q.getString("program").startsWith("${context.packageName} [uid ") && q.getInt("deletions") == 210, "asked $q")
+            must(q.getString("program").startsWith("${context.packageName} [uid ") && q.getInt("deletions") == 211, "asked $q")
             hook("answer", "program" to q.getString("program"), "delete" to false, "upto" to q.getLong("upto"))
             must(kids(r, "f:mass").size == 210, "not put back")
             hook("commit")
             must(hook("listed", "prefix" to "mass/").getJSONArray("files").length() == 210, "gone after Put them back")
-            pass("210 deletions by ${q.getString("program")} held, asked about, put back")
+            pass("210 deletions (211 in the window) by ${q.getString("program")} held, asked about, put back")
 
             lines.add("passed")
         } catch (e: Throwable) {
