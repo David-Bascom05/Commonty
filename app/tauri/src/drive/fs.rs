@@ -4,8 +4,10 @@
 //! staged changes over it, never the client or the device's state. Reads
 //! go by each file's plan; writes go to a sealed scratch and are recorded
 //! with the drive core's stage, which the worker commits between the
-//! sync's steps. `fuse.rs` puts this on `/dev/fuse`; the tests call it
-//! directly.
+//! sync's steps. `fuse.rs` puts this on `/dev/fuse`, Android's provider
+//! (provider.rs) calls it as documents; the tests call it directly.
+// the calls only FUSE makes are not used on Android
+#![cfg_attr(target_os = "android", allow(dead_code))]
 use super::read::{self, Chunked, Env, Kept, ReadErr, Source};
 use super::scratch::{Below, Scratch};
 use commonty_drive::guard::Question;
@@ -15,7 +17,7 @@ use commonty_drive::store::{Root, Spot, StageId};
 use commonty_drive::tree::{Home, Id, Kind, Node, Tree};
 use commonty_storage::client::Plans;
 use commonty_drive::VersionId;
-use fuser::{Errno, FileAttr, FileType, INodeNo};
+use super::posix::{Errno, FileAttr, FileType, INodeNo};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -213,6 +215,9 @@ pub(crate) struct Fs {
     pub(crate) deadline: Duration,
     uid: u32,
     gid: u32,
+    // the caller a call came from, as the guard counts it: a process on
+    // Linux (`program`), the calling app's uid on Android
+    who: Box<dyn Fn(u32) -> String + Send + Sync>,
     // the version each inode last opened at: the kernel's page cache is
     // kept while it is unchanged
     seen: Mutex<HashMap<u64, Option<VersionId>>>,
@@ -234,7 +239,7 @@ fn stored<'t>(tree: &'t Tree, s: &Spot) -> Option<&'t Node> {
     tree.get(&tree_id(s, false)).or_else(|| tree.get(&tree_id(s, true)))
 }
 
-fn key_of(n: &Node) -> Key {
+pub(crate) fn key_of(n: &Node) -> Key {
     let utf8 = |p: &[u8]| String::from_utf8(p.to_vec()).ok();
     let k = match &n.home {
         Home::Root => Some(Key::Root),
@@ -339,7 +344,19 @@ impl Fs {
             uid: me.as_ref().map_or(0, |m| m.uid()),
             gid: me.as_ref().map_or(0, |m| m.gid()),
             seen: Mutex::new(HashMap::new()),
+            who: Box::new(program),
         }
+    }
+
+    /// Callers named by `who` instead of by their process (Android)
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn callers(mut self, who: impl Fn(u32) -> String + Send + Sync + 'static) -> Fs {
+        self.who = Box::new(who);
+        self
+    }
+
+    fn program(&self, caller: u32) -> String {
+        (self.who)(caller)
     }
 
     /// Where the drive keeps its sealed chunks and scratches
@@ -500,6 +517,13 @@ impl Fs {
         }
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
+    }
+
+    /// A folder's entries by name, as listed now (with the staged changes)
+    pub fn list(&self, key: &Key) -> Vec<(String, Entry)> {
+        let snap = self.snap();
+        let stage = lock(&self.stage);
+        self.children_in(&snap, &stage, key).into_iter().filter_map(|(n, k)| Some((n, self.entry_in(&snap, &stage, &k)?))).collect()
     }
 
     fn child_in(&self, snap: &Snap, stage: &Stage, parent: &Key, name: &str) -> Option<Key> {
@@ -719,7 +743,7 @@ impl Fs {
             memo: Mutex::new(None),
             last_end: AtomicU64::new(u64::MAX),
             wrote: AtomicBool::new(false),
-            program: program(pid),
+            program: self.program(pid),
         };
         if truncate {
             self.start_writing(&h, true)?;
@@ -823,7 +847,7 @@ impl Fs {
             memo: Mutex::new(None),
             last_end: AtomicU64::new(u64::MAX),
             wrote: AtomicBool::new(false),
-            program: program(pid),
+            program: self.program(pid),
         };
         self.start_writing(&h, true)?;
         let fh = self.add_handle(h);
@@ -848,7 +872,7 @@ impl Fs {
     pub fn mkdir(&self, parent: u64, name: &OsStr, pid: u32) -> Res<FileAttr> {
         let (spot, _) = self.create_at(parent, name)?;
         let snap = self.snap();
-        lock(&self.stage).record(&snap.tree, Event::Made { at: Target::Store(spot.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+        lock(&self.stage).record(&snap.tree, Event::Made { at: Target::Store(spot.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
         self.backend.kick();
         let key = Key::Store(spot);
         let e = self.entry(&key).ok_or(Errno::EIO)?;
@@ -884,7 +908,7 @@ impl Fs {
             if folder && !self.children_in(&snap, &stage, &e.key).is_empty() {
                 return Err(Errno::ENOTEMPTY);
             }
-            stage.record(&snap.tree, Event::Deleted { at: Target::Store(spot) }, &program(pid), self.backend.now()).map_err(errno)?;
+            stage.record(&snap.tree, Event::Deleted { at: Target::Store(spot) }, &self.program(pid), self.backend.now()).map_err(errno)?;
         }
         self.backend.kick();
         Ok(())
@@ -947,9 +971,9 @@ impl Fs {
             let mut stage = lock(&self.stage);
             // an empty folder replaced goes first
             if over.as_ref().is_some_and(|o| o.kind == Kind::Folder) {
-                stage.record(&snap.tree, Event::Deleted { at: Target::Store(b.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+                stage.record(&snap.tree, Event::Deleted { at: Target::Store(b.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
             }
-            stage.record(&snap.tree, Event::Renamed { from: Target::Store(a.clone()), to: Target::Store(b.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+            stage.record(&snap.tree, Event::Renamed { from: Target::Store(a.clone()), to: Target::Store(b.clone()) }, &self.program(pid), self.backend.now()).map_err(errno)?;
         }
         lock(&self.inodes).moved(&a, &b);
         for h in lock(&self.handles).values() {
@@ -1014,6 +1038,31 @@ impl Fs {
             }
         }
         Ok(())
+    }
+
+    /// Every byte an open file reads is on this device: written here, or
+    /// each chunk of its version kept (offline, any other fails at once)
+    pub fn here(&self, fh: u64) -> Res<bool> {
+        let h = self.handle(fh)?;
+        let body = lock(&h.body);
+        Ok(match &*body {
+            HBody::Empty | HBody::Scratch(_) => true,
+            HBody::Stored { src: Some(src), .. } => self.kept.whole(src),
+            HBody::Stored { src: None, .. } => false,
+        })
+    }
+
+    /// An open file's size now, its writes so far included
+    pub fn size(&self, fh: u64) -> Res<u64> {
+        let h = self.handle(fh)?;
+        let k = lock(&h.key).clone();
+        Ok(self.entry(&k).map_or(0, |e| e.size))
+    }
+
+    /// How many files are open now
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn open_handles(&self) -> usize {
+        lock(&self.handles).len()
     }
 
     /// Links, device files and pipes are not synced

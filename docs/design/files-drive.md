@@ -1,8 +1,8 @@
 # Files as a drive
 
 Status: designed 2026-12-20 from David's decisions below, with his answers
-to the open questions from the same day; steps 1 to 3 built (Built and not
-yet). What is still open
+to the open questions from the same day; steps 1 to 3 and 5 built (Built and
+not yet). What is still open
 for David (macOS signing) is listed near the end.
 
 This page covers a Commonty folder in the system's own file manager
@@ -892,8 +892,54 @@ Built:
     100 ms) with the reads still waiting, the frame gaps said (as the walk
     does for PhotosScrollLoad: they are the machine's).
 
+- Step 5, Android (`app/tauri/src/drive/android.rs` and `provider.rs`,
+  `app/android`'s `DriveProvider.kt` and `Drive.kt`; platform API only,
+  through `jni`):
+  - The worker shared with Linux (`worker.rs`: commits, staged saves,
+    spaces, pins and eviction, the questions); each system shows the
+    folder its own way (a `Surface`: the FUSE mount on Linux, the provider
+    on Android). The drive's answers (`fs.rs`) are the same on both.
+  - A `DocumentsProvider` in the app's own process, declared with
+    `MANAGE_DOCUMENTS`, so only the system calls it. Documents are named by
+    what they stand for (`f:<path>`, `s:<space>:<path>`), never an inode,
+    so a grant keeps naming the same file across restarts. Rows from what
+    the device holds; no write, delete, rename, move or create flag below
+    Write, and each refused there anyway.
+  - Opening answers a proxy file descriptor
+    (`StorageManager.openProxyFileDescriptor`) on the drive's own handler
+    thread; each `onRead` reads only the chunks covering it. `rw` and `w`
+    write to the sealed scratch on the version the handle opened at, and
+    the save commits on close once quiet (a conflict beside it when the
+    version moved on). `createDocument` (a free name, "report (1).pdf"),
+    `renameDocument`, `moveDocument` and `deleteDocument` (a folder with
+    all in it, each file counted by the guard) go through the stage.
+  - Locked: listing from memory; any open throws
+    `AuthenticationRequiredException` with the unlock screen's intent at
+    once. Android starting the process for the provider alone: the root
+    says "Unlock Commonty", and its listing asks to unlock. Offline: a file
+    not wholly kept fails at once with `FileNotFoundException` and the
+    reason. After each sync and at the lock, `notifyChange` on the roots
+    and each folder whose listing changed.
+  - The guard knows a caller by its uid (`Binder.getCallingUid`), named by
+    the packages the system gives for it; a uid with none counts with every
+    other such caller.
+  - Hooks for the Photos folder: `getDocumentMetadata` answers EXIF date,
+    camera, size and place from the Photos records, the summary line shows
+    date, camera and size; `openDocumentThumbnail` waits for the tiles.
+  - Tests: app/tauri/src/drive/provider_tests.rs (ids, listing reads no
+    chunk, range reads, rw saves and conflicts, create, rename, move and
+    delete, view-only spaces, locked and after the process ended, offline,
+    the guard by uid and the shared unknown count, the manifest's
+    `MANAGE_DOCUMENTS`), and the emulator walk (tests/android/walk.sh,
+    DriveCheck.kt): the same steps through the system's ContentResolver
+    and real proxy file descriptors, the root in the Files app, the shell
+    refused by the system, nothing listed after the process ended.
+
 Not yet:
 
+- Android: the switch's state is not known in a process started for the
+  provider alone (the root shows "Unlock Commonty" even with the drive
+  off, until the app runs); thumbnails wait for the Photos folder (step 6).
 - Settings, This device and the Files screen's controls (the UI branch);
   a copy within one store reads and saves the bytes again.
 - The Photos folder's files on Linux (step 6): it is listed empty and read
@@ -901,4 +947,4 @@ Not yet:
 
 - macOS compares names without Unicode normalization; two names APFS takes
   for one only by their normalization are not told apart yet.
-- Steps 4 to 7.
+- Steps 4, 6 and 7.

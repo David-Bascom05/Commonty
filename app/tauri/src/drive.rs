@@ -2,7 +2,8 @@
 //! device" and what is kept, on the drive core's pins, kept sealed in this
 //! device's folder with a key sealed to the device key; the budget, "Keep
 //! recently opened files"; and each system's layer (Linux: FUSE at
-//! ~/Commonty, `linux.rs`).
+//! ~/Commonty, `linux.rs`; Android: a DocumentsProvider, `android.rs`),
+//! with the worker they share (`worker.rs`).
 use crate::device::Device;
 use commonty_drive::cache::{default_budget, Cache, Pins, Room, MB};
 use commonty_drive::names::System;
@@ -13,22 +14,32 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(target_os = "linux")]
 mod bookmarks;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod fs;
 #[cfg(target_os = "linux")]
 mod fuse;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod posix;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod provider;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod read;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod scratch;
 #[cfg(target_os = "linux")]
 mod walk_load;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod worker;
 #[cfg(all(test, target_os = "linux"))]
 mod fs_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod provider_tests;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
@@ -123,7 +134,7 @@ fn save_pins(dir: &Path, held: &Held) -> Result<(), String> {
 
 /// The same with the pins already held, never read in (that needs the
 /// client): what the drive's callbacks use. None while locked
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
 pub(crate) fn held_cache<T>(dir: &Path, f: impl FnOnce(&mut Cache) -> T, save: bool) -> Option<T> {
     let mut h = held().lock().unwrap_or_else(|e| e.into_inner());
     let held = h.get_mut(dir)?;
@@ -146,7 +157,9 @@ pub(crate) fn recent_held(device: &Device) -> u64 {
 pub(crate) fn start(app: &tauri::AppHandle) {
     #[cfg(target_os = "linux")]
     linux::start(app);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "android")]
+    android::start(app);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let _ = app;
 }
 
@@ -155,22 +168,24 @@ pub(crate) fn start(app: &tauri::AppHandle) {
 pub(crate) fn switched(device: &Device) {
     #[cfg(target_os = "linux")]
     let _ = linux::status(device);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "android")]
+    let _ = android::status(device);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let _ = device;
 }
 
 /// This device was removed from the account: the drive's kept chunks go
 pub(crate) fn revoked() {
-    #[cfg(target_os = "linux")]
-    linux::revoked();
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    worker::revoked();
 }
 
 /// At an unlock: staged saves left from before (a quit, a crash) taken in;
 /// the drive's own from this sitting wait for its worker, which commits
 /// them in order with the renames and deletions around them
 pub(crate) fn take_staged(client: &mut commonty_storage::client::Client) {
-    #[cfg(target_os = "linux")]
-    if linux::take_leftovers_now(client) {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if worker::take_leftovers_now(client) {
         return;
     }
     if let Err(e) = client.take_staged() {
@@ -191,17 +206,17 @@ pub(crate) fn walk(action: &Value) -> Result<Value, String> {
 
 /// The client in hand at an unlock or a sync: the drive's tree and plans
 pub(crate) fn synced(device: &Device, c: &commonty_storage::client::Client) {
-    #[cfg(target_os = "linux")]
-    linux::synced(device, c);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    worker::synced(device, c);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     let _ = (device, c);
 }
 
 /// The device locked: the pins and their key leave memory.
 pub(crate) fn forget(dir: &Path) {
     held().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
-    #[cfg(target_os = "linux")]
-    linux::locked();
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    worker::locked();
 }
 
 /// "Keep recently opened files" changed.
@@ -301,9 +316,11 @@ impl Device {
             }
             #[cfg(target_os = "linux")]
             Action::Status => Ok(linux::status(self)),
-            #[cfg(target_os = "linux")]
-            Action::Answer { program, delete, upto } => linux::answer(&program, delete, upto),
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(target_os = "android")]
+            Action::Status => Ok(android::status(self)),
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            Action::Answer { program, delete, upto } => worker::answer(&program, delete, upto),
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
             Action::Status | Action::Answer { .. } => Ok(json!({ "on": self.settings().drive, "mounted": false })),
         }
     }

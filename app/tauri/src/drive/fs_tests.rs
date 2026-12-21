@@ -3,7 +3,8 @@
 // Tests, and each Threats row Linux touches)
 use super::bookmarks::{self, Places};
 use super::fs::{chrono_like, Backend, Fs, Key, Notice, Res, Snap, KEEP};
-use super::linux::{commit_with, drop_staged, invalidations, keep_staged, snapshot, snapshot_with, Spaces};
+use super::linux::invalidations;
+use super::worker::{commit_with, drop_staged, keep_staged, snapshot, snapshot_with, Spaces};
 use super::read::{Chunked, ReadErr};
 use commonty_drive::store::{DriveStore, MemStore as SpaceStore, Root, Spot};
 use super::scratch::Scratch;
@@ -27,8 +28,8 @@ const WRITE: i32 = 1;
 const TRUNC: i32 = 0o1000;
 
 // a box that can turn hostile: every byte it sends flipped
-struct Boxed {
-    inner: Arc<MemStore>,
+pub(super) struct Boxed {
+    pub(super) inner: Arc<MemStore>,
     bad: AtomicBool,
 }
 
@@ -65,11 +66,11 @@ impl PieceStore for Boxed {
 }
 
 #[derive(Default)]
-struct Fake {
-    offline: AtomicBool,
-    told: Mutex<Vec<Notice>>,
+pub(super) struct Fake {
+    pub(super) offline: AtomicBool,
+    pub(super) told: Mutex<Vec<Notice>>,
     cache: Mutex<Cache>,
-    now: AtomicU64,
+    pub(super) now: AtomicU64,
 }
 
 impl Backend for Fake {
@@ -106,17 +107,17 @@ impl Backend for Fake {
     }
 }
 
-struct World {
-    dir: TempDir,
-    c: Client,
-    boxes: Vec<Arc<Boxed>>,
-    fake: Arc<Fake>,
-    fs: Arc<Fs>,
+pub(super) struct World {
+    pub(super) dir: TempDir,
+    pub(super) c: Client,
+    pub(super) boxes: Vec<Arc<Boxed>>,
+    pub(super) fake: Arc<Fake>,
+    pub(super) fs: Arc<Fs>,
     // a space's storage, as its shared content would keep it
     space: SpaceStore,
 }
 
-fn data(n: usize, seed: u64) -> Vec<u8> {
+pub(super) fn data(n: usize, seed: u64) -> Vec<u8> {
     let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
     (0..n)
         .map(|_| {
@@ -128,7 +129,7 @@ fn data(n: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-fn world() -> World {
+pub(super) fn world() -> World {
     let dir = TempDir::new().unwrap();
     let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
     c.clock = Some(T0);
@@ -148,7 +149,7 @@ fn world() -> World {
 impl World {
     // files put and sent to the boxes, this device's own copies gone, so
     // reads go to the boxes
-    fn put_up(&mut self, files: &[(&str, &[u8])]) {
+    pub(super) fn put_up(&mut self, files: &[(&str, &[u8])]) {
         for (n, b) in files {
             self.c.put(n, b).unwrap();
         }
@@ -156,20 +157,20 @@ impl World {
         self.c.reclaim_cache();
         self.refresh();
     }
-    fn refresh(&self) -> Vec<(u64, Option<String>)> {
+    pub(super) fn refresh(&self) -> Vec<(u64, Option<String>)> {
         let old = self.fs.swap(snapshot(&self.c, true));
         invalidations(&self.fs, &old.tree, &self.fs.snap().tree)
     }
-    fn reads(&self) -> u64 {
+    pub(super) fn reads(&self) -> u64 {
         self.boxes.iter().map(|b| b.inner.reads.load(Ordering::SeqCst)).sum()
     }
-    fn read_bytes(&self) -> u64 {
+    pub(super) fn read_bytes(&self) -> u64 {
         self.boxes.iter().map(|b| b.inner.read_bytes.load(Ordering::SeqCst)).sum()
     }
-    fn later(&self, secs: u64) -> u64 {
+    pub(super) fn later(&self, secs: u64) -> u64 {
         self.fake.now.fetch_add(secs, Ordering::SeqCst) + secs
     }
-    fn commit(&mut self, after: u64) {
+    pub(super) fn commit(&mut self, after: u64) {
         let now = self.later(after);
         commit_with(&self.fs, &mut self.c, &mut Through { mem: &mut self.space, fs: &self.fs }, now);
         drop_staged(&self.fs, &self.dir.path().join("dev"));
@@ -204,7 +205,7 @@ impl World {
         self.fs.release(fh).unwrap();
         fh
     }
-    fn stored(&self, name: &str) -> Option<Vec<u8>> {
+    pub(super) fn stored(&self, name: &str) -> Option<Vec<u8>> {
         self.c.get(name).ok()
     }
 }
@@ -788,7 +789,7 @@ fn a_stored_file_changed_and_renamed_while_locked_is_one_history() {
     keep_staged(&w.fs, &dev, T0);
     // the unlock: the inbox, then only the saves from before
     w.c.take_inbox_items().unwrap();
-    super::linux::take_leftovers(&leftovers, &mut w.c);
+    super::worker::take_leftovers(&leftovers, &mut w.c);
     assert_eq!(w.stored("before.txt").unwrap(), b"from before");
     assert!(w.stored("final.txt").is_none(), "the drive's own save waits for its worker");
     w.fs.swap(snapshot(&w.c, true));
@@ -1120,7 +1121,7 @@ impl DriveStore for Through<'_> {
 // read or written through as the other
 #[test]
 fn threat_a_name_in_two_namespaces_overwrites_neither() {
-    use super::linux::merge;
+    use super::worker::merge;
     let r = |b: &[u8]| Arc::new(Fixed(b.to_vec())) as Arc<dyn Chunked>;
     let mut out = Spaces::default();
     let files = merge(ACME, vec![
@@ -1139,7 +1140,7 @@ fn threat_a_name_in_two_namespaces_overwrites_neither() {
 // and come back only from a reading of this sitting
 #[test]
 fn threat_space_readers_gone_at_the_lock() {
-    use super::linux::HeldSpaces;
+    use super::worker::HeldSpaces;
     let held = HeldSpaces::default();
     let mut s = Spaces::default();
     s.readers.insert(Spot::space(ACME, "plan.txt"), Arc::new(Fixed(b"x".to_vec())) as Arc<dyn Chunked>);
@@ -1159,7 +1160,7 @@ fn threat_space_readers_gone_at_the_lock() {
 // takes its pin and its chunks off the device
 #[test]
 fn a_space_file_is_pinned_kept_and_cleared_with_its_grant() {
-    use super::linux::{cache_turn, fetch_pinned};
+    use super::worker::{cache_turn, fetch_pinned};
     let mut w = world();
     w.put_up(&[("mine.txt", b"mine")]);
     w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan, kept offline");

@@ -109,6 +109,11 @@ impl Kept {
         ix.files.get(file).map_or(0, |c| c.iter().filter_map(|n| ix.lens.get(n)).sum())
     }
 
+    /// Every chunk of a version is kept here, or in storage's own cache
+    pub fn whole(&self, src: &Source) -> bool {
+        src.names.iter().enumerate().all(|(i, (n, _))| self.path(n).exists() || src.plan.chunk_here(i))
+    }
+
     /// A file's chunks found on this device after a restart, by its plan
     pub fn found(&self, file: &Id, plan: &dyn Chunked) {
         for (id, len) in plan.chunks() {

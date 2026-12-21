@@ -105,6 +105,58 @@ fi
 log | grep -F "screens, no errors"
 seen "walk: on the phone"
 
+# The Files drive (docs/design/files-drive.md, Android): the provider over a
+# drive on the real storage client with boxes in memory
+# (app/tauri/src/drive/android_check.rs), walked as any app reaches it,
+# through the system's ContentResolver and proxy file descriptors
+# (DriveCheck.kt): the root, a listing that reads no chunk, a range read,
+# rw saves on their base and a conflict, create/rename/move/delete, a
+# view-only space, locked, offline, and a mass deletion held and put back
+$adb shell am force-stop $pkg
+$adb shell run-as $pkg touch files/drive-test
+$adb logcat -c
+$adb shell am start -W -n $pkg/.MainActivity >&2
+drive_done() { seen "drive test: passed" || seen "drive test: FAILED"; }
+most=300 until_ok "the drive test" drive_done || true
+log | grep -F "drive test:" >&2 || true
+if ! seen "drive test: passed"; then
+  say "the drive test did not pass"
+  $adb logcat -d -v brief | grep -iE "drive|DocumentsProvider|AndroidRuntime|FATAL" | tail -60 >&2
+  exit 1
+fi
+# The root in the system's Files app, listed by the system calling the provider
+docsui=$($adb shell pm list packages | sed -n 's/^package:\(.*documentsui\)\r*$/\1/p' | head -1)
+browse() {
+  $adb shell am force-stop "$docsui"
+  $adb shell am start -W -a android.intent.action.VIEW -t vnd.android.document/root \
+    -d content://org.commonty.app.drive/root/root >&2
+}
+browse
+most=60 until_ok "Commonty's Files and Photos in the Files app" screen_says "Photos" || {
+  $adb exec-out uiautomator dump /dev/tty >&2 || true
+  exit 1
+}
+screen_says "Files"
+# Threat, another app calls the provider: the shell is refused by the system
+# (MANAGE_DOCUMENTS), and nothing of the drive comes back
+asked=$($adb shell content query --uri content://org.commonty.app.drive/root 2>&1 || true)
+if printf '%s' "$asked" | grep -qF "Commonty"; then say "another app read the provider: $asked"; exit 1; fi
+printf '%s' "$asked" | grep -qiE "Permission Denial|SecurityException|MANAGE_DOCUMENTS"
+asked=$($adb shell content read --uri content://org.commonty.app.drive/document/f%3Adocs%2Freport.txt 2>&1 || true)
+if printf '%s' "$asked" | grep -qF "the report"; then say "another app read a file: $asked"; exit 1; fi
+# After the app's process ended: the system starts it for the provider
+# alone, which holds nothing; the root lists nothing and asks to unlock
+$adb shell am force-stop $pkg
+browse
+unlock_asked() { screen_says "Commonty" && ! screen_says "Photos"; }
+most=60 until_ok "nothing listed after the process ended" unlock_asked || {
+  $adb exec-out uiautomator dump /dev/tty >&2 || true
+  exit 1
+}
+$adb exec-out uiautomator dump /dev/tty | grep -oE 'text="[^"]+"' | sort -u | head -20 >&2 || true
+$adb shell am force-stop "$docsui"
+say "the drive: provider walked, the root in the Files app, the shell refused, nothing listed after the process ended"
+
 # Off the screen while unlocked (app/tauri/src/android.rs, background_test):
 # the unlocked service runs and the window is kept out of recents; away from
 # the screen new mail is said; the phone locking locks at once, and the idle

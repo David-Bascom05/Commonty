@@ -5,7 +5,7 @@
 //! the drive's listing timed meanwhile. The walk's step (DriveDownloads)
 //! draws frames while they wait.
 use super::fs::{Backend, Fs, Notice, Res};
-use super::linux::{snapshot_with, Spaces};
+use super::worker::{snapshot_with, Spaces};
 use commonty_drive::tree::{Id, Tree};
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
