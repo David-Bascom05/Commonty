@@ -1,0 +1,12 @@
+[package]
+name = "commonty-monty"
+description = "Monty's core: the decision (prompt, grammar, parse, validation, margin), the route rule, the persona; no network, no model of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"

@@ -1849,6 +1849,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-monty"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-movies-convert"
 version = "0.1.0"
 dependencies = [
