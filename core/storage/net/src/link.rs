@@ -82,8 +82,10 @@ pub fn roster_of(boxes: &[(String, Key)]) -> HashMap<NodeKey, Peer> {
         .collect()
 }
 
+// grown as the frame comes: a buffer of the largest frame for every stream
+// held 30 MB for a request of a few bytes
 async fn read_frame(recv: &mut commonty_transport::RecvHalf) -> io::Result<Vec<u8>> {
-    let mut frame = Vec::with_capacity(MOST + 1);
+    let mut frame = Vec::new();
     let n = (&mut *recv).take(MOST as u64 + 1).read_to_end(&mut frame).await?;
     if n > MOST {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
