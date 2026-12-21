@@ -33,4 +33,34 @@ fn main() {
         .collect();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("web_scripts.rs");
     std::fs::write(out, format!("pub const SCRIPTS: &[(&str, &str)] = &[\n{list}];\n")).unwrap();
+    commit();
+}
+
+// the commit a crash report names (crash.rs): COMMONTY_COMMIT where the
+// build gives it (Nix has no .git), else git's HEAD, else "unknown"
+fn commit() {
+    println!("cargo:rerun-if-env-changed=COMMONTY_COMMIT");
+    let hex = |s: &str| (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+    };
+    let given = std::env::var("COMMONTY_COMMIT").ok().filter(|c| hex(c));
+    let commit = given.or_else(|| {
+        // built again when HEAD moves
+        for path in [git(&["rev-parse", "--git-path", "HEAD"]), git(&["symbolic-ref", "-q", "HEAD"]).and_then(|r| git(&["rev-parse", "--git-path", &r]))].into_iter().flatten() {
+            let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+            if p.exists() {
+                println!("cargo:rerun-if-changed={}", p.display());
+            }
+        }
+        git(&["rev-parse", "HEAD"]).filter(|c| hex(c))
+    });
+    println!("cargo:rustc-env=COMMONTY_COMMIT={}", commit.unwrap_or_else(|| "unknown".into()));
 }

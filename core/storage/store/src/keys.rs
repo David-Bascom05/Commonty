@@ -101,6 +101,17 @@ pub struct GenKeys {
     pub index: Key,
 }
 
+// wiped from memory when dropped: the client's, and a read copy's once the
+// last read under way lets it go after a lock
+impl Drop for GenKeys {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.naming.zeroize();
+        self.data.zeroize();
+        self.index.zeroize();
+    }
+}
+
 impl GenKeys {
     pub fn from_secret(naming: Key, secret: &Key) -> GenKeys {
         GenKeys {

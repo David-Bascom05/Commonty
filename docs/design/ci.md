@@ -648,8 +648,8 @@ dispatches are never cancelled. Rust and Lean caches are written by main's
 runs only and read by every run. All of them must fit in the 10 GB GitHub
 gives the repository, or the least used one is evicted: the Rust caches hold
 dependencies built without debug info, and Mathlib comes from its own cache
-(`lake exe cache get`), never ours. How the Rust caches work: Caches from
-main, below.
+(`lake exe cache get`), never ours. How the Rust caches work: Caches from main,
+below.
 
 Branch protection on main requires checks by name, from any workflow, and a
 gate job's check does not exist until the jobs it needs have finished. So
@@ -712,9 +712,8 @@ runner for nothing.
   not needed. A needed job that was skipped, a failed or cancelled one, or a
   push to main whose plan left anything out fails it; on main it also says
   "main is red": that commit's app cannot be released. The release gate
-  (`commonty releases checks`, `core/cli/src/releases/checks.rs`) holds to
-  the push-to-main runs, so it requires every system green on the released
-  commit.
+  (`.github/release/gate.py`) takes only the push-to-main runs of app, os,
+  proofs and deps, so every system is green on a released commit.
 - A newer push to a pull request cancels its older run (`concurrency`,
   `cancel-in-progress` for `pull_request` only); runs for main, tags and
   dispatches have one group per commit and are never cancelled.
@@ -766,7 +765,7 @@ crates            (cfg windows/unix/target_os linux|macos|windows/...;
                   (pub, impl, #[derive], macro_rules!): one system's code
                   elsewhere may call it
               otherwise Linux only
-android       the Android crates' closure, Cargo files, app.yml
+android       the Android crates' closure (the window's crate too), all of app/, Cargo files, app.yml
 packaging     tauri.conf.json, app/tauri/Cargo.toml,
               app/clean-linux-video.sh, app.yml
 ```

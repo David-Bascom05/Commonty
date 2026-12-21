@@ -338,7 +338,12 @@ pub(crate) fn end_session(id: &str) { sessions().lock().unwrap_or_else(|e| e.int
 /// Piece `n` of session `session`, waited for up to 20 seconds.
 pub(crate) fn piece(session: &str, n: usize) -> Result<Vec<u8>, String> {
     let pieces = sessions().lock().unwrap_or_else(|e| e.into_inner()).get(session).map(|r| r.pieces.clone()).ok_or("no such session")?;
-    let (lock, cv) = &*pieces;
+    piece_of(&pieces, n)
+}
+
+// piece `n` of a conversion's pieces, waited for up to 20 seconds
+fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String> {
+    let (lock, cv) = &**pieces;
     let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
     g.next = g.next.max(n);
     // the producer may go on
@@ -428,7 +433,7 @@ pub(crate) fn convert_here(total: u64, container: &str, read: serve::Ranges, tar
     let pid = Arc::new(OnceLock::new());
     let session = serve::start("127.0.0.1".parse().map_err(|_| "address")?, total, "application/octet-stream", read, serve::Peer::Process(pid.clone())).map_err(|e| e.to_string())?;
     let args = plan::args_copying(&session.url, container, Encoder::Software, target, from, None, burn, copy)?;
-    run_ffmpeg(sandbox::command("ffmpeg", &args)?, pid, session)
+    run_ffmpeg(sandbox::command("ffmpeg", &args)?, pid, session, plan::retimes(from, burn, copy))
 }
 
 /// Lines of ffmpeg's errors kept, the last ones, for when it stops early.
@@ -438,7 +443,7 @@ const SAID: usize = 8;
 // stops before its first picture is said: its exit status (the reason the
 // window shows) and its last error lines (the app's log), never a player
 // left waiting on nothing
-fn run_ffmpeg(mut cmd: std::process::Command, pid: Arc<OnceLock<u32>>, session: serve::Session) -> Result<(Shared, Stop), String> {
+fn run_ffmpeg(mut cmd: std::process::Command, pid: Arc<OnceLock<u32>>, session: serve::Session, retimed: bool) -> Result<(Shared, Stop), String> {
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut child = sandbox::spawn(cmd).map_err(|e| e.to_string())?;
     let _ = pid.set(child.id());
@@ -458,7 +463,7 @@ fn run_ffmpeg(mut cmd: std::process::Command, pid: Arc<OnceLock<u32>>, session: 
     let pieces: Shared = Arc::default();
     let (p2, c2) = (pieces.clone(), child.clone());
     std::thread::spawn(move || {
-        let mut s = Segments::new(out);
+        let mut s = if retimed { Segments::retimed(out) } else { Segments::new(out) };
         let mut made = 0usize;
         let end = loop {
             match s.next_piece().map(|p| p.map(|(Piece::Init(b) | Piece::Media(b))| b)) {
@@ -684,11 +689,12 @@ mod tests {
         let session = commonty_movies_convert::serve::start([127, 0, 0, 1].into(), 16, "application/octet-stream", read, commonty_movies_convert::serve::Peer::Process(pid.clone())).unwrap();
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.args(["-c", "echo 'cannot read the film' >&2; exit 3"]);
-        let (pieces, stop) = super::run_ffmpeg(cmd, pid, session).unwrap();
-        let id = super::keep_session(pieces, stop).unwrap();
-        let e = super::piece(&id, 0).unwrap_err();
+        // read from its pieces, not the app's table of sessions: a test
+        // locking a device meanwhile empties that table, which ended this
+        // conversion and read as "the end" (macOS CI, #332)
+        let (pieces, _stop) = super::run_ffmpeg(cmd, pid, session, false).unwrap();
+        let e = super::piece_of(&pieces, 0).unwrap_err();
         assert!(e.starts_with("ffmpeg stopped before its first picture") && e.contains('3'), "{e}");
-        super::end_session(&id);
     }
 
     #[test]

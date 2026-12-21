@@ -37,6 +37,7 @@ pub const COMMANDS: &[&str] = &[
     "games",
     "network",
     "computers",
+    "crash",
 ];
 
 /// A code read from a new device's screen, as the approving device would
@@ -101,6 +102,9 @@ pub struct Status {
     /// the users service showed two histories, each signed (accounts.md,
     /// Names: copies): why, in words
     pub users_forked: Option<String>,
+    /// crash reports waiting for the person to send or not (crash reports
+    /// on and Always send off; docs/design/app.md, Crash reports)
+    pub crash_waiting: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -144,6 +148,19 @@ pub struct AccountView {
     /// a device asked to replace the recovery key (a lost one): shown on
     /// every device, called off from any
     pub root_ask: Option<RootAskView>,
+    /// closed with the recovery key (accounts.md, Closing an account): it
+    /// only restores or downloads now, until `until`
+    pub closed: Option<ClosedView>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ClosedView {
+    /// when it was closed, and until when it can be restored, seconds
+    pub since: u64,
+    pub until: u64,
+    /// past it: everything in it is being erased, and nothing restores it
+    pub expired: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -349,6 +366,14 @@ pub enum Manage {
     RenewWithRecovery { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> },
     /// "Not me": a removal another device asked, left to the recovery key
     DisputeRemoval { key: String, pin: Option<Zeroizing<String>> },
+    /// closing the account: its recovery key typed, as only it closes one
+    /// (accounts.md, Closing an account); restorable for 90 days
+    CloseAccount { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> },
+    /// a closed account opened again, within its 90 days, from this device
+    RestoreAccount { pin: Option<Zeroizing<String>> },
+    /// everything in the account downloaded, into a folder the person picks
+    /// in the system's dialog (never named by the window); asks again first
+    ExportAll { pin: Option<Zeroizing<String>> },
 }
 
 /// The inbox (docs/design/email.md, Reading): one list with filters, a
@@ -525,7 +550,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 29);
+        assert_eq!(COMMANDS.len(), 30);
+        assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
         assert!(COMMANDS.contains(&"apps"));

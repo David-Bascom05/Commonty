@@ -12,6 +12,9 @@ commonty-games-core = { path = "../../games/core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 commonty-control-worker = { path = "../../control/worker", features = ["library"] }
+# a closed account's purge: its 90 days by signed time (time_evidence), the rule's constant
+commonty-storage = { path = "../../storage/store" }
+commonty-accounts-worker = { path = "../../accounts/worker", features = ["library"] }
 hex = "0.4"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"

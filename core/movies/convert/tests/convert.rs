@@ -613,6 +613,52 @@ fn find<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Vec<&'a [u8]> {
     boxes(b).into_iter().filter(|(k, _)| k == *first).flat_map(|(_, body)| find(body, rest)).collect()
 }
 
+// a rewrap from a seek labels each picture with its own time, as a
+// MediaSource reads it (the fragment's decode time plus the sample's
+// composition offset, no edit list): the first, the keyframe before the
+// seek, at its time in the film. ffmpeg's frag_discont labelled them one
+// or two frames late; Segments::retimed moves them back
+#[test]
+fn a_rewrap_from_a_seek_labels_each_picture_with_its_own_time() {
+    use commonty_movies_convert::plan::{args_copying, retimes, Copy};
+    if !have_ffmpeg() { eprintln!("no ffmpeg here: skipped"); return; }
+    let src = std::env::temp_dir().join(format!("movies-labels-{}.mkv", std::process::id()));
+    let made = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24:duration=8",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=8", "-c:v", "libx264", "-bf", "2", "-g", "48", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-shortest"]).arg(&src).status();
+    if !made.is_ok_and(|s| s.success()) { eprintln!("no ffmpeg here: skipped"); return; }
+    let bytes = std::fs::read(&src).unwrap();
+    std::fs::remove_file(&src).ok();
+    let copy = Copy { video: true, audio: true, hevc: false };
+    assert!(retimes(5.0, None, copy) && !retimes(0.0, None, copy) && !retimes(5.0, Some(0), copy) && !retimes(5.0, None, Copy::default()));
+    let total = bytes.len() as u64;
+    let pid = Arc::new(OnceLock::new());
+    let s = start("127.0.0.1".parse().unwrap(), total, "application/octet-stream",
+        Arc::new(move |at, len| Ok(bytes[at as usize..(at + len).min(total) as usize].to_vec())), Peer::Process(pid.clone())).unwrap();
+    let a = args_copying(&s.url, "mkv", Encoder::Software, Target::COPY, 5.0, None, None, copy).unwrap();
+    let mut child = commonty_movies_convert::sandbox::command("ffmpeg", &a).expect("contained").stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    pid.set(child.id()).unwrap();
+    let mut seg = Segments::retimed(child.stdout.take().unwrap());
+    let Some(Piece::Init(init)) = seg.next_piece().unwrap() else { panic!("init first") };
+    let trak = find(&init, &[b"moov", b"trak"])[0];
+    let mdhd = find(trak, &[b"mdia", b"mdhd"])[0];
+    let scale = f64::from(u32::from_be_bytes(if mdhd[0] == 1 { mdhd[20..24].try_into().unwrap() } else { mdhd[12..16].try_into().unwrap() }));
+    // the first fragment's first sample, the keyframe: its decode time plus its composition offset
+    let Some(Piece::Media(m)) = seg.next_piece().unwrap() else { panic!("media next") };
+    let traf = find(&m, &[b"moof", b"traf"])[0];
+    let tfdt = find(traf, &[b"tfdt"])[0];
+    let base = if tfdt[0] == 1 { u64::from_be_bytes(tfdt[4..12].try_into().unwrap()) } else { u64::from(u32::from_be_bytes(tfdt[4..8].try_into().unwrap())) } as f64;
+    let trun = find(traf, &[b"trun"])[0];
+    let flags = u32::from_be_bytes([0, trun[1], trun[2], trun[3]]);
+    let at = 8 + [0x1, 0x4, 0x100, 0x200, 0x400].iter().filter(|&&bit| flags & bit != 0).count() * 4;
+    let cts = if flags & 0x800 != 0 { let v = u32::from_be_bytes(trun[at..at + 4].try_into().unwrap()); if trun[0] == 1 { f64::from(v as i32) } else { f64::from(v) } } else { 0.0 };
+    let first = (base + cts) / scale;
+    while seg.next_piece().unwrap().is_some() {}
+    assert!(child.wait().unwrap().success());
+    // the keyframe before five seconds is at four
+    assert!((first - 4.0).abs() < 0.002, "the first picture labelled {first}, the film has it at 4");
+}
+
 // A film as films come (H.264 with B-frames, AC-3, chapters, subtitles)
 // rewrapped for the window: only its picture and sound, each fragment at
 // the film's own time and the picture not shifted by an edit list (a

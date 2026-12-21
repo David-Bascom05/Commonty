@@ -31,6 +31,7 @@ import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
+import { askCrash } from "./crash.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -54,6 +55,7 @@ const screens = {
   files: files.files, file: files.file,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
+  closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
   licences: settings.licences, replaceRecovery: settings.replaceRecovery, checkRecovery: settings.checkRecovery, askRecovery: settings.askRecovery, finishAskRecovery: settings.finishAskRecovery, cancelAskRecovery: settings.cancelAskRecovery, finishRecovery: settings.finishRecovery, decideRemoval: settings.decideRemoval, renewRecovery: settings.renewRecovery,
   git: git.git,
   games: games.games, gameServer: games.gameServer,
@@ -93,6 +95,7 @@ export function go(name, params = {}) {
   view.scrollTop = 0;
   const first = view.querySelector("[autofocus]");
   first?.focus();
+  if (screen.frame === "app") askCrash(invoke, status, toast);
 }
 
 export function here() { return current?.name; }
@@ -141,7 +144,10 @@ function settle() {
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
     if (current?.name !== "locked") go("locked");
-  } else if (at !== "app") {
+  } else if (s.account?.closed) {
+    // a closed account restores or downloads, nothing else
+    if (current?.name !== "closedAccount") go("closedAccount");
+  } else if (at !== "app" || current?.name === "closedAccount") {
     go("home");
   }
 }
@@ -182,6 +188,7 @@ export async function refresh() {
   renderBanner();
   offline = Boolean(status.offline);
   renderOffline();
+  if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
 }
 

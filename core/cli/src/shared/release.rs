@@ -14,7 +14,12 @@ use std::process::{Command, Stdio};
 pub const NAMESPACE: &str = "commonty-release";
 /// The signed note of which release is the newest: never taken for a release
 pub const INDEX_NAMESPACE: &str = "commonty-release-index";
+/// The release log's entries (shared/releaselog.rs)
+pub const LOG_NAMESPACE: &str = "commonty-release-log";
 const SIGNER: &str = "admin";
+/// The name a box's signers file gives a key whose releases must come with
+/// build provenance (fleet.json releaseProvenance.keys): CI's, never a person's
+pub const CI_SIGNER: &str = "ci";
 /// The GitHub release whose files say which release of each kind is newest
 pub const INDEX_TAG: &str = "index";
 pub const OS_INDEX: &str = "os.json";
@@ -328,8 +333,23 @@ pub fn verify_index(message: &[u8], signature: &Path, signers: &Path) -> Result<
 }
 
 fn verified(message: &[u8], signature: &Path, signers: &Path, namespace: &str) -> Result<()> {
+    signed_as(message, signature, signers, namespace).map(|_| ())
+}
+
+/// Who signed exactly `message` under `namespace`: a person's key (`admin`) or
+/// CI's (`ci`), as the signers file names them
+pub fn signed_as(message: &[u8], signature: &Path, signers: &Path, namespace: &str) -> Result<&'static str> {
+    for principal in [SIGNER, CI_SIGNER] {
+        if verified_by(message, signature, signers, namespace, principal)? {
+            return Ok(principal);
+        }
+    }
+    Err(NotSigned.into())
+}
+
+fn verified_by(message: &[u8], signature: &Path, signers: &Path, namespace: &str, principal: &str) -> Result<bool> {
     let mut child = Command::new("ssh-keygen")
-        .args(["-Y", "verify", "-I", SIGNER, "-n", namespace])
+        .args(["-Y", "verify", "-I", principal, "-n", namespace])
         .arg("-f")
         .arg(signers)
         .arg("-s")
@@ -341,10 +361,7 @@ fn verified(message: &[u8], signature: &Path, signers: &Path, namespace: &str) -
         .context("running ssh-keygen")?;
     // a refusal can close the pipe before it has been written
     let _ = child.stdin.take().context("no stdin")?.write_all(message);
-    if !child.wait()?.success() {
-        return Err(NotSigned.into());
-    }
-    Ok(())
+    Ok(child.wait()?.success())
 }
 
 /// Where a source's newest release is, and its counter when an index said
@@ -471,8 +488,18 @@ fn curl_args(url: &str, to: &Path, most: u64) -> Vec<std::ffi::OsString> {
 
 /// The line `ssh-keygen -Y verify` wants for each public key
 pub fn allowed_signers(keys: &[String]) -> String {
+    allowed_signers_with(keys, &[])
+}
+
+/// The same, the keys in `ci` named as CI's (`CI_SIGNER`), as a box's signers
+/// file names them (os/base/updates)
+pub fn allowed_signers_with(keys: &[String], ci: &[String]) -> String {
+    let same = |a: &str, b: &str| a.split_whitespace().take(2).eq(b.split_whitespace().take(2));
     keys.iter()
-        .map(|k| format!("{SIGNER} namespaces=\"{NAMESPACE},{INDEX_NAMESPACE}\" {k}\n"))
+        .map(|k| {
+            let who = if ci.iter().any(|c| same(c, k)) { CI_SIGNER } else { SIGNER };
+            format!("{who} namespaces=\"{NAMESPACE},{INDEX_NAMESPACE},{LOG_NAMESPACE}\" {k}\n")
+        })
         .collect()
 }
 
@@ -615,8 +642,14 @@ mod tests {
         let out = allowed_signers(&["ssh-ed25519 AAAA one".into()]);
         assert_eq!(
             out,
-            "admin namespaces=\"commonty-release,commonty-release-index\" ssh-ed25519 AAAA one\n"
+            "admin namespaces=\"commonty-release,commonty-release-index,commonty-release-log\" ssh-ed25519 AAAA one\n"
         );
+        let out = allowed_signers_with(
+            &["ssh-ed25519 AAAA one".into(), "ssh-ed25519 BBBB ci".into()],
+            &["ssh-ed25519 BBBB other comment".into()],
+        );
+        assert!(out.starts_with("admin "), "{out}");
+        assert!(out.lines().nth(1).unwrap().starts_with("ci "), "{out}");
     }
 
     #[test]

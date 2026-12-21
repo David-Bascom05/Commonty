@@ -107,6 +107,9 @@ let worker = null;
 // refuses its reads), the window decodes them as before
 let noWorker = typeof Worker === "undefined" || typeof createImageBitmap === "undefined";
 function tileWorker() {
+  // the walk's way back to decoding on the page's thread, which
+  // PhotosScrollLoad must tell apart (walk.rs)
+  if (window.__walkTilesByWindow) return null;
   if (worker || noWorker) return worker;
   try {
     worker = new Worker(new URL("./tiles.js", import.meta.url));
@@ -127,7 +130,11 @@ function canvasOf(bitmap, px) {
   else { c.getContext("2d").drawImage(bitmap, 0, 0); bitmap.close(); }
   return c;
 }
+// what the grid did, for the walk's PhotosScrollLoad: tiles the page's own
+// thread decoded, the most decodes at once, draws, and videos read ahead
+export const tileStats = { byPage: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
 function byWindow(r) {
+  tileStats.byPage++;
   const img = el("img", { decoding: "async", src: r.url });
   img.decode().then(() => img, () => null).then((got) => done(r, got));
 }
@@ -171,6 +178,7 @@ function pumpTiles() {
     const r = waiting.shift();
     r.waiting = false;
     decodingTiles++;
+    tileStats.inFlightMost = Math.max(tileStats.inFlightMost, decodingTiles);
     if (!tileWorker()) { byWindow(r); continue; }
     const job = ++jobs;
     asked.set(job, r);
@@ -207,7 +215,7 @@ function picture(id) {
   const [w, h] = stageBox();
   const img = el("img", { decoding: "async", src: url, alt: "" });
   v = { bytes: w * h * 4 };
-  v.p = img.decode().then(() => img, () => { if (views.get(url) === v) { views.delete(url); viewBytes -= v.bytes; } return null; });
+  v.p = img.decode().then(() => { v.done = true; return img; }, () => { if (views.get(url) === v) { views.delete(url); viewBytes -= v.bytes; } return null; });
   views.set(url, v);
   viewBytes += v.bytes;
   for (const [k, old] of views) {
@@ -222,6 +230,7 @@ function picture(id) {
 let wanted = [], decoding = 0;
 function ahead(ids) {
   const [w, h] = stageBox();
+  if (window.__photos) window.__photos.aheadSize = `${w}x${h}`;
   const fit = ids.slice(0, Math.max(1, Math.floor(MOST_VIEW_BYTES / (w * h * 4))));
   // those already decoded become the most recent, the most wanted last
   for (const id of [...fit].reverse()) { const u = viewUrl(id); const v = views.get(u); if (v) { views.delete(u); views.set(u, v); } }
@@ -427,7 +436,12 @@ export const photos = {
     let summary = [];
     const rows = new Map(); // index -> element
     const began = performance.now();
-    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0 };
+    // readying: screen pictures still to decode; aheadAt, scrolledAt and
+    // resizedAt say whether the grid has asked for them since it last moved
+    // or changed size (the walk's PhotoOpen taps once the grid has made
+    // ready what it shows)
+    window.__photos = { first: -1, drawMax: 0, blank: 0, opened: -1, asked: 0, ahead: -1, gap: 0,
+      aheadAt: -1, scrolledAt: -1, resizedAt: -1, readying: () => decoding + wanted.length };
     // the longest the page went without a frame before the first paint: the
     // window busy elsewhere, as against pictures slow to come
     let frame = began;
@@ -502,7 +516,7 @@ export const photos = {
           if (window.__photos.first < 0) { window.__photos.first = performance.now() - began; drawSoon(); setTimeout(onScreen, 0); }
           // a video's opening read ahead only while the grid moves slowly
           // enough to look at (a megabyte each, for tiles a fling passes)
-          if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) videoAhead(videoUrl(e.id)); }
+          if (e.media === 1) { b.append(el("span", { className: "ph-dur", text: duration(e.duration) })); if (speed <= 0.3) { tileStats.videosAhead++; videoAhead(videoUrl(e.id)); } }
           if (e.flags & 1) b.append(el("span", { className: "ph-fav", ariaHidden: "true" }));
         });
       }
@@ -510,6 +524,7 @@ export const photos = {
 
     function draw() {
       if (!layout.length) return;
+      tileStats.draws++;
       const t0 = performance.now();
       try { drawn(); } finally { window.__photos.drawMax = Math.max(window.__photos.drawMax, performance.now() - t0); }
       // a tile on screen without its picture: counted, the walk fails on
@@ -587,9 +602,10 @@ export const photos = {
     }
     const onScreen = () => {
       if (window.__photos.ahead < 0) window.__photos.ahead = performance.now() - began;
-      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); });
+      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); window.__photos.aheadAt = performance.now(); });
     };
     scroller.addEventListener("scroll", () => {
+      window.__photos.scrolledAt = performance.now();
       drawSoon();
       // the viewer's pictures fitted ahead only while the grid moves slowly
       // enough to look at: in a fling they would be gone before they came
@@ -602,8 +618,14 @@ export const photos = {
     // height that changes (the head's note, the window) only draws what is
     // now on screen, instead of every row and picture taken out and put back
     let builtFor = -1;
+    // and what is on screen made ready again: another size of window is
+    // another viewer, and maybe other photos on screen (the first open after
+    // a resize found its picture neither fitted nor decoded, 2026-12-20)
     const ro = new ResizeObserver(() => {
       if (sizer.clientWidth === builtFor) drawSoon(); else build();
+      window.__photos.resizedAt = performance.now();
+      clearTimeout(settle);
+      settle = setTimeout(onScreen, 80);
     });
     // what the grid shows: the summary as last read, drawn now, and again
     // whenever the device answers with another
@@ -744,7 +766,12 @@ export const photo = {
     const opened = p.tapped ?? performance.now();
     window.__photoShown = -1;
     window.__videoStarted = -1;
-    const shownNow = () => { if (window.__photoShown < 0) requestAnimationFrame(() => setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; })); };
+    // where the time went, ms from the tap, for the walk's PhotoOpen note
+    const had = views.get(viewUrl(p.id));
+    const phases = (window.__photoPhases = { render: Math.round(performance.now() - opened),
+      had: had ? (had.done ? "decoded" : "decoding") : "none", views: views.size, size: viewUrl("").split("/").slice(-2)[0], aheadSize: window.__photos?.aheadSize });
+    const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
+    const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
     const view = p.view ?? "timeline";
     const stage = el("div", { className: "ph-stage" });
     const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
@@ -766,7 +793,9 @@ export const photo = {
       const e = list[i];
       if (!e) return;
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
+      const had = views.has(viewUrl(e.id));
       picture(e.id).then((img) => {
+        phase(had ? "ready" : "decoded");
         if (list[at] !== e) return;
         if (img && stage.firstChild === img) return;
         stage.replaceChildren(img ? oneForOne(img) : el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
@@ -811,6 +840,10 @@ export const photo = {
       list = i >= 0 ? entries : [{ id: p.id, media: p.media ?? 0 }];
       show(Math.max(0, i));
     });
+    // built: this function done; task: the opening's whole task done (the
+    // grid taken out, the viewer put in and laid out)
+    phase("built");
+    queueMicrotask(() => phase("task"));
     return wrap;
   },
 };

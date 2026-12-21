@@ -208,6 +208,9 @@ impl World {
     }
 
     fn call(&mut self, method: &str, path: &str, _auth: Option<&str>, body: &[u8]) -> Reply {
+        // as the object does: expiries first, stored on their own
+        let e = self.s.expire_due(self.now);
+        self.keep(&e);
         let r = self.s.handle(method, path, None, body, self.now, &mut OsRng);
         for (k, v) in &r.writes.put {
             self.store.0.insert(k.clone(), v.clone());
@@ -215,7 +218,43 @@ impl World {
         for k in &r.writes.delete {
             self.store.0.remove(k);
         }
+        for p in &r.writes.delete_prefix {
+            self.store.0.retain(|k, _| !k.starts_with(p.as_str()));
+        }
         r
+    }
+
+    // exactly as glue.rs's fetch: expiries stored first; an answer that asks
+    // for reads is dropped and asked again; only the last answer's writes
+    // are stored
+    fn glue(&mut self, method: &str, path: &str, body: &[u8]) -> (Reply, usize) {
+        let e = self.s.expire_due(self.now);
+        self.keep(&e);
+        let mut asked = 0;
+        loop {
+            let r = self.s.handle(method, path, None, body, self.now, &mut OsRng);
+            if r.need.is_empty() || asked >= 3 {
+                self.keep(&r.writes);
+                return (r, asked);
+            }
+            asked += 1;
+            for k in &r.need {
+                let v = self.store.0.get(k).cloned();
+                self.s.supply(k, v);
+            }
+        }
+    }
+
+    fn keep(&mut self, w: &commonty_accounts_worker::service::Writes) {
+        for (k, v) in &w.put {
+            self.store.0.insert(k.clone(), v.clone());
+        }
+        for k in &w.delete {
+            self.store.0.remove(k);
+        }
+        for p in &w.delete_prefix {
+            self.store.0.retain(|k, _| !k.starts_with(p.as_str()));
+        }
     }
 
     fn post(&mut self, path: &str, body: Value) -> Result<Value, (u16, String)> {
@@ -2660,4 +2699,319 @@ fn app_0_12_still_registers_and_signs_in_and_its_files_open_for_the_new_app() {
             .unwrap();
     call(&mut w, "/v1/password/finish", json!({ "id": a["id"], "finalization": B64.encode(&fin) })).unwrap();
     assert_eq!((got, stretch), (export, password::Stretch::Legacy));
+}
+
+// Closing an account (closing.rs; docs/design/accounts.md, Closing an
+// account): a member with an address, a recovery key (3) and a device (4)
+fn closer_in(w: &mut World) {
+    owner_in(w);
+    w.one(signed(&names_act(OWNER, 2, Action::Invite(public(2))), 50)).unwrap();
+    w.batch(vec![signed(&names_act(2, 1, Action::Claim(name("ann"))), 2)], json!({ "email": "ann@example.org" })).unwrap();
+    w.one(register(2, 1, 3, 4)).unwrap();
+}
+
+fn closing(change: commonty_accounts_worker::closing::Change, by: u8, seq: u64) -> Signed {
+    signed(&Act::Closing(commonty_accounts_worker::closing::Entry { account: public(2), by: public(by), seq, change, at: 0 }), by)
+}
+
+#[test]
+fn only_the_recovery_key_closes_and_a_closed_account_only_reads_until_it_is_restored() {
+    use commonty_accounts_core::policy::Purpose;
+    use commonty_accounts_worker::closing::{Change as C, Status};
+    let mut w = World::new();
+    closer_in(&mut w);
+    // a stolen device alone never closes the account
+    refused(w.one(closing(C::Close, 4, 1)), "NotRoot");
+    // nor does anyone else's key
+    refused(w.one(closing(C::Close, 9, 1)), "NotRoot");
+    w.one(closing(C::Close, 3, 1)).unwrap();
+    let since = w.now;
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert!(matches!(st.closed(&public(2)), Status::Closed { since: s, .. } if s == since));
+    for p in [Purpose::ReadExisting, Purpose::CredentialMaintenance, Purpose::InternalRepair] {
+        assert!(st.access(&public(2), p, w.now), "{p:?}");
+    }
+    for p in [Purpose::ContentWrite, Purpose::JobSubmit, Purpose::ManageContent, Purpose::FleetParticipation] {
+        assert!(!st.access(&public(2), p, w.now), "{p:?}");
+    }
+    // nothing new: no rename, no invite; keeping its ways in still works
+    refused(w.one(signed(&names_act(2, 2, Action::Rename(name("ann-two"))), 4)), "export-only");
+    w.one(add_way(2, 4, 2, 5, DEVICE)).unwrap();
+    // told to the address on file, with when it can still be restored
+    let told = w.s.outbox().into_iter().find(|e| e.event == "account-closed").unwrap();
+    assert_eq!(told.to, "ann@example.org");
+    refused(w.one(closing(C::Close, 3, 2)), "AlreadyClosed");
+    // restored from a device within the 90 days; the old close cannot be sent again
+    w.now += commonty_accounts_worker::closing::CLOSE_SECONDS - 10;
+    w.one(closing(C::Restore, 4, 2)).unwrap();
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert_eq!(st.closed(&public(2)), Status::Open);
+    assert!(st.access(&public(2), Purpose::ContentWrite, w.now));
+    refused(w.one(closing(C::Close, 3, 1)), "Revision");
+    w.one(signed(&names_act(2, 2, Action::Rename(name("ann-two"))), 4)).unwrap();
+    // and the account survives a restart as it is
+    assert_eq!(w.restarted().state().closed(&public(2)), Status::Open);
+}
+
+#[test]
+fn after_ninety_days_a_closed_account_expires_its_rows_go_and_its_name_stays_held() {
+    use commonty_accounts_core::policy::Purpose;
+    use commonty_accounts_worker::closing::{Change as C, Status, CLOSE_SECONDS};
+    let mut w = World::new();
+    closer_in(&mut w);
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide { names: signing(77), users: signing(78), link_origin: "https://commonty.org".into() }));
+    assert!(w.store.0.keys().any(|k| k == &format!("m:{}", hex::encode(public(2)))));
+    w.one(closing(C::Close, 3, 1)).unwrap();
+    let since = w.now;
+    // an expiry is nobody's to send, at any time
+    let early = Act::Closing(commonty_accounts_worker::closing::Entry { account: public(2), by: public(2), seq: 2, change: C::Expire, at: 0 });
+    refused(w.one(request(&early, &public(2), &Sig::Ed([0; 64]))), "malformed");
+    // the users Worker's own time decides: a day early, nothing happens
+    w.now = since + CLOSE_SECONDS - 1;
+    assert!(w.s.expire_due(w.now).put.is_empty());
+    assert_eq!(w.s.next_expiry_at(), Some(since + CLOSE_SECONDS));
+    // at the deadline: an answer alone never expires anything (the object
+    // may ask it again after a cold read), the expiry's own writes carry it
+    w.now = since + CLOSE_SECONDS;
+    let r = w.s.handle("GET", "/v1/info", None, b"", w.now, &mut OsRng);
+    assert!(!r.writes.put.keys().any(|k| k.starts_with("e:")));
+    let e = w.s.expire_due(w.now);
+    assert!(e.put.keys().any(|k| k.starts_with("e:")) && e.delete.iter().any(|k| k.starts_with("m:")));
+    w.keep(&e);
+    refused(w.one(closing(C::Restore, 4, 2)), "NoAccount");
+    let last = w.records().pop().unwrap();
+    assert_eq!(last.signed.action, "expire-account");
+    assert!(last.signed.signature.is_empty() && last.signed.by.is_none());
+    let st = check_log(fleet(), &admins(), &w.records()).unwrap();
+    assert!(matches!(st.closed(&public(2)), Status::Expired { .. }));
+    for p in [Purpose::ReadExisting, Purpose::CredentialMaintenance, Purpose::InternalRepair, Purpose::ContentWrite] {
+        assert!(!st.access(&public(2), p, w.now));
+    }
+    // its ways speak no more, and nobody else ever holds its name
+    refused(w.one(add_way(2, 4, 3, 5, DEVICE)), "Removed");
+    assert_eq!(st.account_named("ann"), Some(public(2)));
+    assert_eq!(st.member_named("ann"), None);
+    w.one(signed(&names_act(OWNER, 3, Action::Invite(public(6))), 50)).unwrap();
+    refused(w.one(signed(&names_act(6, 1, Action::Claim(name("ann"))), 6)), "NameHeld");
+    // what this Worker kept about it is gone: addresses, password, counts
+    let a = hex::encode(public(2));
+    let left: Vec<&String> = w.store.0.keys().filter(|k| k.ends_with(&a) && !k.starts_with("e:")).collect();
+    assert!(left.is_empty(), "{left:?}");
+    // but one last notice, which drops the address once sent
+    let last = w.s.outbox().into_iter().find(|e| e.event == "account-erased").unwrap();
+    assert!(last.forget && last.to == "ann@example.org");
+    // the tables the storage Worker and the mail side read say purged
+    let t: Value = serde_json::from_str(&w.s.names_table(1)).unwrap();
+    assert_eq!(t["purged"], json!([a]));
+    let r = w.call("GET", "/v1/policies", None, b"");
+    let r: Value = serde_json::from_str(&r.body).unwrap();
+    let table: Value = serde_json::from_str(r["table"].as_str().unwrap()).unwrap();
+    assert_eq!(table["policies"][hex::encode(public(3))]["state"], "purged");
+    // it all restarts as it stands, the expiry included
+    let again = w.restarted();
+    assert!(matches!(again.state().closed(&public(2)), Status::Expired { .. }));
+    assert_eq!(again.records().len(), w.records().len());
+}
+
+// The first request after the deadline, on a cold object, asks for a read
+// first (`need`) and is answered again: the expiry it set off is stored all
+// the same, not lost with the first answer
+#[test]
+fn an_expiry_set_off_by_an_answer_asked_again_is_stored() {
+    use commonty_accounts_worker::closing::{Change as C, Status, CLOSE_SECONDS};
+    use commonty_accounts_worker::mailside::MailSide;
+    use commonty_accounts_worker::numbers::request_bytes;
+    let side = || Some(MailSide { names: signing(77), users: signing(78), link_origin: "https://commonty.org".into() });
+    let mut w = World::new();
+    closer_in(&mut w);
+    w.s.set_mail(side());
+    w.one(closing(C::Close, 3, 1)).unwrap();
+    let since = w.now;
+    let mut cold = w.restarted();
+    cold.set_mail(side());
+    w.s = cold;
+    w.now = since + CLOSE_SECONDS;
+    let (rid, subject, account) = ([1u8; 16], [2u8; 32], public(OWNER));
+    let sig = signing(50).sign(&request_bytes(&rid, &subject, &account, w.now));
+    let body = json!({ "rid": hex::encode(rid), "subject": hex::encode(subject), "account": hex::encode(account),
+                       "by": hex::encode(public(50)), "time": w.now, "signature": hex::encode(sig.to_bytes()) });
+    let (r, asked) = w.glue("POST", "/v1/git/number", body.to_string().as_bytes());
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(asked > 0, "the cold answer asks for a read first");
+    let again = w.restarted();
+    assert!(matches!(again.state().closed(&public(2)), Status::Expired { .. }));
+    assert_eq!(again.records().last().unwrap().signed.action, "expire-account");
+}
+
+// An erased account's address is forgotten by the mail side only while no
+// other account uses it, compared as the mail Worker compares (in any case):
+// as its current address, its sign-up one or one it left that still hears.
+// Asked again when the last notice is sent
+#[test]
+fn an_erased_accounts_address_is_kept_while_another_account_uses_it() {
+    use commonty_accounts_worker::closing::{Change as C, CLOSE_SECONDS};
+    use commonty_accounts_core::signin::DAY;
+    // ann (ann@example.org) and bea, who signs up with `signup`
+    let world = |signup: &str| {
+        let mut w = World::new();
+        closer_in(&mut w);
+        w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide { names: signing(77), users: signing(78), link_origin: "https://commonty.org".into() }));
+        w.one(signed(&names_act(OWNER, 3, Action::Invite(public(6))), 50)).unwrap();
+        w.batch(vec![signed(&names_act(6, 1, Action::Claim(name("bea"))), 6)], json!({ "email": signup })).unwrap();
+        w.one(register(6, 1, 7, 8)).unwrap();
+        w.one(closing(C::Close, 3, 1)).unwrap();
+        w
+    };
+    let expire = |w: &mut World| {
+        let e = w.s.expire_due(w.now);
+        w.keep(&e);
+        let erased = w.s.outbox().into_iter().find(|e| e.event == "account-erased").unwrap();
+        assert_eq!(erased.to, "ann@example.org");
+        erased.forget
+    };
+    // what the mail Worker is told with ann's last notice
+    let sent = |w: &mut World| -> Value {
+        w.s.mail_due(w.now, w.now, &mut OsRng).iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+            .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+            .find(|m| m["op"] == "account-erased").unwrap()["forget"].clone()
+    };
+    // bea signed up with it in capitals, and moved on long ago
+    let mut w = world("ANN@EXAMPLE.ORG");
+    email_change(&mut w, 6, 8, 1, "bea@example.org").unwrap();
+    w.now += CLOSE_SECONDS;
+    assert!(!expire(&mut w));
+    assert_eq!(sent(&mut w), false);
+    // it is bea's current address
+    let mut w = world("bea@example.org");
+    email_change(&mut w, 6, 8, 1, "Ann@Example.Org").unwrap();
+    w.now += CLOSE_SECONDS;
+    assert!(!expire(&mut w));
+    assert_eq!(sent(&mut w), false);
+    // bea left it this week: it still hears
+    let mut w = world("bea@example.org");
+    email_change(&mut w, 6, 8, 1, "ann@EXAMPLE.org").unwrap();
+    w.now += CLOSE_SECONDS - DAY;
+    email_change(&mut w, 6, 8, 2, "bea2@example.org").unwrap();
+    w.now += DAY;
+    assert!(!expire(&mut w));
+    assert_eq!(sent(&mut w), false);
+    // nobody's at the expiry, but bea's by the time the notice goes
+    let mut w = world("bea@example.org");
+    w.now += CLOSE_SECONDS;
+    assert!(expire(&mut w));
+    email_change(&mut w, 6, 8, 1, "ANN@example.org").unwrap();
+    assert_eq!(sent(&mut w), false);
+    // and nobody's then either: forgotten
+    let mut w = world("bea@example.org");
+    w.now += CLOSE_SECONDS;
+    assert!(expire(&mut w));
+    assert_eq!(sent(&mut w), true);
+}
+
+// A close is told to the current address, each address left that still
+// hears and the sign-up one, each a separate address here; the reminder a
+// week before the deadline goes to the current one
+#[test]
+fn a_close_is_told_to_the_current_the_still_hearing_and_the_sign_up_address() {
+    use commonty_accounts_core::signin::DAY;
+    use commonty_accounts_worker::closing::{Change as C, CLOSE_SECONDS, REMIND_BEFORE};
+    let mut w = World::new();
+    closer_in(&mut w);
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide { names: signing(77), users: signing(78), link_origin: "https://commonty.org".into() }));
+    // signed up with ann@example.org, left it weeks ago; left ann@b.example yesterday
+    email_change(&mut w, 2, 4, 1, "ann@b.example").unwrap();
+    w.now += 30 * DAY;
+    email_change(&mut w, 2, 4, 2, "ann@c.example").unwrap();
+    w.now += DAY;
+    w.one(closing(C::Close, 3, 1)).unwrap();
+    let mut told: Vec<String> = w.s.outbox().into_iter().filter(|e| e.event == "account-closed").map(|e| e.to).collect();
+    told.sort();
+    assert_eq!(told, vec!["ann@b.example", "ann@c.example", "ann@example.org"]);
+    let remind: Vec<_> = w.s.outbox().into_iter().filter(|e| e.event == "account-closing").collect();
+    assert_eq!(remind.len(), 1);
+    assert_eq!((remind[0].to.as_str(), remind[0].next_at), ("ann@c.example", w.now + CLOSE_SECONDS - REMIND_BEFORE));
+    // the reminder is sent when due, with the deadline
+    let due = |w: &mut World| -> Vec<Value> {
+        w.s.mail_due(w.now, w.now, &mut OsRng).iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+            .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+            .filter(|m| m["op"] == "account-closing").collect()
+    };
+    let closed_at = w.now;
+    assert!(due(&mut w).is_empty());
+    w.now = closed_at + CLOSE_SECONDS - REMIND_BEFORE;
+    let sent = due(&mut w);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["until"], closed_at + CLOSE_SECONDS);
+}
+
+// A log whose expiry comes before the deadline does not check: no reader
+// takes it, whatever the Worker that served it says
+#[test]
+fn an_early_expiry_breaks_the_log() {
+    use commonty_accounts_worker::closing::{Change as C, CLOSE_SECONDS};
+    let mut w = World::new();
+    closer_in(&mut w);
+    w.one(closing(C::Close, 3, 1)).unwrap();
+    let since = w.now;
+    w.now = since + CLOSE_SECONDS;
+    w.s.expire_due(w.now);
+    let mut log = w.records();
+    check_log(fleet(), &admins(), &log).unwrap();
+    // the same expiry stamped a second before the deadline, its chain made good
+    let n = log.len() - 1;
+    let prev: [u8; 32] = hex::decode(&log[n - 1].hash).unwrap().try_into().unwrap();
+    let act = Act::Closing(commonty_accounts_worker::closing::Entry { account: public(2), by: public(2), seq: 2, change: C::Expire, at: since + CLOSE_SECONDS - 1 });
+    log[n].at = since + CLOSE_SECONDS - 1;
+    log[n].hash = hex::encode(chain(&prev, n as u64, log[n].at, &signed_bytes(&fleet(), &act, &public(2)), &[0; 64]));
+    assert!(format!("{:?}", check_log(fleet(), &admins(), &log).unwrap_err()).contains("NotDue"));
+}
+
+// The notices of a close: every address that hears of a removal, a reminder
+// a week before, taken back by a restore; an erased account's notices are
+// found by the account, never by an address another account shares, and an
+// address is forgotten only while nobody uses it, in any case
+#[test]
+fn closing_notices_go_to_every_address_and_erasing_touches_no_one_elses() {
+    use commonty_accounts_worker::closing::{Change as C, CLOSE_SECONDS, REMIND_BEFORE};
+    let mut w = World::new();
+    closer_in(&mut w);
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide { names: signing(77), users: signing(78), link_origin: "https://commonty.org".into() }));
+    // ann moves to a new address: the sign-up one still hears this week
+    email_change(&mut w, 2, 4, 1, "ann@new.example").unwrap();
+    w.one(closing(C::Close, 3, 1)).unwrap();
+    let since = w.now;
+    let closed: Vec<String> = w.s.outbox().into_iter().filter(|e| e.event == "account-closed").map(|e| e.to).collect();
+    assert_eq!(closed, vec!["ann@new.example".to_string(), "ann@example.org".to_string()]);
+    let remind = w.s.outbox().into_iter().find(|e| e.event == "account-closing").unwrap();
+    assert_eq!(remind.next_at, since + CLOSE_SECONDS - REMIND_BEFORE);
+    // restored: the reminder goes; closed again: a new one
+    w.one(closing(C::Restore, 4, 2)).unwrap();
+    assert!(!w.s.outbox().iter().any(|e| e.event == "account-closing"));
+    w.one(closing(C::Close, 3, 3)).unwrap();
+    let since = w.now;
+    // another member signs up with ann's old address, in capitals
+    w.one(signed(&names_act(OWNER, 3, Action::Invite(public(6))), 50)).unwrap();
+    w.batch(vec![signed(&names_act(6, 1, Action::Claim(name("bea"))), 6)], json!({ "email": "ANN@Example.org" })).unwrap();
+    w.one(register(6, 1, 7, 8)).unwrap();
+    w.one(add_way(6, 8, 2, 9, DEVICE)).unwrap();
+    let beas = |w: &World| w.s.outbox().into_iter().filter(|e| e.account.as_deref() == Some(hex::encode(public(6)).as_str())).count();
+    let before = beas(&w);
+    assert!(before > 0);
+    // an admin removes ann meanwhile: the expiry comes all the same
+    w.one(signed(&names_act(OWNER, 4, Action::Remove(public(2))), 50)).unwrap();
+    w.now = since + CLOSE_SECONDS;
+    w.call("GET", "/v1/info", None, b"");
+    assert!(matches!(w.s.state().closed(&public(2)), commonty_accounts_worker::closing::Status::Expired { .. }));
+    assert_eq!(w.s.next_expiry_at(), None);
+    // bea's notices are hers still; ann's last notices drop no address in use
+    assert_eq!(beas(&w), before);
+    let last: Vec<_> = w.s.outbox().into_iter().filter(|e| e.event == "account-erased").collect();
+    assert_eq!(last.len(), 1);
+    let due = w.s.mail_due(w.now, w.now, &mut OsRng);
+    let erased = due.iter().map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .find(|m| m["op"] == "account-erased").unwrap();
+    // the current address ann@new.example: nobody else's, so forgotten
+    assert_eq!(erased["email"], "ann@new.example");
+    assert_eq!(erased["forget"], true);
 }

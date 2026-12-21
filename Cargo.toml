@@ -46,6 +46,7 @@ members = [
     "core/git/testing",
     "core/cli",
     "core/updates/core",
+    "core/updates/provenance",
     "app/core",
     "app/keystore",
     "app/authn",

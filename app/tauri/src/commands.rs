@@ -96,8 +96,34 @@ pub fn sign_in(device: State<'_, Device>, way: SignIn) -> Result<Step, String> {
 }
 
 #[tauri::command(async)]
-pub fn manage(device: State<'_, Device>, action: Manage) -> Result<Step, String> {
+pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) -> Result<Step, String> {
     device.activity();
+    // everything in the account, downloaded into a folder the person picks
+    // in the system's dialog (accounts.md, Closing an account): the window
+    // never names where
+    if let Manage::ExportAll { pin } = &action {
+        // everything at once asks again, as revoking does, and only a
+        // closed account downloads everything; both before the dialog
+        device.may_export_all(pin)?;
+        #[cfg(not(target_os = "android"))]
+        {
+            use tauri_plugin_dialog::DialogExt;
+            let Some(dir) = app.dialog().file().set_title("Where to save everything").blocking_pick_folder() else {
+                return Ok(Step::default());
+            };
+            let (to, files) = device.export_to(&dir.into_path().map_err(|e| e.to_string())?)?;
+            return Ok(Step {
+                done: true,
+                pending: Some(format!("{files} file{} saved in {}", if files == 1 { "" } else { "s" }, to.display())),
+                ..Step::default()
+            });
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = &app;
+            return Err("downloading everything is done from a computer".into());
+        }
+    }
     device.manage(&action)
 }
 
@@ -112,9 +138,19 @@ pub fn set_setting(
     crate::frametest::verdict(&name, &value);
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
+    if name.starts_with("crash") {
+        crate::crash::set(&settings);
+    }
     // one budget for Photos' and Movies' recent pictures, the map's tiles and Git's copies
     if name == "cacheMb" { crate::photos::recap(&device); crate::movies::recap(&device); crate::map::recap(&device); crate::git::trim(&device); }
     Ok(settings)
+}
+
+/// Crash reports (docs/design/app.md, Crash reports): the next waiting, to
+/// show as it would go, and Send, Don't send or Always send
+#[tauri::command(async)]
+pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    crate::crash::command(&device, &action)
 }
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
@@ -364,17 +400,17 @@ pub fn agent(
         Do::Service { name, on } => {
             device.activity();
             agent.set_service(&app, &name, on)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
         Do::Level { key, service, level } => {
             device.activity();
             agent.set_level(&app, &key, &service, &level)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
         Do::Stop { key } => {
             device.activity();
             agent.stop(&app, &key)?;
-            Ok(agent.state(&app))
+            Ok(agent.state_now(&app))
         }
     }
 }
@@ -592,6 +628,7 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
             device.movies_import_picked(picked, show)
         }
         // files dropped on the window (lib.rs keeps their paths)
+        #[cfg(not(target_os = "android"))]
         Some("importDropped") => device.movies_import_dropped(),
         // converting on this computer (movies_convert.rs)
         Some("convert") => device.movie_convert(&app, &action),

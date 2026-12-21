@@ -30,6 +30,16 @@
       default = [ ];
       description = "SSH public keys a release may be signed with: the admin's and the offline spare.";
     };
+    releaseLog = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Take only releases the release log has, and only a log that grows from the one seen last (docs/internal/releases.md, The release log).";
+    };
+    releaseProvenance = lib.mkOption {
+      type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
+      default = null;
+      description = "Who may build a release CI's key signs (keys), and the Sigstore keys that vouch for it: GitHub's build provenance, checked before a CI release is taken (docs/design/repository-ci.md, Build provenance). null: a release signed with no person's key is refused.";
+    };
     unlockUrl = lib.mkOption {
       type = lib.types.str;
       description = "Where the service keeping each box's second half of its disk key answers.";
@@ -43,6 +53,11 @@
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "Where boxes report how they are. null: nowhere.";
+    };
+    crashUrl = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Where the app sends the crash reports a person chose to send (docs/design/app.md, Crash reports). Boxes send none.";
     };
     secretsEditors = lib.mkOption {
       type = lib.types.listOf lib.types.str;

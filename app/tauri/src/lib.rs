@@ -18,6 +18,7 @@ mod map;
 mod org;
 mod photos;
 mod plans;
+mod reads;
 mod photos_agent;
 mod photos_albums;
 mod movies;
@@ -42,6 +43,8 @@ mod e2e_git;
 mod e2e_org;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
+#[cfg(all(test, unix))]
+mod e2e_close;
 mod net;
 mod online;
 mod oslock;
@@ -59,11 +62,13 @@ mod updater;
 #[cfg(target_os = "android")]
 mod android;
 mod walk;
+mod crash;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
 mod walk_games;
 mod walk_computers;
+mod walk_crash;
 mod computers;
 mod images;
 mod walk_movies;
@@ -115,6 +120,7 @@ fn handler() -> Handler {
         commands::agent,
         commands::network,
         commands::computers,
+        commands::crash,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -339,6 +345,11 @@ pub fn run() {
             let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // crash reports: caught only while the setting is on, never in
+            // the walk or the tests' made-up devices
+            if !walk::on() && !agenttest::on() && !frametest::on() {
+                crash::start(&dir, &settings);
+            }
             app.manage(device);
             app.manage(agent::Agent::default());
             agent::start(app.handle());
@@ -472,6 +483,12 @@ pub fn run() {
                 }
                 if synced {
                     new_mail(&handle, &device);
+                }
+                // what a sync (this one, or the one after an unlock) changed:
+                // each screen showing it reads it again, from the device
+                let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
+                if !changed.is_empty() {
+                    reads::tell(&handle, &changed);
                 }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop
