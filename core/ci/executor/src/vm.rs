@@ -379,6 +379,57 @@ mod tests {
         assert!(args.windows(2).any(|w| w[0] == "-nodefaults"));
     }
 
+    // a Windows job's machine likewise: no monitor (a socket into a guest's
+    // memory) and no display, so no diagnostic run's build reaches a box
+    #[test]
+    fn a_windows_launch_has_no_monitor_or_display() {
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+            "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+            "workflow_digest": "d".repeat(64), "job_name": "test",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Windows", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": ["77".repeat(32)]},
+            "requirements": {"cpu_millis": 2000, "memory_bytes": 3758096384u64, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+            "network": "Outbound", "effect": "Unknown", "event": "push", "branch": "main",
+            "secrets": []
+        }))
+        .unwrap();
+        let installed = Installed {
+            qemu: "/qemu".into(),
+            qemu_img: "/qemu-img".into(),
+            images: BTreeMap::from([(
+                "e".repeat(64),
+                Image {
+                    path: "/image.qcow2".into(),
+                    os: Os::Windows,
+                    architecture: Architecture::X86_64,
+                    firmware: None,
+                    virtual_size: 1 << 20,
+                    name: None,
+                    previous: false,
+                },
+            )]),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 2000,
+            maximum_memory_bytes: 4 << 30,
+            maximum_scratch_bytes: 1 << 30,
+            windows: Some(WindowsFirmware { code: "/ovmf/code.fd".into(), vars: "/ovmf/vars.fd".into(), swtpm: "/swtpm".into() }),
+        };
+        let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
+        let command = installed
+            .launch_windows(&input, &"e".repeat(64), &p("disk"), &p("key"), &p("request"), &p("source"), &p("output"), &p("vars.fd"), &p("tpm"))
+            .unwrap();
+        let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let monitors: Vec<&str> = args.windows(2).filter(|w| w[0] == "-monitor").map(|w| w[1].as_str()).collect();
+        assert_eq!(monitors, vec!["none"], "{args:?}");
+        assert!(args.windows(2).any(|w| w[0] == "-display" && w[1] == "none"), "{args:?}");
+        assert!(!args.iter().any(|a| a.contains("VGA") || a.contains("qxl") || a.contains("vnc") || a.contains("spice")), "{args:?}");
+        assert!(!args.iter().any(|a| a == "-serial" || a.starts_with("file:")), "{args:?}");
+    }
+
     // a label runs the label's current image, never a previous one; a hash
     // runs exactly that image or nothing
     #[test]
