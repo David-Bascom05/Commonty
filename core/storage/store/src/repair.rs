@@ -333,10 +333,10 @@ pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 // A cheap sign that a sibling holds a piece: its header, checked against the
 // signed fingerprint. A box answering "yes" proves nothing; this costs a few
 // kilobytes, and the Worker's spot checks cover the data behind it.
-// Some(whether the box holds the piece whole at its header), or None when
-// the box did not answer (a request its relay budget held back, WouldBlock in
-// core/storage/net relay_budget.rs, among them): such a holder counts as
-// silent, not as having lost the piece, until its silence is long enough
+// Some(whether the box holds the piece whole at its header: its bytes against
+// the signed fingerprint, or its own word that it holds none), or None for
+// anything else (no answer, a forged or unreadable one, the relay's budget):
+// such a holder is silent, not lost, until its silence is long enough
 fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
     let Some(fp) = st.fingerprints.get(piece as usize) else {
         return Some(false);
@@ -347,23 +347,11 @@ fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool>
             Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
             Err(_) => false,
         }),
-        Err(e) => match e.kind() {
-            // no answer: a timeout, a busy box, the relay's budget, a broken
-            // connection. Silent, and only as long as the box stays unheard
-            // does that last (its silence then escalates to a rebuild)
-            std::io::ErrorKind::TimedOut
-            | std::io::ErrorKind::WouldBlock
-            | std::io::ErrorKind::ConnectionRefused
-            | std::io::ErrorKind::ConnectionReset
-            | std::io::ErrorKind::ConnectionAborted
-            | std::io::ErrorKind::NotConnected
-            | std::io::ErrorKind::BrokenPipe
-            | std::io::ErrorKind::UnexpectedEof
-            | std::io::ErrorKind::Interrupted => None,
-            // an answer that is not the piece: missing, refused, a bad or
-            // forged answer, the box's own failure. Lost, at once
-            _ => Some(false),
-        },
+        // only the store's own word that it holds no such piece; a forged or
+        // unreadable answer, a transport error or any other kind may come from
+        // the path, so it is silence and follows the silence deadline
+        Err(e) if crate::boxes::says_absent(&e) => Some(false),
+        Err(_) => None,
     }
 }
 
@@ -1065,17 +1053,18 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
 mod tests {
     use super::{distinct_places, header_state, Lease, Throttle};
 
-    // a box that answers with something other than the piece has lost it at
-    // once; one that does not answer is only silent
+    // only a store's own word that a piece is absent, or bytes that fail their
+    // fingerprint, count as lost; anything else, a forged answer among them,
+    // is silence
     #[test]
-    fn an_answer_that_is_not_the_piece_is_lost_and_no_answer_is_silent() {
-        use crate::boxes::PieceStore;
+    fn only_the_boxs_own_word_or_bad_bytes_make_a_piece_lost() {
+        use crate::boxes::{absent, PieceStore};
         use std::io::{Error, ErrorKind};
-        struct Answers(ErrorKind);
+        struct Answers(fn() -> Error);
         impl PieceStore for Answers {
             fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
-            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Err(Error::from(self.0)) }
-            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Err(Error::from(self.0)) }
+            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Err((self.0)()) }
+            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Err((self.0)()) }
             fn exists(&self, _: &str) -> std::io::Result<bool> { Ok(false) }
             fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
             fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
@@ -1085,13 +1074,25 @@ mod tests {
             bundle: [1; 32], k: 2, m: 1, piece_len: 100, len: 200,
             fingerprints: vec![[0; 32]; 3], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
         };
-        for lost in [ErrorKind::NotFound, ErrorKind::PermissionDenied, ErrorKind::InvalidInput, ErrorKind::InvalidData, ErrorKind::Other] {
-            assert_eq!(header_state(&Answers(lost), &st, 0), Some(false), "{lost:?}");
+        // the box's word, and a local disk's
+        assert_eq!(header_state(&Answers(|| absent("p")), &st, 0), Some(false));
+        assert_eq!(header_state(&Answers(|| Error::from_raw_os_error(2)), &st, 0), Some(false));
+        // a NotFound the path made up (an address, a forged reply), a forged
+        // or unreadable answer, refusals, failures, timeouts: silence
+        let silent: [fn() -> Error; 8] = [
+            || Error::new(ErrorKind::NotFound, "no such address"),
+            || Error::new(ErrorKind::InvalidData, "an answer not the box's own"),
+            || Error::new(ErrorKind::PermissionDenied, "refused"),
+            || Error::new(ErrorKind::InvalidInput, "bad"),
+            || Error::other("failed"),
+            || Error::from(ErrorKind::TimedOut),
+            || Error::from(ErrorKind::WouldBlock),
+            || Error::from(ErrorKind::ConnectionRefused),
+        ];
+        for e in silent {
+            assert_eq!(header_state(&Answers(e), &st, 0), None, "{}", e());
         }
-        for silent in [ErrorKind::TimedOut, ErrorKind::WouldBlock, ErrorKind::ConnectionRefused, ErrorKind::NotConnected] {
-            assert_eq!(header_state(&Answers(silent), &st, 0), None, "{silent:?}");
-        }
-        // a corrupt header answered whole is lost too
+        // bytes the box really holds that fail their fingerprint: lost
         struct Corrupt;
         impl PieceStore for Corrupt {
             fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }

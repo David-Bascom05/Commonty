@@ -450,7 +450,8 @@ impl RemoteStore {
         let why = || String::from_utf8_lossy(&ans.body).into_owned();
         match ans.status {
             Status::Ok => Ok(ans.body),
-            Status::NotFound => Err(io::Error::new(io::ErrorKind::NotFound, name.to_string())),
+            // the box's own signed answer (Answer::open checked it)
+            Status::NotFound => Err(commonty_storage::boxes::absent(name)),
             Status::Refused => Err(io::Error::new(io::ErrorKind::PermissionDenied, why())),
             Status::Bad => Err(io::Error::new(io::ErrorKind::InvalidInput, why())),
             Status::Stale => Err(io::Error::new(io::ErrorKind::TimedOut, why())),
