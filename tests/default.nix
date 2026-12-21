@@ -216,6 +216,23 @@ in
     bash ${./no-addresses.sh} ${self} > $out
   '';
 
+  # the merge queue's logic against a stand-in GitHub (docs/design/ci.md,
+  # Merge queue)
+  merge-queue =
+    pkgs.runCommand "merge-queue"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.git
+          pkgs.jq
+        ];
+      }
+      ''
+        bash ${./ci/queue.sh} ${../.github/queue.py} ${./ci/queue-github.py} ${../.github/proven.py} > log
+        cat log
+        mv log $out
+      '';
+
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 ${./cookies.py} ${self} > $out
@@ -267,6 +284,7 @@ in
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
     shellcheck --shell=bash ${../workers/site/deploy.sh}
     shellcheck --shell=bash ${../app/sign-sums.sh}
+    shellcheck --shell=bash ${./ci/queue.sh}
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
