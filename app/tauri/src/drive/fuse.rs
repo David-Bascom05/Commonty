@@ -225,8 +225,8 @@ impl Filesystem for Fuse {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn create(&self, req: &Request, parent: INodeNo, name: &OsStr, _mode: Mode, _umask: Mode, _flags: OpenFlags, _kill: bool, _owner: Owner, _sc: &[SecurityContext<'_>], reply: ReplyCreate) {
-        match self.0.create(parent.0, name, req.pid()) {
+    fn create(&self, req: &Request, parent: INodeNo, name: &OsStr, _mode: Mode, _umask: Mode, flags: OpenFlags, _kill: bool, _owner: Owner, _sc: &[SecurityContext<'_>], reply: ReplyCreate) {
+        match self.0.create_open(parent.0, name, flags.0, req.pid()) {
             Ok((a, fh)) => reply.created(&TTL, &a, Generation(0), FileHandle(fh), FopenFlags::empty()),
             Err(e) => reply.error(e),
         }

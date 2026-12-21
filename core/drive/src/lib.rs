@@ -11,13 +11,15 @@
 //! - `stage`: changes made in the folder, planned and committed
 //! - `photos`: the Photos folder's edits as library changes
 //! - `guard`: mass deletions stopped and asked about
-//! - `store`: what the drive asks of storage; `client`, the storage client
+//! - `store`: what the drive asks of storage; `client`, the storage client;
+//!   `space`, a space's shared content
 pub mod cache;
 pub mod client;
 pub mod diff;
 pub mod guard;
 pub mod names;
 pub mod photos;
+pub mod space;
 pub mod stage;
 pub mod store;
 pub mod tree;

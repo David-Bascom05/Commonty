@@ -13,7 +13,8 @@ use commonty_drive::client::Own;
 use commonty_drive::diff::{diff, Change};
 use commonty_drive::names::System;
 use commonty_drive::stage::{Batch, Op};
-use commonty_drive::store::{DriveStore, Listing, Root, Spot, StageId, StoreError};
+use commonty_drive::space::{SharedFiles, SpaceStore, Spaces as SpacesOpen, NO_FILE};
+use commonty_drive::store::{DriveStore, Root, Spot, StageId};
 use commonty_drive::VersionId;
 use commonty_accounts_worker::content::Namespace;
 use std::collections::HashMap;
@@ -219,182 +220,54 @@ pub(crate) fn snapshot_with(c: &Client, unlocked: bool, spaces: &Spaces) -> Snap
     Snap { tree: Arc::new(tree), plans, unlocked, shared }
 }
 
-/// A space file's version as the drive carries it (the shared file's
-/// version: its length and chunks)
-pub(crate) fn version_id(v: [u8; 32]) -> VersionId {
-    let half = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
-    VersionId { device: half(&v[..8]), seq: half(&v[8..16]) }
-}
+// a shared namespace opened, as the drive's space store asks it
+struct ContentFiles<'a, 'b>(&'a mut commonty_accounts_keys::content::Content<'b>);
 
-// "report.pdf" -> "report (conflict).pdf", then "report (conflict 2).pdf"
-// and on, beside the file a save on an old version met
-fn conflict_name(path: &str, n: u32) -> String {
-    let (dir, name) = match path.rsplit_once('/') {
-        Some((d, n)) => (format!("{d}/"), n),
-        None => (String::new(), path),
-    };
-    let mark = if n < 2 { " (conflict)".to_string() } else { format!(" (conflict {n})") };
-    match name.rfind('.') {
-        Some(i) if i > 0 => format!("{dir}{}{mark}{}", &name[..i], &name[i..]),
-        _ => format!("{dir}{name}{mark}"),
+impl SharedFiles for ContentFiles<'_, '_> {
+    fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
+        match self.0.range_file(name) {
+            Ok(f) => Ok(Some(f.version())),
+            Err(e) if e == NO_FILE => Ok(None),
+            Err(e) => Err(e),
+        }
     }
-}
-
-// a space file's head: its version, None only when there is no such file;
-// anything else is an error, never taken for no file
-fn head(c: &commonty_accounts_keys::content::Content<'_>, name: &str) -> Result<Option<VersionId>, String> {
-    match c.range_file(name) {
-        Ok(f) => Ok(Some(version_id(f.version()))),
-        Err(e) if e == "no such shared file" => Ok(None),
-        Err(e) => Err(e),
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        self.0.get(name)
+    }
+    fn put(&mut self, name: &str, from: &mut dyn std::io::Read, time: u64) -> Result<(), String> {
+        self.0.put_reader(name, from, time)
+    }
+    fn remove(&mut self, name: &str) -> Result<(), String> {
+        self.0.remove(name)
+    }
+    fn commit(&mut self) -> Result<(), String> {
+        self.0.commit().map(|_| ())
     }
 }
 
-/// Where a save on `base` goes: its own name while that is still the
-/// version it began from (or no file is there and none was), else the
-/// first conflict name that holds no file, so no save ever lands over
-/// bytes it did not see
-pub(crate) fn save_target(path: &str, base: Option<VersionId>, head: &dyn Fn(&str) -> Result<Option<VersionId>, String>) -> Result<String, String> {
-    if head(path)? == base {
-        return Ok(path.to_string());
-    }
-    for n in 1..1000 {
-        let name = conflict_name(path, n);
-        if head(&name)?.is_none() {
-            return Ok(name);
-        }
-    }
-    Err("too many conflicts beside this file".into())
-}
+/// The device's spaces for the drive's space store: each namespace opened
+/// through the app's shared-content session, the client taken by each call
+pub(crate) struct DeviceSpaces<'a>(pub &'a Device);
 
-// a shared content error: the edge refusing (a view-only member, a grant
-// taken back) stays on this device marked; anything else is tried again
-fn space_err(e: String) -> StoreError {
-    let refused = ["may only read", "may not", "not allowed", "invalid shared filename", "too many files"];
-    if refused.iter().any(|r| e.contains(r)) {
-        StoreError::Refused(e)
-    } else {
-        StoreError::Later(e)
+impl SpacesOpen for DeviceSpaces<'_> {
+    fn open(&self, record: &str, thing: &str, writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String> {
+        let ns = Namespace { record: record.into(), service: "files".into(), thing: thing.into() };
+        self.0.with_shared(ns, writing, |c| run(&mut ContentFiles(c)))
     }
-}
-
-/// A space's files committed through its own shared content (and the
-/// person's own side of a move between the two), with the client taken by
-/// each call, never lent to the drive: the space's calls run after the own
-/// files' and stop only each other
-pub(crate) struct SpaceStore<'a> {
-    pub device: &'a Device,
-    pub spaces: &'a Spaces,
-    pub staged: &'a dyn Fn(StageId) -> std::io::Result<Box<dyn std::io::Read>>,
-}
-
-impl SpaceStore<'_> {
-    // the shared namespace a path is in: its own, else the one its top
-    // folder is in, else a new one
-    fn namespace(&self, at: &Spot) -> Result<Namespace, StoreError> {
-        let Root::Space(record) = &at.root else { return Err(StoreError::Refused("not a space".into())) };
-        let top = at.path.split('/').next().unwrap_or_default();
-        let thing = self.spaces.things.get(at).cloned().or_else(|| {
-            self.spaces.things.iter().find(|(s, _)| s.root == at.root && s.path.split('/').next() == Some(top)).map(|(_, t)| t.clone())
-        });
-        let thing = match thing {
-            Some(t) => t,
-            None => hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| StoreError::Later(e.to_string()))?),
-        };
-        Ok(Namespace { record: record.clone(), service: "files".into(), thing })
+    fn new_thing(&self) -> Result<String, String> {
+        Ok(hex::encode(commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?))
     }
-
-    fn with<T>(&self, at: &Spot, writing: bool, f: impl FnOnce(&mut commonty_accounts_keys::content::Content<'_>) -> Result<T, String>) -> Result<T, StoreError> {
-        self.device.with_shared(self.namespace(at)?, writing, f).map_err(space_err)
+    fn own_get(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.0.with_client(|c| c.get(path).map_err(|e| e.to_string()))
     }
-
-    fn bytes(&self, at: &Spot) -> Result<Vec<u8>, StoreError> {
-        match at.root {
-            Root::Own => self.device.with_client(|c| c.get(&at.path).map_err(|e| e.to_string())).map_err(StoreError::Later),
-            Root::Space(_) => self.with(at, false, |c| c.get(&at.path)),
-        }
+    fn own_put(&self, path: &str, bytes: &[u8]) -> Result<VersionId, String> {
+        self.0.with_client_mut(|c| c.put_on(path, bytes, None).map_err(|e| e.to_string()))
     }
-
-    fn put_bytes(&self, at: &Spot, bytes: &[u8]) -> Result<VersionId, StoreError> {
-        match at.root {
-            Root::Own => self.device.with_client_mut(|c| c.put_on(&at.path, bytes, None).map_err(|e| e.to_string())).map_err(StoreError::Later),
-            Root::Space(_) => self.with(at, true, |c| {
-                c.put(&at.path, bytes, crate::device::now())?;
-                c.commit().map(|_| VersionId { device: 0, seq: 0 })
-            }),
-        }
+    fn own_delete(&self, path: &str, folder: bool) -> Result<(), String> {
+        self.0.with_client_mut(|c| if folder { c.delete_folder(path).map(|_| ()) } else { c.delete(path) }.map_err(|e| e.to_string()))
     }
-}
-
-impl DriveStore for SpaceStore<'_> {
-    fn list(&self, root: &Root) -> Result<Listing, StoreError> {
-        let Root::Space(record) = root else { return Err(StoreError::Later("own files list through the client".into())) };
-        let s = self.spaces.spaces.iter().find(|s| s.record == *record).ok_or_else(|| StoreError::Missing(record.clone()))?;
-        Ok(Listing { files: s.files.clone(), folders: s.folders.clone() })
-    }
-    fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError> {
-        let mut r = (self.staged)(stage).map_err(|e| StoreError::Missing(e.to_string()))?;
-        if at.root == Root::Own {
-            let mut bytes = Vec::new();
-            std::io::Read::read_to_end(&mut r, &mut bytes).map_err(|e| StoreError::Later(e.to_string()))?;
-            return self.put_bytes(at, &bytes);
-        }
-        // on the version the edit began from: if another member saved since,
-        // the new bytes go beside it as a conflict, never over it
-        self.with(at, true, |c| {
-            let to = save_target(&at.path, base, &|name| head(c, name))?;
-            c.put_reader(&to, &mut r, crate::device::now())?;
-            let made = c.range_file(&to).map(|f| version_id(f.version()))?;
-            c.commit().map(|_| made)
-        })
-    }
-    fn rename(&mut self, from: &Spot, to: &Spot, _over: Option<VersionId>) -> Result<VersionId, StoreError> {
-        let (a, b) = (self.namespace(from)?, self.namespace(to)?);
-        if a == b {
-            return self.with(from, true, |c| {
-                let bytes = c.get(&from.path)?;
-                c.put(&to.path, &bytes, crate::device::now())?;
-                c.remove(&from.path)?;
-                c.commit().map(|_| VersionId { device: 0, seq: 0 })
-            });
-        }
-        let v = self.copy(from, to)?;
-        self.delete(from, false)?;
-        Ok(v)
-    }
-    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError> {
-        let inside: Vec<Spot> = self.spaces.things.keys().filter(|s| s.inside(from)).cloned().collect();
-        for s in inside {
-            self.rename(&s, &s.moved(from, to), None)?;
-        }
-        Ok(())
-    }
-    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError> {
-        let bytes = self.bytes(from)?;
-        self.put_bytes(to, &bytes)
-    }
-    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError> {
-        if at.root == Root::Own {
-            return self.device.with_client_mut(|c| if folder { c.delete_folder(&at.path).map(|_| ()) } else { c.delete(&at.path) }.map_err(|e| e.to_string())).map_err(StoreError::Later);
-        }
-        if folder {
-            let inside: Vec<Spot> = self.spaces.things.keys().filter(|s| s.inside(at)).cloned().collect();
-            for s in inside {
-                self.delete(&s, false)?;
-            }
-            return Ok(());
-        }
-        self.with(at, true, |c| {
-            c.remove(&at.path)?;
-            c.commit().map(|_| ())
-        })
-    }
-    // a space keeps no empty folders: one shows while it has files
-    fn make_folder(&mut self, _at: &Spot) -> Result<(), StoreError> {
-        Ok(())
-    }
-    fn restore(&mut self, _at: &Spot, _version: VersionId) -> Result<VersionId, StoreError> {
-        Err(StoreError::Refused("a space's files are restored in the app".into()))
+    fn now(&self) -> u64 {
+        crate::device::now()
     }
 }
 
@@ -486,7 +359,7 @@ pub(crate) fn read_spaces(device: &Device) -> Result<Spaces, String> {
                 let mut got = Vec::new();
                 for e in content.entries() {
                     let reader = content.range_file(&e.name)?;
-                    let version = Some(version_id(reader.version()));
+                    let version = Some(commonty_drive::space::version_id(reader.version()));
                     got.push((e.name, e.size, e.time, version, Arc::new(reader) as Arc<dyn Chunked>));
                 }
                 Ok(got)
@@ -708,7 +581,8 @@ impl Linux {
         let report = batch.map(|mut b| {
             if done.is_ok() {
                 let staged = staged_reader(fs);
-                run_spaces(&mut b, &mut SpaceStore { device, spaces: &spaces, staged: &staged });
+                let open = DeviceSpaces(device);
+                run_spaces(&mut b, &mut SpaceStore { spaces: &open, listing: &spaces.spaces, things: &spaces.things, staged: &staged });
             }
             lock(&fs.stage).finish(b, now)
         });

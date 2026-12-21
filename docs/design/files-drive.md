@@ -866,6 +866,19 @@ Built:
     refusing never holds up the own files, and a refusal stays on this
     device, marked. The readers go at the lock and a revocation and come
     back only from a reading of the new sitting.
+  - The real mount in CI: the app workflow's linux job runs the drive's
+    tests on an Ubuntu runner with FUSE, the kernel mount required: a
+    round trip through the kernel (listing, reading, writing, truncating and appending, renaming,
+    a folder made, a deletion, links refused), the unmount, the commit,
+    and the mount again. It found the kernel's O_TRUNC sent as an open and
+    a size set apart: a handle's first write now goes over the file as it
+    is then, never as it was at the open.
+  - The space store (`space.rs` in the core, the app's namespaces opened
+    through its shared-content session) tested on real shared content
+    (core/accounts/keys tests, drive_space): a Write member's files made,
+    renamed and deleted land and the owner reads them; saves on an old
+    version land beside as "(conflict)" and "(conflict 2)"; a Read
+    member's save and deletion are refused by the content itself.
   - Saves made while locked: the unlock's own pass takes the inbox and the
     staged saves left from before (`take_inbox_items`, then the drive's
     leftovers); the drive commits its own in order with the renames around
@@ -948,11 +961,6 @@ Not yet:
 - A copy within one store reads and saves the bytes again.
 - The Photos folder's files on Linux (step 6): it is listed empty and read
   only; the xattrs for photo metadata are written but have no files yet.
-- No VM test mounts the app itself: no test in tests/default.nix starts
-  the app (the walk and the frame test run it under Xvfb in the build
-  sandbox, which has no /dev/fuse), and one would build the whole app a
-  second time. The kernel mount is tested by the app's own test where
-  /dev/fuse is (a_real_mount_serves_the_kernel), and says so where not.
 - `drive_notes::not_photo`, `open_at_lock` and `restoring` have no caller
   on Linux: they are the Photos folder's (step 6) and Windows' and macOS's.
 - A folder made from the Files screen in a space shows for the sitting

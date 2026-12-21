@@ -336,7 +336,10 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools fuse3
+          # the Files drive's real mount (fs_tests, a_real_mount_serves_the_kernel)
+          test -c /dev/fuse
+          command -v fusermount3
       - timeout-minutes: 60
         run: cargo clippy -p commonty-app-core -p commonty-app-keystore -p commonty-app-authn -p commonty-agent -p commonty-app -p commonty-loopback --all-targets -- -D warnings
       # the sign-in test runs the admin's command
@@ -365,6 +368,9 @@ jobs:
         env:
           COMMONTY_TRUST_TEST: "1"
           COMMONTY_OTHER_USER: "1"
+          # the Files drive mounted for real on the runner's kernel, a round
+          # trip through it and the unmount (files-drive.md, Tests)
+          COMMONTY_DRIVE_MOUNT: required
         run: |
           cargo test $NORUN -p commonty-loopback
           cargo test $NORUN -p commonty-app-core -p commonty-app-authn -p commonty-app -- --skip e2e_recovery
