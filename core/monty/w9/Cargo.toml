@@ -6,6 +6,5 @@ edition.workspace = true
 license.workspace = true
 rust-version = "1.85"
 
-# No dependencies: until W2's `commonty-monty-api` lands, `stand_in` holds its
-# shapes as monty.md's Registration section draws them
 [dependencies]
+commonty-monty-api = { path = "../api" }

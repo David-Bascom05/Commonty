@@ -63,7 +63,7 @@ function account() {
       el("span", { className: "avatar", text: a.username.slice(0, 1).toUpperCase() }),
       el("span", { className: "names" }, el("b", { text: a.username }), el("span", { text: `${a.username}@${status.mailDomain}` }))),
     section("Devices", rows(...ways),
-      el("c-button", { label: "Add a device", variant: "secondary", size: "small", onclick: () => go("addDevice") }),
+      el("c-button", { label: "Add a device", variant: "secondary", size: "small", dataset: { monty: "devices.add-button" }, onclick: () => go("addDevice") }),
       offers("securityKey") ? el("c-button", { label: "Add a security key", variant: "secondary", size: "small", onclick: () => go("addKey") }) : null,
       offers("nativePasskey") ? el("c-button", { label: "Add a passkey", variant: "secondary", size: "small", onclick: () => go("addPasskey") }) : null),
     a.removals?.length ? section("Removals waiting", rows(...a.removals.map(removalRow))) : null,
@@ -372,7 +372,7 @@ function hardware() {
   draw();
   drawJoined();
   return el("div", { className: "tab" }, section("Your boxes", boxes,
-    el("c-button", { label: "Add a box", variant: "secondary", size: "small", onclick: () => go("addBox") })),
+    el("c-button", { label: "Add a box", variant: "secondary", size: "small", dataset: { monty: "settings.add-box-button" }, onclick: () => go("addBox") })),
     section("In the fleet", joined));
 }
 

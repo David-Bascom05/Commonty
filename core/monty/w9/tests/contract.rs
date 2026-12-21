@@ -1,136 +1,127 @@
-//! W9's contract test: the rules monty.md's Registration section sets for every
-//! manifest (namespacing, forbidden ids, descriptions, steps name published
-//! controls and places), plus W9's own: account things are places only, and
-//! every id has its phrasings.
+//! W9's contract test: W2's kit over every manifest (namespacing, forbidden
+//! ids, descriptions, steps name published controls and places, requests in
+//! agent.md's list), plus W9's own: account things are places only, routes
+//! name screens the window has, and every id has its phrasings.
 
 use commonty_monty_w9::phrases::PHRASES;
 use commonty_monty_w9::*;
+use commonty_monty_api::{kit, Limits, MontyApp};
 use std::collections::HashSet;
 
-fn ids(m: &stand_in::Manifest) -> Vec<&'static str> {
-    m.places.iter().map(|p| p.id)
-        .chain(m.actions.iter().map(|a| a.id))
-        .chain(m.routines.iter().map(|r| r.id))
-        .chain(m.controls.iter().map(|c| c.id))
-        .collect()
-}
-
 #[test]
-fn ids_are_namespaced_and_unique() {
-    let mut seen = HashSet::new();
-    for m in all() {
-        for id in ids(&m) {
-            assert!(id.starts_with(&format!("{}.", m.app)), "{id} is outside {}", m.app);
-            assert!(seen.insert(id), "{id} published twice");
-        }
+fn monty_contract() {
+    for app in all() {
+        kit::assert_clean(kit::check_app(&app, &requests(), &Limits::default()));
     }
 }
 
 #[test]
-fn everything_has_a_description() {
-    for m in all() {
-        for p in &m.places {
-            assert!(!p.title.is_empty() && !p.description.is_empty(), "{}", p.id);
-        }
-        for a in &m.actions {
-            assert!(!a.title.is_empty() && !a.description.is_empty(), "{}", a.id);
-        }
-        for r in &m.routines {
-            assert!(!r.title.is_empty() && !r.description.is_empty() && !r.steps.is_empty(), "{}", r.id);
-        }
-    }
+fn registry_with_all_w9_apps_is_clean() {
+    let apps = all();
+    let refs: Vec<&dyn MontyApp> = apps.iter().map(|a| a as &dyn MontyApp).collect();
+    // cross-app: other apps' places exist (the status routine goes to Backups,
+    // Hardware and Network)
+    kit::assert_clean(kit::check_registry(&refs, &requests(), &Limits::default()));
 }
 
 #[test]
 fn account_things_are_places_only() {
-    for m in all() {
-        for a in &m.actions {
-            for f in FORBIDDEN_ACTION_PREFIXES {
-                assert!(!a.id.starts_with(f), "{} is an account action", a.id);
-            }
-            // nothing here may name a request for devices, passkeys, boxes,
-            // the PIN, the password, the recovery key, members or invites
-            for bad in ["manage", "admin", "control", "account", "devices", "passkey", "recovery", "pin"] {
-                assert!(!a.request.starts_with(bad), "{} asks {}", a.id, a.request);
-            }
-        }
-    }
-    // Devices publishes no action at all
     assert!(devices().actions.is_empty());
-}
-
-#[test]
-fn actions_map_to_a_listed_request_or_one_to_agree() {
-    for m in all() {
+    for m in all().iter().map(|a| a.manifest()) {
         for a in &m.actions {
-            assert!(
-                AGENT_REQUESTS.contains(&a.request) || REQUESTS_TO_AGREE.contains(&a.request),
-                "{}: request {} is in neither list", a.id, a.request
-            );
-        }
-    }
-    // every request to agree is used (the list names no stale ones)
-    for r in REQUESTS_TO_AGREE {
-        assert!(all().iter().any(|m| m.actions.iter().any(|a| a.request == *r)));
-    }
-}
-
-#[test]
-fn routines_name_published_places_and_controls() {
-    let ms = all();
-    let places: HashSet<_> = ms.iter().flat_map(|m| m.places.iter().map(|p| p.id)).collect();
-    let controls: HashSet<_> = ms.iter().flat_map(|m| m.controls.iter().map(|c| c.id)).collect();
-    for m in &ms {
-        for c in &m.controls {
-            assert!(places.contains(c.place), "control {} is on unknown place {}", c.id, c.place);
-        }
-        for r in &m.routines {
-            for s in &r.steps {
-                match s {
-                    stand_in::Step::Go(p) => assert!(places.contains(p), "{}: place {p}", r.id),
-                    stand_in::Step::Point { control, .. } => assert!(controls.contains(control), "{}: control {control}", r.id),
-                    _ => {}
-                }
+            for bad in ["manage", "admin", "control", "account", "devices", "passkey", "recovery", "pin", "passwords"] {
+                assert!(!a.request.starts_with(bad) && !a.id.starts_with(&format!("{bad}.")), "{}", a.id);
             }
         }
     }
 }
 
 #[test]
-fn routes_name_screens_the_window_has() {
+fn the_only_request_to_agree_is_the_app_switch() {
+    let std_set = commonty_monty_api::RequestSet::agent();
+    let mut unlisted: Vec<String> = all()
+        .iter()
+        .flat_map(|a| a.manifest().actions)
+        .filter(|a| std_set.floor(&a.request).is_none())
+        .map(|a| a.request)
+        .collect();
+    unlisted.sort();
+    assert_eq!(unlisted, ["settings.setApp"]);
+}
+
+#[test]
+fn every_settings_place_has_its_tab_and_it_exists() {
+    let js = window_js();
+    for app in all() {
+        for p in app.manifest().places {
+            if p.route.screen == "settings" {
+                let t = settings_tab(&p.id).unwrap_or_else(|| panic!("{} has no tab", p.id));
+                assert!(js.contains(&format!("key: \"{t}\"")), "{}: no settings tab {t}", p.id);
+            } else {
+                assert!(settings_tab(&p.id).is_none(), "{}", p.id);
+            }
+        }
+    }
+}
+
+fn window_js() -> String {
     fn walk(d: &std::path::Path, out: &mut String) {
         for e in std::fs::read_dir(d).unwrap() {
             let p = e.unwrap().path();
-            if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|x| x == "js") && !p.to_string_lossy().contains("vendor") {
+            if p.is_dir() {
+                walk(&p, out)
+            } else if p.extension().is_some_and(|x| x == "js") && !p.to_string_lossy().contains("vendor") {
                 out.push_str(&std::fs::read_to_string(p).unwrap());
             }
         }
     }
-    let mut app = String::new();
-    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/web"), &mut app);
-    for m in all() {
-        for p in &m.places {
-            let s = p.route.screen;
-            if PENDING_SCREENS.contains(&s) { continue; }
-            // a screen is a key of the window's table or one of the photos/etc tables
-            let known = app.contains(&format!("{s}:")) || app.contains(&format!("{s},")) || app.contains(&format!("\"{s}\""));
-            assert!(known, "{}: no screen {s}", p.id);
-            if let Some(t) = p.route.tab {
-                assert!(app.contains(&format!("key: \"{t}\"")), "{}: no settings tab {t}", p.id);
+    let mut js = String::new();
+    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/web"), &mut js);
+    js
+}
+
+#[test]
+fn routes_name_screens_the_window_has() {
+    let js = window_js();
+    for app in all() {
+        for p in app.manifest().places {
+            let s = &window_screen(&p.route.screen);
+            if PENDING_SCREENS.contains(&s.as_str()) {
+                continue;
             }
+            let known = js.contains(&format!("{s}:")) || js.contains(&format!("{s},")) || js.contains(&format!("\"{s}\""));
+            assert!(known, "{}: no screen {s}", p.id);
         }
     }
 }
 
 #[test]
 fn every_id_has_at_least_three_phrasings() {
-    let published: HashSet<_> = all().iter().flat_map(|m| {
-        m.places.iter().map(|p| p.id).chain(m.actions.iter().map(|a| a.id)).chain(m.routines.iter().map(|r| r.id)).collect::<Vec<_>>()
-    }).collect();
-    let phrased: HashSet<_> = PHRASES.iter().map(|(id, _)| *id).collect();
+    let published: HashSet<String> = all()
+        .iter()
+        .flat_map(|a| {
+            let m = a.manifest();
+            m.places.iter().map(|p| p.id.clone())
+                .chain(m.actions.iter().map(|a| a.id.clone()))
+                .chain(m.routines.iter().map(|r| r.id.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let phrased: HashSet<String> = PHRASES.iter().map(|(id, _)| id.to_string()).collect();
     assert_eq!(published, phrased, "ids without phrasings, or phrasings for unknown ids");
     for (id, ps) in PHRASES {
         assert!(ps.len() >= 3, "{id}");
         assert_eq!(ps.iter().collect::<HashSet<_>>().len(), ps.len(), "{id} repeats a phrasing");
+    }
+}
+
+/// every control the manifests publish is marked `data-monty` in the window
+#[test]
+fn published_controls_are_marked_in_the_window() {
+    let js = window_js();
+    for app in all() {
+        for c in app.manifest().controls {
+            assert!(js.contains(&format!("monty: \"{}\"", c.id)), "{} is not marked in app/web", c.id);
+        }
     }
 }
