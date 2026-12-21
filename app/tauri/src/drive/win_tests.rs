@@ -937,3 +937,35 @@ fn threat_hostile_names_the_drive_and_ntfs_agree_on_which_names_are_one() {
     }
     assert!(disagree.is_empty(), "NTFS and the drive disagree on: {disagree:?}");
 }
+
+// The lock with taking bytes off the disk failing: each file stays named
+// and queued, tried again, and leaves no plaintext once it succeeds
+#[test]
+fn threat_stolen_laptop_a_failed_dehydration_at_the_lock_is_tried_until_off() {
+    let mut w = world();
+    let (a, b) = (data(300_000, 21), data(300_000, 22));
+    w.put_up(&[("pinned.bin", &a), ("plain.bin", &b)]);
+    let pid = Id::own(b"pinned.bin", false);
+    w.fake.pin(&w.drive.local.snap().tree, &pid, true).unwrap();
+    w.drive.keep(&pid, true).unwrap();
+    w.drive.hydrate_now();
+    assert_eq!(std::fs::read(w.p("Files\\plain.bin")).unwrap(), b);
+    w.drive.fail_dehydrates.store(3, Ordering::SeqCst);
+    let storage = w.dir.path().join("dev");
+    let mut left = w.drive.lock(&|l| keep_staged(l, &storage, T0));
+    left.sort();
+    assert_eq!(left, ["Files\\pinned.bin", "Files\\plain.bin"], "both named, both queued");
+    assert!(w.state("Files\\pinned.bin").hydrated() && w.state("Files\\plain.bin").hydrated());
+    assert_eq!(w.drive.retry_open().len(), 1, "one failure left: one still queued");
+    assert!(w.drive.retry_open().is_empty(), "off once it succeeds");
+    for f in ["pinned.bin", "plain.bin"] {
+        let s = w.state(&format!("Files\\{f}"));
+        assert!(s.in_sync && !s.hydrated(), "{f}");
+    }
+    assert!(w.state("Files\\pinned.bin").pinned());
+    let mut files = Vec::new();
+    walk(w.dir.path(), &mut files);
+    for (p, bytes) in &files {
+        assert!(!contains(bytes, &a[5000..5064]) && !contains(bytes, &b[5000..5064]), "{p} holds plaintext");
+    }
+}

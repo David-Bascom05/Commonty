@@ -643,7 +643,8 @@ impl WinDrive {
         open
     }
 
-    /// The files open at the lock (or since) tried again: what is left open
+    /// The files open at the lock (or since) tried again: what is left on
+    /// the disk (open, or failed), to be tried again
     pub fn retry_open(&self) -> Vec<String> {
         let todo: Vec<String> = std::mem::take(&mut *lock(&self.still_open)).into_iter().collect();
         let told = lock(&self.told).clone();
@@ -658,7 +659,11 @@ impl WinDrive {
                 if !s.hydrated() {
                     continue;
                 }
-                cf::dehydrate(&p)
+                if self.fail_dehydrate() {
+                    Err(Busy::Other("failed".into()))
+                } else {
+                    cf::dehydrate(&p)
+                }
             } else if self.sealed(&rel) {
                 // its change is sealed in the staging: the placeholder goes
                 // back to the version it carries, dehydrated
@@ -680,7 +685,11 @@ impl WinDrive {
             match r {
                 Ok(()) => {}
                 Err(Busy::Open) => open.push(rel),
-                Err(Busy::Other(e)) => eprintln!("drive: {rel} not taken off the disk: {e}"),
+                // whatever failed: still on the disk, tried again at every turn
+                Err(Busy::Other(e)) => {
+                    eprintln!("drive: {rel} not taken off the disk yet: {e}");
+                    open.push(rel);
+                }
             }
         }
         lock(&self.still_open).extend(open.iter().cloned());
