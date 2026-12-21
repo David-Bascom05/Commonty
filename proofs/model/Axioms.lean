@@ -60,6 +60,10 @@ import Network
 #print axioms Storage.GC.sweep_safe
 #print axioms Storage.GC.kept_refs_stored
 #print axioms Storage.GC.naive_gc_loses_chunk
+#print axioms Storage.BackupGC.sweep_safe
+#print axioms Storage.BackupGC.backups_stored
+#print axioms Storage.BackupGC.recently_deleted_restorable
+#print axioms Storage.BackupGC.crashed_upload_resumes
 #print axioms Storage.KeyHierarchy.epoch_secrecy
 #print axioms Storage.KeyHierarchy.accepted_after_removal
 #print axioms Storage.KeyHierarchy.readable_steps

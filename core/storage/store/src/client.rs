@@ -7,6 +7,12 @@ pub use direct::{Cached, Direct};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
+#[path = "backup.rs"]
+mod backup;
+pub use backup::{
+    BackupEntry, BackupId, BackupRecord, BackupSize, Check, Estimate, ReadBack, Session, SessionId,
+    BACKUPS, RECENTLY_DELETED, SESSION_LAPSE,
+};
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -3525,6 +3531,11 @@ impl Client {
             while end < vs.len() && vs[end].path == vs[start].path {
                 end += 1;
             }
+            // backups keep by their own rules: retention, and 30 days once deleted
+            if vs[start].path.starts_with(BACKUPS.as_bytes()) {
+                start = end;
+                continue;
+            }
             let live: Vec<&Version> = vs[start..end]
                 .iter()
                 .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
@@ -4213,8 +4224,20 @@ impl Client {
         report.devices = theirs.len();
         let me = self.cat.device;
         self.cat.devices.insert(me, self.cat.device_name.clone());
-        for seen_by in self.cat.condemned.values_mut() {
-            seen_by.insert(me);
+        // a mark is acknowledged only for a bundle nothing this device knows
+        // of still uses: its own backup uploads, which no other device sees
+        // until their next checkpoint, keep their chunks this way
+        let unacked: Vec<Hash> = self
+            .cat
+            .condemned
+            .iter()
+            .filter(|(_, seen_by)| !seen_by.contains(&me))
+            .map(|(b, _)| *b)
+            .collect();
+        for b in self.acks(&unacked) {
+            if let Some(seen_by) = self.cat.condemned.get_mut(&b) {
+                seen_by.insert(me);
+            }
         }
         for (place, store) in &self.stores {
             if store.free().is_ok() {
@@ -4502,7 +4525,9 @@ impl Client {
         // the newest catalog of every device that could still be using a bundle
         self.sync()?;
         let mut report = GcReport::default();
-        let live = self.live_chunks();
+        // backups deleted 30 days ago and more stop naming their chunks
+        self.backup_expire()?;
+        let live = self.live_with_backups()?;
         let repack: Vec<(BundleRec, Vec<Hash>)> = self
             .cat
             .bundles
@@ -4530,7 +4555,8 @@ impl Client {
             self.flush()?;
             self.unpin(&moved);
         }
-        let live = self.live_chunks();
+        // read again just before freeing, every backup's chunk list included
+        let live = self.live_with_backups()?;
         // every device that could still reuse a chunk, retired ones aside
         let devices: BTreeSet<u64> = self
             .cat
