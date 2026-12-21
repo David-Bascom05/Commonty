@@ -294,12 +294,21 @@ fn run(cli: Cli) -> Result<(), Error> {
                     _ => None,
                 };
                 let signing = key.clone();
+                let seen = observer.clone();
                 let again = copies.clone();
                 let every = Duration::from_secs(again.cfg.every.clamp(5, 600));
                 let puller = repairers.iter().find(|r| r.0 == 0).map(|r| r.2.clone());
                 std::thread::spawn(move || {
                     let mut last_pull = std::time::Instant::now();
+                    let mut last_seen: Option<std::time::Instant> = None;
                     loop {
+                        // what this box saw of the others, signed into its
+                        // book every two minutes: homes follow soon
+                        if last_seen.is_none_or(|at| at.elapsed() >= Duration::from_secs(120)) {
+                            let k = signing.clone();
+                            again.listed.take_statements(seen.statements(commonty_storage_net::wire::now(), &|m| ed25519_dalek::Signer::sign(&k, m).to_bytes()), vec![]);
+                            last_seen = Some(std::time::Instant::now());
+                        }
                         if let Some((a, users, list)) = &allowance {
                             // this box's entry in the storage Worker's signed list
                             let text = std::fs::read_to_string(list).unwrap_or_default();

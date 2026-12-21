@@ -161,8 +161,13 @@ with subtest("regions are the Worker's, homes are what the boxes saw of each oth
     assert out["named"] == [], out
     said = json.dumps(out)
     assert "198.51.100" not in said and "203.0.113" not in said and "York" not in said, said
-    # the boxes of each home saw each other on their house network: two
-    # homes, every box in one, as the laptop reads them from the boxes' book
+    # the boxes of each home saw each other on their house network, but the
+    # homes meet here only through the relay, so no box of the other home
+    # ever saw them directly: a group is a home of its own only once a box
+    # outside it saw it (colluding boxes cannot pass for two homes), so all
+    # four are in the shared unknown home, as the laptop reads them from the
+    # boxes' book. Two NAT homes that do see each other come out as two
+    # homes in tests/transport/copies.py.
     def homes_listed():
         listing = laptop.succeed("commonty-storage boxes")
         ids = {}
@@ -170,10 +175,19 @@ with subtest("regions are the Worker's, homes are what the boxes saw of each oth
             line = next(l for l in listing.splitlines() if key_of[n][:16] in l or n in l)
             ids[n] = next(w for w in line.split() if w.startswith(("obs:", "owner:", "unknown")))
         return listing, ids
-    def two_homes():
-        _, ids = homes_listed()
-        return ids["a1"] == ids["a2"] != ids["b1"] == ids["b2"] and ids["a1"].startswith("obs:")
-    until("two observed homes", two_homes, 300)
+    def one_unknown_home():
+        listing, ids = homes_listed()
+        # the boxes did see each other in their houses: statements are there
+        return all(ids[n].startswith("unknown") for n in named)
+    until("the shared unknown home", one_unknown_home, 300)
+    # and what the boxes saw in their houses is in their book: statements
+    # signed by the observer, with no address in them
+    def statements():
+        book = json.loads(named["a1"].succeed("cat /var/lib/storage-key/reach-book"))
+        return book.get("homes", [])
+    until("the boxes' statements of each other", lambda: len(statements()) > 0, 300)
+    said = json.dumps(statements())
+    assert all(ip not in said for ip in ("10.1.0.", "10.2.0.")), said
     listing, ids = homes_listed()
     assert "claimed" not in listing and "NA-US-northeast" in listing and "EU-DE" in listing, listing
     # and the files went to both regions, every stripe of them
