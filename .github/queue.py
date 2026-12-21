@@ -544,7 +544,10 @@ class Queue:
 
 def token_check():
     # what GitHub says of QUEUE_TOKEN, as statuses only (never the token):
-    # its API answer for this repository, and whether git may push with it
+    # its API answer for this repository, and whether git may push with it.
+    # A token GitHub refuses outright (401) is dropped for this run: the
+    # queue drives as it does with none (docs/design/ci.md, Tokens)
+    global WRITER
     if not WRITER or not os.environ.get("GITHUB_ACTIONS"):
         return
     req = urllib.request.Request(f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{REPO}",
@@ -558,6 +561,12 @@ def token_check():
     except OSError as e:
         status, push = type(e).__name__, None
     log(f"QUEUE_TOKEN: GET /repos/{REPO} answered {status}, push permission {push}")
+    if status == 401:
+        WRITER = ""
+        log("::warning::QUEUE_TOKEN is refused by GitHub (401): the owner renews the secret. Until then "
+            "the queue uses GitHub's own token: it dispatches main's runs after merging, and takes out "
+            "pull requests that change workflow files")
+        return
     r = git(*auth_args(), "push", "--dry-run", "origin", "HEAD:refs/heads/queue/token-check", ok=True)
     why = "" if r.returncode == 0 else ": " + " | ".join(r.stderr.strip().splitlines()[-2:])
     log(f"QUEUE_TOKEN: git push --dry-run {'accepted' if r.returncode == 0 else 'refused'}{why}")

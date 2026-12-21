@@ -927,7 +927,9 @@ queue-label.yml  nothing at the top; its one job: actions write, no secret
   A `QUEUE_TOKEN` secret (a fine-grained token for this repository only:
   contents, pull requests and workflows, read and write) lets the queue take
   those too; it is used only to push queue branches and to merge, and its
-  merges start main's push runs themselves. Without it the queue takes such
+  merges start main's push runs themselves. A token GitHub refuses (401 on the
+  repository) is dropped for that run with a warning to renew it, and the
+  queue drives as it does without one. Without it the queue takes such
   a pull request out, saying so, and the owner merges it past protection
   the old way: up to date with main, every gate green on it.
 - The release train (`.github/release/gate.py`) counts only push runs on
