@@ -96,8 +96,9 @@ pub(crate) fn room(device: &Device) -> Room {
 
 fn with_cache<T>(device: &Device, f: impl FnOnce(&mut Cache) -> T, save: bool) -> Result<T, String> {
     let dir = device.dir.join("drive");
-    let mut h = held().lock().unwrap_or_else(|e| e.into_inner());
-    if !h.contains_key(&device.dir) {
+    // read with no lock of the drive's held: the client, and the other
+    // recent caches, may be waiting on it (recent.rs asks what it holds)
+    if !held().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&device.dir) {
         let device_key = device.with_client(|c| Ok(c.device_key()))?;
         let key = drive_key(&dir, device_key.as_ref())?;
         let pins: Pins = match std::fs::read(dir.join(PINS)) {
@@ -110,8 +111,9 @@ fn with_cache<T>(device: &Device, f: impl FnOnce(&mut Cache) -> T, save: bool) -
         };
         let mut cache = Cache::new(crate::recent::budget(device), pins);
         cache.set_others(crate::recent::others(device, crate::recent::Who::Drive));
-        h.insert(device.dir.clone(), Held { key, cache });
+        held().lock().unwrap_or_else(|e| e.into_inner()).entry(device.dir.clone()).or_insert(Held { key, cache });
     }
+    let mut h = held().lock().unwrap_or_else(|e| e.into_inner());
     let held = h.get_mut(&device.dir).ok_or("locked")?;
     let out = f(&mut held.cache);
     if save {
@@ -290,7 +292,7 @@ fn name_of(t: &Tree, id: &Id) -> Option<String> {
 
 // what is kept: each pinned folder, and each pinned file not in one, with
 // the room the pins take
-fn kept(device: &Device, t: &Tree, cache: &Cache) -> Value {
+fn kept(t: &Tree, cache: &Cache) -> Value {
     let folders: Vec<&Id> = cache.pins().folders.iter().filter(|f| t.get(f).is_some()).collect();
     let mut items: Vec<Value> = folders
         .iter()
@@ -313,13 +315,19 @@ fn kept(device: &Device, t: &Tree, cache: &Cache) -> Value {
         .filter_map(|id| Some(json!({ "name": name_of(t, id)?, "folder": t.get(id)?.kind == Kind::Folder })))
         .collect();
     let local: Vec<String> = cache.kept().iter().filter_map(|(id, _, _)| name_of(t, id)).collect();
+    json!({ "items": items, "bytes": cache.pinned_bytes(t), "pins": pins, "local": local })
+}
+
+// the room on this device and the one budget's use, read with no lock of
+// the drive's held (recent.rs asks every cache, the drive's too)
+fn with_room(device: &Device, mut v: Value) -> Value {
     let r = room(device);
-    json!({
-        "items": items, "bytes": cache.pinned_bytes(t), "pins": pins, "local": local,
-        "free": r.free, "total": r.total,
-        "recent": crate::recent::used(device), "budget": crate::recent::budget(device),
-        "on": device.settings().drive,
-    })
+    v["free"] = json!(r.free);
+    v["total"] = json!(r.total);
+    v["recent"] = json!(crate::recent::used(device));
+    v["budget"] = json!(crate::recent::budget(device));
+    v["on"] = json!(device.settings().drive);
+    v
 }
 
 // the person's own empty folders, which no file names
@@ -363,7 +371,7 @@ impl Device {
         match action {
             Action::Notes | Action::Answer { .. } | Action::Status => Ok(Value::Null),
             Action::Kept => {
-                let mut v = with_cache(self, |c| kept(self, &t, c), false)?;
+                let mut v = with_room(self, with_cache(self, |c| kept(&t, c), false)?);
                 v["folders"] = json!(own_folders(self, &space)?);
                 Ok(v)
             }
@@ -404,23 +412,24 @@ impl Device {
                     return Err("no such file".into());
                 }
                 let room = room(self);
-                with_cache(
+                let v = with_cache(
                     self,
                     |c| {
                         // a pin that does not fit says how much is kept and free
                         if on {
                             if let Err(no) = c.pin(&t, &id, room) {
-                                let mut v = kept(self, &t, c);
+                                let mut v = kept(&t, c);
                                 v["noRoom"] = json!({ "kept": no.pinned, "free": no.free, "needed": no.needed });
                                 return v;
                             }
                         } else {
                             c.unpin(&t, &id);
                         }
-                        kept(self, &t, c)
+                        kept(&t, c)
                     },
                     true,
-                )
+                )?;
+                Ok(with_room(self, v))
             }
         }
     }
