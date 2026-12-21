@@ -928,6 +928,7 @@ impl Device {
         crate::movies::keep_keys(&self.dir, &client, inner.lock.epoch());
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
+        crate::computers::keep_key(&self.dir, &client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         let epoch = inner.lock.epoch();
