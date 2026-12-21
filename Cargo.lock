@@ -1791,6 +1791,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-loopback"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.2.17",
+ "libc",
+ "rcgen",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-mail"
 version = "0.1.0"
 dependencies = [

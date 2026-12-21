@@ -65,7 +65,7 @@ def closure(names):
 # the crates app.yml builds and tests, and what they read from outside their
 # own folders (include_str!, the web pages, the mail Worker the e2e test runs)
 APP = closure(["commonty-app-core", "commonty-app-keystore", "commonty-app-authn", "commonty-agent",
-               "commonty-app", "commonty", "commonty-git", "commonty-git-testing"])
+               "commonty-app", "commonty", "commonty-git", "commonty-git-testing", "commonty-loopback"])
 # the window's crate is built for Android too (app.yml, android), and its
 # own folder: the web pages are embedded in it
 ANDROID = closure(["commonty-app-keystore", "commonty-app-core", "commonty-app-authn", "commonty-app"])
