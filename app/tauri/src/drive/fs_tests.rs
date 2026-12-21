@@ -611,6 +611,27 @@ fn threat_ransomware_unidentified_callers_are_never_allowed_on() {
     assert_eq!(w.c.list().len(), 220, "its next ones are held again: no allowance");
 }
 
+// Two different programs deleting 120 each: held together, as one
+// deleting 240 would be
+#[test]
+fn threat_ransomware_two_programs_are_counted_together() {
+    let mut w = world();
+    let names: Vec<String> = (0..240).map(|i| format!("t{i:03}.txt")).collect();
+    for n in &names {
+        w.c.put(n, n.as_bytes()).unwrap();
+    }
+    w.refresh();
+    let (me, unknown) = (std::process::id(), 4_000_000);
+    assert_ne!(super::fs::program(me), super::fs::program(unknown));
+    let files = w.ino(&["Files"]);
+    for (i, n) in names.iter().enumerate() {
+        w.fs.unlink(files, OsStr::new(n), if i % 2 == 0 { me } else { unknown }).unwrap();
+    }
+    w.commit(SETTLE_DELETE + 1);
+    assert_eq!(w.c.list().len(), 240, "held: nothing deleted");
+    assert_eq!(w.fs.stage.lock().unwrap().guard.questions(w.fake.now()).len(), 2, "each program asked about");
+}
+
 #[test]
 fn threat_hostile_names_never_climb_out() {
     let w = world();

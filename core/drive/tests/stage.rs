@@ -479,3 +479,37 @@ fn wrote_on_an_old_version_is_a_conflict() {
     assert_eq!(store.bytes(&Spot::own("a.txt")), Some(&b"theirs"[..]));
     assert_eq!(store.bytes(&Spot::own("a (conflict).txt")), Some(&b"mine"[..]));
 }
+
+// Over the line across all programs together: two programs deleting 120
+// each are held, as one deleting 240 would be; an answer for one lifts
+// what it deleted so far, never its next ones while the rest wait
+#[test]
+fn threat_ransomware_all_programs_together_are_counted() {
+    use commonty_drive::guard::Guard;
+    let mut g = Guard::default();
+    for i in 0..120 {
+        g.deleted("tool-a", T0 + i);
+        g.deleted("tool-b", T0 + i);
+    }
+    assert!(g.holds("tool-a", T0) && g.holds("tool-b", T0), "240 together: held");
+    let q = g.questions(T0 + 130);
+    assert_eq!(q.iter().map(|q| q.program.as_str()).collect::<Vec<_>>(), ["tool-a", "tool-b"]);
+    g.allow("tool-a", T0 + 130);
+    assert!(!g.holds("tool-a", T0 + 100), "its batch goes");
+    g.deleted("tool-a", T0 + 140);
+    assert!(g.holds("tool-a", T0 + 140), "its next ones wait while the rest are held");
+    assert!(g.holds("tool-b", T0 + 50));
+    g.put_back("tool-b");
+    g.put_back("tool-a");
+    assert!(!g.holds("tool-a", T0 + 150) && !g.holds("tool-b", T0 + 150), "all answered");
+    // a normal mix under the line goes
+    let mut g = Guard::default();
+    for i in 0..120 {
+        g.deleted("nautilus", T0 + i);
+    }
+    for i in 0..60 {
+        g.deleted("rm", T0 + i);
+    }
+    assert!(!g.holds("nautilus", T0) && !g.holds("rm", T0));
+    assert!(g.questions(T0 + 200).is_empty());
+}
