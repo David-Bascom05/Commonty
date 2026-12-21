@@ -163,6 +163,9 @@ pub struct AccountView {
     /// closed with the recovery key (accounts.md, Closing an account): it
     /// only restores or downloads now, until `until`
     pub closed: Option<ClosedView>,
+    /// declared in the fleet's config: "test" (accounts.md, Declared accounts)
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -515,6 +518,9 @@ pub enum Admin {
     /// Ban uploads/jobs, revoke fleet participation, retain thirty-day export.
     Remove { key: String },
     ExtendExport { key: String, deadline: u64 },
+    /// a declared (test) account removed at once: its name stays held, it
+    /// acts no more (accounts.md, Declared accounts)
+    RemoveDeclared { key: String },
 }
 
 /// An open invite, for admins
@@ -541,6 +547,9 @@ pub struct Member {
     pub me: bool,
     pub export_deadline: Option<u64>,
     pub purged: bool,
+    /// declared in the fleet's config (accounts.md, Declared accounts): "test"
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

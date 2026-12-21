@@ -5,6 +5,8 @@
 # every push to main, whatever the range (docs/design/ci.md, Pull request
 # checks of this repository). Tests: .github/tests/test_changes.py
 #   changes.py <base-rev|""> <head-rev>
+# With CHANGES_TREE=true (the merge queue's runs) the change is what differs
+# between the two trees: a queue commit is built on an earlier one, not on main.
 import os
 import re
 import subprocess
@@ -14,7 +16,7 @@ import tomllib
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py"]
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
@@ -73,8 +75,9 @@ EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/
              "core/updates/core", "core/ci/core"]
 
 JOBS = {
-    "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml"],
-    "android": SHARED + RUST + ANDROID + ["app", ".github/workflows/app.yml"],
+    "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml",
+                                  ".github/proven.py"],
+    "android": SHARED + RUST + ANDROID + ["app", ".github/workflows/app.yml", ".github/proven.py"],
     # what a pull request bundles the Linux app and installs it clean for:
     # the packages' own settings and the clean install's test
     "packaging": SHARED + ["app/tauri/tauri.conf.json", "app/tauri/Cargo.toml", "app/clean-linux-video.sh",
@@ -110,7 +113,7 @@ LINUX_ONLY = ["app/web", "app/isolation", "app/site", "app/check-native-ui.sh", 
 WALK = re.compile(r"^app/tauri/src/walk(_[a-z0-9_]+)?\.rs$")
 # the native shell, the workspace's dependencies and this file's own rules
 # always need every system
-PLATFORM = SHARED + RUST + ["app/tauri", ".github/workflows/app.yml"]
+PLATFORM = SHARED + RUST + ["app/tauri", ".github/workflows/app.yml", ".github/proven.py"]
 
 # code for one desktop system and not the others; Android's and "desktop"
 # are the same on Linux, Windows and macOS
@@ -214,8 +217,12 @@ def show(rev, f):
     return r.stdout if r.returncode == 0 else None
 
 
+def sep():
+    return ".." if os.environ.get("CHANGES_TREE") == "true" else "..."
+
+
 def diff_lines(base, head, f):
-    r = git("diff", "-U0", "--no-renames", f"{base}...{head}", "--", f)
+    r = git("diff", "-U0", "--no-renames", f"{base}{sep()}{head}", "--", f)
     return [line[1:] for line in r.stdout.splitlines()
             if line[:1] in "+-" and not line.startswith(("+++", "---"))]
 
@@ -232,15 +239,18 @@ def tree_texts(d):
 def changed(base, head):
     if not base or set(base) == {"0"}:
         return None
-    r = git("diff", "--name-only", "--no-renames", f"{base}...{head}")
+    r = git("diff", "--name-only", "--no-renames", f"{base}{sep()}{head}")
     if r.returncode != 0:
-        print(f"::warning::no diff for {base}...{head}, running everything: {r.stderr.strip()}", file=sys.stderr)
+        print(f"::warning::no diff for {base}{sep()}{head}, running everything: {r.stderr.strip()}", file=sys.stderr)
         return None
     return [line for line in r.stdout.splitlines() if line]
 
 
 def main_push(env):
-    return env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/main"
+    """A run for main itself: a push, or a dispatch on main (the merge
+    queue's after it merged gives a base, and main still runs everything).
+    Never a queue branch's run"""
+    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch") and env.get("GITHUB_REF") == "refs/heads/main"
 
 
 def plan(files, reasons_of):
@@ -260,11 +270,13 @@ def main():
     base, head = sys.argv[1], sys.argv[2]
     files = None if main_push(os.environ) else changed(base, head)
     if main_push(os.environ):
-        print("a push to main: everything runs", file=sys.stderr)
+        print("a run for main: everything runs", file=sys.stderr)
     reasons = []
 
     def reasons_of(fs):
-        mb = git("merge-base", base, head).stdout.strip() or base
+        # the file before the change: at the merge base, or at the base itself
+        # when the change is between two trees (the queue's)
+        mb = base if sep() == ".." else (git("merge-base", base, head).stdout.strip() or base)
         reasons.extend(platform_reasons(
             fs, lambda f: show(head, f), lambda f: show(mb, f),
             lambda f: diff_lines(base, head, f), tree_texts))

@@ -120,10 +120,11 @@ repository's own KVM runner, and its `required` job is a required check
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |
 | `public-facts`     | No public file names a person or a place      |
+| `fleet-keys`       | Every admin key is a release key (declared accounts) |
 | `docs-links`       | Every relative link in the docs resolves      |
 | `arm`              | An ARM box evaluates                          |
 
 The tests that need an enrolled box start from the one `enrolled` leaves, so it
 is installed once. Each test takes a few minutes and several gigabytes of memory.
 
-[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [home3's watchdog](home3-watchdog.md)
+[What is built and proven](status.md) · [Publishing releases](releases.md) · [Checking the proofs](proofs.md) · [Mail](mail.md) · [home3's watchdog](home3-watchdog.md) · [The test account](test-account.md)

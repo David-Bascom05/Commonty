@@ -4,6 +4,9 @@
 # when its files changed (.github/changes.py); every push to main runs them
 # all. "proofs-required" reports for the whole run
 name: proofs
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:
@@ -12,16 +15,22 @@ on:
     # a draft runs nothing; marking it ready starts the full run
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured against (the merge queue's runs)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
-# A newer push to a pull request replaces its older run. Merges to main, tags
+# A newer push to a pull request, or a merge queue branch built again
+# (queue/<n>), replaces its older run. Merges to main, tags
 # and dispatches each keep their own run to the end (cancelling main's left it
 # without a finished run for a day while merges landed one after another)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/') }}
 
 env:
   ELAN_URL: https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
@@ -46,8 +55,11 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
-          # a pull request's own changes; main, tags and dispatch run everything
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          # a pull request's own changes, or a merge queue run's against the
+          # main it is built on; main, tags and other dispatches run everything
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          # the queue's runs: what differs from main's tree (.github/queue.py)
+          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
 
@@ -70,7 +82,7 @@ jobs:
       # it), never on main, which runs everything
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          MAIN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
         run: |
           echo "changes, current, models, code: $RESULTS"
           for r in $RESULTS; do

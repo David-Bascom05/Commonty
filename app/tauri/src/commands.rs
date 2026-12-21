@@ -12,6 +12,7 @@ pub fn status(device: State<'_, Device>) -> Status {
     crate::smoke::seen_status();
     crate::frametest::seen_status();
     crate::agenttest::seen_status();
+    crate::livecheck::seen_status();
     device.status()
 }
 
@@ -136,6 +137,10 @@ pub fn set_setting(
 ) -> Result<Settings, String> {
     // `--frame-test` only: the page's report (frametest.rs), which exits
     crate::frametest::verdict(&name, &value);
+    // `--live-check` only: the page's answers (livecheck.rs)
+    if crate::livecheck::said(&name, &value) {
+        return Ok(device.settings());
+    }
     let settings = device.set_setting(&name, &value)?;
     crate::background::apply(&app, &settings);
     if name.starts_with("crash") {
@@ -624,6 +629,8 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
         // files dropped on the window (lib.rs keeps their paths)
         #[cfg(not(target_os = "android"))]
         Some("importDropped") => device.movies_import_dropped(),
+        // `--live-check` only: the window's picture against the recipe's film
+        Some("liveFrame") if crate::livecheck::on() => crate::livecheck::frame(&action),
         // converting on this computer (movies_convert.rs)
         Some("convert") => device.movie_convert(&app, &action),
         // a TV on the home network (movies_cast.rs)
