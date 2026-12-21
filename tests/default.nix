@@ -900,9 +900,11 @@ in
         ''
           for sb in on off; do
             mkdir $sb
-            if [ $sb = on ]; then vars=${ovmf}/FV/OVMF_VARS.ms.fd; else vars=${ovmf}/FV/OVMF_VARS.fd; fi
+            # Microsoft's keys enrolled, or the firmware built without Secure Boot
+            if [ $sb = on ]; then fw=${ovmf}/FV/OVMF_CODE.ms.fd vars=${ovmf}/FV/OVMF_VARS.ms.fd
+            else fw=${ovmf}/FV/OVMF_CODE.fd vars=${ovmf}/FV/OVMF_VARS.fd; fi
             python3 -I ${./usb/boot.py} ${usb}/commonty-usb.img ${pkgs.qemu_kvm}/bin/qemu-system-x86_64 \
-              ${ovmf}/FV/OVMF_CODE.ms.fd $vars $sb $PWD/$sb
+              $fw $vars $sb $PWD/$sb
           done
           touch $out
         '';

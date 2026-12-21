@@ -10,12 +10,16 @@ import sys
 
 stick, store, fleet = sys.argv[1:4]
 
+# a whole PEM block, not the bare header programs that read keys carry as a string
 PATTERNS = [
-    rb"-----BEGIN (?:OPENSSH |RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----",
+    rb"-----BEGIN (?:OPENSSH |RSA |EC |DSA |ENCRYPTED )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/=:,\r\n -]{64,}?-----END",
     rb"AGE-SECRET-KEY-1",
     rb"ENC\[AES256_GCM,data:",
 ]
 pattern = re.compile(b"|".join(PATTERNS))
+# the scan finds what it looks for (a block made here, so no key is written in the repository)
+assert pattern.search(b"-----BEGIN " + b"PRIVATE KEY-----\n" + b"A" * 70 + b"\n-----END " + b"PRIVATE KEY-----\n")
+assert not pattern.search(b"-----BEGIN " + b"PRIVATE KEY-----\x00")
 NAMES = re.compile(r"(^|/)(ssh_host_[a-z0-9]+_key|authorized_keys|commonty-ticket|device-key|recovery-pending|shadow)$")
 
 # the fleet's secret files, and each line of them long enough to be a value
