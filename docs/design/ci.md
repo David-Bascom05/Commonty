@@ -764,7 +764,7 @@ crates            (cfg windows/unix/target_os linux|macos|windows/...;
                   (pub, impl, #[derive], macro_rules!): one system's code
                   elsewhere may call it
               otherwise Linux only
-android       the Android crates' closure, Cargo files, app.yml
+android       the Android crates' closure (the window's crate too), all of app/, Cargo files, app.yml
 packaging     tauri.conf.json, app/tauri/Cargo.toml,
               app/clean-linux-video.sh, app.yml
 ```
