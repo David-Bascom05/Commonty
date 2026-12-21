@@ -191,17 +191,45 @@ pub(crate) fn version_id(v: [u8; 32]) -> VersionId {
     VersionId { device: half(&v[..8]), seq: half(&v[8..16]) }
 }
 
-// "report.pdf" -> "report (conflict).pdf", beside the file a save on an
-// old version met
-fn conflict_name(path: &str) -> String {
+// "report.pdf" -> "report (conflict).pdf", then "report (conflict 2).pdf"
+// and on, beside the file a save on an old version met
+fn conflict_name(path: &str, n: u32) -> String {
     let (dir, name) = match path.rsplit_once('/') {
         Some((d, n)) => (format!("{d}/"), n),
         None => (String::new(), path),
     };
+    let mark = if n < 2 { " (conflict)".to_string() } else { format!(" (conflict {n})") };
     match name.rfind('.') {
-        Some(i) if i > 0 => format!("{dir}{} (conflict){}", &name[..i], &name[i..]),
-        _ => format!("{dir}{name} (conflict)"),
+        Some(i) if i > 0 => format!("{dir}{}{mark}{}", &name[..i], &name[i..]),
+        _ => format!("{dir}{name}{mark}"),
     }
+}
+
+// a space file's head: its version, None only when there is no such file;
+// anything else is an error, never taken for no file
+fn head(c: &commonty_accounts_keys::content::Content<'_>, name: &str) -> Result<Option<VersionId>, String> {
+    match c.range_file(name) {
+        Ok(f) => Ok(Some(version_id(f.version()))),
+        Err(e) if e == "no such shared file" => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Where a save on `base` goes: its own name while that is still the
+/// version it began from (or no file is there and none was), else the
+/// first conflict name that holds no file, so no save ever lands over
+/// bytes it did not see
+pub(crate) fn save_target(path: &str, base: Option<VersionId>, head: &dyn Fn(&str) -> Result<Option<VersionId>, String>) -> Result<String, String> {
+    if head(path)? == base {
+        return Ok(path.to_string());
+    }
+    for n in 1..1000 {
+        let name = conflict_name(path, n);
+        if head(&name)?.is_none() {
+            return Ok(name);
+        }
+    }
+    Err("too many conflicts beside this file".into())
 }
 
 // a shared content error: the edge refusing (a view-only member, a grant
@@ -279,8 +307,7 @@ impl DriveStore for SpaceStore<'_> {
         // on the version the edit began from: if another member saved since,
         // the new bytes go beside it as a conflict, never over it
         self.with(at, true, |c| {
-            let now = c.range_file(&at.path).ok().map(|f| version_id(f.version()));
-            let to = if now.is_some() && now != base { conflict_name(&at.path) } else { at.path.clone() };
+            let to = save_target(&at.path, base, &|name| head(c, name))?;
             c.put_reader(&to, &mut r, crate::device::now())?;
             let made = c.range_file(&to).map(|f| version_id(f.version()))?;
             c.commit().map(|_| made)

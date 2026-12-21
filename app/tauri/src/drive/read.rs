@@ -82,8 +82,10 @@ impl Kept {
         std::fs::read(self.path(n)).ok()
     }
 
-    fn put(&self, file: &Id, n: &Name, len: u64, sealed: &[u8]) {
-        if !self.path(n).exists() {
+    // `fresh`: the copy here failed its check for this file and these bytes
+    // passed it: written over it, never deleted first (other files may name it)
+    fn put(&self, file: &Id, n: &Name, len: u64, sealed: &[u8], fresh: bool) {
+        if fresh || !self.path(n).exists() {
             let mut b = std::fs::DirBuilder::new();
             b.recursive(true);
             std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
@@ -101,11 +103,6 @@ impl Kept {
         ix.lens.insert(*n, len);
     }
 
-    /// A kept chunk that failed its check: it goes, and is fetched again
-    fn bad(&self, n: &Name) {
-        let _ = std::fs::remove_file(self.path(n));
-    }
-
     /// What a file keeps here, in plain bytes
     pub fn bytes_of(&self, file: &Id) -> u64 {
         let ix = self.index();
@@ -114,7 +111,8 @@ impl Kept {
 
     /// A file's chunks found on this device after a restart, by its plan
     pub fn found(&self, file: &Id, plan: &dyn Chunked) {
-        for (n, len) in plan.chunks() {
+        for (id, len) in plan.chunks() {
+            let n = kept_name(file, &id);
             if self.path(&n).exists() {
                 self.note(file, &n, len);
             }
@@ -167,9 +165,25 @@ pub(crate) struct Source {
     names: Vec<(Name, u64)>,
 }
 
+/// The name a chunk is kept under: its own name within whose it is (the
+/// person's own files, or one space), so a chunk of the same name in two
+/// spaces, or in a space and one's own files, is never one kept copy
+pub(crate) fn kept_name(file: &Id, chunk: &[u8; 32]) -> Name {
+    let whose = match file.0.strip_prefix("s:") {
+        Some(rest) => format!("space {}", rest.split([':', '~']).next().unwrap_or(rest)),
+        None => "own".to_string(),
+    };
+    let mut h = blake3::Hasher::new();
+    h.update(b"commonty drive kept chunk v1\0");
+    h.update(whose.as_bytes());
+    h.update(b"\0");
+    h.update(chunk);
+    *h.finalize().as_bytes()
+}
+
 impl Source {
     pub fn new(plan: Arc<dyn Chunked>, file: Id) -> Source {
-        let names = plan.chunks();
+        let names: Vec<(Name, u64)> = plan.chunks().into_iter().map(|(id, len)| (kept_name(&file, &id), len)).collect();
         let mut starts = Vec::with_capacity(names.len());
         let mut at = 0;
         for (_, len) in &names {
@@ -250,14 +264,16 @@ pub(crate) struct Env<'a> {
 /// else fetched (one fetch for all who ask at once)
 pub(crate) fn chunk(env: &Env<'_>, src: &Source, i: usize) -> Result<Vec<u8>, ReadErr> {
     let (n, len) = src.names[i];
+    let mut stale = false;
     if let Some(sealed) = env.kept.get(&n) {
         match src.plan.open_chunk(i, &sealed) {
             Ok(b) => {
                 env.kept.note(&src.file, &n, len);
                 return Ok(b);
             }
-            // changed on this device's disk: never served, fetched again
-            Err(_) => env.kept.bad(&n),
+            // changed on this device's disk: never served; fetched again and
+            // written over once the fresh bytes pass
+            Err(_) => stale = true,
         }
     }
     if !src.plan.chunk_here(i) && (env.offline)() {
@@ -265,7 +281,7 @@ pub(crate) fn chunk(env: &Env<'_>, src: &Source, i: usize) -> Result<Vec<u8>, Re
     }
     let sealed = fetch(env, src, i)?;
     let plain = src.plan.open_chunk(i, &sealed)?;
-    env.kept.put(&src.file, &n, len, &sealed);
+    env.kept.put(&src.file, &n, len, &sealed, stale);
     Ok(plain)
 }
 

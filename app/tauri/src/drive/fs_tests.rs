@@ -1190,3 +1190,58 @@ fn a_save_over_a_moved_space_version_is_a_conflict() {
     assert_eq!(w.space.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"another member's"[..]), "never overwritten");
     assert_eq!(w.space.bytes(&Spot::space(ACME, "plan (conflict).txt")), Some(&b"mine!"[..]));
 }
+
+// A save on an old version of a space file goes to the first free conflict
+// name, never over a conflict already there; only "no such file" counts
+// as no file, any other error fails the save
+#[test]
+fn threat_conflicts_in_a_row_overwrite_nothing() {
+    use super::linux::save_target;
+    use commonty_drive::VersionId;
+    let v = |n: u64| Some(VersionId { device: 1, seq: n });
+    let heads: std::collections::HashMap<&str, Option<VersionId>> =
+        [("plan.txt", v(2)), ("plan (conflict).txt", v(3)), ("plan (conflict 2).txt", v(4))].into_iter().collect();
+    let head = |n: &str| -> Result<Option<VersionId>, String> { Ok(heads.get(n).cloned().flatten()) };
+    assert_eq!(save_target("plan.txt", v(2), &head).unwrap(), "plan.txt", "still the version it began from");
+    assert_eq!(save_target("plan.txt", v(1), &head).unwrap(), "plan (conflict 3).txt", "past the conflicts there");
+    assert_eq!(save_target("new.txt", None, &head).unwrap(), "new.txt");
+    assert_eq!(save_target("plan.txt", None, &head).unwrap(), "plan (conflict 3).txt", "a file appeared meanwhile");
+    let broken = |_: &str| -> Result<Option<VersionId>, String> { Err("the boxes did not answer".into()) };
+    assert!(save_target("plan.txt", v(2), &broken).is_err(), "an error is never taken for no file");
+}
+
+// Kept chunks are kept per whose they are: the same chunk name in two
+// spaces is two copies, and a copy that fails its check for one file is
+// written over with checked bytes, never deleted from under the others
+#[test]
+fn threat_kept_chunks_never_shared_across_spaces_nor_deleted_from_under() {
+    use super::read::{chunk, kept_name, Env, Kept, Source};
+    let dir = TempDir::new().unwrap();
+    let kept = Kept::new(dir.path());
+    let same = b"the same bytes in two places".to_vec();
+    let a = commonty_drive::tree::Id::space("aaaa", b"x.txt", false);
+    let b = commonty_drive::tree::Id::space("bbbb", b"x.txt", false);
+    let a2 = commonty_drive::tree::Id::space("aaaa", b"y.txt", false);
+    let id = *blake3::hash(&same).as_bytes();
+    assert_ne!(kept_name(&a, &id), kept_name(&b, &id));
+    assert_eq!(kept_name(&a, &id), kept_name(&a2, &id));
+    assert_ne!(kept_name(&commonty_drive::tree::Id::own(b"x.txt", false), &id), kept_name(&a, &id));
+    let env = Env { kept: &kept, offline: &|| false, deadline: Instant::now() + Duration::from_secs(5) };
+    let src = |file: &commonty_drive::tree::Id| Source::new(Arc::new(Fixed(same.clone())), file.clone());
+    for f in [&a, &b, &a2] {
+        assert_eq!(chunk(&env, &src(f), 0).unwrap(), same);
+    }
+    let mut files = Vec::new();
+    walk(dir.path(), &mut files);
+    assert_eq!(files.len(), 2, "one copy a space");
+    // a's copy changed on the disk: a reads checked bytes, and the copy a2
+    // shares is there for it still, whole
+    let at = dir.path().join(hex::encode(kept_name(&a, &id)));
+    let mut bytes = std::fs::read(&at).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(&at, bytes).unwrap();
+    assert_eq!(chunk(&env, &src(&a), 0).unwrap(), same);
+    assert!(at.exists());
+    let offline = Env { kept: &kept, offline: &|| true, deadline: Instant::now() + Duration::from_secs(5) };
+    assert_eq!(chunk(&offline, &src(&a2), 0).unwrap(), same, "healed, kept for the others");
+}
