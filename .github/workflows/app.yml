@@ -271,7 +271,10 @@ jobs:
           command -v fusermount3
       - name: The drive, mounted for real
         timeout-minutes: 60
-        run: COMMONTY_DRIVE_MOUNT=required cargo test -p commonty-app --lib drive:: -- --nocapture
+        env:
+          COMMONTY_DRIVE_MOUNT: required
+        run: |
+          cargo test -p commonty-app --lib drive:: -- --nocapture
 
   android:
     needs: changes
