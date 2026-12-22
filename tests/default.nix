@@ -838,6 +838,25 @@ in
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
+  # the released controller opens the state this one writes, and carries on:
+  # the way back when this one is broken (docs/design/addresses.md, Mixed
+  # releases). The released code with one test of ours put beside its own
+  control-way-back =
+    let
+      released = "${inputs.released}/core";
+      rust = import "${released}/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
+      worker = pkgs.runCommand "controller-released-with-our-state" { } ''
+        mkdir -p $out/tests
+        cp -r ${released}/control/worker/{Cargo.toml,src} $out/
+        cp ${../core/control/worker/tests/way-back}/{opens.rs,state.json} $out/tests/
+      '';
+    in
+    (rust.tested
+      (rust.workspace {
+        commonty-control-core = "${released}/control/core";
+        commonty-control-worker = worker;
+      }).workspaceMembers.commonty-control-worker
+    ).test;
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
   # writing past its scratch stopped
