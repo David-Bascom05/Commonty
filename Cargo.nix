@@ -5544,6 +5544,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-mail";
+            packageId = "commonty-mail";
+          }
+          {
             name = "commonty-mail-core";
             packageId = "commonty-mail-core";
           }
@@ -7973,6 +7977,10 @@ rec {
             packageId = "commonty-mail-core";
           }
           {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -8001,6 +8009,10 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
+          }
           {
             name = "proptest";
             packageId = "proptest";

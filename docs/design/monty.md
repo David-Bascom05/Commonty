@@ -1397,6 +1397,7 @@ Not yet:
 - the apps' manifests (W5 to W9), so the app's registry is empty until they land
 - the Connectors row for memory, the profile's birthday and Expand into the AI app wait for the AI app
 
+
 Built, in W3 pull request 1 (`monty-w3`, `tests/monty/`; its README has the commands):
 
 - The case format and 1,007 cases over a frozen registry fixture
@@ -1521,6 +1522,7 @@ Built: `core/monty/docs` (`commonty-monty-docs`), no model and no network in it.
 Not yet: the Help manifest and Help places, "Show me", the answering path through W1's hand-off (PR 2);
 the coverage check and the real help pages (PR 3); the real embedder and the tuned `min_cosine` and
 `min_coverage` on it.
+
 
 
 Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`, `app/web/screens/settings/monty.js`):
