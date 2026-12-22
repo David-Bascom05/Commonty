@@ -75,12 +75,15 @@ test('a whole fleet at its relay caps all day stays under the Worker and object 
   assert.ok(share(normal.objectRequests + worst.objects, 'objectRequests') <= 0.9,
     `object requests: normal ${Math.round(normal.objectRequests)} + relay ${worst.objects}`);
   // the Worker holds every sender a little above what nodes hold themselves
-  // to, so an honest node is never refused there, and a node from before the
-  // budget is held all the same
+  // to, so an honest node is never refused there
   for (const node of [c.box, c.device]) {
     assert.ok(c.from.minute >= node.minute && c.from.day >= node.day, JSON.stringify({ node, from: c.from }));
   }
   assert.ok(c.fromQuiet.minute >= c.quiet.minute && c.fromQuiet.day >= c.quiet.day);
+  // a box of 0.46 has a cap of its own, as a refusal is a lost piece to it:
+  // three such boxes, the fleet there is while they are updated, spend at
+  // most a third of the plan's day (RELAY_ALL_KNOW ends it)
+  for (const limit of ['workerRequests', 'objectRequests']) assert.ok(share(3 * c.old.day, limit) <= 1 / 3, limit);
   // quiet is quieter
   assert.ok(c.quiet.day < Math.min(c.box.day, c.device.day) && c.mailboxQuiet.day < c.mailbox.day);
   // the incident's hour, at the caps: one box's relay a day is its cap

@@ -349,6 +349,55 @@ test('the relay holds every sender and every box to its budget, refusing before 
   assert.equal(budgetRefusal(0.2, 'x').headers.get('retry-after'), '1');
 });
 
+// A refusal is a lost piece to a box of 0.46, which rebuilds it at once
+// (storage-mixed): it has caps of its own, spends nobody's, and is held back
+// by no quiet fleet, until the fleet is said to know the budget
+test('a box of 0.46 is not held to the budget it does not know, up to its own caps', async () => {
+  const { RELAY_BOX, RELAY_FROM, RELAY_OLD, RELAY_SHARE, relayCountOld, QUIET_KEPT } = await import('./worker.js');
+  const { env } = await service();
+  fakeBox(env, boxA, honest);
+  let quiet = '0';
+  env.CONTROL = { get: async () => quiet };
+  const send = async (who, said) => {
+    const { frame } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, who.sign, unhex(who.pub));
+    const headers = said === undefined ? {} : { 'x-commonty-urgent': said };
+    return (await worker.fetch(new Request(`https://storage/relay/send/${boxA.pub}`, { method: 'POST', headers, body: frame }), env)).status;
+  };
+  later(60 - (now() % 60));
+  for (let i = 0; i < 2 * RELAY_BOX.minute; i += 1) assert.equal(await send(boxB), 200, `frame ${i} of a box of 0.46`);
+  // none of it came out of the box's budget: a sender that knows it has its whole share
+  for (let i = 0; i < Math.ceil(RELAY_BOX.minute * RELAY_SHARE); i += 1) assert.equal(await send(boxB, '1'), 200);
+  assert.equal(await send(boxB, '1'), 429, 'a box that knows the budget is held to it');
+  assert.equal(await send(boxB), 200);
+  // a device that says nothing is no old box
+  for (let i = 0; i < Math.ceil(RELAY_BOX.minute * RELAY_SHARE); i += 1) assert.equal(await send(owner), 200);
+  assert.equal(await send(owner), 429);
+  // a quiet fleet
+  quiet = String(now() + 7200);
+  later(QUIET_KEPT + 60 - (now() % 60));
+  assert.equal(await send(boxB), 200);
+  assert.equal(await send(boxB, '0'), 429);
+  assert.equal(await send(owner), 429);
+  // its own caps, in the Worker's memory and at the box's mailbox
+  const t = now() + 86400;
+  assert.ok(RELAY_OLD.minute > 10 * RELAY_FROM.minute);
+  for (let i = 0; i < RELAY_OLD.minute; i += 1) assert.equal(relayCountOld(env, 'old', t), null);
+  assert.equal(relayCountOld(env, 'old', t).status, 429);
+  const mailbox = env.MAILBOX.get(boxB.pub);
+  const frame = () => mailbox.fetch('https://mailbox/send', { method: 'POST', headers: { 'x-commonty-relayed': 'old', 'x-commonty-relay-from': 'older' }, body: new Uint8Array(8) });
+  later(60 - (now() % 60));
+  const said = [];
+  for (let i = 0; i <= RELAY_OLD.minute; i += 1) said.push((await frame()).status);
+  assert.deepEqual([said.filter((x) => x === 502).length, said.at(-1)], [RELAY_OLD.minute, 429], 'let through to a box not connected, then refused');
+  // every box knows the budget: nobody is taken for an old one
+  quiet = '0';
+  later(QUIET_KEPT + 60 - (now() % 60));
+  env.RELAY_ALL_KNOW = '1';
+  let refused = 0;
+  for (let i = 0; i <= RELAY_FROM.minute; i += 1) refused += (await send(boxB)) === 429;
+  assert.ok(refused > 0);
+});
+
 // Spraying made-up sender keys (each signs its own frame) resets nobody's
 // count: a stranger is refused before it is counted, and a full map of
 // senders lets the one heard from longest ago go, never all of them

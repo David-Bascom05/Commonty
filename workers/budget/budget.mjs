@@ -167,6 +167,7 @@ export function relayCaps() {
     mailboxQuiet: workerCaps('RELAY_QUIET_BOX'),
     from: workerCaps('RELAY_FROM'),
     fromQuiet: workerCaps('RELAY_QUIET_FROM'),
+    old: workerCaps('RELAY_OLD'),
     quietAt: constant('workers/alerts/worker.js', /^export const USAGE_QUIET = ([\d.]+);/m, 'the fleet\'s quiet share'),
   };
 }

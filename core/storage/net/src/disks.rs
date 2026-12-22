@@ -13,11 +13,19 @@ use std::sync::Arc;
 
 pub trait Handle: Send + Sync {
     fn handle(&self, frame: &[u8]) -> Vec<u8>;
+    // whether a key is another box's, by this box's records
+    fn is_box(&self, _: &crate::wire::Key) -> bool {
+        false
+    }
 }
 
 impl Handle for PieceServer {
     fn handle(&self, frame: &[u8]) -> Vec<u8> {
         PieceServer::handle(self, frame)
+    }
+
+    fn is_box(&self, key: &crate::wire::Key) -> bool {
+        self.knows(key) == Some(commonty_transport::Kind::Box)
     }
 }
 
@@ -178,6 +186,10 @@ pub fn parse_disks(body: &[u8]) -> Option<Vec<(u64, u64, u64, bool)>> {
 }
 
 impl Handle for DiskServers {
+    fn is_box(&self, key: &crate::wire::Key) -> bool {
+        self.disks.iter().filter_map(|(_, s)| s.as_ref()).any(|s| s.is_box(key))
+    }
+
     fn handle(&self, frame: &[u8]) -> Vec<u8> {
         if frame.len() > MOST_FRAME {
             return Answer::status(Status::Bad, "too large").seal(&self.key, &[0; 32]);

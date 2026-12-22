@@ -2,25 +2,49 @@
 //! A permit reserves a maximum frame plus decoder/answer/RPC copies until send ends.
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use commonty_transport::lane::Lane;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub const FRAME_TIME: Duration = Duration::from_secs(60);
-/// How long a request waits for a frame slot before the box answers busy.
-/// Unread data waits in the transport's flow-control window meanwhile.
-pub const BUSY_WAIT: Duration = Duration::from_secs(10);
+/// A frame of another box, either way: a box of 0.46 on a slow line takes this
+/// long over a piece, and one cut short is a piece lost to it.
+pub const BOX_FRAME_TIME: Duration = Duration::from_secs(180);
+/// How long a request waits for a frame slot before the box answers busy. A
+/// box of 0.46 takes any answer but the real one for a lost piece and rebuilds
+/// it, so the wait is as long as an answer is still good for: under the
+/// relay's 60 s (worker.js, WAIT) and a request's 120 s (server.rs, SKEW).
+pub const BUSY_WAIT: Duration = Duration::from_secs(45);
 pub const CONNECTIONS: usize = 64;
 pub const PER_CONNECTION: usize = 2;
+/// Other boxes' short questions (is this piece here, its header, the space
+/// left) have places of their own, so transfers never make a box look as if
+/// it lost what it holds. Small ones only: frame and answer at most this
+pub const GLANCE: usize = 256 << 10;
+const GLANCES: usize = 8;
+const GLANCES_EACH: usize = 2;
+/// Connections past the common ones that only another box may keep.
+const BOX_CONNECTIONS: usize = 16;
+const BOX_CONNECTIONS_EACH: usize = 4;
 const FRAME_RESERVATION: usize = crate::wire::MOST_FRAME * 8;
+const WAITING: usize = crate::wire::MOST_FRAME + 4096;
 
 #[derive(Clone)]
 pub struct Budget {
     pub frames: Arc<Semaphore>,
     pub connections: Arc<Semaphore>,
     pub busy_wait: Duration,
+    pub glances: Lane,
+    pub box_connections: Lane,
+    // bytes of relay frames waiting for a slot: they are read already, so
+    // each side holds one full frame's worth at most
+    pub waiting: Arc<Semaphore>,
+    pub boxes_waiting: Arc<Semaphore>,
 }
 impl Budget {
     pub fn new(frames: usize, connections: usize) -> Self {
-        Self { frames: Arc::new(Semaphore::new(frames)), connections: Arc::new(Semaphore::new(connections)), busy_wait: BUSY_WAIT }
+        Self { frames: Arc::new(Semaphore::new(frames)), connections: Arc::new(Semaphore::new(connections)), busy_wait: BUSY_WAIT,
+            glances: Lane::new(GLANCES, GLANCES_EACH), box_connections: Lane::new(BOX_CONNECTIONS, BOX_CONNECTIONS_EACH),
+            waiting: Arc::new(Semaphore::new(WAITING)), boxes_waiting: Arc::new(Semaphore::new(WAITING)) }
     }
     pub fn with_busy_wait(mut self, wait: Duration) -> Self { self.busy_wait = wait; self }
     pub fn frame(&self) -> Option<OwnedSemaphorePermit> { self.frames.clone().try_acquire_owned().ok() }

@@ -1091,7 +1091,7 @@ export class Mailbox {
       if (counted) {
         const from = request.headers.get(RELAY_FROM_HEADER) ?? '';
         const reserved = request.headers.get(RELAY_CLASS_HEADER) === 'reserved';
-        const [wait, whose] = await this.budget(now(), counted === 'quiet', from, reserved);
+        const [wait, whose] = counted === 'old' ? await this.oldBudget(now(), from) : await this.budget(now(), counted === 'quiet', from, reserved);
         if (wait > 0) {
           const r = budgetRefusal(wait, whose === 'box' ? 'that box\'s relay budget is spent' : 'your share of that box\'s relay budget is spent');
           r.headers.set(SPENT_HEADER, whose);
@@ -1155,6 +1155,23 @@ export class Mailbox {
     day.by[who] = (day.by[who] ?? 0) + 1;
     if (!reserved) day.open += 1;
     if ((this.relay.normal.n + this.relay.quiet.n) % RELAY_SAVE_EVERY === 0) await this.ctx.storage.put('relay', this.relay);
+    return [0, ''];
+  }
+
+  // the frames of a box of 0.46 (RELAY_OLD), counted beside the budget above:
+  // they spend none of it, and it holds none of them back
+  async oldBudget(t, from) {
+    const d = Math.floor(t / 86400);
+    const m = Math.floor(t / 60);
+    this.old ??= (await this.ctx.storage.get('relay-old')) ?? { d, by: {} };
+    if (this.old.d !== d) this.old = { d, by: {} };
+    if (this.oldMinute?.m !== m) this.oldMinute = { m, by: {} };
+    const caps = scaled(this.env, RELAY_OLD);
+    if ((this.old.by[from] ?? 0) >= caps.day) return [(d + 1) * 86400 - t, 'sender'];
+    if ((this.oldMinute.by[from] ?? 0) >= caps.minute) return [(m + 1) * 60 - t, 'sender'];
+    this.old.by[from] = (this.old.by[from] ?? 0) + 1;
+    this.oldMinute.by[from] = (this.oldMinute.by[from] ?? 0) + 1;
+    if (this.old.by[from] % RELAY_SAVE_EVERY === 0) await this.ctx.storage.put('relay-old', this.old);
     return [0, ''];
   }
 
@@ -2669,11 +2686,19 @@ export const RELAY_BOX = { minute: 30, day: 1000 };
 export const RELAY_QUIET_BOX = { minute: 5, day: 100 };
 export const RELAY_FROM = { minute: 20, day: 600 };
 export const RELAY_QUIET_FROM = { minute: 2, day: 30 };
+// A box of 0.46 knows none of this: a refusal is a lost piece to it, which it
+// rebuilds at once. It says nothing of urgency (every later sender does), and
+// while RELAY_ALL_KNOW is not set a box of the fleet that says nothing has
+// these caps alone, apart from everyone's, quiet or not. A box that lies
+// about its age gets these, where the Worker of 0.46 had none.
+// RELAY_ALL_KNOW goes to "1" once every box runs a later release, and this
+// goes with the code for 0.46
+export const RELAY_OLD = { minute: 300, day: 10000 };
 export const RELAY_SAVE_EVERY = 10;
 export const BUDGET_HEADER = 'x-commonty-budget';
 export const URGENT_HEADER = 'x-commonty-urgent';
-// from the Worker to a mailbox: a frame from outside, counted ("1", or
-// "quiet" while the fleet is quiet), its sender as the Worker checked it,
+// from the Worker to a mailbox: a frame from outside, counted ("1",
+// "quiet" while the fleet is quiet, or "old" for a box of 0.46), its sender as the Worker checked it,
 // and whether the sender may spend the box's reserve; nothing else sets them
 const RELAYED_HEADER = 'x-commonty-relayed';
 const RELAY_FROM_HEADER = 'x-commonty-relay-from';
@@ -2832,6 +2857,12 @@ async function reservedSender(env, from) {
 export function relayCount(env, from, quiet, t = now()) {
   const wait = relayTake(relayCountsFor(env).senders, `${quiet ? 'quiet:' : ''}${from}`, scaled(env, quiet ? RELAY_QUIET_FROM : RELAY_FROM), t);
   return wait > 0 ? budgetRefusal(wait, 'your relay budget is spent', quiet) : null;
+}
+
+// the same for a box of 0.46 (RELAY_OLD)
+export function relayCountOld(env, from, t = now()) {
+  const wait = relayTake(relayCountsFor(env).senders, `old:${from}`, scaled(env, RELAY_OLD), t);
+  return wait > 0 ? budgetRefusal(wait, 'your relay budget is spent') : null;
 }
 
 // whoever sends through the relay signs for a box of the fleet: the owner or
@@ -3164,9 +3195,10 @@ export default {
         const t = now();
         const quiet = await fleetQuiet(env, t);
         const urgent = request.headers.get(URGENT_HEADER) === '1';
+        const mayBeOld = !request.headers.has(URGENT_HEADER) && env.RELAY_ALL_KNOW !== '1';
         // the cheap refusals first: nothing read, no object asked
         const gated = relayGate(env, box, urgent, quiet, t);
-        if (gated) return gated;
+        if (gated && !mayBeOld) return gated;
         const frame = new Uint8Array(await request.arrayBuffer());
         let peeked;
         try {
@@ -3177,14 +3209,16 @@ export default {
         // counted only once the sender is one the fleet knows: a stranger's
         // key, made up per frame, is refused and never counted
         if (!(await knownSender(env, peeked.from))) return text(403, 'not a signed request for a box of the fleet');
-        const over = relayCount(env, peeked.from, quiet, t);
+        const old = mayBeOld && Object.hasOwn(await fleetBoxes(env, peeked.from), peeked.from);
+        if (gated && !old) return gated;
+        const over = old ? relayCountOld(env, peeked.from, t) : relayCount(env, peeked.from, quiet, t);
         if (over) return over;
         const reserved = await reservedSender(env, peeked.from);
         const held = relayHeld(env, box, reserved, quiet, t);
         if (held) return held;
         if (!(await sending(box, frame, env, peeked))) return text(403, 'not a signed request for a box of the fleet');
         const headers = {
-          [RELAYED_HEADER]: quiet ? 'quiet' : '1',
+          [RELAYED_HEADER]: old ? 'old' : quiet ? 'quiet' : '1',
           [RELAY_FROM_HEADER]: peeked.from,
           [RELAY_CLASS_HEADER]: reserved ? 'reserved' : 'member',
         };

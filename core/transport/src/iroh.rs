@@ -465,15 +465,47 @@ fn relay_config(url: &RelayUrl, qad: Option<u16>, token: &Option<String>) -> Arc
     })
 }
 
+// Connections past the common ones that only another box may keep: devices
+// and strangers never make a box look gone to its siblings. Until its key is
+// proved anyone may hold one, for a handshake's time
+const BOXES: usize = 16;
+const BOXES_EACH: usize = 4;
+
+enum Admitted {
+    Common { _permit: tokio::sync::OwnedSemaphorePermit },
+    Box { _permit: tokio::sync::OwnedSemaphorePermit, _pass: crate::lane::Pass },
+}
+
 async fn accept_loop(ep: Endpoint, trust: Arc<dyn Trust>, tx: mpsc::Sender<Conn>, admission: Arc<tokio::sync::Semaphore>) {
+    let kept = Arc::new(tokio::sync::Semaphore::new(BOXES));
+    let boxes = crate::lane::Lane::new(BOXES, BOXES_EACH);
     while let Some(incoming) = ep.accept().await {
-        let Ok(permit) = admission.clone().try_acquire_owned() else { incoming.refuse(); continue; };
-        let (tx, trust) = (tx.clone(), trust.clone());
+        let (permit, common) = match admission.clone().try_acquire_owned() {
+            Ok(p) => (p, true),
+            Err(_) => match kept.clone().try_acquire_owned() {
+                Ok(p) => (p, false),
+                Err(_) => { incoming.refuse(); continue; }
+            },
+        };
+        let (tx, trust, boxes) = (tx.clone(), trust.clone(), boxes.clone());
         tokio::spawn(async move {
             let Ok(Ok(conn)) = tokio::time::timeout(HANDSHAKE, incoming.into_future()).await else {
                 return;
             };
-            if let Ok(Some(c)) = tokio::time::timeout(HANDSHAKE, wrap(conn, trust.as_ref(), permit)).await {
+            if let Ok(Some(c)) = tokio::time::timeout(HANDSHAKE, async {
+                let key = NodeKey(*conn.remote_id().as_bytes());
+                let admitted = if common {
+                    Admitted::Common { _permit: permit }
+                } else {
+                    let another_box = trust.check(&key).await.is_some_and(|p| p.kind == crate::Kind::Box);
+                    let Some(pass) = boxes.take(key).filter(|_| another_box) else {
+                        conn.close(VarInt::from_u32(REFUSED), b"transport connection budget exhausted");
+                        return None;
+                    };
+                    Admitted::Box { _permit: permit, _pass: pass }
+                };
+                wrap(conn, trust.as_ref(), admitted).await
+            }).await {
                 let _ = tokio::time::timeout(HANDSHAKE, tx.send(c)).await;
             }
         });
@@ -482,7 +514,7 @@ async fn accept_loop(ep: Endpoint, trust: Arc<dyn Trust>, tx: mpsc::Sender<Conn>
 
 // the hook has passed it; the records are read once more for what the peer
 // is, and a key dropped in between is refused here
-async fn wrap(conn: ::iroh::endpoint::Connection, trust: &dyn Trust, permit: tokio::sync::OwnedSemaphorePermit) -> Option<Conn> {
+async fn wrap(conn: ::iroh::endpoint::Connection, trust: &dyn Trust, permit: Admitted) -> Option<Conn> {
     let key = NodeKey(*conn.remote_id().as_bytes());
     let Some(peer) = trust.check(&key).await else {
         conn.close(VarInt::from_u32(REFUSED), b"not in the signed records");
@@ -537,7 +569,7 @@ impl Transport for IrohTransport {
                     Error::Unreachable(s)
                 }
             })?;
-            tokio::time::timeout(HANDSHAKE, wrap(conn, self.trust.as_ref(), permit))
+            tokio::time::timeout(HANDSHAKE, wrap(conn, self.trust.as_ref(), Admitted::Common { _permit: permit }))
                 .await.map_err(|_| Error::Unreachable("connection authorization timed out".into()))?
                 .ok_or_else(|| Error::Refused(format!("{} left the signed records", to.key)))
         })
@@ -553,7 +585,7 @@ impl Transport for IrohTransport {
 }
 
 struct IrohConn {
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    _permit: Admitted,
     conn: ::iroh::endpoint::Connection,
     key: NodeKey,
     peer: Peer,

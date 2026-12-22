@@ -79,6 +79,32 @@ pub fn connect_url(key: &SigningKey, base: &str, at: u64) -> String {
     )
 }
 
+// what an answer on its way out still holds: its slot, or its place among
+// other boxes' short questions
+enum Held {
+    Slot { _slot: tokio::sync::OwnedSemaphorePermit },
+    Glance { _pass: commonty_transport::lane::Pass },
+}
+
+// A frame off the relay is read already, so it waits here for its slot, its
+// bytes counted (a small one as 64 KiB: a task each): never "busy" at once,
+// which a box of 0.46 takes for a lost piece. The key a frame names only
+// picks where it waits; `handle` checks the signature
+async fn relay_admit(server: &Arc<dyn crate::disks::Handle>, budget: &crate::resource::Budget, frame: &[u8]) -> Option<Held> {
+    let from = crate::wire::Request::said(frame).map(|(_, _, from)| from).filter(|k| server.is_box(k));
+    if let Some(key) = from {
+        if crate::wire::Request::glance(frame, crate::resource::GLANCE).is_some() {
+            if let Some(pass) = budget.glances.take(commonty_transport::NodeKey(key)) {
+                return Some(Held::Glance { _pass: pass });
+            }
+        }
+    }
+    let line = if from.is_some() { &budget.boxes_waiting } else { &budget.waiting };
+    let _waiting = line.clone().try_acquire_many_owned(frame.len().max(64 << 10) as u32).ok()?;
+    let slot = tokio::time::timeout(budget.busy_wait, budget.frames.clone().acquire_owned()).await.ok()?.ok()?;
+    Some(Held::Slot { _slot: slot })
+}
+
 async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, base: &str) -> Result<(), String> {
     let url = connect_url(key, base, now());
     let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
@@ -90,7 +116,7 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
         .map_err(|e| e.to_string())?;
     eprintln!("relay: connected to {base}");
     let (mut tx, mut rx) = ws.split();
-    let (out, mut outq) = tokio::sync::mpsc::channel::<(Message, Option<tokio::sync::OwnedSemaphorePermit>)>(4);
+    let (out, mut outq) = tokio::sync::mpsc::channel::<(Message, Option<Held>)>(4);
     let mut handlers = tokio::task::JoinSet::new();
     let mut writer = tokio::spawn(async move {
         while let Some((m, _permit)) = outq.recv().await {
@@ -115,26 +141,25 @@ async fn relay_once(server: &Arc<dyn crate::disks::Handle>, key: &SigningKey, ba
                 incoming_deadline = tokio::time::Instant::now() + crate::resource::FRAME_TIME;
                 match m {
                 Some(Ok(Message::Binary(data))) if data.len() > 4 => {
-                    let Some(permit) = crate::resource::network().frame() else {
-                        // already received: holding it would be unbounded; say busy
-                        let mut msg = data[..4].to_vec();
-                        msg.extend_from_slice(crate::wire::BUSY);
-                        let _ = out.send((Message::Binary(msg.into()), None)).await;
-                        continue;
-                    };
                     let s = server.clone();
                     let out = out.clone();
                     handlers.spawn(async move {
                         let id: [u8; 4] = data[..4].try_into().expect("relay header checked");
                         let frame = data.slice(4..);
                         drop(data);
-                        let Ok((answer, permit)) = tokio::task::spawn_blocking(move || (s.handle(&frame), permit)).await else { return; };
+                        let Some(held) = relay_admit(&s, crate::resource::network(), &frame).await else {
+                            let mut msg = id.to_vec();
+                            msg.extend_from_slice(crate::wire::BUSY);
+                            let _ = out.send((Message::Binary(msg.into()), None)).await;
+                            return;
+                        };
+                        let Ok((answer, held)) = tokio::task::spawn_blocking(move || (s.handle(&frame), held)).await else { return; };
                         if answer.len() > MOST_FRAME { return; }
                         let mut msg = Vec::with_capacity(4 + answer.len());
                         msg.extend_from_slice(&id);
                         msg.extend_from_slice(&answer);
                         drop(answer);
-                        let _ = out.send((Message::Binary(msg.into()), Some(permit))).await;
+                        let _ = out.send((Message::Binary(msg.into()), Some(held))).await;
                     });
                 }
                 Some(Ok(Message::Close(_))) | None => break Ok(()),
@@ -961,5 +986,82 @@ mod lan_tests {
             assert!(!a.contains("127.0.0.1") && !a.contains("[::1]") && !a.contains("[fe80"), "{a}");
         }
         assert!(super::lan_addrs("no port").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod relay_line_tests {
+    use super::*;
+    use crate::resource::Budget;
+    use crate::wire::{Op, Request};
+
+    struct Knows([u8; 32]);
+    impl crate::disks::Handle for Knows {
+        fn handle(&self, _: &[u8]) -> Vec<u8> {
+            vec![]
+        }
+        fn is_box(&self, key: &crate::wire::Key) -> bool {
+            *key == self.0
+        }
+    }
+    fn frame(key: &SigningKey, op: Op, body: usize) -> Vec<u8> {
+        Request::new(op, "pieces/x", 0, 4096, [8; 32], vec![0; body]).seal(key, 1).unwrap()
+    }
+
+    // "busy" at once on the relay was a lost piece to a box of 0.46, which
+    // sent the box the piece it already had (storage-mixed)
+    #[tokio::test(start_paused = true)]
+    async fn a_frame_off_the_relay_waits_for_its_slot() {
+        let (sibling, device) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]));
+        let server: Arc<dyn crate::disks::Handle> = Arc::new(Knows(sibling.verifying_key().to_bytes()));
+        let budget = Budget::new(1, 1);
+        let slot = budget.frame().unwrap();
+        // another box's short question goes past the line, two at once
+        let short = frame(&sibling, Op::Range, 0);
+        let one = relay_admit(&server, &budget, &short).await;
+        let two = relay_admit(&server, &budget, &short).await;
+        assert!(matches!((&one, &two), (Some(Held::Glance { .. }), Some(Held::Glance { .. }))));
+        // a third waits like the rest, up to 45 s
+        let (s, b, f) = (server.clone(), budget.clone(), short.clone());
+        let third = tokio::spawn(async move { relay_admit(&s, &b, &f).await });
+        let (s, b, f) = (server.clone(), budget.clone(), frame(&device, Op::Range, 0));
+        let theirs = tokio::spawn(async move { relay_admit(&s, &b, &f).await });
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        assert!(!third.is_finished() && !theirs.is_finished());
+        drop(slot);
+        assert!(matches!(third.await.unwrap(), Some(Held::Slot { .. })));
+        assert!(matches!(theirs.await.unwrap(), Some(Held::Slot { .. })));
+        // past the wait: busy
+        let slot = budget.frame().unwrap();
+        let began = tokio::time::Instant::now();
+        assert!(relay_admit(&server, &budget, &frame(&device, Op::Get, 0)).await.is_none());
+        assert_eq!(began.elapsed().as_secs(), 45);
+        drop(slot);
+    }
+
+    // what waits is counted: a flood of devices' frames is refused past one
+    // full frame's worth, and takes none of the other boxes' share
+    #[tokio::test(start_paused = true)]
+    async fn waiting_frames_are_bounded_and_devices_never_fill_the_boxes_share() {
+        let (sibling, device) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]));
+        let server: Arc<dyn crate::disks::Handle> = Arc::new(Knows(sibling.verifying_key().to_bytes()));
+        let budget = Budget::new(1, 1);
+        let slot = budget.frame().unwrap();
+        let small = frame(&device, Op::Range, 0);
+        let mut waiting = Vec::new();
+        for _ in 0..600 {
+            let (s, b, f) = (server.clone(), budget.clone(), small.clone());
+            waiting.push(tokio::spawn(async move { relay_admit(&s, &b, &f).await.is_some() }));
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let refused = waiting.iter().filter(|w| w.is_finished()).count();
+        assert_eq!(refused, 600 - (MOST_FRAME + 4096) / (64 << 10), "a small frame counts as 64 KiB");
+        let (s, b, f) = (server.clone(), budget.clone(), frame(&sibling, Op::Put, 1 << 20));
+        let theirs = tokio::spawn(async move { relay_admit(&s, &b, &f).await.is_some() });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(!theirs.is_finished(), "another box's frame waits, whatever devices send");
+        for w in &waiting { w.abort(); }
+        drop(slot);
+        assert!(theirs.await.unwrap());
     }
 }
