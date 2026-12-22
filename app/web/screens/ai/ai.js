@@ -300,7 +300,9 @@ export const aiConnectors = {
     const page = el("div", { className: "ai-page" });
     const redraw = () => {
       const s = state?.settings ?? { services: {} };
-      const rows = Object.entries(SERVICE).map(([key, name]) => {
+      // the library lists only connectors that work; the page keeps no list of its own
+      const listed = (state?.library ?? []).filter((e) => e.kind === "commonty").map((e) => [e.id, SERVICE[e.id] ?? e.name, e.reaches.join(", ")]);
+      const rows = listed.map(([key, name, reaches]) => {
         const r = { on: false, devices: true, boxes: true, community: false, providers: false, ...(s.services?.[key] ?? {}) };
         const save = (routes) => {
           s.services = { ...(s.services ?? {}), [key]: routes };
@@ -313,7 +315,7 @@ export const aiConnectors = {
           onchange: () => save({ on: r.on, ...WHERE.find(([k]) => k === sel.value)[2] }) }, ...WHERE.map(([k, label]) => el("option", { value: k, text: label })));
         sel.value = whereOf(r);
         return el("div", { className: "ai-conn" }, el("span", { className: "ai-conn-tile", text: name[0] }),
-          el("span", { className: "ai-conn-name" }, name), sel, t);
+          el("span", { className: "ai-conn-name", title: reaches }, name), sel, t);
       });
       page.replaceChildren(sidebar("connectors", null),
         el("main", { className: "ai-main" }, el("div", { className: "ai-column" },

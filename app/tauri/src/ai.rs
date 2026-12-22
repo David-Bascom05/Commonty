@@ -196,6 +196,7 @@ impl Device {
                     "apps": self.ai_apps().iter().filter(|k| k.revoked.is_none()).map(app_view).collect::<Vec<_>>(),
                     "providers": provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),
                     "services": commonty_ai::route::SERVICES,
+                    "library": commonty_ai::connectors::Library::builtin().listed().collect::<Vec<_>>(),
                     "endpoint": { "offered": crate::ai_endpoint::OFFERED, "port": ep },
                 }))
             }
