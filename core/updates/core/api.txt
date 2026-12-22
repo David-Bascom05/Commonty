@@ -1,0 +1,9 @@
+# commonty-updates-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub enum Decision
+crate: pub enum Decision :: Failed
+crate: pub enum Decision :: Old
+crate: pub enum Decision :: Try
+crate: pub fn authorize(authorized: Option<u64>, candidate: u64) -> u64
+crate: pub fn next_counter(current: u64) -> Option<u64>
+crate: pub fn plan(kept: Option<u64>, authorized: Option<u64>, candidate: u64, failed: bool, withdrawn: bool) -> Decision
+crate: pub fn rollback_allowed(target: u64, withdrawn: u64, order: u64, urgent: bool, compatible: bool, same_signers: bool) -> bool

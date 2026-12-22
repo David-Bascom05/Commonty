@@ -170,6 +170,9 @@ fn stock(w: &World, cwd: &Path, args: &[&str]) -> String {
         .env("npm_config_cache", home.join(".npm"))
         .env("npm_config_update_notifier", "false")
         .env("PIP_NO_CACHE_DIR", "1")
+        // skopeo's logins in its own home, never the machine's
+        // (/run/containers/<uid>/auth.json, unreadable on a CI runner)
+        .env("REGISTRY_AUTH_FILE", home.join("auth.json"))
         .env("PIP_DISABLE_PIP_VERSION_CHECK", "1")
         .env("RUSTUP_TOOLCHAIN", std::env::var("RUSTUP_TOOLCHAIN").unwrap_or_default())
         .env("RUSTUP_HOME", std::env::var("RUSTUP_HOME").unwrap_or_default())

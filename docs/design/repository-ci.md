@@ -300,13 +300,17 @@ Decided by David 2026-12-14 (on GitHub's own runners since #311, 2026-12-17):
 GitHub is the gate for the VM tests (`vm-test-run-*` checks).
 [vm.yml](../../.github/workflows/vm.yml) lists them, then runs each in a job
 of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
-all at once (`fail-fast: false`, each job at most 150 minutes); its
+three at a time (`max-parallel: 3`, `fail-fast: false`, each job at most 150
+minutes: the whole matrix at once, about 45 jobs, took every runner the
+account has and starved every other workflow, 2026-12-22); its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
 build users by a udev rule and `kvm` is in Nix's `system-features`. A failed
 VM test fails the check: nothing is advisory or inconclusive, nothing is
 retried or skipped. [check.yml](../../.github/workflows/check.yml)
-(`ghbuild`) runs one check, a VM test the same way. A draft pull request
-runs no VM test, and its `vm-required` fails until it is marked ready.
+(`ghbuild`) runs one check, a VM test the same way, one run per check and
+commit at a time (its `concurrency`; ghbuild follows a run already going
+rather than send the same dispatch again). vm.yml runs for the merge
+queue's dispatches, main, and by hand, never on a pull request's push.
 
 One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
 `ci-vm-windows-disks`) run in vm.yml's `vm-windows` job, which
@@ -314,8 +318,14 @@ One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
 Windows guest often hangs in its UEFI firmware before Windows starts (one
 vCPU busy, the guest's memory never touched), in the image build as well as
 in the job; on AMD EPYC and other Intel runners they pass. A failure there
-is still shown on the pull request, and it moves back under `vm-required`
-once the hang is found and fixed.
+is still shown on main's run (the job may fail without failing the
+run, `continue-on-error`; the merge queue's runs leave it out, as the queue
+waits for a whole run and a hung guest would hold it for hours), and it
+moves back under `vm-required` once the hang is found and fixed.
+
+`vm-required` also passes, on a merge queue run, when the
+change reaches no VM test (`changes.py`, `vm`: only notes, the proofs or
+other workflows' files changed); on main every VM test runs.
 
 The jobs run on GitHub's machines, never one of ours, so a fork's pull
 request runs them like any other workflow; no workflow uses
