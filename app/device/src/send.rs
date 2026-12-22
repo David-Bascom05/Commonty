@@ -23,6 +23,10 @@ const QUIET: Duration = Duration::from_secs(15);
 /// a small save is not held behind a large one
 const TELL_EVERY: Duration = Duration::from_secs(10);
 /// how long closing the window or quitting waits for what is left to send
+// while nothing at all of theirs is stored yet (a new account the boxes may
+// not have heard of), the longest pause between tries, and for how long
+const NEW_PAUSE: Duration = Duration::from_secs(10);
+const NEW_FOR: Duration = Duration::from_secs(10 * 60);
 pub const BEFORE_CLOSE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -124,7 +128,10 @@ impl Device {
                     self.sender.set(|s| s.error = Some(e.clone()));
                     wait = commonty_app_core::sync::next_wait(wait);
                     let short = self.sender.retry_ms.load(Ordering::SeqCst);
-                    let pause = if short > 0 { Duration::from_millis(short) } else { Duration::from_secs(wait) };
+                    let mut pause = if short > 0 { Duration::from_millis(short) } else { Duration::from_secs(wait) };
+                    if unstored.is_some_and(|at| at.elapsed() < NEW_FOR) {
+                        pause = pause.min(NEW_PAUSE);
+                    }
                     let began = Instant::now();
                     // cut short once a Worker takes the account: what was
                     // refused goes now
