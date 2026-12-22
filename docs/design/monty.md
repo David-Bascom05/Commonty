@@ -1415,6 +1415,15 @@ hundred places it is long enough that W1's cut to the current app plus the
 global places is needed, not optional. The bridge found a bug in the grammar
 builder (an integer parameter used by two actions wrote its rule twice), fixed.
 
+First real run (2026-12-22, cloud session, CPU only, 4 cores, llama.cpp from source, a stock
+Qwen3.5-0.8B Q4_K_M, every 10th case = 124 cases, grammar on, stable prefix): decision exact 7.3%,
+wrong-action rate 3.2%, shortlist recall 100%, 104 tokens read and 21 written on average (about 5 s a
+case on this CPU with the prefix cached). The model answered `say` for 60 of 124 messages and chose
+`p1` for most of the rest, so a stock model this small does not do the task at all (the floor, a word
+overlap with no model, scores 47%); it is a pipeline check, not a candidate result. The margin tuner found
+nothing to tune: the model is confidently wrong. It shows what the bar (95%) needs: a larger model, or
+tuning on this set's data, which is what `tests/monty/tuning/` is for.
+
 Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
 session; the runs are listed in the pull request for the laptop), so the model
 choice per device class, the recorded margin thresholds and any tuned model's
