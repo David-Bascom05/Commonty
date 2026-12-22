@@ -119,6 +119,13 @@ export const SERVICES = {
           "push"
         ],
         "state": "down"
+      },
+      "repository-unreachable": {
+        "ops": [
+          "fetch",
+          "push"
+        ],
+        "state": "down"
       }
     },
     "group": "own",

@@ -11,6 +11,7 @@ pub mod cost;
 pub mod protocol;
 pub mod releases;
 pub mod scheduler;
+pub mod status;
 
 pub mod admin;
 pub mod authority;

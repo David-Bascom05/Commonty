@@ -5982,6 +5982,10 @@ rec {
             packageId = "commonty-provenance";
           }
           {
+            name = "commonty-status";
+            packageId = "commonty-status";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }

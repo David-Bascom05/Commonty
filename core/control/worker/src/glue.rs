@@ -35,7 +35,18 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .and_then(|v| serde_json::from_str::<Deployment>(&v.to_string()).ok())
         .and_then(|d| d.sites.get(&host).copied());
     if let Some(service) = site {
-        return route_site(req, &env, service).await;
+        let op = crate::status::git_op(&format!("{}?{}", req.path(), req.url()?.query().unwrap_or_default()));
+        let began = Date::now().as_millis();
+        let answer = route_site(req, &env, service).await;
+        if let Some(op) = op {
+            let failed = answer.as_ref().map_or(true, |r| r.status_code() >= 500);
+            let now = Date::now().as_millis();
+            SAID.with(|s| s.borrow_mut().git.note(op, failed, now.saturating_sub(began) > SLOW_MS, now / 1000));
+        }
+        return answer;
+    }
+    if req.path() == "/v2/status" && req.method() == Method::Get {
+        return status(req, &env).await;
     }
     // the OIDC issuer for CI jobs (oidc.rs): discovery and keys answered
     // here, tokens by the Durable Object, which holds the names log
@@ -84,6 +95,55 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .fetch_with_request(req)
         .await
 }
+/// slower than this, a visit counts as slow
+const SLOW_MS: u64 = 5000;
+/// What this isolate has seen of Git's visits, and its last answer (kept a
+/// minute: asking often costs nothing)
+#[derive(Default)]
+struct Said {
+    git: commonty_status::Book<commonty_status::git::Svc>,
+    computers: commonty_status::Book<commonty_status::computers::Svc>,
+    kept: Option<(u64, String)>,
+}
+thread_local! {
+    static SAID: std::cell::RefCell<Said> = Default::default();
+}
+
+/// GET /v2/status: the beats of Git and of computers (status.rs)
+async fn status(req: Request, env: &Env) -> Result<Response> {
+    let now = Date::now().as_millis() / 1000;
+    let kept = SAID.with(|s| s.borrow().kept.as_ref().filter(|(at, _)| now < at + 60).map(|(_, b)| b.clone()));
+    let body = match kept {
+        Some(body) => body,
+        None => {
+            let ask = || async {
+                let stub = env.durable_object("CONTROLLER").ok()?.get_by_name("fleet").ok()?;
+                let mut answer = stub.fetch_with_request(req.clone().ok()?).await.ok()?;
+                if answer.status_code() != 200 {
+                    return None;
+                }
+                answer.json::<crate::status::Found>().await.ok()
+            };
+            // a failing check is run once more before it is said
+            let mut found = ask().await;
+            if found.is_none() || found == Some(crate::status::Found { ready: Some(false) }) {
+                found = ask().await;
+            }
+            let (git, computers) = crate::status::errors(found);
+            SAID.with(|s| {
+                let mut s = s.borrow_mut();
+                let beats = serde_json::json!({ "beats": [s.git.beat(&git, now), s.computers.beat(&computers, now)] }).to_string();
+                s.kept = Some((now, beats.clone()));
+                beats
+            })
+        }
+    };
+    let headers = Headers::new();
+    headers.set("content-type", "application/json")?;
+    headers.set("access-control-allow-origin", "*")?;
+    Ok(Response::ok(body)?.with_headers(headers))
+}
+
 /// What the Worker keeps of a public site's ready instances, a minute at a
 /// time, so a visitor never costs a Durable Object request (the free plan's
 /// daily requests ran out on 2026-12-08 under a stale runner polling
@@ -1410,6 +1470,20 @@ impl DurableObject for Controller {
             pair.server.send(&reply)?;
             self.arm().await?;
             return Response::from_websocket(pair.client);
+        }
+        if req.path() == "/v2/status" && req.method() == Method::Get {
+            let config = self.config()?;
+            let engine = self.load(&config, Date::now().as_millis() / 1000)?;
+            let ready = config.sites.get("git.commonty.org").map(|service| {
+                engine.state.assignments.values().any(|a| {
+                    a.service == *service
+                        && a.desired
+                        && a.applied
+                        && a.ready
+                        && engine.state.nodes.get(&a.box_id).is_some_and(|n| n.lifecycle == crate::scheduler::Lifecycle::Active && n.epoch == a.box_epoch)
+                })
+            });
+            return Response::from_json(&crate::status::Found { ready });
         }
         if req.path() == "/v2/version" {
             // the upload this Durable Object runs, as the deploy named it

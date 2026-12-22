@@ -151,7 +151,8 @@ services! {
     Git(git) "Git" Own {
         ops { Fetch "Fetching code" "is", Push "Pushing code" "is" }
         errors {
-            DatabaseUnreachable => Down [Fetch, Push]
+            DatabaseUnreachable => Down [Fetch, Push],
+            RepositoryUnreachable => Down [Fetch, Push]
         }
     }
     Network(network) "App network" Commonty {
