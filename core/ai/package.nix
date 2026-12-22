@@ -19,11 +19,12 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-ai" "commonty-ai-box" ]
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-ai" "commonty-ai-box" "commonty-ai-agent" ]
       (rust.workspace {
         commonty-ai-runtime = crate ./runtime [ ];
         commonty-ai = crate ./core [ ];
         commonty-ai-box = crate ./box [ ];
+        commonty-ai-agent = crate ./agent [ ];
       }).workspaceMembers;
   # the pinned llama.cpp server: its --help is held to the flags the
   # runtime was written against (llama.rs)

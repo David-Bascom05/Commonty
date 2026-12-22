@@ -133,6 +133,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ai-agent" = rec {
+      packageId = "commonty-ai-agent";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ai-agent";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ai-box" = rec {
       packageId = "commonty-ai-box";
       build = internal.buildRustCrateWithFeatures {
@@ -4905,6 +4915,26 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-ai-agent" = rec {
+        crateName = "commonty-ai-agent";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/agent; };
+        libName = "commonty_ai_agent";
+        dependencies = [
+          {
+            name = "commonty-ai";
+            packageId = "commonty-ai";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 

@@ -57,6 +57,7 @@ members = [
     "app/agent",
     "core/ai/core",
     "core/ai/box",
+    "core/ai/agent",
 ]
 # the proofs' toy crates, each its own workspace
 exclude = ["proofs/code/example", "proofs/code/probe"]

@@ -1357,6 +1357,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai-agent"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-ai-box"
 version = "0.1.0"
 dependencies = [

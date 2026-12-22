@@ -1,0 +1,13 @@
+[package]
+name = "commonty-ai-agent"
+description = "The agent loop: the model proposes tool calls, the rules decide each one at the agent's edge, allowed ones run, asked ones wait for the member or queue (docs/design/ai.md, Agent)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-ai = { path = "../core" }
+
+[dev-dependencies]
+serde_json = "1"
