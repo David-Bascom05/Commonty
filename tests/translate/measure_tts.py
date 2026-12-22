@@ -70,6 +70,8 @@ def main():
         wavs = args.out / lang
         wavs.mkdir(parents=True, exist_ok=True)
         voice = subprocess.Popen(args.voice + ["--wav-dir", str(wavs)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        if json.loads(voice.stdout.readline() or "{}") != {"ready": True}:
+            sys.exit("the voice did not start")
         rows = []
         for n, item in enumerate(items):
             voice.stdin.write(json.dumps({"lang": lang, "text": item["source"]}) + "\n")

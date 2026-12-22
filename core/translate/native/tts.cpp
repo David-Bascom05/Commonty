@@ -246,6 +246,20 @@ int main(int argc, char ** argv) {
         if (!v.cloned) { fprintf(stderr, "tts: cannot read the recording\n"); return 1; }
     }
 
+    // a phrase nobody hears, so the first request is not slower; only then ready
+    try {
+        std::string wavs;
+        wavs.swap(o.wav_dir);
+        v.speak("en", "Hello.");
+        v.speak("zh", "你好。");
+        wavs.swap(o.wav_dir);
+        v.spoken = 0;
+    } catch (const std::exception & x) {
+        fprintf(stderr, "tts: %s\n", x.what());
+        return 1;
+    }
+    std::cout << json{{"ready", true}}.dump() << std::endl;
+
     std::string line;
     while (std::getline(std::cin, line)) {
         try {

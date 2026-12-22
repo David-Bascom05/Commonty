@@ -17,7 +17,9 @@ def run(command, lines):
     with tempfile.TemporaryDirectory() as folder:
         out = subprocess.run(command + ["--wav-dir", folder], input="".join(line + "\n" for line in lines),
                              capture_output=True, text=True, check=True, timeout=900).stdout
-        return [json.loads(a) for a in out.splitlines()], [p.read_bytes() for p in sorted(Path(folder).glob("*.wav"))]
+        ready, *answers = [json.loads(a) for a in out.splitlines()]
+        assert ready == {"ready": True}, ready
+        return answers, [p.read_bytes() for p in sorted(Path(folder).glob("*.wav"))]
 
 
 def say(text, lang="en"):
