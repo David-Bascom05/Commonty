@@ -74,6 +74,8 @@ pub fn music(action: &Value) -> Result<Value, String> {
             Ok(status())
         }
         "lyrics" => Ok(json!({ "plain": null, "synced": [[0, "We left at dusk"], [30_000, "The ferry lights were low"]] })),
+        // the server is off on the walk's device
+        "subsonic" => Ok(json!({ "supported": true, "on": false, "trust": [], "hasCertificate": false })),
         "prefs" => Ok(json!({ "smallCopies": true, "songs": SONGS.len(), "trash": 0 })),
         _ => Err("no such action".into()),
     }

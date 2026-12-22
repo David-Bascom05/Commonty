@@ -754,9 +754,9 @@ As Movies' TMDB, from the device only:
   is taken through the same setup from Settings, Music.
 - Every address under a per-device secret,
   `https://127.0.0.1:<port>/<secret>/rest/...`, 130 bits, as Passwords;
-  the user name is the person's name and the password a second random
-  secret, both shown with copy buttons and replaced with one press (which
-  ends every client's access). Token auth (`t`, `s`: MD5 of the password
+  the user name is `commonty` and the password a second random
+  secret (an API key beside them), all shown with copy buttons and
+  replaced with one press (which ends every client's access). Token auth (`t`, `s`: MD5 of the password
   and salt), plain `p` and `enc:`, and `apiKeyAuthentication`. MD5's
   weakness does not matter for a random secret on loopback.
 - As Passwords: the other end's owner checked on computers (connections

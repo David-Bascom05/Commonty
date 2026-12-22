@@ -76,3 +76,6 @@
 .network-tab .buttons { display: flex; gap: 8px; margin-top: 8px; }
 .link-back { align-self: flex-start; margin-bottom: calc(var(--s4) * -1); padding: 6px 0; border: 0; background: none; color: var(--link); font: 600 14px var(--sans); cursor: pointer; }
 .link-back:hover { text-decoration: underline; }
+.sub-note { margin: 0 0 var(--s3); color: var(--ink-4); max-width: 60ch; }
+.sub-pin { display: flex; align-items: center; gap: var(--s3); }
+.sub-box { display: grid; gap: var(--s4); }

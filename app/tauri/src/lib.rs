@@ -25,6 +25,7 @@ mod photos_agent;
 mod photos_albums;
 mod movies;
 mod music;
+mod music_server;
 mod movies_convert;
 mod movies_cast;
 mod movies_cast_auth;

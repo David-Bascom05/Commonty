@@ -36,8 +36,8 @@ const MOST_DEPTH: usize = 8;
 const AUDIO: [&str; 10] = ["mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "aif", "aiff"];
 
 #[derive(Clone)]
-struct Opened {
-    lib: Arc<RwLock<Music>>,
+pub(crate) struct Opened {
+    pub(crate) lib: Arc<RwLock<Music>>,
     token: String,
 }
 fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
@@ -169,6 +169,9 @@ fn refused(r: Refused) -> String {
 /// on while locked, within the queue, is not wired in the app yet.)
 pub(crate) fn forget(device: &Device) {
     let lib = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir).map(|o| o.lib);
+    // the Subsonic server keeps the queue's tracks kept whole, and lets the library go
+    let queued: Vec<String> = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|p| p.snapshot().queue.into_iter().map(|t| t.id).collect()).unwrap_or_default();
+    crate::music_server::locked(device, &queued);
     if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() { lock_player(p, lib); }
 }
 
@@ -387,13 +390,15 @@ impl Device {
 
     /// What the window asks of Music. Never waits for a client out on the
     /// network: the library's first screen is this device's copy.
-    pub fn music(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
+    pub fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         self.unlocked_here()?;
         let o = opened(self)?;
         // unlocked again: the player takes every control, the open library the proof
         if let Some(p) = player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             if p.status().locked { p.unlock(&Maker { lib: o.lib.clone(), backend: Arc::new(NoStorage), offline_only: true }); }
         }
+        // a Subsonic server the person turned on runs, and reads the open library
+        crate::music_server::resume(self, app, &o);
         let backend = || -> Arc<dyn Backend> { Arc::new(DeviceBackend { app: app.clone(), lib: o.lib.clone() }) };
         match action["do"].as_str() {
             Some("open") => {
@@ -457,6 +462,7 @@ impl Device {
                 let lib = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(lib.lyrics(id).map_or(json!({ "plain": null, "synced": [] }), |l| json!({ "plain": l.plain, "synced": l.synced })))
             }
+            Some("subsonic") => crate::music_server::act(self, app, &o, action, pin),
             Some("importState") => Ok(self.music_import_state()),
             _ => Err("no such action".into()),
         }

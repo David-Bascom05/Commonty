@@ -60,6 +60,8 @@ commonty-movies-convert = { path = "../../core/movies/convert" }
 commonty-music-core = { path = "../../core/music/core" }
 commonty-music-store = { path = "../../core/music/store" }
 commonty-music-play = { path = "../../core/music/play" }
+commonty-music-subsonic = { path = "../../core/music/subsonic" }
+commonty-loopback = { path = "../../core/loopback" }
 # Git: the member's repositories mirrored from storage and read for the
 # window (core/git/remote, `commonty_git::app`)
 commonty-git = { path = "../../core/git/remote" }

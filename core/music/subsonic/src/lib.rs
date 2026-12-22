@@ -66,6 +66,9 @@ pub trait Library: Send + Sync + 'static {
     /// the player has queued
     fn may_stream_locked(&self, song: &str) -> bool;
     fn songs(&self) -> Vec<Song>;
+    /// one song by id: what `stream` needs, which a locked device answers
+    /// for the queued songs alone
+    fn song(&self, id: &str) -> Option<Song> { self.songs().into_iter().find(|s| s.id == id) }
     fn playlists(&self) -> Vec<Playlist>;
     /// part of the song's audio (at most `len`) and its whole length
     fn read(&self, song: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>;
@@ -329,8 +332,7 @@ impl Subsonic {
 
     fn stream(&self, req: &Request) -> Response {
         let Some(id) = req.param("id") else { return Response::bare(400) };
-        let songs = self.library.songs();
-        let Some(song) = songs.iter().find(|s| s.id == id) else { return Response::bare(404) };
+        let Some(song) = self.library.song(&id) else { return Response::bare(404) };
         // Range: bytes=a-b
         let (start, end) = match req.header("range").and_then(|r| r.strip_prefix("bytes=")) {
             Some(r) => {

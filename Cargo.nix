@@ -5053,6 +5053,10 @@ rec {
             packageId = "commonty-git";
           }
           {
+            name = "commonty-loopback";
+            packageId = "commonty-loopback";
+          }
+          {
             name = "commonty-mail";
             packageId = "commonty-mail";
           }
@@ -5083,6 +5087,10 @@ rec {
           {
             name = "commonty-music-store";
             packageId = "commonty-music-store";
+          }
+          {
+            name = "commonty-music-subsonic";
+            packageId = "commonty-music-subsonic";
           }
           {
             name = "commonty-network";
