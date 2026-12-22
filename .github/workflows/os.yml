@@ -94,6 +94,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # the VM tests' two builds hold to the flake (tests/default.nix)
+      - name: The VM tests' builds
+        run: nix build -L --no-link .#checks.x86_64-linux.vm-builds
       - name: Each box's toplevel, instantiated
         shell: bash
         run: |

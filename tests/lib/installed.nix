@@ -69,6 +69,10 @@ let
           ./test-key.nix
       )
     ]
+    # the box as a test that may use a faster build has it (core/test-build)
+    ++ pkgs.lib.optional (pkgs ? commontyTestBuild) {
+      nixpkgs.overlays = [ pkgs.commontyTestBuild.overlay ];
+    }
     ++ boxModules;
   };
   inherit (box.config.system.build) toplevel diskoScript;

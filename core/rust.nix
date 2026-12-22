@@ -12,9 +12,8 @@ in
   # crate (package.nix) do not rebuild it
   workspace =
     sources:
-    import ../Cargo.nix {
-      inherit pkgs;
-      defaultCrateOverrides =
+    let
+      overrides =
         pkgs.defaultCrateOverrides
         # crate2nix reads reqwest's `dep:rustls` as its feature `rustls`, which
         # turns on aws-lc-rs through rustls; Cargo does not, and aws-lc-rs is
@@ -23,7 +22,23 @@ in
           _: attrs: { features = lib.filter (f: !(lib.hasInfix "aws" f)) (attrs.features or [ ]); }
         )
         // lib.mapAttrs (_: src: _: { inherit src; }) sources;
-    };
+      shipped = import ../Cargo.nix {
+        inherit pkgs;
+        defaultCrateOverrides = overrides;
+      };
+    in
+    # a VM test's machines, where the test may use a faster build
+    # (core/test-build)
+    if pkgs ? commontyTestBuild then
+      shipped
+      // {
+        workspaceMembers = lib.mapAttrs (
+          _: member:
+          member // { build = pkgs.commontyTestBuild.build shipped overrides member.packageId; }
+        ) shipped.workspaceMembers;
+      }
+    else
+      shipped;
 
   # a member with its unit and integration tests run; pipefail, as crate2nix
   # pipes each test into tee and would otherwise pass a failing test. The

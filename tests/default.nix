@@ -9,8 +9,67 @@ let
   # happens to them)
   # values the Nix side computed reach the script as one name, `nix`; tests
   # that install a box start with the shared helpers
-  vm =
-    area: name:
+  # The VM tests whose machines are built as a box's are (the shipped
+  # profile and features); every other one uses the test build
+  # (core/test-build: faster to compile, slower to run, the same code). One
+  # is here for what a slower or differently featured build could change
+  # (docs/design/repository-ci.md, VM tests' builds), named by its file,
+  # <area>/<name>; .github/tests checks that every test asserting a time is
+  shipped = {
+    # a box is installed as it ships, and the releases tests upgrade it; their
+    # fixture is this same installed box
+    "install/install" = "install";
+    "install/enrolled" = "the releases tests' installed box";
+    "updates/releases-switch" = "releases, as boxes take them";
+    "updates/releases-restart" = "releases, as boxes take them";
+    "updates/releases-now" = "releases, as boxes take them";
+    # one storage test (memory peaks measured too) and one CI test
+    "storage/storage" = "the storage test on the shipped build";
+    "ci/ci-vm" = "the CI test on the shipped build";
+    # speed and time budgets
+    "storage/speed-net" = "speed targets";
+    "transport/nat" = "a signal across homes within 2 s";
+    "disks/data-disks-2" = "shutdown within 60 s";
+    "disks/data-disks-3" = "shutdown within 60 s";
+    "disks/dead-disk" = "shutdown within 60 s";
+    "storage/disks" = "shutdown within 60 s";
+    # security tests whose proof is who is refused, or what stays sealed or
+    # isolated: run against the code exactly as it ships
+    "access/access" = "who may log in";
+    "access/secrets" = "who may read a secret";
+    "disks/unlock" = "who may unlock a box's disks";
+    "install/sha1" = "what a TPM's older measurements unlock";
+    "ci/private-ci-vm" = "a private job stays sealed to its box";
+    "ci/public-ci-vm" = "a public job holds no secret";
+    "mail/mail-vm" = "a box holds only sealed mail";
+    "network/privnet" = "a stranger and a removed member are refused";
+    "compute/compute-egress" = "a hosted VM reaches nothing of the home";
+    "movies/convert-vm" = "a conversion reaches no other";
+  };
+  testPkgs = pkgs.extend (import ../core/test-build);
+  # whether a test script holds something to a time
+  timed = text: builtins.length (builtins.split "assert (took|worst) <" text) > 1;
+  # the flake's packages a test's machines take, as flake.nix makes them, from
+  # the package set given (the vm-builds check holds them to flake.nix's)
+  packagesFrom = p: {
+    storage = p.callPackage ../core/storage/package.nix { };
+    accounts = p.callPackage ../core/accounts/package.nix { };
+    commonty = p.callPackage ../core/cli/package.nix { };
+    git-box = p.callPackage ../core/git/package.nix { forBox = true; };
+    git-testing = p.callPackage ../core/git/package.nix { testing = true; };
+    control-agent = p.callPackage ../core/control/package.nix { };
+  };
+  system = pkgs.stdenv.hostPlatform.system;
+  # the flake as a test-build machine sees it: the same packages, built that way
+  testSelf = self // {
+    packages = self.packages // {
+      ${system} = packagesFrom testPkgs;
+    };
+  };
+  vm = vmIn null;
+  # `build`: "shipped" or "test" whatever the name says (a fixture)
+  vmIn =
+    build: area: name:
     {
       helpers ? [ ],
       # seconds: no test is worth waiting longer for
@@ -20,13 +79,24 @@ let
       # the test script, when another test's
       script ? name,
     }:
-    pkgs.testers.runNixOSTest (
+    let
+      asShipped = build == "shipped" || (build == null && shipped ? "${area}/${name}");
+      text = builtins.concatStringsSep "" (map builtins.readFile (helpers ++ [ ./${area}/${script}.py ]));
+    in
+    # a time budget is measured against what ships
+    assert asShipped || build == "test" || !(timed text) || throw "${area}/${name} asserts a time: list it in `shipped`";
+    (if asShipped then pkgs else testPkgs).testers.runNixOSTest (
       { config, ... }:
       {
         inherit name;
         globalTimeout = timeout;
         node.specialArgs = { inherit inputs; };
-        imports = [ (import ./${area}/${name}.nix { inherit inputs self; }) ];
+        imports = [
+          (import ./${area}/${name}.nix {
+            inherit inputs;
+            self = if asShipped then self else testSelf;
+          })
+        ];
         testScript =
           "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
@@ -87,13 +157,15 @@ let
       // facts;
     }).config;
   # installing and enrolling a box takes minutes: done once, and kept
-  enrolled = vm "install" "enrolled" {
+  enrolledArgs = {
     helpers = [
       ./lib/installed.py
       ./lib/restore.py
     ];
     timeout = 900;
   };
+  enrolled = vm "install" "enrolled" enrolledArgs;
+  enrolledTestBuild = vmIn "test" "install" "enrolled" enrolledArgs;
   fromEnrolled =
     area: name: more:
     fromEnrolledFor 1200 area name more;
@@ -107,7 +179,8 @@ let
         ./lib/restore.py
       ]
       ++ more;
-      env.fixture = "${enrolled}";
+      # installed by the same build the test's own machines use
+      env.fixture = "${if shipped ? "${area}/${name}" then enrolled else enrolledTestBuild}";
     };
   # What the public repository may not hold in a box's files or fleet.json
   # (docs/design/accounts.md, Privacy): each names a person or a place. Public
@@ -177,6 +250,38 @@ in
       throw "public files name a person or a place: ${builtins.concatStringsSep "; " found}"
     else
       pkgs.writeText "public-facts" (builtins.concatStringsSep "\n" publicFiles);
+
+  # the VM tests' two builds (docs/design/repository-ci.md, VM tests'
+  # builds): the test-build machines get the flake's own packages but for the
+  # build; every test listed as shipped is there; a time budget is noticed;
+  # no feature that tests or weakens anything is spread between binaries
+  vm-builds =
+    let
+      same = packagesFrom pkgs;
+      moved = builtins.filter (n: same.${n}.drvPath != self.packages.${system}.${n}.drvPath) (
+        builtins.attrNames same
+      );
+      gone = builtins.filter (n: !(builtins.pathExists (./. + "/${n}.nix"))) (builtins.attrNames shipped);
+      inherit (testPkgs.commontyTestBuild) unshared;
+    in
+    assert moved == [ ] || throw "tests/default.nix's packagesFrom differs from flake.nix: ${toString moved}";
+    assert gone == [ ] || throw "no such VM test, listed as shipped: ${toString gone}";
+    assert timed "x\n    assert took < 60, 'slow'\n" && timed "assert worst < 2000";
+    assert !(timed "assert size < 60");
+    assert builtins.all unshared [
+      "hazmat"
+      "test-util"
+      "testing"
+      "insecure-fixed-nonce"
+      "dangerous_configuration"
+      "legacy_compatibility"
+    ];
+    assert !(builtins.any unshared [
+      "std"
+      "derive"
+      "zeroize"
+    ]);
+    pkgs.writeText "vm-builds" (builtins.concatStringsSep "\n" (builtins.attrNames shipped));
 
   # every admin key is a release key: readers of the users log check a
   # declared account (fleet/accounts.json) against adminKeys, and only a
