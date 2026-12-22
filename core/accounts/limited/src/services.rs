@@ -134,7 +134,9 @@ service! {
 service! {
     /// A repository. A part is a branch name without `refs/heads/`, or a start
     /// followed by `*`: changes are only to branches the key names. A pull
-    /// request is opened from a branch; a merge lands on one.
+    /// request is opened from a branch; a merge (the merge queue too) lands on one,
+    /// and a check or an approval is for one. A review that does not approve is
+    /// a comment.
     Repository = "repo", thing "repository", access Some(Service::Git),
     places [Device, OwnBox], served false,
     {
@@ -146,6 +148,9 @@ service! {
         DeleteBranch = "delete-branch", "Delete branches", Write, Part, writes true, stores false, risky true;
         OpenPull = "open-pull", "Open pull requests", Comment, Part, writes true, stores false, risky false;
         Merge = "merge", "Merge pull requests", Write, Part, writes true, stores true, risky true;
+        SetCheck = "set-check", "Set checks on commits", Write, Part, writes true, stores false, risky true;
+        Edit = "edit", "Edit and close pull requests and issues", Comment, Thing, writes true, stores false, risky false;
+        Approve = "approve", "Approve pull requests", Comment, Part, writes true, stores false, risky true;
     }
 }
 
