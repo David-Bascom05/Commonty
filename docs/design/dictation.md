@@ -836,6 +836,16 @@ part.
    transcription with claims, transcripts in Files' search, Movies'
    subtitles for videos without any.
 
+## Translate mode (Live Translator)
+
+Live Translator is its own feature with its own engine crate (a separate
+piece of work). It lives inside Dictation's screens, so the Dictation UI
+keeps a place for it: the Record page's mode picker and the little window
+take a mode by name, and a mode this build does not have is not shown.
+Dictation itself still never translates (the clean-up guard and the
+`translate_is_refused` test stay as they are); translation is a different
+mode with its own model and its own threats, written in its own design page.
+
 ## Open
 
 For David, most important first:
