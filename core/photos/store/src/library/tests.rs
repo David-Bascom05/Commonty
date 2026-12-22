@@ -364,6 +364,8 @@ fn a_video_starts_from_this_device_and_streams_the_rest() {
     let mut two = device(d2.path());
     two.refresh(&b).unwrap();
     assert_eq!(read_all(&two, &b), played);
+    // kept behind the read by the cache's own writer: on the disk first
+    two.recent.flush();
     let three = device(d2.path());
     assert_eq!(three.video_range(&Mem::default(), &id, false, 5, 100).unwrap().0, played[5..105]);
     // a seek past the end, a photo, a hidden video while Hidden is closed
