@@ -45,25 +45,23 @@ let
 in
 egress
 // {
-  nodes = egress.nodes // {
-    box = lib.mkMerge [
-      egress.nodes.box
-      {
-        virtualisation.memorySize = 3072;
-        virtualisation.cores = 2;
-        virtualisation.diskSize = 16384;
-        virtualisation.qemu.options = [ "-cpu host" ];
-        boot.kernelModules = [ "kvm-intel" "kvm-amd" ];
-        commonty.compute = {
-          inherit pins;
-          attach = "/run/privnet.sock";
-          # what a box builds itself (os/services/compute/images.nix)
-          images = "${pkgs.callPackage ../../core/compute/images { }}";
-          capacity = { cpuMillis = 2000; memory = 1610612736; };
-        };
-        environment.systemPackages = [ sign pkgs.openssh pkgs.qemu_kvm pkgs.socat privnet ];
-      }
-    ];
+  # the box is a container on the test's host, so the computer runs on the
+  # host's KVM beside it (tests/lib/box-container.nix)
+  containers.box = lib.mkMerge [
+    egress.nodes.box
+    {
+      imports = [ ../lib/box-container.nix ];
+      commonty.compute = {
+        inherit pins;
+        attach = "/run/privnet.sock";
+        # what a box builds itself (os/services/compute/images.nix)
+        images = "${pkgs.callPackage ../../core/compute/images { }}";
+        capacity = { cpuMillis = 2000; memory = 1610612736; };
+      };
+      environment.systemPackages = [ sign pkgs.openssh pkgs.qemu_kvm pkgs.socat privnet ];
+    }
+  ];
+  nodes = removeAttrs egress.nodes [ "box" ] // {
     # the relay, and the owner's laptop on her network
     internet = lib.mkMerge [
       egress.nodes.internet

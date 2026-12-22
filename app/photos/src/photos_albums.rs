@@ -1,0 +1,577 @@
+//! Shared albums on this device (photos.md, Sharing; the core is
+//! commonty_photos_store::album). An album is a shared-content namespace of
+//! an organisation the person is in: "photos", a random thing. Its entries
+//! point at each adder's own copy; its tiles are its own small files.
+//!
+//! Instant by construction: every list and every album's entries are kept
+//! in Photos' sealed disk cache (small records), answered from there at
+//! once, and read again from the boxes behind it ("sharedSync"). Tiles,
+//! screen pictures and videos' opening seconds are held in memory and in
+//! Photos' recent cache, within the person's cap; one let go is read again.
+//! Members are the record's grants on the album (Settings' own rules and
+//! PIN); a person added or taken out reaches the boxes through the key.
+#[allow(unused_imports)]
+use crate::prelude::*;
+#[allow(unused_imports)]
+use commonty_app_org::prelude::*;
+use commonty_app_device::device::Device;
+use commonty_app_device::signin::Speak;
+use commonty_accounts::{Speaker, Users};
+use commonty_accounts_core::access::{allows, level, rung_level, Access, Rung, Service, Where, Who as AWho};
+use commonty_accounts_core::log::Key;
+use commonty_accounts_keys::content::{BoxStore, Content};
+use commonty_accounts_worker::content::Namespace;
+use commonty_app_core::org::{At, Org, Who};
+use commonty_photos_core::library::Item;
+use commonty_photos_core::pack::Size;
+use commonty_photos_store::album::{self, Shared, Video, Which};
+use commonty_storage::boxes::PieceStore;
+use commonty_storage::shared::{Prefixed, RefReader};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+// the album's space, as album.rs asks for it
+struct Space<'c, 'a> {
+    c: &'c mut Content<'a>,
+    users: &'c Users,
+    account: Key,
+    way: &'c dyn Speaker,
+}
+impl album::Space for Space<'_, '_> {
+    fn names(&self) -> Vec<String> { self.c.entries().into_iter().map(|e| e.name).collect() }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.get(name) }
+    fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.c.put(name, bytes, commonty_app_device::device::now()) }
+    fn remove(&mut self, name: &str) -> Result<(), String> { self.c.remove(name) }
+    fn author(&self, name: &str) -> Option<Key> { self.c.author(name).ok().flatten() }
+    fn commit(&mut self) -> Result<(), String> { self.c.commit().map(|_| ()) }
+    fn grant(&self, bundles: &[Key]) -> Result<Key, String> {
+        self.users.content_refs(self.c.namespace(), &self.account, self.way, bundles)
+    }
+    fn me(&self) -> Key { self.account }
+}
+
+// an album as the window names it: its record and thing, in hex
+fn parse(album: &str) -> Result<Namespace, String> {
+    let ok = album.len() == 128 && album.bytes().all(|c| c.is_ascii_hexdigit());
+    if !ok { return Err("say which shared album".into()); }
+    let ns = Namespace { record: album[..64].to_ascii_lowercase(), service: "photos".into(), thing: album[64..].to_ascii_lowercase() };
+    ns.parsed().map_err(|e| e.message())?;
+    Ok(ns)
+}
+fn named(ns: &Namespace) -> String { format!("{}{}", ns.record, ns.thing) }
+fn key_of(s: &str) -> Result<Key, String> { commonty_accounts::users::hex32(s) }
+
+// What this device keeps of an album to show it at once: its name, its
+// organisation, what the person may do, and each entry's details
+fn entry_view(e: &Shared, by: &str) -> Value {
+    json!({ "id": hex::encode(e.id), "tile": e.tile.as_deref().map(tile_tag), "taken": e.taken, "media": e.media, "duration": e.duration_ms,
+        "width": e.width, "height": e.height, "by": by })
+}
+// a tile's name on this device and in the window: its entry and its hash,
+// so a tile changed is a different picture, never the old one's place
+fn tile_tag(hash: &str) -> String { hash.chars().take(16).collect() }
+fn tile_key(id: &Key, hash: &str) -> String { format!("{}-{}", hex::encode(id), tile_tag(hash)) }
+
+// The boxes' readers of each adder's space, per album, while unlocked: made
+// when the album is read, so a picture asked for after reads at once
+struct Readers {
+    token: String,
+    boxes: Vec<BoxStore>,
+    entries: HashMap<Key, Shared>,
+    // each video played: where its file is, and its opening seconds
+    videos: HashMap<Key, (Video, Arc<Vec<u8>>)>,
+}
+fn readers() -> &'static Mutex<HashMap<String, Readers>> {
+    static R: OnceLock<Mutex<HashMap<String, Readers>>> = OnceLock::new();
+    R.get_or_init(Default::default)
+}
+// shared albums' tiles near the screen, in memory: an album's grid draws
+// from here even with nothing kept on disk
+fn shared_tiles() -> &'static commonty_photos_store::cache::Memory {
+    static T: OnceLock<commonty_photos_store::cache::Memory> = OnceLock::new();
+    T.get_or_init(|| commonty_photos_store::cache::Memory::new(32 << 20))
+}
+
+fn reader_of(boxes: &[BoxStore], ns: &Namespace, storage: &Key) -> RefReader {
+    let prefix = format!("s/{}/{}/{}/ref/{}/", ns.record, ns.service, ns.thing, hex::encode(storage));
+    RefReader::new(*storage, boxes.iter().map(|b| (commonty_storage_net::config::place_id(&b.disk),
+        Arc::new(Prefixed::new(b.store.clone(), prefix.clone())) as Arc<dyn PieceStore>)).collect())
+}
+
+// A preview for the album's readers' phones (docs/design/feed.md,
+// Notify-only key): how many were added, signed with this device's note key
+// and sealed to the album's preview key, made from its current reader key,
+// and stored as `notes/<hash>` on each of its boxes before the change itself,
+// so a phone parked on any of them is woken carrying it. The boxes never open
+// it. The note key's public half goes into the album as `note-keys/<id>`,
+// signed in as this account's like every file, so readers name the author
+// from the album's checked record, never from what a note says. A box that
+// takes no notes yet, or a failure, costs the readers only the preview
+fn note_readers(c: &mut Content<'_>, ns: &Namespace, seed: &[u8; 32], device: &dyn commonty_storage::keys::DeviceKey, count: usize) {
+    use commonty_feed::notify;
+    let prefix = commonty_app_device::feed::shared_prefix(ns);
+    let author = notify::author_secret(&device.sign(notify::AUTHOR_MESSAGE));
+    let Some(author_public) = notify::public(&author) else { return };
+    let key_file = note_key_file(&author_public);
+    if !c.entries().iter().any(|e| e.name == key_file) {
+        if let Err(e) = c.put(&key_file, hex::encode(author_public).as_bytes(), commonty_app_device::device::now()) {
+            eprintln!("photos: the note key not put in the album: {e}");
+            return;
+        }
+    }
+    let secret = notify::preview_secret(seed, &prefix);
+    let Some(public) = notify::public(&secret) else { return };
+    let note = notify::Note::photos_added(u32::try_from(count).unwrap_or(u32::MAX));
+    let Some(sealed) = notify::seal_note(&public, &author, &note) else { return };
+    let name = format!("{prefix}notes/{}", blake3::hash(&sealed).to_hex());
+    let stored = c.boxes().iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
+    if stored == 0 { eprintln!("photos: the album's preview was not stored"); }
+}
+
+// where a member's note key is in an album
+fn note_key_file(public: &commonty_feed::notify::Public) -> String {
+    format!("note-keys/{}", hex::encode(commonty_feed::notify::key_id(public)))
+}
+
+// The album's members' note keys, each with its author's name as the
+// album's checked record says who wrote the file; one whose file does not
+// say its own key is no one's
+fn note_keys(space: &Space<'_, '_>, name_of: &dyn Fn(&Key) -> String) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for n in album::Space::names(space).into_iter().filter(|n| n.starts_with("note-keys/")) {
+        let (Some(by), Ok(bytes)) = (album::Space::author(space, &n), album::Space::get(space, &n)) else { continue };
+        let Ok(text) = String::from_utf8(bytes) else { continue };
+        let Some(public) = hex::decode(text.trim()).ok().and_then(|b| <commonty_feed::notify::Public>::try_from(b).ok()) else { continue };
+        if note_key_file(&public) == n {
+            out.insert(hex::encode(public), name_of(&by));
+        }
+    }
+    out
+}
+
+/// What photos_albums.rs adds to the device (an extension: the device itself is commonty-app-device's)
+pub trait PhotosAlbumsExt {
+    fn shared_cache_get(&self, name: &str) -> Option<Value>;
+    fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String>;
+    fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>;
+    fn photos_shared(&self, action: &Value) -> Result<Value, String>;
+    fn shared_card(&self, v: &Value) -> Value;
+    fn shared_refresh(&self) -> Result<Value, String>;
+    fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String>;
+    fn shared_sync(&self, ns: &Namespace) -> Result<Value, String>;
+    fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>;
+    fn shared_members(&self, ns: &Namespace) -> Result<Value, String>;
+    fn shared_tile_local(&self, album: &str, key: &str) -> Option<Vec<u8>>;
+    fn shared_tile_keep(&self, album: &str, key: &str, bytes: &[u8]);
+    fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String>;
+    fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>;
+    fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String>;
+    #[cfg(not(target_os = "android"))]
+    fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>;
+    fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]);
+}
+
+impl PhotosAlbumsExt for Device {
+    fn shared_cache_get(&self, name: &str) -> Option<Value> {
+        let p = crate::photos::library_of(self).ok()?;
+        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        lib.local(&format!("shared/{name}")).and_then(|b| serde_json::from_slice(&b).ok())
+    }
+    fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String> {
+        let p = crate::photos::library_of(self)?;
+        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        lib.put_local(&format!("shared/{name}"), &serde_json::to_vec(v).map_err(|e| e.to_string())?)
+    }
+
+    // the organisation's record as checked, and this account
+    fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String> {
+        let account = self.account_key()?;
+        let users = self.users()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let record = key_of(&ns.record)?;
+        let chain = users.access_read(&record, &account, &Speak(device.as_ref()))?;
+        Ok((chain.access, account, chain.create.whose))
+    }
+
+    /// The window's shared-album requests (photos.js, Albums and a shared album).
+    fn photos_shared(&self, action: &Value) -> Result<Value, String> {
+        self.photos_unlocked()?;
+        let text = |k: &str| action[k].as_str().unwrap_or_default().to_string();
+        match action["do"].as_str().unwrap_or_default() {
+            // what was last seen, at once
+            "sharedList" => Ok(self.shared_cache_get("albums").unwrap_or_else(|| json!([]))),
+            "sharedOpen" => {
+                let ns = parse(&text("album"))?;
+                Ok(self.shared_cache_get(&format!("a/{}", named(&ns))).unwrap_or(Value::Null))
+            }
+            // read again from the users service and the boxes
+            "sharedRefresh" => self.shared_refresh(),
+            "sharedSync" => self.shared_sync(&parse(&text("album"))?),
+            "sharedNew" => {
+                let record = key_of(&text("org"))?;
+                let name: String = text("name").trim().chars().take(200).collect();
+                if name.is_empty() { return Err("give the album a name".into()); }
+                let mut nonce = [0u8; 32];
+                getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+                let account = self.account_key()?;
+                let users = self.users()?;
+                // the album's thing, made from this account: its name is taken from it
+                let (thing, nonce) = album::make_thing(&account, nonce);
+                let ns = Namespace { record: hex::encode(record), service: "photos".into(), thing: hex::encode(thing) };
+                self.with_shared_device(ns.clone(), true, |c, device| {
+                    let way = Speak(device.as_ref());
+                    let mut space = Space { c, users: &users, account, way: &way };
+                    album::put_name(&mut space, &name, Some(nonce))?;
+                    album::Space::commit(&mut space)
+                })?;
+                let v = self.shared_sync(&ns)?;
+                let mut list = self.shared_cache_get("albums").and_then(|l| l.as_array().cloned()).unwrap_or_default();
+                list.retain(|a| a["album"] != v["album"]);
+                list.insert(0, self.shared_card(&v));
+                self.shared_cache_put("albums", &json!(list))?;
+                Ok(v)
+            }
+            "sharedAdd" | "sharedRemove" => {
+                let ns = parse(&text("album"))?;
+                let ids: Vec<Key> = action["ids"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(commonty_photos_core::fingerprint::parse)).collect()).unwrap_or_default();
+                if action["ids"].as_array().is_none_or(|a| a.is_empty() || a.len() != ids.len() || a.len() > 1000) { return Err("say which photos".into()); }
+                self.shared_change(&ns, action["do"] == "sharedAdd", &ids)?;
+                self.shared_sync(&ns)
+            }
+            "sharedMembers" => self.shared_members(&parse(&text("album"))?),
+            "sharedInvite" | "sharedUninvite" => {
+                let ns = parse(&text("album"))?;
+                let person = text("person");
+                key_of(&person)?;
+                let at = At::Thing("photos".into(), ns.thing.clone());
+                let pin = action["pin"].as_str().map(|p| zeroize::Zeroizing::new(p.to_string()));
+                let change = if action["do"] == "sharedInvite" {
+                    let rung = if text("rung") == "write" { "write" } else { "read" };
+                    Org::Grant { id: ns.record.clone(), who: Who::Person(person), rung: rung.into(), at, pin }
+                } else {
+                    Org::Ungrant { id: ns.record.clone(), who: Who::Person(person), at, pin }
+                };
+                self.org(&change)?;
+                self.shared_members(&ns)
+            }
+            _ => Err("not a Photos request".into()),
+        }
+    }
+
+    // an album as its card in the list
+    fn shared_card(&self, v: &Value) -> Value {
+        json!({ "album": v["album"], "name": v["name"], "org": v["org"], "orgName": v["orgName"],
+            "count": v["entries"].as_array().map_or(0, |e| e.len()), "cover": v["entries"][0]["id"], "coverTile": v["entries"][0]["tile"] })
+    }
+
+    // every album of every organisation this account may read
+    fn shared_refresh(&self) -> Result<Value, String> {
+        let account = self.account_key()?;
+        let users = self.users()?;
+        let device = self.with_client(|c| Ok(c.device_key()))?;
+        let orgs = self.org(&Org::List)?;
+        let mut cards = Vec::new();
+        for o in orgs.as_array().into_iter().flatten().filter(|o| o["error"].is_null()) {
+            let Some(record) = o["id"].as_str().and_then(|r| key_of(r).ok()) else { continue };
+            let found = users.content_namespaces(&record, Service::Photos, &account, &Speak(device.as_ref())).unwrap_or_default();
+            for ns in found {
+                match self.shared_sync(&ns) {
+                    Ok(v) => cards.push(self.shared_card(&v)),
+                    Err(e) => eprintln!("photos: a shared album did not read: {e}"),
+                }
+            }
+        }
+        let list = json!(cards);
+        self.shared_cache_put("albums", &list)?;
+        Ok(list)
+    }
+
+    /// An album the live change feed says changed (feed.rs): read again,
+    /// and its card in the kept list with it
+    fn shared_album_changed(&self, ns: &Namespace) -> Result<(), String> {
+        let v = self.shared_sync(ns)?;
+        let mut list = self.shared_cache_get("albums").and_then(|l| l.as_array().cloned()).unwrap_or_default();
+        if let Some(card) = list.iter_mut().find(|a| a["album"] == v["album"]) {
+            *card = self.shared_card(&v);
+        } else {
+            list.insert(0, self.shared_card(&v));
+        }
+        self.shared_cache_put("albums", &json!(list))
+    }
+
+    // An album read from the boxes: its name, entries and the tiles not yet
+    // kept; kept, and its readers made for the pictures asked for next
+    fn shared_sync(&self, ns: &Namespace) -> Result<Value, String> {
+        let (access, account, whose) = self.shared_access(ns)?;
+        let thing = Where::Thing(Service::Photos, key_of(&ns.thing)?);
+        let st = self.fresh_state()?;
+        let name_of = |k: &Key| if *k == account { "You".to_string() } else { st.username(k).unwrap_or_else(|| hex::encode(&k[..4])) };
+        let org_name = st.username(&whose).unwrap_or_default();
+        let album = named(ns);
+        let token = crate::photos::session_token(self)?;
+        let users = self.users()?;
+        let mut kept_tiles: Vec<(String, Vec<u8>)> = Vec::new();
+        let have = |k: &str| self.shared_tile_local(&album, k).is_some();
+        let thing_key = key_of(&ns.thing)?;
+        let may_manage = |k: &Key| allows(&access, k, &thing, Rung::Manage);
+        let (name, entries, boxes, authors) = self.with_shared_device(ns.clone(), false, |c, device| {
+            let way = Speak(device.as_ref());
+            let space = Space { c, users: &users, account, way: &way };
+            let entries = album::entries(&space);
+            for e in &entries {
+                let Some(h) = &e.tile else { continue };
+                if !have(&tile_key(&e.id, h)) {
+                    if let Some(t) = album::tile(&space, e) { kept_tiles.push((tile_key(&e.id, h), t)); }
+                }
+            }
+            let authors = note_keys(&space, &name_of);
+            Ok((album::name(&space, &thing_key, &may_manage).unwrap_or_else(|| "Album".into()), entries, space.c.boxes().to_vec(), authors))
+        })?;
+        // what a locked phone names in this album's previews (notify.rs)
+        #[cfg(target_os = "android")]
+        {
+            commonty_app_device::notify::set_names(commonty_app_device::feed::shared_prefix(ns), commonty_app_device::notify::Names { name: name.clone(), authors: authors.clone() });
+            let settings = self.settings();
+            commonty_app_device::notify::again(&|s| settings.preview_on(s), &self.feed.readers());
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = &authors;
+        for (k, t) in &kept_tiles { self.shared_tile_keep(&album, k, t); }
+        let v = json!({
+            "album": album, "name": name, "org": ns.record, "orgName": org_name,
+            "canAdd": allows(&access, &account, &thing, Rung::Write),
+            "canManage": allows(&access, &account, &thing, Rung::Manage),
+            "entries": entries.iter().map(|e| entry_view(e, &name_of(&e.by))).collect::<Vec<_>>(),
+        });
+        self.shared_cache_put(&format!("a/{album}"), &v)?;
+        readers().lock().unwrap_or_else(|e| e.into_inner()).insert(album, Readers { token, boxes, entries: entries.into_iter().map(|e| (e.id, e)).collect(), videos: HashMap::new() });
+        Ok(v)
+    }
+
+    // add or take out photos of this account's library
+    fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String> {
+        let lib = crate::photos::library_of(self)?;
+        let account = self.account_key()?;
+        let users = self.users()?;
+        // what is added must be in the library and shown (never a hidden photo)
+        let (items, tiles): (Vec<Item>, HashMap<Key, Vec<u8>>) = {
+            let l = lib.read().unwrap_or_else(|e| e.into_inner());
+            let items: Vec<Item> = if adding {
+                ids.iter().map(|i| l.get(i, false).cloned().ok_or("no such photo")).collect::<Result<_, _>>()?
+            } else { Vec::new() };
+            let tiles = items.iter().filter_map(|i| l.image(&crate::photos::Store(self), Size::Grid2x, &i.id, false).ok().map(|t| (i.id, t))).collect();
+            (items, tiles)
+        };
+        // this account's own photos, as the grant is worked out from them
+        let mine: HashMap<Key, Item> = {
+            let l = lib.read().unwrap_or_else(|e| e.into_inner());
+            l.library().items.values().filter(|i| !i.hidden).map(|i| (i.id, i.clone())).collect()
+        };
+        let library = |id: &Key| mine.get(id).cloned();
+        self.with_shared_client(ns.clone(), true, |c, client, device| {
+            let way = Speak(device.as_ref());
+            // the readers' phones told how many were added, signed by this
+            // device's note key; the reader key the users Worker names now,
+            // as opening the album gave it the feed
+            if let (true, Some(seed)) = (adding && !items.is_empty(), self.feed.reader(&commonty_app_device::feed::shared_prefix(ns))) {
+                note_readers(c, ns, &seed, device.as_ref(), items.len());
+            }
+            let mut space = Space { c, users: &users, account, way: &way };
+            let mut shared_of = |n: &str| client.shared_file(n).map_err(|e| e.to_string());
+            if adding {
+                let refs: Vec<&Item> = items.iter().collect();
+                album::add(&mut space, &library, &refs, &|id| tiles.get(id).cloned(), &mut shared_of)
+            } else {
+                album::remove(&mut space, &library, ids, &mut shared_of)
+            }
+        })?;
+        let album = named(ns);
+        for (id, t) in &tiles { self.shared_tile_keep(&album, &tile_key(id, &blake3::hash(t).to_hex()), t); }
+        Ok(())
+    }
+
+    // who sees the album, and who may be added: from the checked record
+    fn shared_members(&self, ns: &Namespace) -> Result<Value, String> {
+        let (a, me, _) = self.shared_access(ns)?;
+        let thing_key = key_of(&ns.thing)?;
+        let at = Where::Thing(Service::Photos, thing_key);
+        let st = self.fresh_state()?;
+        let name_of = |k: &Key| st.username(k).unwrap_or_else(|| hex::encode(&k[..4]));
+        let mut people: Vec<Key> = a.org.members.iter().map(|m| m.key).collect();
+        for g in &a.grants {
+            if let AWho::Person(p) = g.who { if !people.contains(&p) { people.push(p); } }
+        }
+        let manage = allows(&a, &me, &at, Rung::Manage);
+        let mut members = Vec::new();
+        let mut others = Vec::new();
+        for k in people {
+            let l = rung_level(&a, &k, &at);
+            let invited = a.grants.iter().any(|g| matches!(g.who, AWho::Person(p) if p == k) && g.at == at);
+            if l >= level(Rung::Read) {
+                members.push(json!({ "key": hex::encode(k), "username": name_of(&k), "me": k == me,
+                    "rung": if l >= level(Rung::Write) { "write" } else { "read" },
+                    "invited": invited, "canRemove": manage && invited && k != me }));
+            } else if manage {
+                others.push(json!({ "key": hex::encode(k), "username": name_of(&k) }));
+            }
+        }
+        Ok(json!({ "members": members, "others": others, "canManage": manage }))
+    }
+
+    // a tile held here, by its entry and hash (tile_key): in memory, else
+    // in Photos' recent cache, within the person's cap
+    fn shared_tile_local(&self, album: &str, key: &str) -> Option<Vec<u8>> {
+        let name = format!("photos/sa/t/{album}/{key}");
+        if let Some(t) = shared_tiles().get(&name) { return Some(t.to_vec()); }
+        let p = crate::photos::library_of(self).ok()?;
+        let t = p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&name)?;
+        shared_tiles().put(&name, Arc::new(t.clone()));
+        Some(t)
+    }
+    fn shared_tile_keep(&self, album: &str, key: &str, bytes: &[u8]) {
+        let name = format!("photos/sa/t/{album}/{key}");
+        shared_tiles().put(&name, Arc::new(bytes.to_vec()));
+        self.shared_tile_keep_named(&name, bytes);
+    }
+
+    /// A shared album's picture for the `photo:` scheme: "<album>/t/<id>"
+    /// (its tile) or "<album>/s/<id>" (its screen picture, read from the
+    /// adder's copy through the album's grant), kept once read.
+    fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String> {
+        let mut parts = rest.splitn(3, '/');
+        let (album, kind, id) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        let ns = parse(album)?;
+        let album = named(&ns);
+        if kind == "t" {
+            // "<id>-<hash>", as the entry the window was given names it
+            let (i, h) = id.split_once('-').ok_or("no such picture")?;
+            let ok = commonty_photos_core::fingerprint::parse(i).is_some() && h.len() == 16 && h.bytes().all(|c| c.is_ascii_hexdigit());
+            if !ok { return Err("no such picture".into()); }
+            if let Some(t) = self.shared_tile_local(&album, id) { return Ok(t); }
+            // let go since (the recent cache's cap): the album read again
+            self.shared_sync(&ns)?;
+            return self.shared_tile_local(&album, id).ok_or_else(|| "no such picture".into());
+        }
+        let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
+        match kind {
+            "s" | "o" => {
+                let local = format!("photos/sa/{kind}/{album}/{}", hex::encode(id));
+                if kind == "s" {
+                    if let Some(p) = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&local)) { return Ok(p); }
+                }
+                let (e, boxes) = self.shared_entry(&ns, &id)?;
+                let bytes = album::read(&e, if kind == "s" { Which::Screen } else { Which::Original }, &reader_of(&boxes, &ns, &e.storage))?;
+                if kind == "s" { self.shared_tile_keep_named(&local, &bytes); }
+                Ok(bytes)
+            }
+            _ => Err("no such picture".into()),
+        }
+    }
+    // an entry of an album being read, and the boxes it reads from: read
+    // again first when this opening has not read the album yet
+    fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String> {
+        let album = named(ns);
+        let token = crate::photos::session_token(self)?;
+        let fresh = readers().lock().unwrap_or_else(|e| e.into_inner()).get(&album).is_some_and(|r| r.token == token && r.entries.contains_key(id));
+        if !fresh { self.shared_sync(ns)?; }
+        let all = readers().lock().unwrap_or_else(|e| e.into_inner());
+        let r = all.get(&album).ok_or("no such picture")?;
+        Ok((r.entries.get(id).cloned().ok_or("no such picture")?, r.boxes.clone()))
+    }
+
+    /// Part of a shared album's video for the `photo:` scheme:
+    /// "<album>/m/<id>", read from its adder's copy through the album's grant,
+    /// only the chunks covering the range (photos.md, Browsing). Its opening
+    /// seconds are read once and kept on this device, sealed, like a
+    /// library video's.
+    fn shared_video(&self, rest: &str, start: u64, len: u64) -> Result<crate::photos::Played, String> {
+        let mut parts = rest.splitn(3, '/');
+        let (album, kind, id) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        if kind != "m" { return Err("no such video".into()); }
+        let ns = parse(album)?;
+        let album = named(&ns);
+        let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such video")?;
+        let (e, boxes) = self.shared_entry(&ns, &id)?;
+        let reader = reader_of(&boxes, &ns, &e.storage);
+        let known = readers().lock().unwrap_or_else(|e| e.into_inner()).get(&album).and_then(|r| r.videos.get(&id).cloned());
+        let (video, head) = match known {
+            Some(v) => v,
+            None => {
+                let video = album::video(&e, &reader)?;
+                let local = format!("photos/sa/m/{album}/{}", hex::encode(id));
+                let opening = commonty_photos_store::library::head_len(video.total, u64::from(e.duration_ms));
+                let kept = crate::photos::library_of(self).ok().and_then(|p| p.read().unwrap_or_else(|e| e.into_inner()).recent_get(&local))
+                    .filter(|h| h.len() as u64 == opening);
+                let head = match kept {
+                    Some(h) => h,
+                    None => {
+                        let mut h = Vec::with_capacity(opening as usize);
+                        while (h.len() as u64) < opening {
+                            let part = video.range(&reader, h.len() as u64, opening - h.len() as u64)?;
+                            if part.is_empty() { return Err("a damaged shared video".into()); }
+                            h.extend_from_slice(&part);
+                        }
+                        self.shared_tile_keep_named(&local, &h);
+                        h
+                    }
+                };
+                let v = (video, Arc::new(head));
+                if let Some(r) = readers().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&album) { r.videos.insert(id, v.clone()); }
+                v
+            }
+        };
+        if start >= video.total { return Err("past the video's end".into()); }
+        let bytes = match usize::try_from(start).ok().filter(|s| *s < head.len()) {
+            Some(s) => head[s..usize::try_from(start.saturating_add(len)).unwrap_or(usize::MAX).min(head.len())].to_vec(),
+            None => video.range(&reader, start, len)?,
+        };
+        if bytes.is_empty() { return Err("nothing there".into()); }
+        Ok(crate::photos::Played { bytes, start, total: video.total })
+    }
+
+    /// A shared album's original, as its adder took it (a video this window
+    /// cannot play, saved where the person picks): its name and bytes.
+    #[cfg(not(target_os = "android"))]
+    fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String> {
+        self.photos_unlocked()?;
+        let ns = parse(album)?;
+        let id = commonty_photos_core::fingerprint::parse(id).ok_or("no such picture")?;
+        let (e, boxes) = self.shared_entry(&ns, &id)?;
+        let bytes = album::read(&e, Which::Original, &reader_of(&boxes, &ns, &e.storage))?;
+        Ok((format!("{}.{}", hex::encode(&id[..6]), extension(&bytes)), bytes))
+    }
+
+    // kept in Photos' recent cache, within the person's cap
+    fn shared_tile_keep_named(&self, name: &str, bytes: &[u8]) {
+        if let Ok(p) = crate::photos::library_of(self) {
+            p.read().unwrap_or_else(|e| e.into_inner()).recent_put(name, bytes);
+        }
+    }
+}
+
+// a saved original's extension, from its first bytes
+#[cfg(not(target_os = "android"))]
+fn extension(b: &[u8]) -> &'static str {
+    use commonty_photos_core::kept::{sniff, Kind};
+    match sniff(b) {
+        Kind::Jpeg => "jpg",
+        Kind::Png => "png",
+        Kind::Heic => "heic",
+        Kind::Webp => "webp",
+        Kind::Gif => "gif",
+        Kind::RawTiff => "tif",
+        Kind::Cr3 => "cr3",
+        Kind::Raf => "raf",
+        Kind::Video if b.get(8..12) == Some(b"qt  ") => "mov",
+        Kind::Video if b.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => "mkv",
+        Kind::Video if b.starts_with(b"RIFF") => "avi",
+        Kind::Video => "mp4",
+        Kind::Other => "bin",
+    }
+}
+
+/// Forget every album's readers (a lock: none of them reads now).
+pub fn forget() {
+    readers().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
