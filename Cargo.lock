@@ -2055,6 +2055,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-git-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
 name = "commonty-git-testing"
 version = "0.1.0"
 dependencies = [
@@ -2156,6 +2163,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-monty-docs"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty",
+ "commonty-monty-api",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "commonty-monty-w5"
 version = "0.1.0"
 dependencies = [
@@ -2163,6 +2183,20 @@ dependencies = [
  "commonty-movies-core",
  "commonty-photos-core",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-monty-w8"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
+name = "commonty-monty-w9"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
 ]
 
 [[package]]
@@ -2254,6 +2288,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-pages-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+]
+
+[[package]]
 name = "commonty-photos-codecs"
 version = "0.1.0"
 dependencies = [
@@ -2322,6 +2363,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-projects-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
 ]
 
 [[package]]

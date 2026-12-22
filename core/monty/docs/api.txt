@@ -1,7 +1,11 @@
 # commonty-monty-docs: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod answer
+crate: pub mod ask
 crate: pub mod bundle
 crate: pub mod chunk
+crate: pub mod coverage
 crate: pub mod eval
+crate: pub mod help
 crate: pub mod index
 crate: pub mod keyword
 crate: pub mod page
@@ -12,6 +16,33 @@ crate: pub use bundle::
 crate: pub use index::
 crate: pub use passage::
 crate: pub use vector::
+crate::answer: #[derive(Debug, Clone, PartialEq)] pub enum Plan
+crate::answer: #[derive(Debug, Clone, PartialEq)] pub enum Plan :: Answer { blocks: String, sources: Vec<Source>, show_me: Option<String>, quick: Option<(String, Source)>}
+crate::answer: #[derive(Debug, Clone, PartialEq)] pub enum Plan :: NotFound
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Finished
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Finished :: pub cited: Vec<Source>
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Finished :: pub text: String
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub chunk_id: String
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub label: String
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub place: String
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub url: String
+crate::answer: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Source :: pub version: String
+crate::answer: pub fn check_cited<'a>(sources: &'a[Source], cited: &[String]) -> Result<Vec<&'a Source>, String>
+crate::answer: pub fn cited_ids(text: &str) -> Vec<String>
+crate::answer: pub fn finish(sources: &[Source], answer: &str) -> Result<Finished, String>
+crate::answer: pub fn hand_task(question: &str, blocks: &str) -> String
+crate::answer: pub fn not_found_text() -> &'static str
+crate::answer: pub fn plan(res: &SearchResult, quick_max: usize) -> Plan
+crate::ask: #[derive(Debug, Clone, PartialEq)] pub enum Outcome
+crate::ask: #[derive(Debug, Clone, PartialEq)] pub enum Outcome :: Answer { text: String, cited: Vec<Source>, show_me: Option<String> }
+crate::ask: #[derive(Debug, Clone, PartialEq)] pub enum Outcome :: DontKnow(&'static str)
+crate::ask: #[derive(Debug, Clone, PartialEq)] pub enum Outcome :: Failed(String)
+crate::ask: #[derive(Debug, Clone, PartialEq)] pub enum Outcome :: Said { text: String, source: Source }
+crate::ask: pub fn answer(index: &DocsIndex, embedder: &dyn Embedder, model: &dyn Generate, question: &str, max_question: usize, quick_max: usize, tries: usize) -> Outcome
+crate::ask: pub fn clean_question(q: &str, max_question: usize) -> Option<String>
+crate::ask: pub trait Generate
+crate::ask: pub trait Generate :: fn run(&self, task: &str) -> Result<String, String>
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Bundle
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Bundle :: pub chunks: Vec<Chunk>
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Bundle :: pub format: u32
@@ -19,6 +50,7 @@ crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Bundle :: pub pages: Vec<PageInfo>
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Bundle :: pub version: String
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PageInfo
+crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PageInfo :: pub covers: Vec<String>
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PageInfo :: pub description: String
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PageInfo :: pub id: String
 crate::bundle: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct PageInfo :: pub routine: Option<String>
@@ -29,6 +61,7 @@ crate::bundle: #[derive(Debug, PartialEq, Eq)] pub enum BundleError :: Duplicate
 crate::bundle: #[derive(Debug, PartialEq, Eq)] pub enum BundleError :: Format(String)
 crate::bundle: #[derive(Debug, PartialEq, Eq)] pub enum BundleError :: Hash
 crate::bundle: #[derive(Debug, PartialEq, Eq)] pub enum BundleError :: Io(String)
+crate::bundle: #[derive(Debug, PartialEq, Eq)] pub enum BundleError :: ReservedPage(String)
 crate::bundle: impl Bundle
 crate::bundle: impl Bundle :: pub fn build(root: &Path, version: &str, max_chunk_bytes: usize) -> Result<Bundle, BundleError>
 crate::bundle: impl Bundle :: pub fn from_bytes(bytes: &[u8]) -> Result<Bundle, BundleError>
@@ -47,6 +80,11 @@ crate::chunk: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::chunk: pub fn chunk_page(page: &Page, max_bytes: usize) -> Vec<Chunk>
 crate::chunk: pub fn plain(t: &str) -> String
 crate::chunk: pub fn slug(title: &str) -> String
+crate::coverage: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Gap
+crate::coverage: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Gap :: Stale { page: String, id: String }
+crate::coverage: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Gap :: Undocumented { id: String }
+crate::coverage: impl std::fmt::Display for Gap
+crate::coverage: pub fn check(bundle: &Bundle, manifests: &[Manifest], required_place_prefixes: &[&str]) -> Vec<Gap>
 crate::eval: #[derive(Debug, Clone, Deserialize)] pub struct Case
 crate::eval: #[derive(Debug, Clone, Deserialize)] pub struct Case :: pub facts: Vec<String>
 crate::eval: #[derive(Debug, Clone, Deserialize)] pub struct Case :: pub id: String
@@ -77,6 +115,13 @@ crate::eval: impl Report :: pub fn passes(&self, g: &Gate) -> bool
 crate::eval: impl Report :: pub fn recall(&self) -> f32
 crate::eval: impl Report :: pub fn unknown(&self) -> f32
 crate::eval: pub fn score(index: &DocsIndex, embedder: &dyn Embedder, cases: &[Case], with_semantic: bool) -> Report
+crate::help: impl MontyApp for HelpApp<'_>
+crate::help: pub const APP: &str
+crate::help: pub const SEARCH_REQUEST: &str
+crate::help: pub fn place_id(page: &str) -> String
+crate::help: pub fn requests() -> RequestSet
+crate::help: pub struct HelpApp<'a>
+crate::help: pub struct HelpApp<'a> :: pub bundle: &'a Bundle
 crate::index: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct DocsSettings
 crate::index: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct DocsSettings :: pub budget_bytes: usize
 crate::index: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct DocsSettings :: pub candidates: usize
@@ -105,6 +150,7 @@ crate::keyword: pub fn tokens(text: &str) -> Vec<String>
 crate::keyword: pub struct Keyword
 crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page
 crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub body: String
+crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub covers: Vec<String>
 crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub description: String
 crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub id: String
 crate::page: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Page :: pub routine: Option<String>

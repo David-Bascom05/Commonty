@@ -443,6 +443,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-git-monty" = rec {
+      packageId = "commonty-git-monty";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-git-monty";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-git-testing" = rec {
       packageId = "commonty-git-testing";
       build = internal.buildRustCrateWithFeatures {
@@ -523,10 +533,40 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-monty-docs" = rec {
+      packageId = "commonty-monty-docs";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty-docs";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-monty-w5" = rec {
       packageId = "commonty-monty-w5";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-monty-w5";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-monty-w8" = rec {
+      packageId = "commonty-monty-w8";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty-w8";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-monty-w9" = rec {
+      packageId = "commonty-monty-w9";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty-w9";
       };
 
       # Debug support which might change between releases.
@@ -583,6 +623,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-pages-monty" = rec {
+      packageId = "commonty-pages-monty";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-pages-monty";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-photos-codecs" = rec {
       packageId = "commonty-photos-codecs";
       build = internal.buildRustCrateWithFeatures {
@@ -627,6 +677,16 @@ rec {
       packageId = "commonty-photos-store";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-photos-store";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-projects-monty" = rec {
+      packageId = "commonty-projects-monty";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-projects-monty";
       };
 
       # Debug support which might change between releases.
@@ -7815,6 +7875,20 @@ rec {
         ];
 
       };
+      "commonty-git-monty" = rec {
+        crateName = "commonty-git-monty";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/git/monty; };
+        libName = "commonty_git_monty";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+        ];
+
+      };
       "commonty-git-testing" = rec {
         crateName = "commonty-git-testing";
         version = "0.1.0";
@@ -8160,6 +8234,54 @@ rec {
         ];
 
       };
+      "commonty-monty-docs" = rec {
+        crateName = "commonty-monty-docs";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-monty-docs-bundle";
+            path = "src/bin/commonty-monty-docs-bundle.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/monty/docs; };
+        libName = "commonty_monty_docs";
+        dependencies = [
+          {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
+          }
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
       "commonty-monty-w5" = rec {
         crateName = "commonty-monty-w5";
         version = "0.1.0";
@@ -8182,6 +8304,41 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-monty-w8" = rec {
+        crateName = "commonty-monty-w8";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "w8-eval";
+            path = "src/bin/w8-eval.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/monty/w8; };
+        libName = "commonty_monty_w8";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+        ];
+
+      };
+      "commonty-monty-w9" = rec {
+        crateName = "commonty-monty-w9";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/monty/w9; };
+        libName = "commonty_monty_w9";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
           }
         ];
 
@@ -8519,6 +8676,20 @@ rec {
         ];
 
       };
+      "commonty-pages-monty" = rec {
+        crateName = "commonty-pages-monty";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/pages/monty; };
+        libName = "commonty_pages_monty";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+        ];
+
+      };
       "commonty-photos-codecs" = rec {
         crateName = "commonty-photos-codecs";
         version = "0.1.0";
@@ -8756,6 +8927,20 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-projects-monty" = rec {
+        crateName = "commonty-projects-monty";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/projects/monty; };
+        libName = "commonty_projects_monty";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
           }
         ];
 
