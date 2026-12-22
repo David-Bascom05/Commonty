@@ -43,8 +43,19 @@ pub fn manifest() -> Manifest {
             place("mail.aliases", "Aliases", "The mail addresses that reach this account, and turning each on or off", &["aliases", "addresses"], vec![]),
             place("mail.message", "A message", "One message, opened", &[], vec![param("message", Param::Item("mail"))]),
         ],
-        routines: vec![Routine {
-            id: "mail.tour",
+        routines: vec![
+            Routine {
+                id: "mail.where-compose",
+                title: "Where to write mail",
+                description: "Point at the button that starts a new mail",
+                steps: vec![
+                    Step::Go("mail.inbox"),
+                    Step::Point { control: "mail.compose-button", text: "This is the button to write a new mail." },
+                    Step::End,
+                ],
+            },
+            Routine {
+                id: "mail.tour",
             title: "Tour of Mail",
             description: "A short tour of the inbox, the filters and writing mail",
             steps: vec![
@@ -54,7 +65,8 @@ pub fn manifest() -> Manifest {
                 Step::Point { control: "mail.compose-button", text: "Write a new mail here." },
                 Step::End,
             ],
-        }],
+            },
+        ],
         controls: vec![
             Control { id: "mail.filters", place: "mail.inbox", label: "Filters" },
             Control { id: "mail.compose-button", place: "mail.inbox", label: "Write" },
