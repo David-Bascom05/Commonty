@@ -360,6 +360,55 @@ the listing are handed in.
 - In a space each file's rename is a call of its own, as its store commits
   file by file.
 
+### Identity, and waiting: the plan (not built)
+
+The failures behind it, the seeds and how to run them are in
+`docs/internal/drive-stage-plan.md`.
+
+The stage works out which file is which from names, which version a person
+saw from the newest listing, and now and then from equal bytes. Those three
+guesses are behind half of the simulator's failures. In this order:
+
+1. Identity. The stage gives each file a number when it first meets it.
+   Names, a conflict copy's too, versions and open handles point to it. It
+   records the version the person last saw or opened: only that one may be
+   replaced or deleted. Equal bytes decide nothing. A sealed save carries
+   its file's number. Where identity is lost the answer is a new file, the
+   old one kept.
+2. The listing says what became of a version the stage holds (saved over by,
+   renamed to, deleted), from the parents storage already records. It stays
+   on the device: boxes and Workers learn nothing new. A space keeps no
+   history: there an unclear case is a new file.
+3. Assertions in the stage, on in the simulator: a file is in one place; a
+   deletion names a version that was seen and that no waiting change needs;
+   nothing lands on a version not seen; every new byte is stored, staged or
+   replaced by someone who saw it; a refused step changes nothing.
+4. A quit, as a person sees it. A file they had saved is there with its new
+   bytes. A rename or deletion that had not been sent is undone: the file is
+   where it was, and they do it again. One that had been sent and not
+   answered is asked about at the next start, never forgotten, and shows as
+   it turned out.
+5. Then waiting. Today nothing holds back a call the service refused. The
+   plan stays due, so the worker makes it again at its next turn: every 2 s
+   on Linux, and at once in the shared worker (files-drive-2 `worker.rs`),
+   where `take` ends every commit by waking the worker.
+   - The stage, not the worker, says when a change is due next. Each file
+     waits longer after each refusal, seconds to minutes, with a random part
+     handed in as the time is. A success or a change of network starts it
+     over. Waking the worker never makes a waiting change due.
+   - One limit for the drive's calls, whatever the number of files. Reading
+     what changed after a commit counts too.
+   - `StoreError::Later` carries how long the service asked for. Today the
+     answer is text by the time the drive has it, and the accounts Worker's
+     "busy: try again" names no time. Both change. A wait asked for is never
+     cut short, by a change of network either.
+   - The simulator gets a service that refuses, with and without a time, and
+     a budget of requests a simulated hour for the whole drive. Over it is a
+     failure like a lost file.
+   - The Files screen shows a file waiting to upload as a row with that word.
+     Today rows come from what is stored only, so a first file shows as "No
+     files yet" though the window has been told it waits.
+
 ### From other devices to the folder
 
 - A feed signal with the files topic (feed.md) makes the app sync what
