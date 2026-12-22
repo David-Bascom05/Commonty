@@ -94,6 +94,10 @@ pub struct Ready {
     /// the next is ready so that jobs which took it still find it
     #[serde(default)]
     pub previous: bool,
+    /// the engines it boots on (`crate::vm::Image::engines`), as its build
+    /// says: an image built before Cloud Hypervisor names none, so QEMU
+    #[serde(default = "commonty_vmm::qemu_only")]
+    pub engines: Vec<commonty_vmm::Engine>,
 }
 
 pub type Catalog = std::collections::BTreeMap<String, Ready>;
@@ -126,6 +130,7 @@ pub fn load_config(path: &Path) -> Result<Config, String> {
             virtual_size: r.virtual_size,
             name: Some(r.name),
             previous: r.previous,
+            engines: r.engines,
         });
     }
     if let Ok(text) = std::fs::read_to_string(dir.join("target-key")) {

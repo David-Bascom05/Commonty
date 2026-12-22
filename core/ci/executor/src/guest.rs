@@ -496,6 +496,102 @@ pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<O
 }
 
 /// The Windows guest's side of the job's disks (vm.rs, `launch_windows`):
+/// A Linux guest on Cloud Hypervisor (vm.rs, launch_ch): its request on
+/// the disk named `REQUEST_SERIAL` (one `WINDOWS_REQUEST` sector giving its
+/// length, then the request), its source on `SOURCE_SERIAL`'s, and its
+/// result over vsock to the host. Absent the request disk, the guest is on
+/// QEMU (fw_cfg and virtio-serial)
+#[cfg(target_os = "linux")]
+pub mod cloud_hypervisor {
+    use crate::vm::{REQUEST_SERIAL, RESULT_PORT, SECTOR, SOURCE_SERIAL, WINDOWS_REQUEST};
+    use std::{
+        fs::File,
+        io::Read,
+        os::fd::{FromRawFd, OwnedFd},
+        path::PathBuf,
+    };
+
+    pub fn request_disk() -> PathBuf {
+        PathBuf::from(format!("/dev/disk/by-id/virtio-{REQUEST_SERIAL}"))
+    }
+
+    pub fn source_disk() -> PathBuf {
+        PathBuf::from(format!("/dev/disk/by-id/virtio-{SOURCE_SERIAL}"))
+    }
+
+    /// The request, at most `cap` bytes, from a disk starting with its sector
+    pub fn read_request(from: impl Read, cap: u64) -> Result<Vec<u8>, String> {
+        let mut from = from.take(SECTOR + cap);
+        let mut head = [0u8; SECTOR as usize];
+        from.read_exact(&mut head).map_err(|e| format!("the request disk: {e}"))?;
+        if &head[..8] != WINDOWS_REQUEST {
+            return Err("the request disk is not one".into());
+        }
+        let length = u64::from_le_bytes(head[8..16].try_into().unwrap());
+        if length == 0 || length > cap {
+            return Err("the request is empty or too large".into());
+        }
+        let mut request = vec![0u8; length as usize];
+        from.read_exact(&mut request).map_err(|e| format!("the request disk: {e}"))?;
+        Ok(request)
+    }
+
+    /// A stream to the host's vsock port `RESULT_PORT` (CID 2)
+    pub fn result_channel() -> Result<File, String> {
+        #[repr(C)]
+        struct SockaddrVm {
+            family: libc::sa_family_t,
+            reserved: u16,
+            port: u32,
+            cid: u32,
+            flags: u8,
+            zero: [u8; 3],
+        }
+        // SAFETY: a plain socket call; the descriptor is owned at once
+        let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+        if fd < 0 {
+            return Err(format!("vsock: {}", std::io::Error::last_os_error()));
+        }
+        // SAFETY: fd is a fresh descriptor of ours
+        let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+        let address = SockaddrVm { family: libc::AF_VSOCK as _, reserved: 0, port: RESULT_PORT, cid: 2, flags: 0, zero: [0; 3] };
+        // SAFETY: address is a valid sockaddr_vm of the size given
+        let r = unsafe {
+            libc::connect(
+                std::os::fd::AsRawFd::as_raw_fd(&fd),
+                &address as *const SockaddrVm as *const libc::sockaddr,
+                std::mem::size_of::<SockaddrVm>() as libc::socklen_t,
+            )
+        };
+        if r != 0 {
+            return Err(format!("the result channel: {}", std::io::Error::last_os_error()));
+        }
+        Ok(File::from(fd))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_request_is_read_by_its_sector() {
+            let request = br#"{"x":1}"#;
+            let mut disk = vec![0u8; 512];
+            disk[..8].copy_from_slice(WINDOWS_REQUEST);
+            disk[8..16].copy_from_slice(&(request.len() as u64).to_le_bytes());
+            disk.extend_from_slice(request);
+            disk.resize(4096, 0);
+            assert_eq!(read_request(&disk[..], 1 << 20).unwrap(), request);
+            // too large for its cap, or not a request disk at all
+            assert!(read_request(&disk[..], 3).is_err());
+            let mut other = disk.clone();
+            other[0] = b'X';
+            assert!(read_request(&other[..], 1 << 20).is_err());
+            assert!(read_request(&disk[..100], 1 << 20).is_err());
+        }
+    }
+}
+
 /// raw disks found by their first sector, read and written in whole
 /// sectors as Windows requires of a physical drive
 #[cfg(windows)]

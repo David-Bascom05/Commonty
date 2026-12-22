@@ -169,17 +169,27 @@ fn run() -> Result<(), String> {
         [command] if command == "guest" => {
             let tools: engine::Tools =
                 adapter::read_json(Path::new("/etc/commonty-ci/guest.json"))?;
-            let request: guest::Request = adapter::read_json(Path::new(
-                "/sys/firmware/qemu_fw_cfg/by_name/opt/commonty/ci-request/raw",
-            ))?;
-            let wire = std::fs::OpenOptions::new()
-                .write(true)
-                .open("/dev/virtio-ports/org.commonty.ci.result")
-                .map_err(|e| e.to_string())?;
+            // on Cloud Hypervisor: the request on a disk, the result on vsock;
+            // on QEMU: fw_cfg and a virtio-serial port
+            use commonty_ci_executor::guest::cloud_hypervisor as ch;
+            let (request, wire, source): (guest::Request, std::fs::File, std::path::PathBuf) = if ch::request_disk().exists() {
+                let disk = std::fs::File::open(ch::request_disk()).map_err(|e| e.to_string())?;
+                let request = serde_json::from_slice(&ch::read_request(disk, 64 << 20)?).map_err(|e| e.to_string())?;
+                (request, ch::result_channel()?, ch::source_disk())
+            } else {
+                let request = adapter::read_json(Path::new(
+                    "/sys/firmware/qemu_fw_cfg/by_name/opt/commonty/ci-request/raw",
+                ))?;
+                let wire = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/virtio-ports/org.commonty.ci.result")
+                    .map_err(|e| e.to_string())?;
+                (request, wire, "/dev/vdb".into())
+            };
             guest::execute(
                 &request,
                 &tools,
-                Path::new("/dev/vdb"),
+                &source,
                 Path::new("/var/lib/commonty-ci"),
                 wire,
             )

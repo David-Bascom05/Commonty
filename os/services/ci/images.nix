@@ -221,17 +221,22 @@ let
         [ -s "$cache" ] || sha256sum "$file" | cut -d' ' -f1 > "$cache"
         hash=$(cat "$cache")
         vsize=$(qemu-img info --output=json "$file" | jq '."virtual-size"')
+        # the engines it boots on, as its build says; QEMU alone otherwise
+        engines='["qemu"]'
+        if [ -f "$new/engines.json" ] && jq -e 'type == "array" and all(. == "qemu" or . == "cloud-hypervisor")' "$new/engines.json" >/dev/null; then
+          engines=$(jq -c . "$new/engines.json")
+        fi
         oldfile=""
         [ -n "$old" ] && oldfile=$(find -L "$old" -name '*.qcow2' | head -1)
         # the new one answers for the name; the one before stays, marked
         # previous, until the next is ready, so jobs that took it find it
         jq --arg h "$hash" --arg n "$name" --arg p "$file" --argjson v "$vsize" --arg old "$oldfile" \
-           --arg rev "$rev" --arg a "checks.${system}.$attribute" --argjson g "$pinned" '
+           --arg rev "$rev" --arg a "checks.${system}.$attribute" --argjson g "$pinned" --argjson e "$engines" '
           with_entries(select(.value.name != $n or ($old != "" and .value.path == $old)))
           | map_values(if .name == $n then .previous = true else . end)
           + {($h): {
             name: $n, path: $p, os: "Linux", architecture: "X86_64", virtual_size: $v,
-            source: {built: {revision: $rev, attribute: $a}}, guest_protocol: $g, previous: false}}' \
+            source: {built: {revision: $rev, attribute: $a}}, guest_protocol: $g, previous: false, engines: $e}}' \
           "$catalog" > "$catalog.new"
         put
         echo "$name: ready, $hash"

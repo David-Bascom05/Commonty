@@ -16,12 +16,20 @@ in {
   };
   config = {
   system.stateVersion = "26.05";
+  # BIOS (QEMU's SeaBIOS) and UEFI (Cloud Hypervisor's firmware) both boot
+  # it: a hybrid disk (image.nix), GRUB on both, no menu wait
   boot.loader.grub.enable = true;
   boot.loader.grub.device = "/dev/vda";
+  boot.loader.grub.efiSupport = true;
+  boot.loader.grub.efiInstallAsRemovable = true;
+  boot.loader.timeout = 0;
   boot.initrd.availableKernelModules = [ "virtio_pci" "virtio_blk" "virtio_console" ];
-  boot.kernelModules = [ "qemu_fw_cfg" ];
+  # QEMU hands the request on fw_cfg; Cloud Hypervisor on a disk and the
+  # result on vsock (docs/design/ci.md, VM engines)
+  boot.kernelModules = [ "qemu_fw_cfg" "vmw_vsock_virtio_transport" ];
   boot.growPartition = true;
   fileSystems."/" = { device = "/dev/disk/by-label/nixos"; fsType = "ext4"; autoResize = true; };
+  fileSystems."/boot" = { device = "/dev/disk/by-label/ESP"; fsType = "vfat"; options = [ "umask=0077" ]; };
   swapDevices = [ ];
   networking.hostName = "ci-guest";
   networking.useDHCP = true;
