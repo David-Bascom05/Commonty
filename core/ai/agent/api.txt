@@ -13,6 +13,7 @@ crate: pub mod command
 crate: pub mod filetools
 crate: pub mod folder
 crate: pub mod net
+crate: pub mod runtool
 crate: pub struct Session<'a>
 crate: pub struct Session<'a> :: pub max_turns: usize
 crate: pub struct Session<'a> :: pub member: &'a Rules
@@ -55,3 +56,14 @@ crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotHttps
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Port
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Userinfo
 crate::net: pub fn domain(url: &str) -> Result<Resource, Refused>
+crate::runtool: impl<S: Sandbox> Tools for RunTools<S>
+crate::runtool: pub const MAX_COMMAND: usize
+crate::runtool: pub const MAX_OUTPUT: usize
+crate::runtool: pub fn bound(mut s: String) -> String
+crate::runtool: pub struct Outcome
+crate::runtool: pub struct Outcome :: pub code: i32
+crate::runtool: pub struct Outcome :: pub output: String
+crate::runtool: pub struct RunTools<S: Sandbox>
+crate::runtool: pub struct RunTools<S: Sandbox> :: pub sandbox: S
+crate::runtool: pub trait Sandbox
+crate::runtool: pub trait Sandbox :: fn exec(&mut self, command: &str) -> Result<Outcome, String>
