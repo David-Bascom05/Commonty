@@ -127,7 +127,9 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    fn collect(rate: u32, channels: usize) -> (Feed<impl FnMut(&[f32])>, Arc<Mutex<Vec<f32>>>, Arc<AtomicU32>) {
+    type Heard = Arc<Mutex<Vec<f32>>>;
+
+    fn collect(rate: u32, channels: usize) -> (Feed<impl FnMut(&[f32])>, Heard, Arc<AtomicU32>) {
         let got = Arc::new(Mutex::new(Vec::new()));
         let level = Arc::new(AtomicU32::new(0));
         let g = got.clone();
