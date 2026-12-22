@@ -102,6 +102,14 @@ class Workflows(unittest.TestCase):
         self.assertIn("python3 -m unittest discover -s .github/tests -p 'test_*.py'", changes)
         self.assertIn("bash tests/ci/queue.sh", changes)
 
+    def test_what_a_dispatch_by_hand_asks_for_is_not_asked_of_the_queue(self):
+        # the queue dispatches too, with a base: storage's readiness step,
+        # made to fail while gaps are declared, took #363 out (2026-12-22)
+        for name in ("app", "os", "proofs", "deps", "storage", "vm"):
+            for line in (WORKFLOWS / f"{name}.yml").read_text().splitlines():
+                if re.match(r"\s*(- )?if:.*workflow_dispatch", line):
+                    self.assertIn("inputs.base", line, f"{name}.yml: {line.strip()}")
+
     def test_a_vm_test_is_never_advisory_retried_or_skipped(self):
         for name in ["check.yml", "vm.yml"]:
             text = (WORKFLOWS / name).read_text()
