@@ -35,8 +35,9 @@ class Workflows(unittest.TestCase):
         vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
         self.assertIn("runs-on: ubuntu-24.04", vm)
         self.assertIn("fail-fast: false", vm)
-        # a bounded share of the account's runners, so other runs are not starved
-        self.assertIn("max-parallel: 3", vm)
+        # a bounded share of the account's twenty jobs, so the queue's other
+        # workflows and main's are not starved
+        self.assertIn("max-parallel: 10", vm)
         self.assertIn("max-parallel: 1", jobs((WORKFLOWS / "vm.yml").read_text())["vm-windows"])
         self.assertRegex(vm, r"\n    timeout-minutes: (\d+|\$\{\{ .* \d+ \|\| \d+ \}\})\n")
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.checks) }}", vm)
@@ -67,7 +68,7 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
         # the same machine, KVM and steps as the gating job
-        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n      # .*|\n      max-parallel: .*|\n        check: .*", "", j.split("\n", 1)[1])
+        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    needs: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n      # .*|\n      max-parallel: .*|\n        check: .*", "", "\n" + j.split("\n", 1)[1])
         # never on the queue's runs, which wait for the whole run
         self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}", js["vm-windows"])
         self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
@@ -117,6 +118,15 @@ class Workflows(unittest.TestCase):
             if name == "vm.yml":
                 self.assertIn("continue-on-error: true", jobs(text)["vm-windows"])
                 text = text.replace(jobs(text)["vm-windows"], "")
+                # main alone, on a tree the queue's own run passed, does not
+                # run the matrix again (.github/proven.py): the one place a
+                # VM test result is not this run's own
+                proven = '          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$VM" = skipped ]; then\n'
+                self.assertEqual(text.count(proven), 1)
+                self.assertIn("    if: needs.changes.outputs.proven != 'true'\n", jobs(text)["vm"])
+                self.assertIn("            proven=$(python3 .github/proven.py \"$tree\" vm vm)\n", jobs(text)["changes"])
+                self.assertIn('          if [ "$MAIN" = true ]; then\n', jobs(text)["changes"])
+                text = text.replace(proven, "")
             text = text.lower()
             for word in ["advisory", "inconclusive", "retry", "continue-on-error", "--keep-going", "skip"]:
                 self.assertNotIn(word, text, name)
