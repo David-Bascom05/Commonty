@@ -63,7 +63,7 @@ fn the_real_client_does_as_the_index_does() {
         let files = o.story.iter().find_map(|l| l.strip_prefix("at the end: ")).map(|l| l.split(", ").count());
         (o.kind(), files)
     };
-    for range in gate_seeds(10) {
+    for range in gate_seeds(40) {
         for seed in range {
             assert_eq!(end(&fast, seed), end(&real, seed), "SIM_SEED={seed}");
         }

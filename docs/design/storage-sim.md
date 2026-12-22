@@ -284,6 +284,33 @@ pairing found no refused command, lost version or disagreement.
 share a name** (`tests/twins.rs`). Only one opens by it; the other's content
 is reachable through history alone.
 
+## Uploads get slower with history (main, not released)
+
+The same saves of 1,000-byte files to directory boxes, one flush each, on
+tmpfs:
+
+| saves | main | v0.46 | app-v0.12 |
+| ----- | ---- | ----- | --------- |
+| 100 | 22 ms | 1.1 ms | 1.0 ms |
+| 400 | 65 ms | 2.2 ms | 1.5 ms |
+| 800 | 122 ms | 3.9 ms | 2.2 ms |
+
+About 0.15 ms more for each version there already is, so 1.5 s an upload at
+10,000 versions if it stays linear (not measured). 95% of a flush is
+`commit_recovery`, half of all time checking signatures
+(`tests/years.rs` keeps the growth).
+
+## The client itself in the fast mode
+
+Measured before putting anything behind new interfaces. The client's own work
+is small (a save 0.1 ms); a real-client run spent 95% of its time in `flush`.
+The simulator now uploads every 16th batch, which took the real mode from
+7,800 to 830 µs an operation with no change to shipped code, and the gate
+compares four times as many seeds. The fast mode is at 16 µs. Closing that
+gap needs signing and checking switched off inside the shipped client, a
+switch this design does not add without a decision: a build that left it on
+would accept anything.
+
 ## Status
 
 Still to do, in order: full disks, torn and lost writes and an old client beside

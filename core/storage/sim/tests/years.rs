@@ -30,3 +30,33 @@ fn the_catalog_grows_by_a_steady_amount_for_each_save_and_never_levels_off() {
     assert!(per_save.iter().all(|b| (300..700).contains(b)), "{per_save:?}");
     assert!(per_save[2] <= per_save[0] + 20, "a save costs more the longer the history: {per_save:?}");
 }
+
+// In main, not in v0.46 or app-v0.12: every upload takes longer than the one
+// before. On the same saves to directory boxes, a flush at 800 versions took
+// 122 ms in main, 3.9 ms in v0.46 and 2.2 ms in app-v0.12. A ratio, so the
+// machine does not matter
+#[test]
+fn a_flush_costs_more_the_longer_the_history() {
+    let t = if std::path::Path::new("/dev/shm").is_dir() { tempfile::tempdir_in("/dev/shm") } else { tempfile::tempdir() }.unwrap();
+    let (mut c, _) = Client::init(&t.path().join("c"), "d").unwrap();
+    for i in 0..3 {
+        c.add_box(&t.path().join(format!("b{i}")), "r", &format!("h{i}"), &format!("b{i}")).unwrap();
+    }
+    let mut rng = Rng(1);
+    let mut times = Vec::new();
+    for i in 0..200u64 {
+        let data: Vec<u8> = (0..1000).map(|_| rng.next_u64() as u8).collect();
+        c.put(&format!("f{}", i % 5), &data).unwrap();
+        let start = std::time::Instant::now();
+        c.flush().unwrap();
+        times.push(start.elapsed());
+    }
+    let median = |of: &[std::time::Duration]| {
+        let mut v = of.to_vec();
+        v.sort();
+        v[v.len() / 2]
+    };
+    let (early, late) = (median(&times[20..40]), median(&times[180..]));
+    println!("flush at 30 saves {early:?}, at 190 saves {late:?}");
+    assert!(late > early * 2, "no longer as found: a flush should not grow with history ({early:?} then {late:?})");
+}

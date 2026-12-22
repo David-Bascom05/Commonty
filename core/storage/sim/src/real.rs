@@ -14,6 +14,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::sync::Arc;
 
+const UPLOAD_EVERY: u64 = 16;
+
 pub struct Real {
     client: Client,
     gen: u64,
@@ -90,8 +92,12 @@ impl Files for Real {
         };
         f(&mut Kept { inner: Own { client: &mut self.client, staged: &reader }, staged, saved: &mut self.saved });
         self.gen += 1;
-        // everything just saved sealed, erasure coded and put on the boxes
-        self.client.flush().expect("three boxes in memory take every upload");
+        // now and then, everything saved sealed, erasure coded and put on the
+        // boxes: an upload costs many times a save and grows with history
+        // (tests/years.rs), and nothing held here waits on one
+        if self.gen.is_multiple_of(UPLOAD_EVERY) {
+            self.client.flush().expect("three boxes in memory take every upload");
+        }
     }
     fn holds(&self, content: Content) -> bool {
         self.saved.contains(&content)
