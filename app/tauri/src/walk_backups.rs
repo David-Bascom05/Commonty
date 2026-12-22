@@ -8,6 +8,10 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 
 const DAY: u64 = 86_400;
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
 const ME: &str = "00000000000000d1";
 
 struct World {
@@ -23,12 +27,12 @@ struct World {
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
 
 fn row(dev: &str, ago: u64, kind: &str, how: &str, size: u64, frees: u64, check: Value) -> Value {
-    let t = super::walk_now() - ago;
+    let t = now() - ago;
     json!({ "id": format!("{dev}/{t}"), "device": dev, "time": t, "kind": kind, "how": how, "size": size, "frees": frees, "check": check, "live": false, "pinned": false, "roots": [] })
 }
 
 fn ok(ago: u64, how: &str) -> Value {
-    json!({ "state": "ok", "when": super::walk_now() - ago, "how": how })
+    json!({ "state": "ok", "when": now() - ago, "how": how })
 }
 
 fn seeded() -> std::sync::MutexGuard<'static, Option<World>> {
@@ -43,7 +47,7 @@ fn seeded() -> std::sync::MutexGuard<'static, Option<World>> {
             row("00000000000000a2", 8 * DAY, "computer", "scheduled", 186_000_000_000, 3_400_000_000, json!({ "state": "bad", "damaged": 2 })),
             row("00000000000000a2", 15 * DAY, "computer", "scheduled", 185_000_000_000, 2_900_000_000, ok(15 * DAY, "added")),
             row("00000000000000a3", 3 * DAY, "folders", "scheduled", 61_000_000_000, 800_000_000, ok(3 * DAY, "added")),
-            row("00000000000000a3", 10 * DAY, "folders", "scheduled", 60_400_000_000, 1_100_000_000, json!({ "state": "fail", "when": super::walk_now() - 9 * DAY, "how": "monthly", "bad": 1 })),
+            row("00000000000000a3", 10 * DAY, "folders", "scheduled", 60_400_000_000, 1_100_000_000, json!({ "state": "fail", "when": now() - 9 * DAY, "how": "monthly", "bad": 1 })),
             row("00000000000000a5", DAY, "phone", "scheduled", 14_100_000_000, 200_000_000, ok(DAY, "added")),
             row("00000000000000a6", 290 * DAY, "computer", "demand", 201_000_000_000, 3_100_000_000, ok(290 * DAY, "added")),
         ];
@@ -51,7 +55,7 @@ fn seeded() -> std::sync::MutexGuard<'static, Option<World>> {
         rows[6]["live"] = json!(true);
         rows[4]["pinned"] = json!(true);
         let pinned = vec![rows[4]["id"].as_str().unwrap_or_default().to_string()];
-        let t = super::walk_now();
+        let t = now();
         *w = Some(World {
             rows,
             deleted: vec![
@@ -102,7 +106,7 @@ fn view(w: &World) -> Value {
 }
 
 fn listing(names: &[String]) -> Value {
-    let t = super::walk_now();
+    let t = now();
     let dir = |n: &str| json!({ "name": n, "dir": true, "size": 0, "mtime": t });
     let file = |n: &str, size: u64, ago: u64| json!({ "name": n, "dir": false, "size": size, "mtime": t - ago });
     match names.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -158,7 +162,7 @@ pub(crate) fn backups(action: &Value) -> Result<Value, String> {
             Ok(json!({ "entries": listing(&names(&action["names"])) }))
         }
         "versions" => {
-            let t = super::walk_now();
+            let t = now();
             let ids: Vec<&Value> = w.rows.iter().filter(|r| r["device"] == ME).take(3).collect();
             Ok(json!({ "versions": ids.iter().enumerate().map(|(i, r)| json!({ "id": r["id"], "root": 0, "time": r["time"], "size": 4_800_000 - i as u64 * 200_000, "mtime": t - (i as u64 + 1) * DAY })).collect::<Vec<_>>() }))
         }
@@ -166,7 +170,7 @@ pub(crate) fn backups(action: &Value) -> Result<Value, String> {
             let q = action["q"].as_str().unwrap_or_default().to_lowercase();
             let id = w.rows[2]["id"].clone();
             let hits: Vec<Value> = [("Thesis draft.docx", 4_800_000_u64), ("figures.zip", 212_000_000)].iter().filter(|(n, _)| n.to_lowercase().contains(&q) || "thesis".contains(&q))
-                .map(|(n, s)| json!({ "id": id, "root": 0, "names": ["Thesis", n], "size": s, "mtime": super::walk_now() - DAY, "path": format!("C:\\Users\\David\\Documents/Thesis/{n}") })).collect();
+                .map(|(n, s)| json!({ "id": id, "root": 0, "names": ["Thesis", n], "size": s, "mtime": now() - DAY, "path": format!("C:\\Users\\David\\Documents/Thesis/{n}") })).collect();
             Ok(json!({ "hits": hits }))
         }
         "restore" => {
@@ -174,7 +178,7 @@ pub(crate) fn backups(action: &Value) -> Result<Value, String> {
             Ok(json!({ "files": n, "bytes": 1000 * n, "skipped": 0, "where": "C:\\Users\\David\\Downloads" }))
         }
         "phone" => {
-            let t = super::walk_now();
+            let t = now();
             let items = match action["cat"].as_str().unwrap_or("messages") {
                 "messages" => json!([
                     { "who": "Sam Ortiz", "msgs": [{ "me": false, "text": "Are you still up for fixing the amp?", "time": t - 3 * DAY }, { "me": true, "text": "Yes, the board came back from fab", "time": t - 3 * DAY + 480 }, { "me": false, "text": "Saturday?", "time": t - 2 * DAY }, { "me": true, "text": "Saturday works, bring the scope", "time": t - 2 * DAY + 540 }] },

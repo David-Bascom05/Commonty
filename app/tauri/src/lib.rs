@@ -76,6 +76,7 @@ mod games;
 mod games_worlds;
 mod walk_computers;
 mod walk_crash;
+mod walk_backups;
 mod computers;
 mod backups;
 mod images;
