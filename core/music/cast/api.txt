@@ -1,0 +1,71 @@
+# commonty-music-cast: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod didl
+crate: pub mod found
+crate: pub mod session
+crate: pub mod soap
+crate::didl: pub fn item(i: &Item) -> String
+crate::didl: pub fn protocol_info(mime: &str) -> String
+crate::didl: pub struct Item<'a>
+crate::didl: pub struct Item<'a> :: pub album: &'a str
+crate::didl: pub struct Item<'a> :: pub artist: &'a str
+crate::didl: pub struct Item<'a> :: pub length_ms: Option<u64>
+crate::didl: pub struct Item<'a> :: pub mime: &'a str
+crate::didl: pub struct Item<'a> :: pub title: &'a str
+crate::didl: pub struct Item<'a> :: pub uri: &'a str
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renderer
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renderer :: pub id: String
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renderer :: pub maker: String
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renderer :: pub model: String
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renderer :: pub name: String
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renderer :: pub rendering: Option<String>
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renderer :: pub sonos: bool
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Renderer :: pub transport: String
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Reply
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Reply :: pub location: String
+crate::found: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Reply :: pub usn: String
+crate::found: pub const AV_TRANSPORT: &str
+crate::found: pub const RENDERING_CONTROL: &str
+crate::found: pub const SSDP_GROUP: Ipv4Addr
+crate::found: pub const SSDP_PORT: u16
+crate::found: pub fn on_this_network(ip: IpAddr) -> bool
+crate::found: pub fn read_description(xml_text: &str, location: &str) -> Option<Renderer>
+crate::found: pub fn read_reply(text: &str, from: IpAddr) -> Option<Reply>
+crate::found: pub fn search_request() -> String
+crate::found: pub fn split_http(url: &str) -> Option<(String, u16, String)>
+crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Over
+crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Peer
+crate::session: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Token
+crate::session: impl Session
+crate::session: impl Session :: pub fn admit(&mut self, peer: IpAddr, path: &str, now: Instant) -> Result<(), Refused>
+crate::session: impl Session :: pub fn end(&mut self)
+crate::session: impl Session :: pub fn is_over(&self, now: Instant) -> bool
+crate::session: impl Session :: pub fn new(token: String, renderer: IpAddr, now: Instant) -> Session
+crate::session: impl Session :: pub fn path(&self) -> String
+crate::session: pub const IDLE: Duration
+crate::session: pub fn token(bytes: [u8; 16]) -> String
+crate::session: pub struct Session
+crate::soap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Call
+crate::soap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Call :: pub action: String
+crate::soap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Call :: pub body: String
+crate::soap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Position
+crate::soap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Position :: pub at_ms: Option<u64>
+crate::soap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Position :: pub length_ms: Option<u64>
+crate::soap: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Position :: pub uri: String
+crate::soap: pub fn clock(ms: u64) -> String
+crate::soap: pub fn fault(answer: &str) -> Option<(u32, String)>
+crate::soap: pub fn parse_clock(s: &str) -> Option<u64>
+crate::soap: pub fn pause() -> Call
+crate::soap: pub fn play() -> Call
+crate::soap: pub fn position() -> Call
+crate::soap: pub fn read_position(answer: &str) -> Option<Position>
+crate::soap: pub fn read_state(answer: &str) -> Option<String>
+crate::soap: pub fn seek(ms: u64) -> Call
+crate::soap: pub fn set_next(uri: &str, didl: &str) -> Call
+crate::soap: pub fn set_uri(uri: &str, didl: &str) -> Call
+crate::soap: pub fn state() -> Call
+crate::soap: pub fn stop() -> Call
+crate::xml: pub fn each<'a>(s: &'a str, name: &str) -> Vec<&'a str>
+crate::xml: pub fn escape(s: &str) -> String
+crate::xml: pub fn text(s: &str, name: &str) -> Option<String>
+crate::xml: pub fn unescape(s: &str) -> String

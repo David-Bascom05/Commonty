@@ -38,6 +38,7 @@ members = [
     "core/music/play",
     "core/music/store",
     "core/music/subsonic",
+    "core/music/cast",
     "core/games/core",
     "core/games/mods",
     "core/games/runner",

@@ -523,6 +523,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-music-cast" = rec {
+      packageId = "commonty-music-cast";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-music-cast";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-music-core" = rec {
       packageId = "commonty-music-core";
       build = internal.buildRustCrateWithFeatures {
@@ -8326,6 +8336,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-music-cast" = rec {
+        crateName = "commonty-music-cast";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/music/cast; };
+        libName = "commonty_music_cast";
 
       };
       "commonty-music-core" = rec {

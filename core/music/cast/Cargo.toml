@@ -1,0 +1,9 @@
+[package]
+name = "commonty-music-cast"
+description = "Casting Music to UPnP and Sonos renderers (docs/design/music.md, Casting and speakers): what is read of a renderer's answers and what is sent it, and the rules of the one-session LAN address it fetches from. No I/O"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
