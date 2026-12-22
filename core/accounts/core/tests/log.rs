@@ -830,10 +830,8 @@ fn a_member_invites_any_number_of_guests() {
     apply(&mut s, &entry(david, 2, Action::Invite(ann))).unwrap();
     apply(&mut s, &entry(ann, 1, Action::Claim(name("ann")))).unwrap();
     let t = 100;
-    let mut seq = 2;
-    for i in 0..60u8 {
+    for (seq, i) in (2..).zip(0..60u8) {
         apply(&mut s, &entry_at(ann, seq, Action::InviteGuest(key(30 + i)), t)).unwrap();
-        seq += 1;
         if i < 40 {
             apply(&mut s, &entry_at(key(30 + i), 1, Action::Claim(name(&format!("c{i}"))), t)).unwrap();
         }
