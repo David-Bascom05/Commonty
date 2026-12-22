@@ -111,7 +111,8 @@ impl Machine<'_> {
                 }
             }
             if d.readonly {
-                o.push_str(",readonly=on");
+                // nothing to punch holes in
+                o.push_str(",readonly=on,sparse=off");
             }
             if let Some(s) = d.serial {
                 if !serial_ok(s) {
