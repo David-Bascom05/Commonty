@@ -22,6 +22,7 @@ def counts():
     if not lines:
         return (0, 0)
     m = re.search(r"links made (\d+) asked again (\d+)", lines[-1])
+    assert m is not None, lines[-1]
     return (int(m.group(1)), int(m.group(2)))
 
 
