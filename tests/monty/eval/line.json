@@ -1,11 +1,11 @@
 {
   "model": "floor",
-  "cases": 1007,
-  "accuracy": 46.18,
+  "cases": 1167,
+  "accuracy": 46.87,
   "per_tag": {
     "account": 53.85,
     "action": 34.43,
-    "all": 46.18,
+    "all": 46.87,
     "commit": 40.91,
     "context": 0.0,
     "correction": 0.0,
@@ -28,8 +28,9 @@
     "say": 53.66,
     "two-fit": 0.0,
     "typo": 20.0,
+    "voice": 51.25,
     "wrong-app": 66.67
   },
-  "wrong_action_rate": 9.43,
+  "wrong_action_rate": 9.08,
   "recall": 100.0
 }

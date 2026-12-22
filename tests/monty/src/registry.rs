@@ -185,9 +185,6 @@ impl Registry {
             if !item_ids.insert(i.id.clone()) {
                 return Err(format!("duplicate item {}", i.id));
             }
-            if i.id != format!("{}:{}", i.kind, i.title) {
-                return Err(format!("item id {} is not kind:title", i.id));
-            }
         }
         Ok(())
     }

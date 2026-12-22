@@ -6117,6 +6117,10 @@ rec {
         libName = "commonty_monty_score";
         dependencies = [
           {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];

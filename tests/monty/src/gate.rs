@@ -16,6 +16,9 @@ pub struct Limits {
     pub max_dynamic_tokens: usize,
     pub max_output_tokens: usize,
     pub max_grammar_rules: usize,
+    /// the grammar's text for one message, in bytes: the engine compiles it per message
+    #[serde(default = "default_grammar_bytes")]
+    pub max_grammar_bytes: usize,
     /// overall accuracy may fall at most this many points from the line
     pub overall_drop_points: f64,
     pub tag_drop_points: f64,
@@ -24,6 +27,10 @@ pub struct Limits {
     pub min_cases_per_target: usize,
     /// least cases per tag
     pub min_per_tag: BTreeMap<String, usize>,
+}
+
+fn default_grammar_bytes() -> usize {
+    60_000
 }
 
 /// The recorded line: what the model scored when it was last raised.

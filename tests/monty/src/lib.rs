@@ -3,6 +3,7 @@
 //! the gate, and the stand-ins (registry, prompt, grammar, shortlist) that W2
 //! and W1 replace behind the same shapes.
 
+pub mod api_bridge;
 pub mod backend;
 pub mod case;
 pub mod codes;

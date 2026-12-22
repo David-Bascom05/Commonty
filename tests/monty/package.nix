@@ -23,6 +23,13 @@ let
   members =
     (rust.workspace {
       commonty-decision-eval = src;
+      commonty-monty-api = lib.fileset.toSource {
+        root = ../../core/monty/api;
+        fileset = lib.fileset.unions [
+          ../../core/monty/api/Cargo.toml
+          ../../core/monty/api/src
+        ];
+      };
       commonty-decision-bench = lib.fileset.toSource {
         root = ./bench;
         fileset = lib.fileset.unions [

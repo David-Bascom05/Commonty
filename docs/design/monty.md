@@ -1404,6 +1404,17 @@ worse than its base on each set) and `tests/monty/tuning/` (LoRA training with
 loss on the target only, teacher labelling, merge and GGUF conversion; Python,
 development-time, not run in CI).
 
+Also built, against W2's real crate (W3 follow-up, stacked on #378): the bridge from
+`commonty-monty-api`'s registry for a space (`needs` takes a place out of the
+lists, the grammar and the digest, which is how an organisation's admin
+restricting Monty reaches the decision), 160 spoken phrasings (lower case, no
+punctuation, fillers) for voice, and size measurements on W2's large registry:
+16 places 748 tokens of registry digest, 96 places 3,131, 240 places 7,561
+(grammar text 1.5 to 4.7 KB). The digest is the cached prefix, but at a few
+hundred places it is long enough that W1's cut to the current app plus the
+global places is needed, not optional. The bridge found a bug in the grammar
+builder (an integer parameter used by two actions wrote its rule twice), fixed.
+
 Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
 session; the runs are listed in the pull request for the laptop), so the model
 choice per device class, the recorded margin thresholds and any tuned model's

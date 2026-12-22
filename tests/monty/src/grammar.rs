@@ -39,6 +39,7 @@ pub fn build(reg: &Registry, table: &CodeTable) -> String {
     let mut do_rules = Vec::new();
     let mut alt_rules = Vec::new();
     let mut extra = String::new();
+    let mut ints: Vec<String> = Vec::new();
     for (code, id) in &table.actions {
         let a = reg.action(id).expect("action of the table");
         let mut args = Vec::new();
@@ -62,7 +63,10 @@ pub fn build(reg: &Registry, table: &CodeTable) -> String {
                     if hi - lo <= 100 {
                         let vals: Vec<String> = (*lo..=*hi).map(|n| q(&n.to_string())).collect();
                         let name = format!("int_{}_{}", lo.to_string().replace('-', "m"), hi);
-                        extra.push_str(&format!("{name} ::= {}\n", vals.join(" | ")));
+                        if !ints.contains(&name) {
+                            extra.push_str(&format!("{name} ::= {}\n", vals.join(" | ")));
+                            ints.push(name.clone());
+                        }
                         name
                     } else {
                         "intany".to_string()
