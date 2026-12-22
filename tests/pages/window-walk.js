@@ -37,6 +37,8 @@ srv.listen(0, async () => {
   console.log(JSON.stringify(await pg.evaluate(() => window.__sent.filter(a=>a.do==='edit').flatMap(a=>a.edits.map(e=>(a.page ? e : {do:'NOPAGE'}))).map(e=>e.do))));
   const dl = pg.waitForEvent('download'); await pg.click('text=Export'); const d = await dl;
   if (d.suggestedFilename() !== 'Welcome.md') { console.log('FAIL export', d.suggestedFilename()); process.exitCode = 1; }
+  await pg.click('text=Delete'); if (!(await pg.locator('.c-popup').count())) { console.log('FAIL delete popup'); process.exitCode = 1; }
+  await pg.keyboard.press('Escape');
   if (!(await pg.locator('text=Import Markdown').count())) { console.log('FAIL import button'); process.exitCode = 1; }
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('settings', {tab:'pages'}); }); await pg.waitForTimeout(300);
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages3.png' });

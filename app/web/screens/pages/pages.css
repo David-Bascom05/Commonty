@@ -49,3 +49,5 @@ hr.divider { border: 0; border-top: 1px solid var(--edge); margin: 12px 0; width
   .pbody { padding: 24px 16px 120px; }
   .ptitle { font-size: 30px; }
 }
+
+.crumb-acts { display: flex; gap: 4px; }

@@ -332,6 +332,7 @@ impl Pages {
             Some("edit") => self.edit(action),
             Some("export") => self.export(action),
             Some("import") => self.import(action),
+            Some("move_page") => self.move_page(action),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
             Some("prefs_read") => Ok(json!({ "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) })),
             Some("prefs") => {
@@ -435,6 +436,29 @@ impl Pages {
         Ok(json!({ "id": page }))
     }
 
+    /// A page under another (or at the top of its section), at a place among its
+    /// siblings. Not into another section (that is a change of who may see it),
+    /// and never into itself or what is under it
+    fn move_page(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        let (section, node) = self.find(page).ok_or("no such page")?;
+        let parent = match a["parent"].as_str() {
+            Some(p) => {
+                let (s, n) = self.find(p).ok_or("no such parent")?;
+                if s != section { return Err("a page stays in its section".into()); }
+                if p == page || has_page(&node.children, p) { return Err("a page cannot go inside itself".into()); }
+                Some(n.id)
+            }
+            None => None,
+        };
+        let at = a["index"].as_u64().map_or(usize::MAX, |i| i as usize);
+        let sb = self.sidebar(&section)?;
+        sb.move_page(&node.id, parent.as_deref(), at).map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
     fn delete_page(&mut self, page: &str) -> Result<Value, String> {
         let (section, node) = self.find(page).ok_or("no such page")?;
         let sb = self.sidebar(&section)?;
@@ -532,6 +556,10 @@ impl Pages {
         }
         Ok(())
     }
+}
+
+fn has_page(nodes: &[PageNode], page: &str) -> bool {
+    nodes.iter().any(|n| n.page == page || has_page(&n.children, page))
 }
 
 /// The block kinds the window draws
@@ -810,6 +838,30 @@ mod tests {
         assert_eq!(r["blocks"][0]["text"], "hello");
         assert_eq!(r["blocks"].as_array().unwrap().len(), 1);
         assert!(p.handle(&json!({ "do": "import", "section": "private", "markdown": "x".repeat(30_000) })).is_err());
+    }
+
+    #[test]
+    fn pages_move_and_go() {
+        let mut p = pages();
+        let (a, _) = first(&mut p);
+        let (b, _) = first(&mut p);
+        let child = p.handle(&json!({ "do": "add_page", "section": "private", "parent": a })).unwrap()["id"].as_str().unwrap().to_string();
+        let parent_of = |p: &mut Pages, id: &str| p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().iter()
+            .find(|n| n["id"] == id).map(|n| n["parent"].clone());
+        p.handle(&json!({ "do": "move_page", "page": child, "parent": b })).unwrap();
+        assert_eq!(parent_of(&mut p, &child), Some(json!(b)));
+        p.handle(&json!({ "do": "move_page", "page": child })).unwrap();
+        assert_eq!(parent_of(&mut p, &child), Some(Value::Null));
+        // never into itself or what is under it, never into a page that is not there
+        p.handle(&json!({ "do": "move_page", "page": child, "parent": a })).unwrap();
+        assert!(p.handle(&json!({ "do": "move_page", "page": a, "parent": a })).is_err());
+        assert!(p.handle(&json!({ "do": "move_page", "page": a, "parent": child })).is_err());
+        assert!(p.handle(&json!({ "do": "move_page", "page": a, "parent": "0".repeat(32) })).is_err());
+        // deleting a page takes what is under it out of the tree
+        p.handle(&json!({ "do": "delete_page", "page": a })).unwrap();
+        let ids: Vec<String> = p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ids, vec![b]);
+        assert!(p.handle(&json!({ "do": "read", "page": child })).is_err());
     }
 
     #[test]

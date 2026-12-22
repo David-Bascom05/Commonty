@@ -7,6 +7,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { confirmPopup } from "../../kit/popup.js";
 import { invoke, go, fail } from "../../app.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -126,6 +127,16 @@ async function exportPage(page) {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   } catch (e) { fail(e); }
+}
+
+// a page and what is under it, after asking
+function deletePage(page) {
+  const n = tree.find((x) => x.id === page);
+  confirmPopup({ title: "Delete page", text: `Delete "${n?.title || "Untitled"}" and the pages inside it?`, yes: "Delete",
+    onyes: async () => {
+      try { await ask({ do: "delete_page", page }); } catch (e) { fail(e); throw e; }
+      go("pages", { page: n?.parent ?? undefined });
+    } });
 }
 
 // a Markdown file made into a new page
@@ -335,7 +346,9 @@ function pageView(page, data, spaces) {
   const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
   return el("article", { className: "pbody" },
     el("div", { className: "crumbs" }, el("span", { text: where }),
-      el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export")),
+      el("span", { className: "crumb-acts" },
+        el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
+        el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
     title, body, tail);
 }
 
