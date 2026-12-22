@@ -115,6 +115,21 @@ impl Surface for Provider {
         self.shown.load(Ordering::SeqCst)
     }
 
+    // a save made here in a space is the same file at its new version: its
+    // ids follow it (a space's files have no line of saves, provider.rs)
+    fn committed(&self, r: &commonty_drive::stage::Report) {
+        if !self.fs.docs().ready {
+            return;
+        }
+        for (op, made) in r.committed.iter().zip(&r.made) {
+            if let (commonty_drive::stage::Op::Put { at, base, .. }, Some(m)) = (op, made) {
+                if matches!(at.root, commonty_drive::store::Root::Space(_)) {
+                    self.fs.docs().rebind(at, *base, *m);
+                }
+            }
+        }
+    }
+
     fn show(&self, on: bool, _: &std::path::Path) {
         self.shown.store(on, Ordering::SeqCst);
         self.roots.store(true, Ordering::SeqCst);
@@ -129,7 +144,7 @@ impl Surface for Provider {
         lock(&self.folders).extend(folders(&self.fs, &old.tree, &new.tree));
         // a file gone (a sync, a revoked device) takes its id with it
         if self.fs.docs().ready {
-            let gone = self.fs.docs().prune(&|k| self.fs.entry(k).is_some());
+            let gone = self.fs.docs().prune(&|k, b| provider::same_file(&self.fs, k, b));
             lock(&self.revoked).extend(gone);
         }
     }
@@ -137,6 +152,8 @@ impl Surface for Provider {
     fn flush(&self, _: &std::path::Path) {
         let roots = self.roots.swap(false, Ordering::SeqCst);
         let folders: Vec<String> = std::mem::take(&mut *lock(&self.folders)).into_iter().collect();
+        let refused = std::mem::take(&mut self.fs.docs().revoked);
+        lock(&self.revoked).extend(refused);
         let revoked = std::mem::take(&mut *lock(&self.revoked));
         if roots || !folders.is_empty() || !revoked.is_empty() {
             tell(roots, &folders, &revoked);

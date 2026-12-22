@@ -298,7 +298,8 @@ pub(crate) fn snapshot_with(c: &Client, unlocked: bool, spaces: &Spaces) -> Snap
     } else {
         Default::default()
     };
-    Snap { tree: Arc::new(tree), plans, unlocked, shared }
+    let lineage = Arc::new(c.cat.index.versions.iter().map(|v| (v.id, (v.parent, v.deleted))).collect());
+    Snap { tree: Arc::new(tree), plans, unlocked, shared, lineage }
 }
 
 /// A file a shared namespace holds: its name, size, time, version and reader

@@ -36,6 +36,10 @@ pub(crate) struct Snap {
     pub unlocked: bool,
     /// each space file's reader, while unlocked (its keys go at the lock)
     pub shared: HashMap<Spot, Arc<dyn Chunked>>,
+    /// each own version's parent and whether it is a deletion: which file
+    /// a version is (Android's document ids, provider.rs `same_file`)
+    #[cfg_attr(windows, allow(dead_code))]
+    pub lineage: Arc<std::collections::BTreeMap<VersionId, (Option<VersionId>, bool)>>,
 }
 
 /// What the app is told (the page shows it when it is ready to)

@@ -148,7 +148,7 @@ fn document_ids_are_kept_across_a_restart() {
     // a file gone after a sync takes its id with it
     w.c.delete("b.txt").unwrap();
     fs2.swap(snapshot_with(&w.c, true, &Spaces::default()));
-    let gone = fs2.docs().prune(&|k| fs2.entry(k).is_some());
+    let gone = fs2.docs().prune(&|k, v| provider::same_file(&fs2, k, v));
     assert_eq!(gone, std::slice::from_ref(&b));
     assert!(provider::document(Some(&fs2), &b).is_err());
 }
@@ -408,4 +408,124 @@ fn threat_another_app_cannot_call_the_provider() {
         assert!(block.contains(want), "{want}");
     }
     assert!(!block.contains("readPermission") && !block.contains("writePermission") && !block.contains("path-permission"), "no other way in");
+}
+
+// the ids every check found standing for another file now, to be revoked
+fn refused(w: &World) -> Vec<String> {
+    std::mem::take(&mut w.fs.docs().revoked)
+}
+
+fn prune(w: &World) -> Vec<String> {
+    w.fs.docs().prune(&|k, v| provider::same_file(&w.fs, k, v))
+}
+
+// threat: another app reaches a file it was never given. A file deleted and
+// made again at its name somewhere else (another device, the app's Files
+// screen) is another file: a grant on the old one reads nothing of it, from
+// the first call after the sync, before any prune
+#[test]
+fn threat_another_app_a_grant_never_reaches_a_file_deleted_and_made_again_elsewhere() {
+    let (mut w, _) = android();
+    w.put_up(&[("x.txt", b"the old x"), ("y.txt", b"the old y")]);
+    let (x, y) = (at(&w, "x.txt"), at(&w, "y.txt"));
+    assert_eq!(read_all(&w, &x).unwrap(), b"the old x");
+    w.c.delete("x.txt").unwrap();
+    w.c.delete("y.txt").unwrap();
+    w.put_up(&[("x.txt", b"someone else's x"), ("y.txt", b"someone else's y")]);
+    // between prunes: refused at once, and revoked
+    assert_eq!(provider::open(fs(&w), &x, "r", APP), Err(Refusal::NotFound(x.clone())));
+    assert!(provider::document(fs(&w), &x).is_err());
+    assert_eq!(refused(&w), std::slice::from_ref(&x), "told to revoke");
+    let again = at(&w, "x.txt");
+    assert_ne!(again, x, "the new file has an id of its own");
+    assert_eq!(read_all(&w, &again).unwrap(), b"someone else's x");
+    // at a prune
+    assert_eq!(prune(&w), vec![y.clone()]);
+    assert!(provider::key_of(&w.fs, &y).is_none());
+}
+
+// threat: another file moved onto a granted file's name brings its own
+// line of saves, so the grant on what was there reads nothing of it
+#[test]
+fn threat_another_app_a_grant_never_reaches_a_file_moved_onto_its_name() {
+    let (mut w, _) = android();
+    w.put_up(&[("a.txt", b"granted a"), ("b.txt", b"never granted b")]);
+    let a = at(&w, "a.txt");
+    w.c.delete("a.txt").unwrap();
+    w.c.rename("b.txt", "a.txt").unwrap();
+    w.c.sync().unwrap();
+    w.refresh();
+    assert_eq!(provider::open(fs(&w), &a, "r", APP), Err(Refusal::NotFound(a.clone())));
+    assert_eq!(refused(&w), std::slice::from_ref(&a));
+    let now = at(&w, "a.txt");
+    assert_ne!(now, a);
+    assert_eq!(read_all(&w, &now).unwrap(), b"never granted b");
+}
+
+// a rename through the provider keeps the grant, committed and synced too;
+// a new version, saved here or elsewhere, is the same file and keeps it,
+// also after a restart
+#[test]
+fn a_renamed_or_saved_again_file_keeps_its_grant() {
+    let (mut w, _) = android();
+    w.put_up(&[("r.txt", b"r1")]);
+    let r = at(&w, "r.txt");
+    assert_eq!(provider::rename(fs(&w), &r, "s.txt", APP).unwrap(), r);
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("s.txt").unwrap(), b"r1");
+    assert_eq!(read_all(&w, &r).unwrap(), b"r1", "the grant follows the rename");
+    // a save elsewhere
+    w.put_up(&[("s.txt", b"r2 from another device")]);
+    assert_eq!(read_all(&w, &r).unwrap(), b"r2 from another device");
+    // a save through the provider
+    let fh = provider::open(fs(&w), &r, "w", APP).unwrap();
+    provider::write(fs(&w), fh, 0, b"r3 here").unwrap();
+    provider::release(fs(&w), fh);
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("s.txt").unwrap(), b"r3 here");
+    assert_eq!(read_all(&w, &r).unwrap(), b"r3 here");
+    assert!(prune(&w).is_empty() && refused(&w).is_empty(), "nothing revoked");
+    assert_eq!(at(&w, "s.txt"), r);
+    // kept and read in again: still bound to its file
+    let kept = w.fs.docs().save();
+    *w.fs.docs() = provider::Docs::load(Some(&kept));
+    w.put_up(&[("s.txt", b"r4")]);
+    assert_eq!(read_all(&w, &r).unwrap(), b"r4");
+    w.c.delete("s.txt").unwrap();
+    w.put_up(&[("s.txt", b"another s")]);
+    assert!(provider::key_of(&w.fs, &r).is_none(), "made again after the restart: another file");
+}
+
+// threat: a space keeps no line of saves, so a file there is its version:
+// another member's file at the name is another file. This device's own
+// save carries its id (rebind), also while the listing still shows the
+// version it went on
+#[test]
+fn threat_another_app_a_space_files_grant_follows_its_version() {
+    use commonty_drive::store::Spot;
+    use commonty_drive::VersionId;
+    let (mut w, _) = android();
+    w.put_up(&[("mine.txt", b"m")]);
+    let v = |n| VersionId { device: 7, seq: n };
+    let show = |w: &World, n| {
+        let f = File { path: b"plan.txt".to_vec(), version: Some(v(n)), size: 3, time: 5, conflict: false };
+        let space = Space { record: "r1".into(), name: "Acme".into(), rung: Rung::Write, files_hidden: false, files: vec![f], folders: vec![] };
+        w.fs.swap(snapshot_with(&w.c, true, &Spaces { spaces: vec![space], ..Default::default() }));
+    };
+    show(&w, 1);
+    let acme = provider::children(fs(&w), "f:").unwrap().into_iter().find(|r| r.name == "Acme").unwrap();
+    let plan = provider::children(fs(&w), &acme.id).unwrap()[0].id.clone();
+    // this device saved it: version 2, the listing still at 1 until read again
+    w.fs.docs().rebind(&Spot::space("r1", "plan.txt"), Some(v(1)), v(2));
+    assert!(provider::document(fs(&w), &plan).is_ok(), "the version its save went on");
+    show(&w, 2);
+    assert!(provider::document(fs(&w), &plan).is_ok(), "its own save");
+    assert!(prune(&w).is_empty());
+    // another member's file at the name
+    show(&w, 9);
+    assert!(provider::document(fs(&w), &plan).is_err());
+    assert_eq!(refused(&w), std::slice::from_ref(&plan));
+    // and the old version shown again later is not this id's any more
+    show(&w, 1);
+    assert!(provider::key_of(&w.fs, &plan).is_none());
 }

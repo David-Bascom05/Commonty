@@ -221,11 +221,12 @@ crate::drive::posix::own: impl Errno :: pub const NO_XATTR: Errno
 crate::drive::posix::own: impl Errno :: pub fn code(self) -> i32
 crate::drive::provider: impl Docs
 crate::drive::provider: impl Docs :: pub fn gone_under(&mut self, at: &Spot) -> Vec<String>
-crate::drive::provider: impl Docs :: pub fn id(&mut self, k: &Key) -> String
-crate::drive::provider: impl Docs :: pub fn key(&self, id: &str) -> Option<Key>
+crate::drive::provider: impl Docs :: pub fn id(&mut self, k: &Key, version: Option<VersionId>) -> String
+crate::drive::provider: impl Docs :: pub fn key(&mut self, id: &str, same: Same<'_>) -> Option<Key>
 crate::drive::provider: impl Docs :: pub fn load(bytes: Option<&[u8]>) -> Docs
 crate::drive::provider: impl Docs :: pub fn moved(&mut self, from: &Spot, to: &Spot) -> Vec<String>
-crate::drive::provider: impl Docs :: pub fn prune(&mut self, there: &dyn Fn(&Key) -> bool) -> Vec<String>
+crate::drive::provider: impl Docs :: pub fn prune(&mut self, same: Same<'_>) -> Vec<String>
+crate::drive::provider: impl Docs :: pub fn rebind(&mut self, at: &Spot, from: Option<VersionId>, to: VersionId)
 crate::drive::provider: impl Docs :: pub fn save(&self) -> Vec<u8>
 crate::drive::provider: impl Refusal
 crate::drive::provider: impl Refusal :: pub fn kind(&self) -> &'static str
