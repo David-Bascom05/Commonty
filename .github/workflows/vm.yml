@@ -1,111 +1,40 @@
-# The VM tests (every check that is a NixOS test), on GitHub's own runners
-# with KVM: GitHub is their gate. "vm-required" is the check branch
-# protection names (docs/design/repository-ci.md, VM tests).
+# Scratch profiling only (never merged): each named VM test's machines built
+# from an empty store, with per-derivation times and CPU use.
 name: vm
-# the merge queue's runs carry their base in their name, which the queue
-# checks (.github/queue.py); every other run keeps GitHub's own name
-run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
-
+run-name: vm machines profile ${{ inputs.base }}
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       base:
-        description: the commit the change is measured against (the merge queue's runs)
+        description: the tests, space separated
         required: false
         default: ""
-
 permissions:
   contents: read
-
-# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
-# dispatches each keep their own run to the end
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
-
 jobs:
-  # whether the change reaches a VM test (.github/changes.py): the notes, the
-  # proofs and the other workflows do not; main runs everything
-  changes:
-    runs-on: ubuntu-24.04
-    outputs:
-      vm: ${{ steps.changes.outputs.vm }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      # the workflows' own rules and the merge queue's logic, on every run:
-      # cheap, and a change to any workflow is checked here whatever the VM
-      # tests need
-      - name: The workflows
-        run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
-      - name: The merge queue
-        run: bash tests/ci/queue.sh
-      - id: changes
-        env:
-          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
-          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
-          HEAD: ${{ github.sha }}
-        run: python3 -B .github/changes.py "$BASE" "$HEAD"
-
   list:
-    needs: changes
-    if: needs.changes.outputs.vm == 'true'
     runs-on: ubuntu-24.04
     outputs:
-      checks: ${{ steps.list.outputs.checks }}
-      windows: ${{ steps.list.outputs.windows }}
+      checks: ${{ steps.l.outputs.checks }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - id: list
-        shell: bash
-        run: |
-          set -euo pipefail
-          # a NixOS test has a driver; nothing else of a check is evaluated
-          # (a name can fail to evaluate where the attribute set does not)
-          checks=$(nix eval --json .#checks.x86_64-linux --apply \
-            'cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)')
-          echo "$checks" | jq -r '.[]'
-          [ "$(echo "$checks" | jq length)" -gt 0 ] || { echo "::error::no VM tests found"; exit 1; }
-          # the Windows guest tests run in vm-windows, outside vm-required,
-          # until their guest no longer hangs in its firmware on GitHub's
-          # Xeon 6975P-C runners (docs/design/repository-ci.md, VM tests)
-          windows=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows"))]')
-          checks=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows") | not)]')
-          [ "$(echo "$windows" | jq length)" -gt 0 ] || { echo "::error::no Windows VM tests found"; exit 1; }
-          echo "checks=$checks" >> "$GITHUB_OUTPUT"
-          echo "windows=$windows" >> "$GITHUB_OUTPUT"
-
-  vm:
+      - id: l
+        env:
+          CHECKS: ${{ inputs.base }}
+        run: echo "checks=$(printf '%s\n' $CHECKS | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+  profile:
     needs: list
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      # three at a time: the whole matrix at once took every runner the
-      # account has, and the other workflows' runs waited behind it
-      max-parallel: 3
       matrix:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
     steps:
-      - name: The machine
-        run: |
-          grep -m1 '^model name' /proc/cpuinfo
-          nproc; free -g; df -h / /mnt
-          ls -l /dev/kvm
-          cat /sys/module/kvm_*/parameters/nested || true
-      - name: KVM for the build users
-        run: |
+      - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          grep -m1 '^model name' /proc/cpuinfo; nproc; free -g
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -114,128 +43,13 @@ jobs:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
             http-connections = 32
-      # a test whose box is a container (tests/lib/box-container.nix) runs
-      # its driver as root here, so the box's VMs are two levels deep; the
-      # driver keeps the machines' state (a container's root) under
-      # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
-      - id: kind
+      - name: the machines, profiled
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
-      - name: The host of a box container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          sudo modprobe zfs
-          cat /sys/module/zfs/version
-          sudo mkdir -p /var/lib/commonty-test-zfs
-          sudo apt-get install -y -qq systemd-container
-      - name: The test's machines
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
-      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
-        if: steps.kind.outputs.container != 'true'
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
-      - name: ${{ matrix.check }}, the box a container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
-          time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
-            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
-      - if: always()
-        run: df -h /
-
-  vm-windows:
-    needs: list
-    # not on the merge queue's runs: the queue waits for a whole run, and a
-    # hung Windows guest would hold it for hours
-    if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}
-    runs-on: ubuntu-24.04
-    # its failure shows on the run's page but does not fail the run
-    continue-on-error: true
-    # the Windows tests first build their image: Setup in a VM
-    timeout-minutes: 330
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        check: ${{ fromJSON(needs.list.outputs.windows) }}
-    steps:
-      - name: The machine
-        run: |
-          grep -m1 '^model name' /proc/cpuinfo
-          nproc; free -g; df -h / /mnt
-          ls -l /dev/kvm
-          cat /sys/module/kvm_*/parameters/nested || true
-      - name: KVM for the build users
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-        with:
-          extra_nix_config: |
-            system-features = nixos-test benchmark big-parallel kvm
-            http-connections = 32
-      # a test whose box is a container (tests/lib/box-container.nix) runs
-      # its driver as root here, so the box's VMs are two levels deep; the
-      # driver keeps the machines' state (a container's root) under
-      # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
-      - id: kind
-        env:
-          CHECK: ${{ matrix.check }}
-        run: |
-          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
-      - name: The host of a box container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          sudo modprobe zfs
-          cat /sys/module/zfs/version
-          sudo mkdir -p /var/lib/commonty-test-zfs
-          sudo apt-get install -y -qq systemd-container
-      - name: The test's machines
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
-      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
-        if: steps.kind.outputs.container != 'true'
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
-      - name: ${{ matrix.check }}, the box a container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
-          time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
-            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
-      - if: always()
-        run: df -h /
-
-  vm-required:
-    if: always()
-    needs: [changes, list, vm]
-    runs-on: ubuntu-24.04
-    steps:
-      - env:
-          CHANGES: ${{ needs.changes.result }}
-          NEEDED: ${{ needs.changes.outputs.vm }}
-          MAIN: ${{ github.ref == 'refs/heads/main' }}
-          LIST: ${{ needs.list.result }}
-          VM: ${{ needs.vm.result }}
-        run: |
-          echo "changes: $CHANGES (VM tests needed: $NEEDED), list: $LIST, vm: $VM"
-          test "$CHANGES" = success
-          # a change no VM test reads passes the queue's gate; main runs
-          # every VM test
-          if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then
-            echo "no VM test reads this change"
-            exit 0
-          fi
-          test "$LIST" = success
-          test "$VM" = success
+          nix config show | grep -E '^(max-jobs|cores) '
+          bash .github/profile/cpu.sh > "$RUNNER_TEMP/cpu" &
+          s=$(date +%s)
+          nix build ".#checks.x86_64-linux.$CHECK.driver" --no-link --log-format internal-json -v 2>&1 | python3 .github/profile/stamp.py "$RUNNER_TEMP/log"
+          echo "MACHINES $CHECK $(( $(date +%s) - s )) s"
+          python3 .github/profile/report.py "$RUNNER_TEMP/log" "$RUNNER_TEMP/cpu"
