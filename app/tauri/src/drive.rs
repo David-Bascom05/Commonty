@@ -499,9 +499,9 @@ pub(crate) fn space_change_on(spaces: &dyn commonty_drive::space::Spaces, record
                 return Err(StoreError::Refused(format!("{} is there already", moved(&t.name))));
             }
             let to = Spot::space(record, to);
-            if folder { store.rename_folder(&at, &to) } else { store.rename(&at, &to, None).map(|_| ()) }
+            if folder { store.rename_folder(&at, &to, &[]).map(|_| ()) } else { store.rename(&at, &to, None, None).map(|_| ()) }
         }
-        SpaceChange::Delete { .. } => store.delete(&at, folder),
+        SpaceChange::Delete { .. } => listed.iter().filter(|t| inside(&t.name)).try_for_each(|t| store.delete(&Spot::space(record, &t.name), None)),
     }
 }
 
@@ -537,7 +537,7 @@ impl DriveExt for Device {
         match space_change_on(&content::DeviceSpaces(self), record, &self.shared_things(record)?, &change) {
             Ok(()) => Ok(Value::Null),
             Err(StoreError::Refused(e)) if ["may only read", "may not", "not allowed"].iter().any(|r| e.contains(r)) => refuse(),
-            Err(StoreError::Missing(e) | StoreError::Refused(e) | StoreError::Later(e)) => Err(e),
+            Err(StoreError::Missing(e) | StoreError::Refused(e) | StoreError::Later(e) | StoreError::Changed(e) | StoreError::Unsure(e, _)) => Err(e),
         }
     }
 
@@ -761,13 +761,13 @@ mod tests {
         fn new_thing(&self) -> Result<String, String> {
             Ok("new".into())
         }
-        fn own_get(&self, _path: &str) -> Result<Vec<u8>, String> {
+        fn own_get(&self, path: &str, _base: Option<commonty_drive::VersionId>) -> Result<Vec<u8>, commonty_drive::store::StoreError> {
+            Err(commonty_drive::store::StoreError::Missing(path.into()))
+        }
+        fn own_put(&self, _path: &str, _bytes: &[u8], _over: Option<commonty_drive::VersionId>) -> Result<commonty_drive::VersionId, String> {
             Err("not here".into())
         }
-        fn own_put(&self, _path: &str, _bytes: &[u8]) -> Result<commonty_drive::VersionId, String> {
-            Err("not here".into())
-        }
-        fn own_delete(&self, _path: &str, _folder: bool) -> Result<(), String> {
+        fn own_delete(&self, _path: &str, _base: Option<commonty_drive::VersionId>) -> Result<bool, String> {
             Err("not here".into())
         }
         fn now(&self) -> u64 {

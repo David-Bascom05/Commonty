@@ -32,6 +32,9 @@ crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica
 crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica :: pub device: u64
 crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica :: pub index: Index
 crate::remote: #[derive(Clone, Debug, Default)] pub struct Replica :: pub now: u64
+crate::remote: impl Answer for Vec<Moved>
+crate::remote: impl Answer for VersionId
+crate::remote: impl Answer for()
 crate::remote: impl DriveStore for Own<'_>
 crate::remote: impl Files for Replica
 crate::remote: impl Replica

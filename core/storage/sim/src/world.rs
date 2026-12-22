@@ -13,8 +13,9 @@ use crate::shared::{Call, SpaceFiles, RECORD, THING};
 use commonty_accounts_core::access::Rung;
 use commonty_drive::names::System;
 use commonty_drive::space::{version_id, SpaceStore};
+use commonty_drive::commit::{self, own_only, Kept};
 use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Target};
-use commonty_drive::store::{Root, Spot, StageId};
+use commonty_drive::store::{DriveStore, Root, Spot, StageId};
 use commonty_drive::tree::{build, File, Id, Sources, Space, Tree};
 use commonty_drive::VersionId;
 use commonty_storage_core::history::{thin, Policy};
@@ -210,6 +211,7 @@ impl<'r> World<'r> {
         let files = dev.space.iter().map(|(p, c)| File { path: p.clone().into_bytes(), version: Some(version_id(c.hash())), size: c.len, time: T0, conflict: p.contains(" (conflict") }).collect();
         let spaces = vec![Space { record: RECORD.into(), name: "Home".into(), rung: Rung::Write, files_hidden: false, files, folders: vec![] }];
         dev.tree = build(&Sources { files: own.files, folders: own.folders, spaces, ..Default::default() }, System::Linux);
+        dev.stage.listed(&dev.tree, self.now);
     }
 
     // the folder as the store now holds it, becoming what the person sees
@@ -577,22 +579,36 @@ impl<'r> World<'r> {
         Ok(())
     }
 
-    // one turn of the drive's worker, as the app runs it (app/tauri
-    // drive/linux.rs commit): the own files' calls, then the spaces'
+    // one turn of the drive's worker, in the drive's own order
+    // (core/drive commit.rs): the own files' calls, then the spaces'
     fn run_batch(&mut self, d: usize, batch: &mut Batch) {
-        let World { devices, space, staged, run, now, .. } = self;
+        while batch.more() {
+            self.run_turn(d, batch);
+        }
+    }
+
+    fn run_turn(&mut self, d: usize, batch: &mut Batch) {
+        let World { devices, staged, run, now, .. } = self;
         let dev = &mut devices[d];
         dev.own.set_time((*now as i64 + dev.skew).max(0) as u64);
         let trouble = &mut dev.trouble;
         let mut lost_answers = 0;
         let lost = &mut lost_answers;
         dev.own.with_store(staged, &mut |s| {
-            batch.run_where(&mut Faulty { inner: s, trouble, lost }, &own_only);
+            commit::run_own(batch, &mut Faulty { inner: s, trouble, lost });
         });
+        run.add("lost_answers", lost_answers);
         if batch.ops().all(own_only) {
-            run.add("lost_answers", lost_answers);
             return;
         }
+        self.through_space(d, &mut |s| commit::run_spaces(batch, s));
+    }
+
+    // calls through the space's real store, with this device's trouble
+    fn through_space(&mut self, d: usize, f: &mut dyn FnMut(&mut dyn DriveStore)) {
+        let World { devices, space, staged, run, now, .. } = self;
+        let dev = &mut devices[d];
+        let mut lost_answers = 0;
         let listing = [Space {
             record: RECORD.into(),
             name: "Home".into(),
@@ -616,7 +632,7 @@ impl<'r> World<'r> {
             removed: RefCell::new(Vec::new()),
             now: *now,
         };
-        batch.run_where(&mut SpaceStore { spaces: &call, listing: &listing, things: &things, staged: &reader }, &|op| !own_only(op));
+        f(&mut SpaceStore { spaces: &call, listing: &listing, things: &things, staged: &reader });
         let removed = call.removed.into_inner();
         if others != dev.space_seen {
             dev.space_mixed = true;
@@ -716,10 +732,10 @@ impl<'r> World<'r> {
         }
     }
 
-    // the program ends partway through a commit; what it had sealed as
-    // staged saves (the own files' only) is taken in at the next start
+    // the program ends partway through a commit; the saves it had sealed on
+    // the disk (core/drive commit.rs `kept`) land at the next start
     fn crash(&mut self, d: usize, calls: u32) -> Result<(), Fail<Kind>> {
-        let keep: Vec<(Spot, StageId, Option<VersionId>)> = self.devices[d].stage.staged_files().into_iter().filter(|(s, _, _)| !litter(s.name(), false)).collect();
+        let keep: Vec<Kept> = commit::kept(&self.devices[d].stage);
         let now = self.now;
         let dev = &mut self.devices[d];
         let mut batch = dev.stage.take(&dev.tree, now);
@@ -730,22 +746,17 @@ impl<'r> World<'r> {
         self.devices[d].trouble = Trouble::None;
         self.devices[d].stage = Stage::new();
         self.devices[d].open.clear();
-        for (s, id, base) in keep {
-            let c = self.staged[&id];
-            let World { devices, staged, .. } = self;
-            match s.root {
+        for k in keep {
+            match k.at.root {
                 Root::Own => {
                     self.run.count("saves_taken_after_crash");
-                    devices[d].own.with_store(staged, &mut |store| {
-                        // a name the store takes no save under keeps its staged file
-                        let _ = store.put_on(&s, id, base);
-                    });
+                    let World { devices, staged, .. } = self;
+                    // a name the store takes no save under keeps its staged file
+                    devices[d].own.with_store(staged, &mut |store| drop(commit::land(&k, store)));
                 }
                 Root::Space(_) => {
-                    if !self.space.files.values().any(|x| *x == c) {
-                        self.run.count("space_saves_dropped_by_crash");
-                        self.live.remove(&c);
-                    }
+                    self.run.count("space_saves_taken_after_crash");
+                    self.through_space(d, &mut |store| drop(commit::land(&k, store)));
                 }
             }
         }
@@ -860,10 +871,6 @@ fn unconflicted(s: &Spot) -> Option<Spot> {
     Some(Spot { root: s.root.clone(), path: format!("{a}{b}") })
 }
 
-fn own_only(op: &Op) -> bool {
-    op.roots().iter().all(|r| **r == Root::Own)
-}
-
 fn plain_conflict(name: &str) -> String {
     match (name.find(" (conflict from "), name.rfind(')')) {
         (Some(a), Some(b)) if b > a => format!("{} (conflict){}", &name[..a], &name[b + 1..]),
@@ -888,9 +895,9 @@ fn describe_event(ev: &Event) -> String {
 fn describe(op: &Op) -> String {
     match op {
         Op::MakeFolder { at } => format!("make folder {}", show(at)),
-        Op::Rename { from, to, over, then } => format!("rename {} to {}{}{}", show(from), show(to), if over.is_some() { " over a file" } else { "" }, if then.is_some() { " then save" } else { "" }),
-        Op::RenameFolder { from, to } => format!("rename folder {} to {}", show(from), show(to)),
-        Op::Copy { from, to, then } => format!("copy {} to {}{}", show(from), show(to), if then.is_some() { " then save" } else { "" }),
+        Op::Rename { from, to, over, .. } => format!("rename {} to {}{}", show(from), show(to), if over.is_some() { " over a file" } else { "" }),
+        Op::RenameFolder { from, to, .. } => format!("rename folder {} to {}", show(from), show(to)),
+        Op::Copy { from, to, over, .. } => format!("copy {} to {}{}", show(from), show(to), if over.is_some() { " over a file" } else { "" }),
         Op::Put { at, base, .. } => format!("save {}{}", show(at), if base.is_none() { " as new" } else { "" }),
         Op::Delete { at, folder, .. } => format!("delete {}{}", if *folder { "folder " } else { "" }, show(at)),
         Op::Restore { at, .. } => format!("restore {}", show(at)),

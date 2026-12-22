@@ -2,7 +2,7 @@
 //! storage needs for it): saves on a known version, renames and folder
 //! renames as one change, folder entries, deletions kept in history. The
 //! person's own storage; a space's storage commits through its own layer.
-use crate::store::{DriveStore, Listing, Root, Spot, StageId, StoreError};
+use crate::store::{DriveStore, Held, Listing, Made, Moved, Root, Spot, StageId, StoreError};
 use crate::tree::File;
 use commonty_storage::client::Client;
 use commonty_storage::Error;
@@ -15,12 +15,23 @@ pub struct Own<'a> {
     pub staged: &'a dyn Fn(StageId) -> std::io::Result<Box<dyn Read>>,
 }
 
-fn err(e: Error) -> StoreError {
+/// A storage error as the drive takes it
+pub fn err(e: Error) -> StoreError {
     match e {
         Error::NotFound(n) => StoreError::Missing(n),
         Error::Refused(r) => StoreError::Refused(r),
         Error::Io(_) | Error::NoRoom { .. } | Error::NotEnoughPieces { .. } | Error::NotUploaded(_) => StoreError::Later(e.to_string()),
         e => StoreError::Refused(e.to_string()),
+    }
+}
+
+/// Staged bytes that do not open: gone for good only when there are none,
+/// else tried again
+pub(crate) fn unread(e: std::io::Error) -> StoreError {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        StoreError::Missing(e.to_string())
+    } else {
+        StoreError::Later(e.to_string())
     }
 }
 
@@ -50,37 +61,54 @@ impl DriveStore for Own<'_> {
     }
     fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         let path = self.own(at)?;
-        let reader = (self.staged)(stage).map_err(|e| StoreError::Missing(e.to_string()))?;
-        self.client.put_reader_on(path, reader, base).map_err(err)
+        let reader = (self.staged)(stage).map_err(unread)?;
+        let before = self.client.version_at(path);
+        match self.client.put_reader_on(path, reader, base) {
+            // the disk failed: the save may be in the catalog all the same
+            Err(e @ Error::Io(_)) if self.client.version_at(path) != before => {
+                Err(StoreError::Unsure(e.to_string(), Made { version: self.client.version_at(path), moved: vec![] }))
+            }
+            r => r.map_err(err),
+        }
     }
-    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>) -> Result<VersionId, StoreError> {
+    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         let (from, to) = (self.own(from)?, self.own(to)?);
-        self.client.rename_on(from, to, over).map_err(err)
+        self.client.rename_if(from, to, over, base).map_err(err)?.ok_or_else(|| StoreError::Changed(from.into()))
     }
-    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError> {
+    fn rename_folder(&mut self, from: &Spot, to: &Spot, holds: &[Held]) -> Result<Vec<Moved>, StoreError> {
         let (from, to) = (self.own(from)?, self.own(to)?);
-        self.client.rename_folder(from, to).map(|_| ()).map_err(err)
+        let holds: Vec<VersionId> = holds.iter().filter_map(|h| h.version).collect();
+        let moved = self.client.rename_folder_if(from, to, &holds).map_err(err)?.ok_or_else(|| StoreError::Changed(from.into()))?;
+        Ok(moved.into_iter().map(|m| Moved { from: Spot::own(&m.from), was: m.was, to: Spot::own(&m.to), now: m.now }).collect())
     }
     // the bytes read and saved again under the second name: storage keeps
     // no shared reference between two names yet
-    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError> {
+    fn copy(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         let (from, to) = (self.own(from)?, self.own(to)?);
-        let bytes = self.client.get(from).map_err(err)?;
-        self.client.put_on(to, &bytes, None).map_err(err)
+        let bytes = self.client.get_if(from, base).map_err(err)?.ok_or_else(|| StoreError::Changed(from.into()))?;
+        self.client.put_on(to, &bytes, over).map_err(err)
     }
-    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError> {
+    fn delete(&mut self, at: &Spot, base: Option<VersionId>) -> Result<(), StoreError> {
         let path = self.own(at)?;
-        if folder {
-            return self.client.delete_folder(path).map(|_| ()).map_err(err);
+        if self.client.delete_if(path, base).map_err(err)? {
+            Ok(())
+        } else {
+            Err(StoreError::Changed(path.into()))
         }
-        self.client.delete(path).map_err(err)
+    }
+    fn delete_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
+        let path = self.own(at)?;
+        self.client.delete_folder_entry(path).map(|_| ()).map_err(err)
     }
     fn make_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
         let path = self.own(at)?;
+        if self.client.version_at(path).is_some() {
+            return Err(StoreError::Changed(path.into()));
+        }
         self.client.make_folder(path).map(|_| ()).map_err(err)
     }
     fn restore(&mut self, at: &Spot, version: VersionId) -> Result<VersionId, StoreError> {
         let path = self.own(at)?;
-        self.client.restore(path, version).map_err(err)
+        self.client.restore_beside(path, version).map_err(err)
     }
 }

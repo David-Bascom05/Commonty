@@ -12,7 +12,7 @@ mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
 #[path = "drive.rs"]
 mod drive;
-pub use drive::safe_name;
+pub use drive::{safe_name, FolderMove};
 use drive::{is_folder_entry, Base};
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
@@ -3345,7 +3345,7 @@ impl Client {
             parent,
             content,
             size,
-            time: self.now(),
+            time: if deleted { self.now() } else { self.time_on(path.as_bytes(), parent) },
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
@@ -3421,17 +3421,7 @@ impl Client {
             .map(|e| {
                 let v = &idx.versions[e.at as usize];
                 let path = String::from_utf8_lossy(&v.path).into_owned();
-                let name = if e.conflict {
-                    let device = self
-                        .cat
-                        .devices
-                        .get(&v.id.device)
-                        .cloned()
-                        .unwrap_or_else(|| format!("{:x}", v.id.device));
-                    String::from_utf8_lossy(&conflict_name(&v.path, device.as_bytes())).into_owned()
-                } else {
-                    path.clone()
-                };
+                let name = self.listed_name(v, e.conflict);
                 Listed {
                     name,
                     path,
@@ -3464,7 +3454,9 @@ impl Client {
                 return Ok(v);
             }
         }
-        for l in self.list() {
+        // only a conflict copy is listed under a name that is not its path
+        let copy = path.contains(" (conflict from ");
+        for l in if copy { self.list() } else { vec![] } {
             if l.name == path {
                 if let Some(v) = self.cat.index.versions.iter().find(|v| v.id == l.version) {
                     return Ok(v);

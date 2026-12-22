@@ -321,6 +321,45 @@ platform:
   than 200, the rewrites go on (history keeps the old versions) but are
   shown in the same notice. Ransomware cannot delete for good either way.
 
+### Nothing lost, nothing replaced unseen
+
+The staged changes become storage calls in two pure steps (core/drive,
+`stage.rs`): no clock, thread, chance or file is read inside, the time and
+the listing are handed in.
+
+- The plan (`Stage::plan`) turns what is staged, with the listing it is
+  planned on, into a list of calls. What lands on a name goes after what
+  leaves that name or still reads it; a file is deleted only after its
+  bytes are where they were moved to. A change that has to wait makes what
+  goes after it wait too. Names in a circle (two files swapped) go through
+  a free name beside.
+- Every call holds only for the version it was planned on. A rename or a
+  deletion of a file that changed since does nothing and is planned again.
+  A folder's rename holds for exactly the files it held when planned, and a
+  folder's deletion takes its own entry only: each file in it has a call of
+  its own. What lands on a file the person had not seen there goes beside
+  it. In doubt both are kept.
+- The version a change replaces is the one the person saw when they first
+  touched that name, or the one their program opened, not the one in the
+  newest listing. A file another device put in a folder that is gone here
+  was not seen.
+- A call means a version, not a name. A conflict copy takes the plain name
+  as the file beside it leaves, and what is staged on it follows it
+  (`Stage::listed`, told each new listing).
+- The calls are taken one at a time (`Batch::next`, `Batch::answer`,
+  `Stage::settle`) and can stop between any two. A call whose answer never
+  came (`StoreError::Unsure`) says what it would have made; nothing more is
+  taken until the next listing, which shows whether it landed.
+- Two copies in conflict never share a name ("a (conflict from laptop
+  2).txt"), and a change on a copy under its name leaves no second file of
+  that name. The save made last has the name, whatever its device's clock.
+- A quit forgets staged renames and deletions, so the files are where they
+  were. The new bytes of closed files are sealed on the disk, those for a
+  space too, and saved after the next unlock; one a space refuses or cannot
+  take yet stays sealed there.
+- In a space each file's rename is a call of its own, as its store commits
+  file by file.
+
 ### From other devices to the folder
 
 - A feed signal with the files topic (feed.md) makes the app sync what
@@ -571,6 +610,7 @@ Each a test, against the slow fake network the walk uses.
 | A program pretends to be the macOS extension, or the app | The XPC connection is checked by code signature at both ends; the extension holds no key |
 | Another app calls the Android provider | Only the system may (`MANAGE_DOCUMENTS`); apps get documents the person picked, through the system |
 | Ransomware deletes or encrypts through the folder | History keeps every version and deletions are restorable; nothing from the folder deletes for good; mass deletions stop and ask (Changes both ways) |
+| A change here takes a file with it that another device wrote meanwhile, or a call fails halfway | Every call holds only for the version it was planned on, else both are kept (Nothing lost, nothing replaced unseen) |
 | An indexer or scanner downloads everything | Hydration only on read; metadata and thumbnails without downloads; Windows' own notice lets the person block a program; head reads fetch one chunk |
 | A view-only member changes a file anyway | The edge refuses the write; the change stays local and marked |
 | A revoked device keeps kept files | Same as today for anything it held (storage, Revoking); the app clears the drive's cache and placeholders when the device finds it was revoked |
@@ -776,8 +816,12 @@ Built:
     recording and again before any call.
   - `store` and `client`: the `DriveStore` trait, on the storage client for
     the person's own files (`put_reader_on`, `rename_on`, `rename_folder`,
-    `make_folder`, `delete_folder`, `restore`); `MemStore` with storage's
-    rules for the tests.
+    `make_folder`, `delete_folder`, `restore`), each call on the version it
+    was planned on (storage's `rename_if`, `delete_if`, `rename_folder_if`,
+    `delete_folder_entry`, `restore_beside`); `MemStore` with storage's
+    rules for the tests. core/drive/tests/stage_model.rs runs random
+    changes against a plain map, with another device, a space, failed
+    calls, lost answers and quits at every call.
   - `photos`: each edit in the Photos folder as the one library change in
     the table above; none deletes bytes.
   - `guard`: over 200 deletions by one program, or by all programs

@@ -368,7 +368,13 @@ impl Fs {
 
     /// A new snapshot in, the one it replaced back
     pub fn swap(&self, s: Snap) -> Arc<Snap> {
+        let tree = s.tree.clone();
         let old = std::mem::replace(&mut *lock(&self.snap), Arc::new(s));
+        // a new listing: what is staged follows it (not at the lock, which
+        // keeps the one there was)
+        if !Arc::ptr_eq(&old.tree, &tree) {
+            lock(&self.stage).listed(&tree, self.backend.now());
+        }
         self.unlocked.notify_all();
         old
     }

@@ -59,12 +59,32 @@ pub enum StoreError {
     Refused(String),
     /// nothing there any more
     Missing(String),
+    /// not the version the call was planned on any more: nothing was done,
+    /// and the change is planned again on the next listing
+    Changed(String),
+    /// the answer never came: made or not, and if it was, this is what it
+    /// made. The next listing shows which. (`Later` was never made)
+    Unsure(String, Made),
+}
+
+/// What one call came to: the file version it made, and what a folder's
+/// rename moved
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Made {
+    pub version: Option<VersionId>,
+    pub moved: Vec<Moved>,
+}
+
+impl From<VersionId> for Made {
+    fn from(v: VersionId) -> Made {
+        Made { version: Some(v), moved: vec![] }
+    }
 }
 
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StoreError::Later(e) | StoreError::Refused(e) | StoreError::Missing(e) => f.write_str(e),
+            StoreError::Later(e) | StoreError::Refused(e) | StoreError::Missing(e) | StoreError::Changed(e) | StoreError::Unsure(e, _) => f.write_str(e),
         }
     }
 }
@@ -75,6 +95,26 @@ pub struct Listing {
     pub folders: Vec<Vec<u8>>,
 }
 
+/// A file in a folder when its rename was planned (its stored path)
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Held {
+    pub path: String,
+    pub version: Option<VersionId>,
+}
+
+/// A file a folder's rename moved, and its versions before and after
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub from: Spot,
+    pub was: VersionId,
+    pub to: Spot,
+    pub now: VersionId,
+}
+
+/// Every call that takes something away names the version it was planned
+/// on, and does nothing (`Changed`) when storage holds another by then;
+/// every call that puts something where another file is, not the one it
+/// names, puts it beside. A version of None: the listing had none to give
 pub trait DriveStore {
     fn list(&self, root: &Root) -> Result<Listing, StoreError>;
     /// A save on top of `base`, the version the edit began from (None: no
@@ -82,17 +122,22 @@ pub trait DriveStore {
     /// bytes beside it as a conflict: nothing is overwritten unseen
     fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError>;
     /// Renamed or moved as one change, history following; `over`: the
-    /// version of the file it replaces at `to`
-    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>) -> Result<VersionId, StoreError>;
-    /// A folder and everything in it renamed in one commit
-    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError>;
+    /// version of the file it replaces at `to` (another one there is kept,
+    /// the renamed file beside it); `base`: the version renamed
+    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError>;
+    /// A folder and everything in it renamed in one commit, if it holds
+    /// exactly `holds`; a file already at a new name is kept beside
+    fn rename_folder(&mut self, from: &Spot, to: &Spot, holds: &[Held]) -> Result<Vec<Moved>, StoreError>;
     /// The same bytes under a second name (no bytes copied within one
     /// store); across stores, read and put
-    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError>;
-    /// Deleted, kept in history and restorable
-    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError>;
+    fn copy(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError>;
+    /// A file deleted, kept in history and restorable
+    fn delete(&mut self, at: &Spot, base: Option<VersionId>) -> Result<(), StoreError>;
+    /// A folder's own entry deleted, never what is in it: each file goes by
+    /// its own deletion, so one that arrived since stays
+    fn delete_folder(&mut self, at: &Spot) -> Result<(), StoreError>;
     fn make_folder(&mut self, at: &Spot) -> Result<(), StoreError>;
-    /// A deleted file back as it was at `version`
+    /// A deleted file back as it was at `version`, beside a file there now
     fn restore(&mut self, at: &Spot, version: VersionId) -> Result<VersionId, StoreError>;
 }
 
@@ -117,6 +162,8 @@ pub struct MemStore {
     /// roots that cannot be reached now (a space's boxes away)
     pub away: BTreeSet<Root>,
     pub down: bool,
+    /// staged bytes that cannot be read now
+    pub stages_later: bool,
     /// every call made, in order
     pub calls: Vec<String>,
     pub seq: u64,
@@ -157,19 +204,39 @@ impl MemStore {
     pub fn bytes(&self, at: &Spot) -> Option<&[u8]> {
         self.files.get(at).map(|f| f.bytes.as_slice())
     }
+    // where a file on `over` lands: beside another version there
+    fn land(&self, at: &Spot, over: Option<VersionId>) -> Spot {
+        match self.files.get(at) {
+            Some(f) if Some(f.version) != over => conflict_spot(&self.files, at),
+            _ => at.clone(),
+        }
+    }
+    // the file still at the version a call was planned on
+    fn held(&self, at: &Spot, base: Option<VersionId>) -> Result<(), StoreError> {
+        let f = self.files.get(at).ok_or_else(|| StoreError::Missing(at.path.clone()))?;
+        if base.is_some() && base != Some(f.version) {
+            return Err(StoreError::Changed(at.path.clone()));
+        }
+        Ok(())
+    }
     pub fn deletions(&self) -> usize {
         self.calls.iter().filter(|c| c.starts_with("delete")).count()
     }
 }
 
-// "report.pdf" -> "report (conflict).pdf", as storage names the second head
-fn conflict_spot(at: &Spot) -> Spot {
+// "report.pdf" -> "report (conflict).pdf", as storage names the second head,
+// and on to a name with nothing there
+fn conflict_spot(files: &BTreeMap<Spot, MemFile>, at: &Spot) -> Spot {
     let (dir, name) = match at.path.rsplit_once('/') {
         Some((d, n)) => (format!("{d}/"), n.to_string()),
         None => (String::new(), at.path.clone()),
     };
     let (stem, ext) = crate::names::split_ext(&name);
-    Spot { root: at.root.clone(), path: format!("{dir}{stem} (conflict){ext}") }
+    (1..)
+        .map(|n| if n == 1 { format!("{dir}{stem} (conflict){ext}") } else { format!("{dir}{stem} (conflict {n}){ext}") })
+        .map(|path| Spot { root: at.root.clone(), path })
+        .find(|s| !files.contains_key(s))
+        .expect("names without end")
 }
 
 impl DriveStore for MemStore {
@@ -185,24 +252,32 @@ impl DriveStore for MemStore {
     }
     fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         self.check(format!("put {} on {base:?}", at.path), &at.root)?;
+        if self.stages_later {
+            return Err(StoreError::Later("staged bytes".into()));
+        }
         let bytes = self.stages.get(&stage).cloned().ok_or_else(|| StoreError::Missing("staged bytes".into()))?;
-        let head = self.files.get(at).map(|f| f.version);
-        let to = if head.is_some() && head != base { conflict_spot(at) } else { at.clone() };
+        let to = self.land(at, base);
         Ok(self.write(&to, bytes))
     }
-    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>) -> Result<VersionId, StoreError> {
+    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         self.check(format!("rename {} to {}", from.path, to.path), &to.root)?;
-        let head = self.files.get(to).map(|f| f.version);
+        self.held(from, base)?;
         let f = self.gone(from).ok_or_else(|| StoreError::Missing(from.path.clone()))?;
-        let to = if head.is_some() && head != over { conflict_spot(to) } else { to.clone() };
+        let to = self.land(to, over);
         Ok(self.write(&to, f.bytes))
     }
-    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError> {
+    fn rename_folder(&mut self, from: &Spot, to: &Spot, holds: &[Held]) -> Result<Vec<Moved>, StoreError> {
         self.check(format!("rename folder {} to {}", from.path, to.path), &to.root)?;
-        let inside: Vec<Spot> = self.files.keys().filter(|s| s.inside(from)).cloned().collect();
-        for s in inside {
+        let now: Vec<Held> = self.files.iter().filter(|(s, _)| s.inside(from)).map(|(s, f)| Held { path: s.path.clone(), version: Some(f.version) }).collect();
+        if now != holds {
+            return Err(StoreError::Changed(from.path.clone()));
+        }
+        let mut moved = Vec::new();
+        for h in now {
+            let s = Spot { root: from.root.clone(), path: h.path };
             if let Some(f) = self.gone(&s) {
-                self.write(&s.moved(from, to), f.bytes);
+                let to = self.land(&s.moved(from, to), None);
+                moved.push(Moved { from: s, was: f.version, now: self.write(&to, f.bytes), to });
             }
         }
         let dirs: Vec<Spot> = self.folders.iter().filter(|s| *s == from || s.inside(from)).cloned().collect();
@@ -210,24 +285,30 @@ impl DriveStore for MemStore {
             self.folders.remove(&d);
             self.folders.insert(if d == *from { to.clone() } else { d.moved(from, to) });
         }
-        Ok(())
+        Ok(moved)
     }
-    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError> {
+    fn copy(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         self.check(format!("copy {} to {}", from.path, to.path), &to.root)?;
+        self.held(from, base)?;
         let bytes = self.files.get(from).map(|f| f.bytes.clone()).ok_or_else(|| StoreError::Missing(from.path.clone()))?;
-        let to = if self.files.contains_key(to) { conflict_spot(to) } else { to.clone() };
+        let to = self.land(to, over);
         Ok(self.write(&to, bytes))
     }
-    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError> {
+    fn delete(&mut self, at: &Spot, base: Option<VersionId>) -> Result<(), StoreError> {
         self.check(format!("delete {}", at.path), &at.root)?;
-        if folder {
-            self.folders.remove(at);
-            return Ok(());
-        }
+        self.held(at, base)?;
         self.gone(at).map(|_| ()).ok_or_else(|| StoreError::Missing(at.path.clone()))
+    }
+    fn delete_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
+        self.check(format!("delete {}", at.path), &at.root)?;
+        self.folders.remove(at);
+        Ok(())
     }
     fn make_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
         self.check(format!("mkdir {}", at.path), &at.root)?;
+        if self.files.contains_key(at) {
+            return Err(StoreError::Changed(at.path.clone()));
+        }
         self.folders.insert(at.clone());
         Ok(())
     }
@@ -238,6 +319,7 @@ impl DriveStore for MemStore {
             .get(at)
             .and_then(|h| h.iter().find(|(v, _, _)| *v == version).map(|(_, _, b)| b.clone()))
             .ok_or_else(|| StoreError::Missing(at.path.clone()))?;
-        Ok(self.write(at, bytes))
+        let to = self.land(at, None);
+        Ok(self.write(&to, bytes))
     }
 }

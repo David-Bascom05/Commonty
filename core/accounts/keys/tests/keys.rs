@@ -2485,13 +2485,13 @@ mod drive_space {
         fn new_thing(&self) -> Result<String, String> {
             Ok(hex::encode([50; 32]))
         }
-        fn own_get(&self, _: &str) -> Result<Vec<u8>, String> {
+        fn own_get(&self, path: &str, _: Option<commonty_drive::VersionId>) -> Result<Vec<u8>, StoreError> {
+            Err(StoreError::Missing(path.into()))
+        }
+        fn own_put(&self, _: &str, _: &[u8], _: Option<commonty_drive::VersionId>) -> Result<commonty_drive::VersionId, String> {
             Err("no own files here".into())
         }
-        fn own_put(&self, _: &str, _: &[u8]) -> Result<commonty_drive::VersionId, String> {
-            Err("no own files here".into())
-        }
-        fn own_delete(&self, _: &str, _: bool) -> Result<(), String> {
+        fn own_delete(&self, _: &str, _: Option<commonty_drive::VersionId>) -> Result<bool, String> {
             Err("no own files here".into())
         }
         fn now(&self) -> u64 {
@@ -2533,7 +2533,7 @@ mod drive_space {
 
         // renamed: one name gone, the other there
         let mut store = SpaceStore { spaces: &writer, listing: &[], things: &things, staged: &staged };
-        let v = store.rename(&spot("docs/a.txt"), &spot("docs/b.txt"), None).unwrap();
+        let v = store.rename(&spot("docs/a.txt"), &spot("docs/b.txt"), None, None).unwrap();
         assert!(owner.get(&record, &thing, "docs/a.txt").is_err());
         assert_eq!(owner.get(&record, &thing, "docs/b.txt").unwrap(), b"the first draft");
         things.insert(spot("docs/b.txt"), thing.clone());
@@ -2558,7 +2558,7 @@ mod drive_space {
         // deleted: gone for everyone
         things.insert(spot("docs/b (conflict).txt"), thing.clone());
         let mut store = SpaceStore { spaces: &writer, listing: &[], things: &things, staged: &staged };
-        store.delete(&spot("docs/b (conflict).txt"), false).unwrap();
+        store.delete(&spot("docs/b (conflict).txt"), None).unwrap();
         assert!(owner.get(&record, &thing, "docs/b (conflict).txt").is_err());
 
         // a Read member's write: the content refuses it, kept local, marked
@@ -2566,7 +2566,7 @@ mod drive_space {
         assert_eq!(reader.get(&record, &thing, "docs/b.txt").unwrap(), b"agreed");
         stages.borrow_mut().insert(StageId(5), b"rita's".to_vec());
         assert!(matches!(store.put_on(&spot("docs/b.txt"), StageId(5), Some(now)), Err(StoreError::Refused(_))));
-        assert!(matches!(store.delete(&spot("docs/b.txt"), false), Err(StoreError::Refused(_))));
+        assert!(matches!(store.delete(&spot("docs/b.txt"), None), Err(StoreError::Refused(_))));
         assert_eq!(owner.get(&record, &thing, "docs/b.txt").unwrap(), b"agreed");
     }
 }

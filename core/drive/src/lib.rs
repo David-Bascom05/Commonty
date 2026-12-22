@@ -9,12 +9,15 @@
 //! - `diff`: what to tell the system after a sync
 //! - `cache`: what is kept, pins and eviction, the lock's plan
 //! - `stage`: changes made in the folder, planned and committed
+//! - `commit`: the calls' order across the two stores, and the saves a quit
+//!   leaves on the disk
 //! - `photos`: the Photos folder's edits as library changes
 //! - `guard`: mass deletions stopped and asked about
 //! - `store`: what the drive asks of storage; `client`, the storage client;
 //!   `space`, a space's shared content
 pub mod cache;
 pub mod client;
+pub mod commit;
 pub mod diff;
 pub mod guard;
 pub mod names;

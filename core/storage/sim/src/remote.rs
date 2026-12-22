@@ -4,7 +4,7 @@
 //! rename and deletion add to the index) mirrored here until the client runs
 //! on the simulator's disk. The real mode (real.rs) holds the two together.
 use crate::content::Content;
-use commonty_drive::store::{DriveStore, Listing, Root, Spot, StageId, StoreError};
+use commonty_drive::store::{DriveStore, Held, Listing, Made, Moved, Root, Spot, StageId, StoreError};
 use commonty_drive::tree::File;
 use commonty_drive::VersionId;
 use commonty_storage_core::index::{compare_version, conflict_name, forget, listing, merge, Index, Version};
@@ -47,7 +47,7 @@ impl Replica {
     }
     fn add(&mut self, path: Vec<u8>, content: [u8; 32], size: u64, deleted: bool, parent: Option<VersionId>) -> VersionId {
         self.seq += 1;
-        let v = Version { id: VersionId { device: self.device, seq: self.seq }, path, parent, content, size, time: self.now, deleted };
+        let v = Version { id: VersionId { device: self.device, seq: self.seq }, time: if deleted { self.now } else { self.time_on(&path, parent) }, path, parent, content, size, deleted };
         let id = v.id;
         if let Some(p) = parent {
             self.parents.insert(p);
@@ -79,9 +79,68 @@ impl Replica {
     pub fn rows(&self) -> impl Iterator<Item = (String, &Version, bool)> {
         self.listed.get_or_init(|| listing(&self.index)).iter().map(|e| {
             let v = &self.index.versions[e.at as usize];
-            let name = if e.conflict { conflict_name(&v.path, format!("d{}", v.id.device).as_bytes()) } else { v.path.clone() };
-            (String::from_utf8_lossy(&name).into_owned(), v, e.conflict)
+            (self.listed_name(v, e.conflict), v, e.conflict)
         })
+    }
+
+    // the name a live head is listed under, told apart from the others
+    // (client's drive.rs listed_name)
+    fn listed_name(&self, v: &Version, conflict: bool) -> String {
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        if !conflict {
+            return text(&v.path);
+        }
+        let mine = v.id.device;
+        let before = self.live_at(&v.path).into_iter().skip(1).take_while(|x| x.id != v.id).filter(|x| x.id.device == mine).count();
+        (1..)
+            .map(|n| if n == 1 { format!("d{mine}") } else { format!("d{mine} {n}") })
+            .map(|label| conflict_name(&v.path, label.as_bytes()))
+            .filter(|name| self.live_head(name).is_none())
+            .nth(before)
+            .map_or_else(|| text(&v.path), |n| text(&n))
+    }
+
+    // every live head at a path, the one holding the name first
+    fn live_at(&self, path: &[u8]) -> Vec<&Version> {
+        let mut live: Vec<&Version> = self.index.versions[self.range(path)]
+            .iter()
+            .filter(|v| !v.deleted && !self.parents.contains(&v.id) && self.index.forgotten.binary_search(&v.id).is_err())
+            .collect();
+        if let Some(w) = (0..live.len()).max_by_key(|i| (live[*i].time, live[*i].id)) {
+            live[..=w].rotate_right(1);
+        }
+        live
+    }
+
+    // the file a call means, by the version it was planned on (client's
+    // drive.rs meant)
+    fn meant(&self, name: &str, base: Option<VersionId>) -> Result<Version, StoreError> {
+        let missing = || StoreError::Missing(name.into());
+        let here = self.resolve(name);
+        let Some(b) = base else { return here.cloned().ok_or_else(missing) };
+        if let Some(v) = here.filter(|v| v.id == b) {
+            return Ok(v.clone());
+        }
+        let there = self.index.versions.iter().find(|v| v.id == b && !v.deleted && !self.parents.contains(&b));
+        there.cloned().ok_or_else(|| if here.is_some() { StoreError::Changed(name.into()) } else { missing() })
+    }
+
+    // the save made last has the name (client's time_on)
+    fn time_on(&self, path: &[u8], parent: Option<VersionId>) -> u64 {
+        self.live_at(path).iter().filter(|v| Some(v.id) != parent).map(|v| v.time + 1).fold(self.now, u64::max)
+    }
+
+    // a change on a conflict copy under its listed name: first a file of
+    // that name (client's drive.rs copy_named)
+    fn copy_named(&mut self, name: &str, base: Option<VersionId>) -> Option<VersionId> {
+        let b = base?;
+        if self.live_head(name.as_bytes()).is_some() {
+            return base;
+        }
+        match self.meant(name, Some(b)) {
+            Ok(v) if v.path != name.as_bytes() => self.rename_version(v, name, None).ok(),
+            _ => base,
+        }
     }
 
     pub fn resolve(&self, name: &str) -> Option<&Version> {
@@ -100,15 +159,10 @@ impl Replica {
         let p = path.as_bytes();
         let parent = self.based(p, base);
         let hash = content.hash();
-        // the same bytes on the same base again: the version already there
-        if let Some(v) = self.index.versions[self.range(p)].iter().find(|v| !v.deleted && v.content == hash && v.parent == parent) {
-            return v.id;
-        }
         self.add(p.to_vec(), hash, content.len, false, parent)
     }
 
-    fn rename_file(&mut self, from: &str, to: &str, over: Option<VersionId>) -> Result<VersionId, StoreError> {
-        let src = self.resolve(from).ok_or_else(|| StoreError::Missing(from.into()))?.clone();
+    fn rename_version(&mut self, src: Version, to: &str, over: Option<VersionId>) -> Result<VersionId, StoreError> {
         let target = self.based(to.as_bytes(), over);
         if to.as_bytes() == src.path && target == Some(src.id) {
             return Ok(src.id);
@@ -118,10 +172,10 @@ impl Replica {
         Ok(self.add(to.as_bytes().to_vec(), src.content, src.size, false, parent))
     }
 
-    // every live head under a folder, its own entry too
-    fn under(&self, folder: &str) -> Vec<(Version, bool)> {
+    // every live head under a folder, its own entry too, by its listed name
+    fn under(&self, folder: &str) -> Vec<(String, Version, bool)> {
         let prefix = format!("{folder}/");
-        self.rows().filter(|(_, v, _)| v.path.starts_with(prefix.as_bytes())).map(|(_, v, c)| (v.clone(), c)).collect()
+        self.rows().filter(|(_, v, _)| v.path.starts_with(prefix.as_bytes())).map(|(n, v, c)| (n, v.clone(), c)).collect()
     }
 
     pub fn list_files(&self) -> Listing {
@@ -215,7 +269,7 @@ pub struct Faulty<'a, S: ?Sized> {
 }
 
 impl<S: DriveStore + ?Sized> Faulty<'_, S> {
-    fn call<T>(&mut self, f: impl FnOnce(&mut S) -> Result<T, StoreError>) -> Result<T, StoreError> {
+    fn call<T: Answer>(&mut self, f: impl FnOnce(&mut S) -> Result<T, StoreError>) -> Result<T, StoreError> {
         let (down, lost) = self.trouble.call();
         if down {
             return Err(StoreError::Later("offline".into()));
@@ -223,9 +277,32 @@ impl<S: DriveStore + ?Sized> Faulty<'_, S> {
         let r = f(self.inner);
         if lost {
             *self.lost += 1;
-            return Err(StoreError::Later("the answer was lost".into()));
+            return Err(match r {
+                Ok(t) => StoreError::Unsure("the answer was lost".into(), t.made()),
+                Err(e) => e,
+            });
         }
         r
+    }
+}
+
+/// What an answer says was made
+trait Answer {
+    fn made(self) -> Made;
+}
+impl Answer for VersionId {
+    fn made(self) -> Made {
+        self.into()
+    }
+}
+impl Answer for () {
+    fn made(self) -> Made {
+        Made::default()
+    }
+}
+impl Answer for Vec<Moved> {
+    fn made(self) -> Made {
+        Made { version: None, moved: self }
     }
 }
 
@@ -236,17 +313,20 @@ impl<S: DriveStore + ?Sized> DriveStore for Faulty<'_, S> {
     fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         self.call(|s| s.put_on(at, stage, base))
     }
-    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>) -> Result<VersionId, StoreError> {
-        self.call(|s| s.rename(from, to, over))
+    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError> {
+        self.call(|s| s.rename(from, to, over, base))
     }
-    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError> {
-        self.call(|s| s.rename_folder(from, to))
+    fn rename_folder(&mut self, from: &Spot, to: &Spot, holds: &[Held]) -> Result<Vec<Moved>, StoreError> {
+        self.call(|s| s.rename_folder(from, to, holds))
     }
-    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError> {
-        self.call(|s| s.copy(from, to))
+    fn copy(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError> {
+        self.call(|s| s.copy(from, to, over, base))
     }
-    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError> {
-        self.call(|s| s.delete(at, folder))
+    fn delete(&mut self, at: &Spot, base: Option<VersionId>) -> Result<(), StoreError> {
+        self.call(|s| s.delete(at, base))
+    }
+    fn delete_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
+        self.call(|s| s.delete_folder(at))
     }
     fn make_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
         self.call(|s| s.make_folder(at))
@@ -275,77 +355,89 @@ impl DriveStore for Own<'_> {
     fn put_on(&mut self, at: &Spot, stage: StageId, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         let p = path(at)?;
         let c = *self.staged.get(&stage).ok_or_else(|| StoreError::Missing("staged bytes".into()))?;
+        let base = self.replica.copy_named(p, base);
         Ok(self.replica.save(p, c, base))
     }
-    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>) -> Result<VersionId, StoreError> {
+    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError> {
         let (from, to) = (path(from)?, path(to)?);
-        self.replica.rename_file(from, to, over)
+        let src = self.replica.meant(from, base)?;
+        let over = if from == to { over } else { self.replica.copy_named(to, over) };
+        self.replica.rename_version(src, to, over)
     }
-    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), StoreError> {
-        let (from, to) = (path(from)?, path(to)?);
-        let r = &mut *self.replica;
-            let moving = r.under(from);
-            if moving.is_empty() {
-                return Err(StoreError::Missing(from.into()));
-            }
-            let plan: Vec<_> = moving
-                .into_iter()
-                .map(|(v, conflict)| {
-                    let new = [to.as_bytes(), &v.path[from.len()..]].concat();
-                    let over = if conflict { None } else { r.live_head(&new) };
-                    (v, new, over)
-                })
-                .collect();
-            for (v, new, over) in plan {
-                r.add(v.path.clone(), [0; 32], 0, true, Some(v.id));
-                r.add(new, v.content, v.size, false, over.or(Some(v.id)));
-            }
-            Ok(())
-    }
-    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<VersionId, StoreError> {
+    fn rename_folder(&mut self, from: &Spot, to: &Spot, holds: &[Held]) -> Result<Vec<Moved>, StoreError> {
         let (from, to) = (path(from)?, path(to)?);
         let r = &mut *self.replica;
-            let v = r.resolve(from).ok_or_else(|| StoreError::Missing(from.into()))?;
-            let c = Content::of_hash(&v.content).ok_or_else(|| StoreError::Missing(from.into()))?;
-            Ok(r.save(to, c, None))
+        let moving = r.under(from);
+        let entry = |v: &Version| v.path.last() == Some(&b'/');
+        let mut now: Vec<VersionId> = moving.iter().filter(|(_, v, _)| !entry(v)).map(|(_, v, _)| v.id).collect();
+        let mut want: Vec<VersionId> = holds.iter().filter_map(|h| h.version).collect();
+        now.sort_unstable();
+        want.sort_unstable();
+        if now != want {
+            return Err(StoreError::Changed(from.into()));
+        }
+        if moving.is_empty() {
+            return Err(StoreError::Missing(from.into()));
+        }
+        let mut files = Vec::new();
+        // the one holding a name last, so it holds the new name too
+        for (was, v, conflict) in moving.into_iter().rev() {
+            let new = [to.as_bytes(), &v.path[from.len()..]].concat();
+            let there = r.live_head(&new);
+            let parent = if entry(&v) && !conflict { there.unwrap_or(v.id) } else { v.id };
+            r.add(v.path.clone(), [0; 32], 0, true, Some(v.id));
+            let id = r.add(new, v.content, v.size, false, Some(parent));
+            if !entry(&v) {
+                files.push((was, v.id, id));
+            }
+        }
+        let named: std::collections::BTreeMap<VersionId, String> = r.under(to).into_iter().map(|(n, v, _)| (v.id, n)).collect();
+        Ok(files.into_iter().map(|(from, was, now)| Moved { from: Spot::own(&from), was, to: Spot::own(&named[&now]), now }).collect())
     }
-    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), StoreError> {
+    fn copy(&mut self, from: &Spot, to: &Spot, over: Option<VersionId>, base: Option<VersionId>) -> Result<VersionId, StoreError> {
+        let (from, to) = (path(from)?, path(to)?);
+        let r = &mut *self.replica;
+        let v = r.meant(from, base)?;
+        let c = Content::of_hash(&v.content).ok_or_else(|| StoreError::Missing(from.into()))?;
+        let over = r.copy_named(to, over);
+        Ok(r.save(to, c, over))
+    }
+    fn delete(&mut self, at: &Spot, base: Option<VersionId>) -> Result<(), StoreError> {
         let p = path(at)?;
         let r = &mut *self.replica;
-            if folder {
-                let going = r.under(p);
-                if going.is_empty() {
-                    return Err(StoreError::Missing(p.into()));
-                }
-                for (v, _) in going {
-                    r.add(v.path.clone(), [0; 32], 0, true, Some(v.id));
-                }
-            } else {
-                let v = r.resolve(p).ok_or_else(|| StoreError::Missing(p.into()))?;
-                let (path, id) = (v.path.clone(), v.id);
-                r.add(path, [0; 32], 0, true, Some(id));
-            }
-            Ok(())
+        let v = r.meant(p, base)?;
+        r.add(v.path, [0; 32], 0, true, Some(v.id));
+        Ok(())
+    }
+    fn delete_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
+        let entry = format!("{}/", path(at)?);
+        let r = &mut *self.replica;
+        let live: Vec<VersionId> = r.live_at(entry.as_bytes()).iter().map(|v| v.id).collect();
+        for id in live {
+            r.add(entry.clone().into_bytes(), [0; 32], 0, true, Some(id));
+        }
+        Ok(())
     }
     fn make_folder(&mut self, at: &Spot) -> Result<(), StoreError> {
         let p = path(at)?;
         let r = &mut *self.replica;
-            if r.live_head(p.as_bytes()).is_some() {
-                return Err(StoreError::Refused(format!("a file is named {p:?}")));
-            }
-            let entry = format!("{p}/");
-            if r.live_head(entry.as_bytes()).is_none() {
-                let parent = r.head_of(entry.as_bytes()).map(|v| v.id);
-                r.add(entry.into_bytes(), [0; 32], 0, false, parent);
-            }
-            Ok(())
+        if r.live_head(p.as_bytes()).is_some() {
+            return Err(StoreError::Changed(p.into()));
+        }
+        let entry = format!("{p}/");
+        if r.live_head(entry.as_bytes()).is_none() {
+            let parent = r.head_of(entry.as_bytes()).map(|v| v.id);
+            r.add(entry.into_bytes(), [0; 32], 0, false, parent);
+        }
+        Ok(())
     }
     fn restore(&mut self, at: &Spot, version: VersionId) -> Result<VersionId, StoreError> {
         let p = path(at)?;
         let r = &mut *self.replica;
-            let v = r.index.versions.iter().find(|v| v.id == version).ok_or_else(|| StoreError::Missing(p.into()))?;
-            let (content, size) = (v.content, v.size);
-            let parent = r.head_of(p.as_bytes()).map(|v| v.id);
-            Ok(r.add(p.as_bytes().to_vec(), content, size, false, parent))
+        let v = r.index.versions.iter().find(|v| v.id == version).ok_or_else(|| StoreError::Missing(p.into()))?;
+        let (content, size) = (v.content, v.size);
+        // beside a file there now
+        let parent = if r.live_head(p.as_bytes()).is_some() { None } else { r.head_of(p.as_bytes()).map(|v| v.id) };
+        Ok(r.add(p.as_bytes().to_vec(), content, size, false, parent))
     }
 }

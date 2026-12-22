@@ -594,3 +594,147 @@ fn calls_for_two_stores_keep_their_order() {
     assert!(made < copied, "in the batch's order: {:?}", store.calls);
     assert_eq!(store.bytes(&Spot::space(ACME, "x.txt")), Some(&b"x"[..]));
 }
+
+// A folder renamed onto the name another folder left, in one commit: the
+// one leaving goes first, and every file is where it was put
+#[test]
+fn threat_a_folder_onto_a_name_just_left_loses_nothing() {
+    let mut store = MemStore::default();
+    for p in ["A/x.txt", "A/only a.txt", "B/x.txt", "B/only b.txt"] {
+        store.seed(&Spot::own(p), p.as_bytes());
+    }
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    s.record(&t, renamed("A", "Z"), "files", T0).unwrap();
+    s.record(&t, renamed("B", "A"), "files", T0).unwrap();
+    s.commit(&t, &mut store, T0 + SETTLE);
+    let now: Vec<(&str, &[u8])> = store.files.iter().map(|(k, f)| (k.path.as_str(), f.bytes.as_slice())).collect();
+    assert_eq!(now, [("A/only b.txt", &b"B/only b.txt"[..]), ("A/x.txt", b"B/x.txt"), ("Z/only a.txt", b"A/only a.txt"), ("Z/x.txt", b"A/x.txt")]);
+    assert!(s.is_empty());
+}
+
+// A new file made where another was renamed away from, still open while the
+// rename commits, is saved under its own name once closed: not dropped with
+// the rename, and no conflict beside
+#[test]
+fn threat_a_new_file_where_one_was_renamed_away_is_kept() {
+    let mut store = MemStore::default();
+    store.seed(&Spot::own("a.txt"), b"old");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    s.record(&t, renamed("a.txt", "b.txt"), "files", T0).unwrap();
+    let w = wrote(&mut store, own("a.txt"), 1, "new");
+    s.record(&t, w, "files", T0).unwrap();
+    s.hold(&Spot::own("a.txt"));
+    s.commit(&t, &mut store, T0 + SETTLE);
+    let t = tree_of(&store, None, None);
+    s.unhold(&Spot::own("a.txt"), T0 + 10);
+    s.commit(&t, &mut store, T0 + 10 + SETTLE);
+    assert_eq!(store.files.len(), 2);
+    assert_eq!(store.bytes(&Spot::own("a.txt")), Some(&b"new"[..]));
+    assert_eq!(store.bytes(&Spot::own("b.txt")), Some(&b"old"[..]));
+    assert!(s.is_empty());
+}
+
+fn live(store: &MemStore) -> Vec<String> {
+    let mut b: Vec<String> = store.files.values().map(|f| String::from_utf8(f.bytes.clone()).unwrap()).collect();
+    b.sort();
+    b
+}
+
+// Another device's file arrives where one was made or moved to here, and
+// the listing is read again before the change commits: both are kept
+#[test]
+fn threat_a_file_that_arrived_since_is_never_replaced() {
+    for moved in [false, true] {
+        let mut store = MemStore::default();
+        store.seed(&Spot::own("a.txt"), b"mine");
+        store.seed(&Spot::own("b.txt"), b"seen");
+        let t = tree_of(&store, None, None);
+        let mut s = Stage::new();
+        let to = if moved {
+            s.record(&t, renamed("a.txt", "b.txt"), "files", T0).unwrap();
+            "b.txt"
+        } else {
+            let w = wrote(&mut store, own("n.txt"), 1, "new");
+            s.record(&t, w, "files", T0).unwrap();
+            "n.txt"
+        };
+        store.seed(&Spot::own(to), b"theirs");
+        let t = tree_of(&store, None, None);
+        s.commit(&t, &mut store, T0 + SETTLE);
+        assert!(live(&store).contains(&"theirs".to_string()), "moved {moved}: replaced unseen: {:?}", live(&store));
+        assert!(live(&store).contains(&if moved { "mine" } else { "new" }.to_string()), "moved {moved}: {:?}", live(&store));
+    }
+}
+
+// A file deleted here that another device saved since is not deleted: that
+// version was never seen, whether it was listed before the commit or not
+#[test]
+fn threat_a_version_that_arrived_since_is_never_deleted() {
+    for listed in [false, true] {
+        let mut store = MemStore::default();
+        store.seed(&Spot::own("a.txt"), b"one");
+        let mut t = tree_of(&store, None, None);
+        let mut s = Stage::new();
+        s.record(&t, deleted("a.txt"), "files", T0).unwrap();
+        store.seed(&Spot::own("a.txt"), b"theirs");
+        if listed {
+            t = tree_of(&store, None, None);
+        }
+        for i in 1..4 {
+            s.commit(&t, &mut store, T0 + SETTLE_DELETE * i);
+            t = tree_of(&store, None, None);
+        }
+        assert_eq!(live(&store), ["theirs"], "listed {listed}");
+        assert!(s.is_empty(), "it shows again");
+    }
+}
+
+// Renamed with new bytes, and the call after the rename fails: the bytes
+// are saved at the next step
+#[test]
+fn threat_a_rename_cut_off_keeps_the_new_bytes() {
+    let mut store = MemStore::default();
+    store.seed(&Spot::own("a.txt"), b"one");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    let w = wrote(&mut store, own("a.txt"), 1, "two");
+    s.record(&t, w, "files", T0).unwrap();
+    s.record(&t, renamed("a.txt", "b.txt"), "files", T0).unwrap();
+    // the staged bytes cannot be read yet: the calls that need them fail
+    let bytes = store.stages.remove(&StageId(1)).unwrap();
+    store.stages_later = true;
+    s.commit(&t, &mut store, T0 + SETTLE);
+    store.stages_later = false;
+    store.stages.insert(StageId(1), bytes);
+    for i in 1..4 {
+        let t = tree_of(&store, None, None);
+        s.commit(&t, &mut store, T0 + SETTLE_DELETE * i);
+    }
+    assert_eq!(live(&store), ["two"]);
+    assert!(store.files.contains_key(&Spot::own("b.txt")));
+}
+
+// The same for a file moved here, opened, and saved by another device before
+// this save: both are kept
+#[test]
+fn threat_a_save_on_a_moved_file_never_replaces_one_that_arrived() {
+    let mut store = MemStore::default();
+    let v1 = store.seed(&Spot::own("a.txt"), b"one");
+    let t = tree_of(&store, None, None);
+    let mut s = Stage::new();
+    s.record(&t, renamed("a.txt", "b.txt"), "editor", T0).unwrap();
+    store.seed(&Spot::own("a.txt"), b"theirs");
+    let mut t = tree_of(&store, None, None);
+    s.listed(&t, T0);
+    store.stages.insert(StageId(1), b"mine".to_vec());
+    s.wrote_on(&t, Spot::own("b.txt"), StageId(1), Some(v1), "editor", T0).unwrap();
+    for i in 1..4 {
+        s.commit(&t, &mut store, T0 + SETTLE_DELETE * i);
+        t = tree_of(&store, None, None);
+        s.listed(&t, T0 + SETTLE_DELETE * i);
+    }
+    assert_eq!(live(&store), ["mine", "theirs"]);
+    assert!(s.is_empty());
+}

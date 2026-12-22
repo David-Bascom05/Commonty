@@ -464,3 +464,227 @@ fn only_the_staged_saves_named_are_taken() {
     assert_eq!(staging::items(&dev).unwrap().len(), 1);
     drop(w.dir);
 }
+
+fn stored(c: &Client) -> Vec<(String, Vec<u8>)> {
+    c.list().into_iter().map(|l| (l.path.clone(), c.get(&l.name).unwrap())).collect()
+}
+
+// A call planned on a version does nothing once the name moved on, and one
+// that lands where another file is by then keeps both
+#[test]
+fn threat_a_call_on_an_old_version_changes_nothing() {
+    let mut w = world();
+    let v1 = w.c.put("a.txt", b"one").unwrap();
+    let v2 = w.c.put("a.txt", b"two").unwrap();
+    let before = w.c.list();
+    assert_eq!(w.c.version_at("a.txt"), Some(v2));
+    assert_eq!(w.c.version_at("none"), None);
+    assert!(!w.c.delete_if("a.txt", Some(v1)).unwrap());
+    assert!(w.c.rename_if("a.txt", "b.txt", None, Some(v1)).unwrap().is_none());
+    assert_eq!(w.c.list(), before, "nothing changed");
+    assert!(w.c.delete_if("none", Some(v1)).is_err() && w.c.rename_if("none", "x", None, Some(v1)).is_err());
+    // on the version it holds, onto a name taken meanwhile: both
+    w.c.put("b.txt", b"theirs").unwrap();
+    w.c.rename_if("a.txt", "b.txt", None, Some(v2)).unwrap().unwrap();
+    let mut s = stored(&w.c);
+    s.sort();
+    assert_eq!(s, [("b.txt".to_string(), b"theirs".to_vec()), ("b.txt".into(), b"two".to_vec())]);
+    // a deletion of one of the two takes that one only
+    let copy = w.c.list().into_iter().find(|l| l.conflict).unwrap();
+    assert_eq!(w.c.version_at(&copy.name), Some(copy.version));
+    assert!(w.c.delete_if(&copy.name, Some(copy.version)).unwrap());
+    assert_eq!(w.c.list().len(), 1);
+}
+
+// A folder's rename planned on what it held: one file came, went or
+// changed since, and nothing moves; onto a folder there is, no file of a
+// name both have is replaced
+#[test]
+fn threat_a_folder_rename_holds_for_what_was_in_it() {
+    let mut w = world();
+    let x = w.c.put("a/x", b"x").unwrap();
+    let y = w.c.put("a/s/y", b"y").unwrap();
+    w.c.make_folder("a/empty").unwrap();
+    w.c.put("a/new", b"new").unwrap();
+    let before = w.c.list();
+    assert!(w.c.rename_folder_if("a", "b", &[x, y]).unwrap().is_none(), "one came");
+    let z = w.c.version_at("a/new").unwrap();
+    assert!(w.c.rename_folder_if("a", "b", &[x, y, z, commonty_storage_core::index::VersionId { device: 9, seq: 9 }]).unwrap().is_none(), "one went");
+    assert_eq!(w.c.list(), before);
+    w.c.put("b/x", b"b's x").unwrap();
+    let moved = w.c.rename_folder_if("a", "b", &[z, y, x]).unwrap().unwrap();
+    let mut m: Vec<_> = moved.iter().map(|m| (m.from.as_str(), m.was)).collect();
+    m.sort();
+    assert_eq!(m, [("a/new", z), ("a/s/y", y), ("a/x", x)]);
+    // each under the name and version the listing gives it
+    for m in &moved {
+        assert_eq!(w.c.version_at(&m.to), Some(m.now), "{m:?}");
+        assert_eq!(w.c.get(&m.to).unwrap(), m.from.rsplit('/').next().unwrap().as_bytes());
+    }
+    let mut s = stored(&w.c);
+    s.sort();
+    assert_eq!(s, [("b/new", &b"new"[..]), ("b/s/y", b"y"), ("b/x", b"b's x"), ("b/x", b"x")].map(|(p, b)| (p.to_string(), b.to_vec())));
+    assert_eq!(w.c.folders(), ["b/empty"]);
+}
+
+// A folder's entry deleted leaves what is in the folder; a file put back
+// never replaces the one there now
+#[test]
+fn threat_a_folder_entry_and_a_put_back_take_nothing_along() {
+    let mut w = world();
+    w.c.make_folder("f").unwrap();
+    let v = w.c.put("f/a", b"one").unwrap();
+    assert!(w.c.delete_folder_entry("f").unwrap());
+    assert!(!w.c.delete_folder_entry("f").unwrap(), "no entry left");
+    assert_eq!(stored(&w.c), [("f/a".to_string(), b"one".to_vec())]);
+    w.c.delete("f/a").unwrap();
+    w.c.restore_beside("f/a", v).unwrap();
+    assert_eq!(stored(&w.c), [("f/a".to_string(), b"one".to_vec())]);
+    w.c.delete("f/a").unwrap();
+    w.c.put("f/a", b"new").unwrap();
+    w.c.restore_beside("f/a", v).unwrap();
+    let mut b: Vec<Vec<u8>> = stored(&w.c).into_iter().map(|x| x.1).collect();
+    b.sort();
+    assert_eq!(b, [b"new".to_vec(), b"one".to_vec()]);
+}
+
+// A save staged for a space's file is never taken in as one of the
+// person's own: it stays, for the space's storage to take
+#[test]
+fn threat_a_save_staged_for_a_space_is_never_an_own_file() {
+    let mut w = world();
+    let dev = w.c.dir().to_path_buf();
+    let base = w.c.put("other", b"x").unwrap();
+    let mut s = staging::stage(&dev, &staging::space_name("ab12", "plans/a.txt"), Some(base), 1_000_001).unwrap();
+    s.write_all(b"for the space").unwrap();
+    let name = s.finish().unwrap();
+    assert_eq!(w.c.take_staged().unwrap(), 0);
+    assert_eq!(w.c.list().len(), 1);
+    let (record, path, on, mut r) = w.c.staged_for_space(&name).unwrap().unwrap();
+    let mut b = Vec::new();
+    std::io::Read::read_to_end(&mut r, &mut b).unwrap();
+    assert_eq!((record.as_str(), path.as_str(), on, b.as_slice()), ("ab12", "plans/a.txt", Some(base), &b"for the space"[..]));
+}
+
+// Several conflict copies from one device, and a file already of a copy's
+// name: each is listed under a name of its own and opens as itself. A
+// change on a copy, under that name, leaves no second one of the name
+#[test]
+fn threat_every_conflict_copy_has_a_name_of_its_own() {
+    let mut w = world();
+    let v1 = w.c.put("a.txt", b"one").unwrap();
+    w.c.put("a.txt", b"two").unwrap();
+    for b in [&b"three"[..], b"four", b"five"] {
+        w.c.put_on("a.txt", b, Some(v1)).unwrap();
+    }
+    w.c.put("a (conflict from laptop 2).txt", b"a file of its own").unwrap();
+    let all = |c: &Client| {
+        let l = c.list();
+        let names: std::collections::BTreeSet<_> = l.iter().map(|l| l.name.clone()).collect();
+        assert_eq!(names.len(), l.len(), "{names:?}");
+        for x in &l {
+            assert_eq!(c.version_at(&x.name), Some(x.version), "{}", x.name);
+        }
+        let mut b: Vec<Vec<u8>> = l.iter().map(|x| c.get(&x.name).unwrap()).collect();
+        b.sort();
+        b
+    };
+    assert_eq!(all(&w.c), [&b"a file of its own"[..], b"five", b"four", b"three", b"two"].map(|b| b.to_vec()));
+    // saved, replaced by a rename, deleted, by the listed name
+    let copy = w.c.list().into_iter().find(|l| l.conflict).unwrap();
+    let was = w.c.get(&copy.name).unwrap();
+    w.c.put_on(&copy.name, b"edited", Some(copy.version)).unwrap();
+    let now = all(&w.c);
+    assert!(now.contains(&b"edited".to_vec()) && !now.contains(&was) && now.len() == 5, "{now:?}");
+    assert_eq!(w.c.get(&copy.name).unwrap(), b"edited", "under the same name");
+    let copy = w.c.list().into_iter().find(|l| l.conflict).unwrap();
+    let new = w.c.put("tmp", b"renamed over").unwrap();
+    w.c.rename_if("tmp", &copy.name, Some(copy.version), Some(new)).unwrap().unwrap();
+    assert_eq!(w.c.get(&copy.name).unwrap(), b"renamed over");
+    assert_eq!(all(&w.c).len(), 5);
+}
+
+// A new file of the very bytes one of its name had before it was deleted
+// is saved, not taken for the old save
+#[test]
+fn threat_the_same_bytes_as_a_deleted_file_are_saved() {
+    let mut w = world();
+    w.c.put_on("n.txt", b"same", None).unwrap();
+    w.c.delete("n.txt").unwrap();
+    w.c.put_on("n.txt", b"same", None).unwrap();
+    assert_eq!(stored(&w.c), [("n.txt".to_string(), b"same".to_vec())]);
+}
+
+// A conflict copy takes the plain name once the file it was beside leaves:
+// a call planned on the copy still means the copy
+#[test]
+fn threat_a_call_on_a_conflict_copy_follows_it_to_another_name() {
+    for act in 0..3 {
+        let mut w = world();
+        let v1 = w.c.put("a.txt", b"one").unwrap();
+        w.c.put("a.txt", b"two").unwrap();
+        w.c.put_on("a.txt", b"three", Some(v1)).unwrap();
+        let l = w.c.list();
+        let (holds, copy) = (l.iter().find(|l| !l.conflict).unwrap(), l.iter().find(|l| l.conflict).unwrap());
+        let kept = w.c.get(&holds.name).unwrap();
+        w.c.rename_if("a.txt", "b.txt", None, Some(holds.version)).unwrap().unwrap();
+        assert_eq!(w.c.version_at("a.txt"), Some(copy.version), "it has the plain name now");
+        let left = match act {
+            0 => {
+                assert!(w.c.delete_if(&copy.name, Some(copy.version)).unwrap());
+                vec![("b.txt".to_string(), kept)]
+            }
+            1 => {
+                w.c.rename_if(&copy.name, "c.txt", None, Some(copy.version)).unwrap().unwrap();
+                vec![("b.txt".to_string(), kept), ("c.txt".into(), if holds.size == 3 { b"three".to_vec() } else { b"two".to_vec() })]
+            }
+            _ => {
+                w.c.put_on(&copy.name, b"edited", Some(copy.version)).unwrap();
+                vec![(copy.name.clone(), b"edited".to_vec()), ("b.txt".into(), kept)]
+            }
+        };
+        assert_eq!(stored(&w.c), left, "act {act}");
+    }
+}
+
+// A save on the file that holds a name keeps the name, though this device's
+// clock is behind the conflict copy's
+#[test]
+fn a_save_keeps_the_name_with_a_slow_clock() {
+    let mut w = world();
+    let v1 = w.c.put("a.txt", b"one").unwrap();
+    w.c.put("a.txt", b"two").unwrap();
+    w.c.put_on("a.txt", b"three", Some(v1)).unwrap();
+    let holds = w.c.version_at("a.txt").unwrap();
+    w.c.clock = Some(5);
+    w.c.put_on("a.txt", b"four", Some(holds)).unwrap();
+    assert_eq!(w.c.get("a.txt").unwrap(), b"four");
+    assert_eq!(w.c.list().len(), 2);
+}
+
+// A folder's rename keeps which of a file and its conflict copy has the name
+#[test]
+fn a_folder_rename_keeps_who_has_the_name() {
+    let mut w = world();
+    let v1 = w.c.put("f/a.txt", b"one").unwrap();
+    w.c.put("f/a.txt", b"two").unwrap();
+    w.c.put_on("f/a.txt", b"three", Some(v1)).unwrap();
+    for (from, to) in [("f", "g"), ("g", "h"), ("h", "f")] {
+        let was = w.c.get(&format!("{from}/a.txt")).unwrap();
+        w.c.rename_folder(from, to).unwrap();
+        assert_eq!(w.c.get(&format!("{to}/a.txt")).unwrap(), was);
+        assert_eq!(w.c.list().len(), 2);
+    }
+}
+
+// A copy of a file's bytes saved under its name is a file of its own, not
+// the one already there: deleting that one leaves it
+#[test]
+fn threat_a_save_of_bytes_already_there_is_its_own() {
+    let mut w = world();
+    let v = w.c.put_on("a.txt", b"same", None).unwrap();
+    let again = w.c.put_on("a.txt", b"same", None).unwrap();
+    assert_ne!(v, again);
+    assert!(w.c.delete_if("a.txt", Some(v)).unwrap());
+    assert_eq!(stored(&w.c), [("a.txt".to_string(), b"same".to_vec())]);
+}

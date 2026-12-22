@@ -4,6 +4,7 @@
 use crate::content::Content;
 use crate::remote::{Files, Trouble};
 use commonty_drive::space::{SharedFiles, Spaces, NO_FILE};
+use commonty_drive::store::StoreError;
 use commonty_drive::VersionId;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -76,21 +77,34 @@ impl Spaces for Call<'_> {
     fn new_thing(&self) -> Result<String, String> {
         Ok(THING.into())
     }
-    fn own_get(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.own.borrow().read(path).map(Content::token).ok_or_else(|| "no such file".into())
+    fn own_get(&self, path: &str, base: Option<VersionId>) -> Result<Vec<u8>, StoreError> {
+        let own = self.own.borrow();
+        let here = own.read(path);
+        // the version meant, under the name it is listed by now
+        let meant = match base {
+            Some(b) => own.listing().files.iter().any(|f| f.version == Some(b)).then(|| own.content(b)).flatten(),
+            None => here,
+        };
+        meant.map(Content::token).ok_or_else(|| if here.is_some() { StoreError::Changed(path.into()) } else { StoreError::Missing(path.into()) })
     }
-    fn own_put(&self, path: &str, bytes: &[u8]) -> Result<VersionId, String> {
+    fn own_put(&self, path: &str, bytes: &[u8], over: Option<VersionId>) -> Result<VersionId, String> {
         use commonty_drive::store::{Spot, StageId};
         let c = Content::of_token(bytes).ok_or("not a token")?;
         let staged = HashMap::from([(StageId(0), c)]);
         let mut out = Err("not made".to_string());
-        self.own.borrow_mut().with_store(&staged, &mut |s| out = s.put_on(&Spot::own(path), StageId(0), None).map_err(|e| e.to_string()));
+        self.own.borrow_mut().with_store(&staged, &mut |s| out = s.put_on(&Spot::own(path), StageId(0), over).map_err(|e| e.to_string()));
         out
     }
-    fn own_delete(&self, path: &str, folder: bool) -> Result<(), String> {
+    fn own_delete(&self, path: &str, base: Option<VersionId>) -> Result<bool, String> {
         use commonty_drive::store::Spot;
         let mut out = Err("not made".to_string());
-        self.own.borrow_mut().with_store(&HashMap::new(), &mut |s| out = s.delete(&Spot::own(path), folder).map_err(|e| e.to_string()));
+        self.own.borrow_mut().with_store(&HashMap::new(), &mut |s| {
+            out = match s.delete(&Spot::own(path), base) {
+                Ok(()) => Ok(true),
+                Err(StoreError::Changed(_)) => Ok(false),
+                Err(e) => Err(e.to_string()),
+            }
+        });
         out
     }
     fn now(&self) -> u64 {

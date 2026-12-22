@@ -769,6 +769,86 @@ fn a_new_file_while_locked_is_staged_sealed_and_taken_in_after() {
     assert!(w.stored("while-locked.txt").is_none());
 }
 
+// A file saved in a space and the app gone before it reached the space's
+// boxes: sealed on the disk as the person's own saves are, kept while the
+// space is away or refuses, saved there on the version it was made on once
+// it takes it, and never taken for a file of their own
+#[test]
+fn threat_a_save_in_a_space_survives_a_quit() {
+    use commonty_drive::space::{SharedFiles, Spaces as Open};
+    type Names = std::collections::BTreeMap<String, Vec<u8>>;
+    struct Mem(Mutex<(Names, Option<&'static str>)>);
+    struct Files<'a>(&'a mut Names);
+    impl SharedFiles for Files<'_> {
+        fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
+            Ok(self.0.get(name).map(|b| *blake3::hash(b).as_bytes()))
+        }
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+            self.0.get(name).cloned().ok_or_else(|| "none".into())
+        }
+        fn put(&mut self, name: &str, from: &mut dyn std::io::Read, _: u64) -> Result<(), String> {
+            let mut b = Vec::new();
+            from.read_to_end(&mut b).map_err(|e| e.to_string())?;
+            self.0.insert(name.into(), b);
+            Ok(())
+        }
+        fn remove(&mut self, name: &str) -> Result<(), String> {
+            self.0.remove(name);
+            Ok(())
+        }
+        fn commit(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    impl Open for Mem {
+        fn open(&self, _: &str, _: &str, _: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String> {
+            let mut m = self.0.lock().unwrap();
+            match m.1 {
+                Some(e) => Err(e.into()),
+                None => run(&mut Files(&mut m.0)),
+            }
+        }
+        fn new_thing(&self) -> Result<String, String> {
+            Ok("t".into())
+        }
+        fn own_get(&self, path: &str, _: Option<commonty_drive::VersionId>) -> Result<Vec<u8>, commonty_drive::store::StoreError> {
+            Err(commonty_drive::store::StoreError::Missing(path.into()))
+        }
+        fn own_put(&self, _: &str, _: &[u8], _: Option<commonty_drive::VersionId>) -> Result<commonty_drive::VersionId, String> {
+            Err("none".into())
+        }
+        fn own_delete(&self, _: &str, _: Option<commonty_drive::VersionId>) -> Result<bool, String> {
+            Err("none".into())
+        }
+        fn now(&self) -> u64 {
+            1
+        }
+    }
+    let mut w = world();
+    w.with_space(Some(Rung::Write));
+    let dev = w.dir.path().join("dev");
+    w.write_new(&["Files", "Acme"], "plan.txt", b"my plan");
+    keep_staged(&w.fs, &dev, T0);
+    keep_staged(&w.fs, &dev, T0);
+    let items = commonty_storage::staging::items(&dev).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(w.c.take_staged_named(&items).unwrap(), 0);
+    assert!(w.stored("plan.txt").is_none());
+    let left = Mutex::new(items.clone());
+    let mem = Mem(Mutex::new((Names::from([("plan.txt".to_string(), b"theirs".to_vec())]), Some("offline"))));
+    let open = |n: &str| w.c.staged_for_space(n).map_err(|e| e.to_string());
+    let held = Spaces::default();
+    assert!(super::linux::take_space_leftovers(&left, &dev, open, &mem, &held).is_empty());
+    mem.0.lock().unwrap().1 = Some("this member may only read");
+    assert_eq!(super::linux::take_space_leftovers(&left, &dev, open, &mem, &held).len(), 1);
+    assert_eq!(commonty_storage::staging::items(&dev).unwrap(), items, "kept until it lands");
+    mem.0.lock().unwrap().1 = None;
+    assert!(super::linux::take_space_leftovers(&left, &dev, open, &mem, &held).is_empty());
+    let names: Vec<(String, Vec<u8>)> = mem.0.lock().unwrap().0.clone().into_iter().collect();
+    assert_eq!(names, [("plan (conflict).txt".to_string(), b"my plan".to_vec()), ("plan.txt".into(), b"theirs".to_vec())]);
+    assert!(commonty_storage::staging::items(&dev).unwrap().is_empty() && left.lock().unwrap().is_empty());
+}
+
 // A stored file written anew and renamed while locked: the unlock's own
 // pass takes only what was left from before, and the drive commits its
 // save in order with the rename: one file, one history, no conflict
@@ -1101,17 +1181,20 @@ impl DriveStore for Through<'_> {
         }
         self.mem.put_on(at, stage, base)
     }
-    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<commonty_drive::VersionId>) -> Result<commonty_drive::VersionId, commonty_drive::store::StoreError> {
-        self.mem.rename(from, to, over)
+    fn rename(&mut self, from: &Spot, to: &Spot, over: Option<commonty_drive::VersionId>, base: Option<commonty_drive::VersionId>) -> Result<commonty_drive::VersionId, commonty_drive::store::StoreError> {
+        self.mem.rename(from, to, over, base)
     }
-    fn rename_folder(&mut self, from: &Spot, to: &Spot) -> Result<(), commonty_drive::store::StoreError> {
-        self.mem.rename_folder(from, to)
+    fn rename_folder(&mut self, from: &Spot, to: &Spot, holds: &[commonty_drive::store::Held]) -> Result<Vec<commonty_drive::store::Moved>, commonty_drive::store::StoreError> {
+        self.mem.rename_folder(from, to, holds)
     }
-    fn copy(&mut self, from: &Spot, to: &Spot) -> Result<commonty_drive::VersionId, commonty_drive::store::StoreError> {
-        self.mem.copy(from, to)
+    fn copy(&mut self, from: &Spot, to: &Spot, over: Option<commonty_drive::VersionId>, base: Option<commonty_drive::VersionId>) -> Result<commonty_drive::VersionId, commonty_drive::store::StoreError> {
+        self.mem.copy(from, to, over, base)
     }
-    fn delete(&mut self, at: &Spot, folder: bool) -> Result<(), commonty_drive::store::StoreError> {
-        self.mem.delete(at, folder)
+    fn delete(&mut self, at: &Spot, base: Option<commonty_drive::VersionId>) -> Result<(), commonty_drive::store::StoreError> {
+        self.mem.delete(at, base)
+    }
+    fn delete_folder(&mut self, at: &Spot) -> Result<(), commonty_drive::store::StoreError> {
+        self.mem.delete_folder(at)
     }
     fn make_folder(&mut self, at: &Spot) -> Result<(), commonty_drive::store::StoreError> {
         self.mem.make_folder(at)

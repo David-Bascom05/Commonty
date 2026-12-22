@@ -89,6 +89,20 @@ pub fn stage(dir: &Path, path: &str, base: Option<VersionId>, now: u64) -> Resul
     })
 }
 
+// a name no file can have, before a save for a space
+const SPACE: char = '\0';
+
+/// The name a save for a space's file is staged under (`stage`): never
+/// taken for one of the person's own
+pub fn space_name(record: &str, path: &str) -> String {
+    format!("{SPACE}{record}/{path}")
+}
+
+/// The space's record and the path, of a save staged for a space
+pub fn of_space(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix(SPACE)?.split_once('/')
+}
+
 impl Stager {
     fn segment(&mut self, plain: &[u8], last: bool) -> io::Result<()> {
         let sealed = seal(&self.key, &aad(self.index, last), plain).map_err(io::Error::other)?;

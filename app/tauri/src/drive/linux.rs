@@ -13,7 +13,8 @@ use commonty_app_org::prelude::*;
 use commonty_drive::client::Own;
 use commonty_drive::diff::{diff, Change};
 use commonty_drive::names::System;
-use commonty_drive::stage::{Batch, Op};
+use commonty_drive::commit::{self, Kept};
+use commonty_drive::stage::Batch;
 use super::content::DeviceSpaces;
 use commonty_drive::space::SpaceStore;
 use commonty_drive::store::{DriveStore, Root, Spot, StageId};
@@ -56,6 +57,8 @@ pub(crate) struct Linux {
     inval: Mutex<Vec<(u64, Option<String>)>>,
     // staging items from before this run, taken in at the first unlock
     leftovers: Mutex<Option<Vec<String>>>,
+    // those for files in a space, saved through its own content
+    space_leftovers: Mutex<Vec<String>>,
     // the chunks kept before a restart found again once
     found: AtomicBool,
     told: Mutex<Vec<commonty_drive::guard::Question>>,
@@ -529,10 +532,12 @@ impl Linux {
             Ok(())
         });
         let report = batch.map(|mut b| {
-            if done.is_ok() {
+            let mut go = done.is_ok();
+            while go && b.more() {
                 let staged = staged_reader(fs);
                 let open = DeviceSpaces(device);
-                run_spaces(&mut b, &mut SpaceStore { spaces: &open, listing: &spaces.spaces, things: &spaces.things, staged: &staged });
+                commit::run_spaces(&mut b, &mut SpaceStore { spaces: &open, listing: &spaces.spaces, things: &spaces.things, staged: &staged });
+                go = !b.more() || device.with_client_lent(|client| Ok(run_own(fs, &mut b, client))).is_ok();
             }
             lock(&fs.stage).finish(b, now)
         });
@@ -581,6 +586,11 @@ impl Linux {
                     return;
                 }
                 let spaces = self.spaces.get();
+                let open = DeviceSpaces(device);
+                let refused = take_space_leftovers(&self.space_leftovers, &device.storage_dir(), |n| device.with_client_lent(|c| c.staged_for_space(n).map_err(|e| e.to_string())), &open, &spaces);
+                for (s, why) in refused {
+                    self.fs.backend().tell(refused_notice(s, why));
+                }
                 if let Ok(snap) = device.with_client_lent(|c| Ok(snapshot_with(c, true, &spaces))) {
                     self.take(snap);
                 }
@@ -683,6 +693,59 @@ pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, client: &mu
     }
 }
 
+type SpaceSave = (String, String, Option<commonty_drive::VersionId>, commonty_storage::staging::StagedReader<std::fs::File>);
+
+/// Staged saves from before this sitting for files in spaces, each saved
+/// through its space on the version it was made on (another there by now is
+/// kept, this one beside it). One the space refuses or that cannot reach it
+/// yet stays sealed on the disk, tried again at the next reading of the
+/// spaces: only a save that landed goes. The ones refused
+pub(crate) fn take_space_leftovers(
+    leftovers: &Mutex<Vec<String>>,
+    storage: &Path,
+    open: impl Fn(&str) -> Result<Option<SpaceSave>, String>,
+    spaces: &dyn commonty_drive::space::Spaces,
+    held: &Spaces,
+) -> Vec<(Spot, String)> {
+    let names = std::mem::take(&mut *lock(leftovers));
+    let (mut left, mut refused) = (Vec::new(), Vec::new());
+    for name in names {
+        let item = storage.join(commonty_storage::staging::STAGING).join(&name);
+        if !item.exists() {
+            continue;
+        }
+        let (record, path, base, reader) = match open(&name) {
+            Ok(Some(s)) => s,
+            // one of the person's own, taken in by the client
+            Ok(None) => continue,
+            Err(e) => {
+                eprintln!("drive: a save from before not opened yet: {e}");
+                left.push(name);
+                continue;
+            }
+        };
+        let at = Spot::space(&record, &path);
+        let reader = Mutex::new(Some(reader));
+        let staged = |_: StageId| -> std::io::Result<Box<dyn std::io::Read>> {
+            let r = lock(&reader).take().ok_or_else(|| std::io::Error::other("read twice"))?;
+            Ok(Box::new(r))
+        };
+        let mut store = SpaceStore { spaces, listing: &held.spaces, things: &held.things, staged: &staged };
+        let save = Kept { at, stage: StageId(0), base };
+        match commit::land(&save, &mut store) {
+            Ok(true) => {
+                let _ = std::fs::remove_file(&item);
+                continue;
+            }
+            Ok(false) => {}
+            Err(e) => refused.push((save.at, e.to_string())),
+        }
+        left.push(name);
+    }
+    lock(leftovers).extend(left);
+    refused
+}
+
 /// At an unlock, with the drive running: its leftovers taken in. False
 /// when the drive is not running here (its staged saves are all taken)
 pub(crate) fn take_leftovers_now(client: &mut Client) -> bool {
@@ -697,8 +760,10 @@ pub(crate) fn take_leftovers_now(client: &mut Client) -> bool {
 #[cfg(test)]
 pub(crate) fn commit_with(fs: &Fs, client: &mut Client, spaces: &mut dyn DriveStore, now: u64) -> commonty_drive::stage::Report {
     let mut batch = take(fs, now);
-    run_own(fs, &mut batch, client);
-    run_spaces(&mut batch, spaces);
+    while batch.more() {
+        run_own(fs, &mut batch, client);
+        commit::run_spaces(&mut batch, spaces);
+    }
     lock(&fs.stage).finish(batch, now)
 }
 
@@ -708,28 +773,17 @@ pub(crate) fn take(fs: &Fs, now: u64) -> Batch {
     lock(&fs.stage).take(&tree, now)
 }
 
-// a call touching nothing but the person's own files
-fn own_only(op: &Op) -> bool {
-    op.roots().iter().all(|r| **r == Root::Own)
-}
-
 /// The own files' calls, with the client lent
 pub(crate) fn run_own(fs: &Fs, batch: &mut Batch, client: &mut Client) {
     let staged = staged_reader(fs);
-    batch.run_where(&mut Own { client, staged: &staged }, &own_only);
-}
-
-/// Every call touching a space, through its own content: a space that
-/// cannot be reached or refuses stops only its own calls
-pub(crate) fn run_spaces(batch: &mut Batch, spaces: &mut dyn DriveStore) {
-    batch.run_where(spaces, &|op| !own_only(op));
+    commit::run_own(batch, &mut Own { client, staged: &staged });
 }
 
 /// The bytes a scratch holds, for a store to read: how far it has read
 /// told as the file's syncing percent, done when the store lets it go
 pub(crate) fn staged_reader(fs: &Fs) -> impl Fn(StageId) -> std::io::Result<Box<dyn std::io::Read>> + '_ {
     move |id| {
-        let s = fs.scratch(id).ok_or_else(|| std::io::Error::other("no staged bytes"))?;
+        let s = fs.scratch(id).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no staged bytes"))?;
         let at = lock(&fs.stage).staged_files().into_iter().find(|f| f.1 == id).map(|f| f.0);
         let r = Box::new(s.reader()) as Box<dyn std::io::Read>;
         Ok(match at {
@@ -770,6 +824,18 @@ impl Drop for Uploading {
     }
 }
 
+// a save kept before under a name that never leaves this device now: gone
+// from the disk with it
+fn drop_moved(fs: &Fs, kept: &[Kept], item: &dyn Fn(&str) -> PathBuf) {
+    let litter: Vec<StageId> = lock(&fs.stage).staged_files().into_iter().filter(|f| commonty_drive::stage::litter(f.0.name(), false)).map(|f| f.1).collect();
+    for s in litter.into_iter().filter(|id| !kept.iter().any(|k| k.stage == *id)).filter_map(|id| fs.scratch(id)) {
+        if let Some((name, _)) = s.durable() {
+            let _ = std::fs::remove_file(item(&name));
+            s.set_durable(None);
+        }
+    }
+}
+
 /// Each closed file with a change not committed yet told as waiting to
 /// upload, and each told before that has gone up since told no longer
 pub(crate) fn tell_waiting(fs: &Fs, was: &mut std::collections::HashSet<Spot>) {
@@ -793,28 +859,31 @@ pub(crate) fn tell_waiting(fs: &Fs, was: &mut std::collections::HashSet<Spot>) {
 /// taken in at the next unlock. While locked too: it needs no secret
 pub(crate) fn keep_staged(fs: &Fs, storage: &Path, now: u64) {
     let item = |name: &str| storage.join(commonty_storage::staging::STAGING).join(name);
-    let files = lock(&fs.stage).staged_files();
-    for (spot, id, base) in files {
+    let kept = commit::kept(&lock(&fs.stage));
+    drop_moved(fs, &kept, &item);
+    for Kept { at: spot, stage: id, base } in kept {
         let Some(s) = fs.scratch(id) else { continue };
         let staged = s.durable();
-        if staged.as_ref().is_some_and(|(_, p)| *p == spot.path) || s.writers() > 0 || s.waits_on_boxes() {
+        let named = match &spot.root {
+            Root::Own => spot.path.clone(),
+            Root::Space(record) => commonty_storage::staging::space_name(record, &spot.path),
+        };
+        if staged.as_ref().is_some_and(|(_, p)| *p == named) || s.writers() > 0 || s.waits_on_boxes() {
             continue;
         }
-        // renamed since it was staged (an editor's temporary file put in
-        // place): staged again under its name, the old one gone
-        if let Some((name, _)) = staged {
-            let _ = std::fs::remove_file(item(&name));
-            s.set_durable(None);
-        }
-        if spot.root != Root::Own || commonty_drive::stage::litter(spot.name(), false) {
-            continue;
-        }
-        let kept = commonty_storage::staging::stage(storage, &spot.path, base, now).and_then(|mut w| {
+        let kept = commonty_storage::staging::stage(storage, &named, base, now).and_then(|mut w| {
             std::io::copy(&mut s.reader(), &mut w)?;
             w.finish()
         });
         match kept {
-            Ok(name) => s.set_durable(Some((name, spot.path.clone()))),
+            Ok(name) => {
+                s.set_durable(Some((name, named)));
+                // renamed since it was staged (an editor's temporary file put
+                // in place): the one under the old name goes, once this is there
+                if let Some((old, _)) = staged {
+                    let _ = std::fs::remove_file(item(&old));
+                }
+            }
             Err(e) => eprintln!("drive: not staged yet: {e}"),
         }
     }
@@ -868,6 +937,7 @@ pub(crate) fn start(app: &AppHandle) {
         problem: Mutex::new(Problem::None),
         kick: (Mutex::new(false), Condvar::new()),
         inval: Mutex::new(Vec::new()),
+        space_leftovers: Mutex::new(leftovers.clone()),
         leftovers: Mutex::new(Some(leftovers)),
         found: AtomicBool::new(false),
         told: Mutex::new(Vec::new()),

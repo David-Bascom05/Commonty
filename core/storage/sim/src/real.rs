@@ -46,7 +46,7 @@ fn content_of(bytes: &[u8]) -> Content {
 impl Files for Real {
     fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore)) {
         let reader = |id: StageId| -> std::io::Result<Box<dyn Read>> {
-            let c = staged.get(&id).ok_or_else(|| std::io::Error::other("no staged bytes"))?;
+            let c = staged.get(&id).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no staged bytes"))?;
             Ok(Box::new(std::io::Cursor::new(c.bytes())))
         };
         f(&mut Own { client: &mut self.client, staged: &reader });
