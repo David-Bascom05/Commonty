@@ -417,12 +417,11 @@ class Queue:
             if ok:
                 latest[wf] = max(ok, key=lambda r: r["id"])
         # a job that got a machine and failed or timed out decides at once,
-        # whether its run is over or not: the combination failed, and its
-        # other runs are stopped rather than left to use machines. A job
+        # whether its run is over or not (app.yml's stop job cancels its own
+        # run once a job fails): the combination failed, and its other runs are stopped rather than left to use machines. A job
         # GitHub never gave a machine is no failure (asked for again below),
         # the gate job only reports, and a job the queue cancelled is no result
-        jobs = {wf: self.jobs(r) for wf, r in latest.items()
-                if r["status"] != "completed" or r["conclusion"] not in ("success", "cancelled")}
+        jobs = {wf: self.jobs(r) for wf, r in latest.items() if r.get("conclusion") != "success"}
         broke = [(wf, latest[wf], j) for wf in latest for j in jobs.get(wf, [])
                  if j.get("conclusion") in ("failure", "timed_out") and not unstarted(j) and j.get("name") != GATES[wf]
                  and not advisory(wf, j)]

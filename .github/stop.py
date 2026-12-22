@@ -11,6 +11,10 @@ import sys
 import time
 import urllib.request
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release"))
+# a job GitHub never gave a machine is no result: the queue's rule (gate.py)
+from gate import unstarted  # noqa: E402
+
 GATE = "app-required"
 # jobs that fail without failing the run
 ASIDE = ("stop", "caches", "caches (linux)", "caches (android)", "refresh-failed")
@@ -27,9 +31,8 @@ def api(path, method="GET"):
 def look(jobs):
     """The failed job's name; "" once there is nothing left to stop; else None."""
     for j in jobs:
-        # a job GitHub never gave a machine is no result (queue.py)
         if (j["name"] not in ASIDE and j["name"] != GATE and j.get("conclusion") in ("failure", "timed_out")
-                and (j.get("runner_name") or any(s.get("started_at") for s in j.get("steps") or []))):
+                and not unstarted(j)):
             return j["name"]
     if any(j["name"] == GATE and j["status"] in ("in_progress", "completed") for j in jobs):
         return ""

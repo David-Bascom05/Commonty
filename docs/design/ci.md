@@ -706,8 +706,9 @@ runner for nothing.
 - A required job that fails ends its run: the `stop` job (`.github/stop.py`)
   looks every 20 seconds and cancels the run, so the Macs are free again.
   GitHub has no way to cancel one job of a run, so all end together. The
-  failed job stays failed, but the run ends as cancelled: the merge queue's
-  driver must read a failed job in a cancelled run as a failure. A job GitHub
+  failed job stays failed though the run ends as cancelled, and the merge
+  queue reads it as a failure (`tests/ci/queue.sh`, 26); a cancelled run with
+  no failed job is asked for again (27). A job GitHub
   never gave a machine does not count, and on main nothing is cancelled, since
   the other jobs still build what later runs restore. The job builds nothing;
   its token can cancel runs.
@@ -978,7 +979,7 @@ How it works:
   commit's `Queue-Base` in its run name (each gated workflow's `run-name`
   carries its `base` input), from this repository. A run anyone else
   dispatches on the branch, with another base or by hand, counts for
-  nothing. A cancelled run is asked for again: a cancel is not a result.
+  nothing. A cancelled run with no failed job is asked for again: a cancel is not a result.
 - When the combinations up to some pull request have all passed, those pull
   requests merge, in order, each with a merge commit, as soon as they pass;
   the ones still running carry on, since their base is the same tree.
