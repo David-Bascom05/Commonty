@@ -31,6 +31,10 @@ const DIAL: Duration = Duration::from_secs(10);
 pub const QUEUE: usize = 1024;
 /// a record passed on is not passed on again within this, whoever sends it
 pub const FORWARDED_FOR: Duration = Duration::from_secs(600);
+/// a linked box asks the other for everything again (records it could take
+/// only after what it lacks, `Carry::again`) at most this often, and is
+/// answered at most this often: an answer is every record held
+pub const AGAIN_EVERY: Duration = Duration::from_secs(5);
 const MOST_FORWARDED: usize = 50_000;
 
 // One session's outgoing frames: never more than QUEUE wait
@@ -87,6 +91,17 @@ pub trait Carry: Send + Sync + 'static {
     /// records that came from a device, another box or this box's own
     /// programs: the ones it kept (checked, newer than what it held)
     fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>>;
+    /// the same, from that key (a device or another box), so what it holds
+    /// for a sender is bounded per sender
+    fn take_from(&self, recs: Vec<Vec<u8>>, _from: &Key) -> Vec<Vec<u8>> {
+        self.take(recs)
+    }
+    /// whether records came that it could take only after what it lacks:
+    /// the box that sent them is asked for everything again (`Frame::Again`).
+    /// Cleared by asking
+    fn again(&self) -> bool {
+        false
+    }
     /// everything kept, for another box
     fn all(&self) -> Vec<Vec<u8>>;
     /// what one device may be sent
@@ -138,6 +153,14 @@ struct Parked {
 struct Link {
     tx: Out,
     interest: HashSet<SpaceId>,
+    // when this box last asked it for everything again, and whether it is
+    // to ask once AGAIN_EVERY has passed
+    asked: Option<Instant>,
+    ask_due: bool,
+    // when this box last sent it everything again, and whether it is to
+    // once AGAIN_EVERY has passed
+    served: Option<Instant>,
+    serve_due: bool,
 }
 
 #[derive(Default)]
@@ -204,18 +227,34 @@ impl Hub {
     /// box: the ones kept go to every linked box and to each follower that
     /// may have them. Blocking: the records are checked here.
     pub fn offer(&self, recs: Vec<Vec<u8>>) -> usize {
-        self.offer_from(recs, None)
+        self.offer_from(recs, None, None)
+    }
+
+    // records a device sent: held for it, if early, within its own share
+    fn offer_device(&self, recs: Vec<Vec<u8>>, device: Key) -> usize {
+        self.offer_from(recs, None, Some(device))
     }
 
     // The same, from the link `from`: what is kept goes to every other
     // link, and a record passed on lately is not passed on again, so boxes
     // never send each other the same records round and round
-    fn offer_from(&self, recs: Vec<Vec<u8>>, from: Option<u64>) -> usize {
+    fn offer_from(&self, recs: Vec<Vec<u8>>, from: Option<u64>, device: Option<Key>) -> usize {
         let Some(carry) = self.carry.get() else { return 0 };
         if recs.is_empty() {
             return 0;
         }
-        let kept = carry.take(recs);
+        let link_key = from.and_then(|id| self.st().links.get(&id).map(|(k, _)| k.0));
+        let kept = match link_key.or(device) {
+            Some(k) => carry.take_from(recs, &k),
+            None => carry.take(recs),
+        };
+        // records that came before what they need and could not be held:
+        // the box that sent them sends everything again, in order
+        if carry.again() {
+            if let Some(id) = from {
+                self.ask_again(id);
+            }
+        }
         if kept.is_empty() {
             return 0;
         }
@@ -608,7 +647,8 @@ impl Hub {
                         break;
                     }
                     let hub = self.clone();
-                    let _ = tokio::task::spawn_blocking(move || hub.offer(recs)).await;
+                    let device = conn.key().0;
+                    let _ = tokio::task::spawn_blocking(move || hub.offer_device(recs, device)).await;
                     continue;
                 }
                 _ => break,
@@ -747,7 +787,7 @@ impl Hub {
             let mut st = self.st();
             st.next += 1;
             let id = st.next;
-            st.links.insert(id, (conn.key(), Link { tx: tx.clone(), interest: HashSet::new() }));
+            st.links.insert(id, (conn.key(), Link { tx: tx.clone(), interest: HashSet::new(), asked: None, ask_due: false, served: None, serve_due: false }));
             id
         };
         let writer = tokio::spawn(async move {
@@ -759,14 +799,36 @@ impl Hub {
         });
         let (spaces, present) = self.interest();
         let _ = tx.send(Frame::Interest { spaces, present });
-        if let Some(carry) = self.carry.get().cloned() {
-            let recs = tokio::task::spawn_blocking(move || carry.all()).await.unwrap_or_default();
-            for f in wire::record_frames(recs) {
-                if !tx.send(f) {
-                    break;
+        self.send_all(&tx).await;
+        // what was asked again inside AGAIN_EVERY goes once it has passed
+        let ticker = {
+            let hub = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(AGAIN_EVERY).await;
+                    let (ask, serve) = {
+                        let mut st = hub.st();
+                        let Some((_, l)) = st.links.get_mut(&id) else { break };
+                        let due = |at: Option<Instant>| at.is_none_or(|t| t.elapsed() >= AGAIN_EVERY);
+                        let ask = l.ask_due && due(l.asked);
+                        let serve = l.serve_due && due(l.served);
+                        if ask {
+                            (l.ask_due, l.asked) = (false, Some(Instant::now()));
+                        }
+                        if serve {
+                            (l.serve_due, l.served) = (false, Some(Instant::now()));
+                        }
+                        (ask.then(|| l.tx.clone()), serve.then(|| l.tx.clone()))
+                    };
+                    if let Some(tx) = ask {
+                        let _ = tx.send(Frame::Again);
+                    }
+                    if let Some(tx) = serve {
+                        hub.send_all(&tx).await;
+                    }
                 }
-            }
-        }
+            })
+        };
         while let Ok(frame) = wire::read(&mut rx_half).await {
             match frame {
                 Frame::Interest { spaces, present } => {
@@ -792,14 +854,61 @@ impl Hub {
                 }
                 Frame::Records(recs) => {
                     let hub = self.clone();
-                    let _ = tokio::task::spawn_blocking(move || hub.offer_from(recs, Some(id))).await;
+                    let _ = tokio::task::spawn_blocking(move || hub.offer_from(recs, Some(id), None)).await;
+                }
+                // the other box could not take some records yet: every
+                // record held, in order, at most once in AGAIN_EVERY
+                Frame::Again => {
+                    let now = {
+                        let mut st = self.st();
+                        match st.links.get_mut(&id) {
+                            Some((_, l)) if l.served.is_none_or(|t| t.elapsed() >= AGAIN_EVERY) => {
+                                l.served = Some(Instant::now());
+                                true
+                            }
+                            Some((_, l)) => {
+                                l.serve_due = true;
+                                false
+                            }
+                            None => false,
+                        }
+                    };
+                    if now {
+                        self.send_all(&tx).await;
+                    }
                 }
                 _ => break,
             }
         }
+        ticker.abort();
         self.st().links.remove(&id);
         writer.abort();
         conn.close("done");
+    }
+
+    // every record held, to one linked box, in the order it is taken in
+    async fn send_all(&self, tx: &Out) {
+        let Some(carry) = self.carry.get().cloned() else { return };
+        let recs = tokio::task::spawn_blocking(move || carry.all()).await.unwrap_or_default();
+        for f in wire::record_frames(recs) {
+            if !tx.send(f) {
+                break;
+            }
+        }
+    }
+
+    // asks the linked box `id` for everything again, now or once
+    // AGAIN_EVERY has passed since it was last asked
+    fn ask_again(&self, id: u64) {
+        let mut st = self.st();
+        let Some((_, l)) = st.links.get_mut(&id) else { return };
+        if l.asked.is_none_or(|t| t.elapsed() >= AGAIN_EVERY) {
+            l.asked = Some(Instant::now());
+            l.ask_due = false;
+            let _ = l.tx.send(Frame::Again);
+        } else {
+            l.ask_due = true;
+        }
     }
 
     /// Keeps a link to each of the fleet's other boxes while this box has

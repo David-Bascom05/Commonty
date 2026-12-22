@@ -249,6 +249,21 @@ struct Log {
 /// log records held past the newest signed head, waiting for it, at most
 const MOST_PENDING: usize = 20_000;
 
+/// records that came before what they need (an account chain before the
+/// signed head counting its account, an invite list before its server's
+/// placement), held to be taken when it comes, at most: in all, from one
+/// sender, and copies of one account's chain or one server's list. Only a
+/// chain valid by its own keys or a list its signer speaks for is held; a
+/// sender at its share drops its own oldest, never another's; with all held
+/// full nothing more is held, and the sender is asked for everything again
+pub const MOST_EARLY: usize = 512;
+pub const MOST_EARLY_PER_SENDER: usize = 32;
+pub const MOST_EARLY_COPIES: usize = 4;
+
+/// who sent a record: a box or device key, or `LOCAL` for this node's own
+pub type Sender = Key;
+pub const LOCAL: Sender = [0; 32];
+
 struct Held {
     log: Log,
     // by the chain's owner (the account's storage key)
@@ -268,6 +283,16 @@ struct Held {
     // placement runs out and on disk, never lowered, so an older placement
     // said again (after a move or a tombstone ran out) is still stale
     marks: BTreeMap<(String, String), u64>,
+    // records refused as early that may be held (MOST_EARLY): tried again
+    // after each take, since the one that sent them never sends them again
+    early: Vec<Early>,
+}
+
+struct Early {
+    from: Sender,
+    // what it is for: the chain's account, or the list's server
+    of: String,
+    rec: Vec<u8>,
 }
 
 /// What a node keeps: checked records only, on disk beside it.
@@ -282,6 +307,8 @@ pub struct Keeper {
     saving: Mutex<()>,
     /// how many times what is held changed
     pub changes: std::sync::atomic::AtomicU64,
+    // a record came early and is not held (`take_again`)
+    again: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -304,6 +331,48 @@ fn strong(k: &Key) -> Option<VerifyingKey> {
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+// What an early record may be held for: an account chain valid by its own
+// keys, by its account; an invite list, by its server (its signature and
+// signer are checked before its placement is looked for). None for the rest.
+fn early_of(r: &Rec) -> Option<String> {
+    match r {
+        Rec::Chain { chain } => {
+            let b = base64::engine::general_purpose::STANDARD.decode(chain).ok()?;
+            let a = Account::decode(&b).ok()?;
+            a.valid().then(|| format!("chain {}", hex::encode(a.owner)))
+        }
+        Rec::Invites { body, .. } => serde_json::from_str::<Invites>(body).ok().map(|l| format!("invites {}", l.thing)),
+        _ => None,
+    }
+}
+
+// Holds an early record from `from` for `of`, within MOST_EARLY: a newer
+// one from the same sender for the same thing replaces its own; a sender at
+// its share drops its own oldest; a thing with its copies, or all held full,
+// holds nothing more. False when it is not held.
+fn hold(early: &mut Vec<Early>, from: Sender, of: String, rec: &[u8]) -> bool {
+    // each sender's own copy: one sender cannot stand in for another's and
+    // then push its own out
+    if early.iter().any(|e| e.from == from && e.rec == rec) {
+        return true;
+    }
+    if let Some(e) = early.iter_mut().find(|e| e.from == from && e.of == of) {
+        e.rec = rec.to_vec();
+        return true;
+    }
+    if early.iter().filter(|e| e.of == of).count() >= MOST_EARLY_COPIES {
+        return false;
+    }
+    if early.iter().filter(|e| e.from == from).count() >= MOST_EARLY_PER_SENDER {
+        let oldest = early.iter().position(|e| e.from == from).expect("at its share");
+        early.remove(oldest);
+    } else if early.len() >= MOST_EARLY {
+        return false;
+    }
+    early.push(Early { from, of, rec: rec.to_vec() });
+    true
 }
 
 impl Keeper {
@@ -337,11 +406,13 @@ impl Keeper {
                 invite_marks: BTreeMap::new(),
                 placements: BTreeMap::new(),
                 marks: BTreeMap::new(),
+                early: Vec::new(),
             }),
             signers,
             file: None,
             saving: Mutex::new(()),
             changes: Default::default(),
+            again: Default::default(),
         };
         let Some(path) = file else { return k };
         if let Ok(b) = std::fs::read(&path) {
@@ -367,6 +438,23 @@ impl Keeper {
         Keeper { file: Some(path), ..k }
     }
 
+    /// How many early records wait (`MOST_EARLY` at most).
+    pub fn early_held(&self) -> usize {
+        self.held().early.len()
+    }
+
+    /// How many early records from `from` wait.
+    pub fn early_held_from(&self, from: &Sender) -> usize {
+        self.held().early.iter().filter(|e| e.from == *from).count()
+    }
+
+    /// Whether a record came early that is not held (a log or access page
+    /// past what is held, or no room): its sender is to send everything
+    /// again. Cleared by asking.
+    pub fn take_again(&self) -> bool {
+        self.again.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn held(&self) -> std::sync::RwLockReadGuard<'_, Held> {
         self.held.read().unwrap_or_else(|e| e.into_inner())
     }
@@ -374,6 +462,11 @@ impl Keeper {
     /// Takes what came: each record checked, kept when it is newer. Returns
     /// the ones kept (as they came), and why each other was refused.
     pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>) {
+        self.take_from(recs, now, LOCAL)
+    }
+
+    /// The same, from `from`: an early record is held for it (MOST_EARLY).
+    pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>) {
         let mut parsed: Vec<(usize, Option<Rec>)> = recs.iter().map(|b| Rec::decode(b)).enumerate().collect();
         parsed.sort_by_key(|(i, r)| (r.as_ref().map(|r| r.rank()).unwrap_or(9), *i));
         let mut kept = vec![];
@@ -386,9 +479,42 @@ impl Keeper {
                     refused.push(Refused::Malformed);
                     continue;
                 };
+                // what an early record is for, read before it is used up
+                let of = early_of(&r);
                 match self.one(&mut h, r, now) {
                     Ok(()) => kept.push(recs[i].clone()),
+                    Err(Refused::Early) => {
+                        refused.push(Refused::Early);
+                        // only a chain or a list checked as far as it can be
+                        // before what it needs: anything else is asked again
+                        if !of.is_some_and(|of| hold(&mut h.early, from, of, &recs[i])) {
+                            self.again.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
                     Err(e) => refused.push(e),
+                }
+            }
+            // what came early, again, while that takes one: each kept goes
+            // out with this batch's, each still early waits, the rest go
+            loop {
+                let waiting = std::mem::take(&mut h.early);
+                let mut progress = false;
+                for e in waiting {
+                    let Some(r) = Rec::decode(&e.rec) else { continue };
+                    match self.one(&mut h, r, now) {
+                        Ok(()) => {
+                            progress = true;
+                            // a copy from another sender of what is kept now
+                            if !kept.contains(&e.rec) {
+                                kept.push(e.rec);
+                            }
+                        }
+                        Err(Refused::Early) => h.early.push(e),
+                        Err(_) => {}
+                    }
+                }
+                if !progress || h.early.is_empty() {
+                    break;
                 }
             }
             // a list whose server is no longer placed (a tombstone, run out) goes
@@ -980,6 +1106,14 @@ impl Records for Keeper {
 impl commonty_feed::hub::Carry for Keeper {
     fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
         Keeper::take(self, &recs, now()).0
+    }
+
+    fn take_from(&self, recs: Vec<Vec<u8>>, from: &Key) -> Vec<Vec<u8>> {
+        Keeper::take_from(self, &recs, now(), *from).0
+    }
+
+    fn again(&self) -> bool {
+        self.take_again()
     }
 
     fn all(&self) -> Vec<Vec<u8>> {

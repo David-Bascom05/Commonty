@@ -225,8 +225,12 @@ fn run_issue(a: &[String]) {
     let proof = commonty_accounts_guests::prove(&secret, &public(&gus));
     let ledger = u.guest_step(&public(&gus), &dev("23"), &GuestAct::Accept { token: hex::encode(token), name: "Gus".into(), proof: hex::encode(proof) }).unwrap();
     u.state().unwrap();
-    let mut recs = kept::log_records(&u.records(), u.signed_head());
-    recs.extend(ps.iter().map(|p| kept::chain_record(&p.chain(1))));
+    let pages = kept::log_pages(&u.records());
+    let head: Vec<Vec<u8>> = u.signed_head().map(|head| Rec::Head { head }.encode()).into_iter().collect();
+    let chains: Vec<Vec<u8>> = ps.iter().map(|p| kept::chain_record(&p.chain(1))).collect();
+    let mut recs = pages.clone();
+    recs.extend(head.iter().cloned());
+    recs.extend(chains.iter().cloned());
     recs.extend(kept::access_pages(&record, &access));
     recs.push(ledger.to_string().into_bytes());
     // the controller places alice's and acme's things; each box's agent asks
@@ -250,9 +254,16 @@ fn run_issue(a: &[String]) {
         ids += &format!("{}-{:?} {}\n", n.label, n.kind, hex::encode(n.id.0));
     }
     std::fs::write(dir.join("ids"), ids).unwrap();
-    // told again every few seconds until the box has it (a socket not yet
-    // bound drops what is sent)
-    let mut said = recs.clone();
+    // the worst order, once: the log's pages, then the account chains, then
+    // (below) the head that counts their accounts. The chains are told this
+    // once only, so a box that drops what comes before its log never has
+    // them (network-vm, 2026-12-22)
+    tell(&pages);
+    tell(&chains);
+    std::thread::sleep(Duration::from_secs(3));
+    // the rest told again every few seconds until the box has it (a socket
+    // not yet bound drops what is sent)
+    let mut said: Vec<Vec<u8>> = recs.iter().filter(|r| !chains.contains(r)).cloned().collect();
     let (mut revoked, mut removed, mut unplaced) = (false, false, false);
     println!("issued {}", recs.len());
     loop {
@@ -322,7 +333,7 @@ fn log_refused(router: Arc<Router>) {
     tokio::spawn(async move {
         let mut said = String::new();
         loop {
-            let s = format!("refused {}", router.refused.load(std::sync::atomic::Ordering::Relaxed));
+            let s = format!("refused {} closed-not-on-network {}", router.refused.load(std::sync::atomic::Ordering::Relaxed), router.not_on_network.load(std::sync::atomic::Ordering::Relaxed));
             if s != said {
                 eprintln!("{s}");
                 said = s;

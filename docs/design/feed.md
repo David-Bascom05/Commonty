@@ -92,6 +92,18 @@ grants anything new.
   checks each, keeps the newer ones, passes them to every linked box, and
   tells each follower only what it may have. A box with records links to
   the other boxes even with no follower.
+- Records come in any order (a box's own takes run side by side, and pass
+  on what each kept as it goes), and a record can need another the box has
+  not taken yet: an account chain the signed head that counts its account,
+  an invite list its server's placement. The keeper holds such a record for
+  its sender (only a chain valid by its own keys or a list its signer speaks
+  for; a share per sender, a few copies per account, a bound in all, and a
+  sender pushes out only its own) and takes it when what it needs comes.
+  What it cannot hold (a log page past what it has, or no room), it asks
+  again for: the box that sent it gets `Again` and sends every record it
+  holds, in order, at most once in five seconds per link; a box that does
+  not know `Again` closes the link, and the link made again sends them all
+  the same (network-vm, 2026-12-22).
 
 ## Away and push
 
