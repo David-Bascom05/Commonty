@@ -4,7 +4,7 @@
 use crate::md5::md5;
 use crate::service;
 use crate::sigv4::{self, decode, encode, Bad, Raw};
-use crate::store::{Bucket as Thing, Expect, Object, Store};
+use crate::store::{Bucket as Thing, Expect, Failed, Object, Store};
 use crate::xml::{blocks, element, text};
 use commonty_accounts_limited::check::{check, Answer, Ask, Checker, No, Permit};
 use commonty_accounts_limited::list::{Head, KeyList, Seen};
@@ -75,6 +75,15 @@ fn refused(no: No) -> Error {
         No::Refused(Refused::Level) => Error(403, "AccessDenied", "This key only reads, or asks before this step and nobody can answer"),
         No::Stale(_) => Error(503, "ServiceUnavailable", "The keys could not be checked: try again"),
         _ => DENIED,
+    }
+}
+
+impl From<Failed> for Error {
+    fn from(f: Failed) -> Error {
+        match f {
+            Failed::Unavailable => Error(503, "ServiceUnavailable", "The files could not be reached: try again"),
+            Failed::Name => Error(400, "InvalidArgument", "A file cannot have this name"),
+        }
     }
 }
 
@@ -341,7 +350,7 @@ impl Server {
         }
         if tags {
             let permit = self.permit(ctx, Bucket::Read, &thing, req.name, 0, 0)?;
-            service::get(&*self.store, &permit).ok_or(NO_KEY)?;
+            service::get(&*self.store, &permit)?.ok_or(NO_KEY)?;
             return Ok(Reply::xml(200, "Tagging", "<TagSet></TagSet>"));
         }
         let upload = req.param("uploadId").map(str::to_string);
@@ -376,7 +385,9 @@ impl Server {
             time: ctx.time,
             addr: None,
             maker: ctx.maker,
-            stored: self.store.stored_by(ctx.key).saturating_add(pending as u64),
+            // counted only when something is to be stored: a store may have to
+            // look everywhere for it
+            stored: if adds == 0 { 0 } else { self.store.stored_by(ctx.key)?.saturating_add(pending as u64) },
         };
         let ask = Ask { key: ctx.key, action, thing: *thing, part, adds, frees };
         match check(&ctx.checker, &ask, &now).map_err(refused)? {
@@ -388,7 +399,7 @@ impl Server {
 
     /// Permission to write `name`, as what writing it now would be.
     fn may_write(&self, ctx: &Ctx, thing: &Thing, name: &str, adds: u64) -> Result<(Permit<Bucket>, Option<Object>), Error> {
-        let old = self.store.get(thing, name);
+        let old = self.store.get(thing, name)?;
         let action = if old.is_some() { Bucket::Overwrite } else { Bucket::Add };
         let frees = old.as_ref().filter(|o| o.writer == ctx.key).map_or(0, |o| o.data.len() as u64);
         Ok((self.permit(ctx, action, thing, name, adds, frees)?, old))
@@ -421,7 +432,7 @@ impl Server {
                 headers: headers.clone(),
                 writer: ctx.key.into(),
             };
-            if service::put(&*self.store, &permit, object, &expect) {
+            if service::put(&*self.store, &permit, object, &expect)? {
                 return Ok(());
             }
         }
@@ -431,13 +442,12 @@ impl Server {
     fn remove(&self, ctx: &Ctx, thing: &Thing, name: &str) -> Result<(), Error> {
         let _one = lock(&self.writing);
         let permit = self.permit(ctx, Bucket::Delete, thing, name, 0, 0)?;
-        service::delete(&*self.store, &permit);
-        Ok(())
+        Ok(service::delete(&*self.store, &permit)?)
     }
 
     fn read(&self, ctx: &Ctx, thing: &Thing, req: &Request) -> Result<Reply, Error> {
         let permit = self.permit(ctx, Bucket::Read, thing, req.name, 0, 0)?;
-        let o = service::get(&*self.store, &permit).ok_or(NO_KEY)?;
+        let o = service::get(&*self.store, &permit)?.ok_or(NO_KEY)?;
         if req.header("if-match").is_some_and(|t| !etags(t, &o.etag)) {
             return Err(PRECONDITION);
         }
@@ -471,7 +481,7 @@ impl Server {
         let (bucket, name) = source.trim_start_matches('/').split_once('/').ok_or(ARGUMENT)?;
         let thing = *self.buckets.get(bucket).ok_or(DENIED)?;
         let permit = self.permit(ctx, Bucket::Read, &thing, name, 0, 0)?;
-        let o = service::get(&*self.store, &permit).ok_or(NO_KEY)?;
+        let o = service::get(&*self.store, &permit)?.ok_or(NO_KEY)?;
         if req.header("x-amz-copy-source-if-match").is_some_and(|t| !etags(t, &o.etag))
             || req.header("x-amz-copy-source-if-none-match").is_some_and(|t| etags(t, &o.etag))
         {
@@ -713,7 +723,7 @@ impl Server {
         let (mut keys, mut commons, mut count, mut more) = (String::new(), String::new(), 0, false);
         let mut last = String::new();
         'batches: loop {
-            let batch = service::list(&*self.store, &permit, &after, 1000);
+            let batch = service::list(&*self.store, &permit, &after, 1000)?;
             if batch.is_empty() {
                 break;
             }
@@ -739,7 +749,7 @@ impl Server {
                     element("Key", &shown(name)),
                     element("LastModified", &dates(o.modified).1),
                     element("ETag", &format!("\"{}\"", o.etag)),
-                    o.data.len()
+                    o.size
                 ));
                 count += 1;
                 after = name.clone();

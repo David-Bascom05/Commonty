@@ -21,7 +21,7 @@ fn serve(t: &Trial<Bucket>) -> bool {
             headers: BTreeMap::new(),
             writer: "someone".into(),
         };
-        assert!(store.put(&other, t.part, object, &Expect::Any));
+        assert_eq!(store.put(&other, t.part, object, &Expect::Any), Ok(true));
     }
     let buckets = BTreeMap::from([("docs".to_string(), THING), ("other".to_string(), OTHER)]);
     let server = Server::new(store.clone(), buckets, t.place, || None);
@@ -39,7 +39,7 @@ fn serve(t: &Trial<Bucket>) -> bool {
     let done = server.handle(&ctx, request).is_ok_and(|r| r.status < 300);
     // a refused change changed nothing
     if !done && !matches!(t.action, Bucket::Add) {
-        assert_eq!(store.get(&other, t.part).map(|o| o.data.to_vec()), Some(b"old".to_vec()));
+        assert_eq!(store.get(&other, t.part).unwrap().map(|o| o.data.to_vec()), Some(b"old".to_vec()));
     }
     done
 }

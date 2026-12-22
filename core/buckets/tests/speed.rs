@@ -34,7 +34,7 @@ fn a_thousand_small_files_are_written_and_one_page_of_many_is_listed() {
             headers: BTreeMap::new(),
             writer: String::new(),
         };
-        assert!(t.store.put(&DOCS, &format!("many/{i:06}"), object, &Expect::Any));
+        assert_eq!(t.store.put(&DOCS, &format!("many/{i:06}"), object, &Expect::Any), Ok(true));
     }
     let start = Instant::now();
     let r = send(&t, &key, NOW, "GET", "/docs", "list-type=2&prefix=many%2F", &[], b"");

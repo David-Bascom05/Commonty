@@ -20,6 +20,24 @@ pub struct Object {
     pub writer: String,
 }
 
+/// What a listing says of an object: no bytes are read for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub size: u64,
+    pub etag: String,
+    pub modified: u64,
+}
+
+/// Why the store did not do it. Nothing changed, unless the answer was lost on
+/// the way back, and then asking again is safe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failed {
+    /// Not reached, or it did not finish: try again.
+    Unavailable,
+    /// A name this store cannot hold.
+    Name,
+}
+
 /// What must be there for a write to happen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Expect {
@@ -29,14 +47,15 @@ pub enum Expect {
 }
 
 pub trait Store: Send + Sync {
-    fn get(&self, bucket: &Bucket, name: &str) -> Option<Object>;
+    fn get(&self, bucket: &Bucket, name: &str) -> Result<Option<Object>, Failed>;
     /// False: `expect` did not hold, and nothing changed.
-    fn put(&self, bucket: &Bucket, name: &str, object: Object, expect: &Expect) -> bool;
-    fn delete(&self, bucket: &Bucket, name: &str);
+    fn put(&self, bucket: &Bucket, name: &str, object: Object, expect: &Expect) -> Result<bool, Failed>;
+    /// Deleting what is not there is done.
+    fn delete(&self, bucket: &Bucket, name: &str) -> Result<(), Failed>;
     /// Names under `prefix` after `after`, in byte order, at most `most`.
-    fn list(&self, bucket: &Bucket, prefix: &str, after: &str, most: usize) -> Vec<(String, Object)>;
+    fn list(&self, bucket: &Bucket, prefix: &str, after: &str, most: usize) -> Result<Vec<(String, Listed)>, Failed>;
     /// Bytes of live objects this key wrote, in every bucket.
-    fn stored_by(&self, key: &str) -> u64;
+    fn stored_by(&self, key: &str) -> Result<u64, Failed>;
 }
 
 #[derive(Default)]
@@ -66,11 +85,11 @@ impl Memory {
 }
 
 impl Store for Memory {
-    fn get(&self, bucket: &Bucket, name: &str) -> Option<Object> {
-        self.held().objects.get(&(*bucket, name.into())).cloned()
+    fn get(&self, bucket: &Bucket, name: &str) -> Result<Option<Object>, Failed> {
+        Ok(self.held().objects.get(&(*bucket, name.into())).cloned())
     }
 
-    fn put(&self, bucket: &Bucket, name: &str, object: Object, expect: &Expect) -> bool {
+    fn put(&self, bucket: &Bucket, name: &str, object: Object, expect: &Expect) -> Result<bool, Failed> {
         let mut held = self.held();
         let at = (*bucket, name.to_string());
         let holds = match (expect, held.objects.get(&at)) {
@@ -84,26 +103,27 @@ impl Store for Memory {
             *held.by.entry(object.writer.clone()).or_default() += object.data.len() as u64;
             held.objects.insert(at, object);
         }
-        holds
+        Ok(holds)
     }
 
-    fn delete(&self, bucket: &Bucket, name: &str) {
+    fn delete(&self, bucket: &Bucket, name: &str) -> Result<(), Failed> {
         self.held().take(&(*bucket, name.into()));
+        Ok(())
     }
 
-    fn list(&self, bucket: &Bucket, prefix: &str, after: &str, most: usize) -> Vec<(String, Object)> {
+    fn list(&self, bucket: &Bucket, prefix: &str, after: &str, most: usize) -> Result<Vec<(String, Listed)>, Failed> {
         let held = self.held();
         let from = if after < prefix { prefix } else { after };
-        held.objects
+        Ok(held.objects
             .range((*bucket, from.to_string())..)
             .take_while(|((b, n), _)| b == bucket && n.starts_with(prefix))
             .filter(|((_, n), _)| n.as_str() > after)
             .take(most)
-            .map(|((_, n), o)| (n.clone(), o.clone()))
-            .collect()
+            .map(|((_, n), o)| (n.clone(), Listed { size: o.data.len() as u64, etag: o.etag.clone(), modified: o.modified }))
+            .collect())
     }
 
-    fn stored_by(&self, key: &str) -> u64 {
-        self.held().by.get(key).copied().unwrap_or(0)
+    fn stored_by(&self, key: &str) -> Result<u64, Failed> {
+        Ok(self.held().by.get(key).copied().unwrap_or(0))
     }
 }
