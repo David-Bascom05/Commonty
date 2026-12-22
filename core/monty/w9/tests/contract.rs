@@ -75,8 +75,14 @@ fn window_js() -> String {
             }
         }
     }
+    // the window's files: under Cargo, beside this crate; under Nix the
+    // package gives their store path (core/monty/w9/package.nix)
+    let web = std::env::var("COMMONTY_WINDOW")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/web"));
     let mut js = String::new();
-    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/web"), &mut js);
+    walk(&web, &mut js);
+    assert!(!js.is_empty(), "no window files at {}", web.display());
     js
 }
 
