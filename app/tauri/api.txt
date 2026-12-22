@@ -220,6 +220,7 @@ crate::drive::posix::own: impl Errno :: pub const EROFS: Errno
 crate::drive::posix::own: impl Errno :: pub const NO_XATTR: Errno
 crate::drive::posix::own: impl Errno :: pub fn code(self) -> i32
 crate::drive::provider: impl Docs
+crate::drive::provider: impl Docs :: pub fn committed(&mut self, op: &commonty_drive::stage::Op, made: VersionId)
 crate::drive::provider: impl Docs :: pub fn gone_under(&mut self, at: &Spot) -> Vec<String>
 crate::drive::provider: impl Docs :: pub fn id(&mut self, k: &Key, view: &dyn View) -> String
 crate::drive::provider: impl Docs :: pub fn key(&mut self, id: &str, view: &dyn View) -> Option<Key>
@@ -227,7 +228,6 @@ crate::drive::provider: impl Docs :: pub fn load(bytes: Option<&[u8]>) -> Docs
 crate::drive::provider: impl Docs :: pub fn made(&mut self, v: VersionId)
 crate::drive::provider: impl Docs :: pub fn moved(&mut self, from: &Spot, to: &Spot) -> Vec<String>
 crate::drive::provider: impl Docs :: pub fn prune(&mut self, view: &dyn View) -> Vec<String>
-crate::drive::provider: impl Docs :: pub fn rebind(&mut self, at: &Spot, from: Option<VersionId>, to: VersionId)
 crate::drive::provider: impl Docs :: pub fn save(&self) -> Vec<u8>
 crate::drive::provider: impl Refusal
 crate::drive::provider: impl Refusal :: pub fn kind(&self) -> &'static str

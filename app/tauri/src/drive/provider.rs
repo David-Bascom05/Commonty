@@ -130,13 +130,11 @@ fn fixed(k: &Key) -> bool {
 /// calls the provider): random and never used again, carried by renames
 /// and moves made through the provider, gone with the file. A grant an app
 /// holds never passes to another file or folder that later takes the name:
-/// each id is bound to what it stands for (`Bind`), checked at every lookup
-/// and prune, and an id whose name holds something else now (deleted and
-/// made again, or moved onto, here or on another device) is refused and
-/// revoked. What cannot be bound fails closed: an id kept with no binding
-/// is revoked when read in, and a file made through the provider binds only
-/// to this device's own commit of it. Kept sealed in the drive's folder
-/// (android.rs); none is handed out until they are read in (`ready`)
+/// each id is bound to what it stands for (`Bind`), and every lookup and
+/// prune judges it by one rule (`verdict`) over one view of the drive
+/// (`View`); whatever the rule does not name is refused. Kept sealed in the
+/// drive's folder (android.rs); none is handed out until they are read in
+/// (`ready`)
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Docs {
     // each document id and what it stands for, written out (`name_of`)
@@ -148,15 +146,16 @@ pub(crate) struct Docs {
     // MOST_OURS): a folder bound while empty takes in only these
     #[serde(default)]
     ours: std::collections::VecDeque<(u64, u64)>,
+    // ids a rename or move made here carried to a new name, until its
+    // commit binds them to the version it made there
+    #[serde(default)]
+    carried: std::collections::BTreeSet<String>,
     #[serde(skip)]
     by: HashMap<String, String>,
     // a space file this device saved: the version its save went on, which
     // the listing still shows until the space is read again
     #[serde(skip)]
     before: HashMap<String, VersionId>,
-    // each folder id checked against the listing of this generation
-    #[serde(skip)]
-    checked: HashMap<String, usize>,
     // ids refused since last told, for their grants to be revoked
     #[serde(skip)]
     pub revoked: Vec<String>,
@@ -174,47 +173,94 @@ enum Bind {
     /// its line of saves (a save or a rename goes on from the version before
     /// it; one made where another was deleted begins anew, one moved onto
     /// the name brings its own line); a space's file is its version (shared
-    /// content keeps no line), carried by this device's own saves (`rebind`)
+    /// content keeps no line), carried by this device's own commits
     File((u64, u64)),
     /// a file made through the provider and not saved yet: it binds only to
-    /// this device's commit of it (`rebind`), never to a file a sync brings
-    /// to the name
+    /// this device's commit of it, never to a file a sync brings to the name
     Pending,
     /// a folder, by some of the saved files under it when last seen (at most
     /// WITNESSES): storage keeps nothing of a folder of its own, so a folder
     /// is the same folder while one of them, or a later save of it, is still
-    /// under it; one emptied of all of them, deleted and made again or with
-    /// another moved onto its name, is another folder. Bound while empty, it
-    /// takes in only what this device saved into it
+    /// under it. Bound while empty, it takes in only what this device saved
     Folder(Vec<(u64, u64)>),
 }
 
 const WITNESSES: usize = 64;
 const MOST_OURS: usize = 4096;
 
-/// The drive's listing as an id's check reads it
+/// One view of the drive, the same for the whole of one id's check: the
+/// listing (tree and lineage) and this device's staged changes over it,
+/// read together (`FsView` holds both while it lives)
 pub(crate) trait View {
     /// what is at a key: a folder or not, and its version; None for nothing
     fn at(&self, k: &Key) -> Option<(bool, Option<VersionId>)>;
     /// whether `from` was saved on top of `to` through saves and renames
     /// alone, in `k`'s storage (never in a space's, which keeps no line)
     fn descends(&self, k: &Key, from: VersionId, to: VersionId) -> bool;
-    /// the saved files under a folder; None while the folder is this
-    /// device's own change not listed yet
-    fn members(&self, k: &Key) -> Option<Vec<VersionId>>;
-    /// the listing's generation: a new one each sync
-    fn generation(&self) -> usize;
+    /// the saved versions of every file under a folder, as listed now with
+    /// the staged changes (a file staged under it counts by the version it
+    /// came from; a new one, not saved anywhere, by none)
+    fn members(&self, k: &Key) -> Vec<VersionId>;
 }
 
-// an id's check against the listing
+// an id's check against the view
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
-    Same,
-    // nothing there now, or this device's own change in between: refused,
-    // not revoked (a prune after the sync decides)
+    // what it is bound to, and the binding as it is to be kept now
+    Same(Bind),
+    // nothing there now: refused, not revoked (a prune after the sync decides)
     Unsure,
-    // something else at the name: refused and revoked
+    // something else at the name, or a case the rule does not name: refused
+    // and revoked
     Other,
+}
+
+/// The rule, every case of it; any other answers Other.
+/// - Nothing at the key: Unsure, or Other once `settled` (a prune).
+/// - Pending, a file: Same while it is unsaved; saved, it is a file that came
+///   to the name (this device's commit rebinds before the listing shows it).
+/// - File(b), a file: Same at b; at the version this device's save went on
+///   (`before`, until the space is read again); at a later save of b in
+///   own storage (bound on to it). An unsaved file at its name (made here
+///   after it went) and any other version are another file.
+/// - Folder(w), a folder: with w empty, Same while every saved file under it
+///   is one this device made (`ours`), or a later save of one; with w not empty, Same while one of
+///   w, or a later save of one, is under it. Bound on to what is under it.
+/// - A file bound as a folder or the other way round: Other.
+fn verdict(bind: Option<&Bind>, k: &Key, view: &dyn View, settled: bool, before: Option<VersionId>, ours: &std::collections::HashSet<(u64, u64)>) -> Verdict {
+    let Some((folder, now)) = view.at(k) else {
+        return if settled { Verdict::Other } else { Verdict::Unsure };
+    };
+    match (bind, folder, now) {
+        (Some(Bind::Pending), false, None) => Verdict::Same(Bind::Pending),
+        (Some(Bind::Pending), false, Some(_)) => Verdict::Other,
+        (Some(Bind::File(_)), false, None) => Verdict::Other,
+        (Some(Bind::File(b)), false, Some(n)) => {
+            let b = unpair(*b);
+            if n == b || before == Some(n) {
+                Verdict::Same(Bind::File(pair(b)))
+            } else if view.descends(k, n, b) {
+                Verdict::Same(Bind::File(pair(n)))
+            } else {
+                Verdict::Other
+            }
+        }
+        (Some(Bind::Folder(w)), true, _) => {
+            let m = view.members(k);
+            let same = if w.is_empty() {
+                m.iter().all(|v| ours.contains(&pair(*v)) || ours.iter().any(|o| view.descends(k, *v, unpair(*o))))
+            } else {
+                let here: std::collections::BTreeSet<VersionId> = m.iter().copied().collect();
+                w.iter().map(|x| unpair(*x)).any(|x| here.contains(&x) || m.iter().any(|v| view.descends(k, *v, x)))
+            };
+            if same {
+                Verdict::Same(Bind::Folder(witnesses(m)))
+            } else {
+                Verdict::Other
+            }
+        }
+        _ => Verdict::Other,
+    }
 }
 
 impl Docs {
@@ -230,6 +276,12 @@ impl Docs {
         d
     }
 
+    // what an id stands for and is bound to, for a test's message
+    #[cfg(test)]
+    pub fn explain(&self, id: &str) -> String {
+        format!("{:?} bound {:?} before {:?} carried {}", self.ids.get(id), self.binds.get(id), self.before.get(id), self.carried.contains(id))
+    }
+
     /// What to keep
     pub fn save(&self) -> Vec<u8> {
         serde_json::to_vec(self).unwrap_or_default()
@@ -242,11 +294,19 @@ impl Docs {
             return name_of(k);
         }
         let n = name_of(k);
-        if let Some(id) = self.by.get(&n) {
-            return id.clone();
+        if let Some(id) = self.by.get(&n).cloned() {
+            // the id there stands for what is there now, or it goes and the
+            // thing there gets an id of its own
+            match self.judge(&id, k, view, false) {
+                Verdict::Same(_) | Verdict::Unsure => return id,
+                Verdict::Other => {
+                    self.forget(std::slice::from_ref(&id));
+                    self.revoked.push(id);
+                }
+            }
         }
         let bind = match view.at(k) {
-            Some((true, _)) => Bind::Folder(witnesses(view.members(k).unwrap_or_default())),
+            Some((true, _)) => Bind::Folder(witnesses(view.members(k))),
             Some((false, Some(v))) => Bind::File(pair(v)),
             _ => Bind::Pending,
         };
@@ -266,8 +326,8 @@ impl Docs {
             return key_named(id).filter(fixed);
         }
         let k = key_named(self.ids.get(id)?)?;
-        match self.check(id, &k, view, false) {
-            Verdict::Same => Some(k),
+        match self.judge(id, &k, view, false) {
+            Verdict::Same(_) => Some(k),
             Verdict::Unsure => None,
             Verdict::Other => {
                 self.forget(&[id.to_string()]);
@@ -277,82 +337,53 @@ impl Docs {
         }
     }
 
-    // the id against what is at its key now, its binding moved on to it;
-    // `settled`: the listing is after a sync, with nothing of this device's
-    // in between
-    fn check(&mut self, id: &str, k: &Key, view: &dyn View, settled: bool) -> Verdict {
-        let Some((folder, now)) = view.at(k) else {
-            return if settled { Verdict::Other } else { Verdict::Unsure };
-        };
-        match (self.binds.get(id).cloned(), folder) {
-            (Some(Bind::Pending), false) => match now {
-                None => Verdict::Same,
-                Some(_) => Verdict::Other,
-            },
-            (Some(Bind::File(b)), false) => {
-                let b = unpair(b);
-                match now {
-                    None if settled => Verdict::Other,
-                    None => Verdict::Unsure,
-                    Some(n) if n == b => {
-                        self.before.remove(id);
-                        Verdict::Same
-                    }
-                    Some(n) if self.before.get(id) == Some(&n) => Verdict::Same,
-                    Some(n) if view.descends(k, n, b) => {
-                        self.binds.insert(id.to_string(), Bind::File(pair(n)));
-                        self.dirty = true;
-                        Verdict::Same
-                    }
-                    Some(_) => Verdict::Other,
+    // the rule for one id, its binding kept as the rule says
+    fn judge(&mut self, id: &str, k: &Key, view: &dyn View, settled: bool) -> Verdict {
+        let ours: std::collections::HashSet<(u64, u64)> = self.ours.iter().copied().collect();
+        let v = verdict(self.binds.get(id), k, view, settled, self.before.get(id).copied(), &ours);
+        if let Verdict::Same(b) = &v {
+            if let Bind::File(x) = b {
+                if self.before.get(id).is_some_and(|f| pair(*f) != *x) && view.at(k).and_then(|a| a.1) == Some(unpair(*x)) {
+                    self.before.remove(id);
                 }
             }
-            (Some(Bind::Folder(w)), true) => self.check_folder(id, k, &w, view),
-            _ => Verdict::Other,
-        }
-    }
-
-    fn check_folder(&mut self, id: &str, k: &Key, w: &[(u64, u64)], view: &dyn View) -> Verdict {
-        let generation = view.generation();
-        if self.checked.get(id) == Some(&generation) {
-            return Verdict::Same;
-        }
-        let Some(m) = view.members(k) else { return Verdict::Same };
-        let here: std::collections::BTreeSet<VersionId> = m.iter().copied().collect();
-        let same = if w.is_empty() {
-            let ours: std::collections::HashSet<(u64, u64)> = self.ours.iter().copied().collect();
-            m.iter().all(|v| ours.contains(&pair(*v)))
-        } else {
-            w.iter().map(|x| unpair(*x)).any(|x| here.contains(&x) || m.iter().any(|v| view.descends(k, *v, x)))
-        };
-        if !same {
-            return Verdict::Other;
-        }
-        let now = witnesses(m);
-        if now != w {
-            self.binds.insert(id.to_string(), Bind::Folder(now));
-            self.dirty = true;
-        }
-        self.checked.insert(id.to_string(), generation);
-        Verdict::Same
-    }
-
-    /// A commit this device made: each version made is its own (a folder
-    /// bound while empty takes those in), and the id of what a save went on
-    /// (`from`; none for a file made here) follows it to the version made
-    pub fn rebind(&mut self, at: &Spot, from: Option<VersionId>, to: VersionId) {
-        self.made(to);
-        let n = name_of(&Key::Store(at.clone()));
-        let Some(id) = self.by.get(&n).cloned() else { return };
-        let bind = self.binds.get(&id).cloned();
-        match (bind, from) {
-            (Some(Bind::Pending), None) => {}
-            (Some(Bind::File(b)), Some(f)) if b == pair(f) => {
-                self.before.insert(id.clone(), f);
+            if self.binds.get(id) != Some(b) {
+                self.binds.insert(id.to_string(), b.clone());
+                self.dirty = true;
             }
-            _ => return,
         }
-        self.binds.insert(id, Bind::File(pair(to)));
+        v
+    }
+
+    /// A commit this device made, before the listing after it is checked:
+    /// each version made is its own, and the id at its name follows it when
+    /// it is that file: a save on the version the id is bound to, the save of
+    /// a file made here (its id pending), or the commit of a rename or move
+    /// made here that carried the id. Any other id at the name is left to
+    /// the rule
+    pub fn committed(&mut self, op: &commonty_drive::stage::Op, made: VersionId) {
+        use commonty_drive::stage::Op;
+        self.made(made);
+        let (at, ok): (&Spot, &dyn Fn(&Docs, &str) -> bool) = match op {
+            Op::Put { at, base, .. } => (at, &move |d: &Docs, id: &str| match (d.binds.get(id), base) {
+                // a file made here: the save of it, whatever it went on (a
+                // file deleted and made again here saves on the old version)
+                (Some(Bind::Pending), _) => true,
+                (Some(Bind::File(b)), Some(f)) => *b == pair(*f),
+                _ => false,
+            }),
+            Op::Rename { to, .. } => (to, &|d: &Docs, id: &str| d.carried.contains(id)),
+            _ => return,
+        };
+        let Some(id) = self.by.get(&name_of(&Key::Store(at.clone()))).cloned() else { return };
+        if !ok(self, &id) {
+            return;
+        }
+        if let (Op::Put { base: Some(f), .. }, Some(Bind::File(_))) = (op, self.binds.get(&id)) {
+            self.before.insert(id.clone(), *f);
+        }
+        self.carried.remove(&id);
+        self.binds.insert(id, Bind::File(pair(made)));
         self.dirty = true;
     }
 
@@ -373,16 +404,17 @@ impl Docs {
         }).collect()
     }
 
-    /// Renamed or moved: the ids go with the file, a folder's with
-    /// everything in it. Those that stood for what was there before are
-    /// gone, to be revoked
+    /// Renamed or moved here: the ids go with the file, a folder's with
+    /// everything in it, each carried until the commit binds it. Those that
+    /// stood for what was there before are gone, to be revoked
     pub fn moved(&mut self, from: &Spot, to: &Spot) -> Vec<String> {
         let gone = self.gone_under(to);
         for (id, s) in self.under(from) {
             let n = name_of(&Key::Store(if s == *from { to.clone() } else { s.moved(from, to) }));
             self.by.remove(&name_of(&Key::Store(s)));
             self.by.insert(n.clone(), id.clone());
-            self.ids.insert(id, n);
+            self.ids.insert(id.clone(), n);
+            self.carried.insert(id);
         }
         self.dirty = true;
         gone
@@ -399,7 +431,7 @@ impl Docs {
         for id in ids {
             self.binds.remove(id);
             self.before.remove(id);
-            self.checked.remove(id);
+            self.carried.remove(id);
             if let Some(n) = self.ids.remove(id) {
                 self.by.remove(&n);
                 self.dirty = true;
@@ -411,7 +443,7 @@ impl Docs {
     /// whose name holds something else now, gone
     pub fn prune(&mut self, view: &dyn View) -> Vec<String> {
         let all: Vec<(String, String)> = self.ids.iter().map(|(id, n)| (id.clone(), n.clone())).collect();
-        let gone: Vec<String> = all.into_iter().filter(|(id, n)| !key_named(n).is_some_and(|k| self.check(id, &k, view, true) == Verdict::Same)).map(|(id, _)| id).collect();
+        let gone: Vec<String> = all.into_iter().filter(|(id, n)| !key_named(n).is_some_and(|k| matches!(self.judge(id, &k, view, true), Verdict::Same(_)))).map(|(id, _)| id).collect();
         self.forget(&gone);
         gone
     }
@@ -425,39 +457,44 @@ fn witnesses(mut m: Vec<VersionId>) -> Vec<(u64, u64)> {
     m.into_iter().take(WITNESSES).map(pair).collect()
 }
 
-/// The drive's listing for the ids' checks, as it is now
+/// The drive as one id's check sees it: the listing and the staged changes,
+/// both held for the view's life, so nothing changes between two questions
+/// of one check. Taken before the ids (lock order: stage, then ids)
 pub(crate) struct FsView<'a> {
     fs: &'a Fs,
     snap: std::sync::Arc<super::local::Snap>,
+    stage: std::sync::MutexGuard<'a, commonty_drive::stage::Stage>,
 }
 
 impl<'a> FsView<'a> {
     pub fn new(fs: &'a Fs) -> FsView<'a> {
-        FsView { fs, snap: fs.snap() }
+        let stage = fs.stage.lock().unwrap_or_else(|e| e.into_inner());
+        FsView { fs, snap: fs.snap(), stage }
     }
 }
 
 impl View for FsView<'_> {
     fn at(&self, k: &Key) -> Option<(bool, Option<VersionId>)> {
-        self.fs.entry(k).map(|e| (e.kind == Kind::Folder, e.version))
+        self.fs.entry_in(&self.snap, &self.stage, k).map(|e| (e.kind == Kind::Folder, e.version))
     }
 
     fn descends(&self, k: &Key, from: VersionId, to: VersionId) -> bool {
         matches!(k, Key::Store(Spot { root: Root::Own, .. })) && descends(&self.snap.lineage, from, to)
     }
 
-    fn members(&self, k: &Key) -> Option<Vec<VersionId>> {
-        let Key::Store(s) = k else { return None };
-        let id = match &s.root {
-            Root::Own => Id::own(s.path.as_bytes(), true),
-            Root::Space(r) => Id::space(r, s.path.as_bytes(), true),
-        };
-        self.snap.tree.get(&id)?;
-        Some(self.snap.tree.under(&id).into_iter().filter(|n| n.kind == Kind::File).filter_map(|n| n.version).collect())
-    }
-
-    fn generation(&self) -> usize {
-        std::sync::Arc::as_ptr(&self.snap.tree) as usize
+    fn members(&self, k: &Key) -> Vec<VersionId> {
+        let mut out = Vec::new();
+        let mut todo = vec![k.clone()];
+        while let Some(f) = todo.pop() {
+            for (_, c) in self.fs.children_in(&self.snap, &self.stage, &f) {
+                match self.fs.entry_in(&self.snap, &self.stage, &c) {
+                    Some(e) if e.kind == Kind::Folder => todo.push(c),
+                    Some(e) => out.extend(e.version),
+                    None => {}
+                }
+            }
+        }
+        out
     }
 }
 
@@ -504,10 +541,8 @@ pub(crate) fn made_here(d: &mut Docs, r: &commonty_drive::stage::Report) {
         return;
     }
     for (op, made) in r.committed.iter().zip(&r.made) {
-        let Some(m) = made else { continue };
-        match op {
-            commonty_drive::stage::Op::Put { at, base, .. } => d.rebind(at, *base, *m),
-            _ => d.made(*m),
+        if let Some(m) = made {
+            d.committed(op, *m);
         }
     }
 }

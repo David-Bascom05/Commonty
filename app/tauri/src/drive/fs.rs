@@ -389,7 +389,7 @@ impl Fs {
         lock(&self.inodes).key(ino).ok_or(Errno::ENOENT)
     }
 
-    fn entry_in(&self, snap: &Snap, stage: &Stage, key: &Key) -> Option<Entry> {
+    pub(crate) fn entry_in(&self, snap: &Snap, stage: &Stage, key: &Key) -> Option<Entry> {
         let tree = &snap.tree;
         let node_entry = |n: &Node, key: Key, read_only: bool| Entry {
             key,
@@ -445,7 +445,7 @@ impl Fs {
         self.entry_in(&snap, &stage, key)
     }
 
-    fn children_in(&self, snap: &Snap, stage: &Stage, key: &Key) -> Vec<(String, Key)> {
+    pub(crate) fn children_in(&self, snap: &Snap, stage: &Stage, key: &Key) -> Vec<(String, Key)> {
         let tree = &snap.tree;
         let mut out: Vec<(String, Key)> = Vec::new();
         let from_tree = |id: &Id, out: &mut Vec<(String, Key)>| {
