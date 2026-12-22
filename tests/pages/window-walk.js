@@ -76,6 +76,9 @@ srv.listen(0, async () => {
   await pg.click('text=History'); await pg.waitForSelector('.hitem'); await pg.click('.hitem >> nth=1'); await pg.waitForSelector('.hblock');
   if (!(await pg.locator('.hblock:has-text("Old title")').count())) { console.log('FAIL history'); process.exitCode = 1; }
   await pg.keyboard.press('Escape');
+  await pg.locator('.pt:has-text("Costs")').dragTo(pg.locator('.pt:has-text("Welcome")'));
+  await pg.waitForFunction(() => window.__sent.some((a) => a.do === 'move_page' && a.page === 'd' && a.parent === 'a'));
+  await pg.waitForSelector('.blk');
   const dl = pg.waitForEvent('download'); await pg.click('text=Export'); const d = await dl;
   if (d.suggestedFilename() !== 'Welcome.md') { console.log('FAIL export', d.suggestedFilename()); process.exitCode = 1; }
   await pg.click('text=Delete'); if (!(await pg.locator('.c-popup').count())) { console.log('FAIL delete popup'); process.exitCode = 1; }

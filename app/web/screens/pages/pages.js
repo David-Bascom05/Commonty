@@ -298,7 +298,17 @@ function childrenOf(parent, section) {
 function sideRow(n, depth, page, redraw) {
   const kids = childrenOf(n.id, n.section);
   const isOpen = open.has(n.id);
-  const row = el("div", { className: `pt${n.id === page ? " on" : ""}`, role: "treeitem", ariaLevel: String(depth + 1),
+  const row = el("div", { className: `pt${n.id === page ? " on" : ""}`, role: "treeitem", draggable: n.section !== "shared",
+    ondragstart: (e) => { e.dataTransfer.setData("text/x-commonty-page", n.id); e.dataTransfer.effectAllowed = "move"; },
+    ondragover: (e) => { if (e.dataTransfer.types.includes("text/x-commonty-page")) { e.preventDefault(); row.classList.add("over"); } },
+    ondragleave: () => row.classList.remove("over"),
+    ondrop: async (e) => {
+      row.classList.remove("over");
+      const id = e.dataTransfer.getData("text/x-commonty-page");
+      if (!id || id === n.id) return;
+      e.preventDefault();
+      try { await ask({ do: "move_page", page: id, parent: n.id }); open.add(n.id); go("pages", { page }); } catch (err) { fail(err); }
+    }, ariaLevel: String(depth + 1),
     ariaExpanded: kids.length ? String(isOpen) : undefined, ariaCurrent: n.id === page ? "page" : undefined },
   el("button", { type: "button", className: "twist", ariaLabel: isOpen ? "Collapse" : "Expand", hidden: !kids.length,
     onclick: () => { isOpen ? open.delete(n.id) : open.add(n.id); redraw(); } }, icon("back", 14)),
@@ -327,7 +337,15 @@ function sidebar(page, spaces) {
         const top = childrenOf(null, section);
         if (key === "shared" && !top.length) continue;
         parts.push(el("div", { className: "pgroup" },
-          el("div", { className: "pghead" }, el("span", { text: title }),
+          el("div", { className: "pghead",
+            ondragover: (e) => { if (key !== "shared" && e.dataTransfer.types.includes("text/x-commonty-page")) e.preventDefault(); },
+            ondrop: async (e) => {
+              const id = e.dataTransfer.getData("text/x-commonty-page");
+              const n = tree.find((x) => x.id === id);
+              if (!id || key === "shared" || !n || n.section !== section) return;
+              e.preventDefault();
+              try { await ask({ do: "move_page", page: id }); go("pages", { page }); } catch (err) { fail(err); }
+            } }, el("span", { text: title }),
             key === "shared" ? null : el("span", { className: "pgacts" },
               el("button", { type: "button", className: "ptadd shown", ariaLabel: `New database in ${title}`, title: "New database",
                 onclick: () => newPage(null, section, "database") }, icon("all", 14)),
