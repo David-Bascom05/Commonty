@@ -251,6 +251,19 @@
    ]
   },
   {
+   "id": "files.delete",
+   "title": "Delete a file",
+   "description": "Delete one file by name",
+   "effect": "risky",
+   "params": [
+    {
+     "name": "file",
+     "type": "item",
+     "kind": "file"
+    }
+   ]
+  },
+  {
    "id": "photos.list",
    "title": "List photos",
    "description": "List photos and videos of a view or an album, by date, place or words",
