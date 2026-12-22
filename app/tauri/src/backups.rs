@@ -472,7 +472,7 @@ fn names_of(v: &Value) -> Vec<Vec<u8>> {
     v.as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(|s| s.as_bytes().to_vec())).collect()).unwrap_or_default()
 }
 
-fn parse_id(id: &str) -> Result<commonty_storage::backup::BackupId, String> {
+fn parse_id(id: &str) -> Result<commonty_storage::client::BackupId, String> {
     let (d, t) = id.split_once('/').ok_or("not a backup")?;
     backup_id(d, t).map_err(err)
 }
@@ -654,7 +654,7 @@ fn refresh(app: &tauri::AppHandle) {
     let gone: Vec<Value> = deleted
         .iter()
         .map(|e| {
-            let left = e.deleted.unwrap_or(now).saturating_add(commonty_storage::backup::RECENTLY_DELETED).saturating_sub(now);
+            let left = e.deleted.unwrap_or(now).saturating_add(commonty_storage::client::RECENTLY_DELETED).saturating_sub(now);
             let name = shared.devices.get(&e.id.device).map(|d| d.name.clone()).unwrap_or_else(|| e.id.device.clone());
             json!({ "id": e.id.to_string(), "device": e.id.device, "name": name, "time": e.id.time, "daysLeft": left.div_ceil(86_400) })
         })
