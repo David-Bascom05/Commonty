@@ -1,0 +1,187 @@
+//! What the device's end-to-end tests and its services' share (feature
+//! `testing`, on for tests only): the users service on this machine over
+//! HTTP, the `commonty` command making the fleet's first invite, devices
+//! whose key stores are files, one security key plugged into each in turn.
+//!
+//! The command is found at COMMONTY_CLI, else beside the test's binary
+//! (`cargo build -p commonty` first).
+use crate::device::Device;
+use crate::signin::Config;
+use commonty_accounts::transport::Http;
+use commonty_accounts_core::log::Key;
+use commonty_app_authn::{Authenticator, Fake, Unlocked};
+use commonty_app_keystore::FileStore;
+use commonty_storage::catalog::BoxRec;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+pub const PIN: &str = "654321";
+
+pub fn pin() -> Option<Zeroizing<String>> {
+    Some(Zeroizing::new(PIN.into()))
+}
+
+// one key, plugged into one device after another
+pub struct Plugged(pub Arc<Fake>);
+
+impl Authenticator for Plugged {
+    fn way(&self) -> &'static str {
+        self.0.way()
+    }
+    fn available(&self) -> bool {
+        self.0.available()
+    }
+    fn enroll(&self, user: &[u8], name: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+        self.0.enroll(user, name, salt, pin)
+    }
+    fn unlock_at(&self, rp: &str, salt: &[u8; 32], pin: Option<&str>) -> Result<Unlocked, String> {
+        self.0.unlock_at(rp, salt, pin)
+    }
+}
+
+pub struct World {
+    pub tmp: tempfile::TempDir,
+    pub url: String,
+    pub owner: Key,
+    pub admins: Vec<String>,
+    pub boxes: Vec<BoxRec>,
+    pub key: Arc<Fake>,
+}
+
+impl World {
+    pub fn device(&self, name: &str) -> Device {
+        let dir = self.tmp.path().join(name);
+        Device::with_parts(
+            &dir,
+            Box::new(FileStore::new(dir.join("keys"))),
+            Config {
+                transport: Arc::new(Http::new(&self.url)),
+                owner: Some(self.owner),
+                admins: self.admins.clone(),
+                boxes: self.boxes.clone(),
+                mail_url: None,
+                mail_keys: vec![],
+                names_key: None,
+                users_url: None,
+                storage_url: None,
+                storage_key: None,
+                transport_relays: Vec::new(),
+                domain: "commonty.org".into(),
+            },
+            Some(Box::new(Plugged(self.key.clone()))),
+            None,
+        )
+    }
+}
+
+pub fn cli() -> PathBuf {
+    if let Some(p) = std::env::var_os("COMMONTY_CLI") {
+        return PathBuf::from(p);
+    }
+    // target/debug/commonty, above this test wherever cargo put it
+    // (target/debug/deps/, or target/debug/build/<crate>/<hash>/out/ in newer cargo)
+    let me = std::env::current_exe().unwrap();
+    me.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("commonty"))
+        .find(|p| p.is_file())
+        .expect("build the command first (cargo build -p commonty) or set COMMONTY_CLI")
+}
+
+pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {
+    let out = Command::new(cli())
+        .args(args)
+        .args(["--repo", repo.to_str().unwrap(), "--url", url, "--key", key.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "commonty {args:?}: {text}");
+    text
+}
+
+// the groups of a shown recovery key a step asks back, typed
+pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String> {
+    let key = shown.recovery.clone().unwrap();
+    let groups: Vec<&str> = key.split('-').skip(1).collect();
+    Zeroizing::new(shown.check.clone().unwrap().iter().map(|g| groups[*g as usize - 1]).collect::<Vec<_>>().join(" "))
+}
+
+pub fn ssh_key(dir: &Path) -> (PathBuf, String) {
+    let key = dir.join("admin");
+    assert!(Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "admin", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap()
+        .success());
+    let public = std::fs::read_to_string(key.with_extension("pub")).unwrap();
+    (key, public.trim().to_string())
+}
+
+// `commonty account first-invite`: the admin key signs an invite for the fleet's key
+pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key) {
+    let st = u.state().unwrap();
+    let act = commonty_accounts_worker::wire::Act::Names(commonty_accounts_core::log::Entry { signer: u.owner(), seq: commonty_accounts::Users::next_names_seq(&st, &u.owner()), action: commonty_accounts_core::log::Action::Invite(invitee), at: 0 });
+    let mut sign = Command::new("ssh-keygen")
+        .args(["-Y", "sign", "-q", "-n", commonty_accounts_worker::wire::SSH_NAMESPACE, "-f"])
+        .arg(admin)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut sign.stdin.take().unwrap(), &u.admin_bytes(&act)).unwrap();
+    let out = sign.wait_with_output().unwrap();
+    assert!(out.status.success());
+    u.submit(vec![u.admin_signed(&act, String::from_utf8(out.stdout).unwrap())], serde_json::json!({})).unwrap();
+}
+
+// a box as the end-to-end tests of shared saves and mail run one
+#[derive(Clone, Copy)]
+pub enum Kind {
+    /// with the retention service, as os/services/storage runs a box
+    Retaining,
+    /// without one
+    Plain,
+}
+
+/// A box of its own on the loopback network, taking `owner`'s account and
+/// gating shared spaces by the users service at `gate`; its spec
+#[cfg(unix)]
+pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String {
+    use commonty_storage::boxes::DirStore;
+    use commonty_storage_net::remote::{spec, Route};
+    use std::sync::Arc;
+    let store = match kind {
+        Kind::Retaining => {
+            let authority = Arc::new(DirStore::create_local(dir).unwrap());
+            let socket = dir.with_extension("sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            std::thread::spawn(move || {
+                commonty_storage::retention_rpc::serve_listener(listener, vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority, 0)))]).unwrap()
+            });
+            DirStore::remote(dir, &socket, 0)
+        }
+        Kind::Plain => DirStore::create(dir).unwrap(),
+    };
+    let server = Arc::new(commonty_storage_net::server::PieceServer::new(Arc::new(store), key.clone(), &[owner], &[], &[], 1 << 30).with_shared(Arc::new(gate)));
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{addr}"))])
+}
+
+pub use commonty_storage_net::config::place_id;
+
+pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate {
+    commonty_storage_net::shared::SharedGate::new(me, owner, names_key, std::sync::Arc::new(commonty_accounts::transport::Http::new(users_url))).remembering_for(0)
+}
+
+pub fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}

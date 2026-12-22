@@ -4,6 +4,8 @@
 //! the app sets minimize, maximize and close; a layout the desktop gave is
 //! kept. Called on the main thread once GTK is up, before the event loop
 //! first draws the window
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 
 /// GNOME's and GTK's defaults with close alone, which mean nobody chose one
 #[cfg(target_os = "linux")]

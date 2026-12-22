@@ -1,0 +1,292 @@
+//! A git world of its own, for the walk and the end-to-end git test: a
+//! device's storage with two boxes that are folders, the app's copies beside
+//! it (`commonty_git::app`, as the window's `git` command uses it), and stock
+//! git pushing through `git-remote-commonty`, answered for the world's
+//! device by `commonty-test-agent` (both must be on PATH; the agent holds
+//! the world's keys in files, as no member's device does)
+#[allow(unused_imports)]
+use crate::prelude::*;
+use commonty_git::app::Action;
+use commonty_storage::boxes::PieceStore;
+use commonty_storage::client::Client;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub struct World {
+    pub root: PathBuf,
+    pub username: String,
+}
+
+impl World {
+    /// Made once in `root`, then opened again as it is
+    pub fn at(root: &Path, username: &str) -> Result<World, String> {
+        let w = World { root: root.to_path_buf(), username: username.into() };
+        let storage = w.storage();
+        if !storage.join("account").exists() && !storage.join("key").exists() {
+            std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+            let (mut c, _) = Client::init(&storage, "walk").map_err(|e| format!("storage: {e}"))?;
+            for (i, b) in ["box1", "box2"].iter().enumerate() {
+                c.add_box(&root.join(b), &format!("r{i}"), &format!("h{i}"), b).map_err(|e| format!("a box: {e}"))?;
+            }
+            c.sync().map_err(|e| format!("sync: {e}"))?;
+            let mut s = commonty_git::device::Settings::read(&storage);
+            s.username = Some(username.into());
+            s.write(&storage)?;
+        }
+        Ok(w)
+    }
+
+    /// The world's agent, started once: it ends when this process does
+    /// (its standard input closes)
+    pub fn agent(&self) -> Result<PathBuf, String> {
+        static AGENTS: std::sync::Mutex<Vec<(PathBuf, PathBuf, std::process::Child)>> = std::sync::Mutex::new(Vec::new());
+        let mut agents = AGENTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, a, _)) = agents.iter().find(|(s, _, _)| *s == self.storage()) {
+            return Ok(a.clone());
+        }
+        let address = self.root.join("agent").join("agent.sock");
+        let mut child = Command::new("commonty-test-agent")
+            .arg("serve")
+            .arg(self.storage())
+            .arg(&self.username)
+            .arg(&address)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("commonty-test-agent: {e}"))?;
+        let mut line = String::new();
+        let out = child.stdout.take().ok_or("commonty-test-agent: no output")?;
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(out), &mut line).map_err(|e| e.to_string())?;
+        if line.trim() != "ready" {
+            return Err(format!("commonty-test-agent did not start: {line}"));
+        }
+        agents.push((self.storage(), address.clone(), child));
+        Ok(address)
+    }
+
+    /// The world's copies, with no git site: the world's repositories are
+    /// its own, and the real site was asked for their talk every few
+    /// seconds while a walk sat on a repository (10 Worker requests a
+    /// minute, 404s); other members' public repositories are the walk's
+    /// own (walk.rs)
+    pub fn local(&self) -> commonty_git::app::Local {
+        commonty_git::app::Local::new(&self.root.join("git"), &self.username)
+    }
+
+    pub fn storage(&self) -> PathBuf {
+        self.root.join("storage")
+    }
+
+    /// One action, as the window's command answers it; numbers for issues
+    /// and pull requests from the world's own counter
+    pub fn run(&self, action: Action) -> Result<Value, String> {
+        // one client, lent to one action at a time, as the device's is: a
+        // read waits while a fresh look has it out on the network
+        static CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let began = std::time::Instant::now();
+        let _lent = CLIENT.lock().unwrap_or_else(|e| e.into_inner());
+        let waited = began.elapsed().as_millis();
+        if waited >= 50 {
+            eprintln!("walk: git {action:?} waited {waited} ms for the client");
+        }
+        let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        // each box as far away as the walk says (`BOX_MS`)
+        for b in c.cat.boxes.clone() {
+            if let Some(s) = c.store(b.place).cloned() {
+                c.attach(b.place, &b.region, &b.home, &b.name, std::sync::Arc::new(Far(s)));
+            }
+        }
+        if crate::git::wants_sync(&action) {
+            let _ = c.sync();
+        }
+        let counter = Counter::world();
+        let names_key = counter.key.verifying_key().to_bytes();
+        self.local()
+            .with_counter(counter, Some(names_key))
+            .run(&mut c, action)
+    }
+
+    fn stock_git(&self, dir: &Path, args: &[&str]) -> Result<(), String> {
+        let o = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_AUTHOR_NAME", &self.username)
+            .env("GIT_AUTHOR_EMAIL", format!("{}@commonty.org", self.username))
+            .env("GIT_COMMITTER_NAME", &self.username)
+            .env("GIT_COMMITTER_EMAIL", format!("{}@commonty.org", self.username))
+            .env("COMMONTY_AGENT", self.agent()?)
+            .output()
+            .map_err(|e| format!("git {args:?}: {e}"))?;
+        if !o.status.success() {
+            return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&o.stderr)));
+        }
+        Ok(())
+    }
+
+    /// What a person pushes to `commonty://<username>/<repo>` with stock
+    /// git: a README, code and a folder, then a second commit that changes
+    /// the code
+    pub fn push_example(&self, repo: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        let w = |p: &str, text: &str| std::fs::write(work.join(p), text).map_err(|e| format!("{p}: {e}"));
+        std::fs::create_dir_all(work.join("src")).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(work.join("docs")).map_err(|e| e.to_string())?;
+        self.stock_git(&work, &["init", "--quiet", "--initial-branch=main"])?;
+        w("README.md", "# Garden planner\n\nWhere and when to plant.\n\n- [the notes](docs/notes.md)\n- **bold** and `code`\n\n<script>document.title='pwned'</script>\n")?;
+        w("src/main.rs", "// the planner\nfn main() {\n    println!(\"plant\");\n}\n")?;
+        w("docs/notes.md", "Tomatoes after the last frost.\n")?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", "First planting"])?;
+        w("src/main.rs", "// the planner\nfn main() {\n    println!(\"plant beans\");\n    println!(\"water\");\n}\n")?;
+        self.stock_git(&work, &["commit", "--quiet", "-am", "Beans, and watering\n\nThe second season."])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, "main"])
+    }
+
+    /// A branch off what `push_example` pushed, one commit ahead, for a pull
+    /// request
+    pub fn push_branch(&self, repo: &str, branch: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", "-b", branch])?;
+        std::fs::write(work.join("docs/beans.md"), "Beans in rows, a hand apart.\n").map_err(|e| format!("docs/beans.md: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", "Where the beans go"])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
+}
+
+/// How long each request to one of the world's boxes takes, in ms (the
+/// walk's slow network)
+pub static BOX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct Far(std::sync::Arc<dyn PieceStore>);
+
+impl Far {
+    fn wait() {
+        let ms = BOX_MS.load(std::sync::atomic::Ordering::Relaxed);
+        if ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    }
+}
+
+impl PieceStore for Far {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        Far::wait();
+        self.0.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        Far::wait();
+        self.0.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        Far::wait();
+        self.0.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        Far::wait();
+        self.0.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        Far::wait();
+        self.0.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        Far::wait();
+        self.0.list(prefix)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        self.0.free()
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        self.0.list_page(prefix, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.0.space()
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.0.disks()
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        self.0.takes_checkpoints()
+    }
+    fn retention_capability(&self) -> std::io::Result<bool> {
+        self.0.retention_capability()
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], deps: &[(String, [u8; 32])]) -> std::io::Result<()> {
+        self.0.commit_recovery(name, bytes, deps)
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+        self.0.commit_recovery_listed(name, bytes, list)
+    }
+    fn retention_protected(&self, ns: &str) -> std::io::Result<bool> {
+        self.0.retention_protected(ns)
+    }
+    fn latch_protection(&self, ns: &str) -> std::io::Result<()> {
+        self.0.latch_protection(ns)
+    }
+    fn protection_receipt(&self, ns: &str) -> std::io::Result<Vec<u8>> {
+        self.0.protection_receipt(ns)
+    }
+    fn authority_key(&self) -> std::io::Result<[u8; 32]> {
+        self.0.authority_key()
+    }
+    fn shared_challenge(&self, ns: &str) -> std::io::Result<[u8; 32]> {
+        self.0.shared_challenge(ns)
+    }
+    fn authorize_shared(&self, ns: &str, commit: [u8; 32], auth: &[u8]) -> std::io::Result<()> {
+        self.0.authorize_shared(ns, commit, auth)
+    }
+    fn retirement_proof(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.0.retirement_proof(name)
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> std::io::Result<Vec<u8>> {
+        self.0.recovery_receipt(name, epoch)
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.admit_recovery_certificate(name, bytes)
+    }
+    fn reserve_capacity(&self, ns: &str, desired: u64) -> std::io::Result<u64> {
+        self.0.reserve_capacity(ns, desired)
+    }
+    fn capacity_grant(&self, ns: &str) -> std::io::Result<u64> {
+        self.0.capacity_grant(ns)
+    }
+    fn charged_usage(&self, ns: &str) -> std::io::Result<u64> {
+        self.0.charged_usage(ns)
+    }
+}
+
+/// The world's number counter, as the users Worker counts: one key made for
+/// this process, each repository's numbers from 1
+struct Counter {
+    key: ed25519_dalek::SigningKey,
+    next: std::sync::Mutex<std::collections::BTreeMap<[u8; 16], u64>>,
+}
+
+impl Counter {
+    fn world() -> std::sync::Arc<Counter> {
+        static ONE: std::sync::OnceLock<std::sync::Arc<Counter>> = std::sync::OnceLock::new();
+        ONE.get_or_init(|| {
+            let mut seed = [0u8; 32];
+            getrandom::getrandom(&mut seed).expect("random bytes");
+            std::sync::Arc::new(Counter { key: ed25519_dalek::SigningKey::from_bytes(&seed), next: Default::default() })
+        })
+        .clone()
+    }
+}
+
+impl commonty_git::talk::Counter for Counter {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let n = next.entry(*rid).or_insert(0);
+        *n += 1;
+        let m = commonty_git::talk::number_message(rid, *n, subject);
+        Ok((*n, ed25519_dalek::Signer::sign(&self.key, &m).to_bytes()))
+    }
+}

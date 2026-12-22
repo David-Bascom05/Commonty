@@ -74,13 +74,13 @@ fn world() -> std::sync::MutexGuard<'static, World> {
         // server deleted since
         let t = crate::device::now();
         for (id, name, at) in [("00000000000000a1", "midgard", t - 7200), ("00000000000000a1", "midgard", t - 3600), ("00000000000000b2", "oldworld", t - 86400 * 9)] {
-            let v = put(&mut w, &crate::games_worlds::world_path(id), b"PK\x05\x06walk world".to_vec());
-            let path = crate::games_worlds::index_path(id);
-            let mut i: crate::games_worlds::Index = w.store.get(&path).and_then(|l| l.last()).and_then(|(_, b)| serde_json::from_slice(b).ok()).unwrap_or_default();
+            let v = put(&mut w, &commonty_app_games::games_worlds::world_path(id), b"PK\x05\x06walk world".to_vec());
+            let path = commonty_app_games::games_worlds::index_path(id);
+            let mut i: commonty_app_games::games_worlds::Index = w.store.get(&path).and_then(|l| l.last()).and_then(|(_, b)| serde_json::from_slice(b).ok()).unwrap_or_default();
             i.name = name.into();
             i.game = "valheim-bepinex".into();
             let save = i.worlds.len() as u64 + 1;
-            i.worlds.push(crate::games_worlds::World { version: v, save, at, bytes: 18 });
+            i.worlds.push(commonty_app_games::games_worlds::World { version: v, save, at, bytes: 18 });
             let b = serde_json::to_vec(&i).unwrap_or_default();
             put(&mut w, &path, b);
         }
