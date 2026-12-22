@@ -42,3 +42,7 @@
   .st-head { padding: var(--s4); }
   .st-head h1, .st-head h2 { font-size: 19px; }
 }
+.st .card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+.st-age { margin: 0; font-size: 13px; color: var(--ink-4); }
+.st details { margin-top: var(--s2); font-size: 14px; }
+.st summary { cursor: pointer; color: var(--ink-3); }

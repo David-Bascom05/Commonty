@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uptime mockup</title>
+<link rel="stylesheet" href="../../../app/web/kit/kit.css">
+<link rel="stylesheet" href="../../../app/web/status/status.css">
+<link rel="stylesheet" href="../../../app/web/status/dark.css">
+<style>
+  html, body { height: auto; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; padding: 10px 16px; border-bottom: 1px dashed var(--edge); font-size: 13px; color: var(--ink-4); }
+  .bar label { display: inline-flex; gap: 6px; align-items: center; }
+  main { max-width: 760px; margin: 0 auto; padding: var(--s6) var(--s4) var(--s14); display: flex; flex-direction: column; gap: var(--s6); }
+  .brand { margin: 0; font-weight: 800; font-size: 18px; }
+</style>
+<script type="module" src="mockup.js"></script>
+</head>
+<body>
+<div class="bar">
+  <span>Mockup, made-up data.</span>
+  <label>Page <select id="page"><option value="public">status.commonty.org</option><option value="app">App: Status</option><option value="admin">App: Admin, box health</option></select></label>
+  <label>Now <select id="now"><option value="good">All working</option><option value="trouble">Trouble</option><option value="silent">Status page down</option></select></label>
+  <label>Look <select id="look"><option value="">This device’s</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+</div>
+<main id="page-body"></main>
+</body>
+</html>

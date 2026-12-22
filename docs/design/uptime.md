@@ -11,6 +11,11 @@ issues; the page is built from that, and outside checks confirm it.
 | the app, Settings, Status | members | the same, and **Your things** | the status Worker; the member's own lists |
 | the app, Settings, Admin | admins | each box, what is wrong, its history | the alerts Worker, from the reports boxes already send |
 
+A clickable mockup with made-up data, drawn by the pages' own code:
+[`uptime/mockup.html`](uptime/mockup.html). From the repository root,
+`python3 -m http.server`, then open
+<http://localhost:8000/docs/design/uptime/mockup.html>.
+
 ## The type
 
 Defined once, in `core/status` (Rust). The Rust services use it, and
