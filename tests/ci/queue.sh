@@ -251,9 +251,14 @@ q
 [ "$(dispatches)" -gt "$n_before" ] || fail "nothing dispatched again"
 fake set hold '[]'
 fake ci
+main_runs() { get runs | jq '[.[] | select(.head_branch == "main")] | length'; }
+m_runs=$(main_runs)
 q
 [ "$(state 17)" = merged ] && [ "$(state 19)" = merged ] || fail "#17 $(state 17), #19 $(state 19)"
-ok "main moved by someone else: combinations rebuilt on it, then merged"
+# merged with QUEUE_TOKEN, a real push: main's push runs start by themselves,
+# so the queue asks for none (the VM tests would run twice)
+[ "$(main_runs)" = "$m_runs" ] || fail "main's runs dispatched after a merge with a token: $m_runs then $(main_runs)"
+ok "main moved by someone else: combinations rebuilt on it, then merged; with a token no main runs asked for"
 
 # 9. A relabel after a fix takes the pull request back, queue-failed goes
 git checkout -q four
