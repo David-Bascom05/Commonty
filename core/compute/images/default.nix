@@ -14,7 +14,12 @@ let
         configuration = ./. + "/${os}.nix";
       }).config;
     format = "qcow2";
-    partitionTableType = "legacy";
+    # BIOS for QEMU, UEFI for Cloud Hypervisor (computer.nix); the engines
+    # it boots on beside it, read by the compute service
+    partitionTableType = "hybrid";
+    postVM = ''
+      echo '["qemu","cloud-hypervisor"]' > $out/engines.json
+    '';
     diskSize = "auto";
     additionalSpace = "512M";
   };

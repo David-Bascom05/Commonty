@@ -10,17 +10,19 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: commonty-game-runner [--spec FILE] [--channel PORT] <state dir> <server dir> <socket>";
+const USAGE: &str = "usage: commonty-game-runner [--spec FILE] [--channel PORT] [--vsock PORT] <state dir> <server dir> <socket>";
 
 fn main() {
     let mut spec = None;
     let mut channel = None;
+    let mut vsock = None;
     let mut rest = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--spec" => spec = Some(PathBuf::from(args.next().expect(USAGE))),
             "--channel" => channel = Some(PathBuf::from(args.next().expect(USAGE))),
+            "--vsock" => vsock = Some(args.next().and_then(|p| p.parse::<u32>().ok()).expect(USAGE)),
             _ => rest.push(a),
         }
     }
@@ -40,6 +42,11 @@ fn main() {
     if let Some(port) = channel {
         let r = runner.clone();
         std::thread::spawn(move || r.serve_channel(port));
+    }
+    // on Cloud Hypervisor the game channel is a vsock port the host connects to
+    if let Some(port) = vsock {
+        let r = runner.clone();
+        std::thread::spawn(move || r.serve_vsock(port));
     }
     let _ = std::fs::remove_file(&rest[2]);
     let listener = UnixListener::bind(&rest[2]).expect("the socket");

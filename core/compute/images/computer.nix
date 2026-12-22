@@ -5,11 +5,34 @@
 # rebuild keeps it), and the NICs from the first-boot seed
 # (core/compute/box/src/seed.rs): the internet's by DHCP, each private
 # network's static.
-{ lib, modulesPath, ... }:
+{ lib, modulesPath, pkgs, config, ... }:
 {
   imports = [ (modulesPath + "/profiles/qemu-guest.nix") ];
 
+  # BIOS (QEMU) and UEFI (Cloud Hypervisor) both boot it: a hybrid disk
+  # (images/default.nix), GRUB on both, no menu wait
   boot.loader.grub.device = "/dev/vda";
+  boot.loader.grub.efiSupport = true;
+  boot.loader.grub.efiInstallAsRemovable = true;
+  boot.loader.timeout = 0;
+  fileSystems."/boot" = { device = "/dev/disk/by-label/ESP"; fsType = "vfat"; options = [ "umask=0077" ]; };
+  # on Cloud Hypervisor the guest agent and the game channel are vsock ports
+  # (docs/design/compute.md, VM engines); a process of the guest's own never
+  # reaches them over vsock's loopback
+  boot.kernelModules = [ "vmw_vsock_virtio_transport" ];
+  boot.blacklistedKernelModules = [ "vsock_loopback" ];
+  systemd.services.commonty-guest-agent = {
+    description = "The guest agent on vsock (Cloud Hypervisor)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "systemd-modules-load.service" ];
+    unitConfig.ConditionPathExistsGlob = "/sys/bus/virtio/drivers/vmw_vsock_virtio_transport/virtio*";
+    serviceConfig = {
+      ExecStart = "${config.services.qemuGuest.package}/bin/qemu-ga --statedir /run/qemu-ga-vsock -m vsock-listen -p 3:1024";
+      RuntimeDirectory = "qemu-ga-vsock";
+      Restart = "always";
+      RestartSec = 1;
+    };
+  };
   boot.growPartition = true;
   # the rescue console is the serial port
   boot.kernelParams = [ "console=ttyS0,115200" ];

@@ -37,7 +37,9 @@ accounts (accounts.md) for grants, organisations and moderation.
     The computer is on its owner's private network (Networking), and SSH
     goes to `<computer>.<owner>.internal` over it (decided by David
     2026-12-10: no vsock and no vsock daemon; the box opens no port, and
-    the guest's QEMU network takes nothing in).
+    the guest's network takes nothing in). SSH stays off vsock; on Cloud
+    Hypervisor a VM's own vsock carries only its guest agent and game
+    channel (VM engines; David, 2026-12-22).
   - A terminal in the app.
   - VS Code over the same SSH.
   - An optional public web port per computer, on the sites addressing
@@ -392,15 +394,27 @@ box's choice. How each part maps:
   Nested virtualisation only where offered (`--cpus nested=on|off`).
 - Control: QMP becomes Cloud Hypervisor's REST API on a Unix socket in the
   same `vm` directory, reached by the same pipe running as the computer's
-  user, through our own small HTTP/1.1 client in `core/vmm` (requests
-  `vm.power-button`, `vm.resize-disk`, `vm.add-net`, `vm.info`; bounded
-  answers, a deadline each). No new library.
-- Disks: Cloud Hypervisor reads no LUKS-encrypted qcow2. Each computer's
-  disks move onto a ZFS dataset of its own, its own encryption root under
-  the computer's key (root's, `keys/<id>`, as now), loaded while it runs and
-  unloaded when it stops; root.qcow2 stays an overlay on the box's copy of
-  the OS image, home.qcow2 a plain qcow2. Purge destroys the dataset and
-  the key. A running computer's disks grow through `vm.resize-disk`.
+  user, through our own small HTTP/1.1 client in `core/vmm` (`api.rs`:
+  `vm.power-button`, `vm.resize-disk`; bounded answers, a deadline each).
+  No new library.
+- The units: the VM's (`ch-run`, the supervisor, then Cloud Hypervisor),
+  passt's (`-net`, in the box's namespace), and qemu-img's as before, each
+  as the computer's user under the same confinement; a stop takes all.
+- Disks, decided with evidence: Cloud Hypervisor reads qcow2 with backing
+  files but not qcow2's LUKS encryption (measured, 52.0). Serving the
+  encrypted qcow2 through qemu-storage-daemon as vhost-user-blk keeps the
+  format, but its online resize crashed the daemon (it sends a config-change
+  message Cloud Hypervisor never set up a channel for), and QEMU code would
+  again parse the guest's disk queues. So each computer on Cloud Hypervisor
+  has a ZFS dataset of its own, its own encryption root (AES-256-GCM) under
+  the computer's key (root's, `keys/<id>`, as before, read by ZFS from its
+  file, never copied to the computer's user), mounted at its disks'
+  directory; root.qcow2 an overlay on the box's copy of the OS image and
+  home.qcow2, both plain qcow2. Trash and restore move the dataset's
+  mountpoint; purge destroys it and the key. A running computer's disks
+  grow through `vm.resize-disk` (tried: the file grows), a stopped one's
+  with qemu-img. A box whose computers' directory is not on ZFS makes new
+  computers QEMU's; every box's is (os.md, Disks).
 - Save now: QEMU's dirty bitmaps have no Cloud Hypervisor counterpart. The
   freeze and thaw through the guest agent stay; between them the box takes
   a ZFS snapshot of the computer's dataset, and what changed since the last
@@ -411,21 +425,24 @@ box's choice. How each part maps:
 - Internet NIC: passt as a CI job's, run as the computer's user, so the
   egress firewall by socket owner (its range of users) holds unchanged.
 - Private networks: Cloud Hypervisor has no QEMU socket netdev, only tap
-  and vhost-user NICs. Each NIC is a tap device made by the box (root) in a
-  network namespace of the computer's own, with no address and IPv6 off, so
-  nothing on that link reaches any network stack; its descriptor goes to
-  Cloud Hypervisor by `vm.add-net` (SCM_RIGHTS), and the router reads and
-  writes the other side through a packet socket bound to it in that
-  namespace, one frame each (the router's link speaks frames, not QEMU's
-  length-prefixed stream). The router's attach socket hands over the
-  packet socket instead of a socket pair.
-- Guest agent and game channel: virtio-serial does not exist there. Both
-  move to vsock, the VM's own Unix-socket vsock (not the host-wide
-  vhost-vsock): the box connects to the agent on a port and the runner to
-  the game channel on another. This changes "a VM has no vsock device"
-  (decided 2026-12-10 for SSH): **David to decide** before computers move.
-  The other way, keeping the decision, is the agent on the serial port and
-  no rescue console.
+  and vhost-user NICs. The router is unchanged. For each network the box
+  makes, in a network namespace of the computer's own (IPv6 off before any
+  interface, no address, no route), a bridge joining two taps that are the
+  computer's user's, and opens both there: Cloud Hypervisor gets one as an
+  inherited descriptor (`--net fd=`, so it opens no tap and needs no
+  capability), the supervisor the other, with the router's link from the
+  attach socket, handed to it as the computer's user (`ch-links`), and it
+  carries frames between the tap (one a read) and the link (each after its
+  4-byte length). Nothing on those links reaches any network stack, as
+  before. `ch::check` refuses a NIC on a tap opened by name.
+- Guest agent and game channel (David's decision, 2026-12-22): virtio-serial
+  does not exist there, so both are ports on the VM's own vsock, a Unix
+  socket in its `vm` directory, never the host-wide vhost-vsock (still
+  blacklisted, and still no sshd-vsock): the guest agent on 1024
+  (`qemu-ga -m vsock-listen`, only where the vsock device is), the game
+  runner on 1025, taking the host's connections only. Guests load no
+  `vsock_loopback`, so no process of the guest's own reaches either port.
+  The box connects as the computer's user (`pipe SOCKET PORT`).
 - Balloon with free page reporting, and the entropy device, as on QEMU.
 
 ## Logs and monitoring
@@ -558,9 +575,9 @@ Built:
   console as a socket, nested virtualisation only where offered); save
   now's freeze, dirty-bitmap mark and thaw. Each computer's QEMU runs as
   its own user from the box's range, never shared, in a transient unit
-  confined to its own files with `-sandbox on`. No vsock: the box offers
-  nothing on the host-wide vsock (no vhost_vsock, no sshd-vsock), and a
-  VM has no vsock device.
+  confined to its own files with `-sandbox on`. No host-wide vsock: the
+  box offers nothing there (no vhost_vsock, no sshd-vsock); a QEMU VM has
+  no vsock device, and a Cloud Hypervisor VM only its own (VM engines).
 
 - The box's computers service (`core/compute/box`, host and order;
   `os/services/compute`): `commonty-compute-box serve` takes orders on a

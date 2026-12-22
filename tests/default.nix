@@ -841,8 +841,11 @@ in
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
   compute-boot = vm "compute" "compute-boot" { timeout = 2400; };
+  # the same on QEMU (docs/design/compute.md, VM engines)
+  compute-boot-qemu = vm "compute" "compute-boot-qemu" { timeout = 2400; script = "compute-boot"; };
   # computers beside the real storage service, its router and attach socket
   compute-storage = vm "compute" "compute-storage" { timeout = 1800; };
+  compute-storage-qemu = vm "compute" "compute-storage-qemu" { timeout = 1800; script = "compute-storage"; };
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
   movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image

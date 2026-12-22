@@ -1,7 +1,9 @@
 //! Cloud Hypervisor's command line. Every VM it starts has seccomp and
 //! Landlock on, no console, no display (it has none), no debug port, and
 //! only the devices named here: virtio-blk disks, one virtio-net through a
-//! vhost-user backend (passt, its sockets the VM user's), vsock when a
+//! vhost-user backend (passt, its sockets the VM user's), a NIC on a tap
+//! the box made for each private network (handed over as a descriptor, never
+//! opened by name), vsock when a
 //! channel needs it, the serial port as a socket or discarded, a balloon and an
 //! entropy source. No VFIO, virtio-fs, pmem, vDPA or user devices.
 use crate::safe;
@@ -14,6 +16,14 @@ pub struct Disk<'a> {
     pub readonly: bool,
     /// what the guest finds it by (/dev/disk/by-id/virtio-<serial>)
     pub serial: Option<&'a str>,
+    /// what the API names it by (`vm.resize-disk`)
+    pub id: Option<&'a str>,
+}
+
+/// A NIC on a tap device the box made, its descriptor inherited at `fd`
+pub struct Tap<'a> {
+    pub fd: i32,
+    pub mac: &'a str,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,6 +53,7 @@ pub struct Machine<'a> {
     pub memory_mib: u64,
     pub disks: Vec<Disk<'a>>,
     pub net: Option<Net<'a>>,
+    pub taps: Vec<Tap<'a>>,
     pub vsock: Option<Vsock<'a>>,
     /// the rescue console, a socket; none: the serial port's output goes
     /// nowhere (`null`: a guest that polls a missing UART spins, measured)
@@ -124,6 +135,12 @@ impl Machine<'_> {
                 }
                 o.push_str(&format!(",serial={s}"));
             }
+            if let Some(i) = d.id {
+                if !serial_ok(i) {
+                    return Err("an odd disk id".into());
+                }
+                o.push_str(&format!(",id={i}"));
+            }
             a.push("--disk".into());
             a.push(o);
         }
@@ -133,6 +150,16 @@ impl Machine<'_> {
             }
             a.push("--net".into());
             a.push(format!("vhost_user=true,socket={},vhost_mode=client,mac={}", safe(n.socket)?, n.mac));
+        }
+        if self.taps.len() > 4 {
+            return Err("more than four private networks".into());
+        }
+        for (i, t) in self.taps.iter().enumerate() {
+            if !valid_mac(t.mac) || t.fd < 3 {
+                return Err("an odd private network NIC".into());
+            }
+            a.push("--net".into());
+            a.push(format!("fd=[{}],mac={},id=pn{i}", t.fd, t.mac));
         }
         if let Some(v) = &self.vsock {
             // 0-2 are the hypervisor's, the host's and local; u32::MAX any
@@ -150,7 +177,7 @@ impl Machine<'_> {
             a.push("--api-socket".into());
             a.push(format!("path={}", safe(p)?));
         }
-        check(&a, self.api.is_some(), self.serial.is_some())?;
+        check(&a, self.api.is_some(), self.serial.is_some(), self.taps.len())?;
         Ok(a)
     }
 }
@@ -158,9 +185,10 @@ impl Machine<'_> {
 /// The rules every Cloud Hypervisor command keeps, checked on the finished
 /// arguments: seccomp and Landlock on; the console off; the serial port off
 /// or a socket (`serial`), never a file, pty or tty; no API socket unless
-/// the VM is one the box talks to (`api`); no device beyond disks, one NIC,
-/// vsock, balloon and entropy; no kernel given from outside the image
-pub fn check(args: &[String], api: bool, serial: bool) -> Result<(), String> {
+/// the VM is one the box talks to (`api`); no device beyond disks, one
+/// vhost-user NIC and `taps` NICs on descriptors the box handed over, vsock,
+/// balloon and entropy; no kernel given from outside the image
+pub fn check(args: &[String], api: bool, serial: bool, taps: usize) -> Result<(), String> {
     let has = |flag: &str| args.iter().any(|a| a == flag);
     let value = |flag: &str| args.windows(2).find(|w| w[0] == flag).map(|w| w[1].as_str());
     if value("--seccomp") != Some("true") {
@@ -183,8 +211,14 @@ pub fn check(args: &[String], api: bool, serial: bool) -> Result<(), String> {
     if !value("--memory").is_some_and(|m| m.split(',').any(|o| o == "shared=on")) {
         return Err("guest memory not shared: charged twice to the VM's cap".into());
     }
-    if args.iter().filter(|a| *a == "--net").count() > 1 {
-        return Err("more than one NIC at boot".into());
+    let nets: Vec<&str> = args.windows(2).filter(|w| w[0] == "--net").map(|w| w[1].as_str()).collect();
+    let vhost = nets.iter().filter(|n| n.starts_with("vhost_user=true,")).count();
+    let fds = nets.iter().filter(|n| n.starts_with("fd=[")).count();
+    if vhost > 1 || fds != taps || vhost + fds != nets.len() {
+        return Err("a NIC that is neither the vhost-user backend's nor a private network's".into());
+    }
+    if nets.iter().any(|n| n.contains("tap=") || n.contains("ip=") || (n.starts_with("vhost_user") && n.contains("fd="))) {
+        return Err("a NIC on a tap named or configured by the VM".into());
     }
     let allowed = [
         "--seccomp", "--landlock", "--landlock-rules", "--console", "--serial", "--rng", "--firmware", "--cpus", "--memory", "--disk", "--net",
@@ -200,11 +234,6 @@ pub fn check(args: &[String], api: bool, serial: bool) -> Result<(), String> {
             return Err("Landlock gives a VM more than reading beyond its own files".into());
         }
     }
-    for w in args.windows(2).filter(|w| w[0] == "--net") {
-        if !w[1].starts_with("vhost_user=true,") || w[1].contains("tap=") || w[1].contains("fd=") {
-            return Err("a NIC that is not the vhost-user backend's".into());
-        }
-    }
     Ok(())
 }
 
@@ -218,8 +247,9 @@ mod tests {
             cpus: 2,
             nested: false,
             memory_mib: 1024,
-            disks: vec![Disk { path: p, format: Format::Qcow2 { backing: true }, readonly: false, serial: None }],
+            disks: vec![Disk { path: p, format: Format::Qcow2 { backing: true }, readonly: false, serial: None, id: None }],
             net: None,
+            taps: vec![],
             vsock: None,
             serial: None,
             reads: vec![],
@@ -245,32 +275,46 @@ mod tests {
         let p = Path::new("/run/x/disk");
         let good = machine(p).args().unwrap();
         let with = |from: &str, to: &str| -> Vec<String> { good.iter().map(|a| if a == from { to.to_string() } else { a.clone() }).collect() };
-        assert!(check(&with("off", "tty"), false, false).is_err(), "a console");
-        assert!(check(&with("null", "pty"), false, false).is_err(), "a serial pty");
-        assert!(check(&with("size=1024M,shared=on", "size=1024M"), false, false).is_err(), "unshared memory");
+        assert!(check(&with("off", "tty"), false, false, 0).is_err(), "a console");
+        assert!(check(&with("null", "pty"), false, false, 0).is_err(), "a serial pty");
+        assert!(check(&with("size=1024M,shared=on", "size=1024M"), false, false, 0).is_err(), "unshared memory");
         let r = Machine { reads: vec![p], ..machine(p) }.args().unwrap();
-        assert!(check(&r, false, false).is_ok());
+        assert!(check(&r, false, false, 0).is_ok());
         let rw: Vec<String> = r.iter().map(|a| a.replace(",access=r", ",access=rw")).collect();
-        assert!(check(&rw, false, false).is_err(), "Landlock write beyond its files");
-        assert!(check(&with("true", "false"), false, false).is_err(), "no seccomp");
+        assert!(check(&rw, false, false, 0).is_err(), "Landlock write beyond its files");
+        assert!(check(&with("true", "false"), false, false, 0).is_err(), "no seccomp");
         let mut l = good.clone();
         l.retain(|a| a != "--landlock");
-        assert!(check(&l, false, false).is_err(), "no Landlock");
+        assert!(check(&l, false, false, 0).is_err(), "no Landlock");
         for extra in [["--device", "path=/sys/bus/pci/x"], ["--fs", "tag=a,socket=/s"], ["--kernel", "/k"], ["--pmem", "file=/f"], ["--debug-console", "pty"]] {
             let mut x = good.clone();
             x.extend(extra.iter().map(|s| s.to_string()));
-            assert!(check(&x, false, false).is_err(), "{extra:?}");
+            assert!(check(&x, false, false, 0).is_err(), "{extra:?}");
         }
         let mut t = good.clone();
         t.extend(["--net".to_string(), "tap=tap0".to_string()]);
-        assert!(check(&t, false, false).is_err(), "a tap NIC");
+        assert!(check(&t, false, false, 0).is_err(), "a tap NIC");
         let mut s = good.clone();
         s.extend(["--api-socket".to_string(), "path=/a".to_string()]);
-        assert!(check(&s, false, false).is_err(), "an API socket on a VM that takes no talk");
+        assert!(check(&s, false, false, 0).is_err(), "an API socket on a VM that takes no talk");
         let f = Machine { serial: Some(p), ..machine(p) }.args().unwrap();
-        assert!(check(&f, false, true).is_ok());
+        assert!(check(&f, false, true, 0).is_ok());
         let file: Vec<String> = f.iter().map(|a| if a.starts_with("socket=") { "file=/tmp/x".into() } else { a.clone() }).collect();
-        assert!(check(&file, false, true).is_err(), "a console file");
+        assert!(check(&file, false, true, 0).is_err(), "a console file");
+    }
+
+    // a private network's NIC only on a descriptor the box handed over
+    #[test]
+    fn private_networks_on_handed_taps() {
+        let p = Path::new("/run/x/disk");
+        let m = Machine { taps: vec![Tap { fd: 3, mac: "02:00:00:aa:bb:cc" }], api: Some(p), serial: Some(p), ..machine(p) };
+        let a = m.args().unwrap();
+        assert!(a.join(" ").contains("--net fd=[3],mac=02:00:00:aa:bb:cc,id=pn0"), "{a:?}");
+        check(&a, true, true, 1).unwrap();
+        assert!(check(&a, true, true, 0).is_err(), "a tap NIC not asked for");
+        let named: Vec<String> = a.iter().map(|x| x.replace("fd=[3]", "tap=eth0")).collect();
+        assert!(check(&named, true, true, 1).is_err(), "a tap opened by name");
+        assert!(Machine { taps: vec![Tap { fd: 1, mac: "02:00:00:aa:bb:cc" }], ..machine(p) }.args().is_err());
     }
 
     #[test]
@@ -280,7 +324,7 @@ mod tests {
         assert!(Machine { net: Some(Net { socket: p, mac: "52:54:00:00:00:01,x" }), ..machine(p) }.args().is_err());
         assert!(Machine { vsock: Some(Vsock { cid: 2, socket: p }), ..machine(p) }.args().is_err());
         assert!(Machine { cpus: 0, ..machine(p) }.args().is_err());
-        let d = Disk { path: p, format: Format::Raw, readonly: true, serial: Some("a,b") };
+        let d = Disk { path: p, format: Format::Raw, readonly: true, serial: Some("a,b"), id: None };
         assert!(Machine { disks: vec![d], ..machine(p) }.args().is_err());
         assert!(Machine { disks: vec![], ..machine(p) }.args().is_err());
     }

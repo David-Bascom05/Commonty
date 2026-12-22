@@ -5,7 +5,9 @@
 # inside it: the internet answers; the box (10.0.2.2 and its own addresses),
 # its home's LAN, port 25 and a mining port do not. Then save now, resize,
 # rebuild keeping /home, Trash and back, and a replayed or forged order.
-{ inputs, self }:
+# On Cloud Hypervisor (the default, its disks on a ZFS dataset encrypted with
+# its key) and on QEMU (compute-boot-qemu).
+{ inputs, self, engine ? "cloud-hypervisor" }:
 { lib, pkgs, ... }:
 let
   egress = import ./compute-egress.nix { inherit inputs self; } { inherit lib pkgs; };
@@ -42,13 +44,37 @@ let
     env["signature"] = Ed25519PrivateKey.from_private_bytes(seed).sign(out).hex()
     print(json.dumps(env))
   '';
+  # the computers' state on ZFS, as on a box (tank/enc/system/var there)
+  # (the box is a container: the pool is a sparse file the host's ZFS
+  # module opens, as tests/ci/zfs-spool.nix's)
+  zfsState = { config, pkgs, ... }: {
+    boot.supportedFilesystems = [ "zfs" ];
+    boot.zfs.forceImportRoot = false;
+    networking.hostId = "c0c0c0c0";
+    environment.systemPackages = [ config.boot.zfs.package ];
+    systemd.services.compute-state-pool = {
+      wantedBy = [ "multi-user.target" ];
+      before = [ "commonty-compute.service" ];
+      requiredBy = [ "commonty-compute.service" ];
+      path = [ config.boot.zfs.package pkgs.coreutils ];
+      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+      script = ''
+        truncate -s 32G /var/lib/commonty-test-zfs/compute0
+        zpool create -f -O mountpoint=none -O compression=off tank /var/lib/commonty-test-zfs/compute0
+        zfs create -o mountpoint=/var/lib/commonty-compute tank/compute
+      '';
+    };
+  };
 in
 egress
 // {
+  name = lib.mkForce (if engine == "qemu" then "compute-boot-qemu" else "compute-boot");
+  passthru.scriptEnv = { inherit engine; };
   # the box is a container on the test's host, so the computer runs on the
   # host's KVM beside it (tests/lib/box-container.nix)
   containers.box = lib.mkMerge [
     egress.nodes.box
+    (if engine == "qemu" then { commonty.compute.engines.linux = "qemu"; } else zfsState)
     {
       imports = [ ../lib/box-container.nix ];
       commonty.compute = {

@@ -1576,6 +1576,7 @@ dependencies = [
  "commonty-control-worker",
  "commonty-games-core",
  "commonty-storage",
+ "commonty-vmm",
  "ed25519-dalek 2.2.0",
  "hex",
  "hkdf 0.12.4",

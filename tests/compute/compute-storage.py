@@ -19,6 +19,8 @@ def inside(uid, cid, cmd, stdin="-"):
     cmd = "PATH=/run/current-system/sw/bin; " + cmd
     return f"guest-exec {uid} {cid} {stdin} /run/current-system/sw/bin/sh -c {shlex.quote(cmd)}"
 
+ENGINE = nix.get("engine", "cloud-hypervisor")
+
 start_all()
 box.wait_for_unit("commonty-compute.service")
 box.wait_for_unit("commonty-storage.service")
@@ -51,6 +53,9 @@ with subtest("two computers start on alice's network through it"):
             return False
     retry(lambda _: started(A), timeout_seconds=120)
     retry(lambda _: started(B), timeout_seconds=120)
+    # on the engine the box gives new computers, as their own users
+    vmm = "cloud-hyperviso" if ENGINE == "cloud-hypervisor" else "qemu-system-x86"
+    box.succeed(f"ps -eo uid,comm | grep -E '^ *62500 {vmm}' && ps -eo uid,comm | grep -E '^ *62501 {vmm}'")
     box.succeed(f"systemctl is-active commonty-computer-{A}.service commonty-computer-{B}.service")
 
 with subtest("one reaches the other's SSH by its .internal name"):

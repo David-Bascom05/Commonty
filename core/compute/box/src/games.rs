@@ -339,7 +339,7 @@ pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Re
     let mut req = req.clone();
     let id = (host::now() << 20) | (NEXT.fetch_add(1, Ordering::Relaxed) & 0xfffff);
     req.as_object_mut().ok_or("a runner request is an object")?.insert("id".into(), json!(id));
-    let mut line = qmp::pipe(&host::dirs(c, &r.settings.id).game(), r.uid, limit)?;
+    let mut line = qmp::pipe(&host::dirs(c, &r.settings.id).game_chan(), r.uid, limit)?;
     line.send_line(req.to_string().as_bytes())?;
     pick(|| line.read_capped(cap), id)
 }
@@ -723,6 +723,7 @@ mod tests {
             events: vec![],
             asleep: true,
             closing_start: None,
+            engine: commonty_vmm::Engine::Qemu,
         }
     }
 

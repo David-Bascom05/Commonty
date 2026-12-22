@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 commonty-compute-core = { path = "../core" }
 commonty-games-core = { path = "../../games/core" }
+commonty-vmm = { path = "../../vmm" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 commonty-control-worker = { path = "../../control/worker", features = ["library"] }

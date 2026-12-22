@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+pub mod api;
 pub mod ch;
 pub mod passt;
 

@@ -46,6 +46,16 @@ let
     memory = cfg.capacity.memory;
     orders_gid = ordersGid;
     now_gid = if storage then nowGid else null;
+    # Linux computers on Cloud Hypervisor where their image boots there and
+    # their disks' directory is on ZFS (docs/design/compute.md, VM engines)
+    cloud_hypervisor = {
+      binary = lib.getExe' pkgs.cloud-hypervisor "cloud-hypervisor";
+      firmware = "${pkgs.OVMF-cloud-hypervisor.fd}/FV/CLOUDHV.fd";
+      passt = lib.getExe' pkgs.passt "passt";
+      ip = lib.getExe' pkgs.iproute2 "ip";
+      zfs = lib.getExe' config.boot.zfs.package "zfs";
+    };
+    engines = cfg.engines;
   }));
   # the control agent's way to the orders socket: its own group, never the
   # one the private network's attach socket admits
@@ -78,6 +88,15 @@ in
       type = lib.types.str;
       default = cfg.imageBuild.dir;
       description = "Where the OS images offered are, one <os>.qcow2 each: the box builds them (images.nix).";
+    };
+    engines = lib.mkOption {
+      type = lib.types.submodule {
+        options.linux = lib.mkOption { type = lib.types.enum [ "qemu" "cloud-hypervisor" ]; default = "cloud-hypervisor"; };
+        # no Windows computers yet; kept as CI's
+        options.windows = lib.mkOption { type = lib.types.enum [ "qemu" "cloud-hypervisor" ]; default = "qemu"; };
+      };
+      default = { };
+      description = "The VM engine new computers get, where their image boots on it; QEMU otherwise. A computer keeps the engine it was made for.";
     };
     nested = lib.mkOption {
       type = lib.types.bool;
@@ -139,6 +158,8 @@ in
     };
     # a computer is reached over its owner's private network, never vsock:
     # the box offers nothing on the host-wide vsock, not even systemd's sshd
+    # (Cloud Hypervisor's vsock is each VM's own Unix socket, for its guest
+    # agent and game channel: David's decision, 2026-12-22)
     boot.kernelParams = [ "systemd.ssh_auto=no" ];
     systemd.units."sshd-vsock.socket".enable = lib.mkForce false;
     boot.blacklistedKernelModules = [ "vhost_vsock" ];

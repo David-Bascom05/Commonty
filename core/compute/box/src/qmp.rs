@@ -32,11 +32,14 @@ impl Drop for Line {
     }
 }
 
-/// `pipe` to `socket`, as `uid`, killed after `limit` whatever it is doing
-pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
+/// `pipe` to `chan`, as `uid`, killed after `limit` whatever it is doing
+pub fn pipe(chan: &crate::qemu::Chan, uid: u32, limit: Duration) -> Result<Line, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut c = Command::new(exe);
-    c.env_clear().arg("pipe").arg(socket);
+    c.env_clear().arg("pipe").arg(&chan.socket);
+    if let Some(p) = chan.port {
+        c.arg(p.to_string());
+    }
     let mut child = c
         .uid(uid)
         .gid(uid)
@@ -65,7 +68,29 @@ pub fn pipe(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
     Ok(Line { child, out, lines, why })
 }
 
+/// The line as a byte stream both ways (an HTTP exchange)
+pub struct Stream<'a>(&'a mut Line);
+
+impl Read for Stream<'_> {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        self.0.lines.read(b)
+    }
+}
+
+impl Write for Stream<'_> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.out.write(b)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.out.flush()
+    }
+}
+
 impl Line {
+    pub fn stream(&mut self) -> Stream<'_> {
+        Stream(self)
+    }
+
     /// Why the line went quiet: what the pipe said when it ended (a
     /// refused connection, say), else that the VM did not answer in time
     fn quiet(&mut self) -> String {
@@ -155,7 +180,7 @@ pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(),
 
 /// QEMU's monitor, past its greeting and capabilities handshake
 pub fn qmp(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
-    let mut l = pipe(socket, uid, limit)?;
+    let mut l = pipe(&crate::qemu::Chan { socket: socket.to_path_buf(), port: None }, uid, limit)?;
     let hello: Value = serde_json::from_slice(&l.read()?).map_err(|_| "not QEMU's monitor".to_string())?;
     if hello.get("QMP").is_none() {
         return Err("not QEMU's monitor".into());
@@ -166,8 +191,8 @@ pub fn qmp(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
 
 /// The guest agent, after a sync: anything an earlier client left unread is
 /// passed over until the agent echoes this sync's number
-pub fn agent(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
-    let mut l = pipe(socket, uid, limit)?;
+pub fn agent(chan: &crate::qemu::Chan, uid: u32, limit: Duration) -> Result<Line, String> {
+    let mut l = pipe(chan, uid, limit)?;
     let id = u64::from(std::process::id()) << 20 | u64::from(Instant::now().elapsed().subsec_micros());
     // 0xFF first: the agent drops a half-read message and starts afresh
     l.out.write_all(&[0xff]).map_err(|e| e.to_string())?;
@@ -182,10 +207,17 @@ pub fn agent(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
     Err("the guest agent sent too much".into())
 }
 
-/// `pipe SOCKET`, run as the computer's user: SOCKET must be a socket, not a
-/// link to one. Then bytes both ways until either side closes.
-pub fn pipe_main(socket: &Path) -> Result<(), String> {
+/// `pipe SOCKET [PORT]`, run as the computer's user: SOCKET must be a
+/// socket, not a link to one; with PORT, Cloud Hypervisor's vsock socket,
+/// connected to the guest's PORT first. Then bytes both ways until either
+/// side closes.
+pub fn pipe_main(socket: &Path, port: Option<u32>) -> Result<(), String> {
     let mut s = connect(socket)?;
+    if let Some(p) = port {
+        s.set_read_timeout(Some(Duration::from_secs(20))).map_err(|e| e.to_string())?;
+        commonty_vmm::api::connect(&mut s, p)?;
+        s.set_read_timeout(None).map_err(|e| e.to_string())?;
+    }
     let mut to = s.try_clone().map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let _ = pass(&mut std::io::stdin().lock(), &mut to);
@@ -220,7 +252,7 @@ fn pass(from: &mut impl Read, to: &mut impl Write) -> std::io::Result<u64> {
     }
 }
 
-fn connect(socket: &Path) -> Result<std::os::unix::net::UnixStream, String> {
+pub fn connect(socket: &Path) -> Result<std::os::unix::net::UnixStream, String> {
     use std::os::unix::fs::FileTypeExt;
     let meta = std::fs::symlink_metadata(socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     if !meta.file_type().is_socket() {
@@ -340,7 +372,7 @@ pub fn start_main(socket: &Path, macs: &[&str]) -> Result<(), String> {
     answer(&mut lines, "cont")
 }
 
-fn send_fd(sock: std::os::fd::RawFd, data: &[u8], fd: std::os::fd::RawFd) -> Result<(), String> {
+pub fn send_fd(sock: std::os::fd::RawFd, data: &[u8], fd: std::os::fd::RawFd) -> Result<(), String> {
     // SAFETY: the message and its one SCM_RIGHTS header point at buffers that
     // live through the call
     unsafe {

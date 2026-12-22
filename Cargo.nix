@@ -5800,6 +5800,10 @@ rec {
             packageId = "commonty-storage";
           }
           {
+            name = "commonty-vmm";
+            packageId = "commonty-vmm";
+          }
+          {
             name = "hex";
             packageId = "hex";
           }

@@ -334,11 +334,12 @@ impl Installed {
             // the same 256 MiB of the admitted memory left to the VMM as QEMU's
             memory_mib: input.requirements.memory_bytes / (1024 * 1024) - 256,
             disks: vec![
-                ch::Disk { path: disk, format: ch::Format::Qcow2 { backing: true }, readonly: false, serial: None },
-                ch::Disk { path: source, format: ch::Format::Raw, readonly: true, serial: Some(SOURCE_SERIAL) },
-                ch::Disk { path: request, format: ch::Format::Raw, readonly: true, serial: Some(REQUEST_SERIAL) },
+                ch::Disk { path: disk, format: ch::Format::Qcow2 { backing: true }, readonly: false, serial: None, id: None },
+                ch::Disk { path: source, format: ch::Format::Raw, readonly: true, serial: Some(SOURCE_SERIAL), id: None },
+                ch::Disk { path: request, format: ch::Format::Raw, readonly: true, serial: Some(REQUEST_SERIAL), id: None },
             ],
             net: outbound.then_some(ch::Net { socket: net, mac: "52:54:00:12:34:56" }),
+            taps: vec![],
             vsock: Some(ch::Vsock { cid: GUEST_CID, socket: vsock }),
             serial: None,
             reads: vec![&chosen.path],
@@ -653,7 +654,7 @@ mod tests {
         let none = i.launch_ch(&input("None", "Linux"), &e, &p("disk"), &p("request.disk"), &p("source"), &p("vsock.sock"), &p("net.sock")).unwrap();
         assert!(none.passt.is_none());
         let a = args(&none.vm);
-        commonty_vmm::ch::check(&a, false, false).unwrap();
+        commonty_vmm::ch::check(&a, false, false, 0).unwrap();
         let all = a.join(" ");
         assert!(!all.contains("--net") && all.contains("--serial null") && all.contains("--console off"), "{all}");
         assert!(all.contains("--landlock-rules path=/image.qcow2,access=r") && all.contains("serial=cmtci-request") && all.contains("cid=3"), "{all}");
