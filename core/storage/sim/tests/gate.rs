@@ -78,9 +78,20 @@ fn trash_restores_what_it_offers_and_holds_what_was_deleted() {
     assert!(seen.get("restores").copied().unwrap_or(0) >= 100 && seen.get("trash_checks").copied().unwrap_or(0) >= 100, "{seen:?}");
     // putting a mass deletion back has a standing bug (found.rs): until it
     // is fixed only the other kinds are asserted with bulk folders
-    never(Config { bulk: 400, steps: 80, ..cfg }, 60, |k| !matches!(k, Kind::Differs | Kind::Unseen));
+    never(Config { bulk: 400, steps: 80, ..cfg }, 60, |k| !matches!(k, Kind::Differs | Kind::Unseen | Kind::Trash));
     let seen = measure(&of(Config { bulk: 400, steps: 80, ..cfg }), 0..100).coverage;
     assert!(seen.get("mass_deletions").copied().unwrap_or(0) >= 20 && seen.get("put_backs").copied().unwrap_or(0) >= 5, "{seen:?}");
+}
+
+// rungs taken away and given back: what the drive is refused it keeps, and
+// nothing else changes. Moves out of or into the space have standing bugs
+// (found.rs), so no renames
+#[test]
+fn losing_and_regaining_a_space_loses_nothing() {
+    let cfg = Config { devices: 1, renames: false, share: true, faults: Faults::NONE, ..Default::default() };
+    never(cfg, 400, |_| true);
+    let seen = measure(&of(cfg), 0..400).coverage;
+    assert!(seen.get("refused_by_rung").copied().unwrap_or(0) >= 100, "{seen:?}");
 }
 
 #[test]

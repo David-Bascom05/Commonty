@@ -3,6 +3,7 @@
 //! deletions).
 use crate::content::Content;
 use crate::remote::{Files, Trouble};
+use commonty_accounts_core::access::Rung;
 use commonty_drive::space::{SharedFiles, Spaces, NO_FILE};
 use commonty_drive::VersionId;
 use std::cell::RefCell;
@@ -28,6 +29,8 @@ pub struct Call<'a> {
     /// what this device's calls took out of the space
     pub removed: RefCell<Vec<(String, Content)>>,
     pub now: u64,
+    /// the device's rung as the gate knows it: what every call is held to
+    pub rung: Option<Rung>,
 }
 
 struct Open<'b, 'a>(&'b Call<'a>);
@@ -61,10 +64,15 @@ impl SharedFiles for Open<'_, '_> {
 }
 
 impl Spaces for Call<'_> {
-    fn open(&self, _record: &str, _thing: &str, _writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String> {
+    fn open(&self, _record: &str, _thing: &str, writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String> {
         let (down, lost) = self.trouble.borrow_mut().call();
         if down {
             return Err("offline".into());
+        }
+        match self.rung {
+            None => return Err("you may not open this".into()),
+            Some(Rung::Read | Rung::Comment) if writing => return Err("you may only read this".into()),
+            _ => {}
         }
         let r = run(&mut Open(self));
         if lost {

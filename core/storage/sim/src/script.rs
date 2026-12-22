@@ -40,6 +40,8 @@ pub struct Config {
     /// the most files a step may drop into a folder at once; 0 for never.
     /// Over guard::MOST, deleting them asks first
     pub bulk: u32,
+    /// members of the space lose and regain their rung
+    pub share: bool,
     /// the most any seed may have; each picks a mix of these
     pub faults: Faults,
     /// stop at the first failure of any kind, or only at data loss
@@ -48,7 +50,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Config {
-        Config { devices: 3, steps: 200, names: 6, dirs: 3, space: true, renames: true, bulk: 0, faults: Faults::ALL, only_loss: false }
+        Config { devices: 3, steps: 200, names: 6, dirs: 3, space: true, renames: true, bulk: 0, share: false, faults: Faults::ALL, only_loss: false }
     }
 }
 
@@ -86,6 +88,8 @@ pub enum Step {
     Bulk { dev: u8, dir: u32, count: u32 },
     /// how the person answers when next asked about many deletions
     Answer { dev: u8, delete: bool },
+    /// the device's rung in the space: 0 none, 1 read, 2 write
+    Share { dev: u8, rung: u8 },
 }
 
 impl Step {
@@ -119,7 +123,7 @@ pub fn generate(seed: u64, cfg: &Config) -> Script {
         }
         let (a, b) = (r.next_u64() as u32, r.next_u64() as u32);
         let in_space = space && r.chance(300);
-        let step = match r.below(108) {
+        let step = match r.below(112) {
             22..=52 if !cfg.renames => continue,
             0..=21 => Step::Save { dev, name: a, space: in_space },
             22..=27 => Step::EditorSave { dev, file: a },
@@ -141,6 +145,7 @@ pub fn generate(seed: u64, cfg: &Config) -> Script {
             100..=103 => Step::Restore { dev, which: a },
             104..=105 if cfg.bulk > 0 => Step::Bulk { dev, dir: a, count: 1 + b % cfg.bulk },
             106..=107 if cfg.bulk > 0 => Step::Answer { dev, delete: a % 2 == 0 },
+            108..=111 if cfg.share && space => Step::Share { dev, rung: [0, 1, 2, 2][b as usize % 4] },
             _ => continue,
         };
         // other devices' changes arrive between sessions, and mid-session

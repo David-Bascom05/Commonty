@@ -169,3 +169,68 @@ fn a_rename_over_a_file_leaves_the_old_name_in_trash() {
     let trash: Vec<_> = own.trash().into_iter().map(|(name, _, c)| (name, c)).collect();
     assert_eq!(trash, [("a.txt".to_string(), a)], "no longer as found: it should be empty");
 }
+
+#[test]
+fn a_move_into_a_space_no_longer_writable_still_deletes_the_file() {
+    // removed from the space without the device knowing yet: the copy into
+    // it is refused, and the deletion of the person's own file commits
+    // anyway, leaving it in Trash only
+    still(Kind::Unseen, 821, 1, 4, 3, vec![
+        save(1715079343, DOWN),
+        settle(31),
+        Share { dev: 0, rung: 0 },
+        rename(3472351980, 4274268364, SPACE),
+        settle(61),
+    ]);
+}
+
+#[test]
+fn a_refused_save_moved_out_of_its_space_leaves_the_old_name_waiting_for_ever() {
+    still(Kind::Stuck, 21, 1, 4, 1, vec![
+        Share { dev: 0, rung: 0 },
+        save(2564054510, SPACE),
+        settle(61),
+        Sync { dev: 0 },
+        rename(1177959943, 3050270489, DOWN),
+    ]);
+}
+
+#[test]
+fn a_clock_set_back_makes_trash_offer_the_older_deletion() {
+    // deleted, saved anew, deleted again: with the clock behind, the first
+    // deletion still counts as the newest, and what was just deleted is in
+    // history only
+    let mut own = Real::new();
+    let (a, b) = (Content { id: 1, len: 20 }, Content { id: 2, len: 20 });
+    let staged = HashMap::from([(StageId(1), a), (StageId(2), b)]);
+    let at = Spot::own("b.txt");
+    for (time, stage) in [(5000, 1), (1000, 2)] {
+        own.set_time(time);
+        own.with_store(&staged, &mut |s| {
+            s.put_on(&at, StageId(stage), None).unwrap();
+            s.delete(&at, false).unwrap();
+        });
+    }
+    let trash: Vec<_> = own.trash().into_iter().map(|(name, _, c)| (name, c)).collect();
+    assert_eq!(trash, [("b.txt".to_string(), a)], "no longer as found: it should offer the second content");
+}
+
+#[test]
+fn a_deletion_removes_a_newer_save_its_person_never_saw() {
+    // one device deletes while another's new save syncs in; the call goes by
+    // name, and the version the deletion was made on (Op::Delete's base) is
+    // not passed to the store
+    let settle = |dev| Settle { dev, secs: 61 };
+    still(Kind::Unseen, 1, 2, 2, 1, vec![
+        save(0, DOWN),
+        settle(0),
+        Sync { dev: 0 },
+        Sync { dev: 1 },
+        Delete { dev: 1, file: 0 },
+        save(0, DOWN),
+        settle(0),
+        Sync { dev: 0 },
+        Sync { dev: 1 },
+        settle(1),
+    ]);
+}

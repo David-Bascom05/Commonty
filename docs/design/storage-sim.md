@@ -76,8 +76,8 @@ nothing and counts for nothing. The speed test's runs are independent short
 households, so no run has a years-deep history, and the figure does not show how
 cost grows with one.
 
-Measured on 4 cores (release): 19.4 years in 1.3 s, about 14 years a second,
-310,000 operations and 380,000 storage calls a second, with every fault on and
+Measured on 4 cores (release): 11 to 15 years a second, 250,000 to 310,000
+operations and 300,000 to 380,000 storage calls a second, with every fault on and
 renames off (runs with renames fail early today). A hundred years takes about
 7 seconds. The speed test fails under 8 years a second. The target is 40.
 
@@ -103,6 +103,12 @@ and `restore`, mirrored in the fast mode), and every file deleted here and not
 replaced since must be offered there. With `bulk` set, a program fills a folder
 with hundreds of files, so deleting it meets the mass-change question
 (`core/drive/src/guard.rs`), answered either way.
+
+With `share` set, a member loses their rung in the space and gets it back.
+The gate holds every call to the rung as it is; the drive's stage goes by the
+one the device last learned at a sync. What the drive is refused it keeps on
+the device, and that counts as kept. Only the drive's side is checked: that the
+boxes and Workers refuse a reader is not simulated.
 
 ## What must hold
 
@@ -168,6 +174,20 @@ found from random seeds.
 10. Renaming a file over another leaves its old name in Trash, with content
     that lives on under the new name (`Client::deleted` says a rename's old
     name is not in it).
+11. A file moved into a space the person may no longer write is deleted from
+    their own files while the copy into the space is refused: the two halves of
+    the move are separate calls, and the deletion does not wait on the copy. It
+    stays in Trash and history.
+12. A save a space refused, then moved out, leaves the stage waiting on the old
+    name for ever.
+13. Trash offers the older deletion of a name when the newer one was made with
+    the clock behind: the head is picked by device time
+    (`Client::head_of`, a rule v0.46 and app-v0.12 also have, though neither
+    has Trash).
+14. A deletion goes by name, without the version it was made on
+    (`Op::Delete`'s base is not passed to the store): another device's newer
+    save that synced in meanwhile is deleted unseen, and so is whatever holds
+    the name when a deletion whose answer was lost is made again.
 
 Seen and not yet kept as tests:
 
@@ -175,10 +195,30 @@ Seen and not yet kept as tests:
   base).
 - A space's save staged and not committed is lost in a crash: the app keeps
   staged saves for own files only.
+- Trash lists one entry a name: of two conflicting copies both deleted, one is
+  in history only.
+- A file deleted and saved anew, then the program restarted before the commit,
+  comes back as a conflict beside the old file (the deletion is not kept, the
+  save has no base).
+- After a save lands with its answer lost, the next save goes on the old base
+  and becomes a conflict with the person's own earlier save.
+- A put back of committed deletions waits only in the stage: a restart forgets
+  it, and the files stay in Trash.
 - Two conflict copies from one device get the same name, so one cannot be opened
   by name. It needs saves on a stale base, which only the drive's calls make.
 - A folder made in a space disappears after a commit while it is empty; a
   rename of it then is refused.
+
+## Status
+
+Still to do, in order: full disks, torn and lost writes and an old client beside
+a new one (the first two need the client on the simulator's disk); years-deep
+histories, where cost and size must level off; the client behind the
+interfaces below, so the fast mode runs it and not a mirror. The speed target
+of 40 years a second is not met: see A year of traffic.
+
+The gate asserts only what holds with the bugs above standing. As each is
+fixed, its test in `found.rs` fails: make it `mended` and widen `gate.rs`.
 
 ## What the drive could give the simulator
 

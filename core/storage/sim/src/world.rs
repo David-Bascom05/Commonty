@@ -13,7 +13,7 @@ use crate::shared::{Call, SpaceFiles, RECORD, THING};
 use commonty_accounts_core::access::Rung;
 use commonty_drive::names::System;
 use commonty_drive::space::{version_id, SpaceStore};
-use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Target};
+use commonty_drive::stage::{litter, Batch, Event, Op, Refused, Stage, Staged, Target};
 use commonty_drive::store::{DriveStore, Root, Spot, StageId};
 use commonty_drive::tree::{build, File, Id, Sources, Space, Tree};
 use commonty_drive::VersionId;
@@ -130,6 +130,14 @@ struct Device {
     binned: BTreeMap<Spot, Content>,
     // the answer to the next question about many deletions
     delete_them: bool,
+    // the space rung the gate holds this device to, and the one it last
+    // learned; None: not a member
+    rung: Option<Rung>,
+    known_rung: Option<Rung>,
+    // changes the drive keeps, marked, because it was refused them
+    refused: BTreeSet<Spot>,
+    // put back after their deletion committed: shown once restored
+    coming: BTreeMap<Spot, Content>,
     // the store (its generation and the space's) the tree was built from,
     // and the one the view was read from, if the folder is untouched since
     tree_of: Option<(u64, u64)>,
@@ -218,7 +226,7 @@ fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
 impl<'r> World<'r> {
     fn new(shape: Shape, mut make: impl FnMut(u64) -> Box<dyn Files>, run: &'r mut Run) -> World<'r> {
         let devices = (0..shape.devices)
-            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), gone: BTreeMap::new(), gone_dirs: BTreeMap::new(), binned: BTreeMap::new(), delete_them: true, tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
+            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), gone: BTreeMap::new(), gone_dirs: BTreeMap::new(), binned: BTreeMap::new(), delete_them: true, rung: Some(Rung::Write), known_rung: Some(Rung::Write), refused: BTreeSet::new(), coming: BTreeMap::new(), tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
             .collect();
         let mut w = World {
             now: T0,
@@ -251,7 +259,7 @@ impl<'r> World<'r> {
         dev.tree_of = Some(key);
         let own = dev.own.listing();
         let files = dev.space.iter().map(|(p, c)| File { path: p.clone().into_bytes(), version: Some(version_id(c.hash())), size: c.len, time: T0, conflict: p.contains(" (conflict") }).collect();
-        let spaces = vec![Space { record: RECORD.into(), name: "Home".into(), rung: Rung::Write, files_hidden: false, files, folders: vec![] }];
+        let spaces = dev.known_rung.map(|rung| Space { record: RECORD.into(), name: "Home".into(), rung, files_hidden: false, files, folders: vec![] }).into_iter().collect();
         dev.tree = build(&Sources { files: own.files, folders: own.folders, spaces, ..Default::default() }, System::Linux);
     }
 
@@ -276,6 +284,10 @@ impl<'r> World<'r> {
         for (p, c) in &dev.space {
             view.files.insert(spot(true, p), (*c, Some(version_id(c.hash()))));
         }
+        // what was refused is still the person's, as they left it
+        let marked = |s: &Spot| dev.refused.iter().any(|r| r == s || s.inside(r));
+        view.files.retain(|s, _| !marked(s));
+        view.files.extend(dev.view.files.iter().filter(|(s, _)| marked(s)).map(|(s, f)| (s.clone(), *f)));
         let parents: Vec<Spot> = view.files.keys().filter_map(parent).collect();
         view.dirs.extend(parents);
         dev.known.extend(view.files.values().map(|f| f.0));
@@ -284,10 +296,44 @@ impl<'r> World<'r> {
 
     fn read_space(&mut self, d: usize) {
         let dev = &mut self.devices[d];
-        if dev.space_seen != self.space.changes {
+        if dev.rung.is_some() && dev.known_rung.is_some() && dev.space_seen != self.space.changes {
             dev.space.clone_from(&self.space.files);
             dev.space_seen = self.space.changes;
         }
+    }
+
+    // at a sync the device learns its rung: not a member, it keeps nothing
+    // of the space
+    fn learn(&mut self, d: usize) -> bool {
+        let dev = &mut self.devices[d];
+        if dev.known_rung == dev.rung {
+            return false;
+        }
+        dev.known_rung = dev.rung;
+        dev.space_seen = 0;
+        dev.space.clear();
+        dev.tree_of = None;
+        dev.looked = None;
+        true
+    }
+
+    // the space as the folder shows it once the rung changed: all of it, or
+    // none, save what waits on the device
+    fn show_space(&mut self, d: usize) {
+        let dev = &mut self.devices[d];
+        let waits = |s: &Spot| dev.stage.pending(s);
+        dev.view.files.retain(|s, _| s.root == Root::Own || waits(s));
+        for (p, c) in &dev.space {
+            let s = spot(true, p);
+            if !waits(&s) {
+                dev.known.insert(*c);
+                dev.view.files.insert(s, (*c, Some(version_id(c.hash()))));
+            }
+        }
+        dev.view.dirs.retain(|s| s.root == Root::Own || waits(s));
+        let parents: Vec<Spot> = dev.view.files.keys().filter_map(parent).collect();
+        dev.view.dirs.extend(parents);
+        dev.looked = None;
     }
 
     fn read(&mut self, d: usize) {
@@ -329,7 +375,11 @@ impl<'r> World<'r> {
                 replica.take_in(&self.boxes[from].index);
             }
         }
+        let learned = self.learn(d);
         self.read_space(d);
+        if learned {
+            self.show_space(d);
+        }
         if midway {
             self.run.count("midway_syncs");
             self.devices[d].mixed = true;
@@ -375,10 +425,15 @@ impl<'r> World<'r> {
         match dev.stage.record(&dev.tree, ev.clone(), PROGRAM, now) {
             Ok(_) => {
                 dev.looked = None;
+                for s in spots_of(&ev) {
+                    dev.refused.retain(|r| *r != s && !s.inside(r));
+                }
                 Ok(true)
             }
             // another's change arriving mid-session may have taken it away
             Err(_) if dev.mixed || dev.space_mixed => Ok(false),
+            // a space the person knows they may only read, or left
+            Err(Refused::ReadOnly) if dev.known_rung != Some(Rung::Write) => Ok(false),
             Err(e) => Err(self.failure(Kind::Refused, format!("the folder shows it, the drive says {e:?}: {}", describe_event(&ev)))),
         }
     }
@@ -409,8 +464,10 @@ impl<'r> World<'r> {
         if ok {
             let dev = &mut self.devices[d];
             dev.looked = None;
+            dev.refused.retain(|r| r != s && !s.inside(r));
+            dev.coming.remove(s);
             dev.gone.remove(s);
-            dev.binned.remove(s);
+            unbin(&mut dev.binned, s);
             if let Some((old, _)) = dev.view.files.insert(s.clone(), (c, seen.and_then(|f| f.1))) {
                 self.live.remove(&old);
             }
@@ -437,8 +494,12 @@ impl<'r> World<'r> {
             *o = to.clone();
         }
         dev.gone.remove(to);
-        dev.binned.remove(to);
-        if let Some(f) = dev.view.files.remove(from) {
+        dev.coming.remove(to);
+        unbin(&mut dev.binned, to);
+        // out of a space the person knows they may not change is a copy
+        let copied = from.root != Root::Own && to.root == Root::Own && dev.known_rung != Some(Rung::Write);
+        let taken = if copied { dev.view.files.get(from).copied() } else { dev.view.files.remove(from) };
+        if let Some(f) = taken {
             if let Some((old, _)) = dev.view.files.insert(to.clone(), f) {
                 self.live.remove(&old);
             }
@@ -453,6 +514,13 @@ impl<'r> World<'r> {
             Root::Own => dev.own.read(&s.path),
             Root::Space(_) => dev.space.get(&s.path).copied(),
         };
+        // Trash has one entry a name: with conflicting copies under it, which
+        // deletion it offers is not the check's to say
+        let base = |s: &Spot| unconflicted(s).unwrap_or_else(|| s.clone());
+        let copies = unconflicted(s).is_some() || dev.view.files.keys().any(|k| k != s && base(k) == *s);
+        if copies {
+            unbin(&mut dev.binned, s);
+        }
         if let Some((old, _)) = dev.view.files.remove(s) {
             self.live.remove(&old);
             match stored {
@@ -460,7 +528,7 @@ impl<'r> World<'r> {
                 None => dev.gone.remove(s),
             };
             // one the store holds as the folder showed it goes to Trash
-            if stored == Some(old) && s.root == Root::Own && !litter(s.name(), false) {
+            if stored == Some(old) && !copies && s.root == Root::Own && !litter(s.name(), false) {
                 dev.binned.insert(s.clone(), old);
             }
         }
@@ -530,12 +598,16 @@ impl<'r> World<'r> {
     // every file deleted here, and not replaced since, is in Trash; with
     // several devices another's later version may be what Trash shows
     fn check_trash(&mut self, d: usize) -> Result<(), Fail<Kind>> {
-        if self.devices.len() > 1 || self.devices[d].binned.is_empty() {
+        if self.devices.len() > 1 || self.devices[d].mixed || self.devices[d].binned.is_empty() {
             return Ok(());
         }
         let dev = &mut self.devices[d];
         let view = &dev.view.files;
-        dev.binned.retain(|s, _| !view.contains_key(s));
+        // Trash lists names that hold nothing: not one a conflict copy was
+        // taken from while another file stays under it
+        let stored = dev.own.files().into_iter().map(|f| Spot::own(&f.0));
+        let held: BTreeSet<Spot> = view.keys().cloned().chain(stored).map(|v| unconflicted(&v).unwrap_or(v)).collect();
+        dev.binned.retain(|s, _| !held.contains(s));
         if dev.binned.is_empty() {
             return Ok(());
         }
@@ -741,6 +813,12 @@ impl<'r> World<'r> {
                 let d = dev as usize % n;
                 self.close(d);
             }
+            Step::Share { dev, rung } => {
+                let d = dev as usize % n;
+                self.devices[d].rung = [None, Some(Rung::Read), Some(Rung::Write)][rung as usize % 3];
+                self.run.count("rung_changes");
+                self.run.say(|| format!("device {d}'s person {}", ["is removed from the space", "may now only read the space", "may write in the space"][rung as usize % 3]));
+            }
             Step::Restore { dev, which } => self.restore(dev as usize % n, which)?,
             Step::Bulk { dev, dir, count } => self.bulk(dev as usize % n, dir, count)?,
             Step::Answer { dev, delete } => self.devices[dev as usize % n].delete_them = delete,
@@ -771,7 +849,7 @@ impl<'r> World<'r> {
         let listing = [Space {
             record: RECORD.into(),
             name: "Home".into(),
-            rung: Rung::Write,
+            rung: dev.known_rung.unwrap_or(Rung::Read),
             files_hidden: false,
             files: vec![],
             folders: vec![],
@@ -790,6 +868,7 @@ impl<'r> World<'r> {
             lost: RefCell::new(&mut lost_answers),
             removed: RefCell::new(Vec::new()),
             now: *now,
+            rung: dev.rung,
         };
         batch.run_where(&mut SpaceStore { spaces: &call, listing: &listing, things: &things, staged: &reader }, &|op| !own_only(op));
         let removed = call.removed.into_inner();
@@ -835,14 +914,11 @@ impl<'r> World<'r> {
             let dev = &mut self.devices[d];
             if let Some(c) = dev.gone.remove(&s) {
                 dev.binned.remove(&s);
-                dev.looked = None;
-                if let Some(dir) = parent(&s) {
-                    dev.view.dirs.insert(dir);
-                }
-                dev.view.files.insert(s, (c, None));
+                dev.coming.insert(s, c);
                 self.live.insert(c);
             }
         }
+        self.arrive(d);
         if let Some(why) = &report.later {
             self.run.say(|| format!("device {d}: put off ({why})"));
         }
@@ -860,17 +936,44 @@ impl<'r> World<'r> {
         if self.run.at() % 4 == 0 {
             self.publish(d, self.run.at() as u64);
         }
+        let allowed = self.devices[d].rung == Some(Rung::Write) && self.devices[d].known_rung == Some(Rung::Write);
+        if !allowed {
+            self.run.add("refused_by_rung", report.refused.len() as u64);
+            self.devices[d].refused.extend(report.refused.iter().map(|(s, _)| s.clone()));
+            self.devices[d].looked = None;
+        }
         if let Some((s, why)) = report.refused.first() {
-            if !self.mixed(d) {
+            if allowed && !self.mixed(d) {
                 return Err(self.failure(Kind::Refused, format!("a commit was refused at {}: {why}", show(s))));
             }
         }
         Ok(())
     }
 
+    // whether anything waits that is not marked as refused
+    fn waits(&self, d: usize) -> bool {
+        let dev = &self.devices[d];
+        !dev.stage.is_empty() && (dev.refused.is_empty() || dev.stage.spots().iter().any(|s| !dev.refused.iter().any(|r| r == s || s.inside(r))))
+    }
+
+    // files put back show in the folder as the store holds them again
+    fn arrive(&mut self, d: usize) {
+        let dev = &mut self.devices[d];
+        let here: Vec<Spot> = dev.coming.iter().filter(|(s, c)| dev.own.read(&s.path) == Some(**c)).map(|(s, _)| s.clone()).collect();
+        for s in here {
+            if let Some(c) = dev.coming.remove(&s) {
+                dev.looked = None;
+                if let Some(dir) = parent(&s) {
+                    dev.view.dirs.insert(dir);
+                }
+                dev.view.files.entry(s).or_insert((c, None));
+            }
+        }
+    }
+
     // with nothing waiting: the store against what the person did
     fn check(&mut self, d: usize) -> Result<(), Fail<Kind>> {
-        if !self.devices[d].stage.is_empty() {
+        if self.waits(d) {
             return Ok(());
         }
         let dev = &self.devices[d];
@@ -891,9 +994,15 @@ impl<'r> World<'r> {
                 rows.entry(spot(true, p)).or_default().push((*c, p.contains(" (conflict")));
             }
         }
-        let covered = |s: &Spot| match s.root {
-            Root::Own => !dev.mixed,
-            Root::Space(_) => !dev.space_mixed,
+        // what was refused stays on the device, unlike the store until the
+        // person changes it again
+        let marked = |s: &Spot| dev.refused.iter().any(|r| r == s || s.inside(r));
+        let covered = |s: &Spot| {
+            !marked(s)
+                && match s.root {
+                    Root::Own => !dev.mixed,
+                    Root::Space(_) => !dev.space_mixed && dev.rung == dev.known_rung && dev.known_rung.is_some(),
+                }
         };
         let mut wrong = None;
         for (s, (c, _)) in dev.view.files.iter().filter(|(s, _)| covered(s) && !litter(s.name(), false)) {
@@ -907,7 +1016,7 @@ impl<'r> World<'r> {
         }
         if wrong.is_none() {
             let was_conflict = |s: &Spot, c: Content| dev.view.files.iter().any(|(v, f)| f.0 == c && unconflicted(v).as_ref() == Some(s));
-            let extra = rows.iter().find(|(s, r)| !dev.view.files.contains_key(s) && r.iter().any(|x| !x.1 && !was_conflict(s, x.0)));
+            let extra = rows.iter().find(|(s, r)| covered(s) && !dev.view.files.contains_key(s) && r.iter().any(|x| !x.1 && !was_conflict(s, x.0)));
             wrong = extra.map(|(s, r)| format!("the store has {} (content {}), which the folder no longer showed", show(s), r[0].0.id));
         }
         self.run.add("exact_checks", (!self.mixed(d)) as u64);
@@ -936,6 +1045,13 @@ impl<'r> World<'r> {
         self.run.say(|| format!("device {d} stops {calls} calls into a commit, and starts again"));
         self.devices[d].trouble = Trouble::None;
         self.devices[d].stage = Stage::new();
+        // a put back not yet made is forgotten with the program: the files
+        // stay in Trash
+        for (_, c) in std::mem::take(&mut self.devices[d].coming) {
+            self.live.remove(&c);
+        }
+        self.devices[d].refused.clear();
+        self.devices[d].looked = None;
         self.devices[d].open.clear();
         for (s, id, base) in keep {
             let c = self.staged[&id];
@@ -1010,14 +1126,18 @@ impl<'r> World<'r> {
         for d in 0..self.devices.len() {
             self.devices[d].trouble = Trouble::None;
             self.close(d);
+            if self.learn(d) {
+                self.read_space(d);
+                self.show_space(d);
+            }
             for _ in 0..6 {
-                if self.devices[d].stage.is_empty() {
+                if !self.waits(d) {
                     break;
                 }
                 self.now += 61;
                 self.commit(d)?;
             }
-            if !self.devices[d].stage.is_empty() {
+            if self.waits(d) {
                 let waiting: Vec<String> = self.devices[d].stage.spots().iter().map(show).collect::<BTreeSet<_>>().into_iter().collect();
                 return Err(self.failure(Kind::Stuck, format!("device {d} still waits on {waiting:?}")));
             }
@@ -1045,6 +1165,13 @@ impl<'r> World<'r> {
         if let Some(d) = (1..all.len()).find(|d| all[*d] != all[0]) {
             return Err(self.failure(Kind::Disagree, format!("device 0 lists {:?}, device {d} {:?}", all[0], all[d])));
         }
+        for dev in &self.devices {
+            for s in &dev.refused {
+                if let Some(Staged::File { stage: Some(id), .. }) = dev.stage.staged(s) {
+                    listed.extend(self.staged.get(&id));
+                }
+            }
+        }
         if let Some(c) = self.live.iter().copied().find(|c| !listed.contains(c)) {
             let kept = self.devices.iter().any(|d| d.own.holds(c));
             return Err(if kept {
@@ -1057,6 +1184,13 @@ impl<'r> World<'r> {
         files.extend(self.space.files.iter().map(|(p, c)| (spot(true, p), c.id)));
         Ok(files)
     }
+}
+
+// something new under a name: Trash owes nothing for what was deleted there
+fn unbin(binned: &mut BTreeMap<Spot, Content>, s: &Spot) {
+    let base = |s: &Spot| unconflicted(s).unwrap_or_else(|| s.clone());
+    let name = base(s);
+    binned.retain(|k, _| base(k) != name);
 }
 
 // "a (conflict from d2).txt" -> "a.txt"
@@ -1074,6 +1208,18 @@ fn plain_conflict(name: &str) -> String {
     match (name.find(" (conflict from "), name.rfind(')')) {
         (Some(a), Some(b)) if b > a => format!("{} (conflict){}", &name[..a], &name[b + 1..]),
         _ => name.into(),
+    }
+}
+
+fn spots_of(ev: &Event) -> Vec<Spot> {
+    let spot = |t: &Target| match t {
+        Target::Store(s) => Some(s.clone()),
+        _ => None,
+    };
+    match ev {
+        Event::Renamed { from, to } => [spot(from), spot(to)].into_iter().flatten().collect(),
+        Event::Deleted { at } | Event::Made { at } | Event::Wrote { at, .. } => spot(at).into_iter().collect(),
+        _ => Vec::new(),
     }
 }
 

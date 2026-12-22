@@ -85,6 +85,7 @@ crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Ren
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restore { dev: u8, which: u32 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Save { dev: u8, name: u32, space: bool }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Settle { dev: u8, secs: u8 }
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Share { dev: u8, rung: u8 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Skew { dev: u8, by: i16 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Sync { dev: u8 }
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Thin { dev: u8 }
@@ -100,6 +101,7 @@ crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config ::
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub names: u32
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub only_loss: bool
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub renames: bool
+crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub share: bool
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub space: bool
 crate::script: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Config :: pub steps: u32
 crate::script: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Script
@@ -127,6 +129,7 @@ crate::shared: pub struct Call<'a> :: pub lost: RefCell<&'a mut u64>
 crate::shared: pub struct Call<'a> :: pub now: u64
 crate::shared: pub struct Call<'a> :: pub own: RefCell<&'a mut dyn Files>
 crate::shared: pub struct Call<'a> :: pub removed: RefCell<Vec<(String, Content)>>
+crate::shared: pub struct Call<'a> :: pub rung: Option<Rung>
 crate::shared: pub struct Call<'a> :: pub space: RefCell<&'a mut SpaceFiles>
 crate::shared: pub struct Call<'a> :: pub trouble: RefCell<&'a mut Trouble>
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage
