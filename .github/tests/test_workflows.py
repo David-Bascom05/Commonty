@@ -180,11 +180,15 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("nix", sign.split("steps:")[1])
         self.assertIn("DRVS: ${{ needs.plan.outputs.drvs }}", sign)
 
-    # over, even started an hour late, before the release train (04:15 UTC)
-    def test_the_nightly_run_stays_out_of_the_release_window(self):
+    # over, even started an hour late and two hours long, before app.yml's
+    # daily run (01:30 UTC), and so before the release train (04:15): the two
+    # nightly runs never share the account's jobs
+    def test_the_nightly_run_stays_out_of_the_other_nightly_and_the_release_window(self):
         text = (WORKFLOWS / "vm.yml").read_text()
         minute, hour = re.search(r'schedule:\n    - cron: "(\d+) (\d+) \* \* \*"', text).groups()
-        self.assertLessEqual(int(hour) * 60 + int(minute), 4 * 60 + 15 - 210)
+        before = (1 * 60 + 30 - int(hour) * 60 - int(minute)) % (24 * 60)
+        self.assertGreaterEqual(before, 60 + 120)
+        self.assertLessEqual(before, 6 * 60)
         self.assertIn("nightly-failed", jobs(text))
         self.assertIn("gh issue create", jobs(text)["nightly-failed"])
 

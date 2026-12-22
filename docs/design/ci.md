@@ -1131,7 +1131,7 @@ runners, one job a test, and pass or fail like any check
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
 
-A queue run leaves a test out only when main's nightly run (00:23 UTC, every
+A queue run leaves a test out only when main's nightly run (22:23 UTC, every
 test, list signed) passed that very derivation in the last 36 hours
 (`.github/vm-plan.py`); box containers always run, any doubt or error runs.
 Who could have a test left out, and what stops each: a run of another branch,
