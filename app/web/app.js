@@ -201,13 +201,20 @@ export async function refresh() {
 // hourly and when the page is opened): a mark on the person's picture while
 // something is down, and a banner only on a screen of what is affected
 let services = null;
+let statusFault = "";
 export function heard(view) {
   services = view;
   renderTrouble();
 }
 function lookAtStatus() {
   if (!status?.unlocked) return;
-  invoke("service_status", { action: { do: "kept" } }).then((v) => { services = read(v); renderTrouble(); }).catch(() => {});
+  invoke("service_status", { action: { do: "kept" } }).then((v) => { services = read(v); renderTrouble(); }).catch((e) => {
+    // into the app's log, once for each reason: this runs every minute
+    const reason = String(e?.message ?? e).slice(0, 500);
+    if (reason === statusFault) return;
+    statusFault = reason;
+    invoke("service_status", { action: { do: "note", reason: `menu mark: ${reason}` } }).catch(() => {});
+  });
 }
 setInterval(lookAtStatus, 60000);
 function renderTrouble() {
