@@ -1,0 +1,124 @@
+//! Failures the simulator found, each cut down to its shortest script and
+//! kept by name. All are in the Files drive as it stands on files-drive (the
+//! stage, its space store, or the client's calls made for it), none of which
+//! a release has. Each test says the failure still shows; when a fix lands
+//! it fails, and becomes the test that the story passes.
+use commonty_storage_sim::script::Trouble::{Down, Lost};
+use commonty_storage_sim::script::{Script, Step, Step::*};
+use commonty_storage_sim::{run, Config, Kind};
+
+const DOWN: bool = false;
+const SPACE: bool = true;
+
+fn save(name: u32, space: bool) -> Step {
+    Save { dev: 0, name, space }
+}
+fn rename(file: u32, name: u32, space: bool) -> Step {
+    Rename { dev: 0, file, name, space }
+}
+fn settle(secs: u8) -> Step {
+    Settle { dev: 0, secs }
+}
+
+fn still(kind: Kind, seed: u64, devices: u8, names: u32, dirs: u32, steps: Vec<Step>) {
+    let o = run(&Script { seed, devices, names, dirs, steps }, &Config::default(), true);
+    let got = o.failure.as_ref().map(|f| f.kind);
+    assert_eq!(got, Some(kind), "no longer as found: make this a passing test\n{}", o.story.join("\n"));
+}
+
+#[test]
+fn a_folder_renamed_onto_a_name_another_folder_left_waits_for_ever() {
+    still(Kind::Stuck, 5, 1, 2, 2, vec![
+        MakeDir { dev: 0, dir: 3019325795, space: DOWN },
+        save(1646718428, DOWN),
+        save(2565667470, DOWN),
+        RenameDir { dev: 0, dir: 4043750801, to: 4080783164 },
+        MakeDir { dev: 0, dir: 3441003639, space: DOWN },
+        settle(3),
+        DeleteDir { dev: 0, dir: 3430548251 },
+        rename(3988034346, 3879290901, DOWN),
+        RenameDir { dev: 0, dir: 653962677, to: 3479467180 },
+    ]);
+}
+
+#[test]
+fn a_file_made_where_another_was_renamed_away_is_dropped_while_open() {
+    still(Kind::Differs, 1493, 1, 5, 1, vec![
+        save(970084484, DOWN),
+        rename(2566613415, 1088698656, DOWN),
+        settle(3),
+        rename(2876628370, 1043020360, DOWN),
+        save(3722562476, DOWN),
+        Open { dev: 0, file: 1545977043 },
+        settle(61),
+    ]);
+}
+
+#[test]
+fn a_save_is_dropped_when_its_rename_lands_and_the_next_call_fails() {
+    still(Kind::Lost, 40, 1, 2, 3, vec![
+        MakeDir { dev: 0, dir: 1513262993, space: DOWN },
+        save(2279045279, DOWN),
+        rename(1047999859, 1938893643, DOWN),
+        settle(61),
+        Trouble { dev: 0, what: Down(2) },
+        rename(1040080629, 4276147654, DOWN),
+        save(1694507311, DOWN),
+        save(878994692, DOWN),
+        save(3569032352, DOWN),
+        settle(61),
+        Sync { dev: 0 },
+    ]);
+}
+
+#[test]
+fn a_file_moved_over_another_into_a_space_leaves_the_old_one_under_the_name() {
+    still(Kind::Differs, 7, 1, 4, 3, vec![save(2549900414, DOWN), save(2322810051, DOWN), save(3356810041, SPACE), settle(31), rename(1063529083, 1117931105, SPACE)]);
+}
+
+#[test]
+fn names_swapped_in_one_commit_end_under_the_wrong_names() {
+    still(Kind::Differs, 848, 1, 2, 2, vec![
+        MakeDir { dev: 0, dir: 420192229, space: DOWN },
+        save(3484527196, DOWN),
+        save(1240747541, DOWN),
+        save(2286885235, DOWN),
+        save(330970882, DOWN),
+        settle(61),
+        rename(3056685928, 3294090524, DOWN),
+        rename(1510561379, 2562188360, DOWN),
+        rename(3884134586, 1075722605, DOWN),
+    ]);
+}
+
+#[test]
+fn a_new_file_replaces_unseen_one_another_device_made_first() {
+    still(Kind::Unseen, 1, 2, 5, 1, vec![
+        Save { dev: 1, name: 1846518363, space: DOWN },
+        save(580365073, DOWN),
+        Sync { dev: 0 },
+        save(3265098352, DOWN),
+        settle(61),
+        Sync { dev: 1 },
+    ]);
+}
+
+#[test]
+fn a_save_after_a_move_out_of_a_space_lands_beside_the_file_as_a_conflict() {
+    still(Kind::Differs, 169, 1, 2, 1, vec![
+        save(1440047809, DOWN),
+        rename(1145581918, 4150610922, SPACE),
+        save(2826034350, DOWN),
+        settle(3),
+        Delete { dev: 0, file: 1474912278 },
+        rename(4138703113, 2573585887, DOWN),
+        save(1260441105, DOWN),
+        settle(61),
+        Delete { dev: 0, file: 2773835581 },
+    ]);
+}
+
+#[test]
+fn a_space_rename_whose_answer_is_lost_is_tried_for_ever() {
+    still(Kind::Stuck, 490, 1, 5, 3, vec![save(1983591825, SPACE), settle(61), rename(3527458451, 1065880878, SPACE), Trouble { dev: 0, what: Lost(0) }, settle(61)]);
+}

@@ -633,6 +633,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-storage-sim" = rec {
+      packageId = "commonty-storage-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-storage-sim";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-transport" = rec {
       packageId = "commonty-transport";
       build = internal.buildRustCrateWithFeatures {
@@ -9002,6 +9012,40 @@ rec {
             name = "tokio";
             packageId = "tokio";
             features = [ "test-util" ];
+          }
+        ];
+
+      };
+      "commonty-storage-sim" = rec {
+        crateName = "commonty-storage-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/storage/sim; };
+        libName = "commonty_storage_sim";
+        dependencies = [
+          {
+            name = "blake3";
+            packageId = "blake3";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-drive";
+            packageId = "commonty-drive";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-core";
+            packageId = "commonty-storage-core";
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
           }
         ];
 

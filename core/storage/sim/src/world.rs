@@ -1,0 +1,939 @@
+//! The world a script runs in: devices with the real drive stage over their
+//! own files and a shared space, three boxes their indexes meet on, and the
+//! reference model that says what must hold.
+//!
+//! The model is each device's folder as its person sees it, and the set of
+//! contents saved and not yet replaced or removed by someone who saw them.
+use crate::content::Content;
+use crate::remote::{Faulty, Files, Replica, Trouble};
+use crate::script::{Config, Script, Step, Trouble as T};
+use crate::shared::{Call, SpaceFiles, RECORD, THING};
+use commonty_accounts_core::access::Rung;
+use commonty_drive::names::System;
+use commonty_drive::space::{version_id, SpaceStore};
+use commonty_drive::stage::{litter, Batch, Event, Op, Stage, Target};
+use commonty_drive::store::{Root, Spot, StageId};
+use commonty_drive::tree::{build, File, Id, Sources, Space, Tree};
+use commonty_drive::VersionId;
+use commonty_storage_core::history::{thin, Policy};
+use commonty_storage_core::index::Index;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+const T0: u64 = 1_000_000;
+const BOXES: usize = 3;
+const PROGRAM: &str = "files";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// a saved content is nowhere, not even in history
+    Lost,
+    /// a saved content was replaced by someone who never saw it: in history
+    /// only
+    Unseen,
+    /// the folder after a commit is not what the person did
+    Differs,
+    /// the drive refused what its own folder shows
+    Refused,
+    /// with faults stopped, changes still wait
+    Stuck,
+    /// devices synced and do not agree
+    Disagree,
+    /// thinning changed what is listed
+    Retention,
+}
+
+impl Kind {
+    pub fn is_loss(self) -> bool {
+        matches!(self, Kind::Lost | Kind::Unseen | Kind::Differs)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: Kind,
+    pub at: usize,
+    pub detail: String,
+}
+
+/// How often rare things really happened
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Coverage {
+    pub user_ops: u64,
+    pub calls: u64,
+    pub renames: u64,
+    pub folder_renames: u64,
+    pub cross_root: u64,
+    pub editor_saves: u64,
+    pub conflicts: u64,
+    pub lost_answers: u64,
+    pub crashes_mid_commit: u64,
+    pub saves_taken_after_crash: u64,
+    /// the app keeps no staged save of a space over a crash
+    pub space_saves_dropped_by_crash: u64,
+    /// a space's deletion that removed a content its program had not seen
+    pub deleted_unseen: u64,
+    pub syncs: u64,
+    pub midway_syncs: u64,
+    pub box_wipes: u64,
+    pub forgotten: u64,
+    pub exact_checks: u64,
+}
+
+impl Coverage {
+    pub fn add(&mut self, o: &Coverage) {
+        macro_rules! sum {
+            ($($f:ident)*) => { $(self.$f += o.$f;)* };
+        }
+        sum!(user_ops calls renames folder_renames cross_root editor_saves conflicts lost_answers crashes_mid_commit saves_taken_after_crash space_saves_dropped_by_crash deleted_unseen syncs midway_syncs box_wipes forgotten exact_checks);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub failure: Option<Failure>,
+    pub coverage: Coverage,
+    pub story: Vec<String>,
+    /// simulated seconds the run spanned
+    pub seconds: u64,
+    /// the files at the end, for comparing runs
+    pub files: Vec<(Spot, u64)>,
+}
+
+#[derive(Default)]
+struct View {
+    files: BTreeMap<Spot, (Content, Option<VersionId>)>,
+    dirs: BTreeSet<Spot>,
+}
+
+struct Device {
+    own: Box<dyn Files>,
+    stage: Stage,
+    tree: Tree,
+    view: View,
+    // the space as last read
+    space: BTreeMap<String, Content>,
+    space_seen: u64,
+    trouble: Trouble,
+    skew: i64,
+    // every content this device has shown or saved
+    known: HashSet<Content>,
+    // the view is not exactly the store's: others' changes came in while
+    // changes waited, or the program crashed
+    mixed: bool,
+    space_mixed: bool,
+    open: Vec<Spot>,
+}
+
+struct Boxed {
+    index: Index,
+    deaf: u32,
+}
+
+struct World {
+    now: u64,
+    devices: Vec<Device>,
+    space: SpaceFiles,
+    boxes: Vec<Boxed>,
+    delayed: Vec<(usize, Index)>,
+    staged: HashMap<StageId, Content>,
+    stage_seq: u64,
+    content_seq: u64,
+    live: BTreeSet<Content>,
+    cov: Coverage,
+    story: Vec<String>,
+    tell: bool,
+    at: usize,
+    names: u32,
+    dirs: u32,
+}
+
+const FILE_NAMES: [&str; 8] = ["a.txt", "b.txt", "report.pdf", "d", "é ☂.md", "B2.txt", "notes.tar.gz", "x y.txt"];
+const DIR_NAMES: [&str; 3] = ["D", "E", "F"];
+
+fn file_name(n: u32) -> String {
+    match FILE_NAMES.get(n as usize) {
+        Some(s) => s.to_string(),
+        None => format!("f{n}.dat"),
+    }
+}
+fn dir_name(n: u32) -> String {
+    match DIR_NAMES.get(n as usize) {
+        Some(s) => s.to_string(),
+        None => format!("G{n}"),
+    }
+}
+fn spot(space: bool, path: &str) -> Spot {
+    if space {
+        Spot::space(RECORD, path)
+    } else {
+        Spot::own(path)
+    }
+}
+fn show(s: &Spot) -> String {
+    match s.root {
+        Root::Own => s.path.clone(),
+        Root::Space(_) => format!("space:{}", s.path),
+    }
+}
+fn parent(s: &Spot) -> Option<Spot> {
+    s.path.rsplit_once('/').map(|(d, _)| Spot { root: s.root.clone(), path: d.into() })
+}
+fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
+    let len = all.clone().count();
+    (len > 0).then(|| all.clone().nth(n as usize % len)).flatten()
+}
+
+impl World {
+    fn new(script: &Script, mut make: impl FnMut(u64) -> Box<dyn Files>, tell: bool) -> World {
+        let devices = (0..script.devices)
+            .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new() })
+            .collect();
+        let mut w = World {
+            now: T0,
+            devices,
+            space: SpaceFiles::default(),
+            boxes: (0..BOXES).map(|_| Boxed { index: Index::default(), deaf: 0 }).collect(),
+            delayed: Vec::new(),
+            staged: HashMap::new(),
+            stage_seq: 0,
+            content_seq: 0,
+            live: BTreeSet::new(),
+            cov: Coverage::default(),
+            story: Vec::new(),
+            tell,
+            at: 0,
+            names: script.names,
+            dirs: script.dirs,
+        };
+        for d in 0..w.devices.len() {
+            w.read(d);
+        }
+        w
+    }
+
+    fn say(&mut self, f: impl FnOnce() -> String) {
+        if self.tell {
+            let s = f();
+            self.story.push(s);
+        }
+    }
+
+    // the tree rebuilt from what the device holds
+    fn retree(&mut self, d: usize) {
+        let dev = &mut self.devices[d];
+        let own = dev.own.listing();
+        let files = dev.space.iter().map(|(p, c)| File { path: p.clone().into_bytes(), version: Some(version_id(c.hash())), size: c.len, time: T0, conflict: p.contains(" (conflict") }).collect();
+        let spaces = vec![Space { record: RECORD.into(), name: "Home".into(), rung: Rung::Write, files_hidden: false, files, folders: vec![] }];
+        dev.tree = build(&Sources { files: own.files, folders: own.folders, spaces, ..Default::default() }, System::Linux);
+    }
+
+    // the folder as the store now holds it, becoming what the person sees
+    fn look(&mut self, d: usize) {
+        let dev = &mut self.devices[d];
+        let mut view = View::default();
+        let own = dev.own.listing();
+        let versions: HashMap<&[u8], Option<VersionId>> = own.files.iter().map(|f| (f.path.as_slice(), f.version)).collect();
+        for (path, c, _) in dev.own.files() {
+            view.files.insert(Spot::own(&path), (c, versions.get(path.as_bytes()).copied().flatten()));
+        }
+        view.dirs.extend(own.folders.iter().map(|p| Spot::own(&String::from_utf8_lossy(p))));
+        for (p, c) in &dev.space {
+            view.files.insert(spot(true, p), (*c, Some(version_id(c.hash()))));
+        }
+        let parents: Vec<Spot> = view.files.keys().filter_map(parent).collect();
+        view.dirs.extend(parents);
+        dev.known.extend(view.files.values().map(|f| f.0));
+        dev.view = view;
+        dev.mixed = false;
+        dev.space_mixed = false;
+    }
+
+    fn read_space(&mut self, d: usize) {
+        let dev = &mut self.devices[d];
+        dev.space = self.space.files.clone();
+        dev.space_seen = self.space.changes;
+    }
+
+    fn read(&mut self, d: usize) {
+        self.read_space(d);
+        self.retree(d);
+        self.look(d);
+    }
+
+    fn publish(&mut self, d: usize, fault: u64) {
+        let Some(replica) = self.devices[d].own.replica() else { return };
+        for (i, b) in self.boxes.iter_mut().enumerate() {
+            if b.deaf > 0 {
+                b.deaf -= 1;
+                // late, and more than once: merging must not care
+                if fault % 2 == 0 {
+                    self.delayed.push((i, replica.index.clone()));
+                }
+                continue;
+            }
+            b.index = commonty_storage_core::index::merge(&b.index, &replica.index);
+        }
+    }
+
+    fn sync(&mut self, d: usize) {
+        self.cov.syncs += 1;
+        let midway = !self.devices[d].stage.is_empty();
+        let from = (self.at + d) % BOXES;
+        if let Some(replica) = self.devices[d].own.replica() {
+            replica.take_in(&self.boxes[from].index);
+        }
+        self.read_space(d);
+        self.retree(d);
+        if midway {
+            self.cov.midway_syncs += 1;
+            self.devices[d].mixed = true;
+        } else {
+            self.look(d);
+        }
+        self.publish(d, self.at as u64);
+    }
+
+    fn next_content(&mut self, pick: u32) -> Content {
+        self.content_seq += 1;
+        // empty, small, a few chunks
+        let len = match pick % 20 {
+            0 => 0,
+            1 => 3 << 20,
+            _ => 8 + (pick % 4000) as u64,
+        };
+        Content { id: self.content_seq, len }
+    }
+
+    fn mixed(&self, d: usize) -> bool {
+        self.devices[d].mixed || self.devices[d].space_mixed
+    }
+
+    // whether the file the person sees at `s` is the one the drive has
+    // there: not so once another's change came in mid-session
+    fn current(&self, d: usize, s: &Spot) -> bool {
+        let dev = &self.devices[d];
+        if !self.mixed(d) || dev.stage.pending(s) {
+            return true;
+        }
+        let stored = match s.root {
+            Root::Own => dev.own.read(&s.path),
+            Root::Space(_) => dev.space.get(&s.path).copied(),
+        };
+        stored == dev.view.files.get(s).map(|f| f.0)
+    }
+
+    fn record(&mut self, d: usize, ev: Event) -> Result<bool, Failure> {
+        let now = self.now;
+        let dev = &mut self.devices[d];
+        match dev.stage.record(&dev.tree, ev.clone(), PROGRAM, now) {
+            Ok(_) => Ok(true),
+            // another's change arriving mid-session may have taken it away
+            Err(_) if dev.mixed || dev.space_mixed => Ok(false),
+            Err(e) => Err(self.failure(Kind::Refused, format!("the folder shows it, the drive says {e:?}: {}", describe_event(&ev)))),
+        }
+    }
+
+    fn failure(&self, kind: Kind, detail: String) -> Failure {
+        Failure { kind, at: self.at, detail }
+    }
+
+    fn stage_content(&mut self, c: Content) -> StageId {
+        self.stage_seq += 1;
+        self.staged.insert(StageId(self.stage_seq), c);
+        StageId(self.stage_seq)
+    }
+
+    // the person's program writes `c` at `s`
+    fn write(&mut self, d: usize, s: &Spot, c: Content) -> Result<bool, Failure> {
+        let stage = self.stage_content(c);
+        let seen = self.devices[d].view.files.get(s).copied();
+        let ok = if self.current(d, s) {
+            self.record(d, Event::Wrote { at: Target::Store(s.clone()), stage })?
+        } else {
+            // the file was opened at what the person saw: the version goes with it
+            let now = self.now;
+            let dev = &mut self.devices[d];
+            dev.stage.wrote_on(&dev.tree, s.clone(), stage, seen.and_then(|f| f.1), PROGRAM, now).is_ok()
+        };
+        if ok {
+            let dev = &mut self.devices[d];
+            if let Some((old, _)) = dev.view.files.insert(s.clone(), (c, seen.and_then(|f| f.1))) {
+                self.live.remove(&old);
+            }
+            dev.known.insert(c);
+            if !litter(s.name(), false) {
+                self.live.insert(c);
+            }
+        }
+        Ok(ok)
+    }
+
+    fn close(&mut self, d: usize) {
+        for s in std::mem::take(&mut self.devices[d].open) {
+            let now = self.now;
+            self.devices[d].stage.unhold(&s, now);
+            self.say(|| format!("device {d} closes {}", show(&s)));
+        }
+    }
+
+    fn moved(&mut self, d: usize, from: &Spot, to: &Spot) {
+        let dev = &mut self.devices[d];
+        // a hold goes with the file, as the stage moves it
+        for o in dev.open.iter_mut().filter(|o| *o == from) {
+            *o = to.clone();
+        }
+        if let Some(f) = dev.view.files.remove(from) {
+            if let Some((old, _)) = dev.view.files.insert(to.clone(), f) {
+                self.live.remove(&old);
+            }
+        }
+    }
+
+    fn removed(&mut self, d: usize, s: &Spot) {
+        if let Some((old, _)) = self.devices[d].view.files.remove(s) {
+            self.live.remove(&old);
+        }
+    }
+
+    fn file(&self, d: usize, n: u32) -> Option<Spot> {
+        pick(self.devices[d].view.files.keys(), n).cloned()
+    }
+
+    // a folder the drive shows: stored, or its making still waits
+    fn has_dir(&self, d: usize, s: &Spot) -> bool {
+        let dev = &self.devices[d];
+        let id = match &s.root {
+            Root::Own => Id::own(s.path.as_bytes(), true),
+            Root::Space(r) => Id::space(r, s.path.as_bytes(), true),
+        };
+        dev.stage.pending(s) || dev.tree.get(&id).is_some()
+    }
+
+    // folders with a file in them
+    fn dir(&self, d: usize, n: u32) -> Option<Spot> {
+        let dirs: BTreeSet<Spot> = self.devices[d].view.files.keys().filter_map(parent).filter(|s| self.has_dir(d, s)).collect();
+        pick(dirs.iter(), n).cloned()
+    }
+
+    // a place for name number `n`: at the top, or in a folder that is there
+    fn place(&self, d: usize, n: u32, space: bool) -> Spot {
+        let name = file_name(n % self.names);
+        let dirs = self.devices[d].view.dirs.iter().filter(|s| matches!(s.root, Root::Space(_)) == space);
+        match pick(dirs, n >> 12) {
+            Some(dir) if (n >> 8) % 2 == 0 => dir.child(&name),
+            _ => spot(space, &name),
+        }
+    }
+
+    fn step(&mut self, step: Step) -> Result<(), Failure> {
+        let n = self.devices.len();
+        match step {
+            Step::Save { dev, name, space } => {
+                let d = dev as usize % n;
+                let s = self.place(d, name, space);
+                let c = self.next_content(name >> 4);
+                if self.write(d, &s, c)? {
+                    self.cov.user_ops += 1;
+                    self.say(|| format!("device {d} saves {} (content {})", show(&s), c.id));
+                }
+            }
+            Step::EditorSave { dev, file } => {
+                let d = dev as usize % n;
+                let Some(s) = self.file(d, file) else { return Ok(()) };
+                if !self.current(d, &s) {
+                    return Ok(());
+                }
+                let tmp = parent(&s).map_or_else(|| spot(matches!(s.root, Root::Space(_)), "~save.tmp"), |p| p.child("~save.tmp"));
+                let c = self.next_content(file >> 4);
+                if self.write(d, &tmp, c)? && self.record(d, Event::Renamed { from: Target::Store(tmp.clone()), to: Target::Store(s.clone()) })? {
+                    self.moved(d, &tmp, &s);
+                    self.cov.user_ops += 1;
+                    self.cov.editor_saves += 1;
+                    self.say(|| format!("device {d} saves {} through a temporary file (content {})", show(&s), c.id));
+                }
+            }
+            Step::Rename { dev, file, name, space } => {
+                let d = dev as usize % n;
+                let Some(from) = self.file(d, file) else { return Ok(()) };
+                let to = self.place(d, name, space);
+                if from == to || !self.current(d, &from) || !self.current(d, &to) {
+                    return Ok(());
+                }
+                if self.record(d, Event::Renamed { from: Target::Store(from.clone()), to: Target::Store(to.clone()) })? {
+                    let over = self.devices[d].view.files.contains_key(&to);
+                    self.moved(d, &from, &to);
+                    self.cov.user_ops += 1;
+                    self.cov.renames += 1;
+                    self.cov.cross_root += (from.root != to.root) as u64;
+                    self.say(|| format!("device {d} renames {} to {}{}", show(&from), show(&to), if over { ", over the file there" } else { "" }));
+                }
+            }
+            Step::RenameDir { dev, dir, to } => {
+                let d = dev as usize % n;
+                let Some(from) = self.dir(d, dir) else { return Ok(()) };
+                let to = spot(matches!(from.root, Root::Space(_)), &dir_name(to % self.dirs));
+                if from == to || self.mixed(d) || self.devices[d].view.dirs.contains(&to) {
+                    return Ok(());
+                }
+                if self.record(d, Event::Renamed { from: Target::Store(from.clone()), to: Target::Store(to.clone()) })? {
+                    let inside: Vec<Spot> = self.devices[d].view.files.keys().filter(|k| k.inside(&from)).cloned().collect();
+                    for f in inside {
+                        self.moved(d, &f, &f.moved(&from, &to));
+                    }
+                    let view = &mut self.devices[d].view;
+                    view.dirs.remove(&from);
+                    view.dirs.insert(to.clone());
+                    self.cov.user_ops += 1;
+                    self.cov.folder_renames += 1;
+                    self.say(|| format!("device {d} renames the folder {} to {}", show(&from), show(&to)));
+                }
+            }
+            Step::Delete { dev, file } => {
+                let d = dev as usize % n;
+                let Some(s) = self.file(d, file) else { return Ok(()) };
+                if !self.current(d, &s) {
+                    return Ok(());
+                }
+                if self.record(d, Event::Deleted { at: Target::Store(s.clone()) })? {
+                    self.removed(d, &s);
+                    self.cov.user_ops += 1;
+                    self.say(|| format!("device {d} deletes {}", show(&s)));
+                }
+            }
+            Step::DeleteDir { dev, dir } => {
+                let d = dev as usize % n;
+                let Some(s) = self.dir(d, dir) else { return Ok(()) };
+                if self.mixed(d) {
+                    return Ok(());
+                }
+                if self.record(d, Event::Deleted { at: Target::Store(s.clone()) })? {
+                    let inside: Vec<Spot> = self.devices[d].view.files.keys().filter(|k| k.inside(&s)).cloned().collect();
+                    for f in inside {
+                        self.removed(d, &f);
+                    }
+                    self.devices[d].view.dirs.remove(&s);
+                    self.cov.user_ops += 1;
+                    self.say(|| format!("device {d} deletes the folder {}", show(&s)));
+                }
+            }
+            Step::MakeDir { dev, dir, space } => {
+                let d = dev as usize % n;
+                let s = spot(space, &dir_name(dir % self.dirs));
+                if self.devices[d].view.dirs.contains(&s) {
+                    return Ok(());
+                }
+                if self.record(d, Event::Made { at: Target::Store(s.clone()) })? {
+                    self.devices[d].view.dirs.insert(s.clone());
+                    self.cov.user_ops += 1;
+                    self.say(|| format!("device {d} makes the folder {}", show(&s)));
+                }
+            }
+            Step::Settle { dev, secs } => {
+                self.now += secs as u64;
+                let d = dev as usize % n;
+                self.commit(d)?;
+                self.check(d)?;
+            }
+            Step::Sync { dev } => {
+                let d = dev as usize % n;
+                self.now += 1;
+                self.say(|| format!("device {d} syncs"));
+                self.sync(d);
+            }
+            Step::Trouble { dev, what } => {
+                let d = dev as usize % n;
+                self.devices[d].trouble = match what {
+                    T::Down(c) => Trouble::Down(c as u32),
+                    T::Lost(c) => Trouble::Lost(c as u32),
+                };
+                self.say(|| match what {
+                    T::Down(c) => format!("device {d} loses the connection after {c} more calls"),
+                    T::Lost(c) => format!("device {d} will lose the answer of a call that lands ({c} calls from now)"),
+                });
+            }
+            Step::Crash { dev, calls } => {
+                let d = dev as usize % n;
+                self.crash(d, calls as u32)?;
+            }
+            Step::Box { which, what } => {
+                let b = &mut self.boxes[which as usize % BOXES];
+                if what == 0 {
+                    b.index = Index::default();
+                    self.cov.box_wipes += 1;
+                } else {
+                    b.deaf = what as u32 * 2;
+                }
+                for (i, index) in std::mem::take(&mut self.delayed).into_iter().rev() {
+                    self.boxes[i].index = commonty_storage_core::index::merge(&self.boxes[i].index, &index);
+                }
+                self.say(|| format!("box {which} {}", if what == 0 { "is wiped" } else { "stops listening for a while" }));
+            }
+            Step::Skew { dev, by } => {
+                let d = dev as usize % n;
+                self.devices[d].skew = by as i64 * 10;
+                self.say(|| format!("device {d}'s clock is now off by {} seconds", by as i64 * 10));
+            }
+            Step::Open { dev, file } => {
+                let d = dev as usize % n;
+                let Some(s) = self.file(d, file) else { return Ok(()) };
+                self.devices[d].stage.hold(&s);
+                self.devices[d].open.push(s.clone());
+                self.say(|| format!("device {d} opens {} for writing", show(&s)));
+            }
+            Step::Close { dev } => {
+                let d = dev as usize % n;
+                self.close(d);
+            }
+            Step::Thin { dev } => {
+                let d = dev as usize % n;
+                self.thin(d)?;
+            }
+        }
+        Ok(())
+    }
+
+    // one turn of the drive's worker, as the app runs it (app/tauri
+    // drive/linux.rs commit): the own files' calls, then the spaces'
+    fn run_batch(&mut self, d: usize, batch: &mut Batch) {
+        let World { devices, space, staged, cov, now, .. } = self;
+        let dev = &mut devices[d];
+        dev.own.set_time((*now as i64 + dev.skew).max(0) as u64);
+        let trouble = &mut dev.trouble;
+        let lost = &mut cov.lost_answers;
+        dev.own.with_store(staged, &mut |s| {
+            batch.run_where(&mut Faulty { inner: s, trouble, lost }, &own_only);
+        });
+        if batch.ops().all(own_only) {
+            return;
+        }
+        let listing = [Space {
+            record: RECORD.into(),
+            name: "Home".into(),
+            rung: Rung::Write,
+            files_hidden: false,
+            files: vec![],
+            folders: vec![],
+        }];
+        let things: HashMap<Spot, String> = dev.space.keys().map(|p| (spot(true, p), THING.into())).collect();
+        let bytes: &HashMap<StageId, Content> = staged;
+        let reader = |id: StageId| -> std::io::Result<Box<dyn std::io::Read>> {
+            let c = bytes.get(&id).ok_or_else(|| std::io::Error::other("no staged bytes"))?;
+            Ok(Box::new(std::io::Cursor::new(c.token())))
+        };
+        let others = space.changes;
+        let call = Call {
+            space: RefCell::new(space),
+            own: RefCell::new(&mut *dev.own),
+            trouble: RefCell::new(&mut dev.trouble),
+            lost: RefCell::new(&mut cov.lost_answers),
+            removed: RefCell::new(Vec::new()),
+            now: *now,
+        };
+        batch.run_where(&mut SpaceStore { spaces: &call, listing: &listing, things: &things, staged: &reader }, &|op| !own_only(op));
+        let removed = call.removed.into_inner();
+        if others != dev.space_seen {
+            dev.space_mixed = true;
+        }
+        for (_, c) in removed {
+            if !dev.known.contains(&c) && !space.files.values().any(|x| *x == c) {
+                cov.deleted_unseen += 1;
+                self.live.remove(&c);
+            }
+        }
+    }
+
+    fn commit(&mut self, d: usize) -> Result<(), Failure> {
+        let now = self.now;
+        let dev = &mut self.devices[d];
+        let mut batch = dev.stage.take(&dev.tree, now);
+        if !batch.is_empty() {
+            self.cov.calls += batch.ops().count() as u64;
+            if self.tell {
+                let calls: Vec<String> = batch.ops().map(describe).collect();
+                self.say(|| format!("device {d} commits: {}", calls.join("; ")));
+            }
+            self.run_batch(d, &mut batch);
+        }
+        let dev = &mut self.devices[d];
+        let report = dev.stage.finish(batch, now);
+        for q in &report.questions {
+            dev.stage.answer(&dev.tree, &q.program, true, now);
+        }
+        if let Some(why) = &report.later {
+            self.say(|| format!("device {d}: put off ({why})"));
+        }
+        self.read_space(d);
+        self.retree(d);
+        // a space keeps no empty folder: it goes from the folder too
+        let gone: Vec<Spot> = self.devices[d].view.dirs.iter().filter(|s| !self.has_dir(d, s)).cloned().collect();
+        for s in gone {
+            self.devices[d].view.dirs.remove(&s);
+        }
+        // the boxes are told now and then, as a device's flushes go
+        if self.at % 4 == 0 {
+            self.publish(d, self.at as u64);
+        }
+        if let Some((s, why)) = report.refused.first() {
+            if !self.mixed(d) {
+                return Err(self.failure(Kind::Refused, format!("a commit was refused at {}: {why}", show(s))));
+            }
+        }
+        Ok(())
+    }
+
+    // with nothing waiting: the store against what the person did
+    fn check(&mut self, d: usize) -> Result<(), Failure> {
+        if !self.devices[d].stage.is_empty() {
+            return Ok(());
+        }
+        let dev = &self.devices[d];
+        let mut rows: BTreeMap<Spot, Vec<(Content, bool)>> = BTreeMap::new();
+        if !dev.mixed {
+            for (path, c, conflict) in dev.own.files() {
+                rows.entry(Spot::own(&path)).or_default().push((c, conflict));
+            }
+        }
+        if !dev.space_mixed {
+            for (p, c) in &dev.space {
+                rows.entry(spot(true, p)).or_default().push((*c, p.contains(" (conflict")));
+            }
+        }
+        let covered = |s: &Spot| match s.root {
+            Root::Own => !dev.mixed,
+            Root::Space(_) => !dev.space_mixed,
+        };
+        let mut wrong = None;
+        for (s, (c, _)) in dev.view.files.iter().filter(|(s, _)| covered(s) && !litter(s.name(), false)) {
+            // a conflict copy takes the name itself once the other goes
+            let holds = |s: &Spot| rows.get(s).is_some_and(|r| r.iter().any(|x| x.0 == *c));
+            if !holds(s) && !unconflicted(s).is_some_and(|b| holds(&b)) {
+                let held = rows.get(s).map(|r| r.iter().map(|x| x.0.id).collect::<Vec<_>>());
+                wrong = Some(format!("{} should hold content {}, the store has {held:?}", show(s), c.id));
+                break;
+            }
+        }
+        if wrong.is_none() {
+            let was_conflict = |s: &Spot, c: Content| dev.view.files.iter().any(|(v, f)| f.0 == c && unconflicted(v).as_ref() == Some(s));
+            let extra = rows.iter().find(|(s, r)| !dev.view.files.contains_key(s) && r.iter().any(|x| !x.1 && !was_conflict(s, x.0)));
+            wrong = extra.map(|(s, r)| format!("the store has {} (content {}), which the folder no longer showed", show(s), r[0].0.id));
+        }
+        self.cov.exact_checks += (!self.mixed(d)) as u64;
+        match wrong {
+            // a space's file another member changed is not ours to compare
+            Some(w) => Err(self.failure(Kind::Differs, w)),
+            None => {
+                self.look(d);
+                Ok(())
+            }
+        }
+    }
+
+    // the program ends partway through a commit; what it had sealed as
+    // staged saves (the own files' only) is taken in at the next start
+    fn crash(&mut self, d: usize, calls: u32) -> Result<(), Failure> {
+        let keep: Vec<(Spot, StageId, Option<VersionId>)> = self.devices[d].stage.staged_files().into_iter().filter(|(s, _, _)| !litter(s.name(), false)).collect();
+        let now = self.now;
+        let dev = &mut self.devices[d];
+        let mut batch = dev.stage.take(&dev.tree, now);
+        self.cov.crashes_mid_commit += (!batch.is_empty()) as u64;
+        self.devices[d].trouble = Trouble::Down(calls);
+        self.run_batch(d, &mut batch);
+        self.say(|| format!("device {d} stops {calls} calls into a commit, and starts again"));
+        self.devices[d].trouble = Trouble::None;
+        self.devices[d].stage = Stage::new();
+        self.devices[d].open.clear();
+        for (s, id, base) in keep {
+            let c = self.staged[&id];
+            let World { devices, staged, .. } = self;
+            match s.root {
+                Root::Own => {
+                    self.cov.saves_taken_after_crash += 1;
+                    devices[d].own.with_store(staged, &mut |store| {
+                        // a name the store takes no save under keeps its staged file
+                        let _ = store.put_on(&s, id, base);
+                    });
+                }
+                Root::Space(_) => {
+                    if !self.space.files.values().any(|x| *x == c) {
+                        self.cov.space_saves_dropped_by_crash += 1;
+                        self.live.remove(&c);
+                    }
+                }
+            }
+        }
+        self.publish(d, self.at as u64);
+        self.read(d);
+        Ok(())
+    }
+
+    fn thin(&mut self, d: usize) -> Result<(), Failure> {
+        let now = self.now;
+        let Some(replica) = self.devices[d].own.replica() else { return Ok(()) };
+        let listed = |r: &Replica| r.rows().map(|(n, v, _)| (n, v.id)).collect::<Vec<_>>();
+        let before = listed(replica);
+        let heads = commonty_storage_core::index::heads(&replica.index);
+        let v = &replica.index.versions;
+        let mut gone = Vec::new();
+        let mut start = 0;
+        while start < v.len() {
+            let end = start + v[start..].partition_point(|x| x.path == v[start].path);
+            let times: Vec<u64> = v[start..end].iter().map(|x| x.time).collect();
+            let keep = thin(&times, &heads[start..end], now + 400 * 86_400, &Policy::Thin { all_for: 86_400, daily_for: 30 * 86_400 });
+            gone.extend((start..end).filter(|i| !keep[i - start]).map(|i| v[i].id));
+            start = end;
+        }
+        if gone.is_empty() {
+            return Ok(());
+        }
+        self.cov.forgotten += gone.len() as u64;
+        replica.forget(&gone);
+        let after = listed(replica);
+        if before != after {
+            return Err(self.failure(Kind::Retention, format!("listed before {before:?}, after {after:?}")));
+        }
+        Ok(())
+    }
+
+    // faults stop: everything waiting commits, everyone syncs, and all must hold
+    fn finish(&mut self) -> Result<Vec<(Spot, u64)>, Failure> {
+        for b in &mut self.boxes {
+            b.deaf = 0;
+        }
+        self.say(|| "the faults stop".into());
+        for d in 0..self.devices.len() {
+            self.devices[d].trouble = Trouble::None;
+            self.close(d);
+            for _ in 0..6 {
+                if self.devices[d].stage.is_empty() {
+                    break;
+                }
+                self.now += 61;
+                self.commit(d)?;
+            }
+            if !self.devices[d].stage.is_empty() {
+                let waiting: Vec<String> = self.devices[d].stage.spots().iter().map(show).collect::<BTreeSet<_>>().into_iter().collect();
+                return Err(self.failure(Kind::Stuck, format!("device {d} still waits on {waiting:?}")));
+            }
+            self.check(d)?;
+        }
+        for _ in 0..2 {
+            for d in 0..self.devices.len() {
+                self.publish(d, 1);
+            }
+            for d in 0..self.devices.len() {
+                self.sync(d);
+            }
+        }
+        let mut all: Vec<Vec<(Spot, u64)>> = Vec::new();
+        let mut listed: HashSet<Content> = self.space.files.values().copied().collect();
+        for dev in &self.devices {
+            let mut rows = Vec::new();
+            for (path, c, _) in dev.own.files() {
+                listed.insert(c);
+                rows.push((Spot::own(&plain_conflict(&path)), c.id));
+            }
+            rows.sort();
+            all.push(rows);
+        }
+        if let Some(d) = (1..all.len()).find(|d| all[*d] != all[0]) {
+            return Err(self.failure(Kind::Disagree, format!("device 0 lists {:?}, device {d} {:?}", all[0], all[d])));
+        }
+        if let Some(c) = self.live.iter().copied().find(|c| !listed.contains(c)) {
+            let hash = c.hash();
+            let kept = self.devices.iter_mut().any(|d| d.own.replica().is_some_and(|r| r.index.versions.iter().any(|v| v.content == hash)));
+            return Err(if kept {
+                self.failure(Kind::Unseen, format!("content {} is in history only: it was replaced by someone who never saw it", c.id))
+            } else {
+                self.failure(Kind::Lost, format!("content {} is nowhere, and nobody who saw it removed it", c.id))
+            });
+        }
+        let mut files = all.swap_remove(0);
+        files.extend(self.space.files.iter().map(|(p, c)| (spot(true, p), c.id)));
+        Ok(files)
+    }
+}
+
+// "a (conflict from d2).txt" -> "a.txt"
+fn unconflicted(s: &Spot) -> Option<Spot> {
+    let (a, rest) = s.path.split_once(" (conflict")?;
+    let b = rest.split_once(')')?.1;
+    Some(Spot { root: s.root.clone(), path: format!("{a}{b}") })
+}
+
+fn own_only(op: &Op) -> bool {
+    op.roots().iter().all(|r| **r == Root::Own)
+}
+
+fn plain_conflict(name: &str) -> String {
+    match (name.find(" (conflict from "), name.rfind(')')) {
+        (Some(a), Some(b)) if b > a => format!("{} (conflict){}", &name[..a], &name[b + 1..]),
+        _ => name.into(),
+    }
+}
+
+fn describe_event(ev: &Event) -> String {
+    let at = |t: &Target| match t {
+        Target::Store(s) => show(s),
+        t => format!("{t:?}"),
+    };
+    match ev {
+        Event::Renamed { from, to } => format!("rename {} to {}", at(from), at(to)),
+        Event::Deleted { at: s } => format!("delete {}", at(s)),
+        Event::Wrote { at: s, .. } => format!("write {}", at(s)),
+        Event::Made { at: s } => format!("make folder {}", at(s)),
+        other => format!("{other:?}"),
+    }
+}
+
+fn describe(op: &Op) -> String {
+    match op {
+        Op::MakeFolder { at } => format!("make folder {}", show(at)),
+        Op::Rename { from, to, over, then } => format!("rename {} to {}{}{}", show(from), show(to), if over.is_some() { " over a file" } else { "" }, if then.is_some() { " then save" } else { "" }),
+        Op::RenameFolder { from, to } => format!("rename folder {} to {}", show(from), show(to)),
+        Op::Copy { from, to, then } => format!("copy {} to {}{}", show(from), show(to), if then.is_some() { " then save" } else { "" }),
+        Op::Put { at, base, .. } => format!("save {}{}", show(at), if base.is_none() { " as new" } else { "" }),
+        Op::Delete { at, folder, .. } => format!("delete {}{}", if *folder { "folder " } else { "" }, show(at)),
+        Op::Restore { at, .. } => format!("restore {}", show(at)),
+    }
+}
+
+/// `script` run over indexes alone (fast)
+pub fn run(script: &Script, cfg: &Config, tell: bool) -> Outcome {
+    run_on(script, cfg, |d| Box::new(Replica::new(d)), tell)
+}
+
+/// `script` run with each device's own files kept by `make`
+pub fn run_on(script: &Script, cfg: &Config, make: impl FnMut(u64) -> Box<dyn Files>, tell: bool) -> Outcome {
+    let mut w = World::new(script, make, tell);
+    let mut result = Ok(Vec::new());
+    for (i, step) in script.steps.iter().enumerate() {
+        w.at = i;
+        match w.step(*step) {
+            Ok(()) => {}
+            // looking for lost files only: the run goes on past the rest
+            Err(f) if cfg.only_loss && !f.kind.is_loss() => break,
+            Err(f) => {
+                result = Err(f);
+                break;
+            }
+        }
+    }
+    if result.is_ok() {
+        w.at = script.steps.len();
+        result = w.finish();
+        if cfg.only_loss && result.as_ref().is_err_and(|f| !f.kind.is_loss()) {
+            result = Ok(Vec::new());
+        }
+    }
+    w.cov.conflicts += result.as_ref().map_or(0, |f| f.iter().filter(|x| x.0.path.contains(" (conflict")).count() as u64);
+    let (failure, files) = match result {
+        Ok(files) => (None, files),
+        Err(f) => (Some(f), Vec::new()),
+    };
+    if let Some(f) = &failure {
+        let s = format!("FAILS ({:?}): {}", f.kind, f.detail);
+        w.say(|| s);
+    }
+    Outcome { failure, coverage: w.cov, story: w.story, seconds: w.now - T0, files }
+}

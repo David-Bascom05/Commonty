@@ -1,0 +1,45 @@
+# The storage simulator's long run: new seeds every night on GitHub's runners
+# (docs/design/storage-sim.md). A failure is filed as an issue with its seed
+# and smallest story; it is a real bug, never run again for a pass. Nothing
+# here runs on a pull request or a push.
+name: sim
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  nightly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      - name: Thirty minutes of new seeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p commonty-storage-sim --test nightly -- --ignored --nocapture 2>&1 | tee sim.log
+      - name: File the failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID at $GITHUB_SHA"
+            echo '```'
+            tail -c 30000 sim.log
+            echo '```'
+          } > issue.md
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Storage simulator: a nightly run failed ($(date -u +%F))" --body-file issue.md

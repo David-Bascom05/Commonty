@@ -1,0 +1,52 @@
+//! The long run: new seeds for SIM_MINUTES, all cores. Counts every kind of
+//! failure; fails, with the smallest story and its seed, on one that must
+//! not happen (the gate's list, docs/design/storage-sim.md).
+use commonty_storage_sim::{run_many, script, shrink, Config, Faults, Kind, OPS_PER_YEAR};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+#[test]
+#[ignore = "nightly"]
+fn nightly() {
+    let env = |k: &str, or: u64| std::env::var(k).ok().and_then(|s| s.parse().ok()).unwrap_or(or);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_secs());
+    let mut next = env("SIM_FROM", now << 24);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60 * env("SIM_MINUTES", 30));
+    let all = Config::default();
+    let appends = Config { devices: 1, space: false, renames: false, ..all };
+    let calm = Config { faults: Faults::NONE, ..appends };
+    type Never = fn(Kind) -> bool;
+    let cases: [(&str, Config, Never); 3] = [
+        ("every fault", all, |k| matches!(k, Kind::Disagree | Kind::Retention)),
+        ("one device, no renames", appends, |k| k == Kind::Lost),
+        ("one device, no renames, no faults", calm, |_| true),
+    ];
+    let mut ops = 0;
+    let mut seen = BTreeMap::new();
+    while std::time::Instant::now() < end {
+        for (name, cfg, never) in cases {
+            let tally = Mutex::new((0u64, BTreeMap::new(), None::<u64>));
+            run_many(next..next + 5000, &cfg, |seed, o| {
+                let mut t = tally.lock().unwrap_or_else(|e| e.into_inner());
+                t.0 += o.coverage.user_ops;
+                if let Some(f) = o.failure {
+                    *t.1.entry(format!("{name}: {:?}", f.kind)).or_insert(0u64) += 1;
+                    if never(f.kind) && t.2.is_none_or(|s| seed < s) {
+                        t.2 = Some(seed);
+                    }
+                }
+            });
+            let (n, kinds, bad) = tally.into_inner().unwrap_or_else(|e| e.into_inner());
+            ops += n;
+            for (k, v) in kinds {
+                *seen.entry(k).or_insert(0) += v;
+            }
+            if let Some(seed) = bad {
+                let (s, o) = shrink::shrink(&script::generate(seed, &cfg), &cfg).expect("it failed once");
+                panic!("{name}: SIM_SEED={seed}\n{}", shrink::story(&s, &o));
+            }
+        }
+        next += 5000;
+    }
+    println!("{:.0} years of traffic; failures seen: {seen:#?}", ops as f64 / OPS_PER_YEAR as f64);
+}
