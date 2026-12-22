@@ -16,6 +16,7 @@ pub const REQUIRED: &[&str] = &[
     ".github/workflows/app.yml",
     ".github/workflows/os.yml",
     ".github/workflows/proofs.yml",
+    ".github/workflows/deps.yml",
     ".github/workflows/storage.yml",
 ];
 
@@ -25,6 +26,7 @@ pub const FLOOR_CHECKS: &[&str] = &[
     "app-required",
     "os-required",
     "proofs-required",
+    "cargo-deny",
     "storage-required",
 ];
 
@@ -313,10 +315,10 @@ mod tests {
             tags: vec![json!({ "ref": "refs/tags/main-old" })],
             compared: json!({ "status": "ahead" }),
             runs: green(),
-            check_runs: (1..=4)
+            check_runs: (1..=5)
                 .map(|i| check(i * 10, "completed", Some("success")))
                 .chain(FLOOR_CHECKS.iter().zip(1..).map(|(n, i)| job(n, i * 10, "completed", Some("success"))))
-                .chain([job("tests", 40, "completed", Some("success"))])
+                .chain([job("tests", 50, "completed", Some("success"))])
                 .collect(),
         }
     }
@@ -332,7 +334,7 @@ mod tests {
         // skipped: this tree was never tested
         let mut f = facts();
         let at = f.check_runs.len() - 1;
-        f.check_runs[at] = job("tests", 40, "completed", Some("skipped"));
+        f.check_runs[at] = job("tests", 50, "completed", Some("skipped"));
         let e = judge(&f, REV).unwrap_err().to_string();
         assert!(e.contains("storage.yml tests: skipped"), "{e}");
         // never run at all
@@ -486,7 +488,7 @@ mod tests {
         let mut g = facts();
         g.protection = f.protection.clone();
         let at = g.check_runs.iter().position(|c| c["name"] == "storage-required").unwrap();
-        g.check_runs[at] = job("storage-required", 40, "completed", Some("failure"));
+        g.check_runs[at] = job("storage-required", 50, "completed", Some("failure"));
         assert!(judge(&g, REV).is_err());
     }
 
