@@ -932,7 +932,9 @@ Built:
 - Storage limit arithmetic, spares included, and shared organisations.
 - The users Worker (`core/accounts/worker`, `wrangler.toml` for
   `users.commonty.org`), built for Cloudflare: the log of names and ways in,
-  holds, the first invite by admin key, the join mailbox,
+  holds, the first invite by admin key, the join mailbox (1000 shared
+  places, a message gone after 15 minutes; one source address holds at most
+  32 of them, and a refusal says how long to wait),
   OPAQUE passwords with the guess lock, and the outbox of invite and
   new-way emails for the mail side (`core/accounts/NOTES.md`).
 - Clients check the whole log (`core/accounts/client`), and take the fleet's

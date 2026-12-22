@@ -1392,6 +1392,11 @@ async function watchHold(request, env) {
 export const ACCOUNT_KEPT = 30;
 const MOST_ACCOUNTS = 1024;
 const accountCaches = new WeakMap();
+// kept in order of writing: when full the oldest goes, never all of them
+export function keepIn(map, most, key, value) {
+  if (!map.delete(key) && map.size >= most) map.delete(map.keys().next().value);
+  map.set(key, value);
+}
 async function accountOf(env, account) {
   const kept = accountCaches.get(env) ?? new Map();
   accountCaches.set(env, kept);
@@ -1399,8 +1404,7 @@ async function accountOf(env, account) {
   const hit = kept.get(account);
   if (hit && t - hit.at < Number(env.ACCOUNT_KEPT ?? ACCOUNT_KEPT) * 1000) return hit.a;
   const a = await (await directory(env).fetch(`https://mail/internal/account?account=${account}`)).json();
-  if (kept.size >= MOST_ACCOUNTS) kept.clear();
-  kept.set(account, { at: t, a });
+  keepIn(kept, MOST_ACCOUNTS, account, { at: t, a });
   return a;
 }
 

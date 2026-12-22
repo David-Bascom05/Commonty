@@ -1416,10 +1416,22 @@ impl Engine {
                 *e = (*e).max(n.epoch);
             }
         }
-        // bounded: the oldest-numbered go first past 4096
-        while self.excluded.len() > 4096 {
-            let first = self.excluded.keys().next().cloned();
-            if let Some(k) = first { self.excluded.remove(&k); }
+        // bounded: past 4096 the lowest-numbered go first, but never a pinned
+        // box's, which the pin would then bring back. A box chooses its number,
+        // so nothing else is read from it
+        let over = self.excluded.len().saturating_sub(4096);
+        if over == 0 {
+            return;
+        }
+        let mut unpinned: Vec<(u64, String)> = self.excluded.keys()
+            .filter_map(|k| {
+                let (id, key) = k.split_once('/')?;
+                (!self.pinned.contains(key)).then(|| (id.parse().unwrap_or(0), k.clone()))
+            })
+            .collect();
+        unpinned.sort();
+        for (_, k) in unpinned.into_iter().take(over) {
+            self.excluded.remove(&k);
         }
     }
     /// Whether a box (by id or key) was ever taken out.

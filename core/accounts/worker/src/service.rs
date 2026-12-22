@@ -2359,6 +2359,11 @@ impl Service {
         now: u64,
         rng: &mut R,
     ) -> Reply {
+        if method == "PUT" && path.starts_with("/v1/mailbox/") {
+            if let Some(Err(wait)) = source.map(|s| self.limits.mailbox(s, now)) {
+                return Reply::wait(429, "too many messages from here; try again in a few minutes", wait);
+            }
+        }
         if method == "POST" && path == "/v1/password/login" {
             let name = serde_json::from_slice::<Value>(body)
                 .ok()

@@ -2578,3 +2578,12 @@ test('a chain from a checkpoint stands only on a root already trusted', async ()
   try { changed = decodeAccount(bytes); } catch { changed = null; }
   assert.equal(changed === null || (await accountCheck(changed, owner)) === null, true);
 });
+
+import { keepIn } from './worker.js';
+test('a full cache drops the oldest, never everything', () => {
+  const kept = new Map();
+  for (const k of ['a', 'b', 'c']) keepIn(kept, 3, k, k);
+  keepIn(kept, 3, 'a', 'again');
+  keepIn(kept, 3, 'd', 'd');
+  assert.deepEqual([...kept.keys()], ['c', 'a', 'd']);
+});

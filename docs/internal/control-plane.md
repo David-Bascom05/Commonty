@@ -19,7 +19,12 @@ Boxes enter it two ways:
   added later counts from the next request (`Deployment::pin`); one that does not
   read is passed over. A pin never moves an id to another key, and never brings
   back a box that was taken out (revoked, departed, banned): those are kept as
-  tombstones (`Engine::excluded`) after the node itself is forgotten.
+  tombstones (`Engine::excluded`) after the node itself is forgotten. Up to
+  4096 are kept; past that the lowest-numbered go first, but never one of a box
+  the deploy still pins (a forgotten one would let the pin put it back in
+  placement, with work, data and public sites pointed at it). A box chooses its
+  own number and a member can make exclusions by adding and removing boxes, so
+  neither the number nor the name says which is oldest.
 - **Joined**: a box shows a code on its console, a member's app claims it
   (`pair-claim`), and the box registers itself (`box-register`).
 

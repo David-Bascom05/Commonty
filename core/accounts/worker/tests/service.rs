@@ -3393,3 +3393,21 @@ fn a_full_mailbox_says_how_long_to_wait() {
     w.now += MAILBOX_SECS - 100;
     assert_eq!(w.call("PUT", &format!("/v1/mailbox/{}", "f".repeat(32)), None, b"x").status, 200);
 }
+
+// one address holds only so many of the mailbox's places, so it cannot keep
+// every new device from joining
+#[test]
+fn one_source_cannot_fill_the_join_mailbox() {
+    use commonty_accounts_worker::limits::MAILBOX_SOURCE;
+    let mut w = World::new();
+    let send = |w: &mut World, from: &str, i: u32| w.s.handle_from(Some(from), "PUT", &format!("/v1/mailbox/{i:032x}"), None, b"x", w.now, &mut OsRng);
+    for i in 0..MAILBOX_SOURCE {
+        assert_eq!(send(&mut w, "192.0.2.1", i).status, 200);
+    }
+    w.now += 100;
+    let r = send(&mut w, "192.0.2.1", 1000);
+    assert_eq!((r.status, r.retry_after), (429, Some(MAILBOX_SECS - 100)), "{}", r.body);
+    assert_eq!(send(&mut w, "192.0.2.2", 1001).status, 200, "another's device still joins");
+    w.now += MAILBOX_SECS - 100;
+    assert_eq!(send(&mut w, "192.0.2.1", 1002).status, 200);
+}
