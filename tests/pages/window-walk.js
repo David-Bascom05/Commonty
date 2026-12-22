@@ -16,6 +16,7 @@ srv.listen(0, async () => {
       if (cmd === 'status') return { setUp:true, unlocked:true, username:'david', account:{}, apps:['pages'], settings:{apps:{}}, organisations:false };
       if (cmd === 'pages') { const a = args.action; window.__sent.push(a);
         if (a.do==='open') return { tree: pagesData.tree, spaces: pagesData.spaces };
+        if (a.do==='edit') { for (const e of a.edits) if (e.do==='mark') { const bl = blocks[a.page].find(q=>q.id===e.block); bl.spans = e.on ? [{text:bl.text.slice(0,e.start),marks:[]},{text:bl.text.slice(e.start,e.end),marks:[e.key]},{text:bl.text.slice(e.end),marks:[]}].filter(s=>s.text) : undefined; } return {}; }
         if (a.do==='read') return { title: pagesData.tree.find(n=>n.id===a.page).title, blocks: blocks[a.page] };
         if (a.do==='prefs_read') return { resume:true };
         if (a.do==='search') return { hits: [{ id:'a', title:'Welcome', section:'private', snippet:'…hello…' }] };
@@ -30,7 +31,10 @@ srv.listen(0, async () => {
   await pg.waitForSelector('.pbody');
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages1.png' });
   // typing: markdown shortcut and enter
-  const t = pg.locator('.blk .txt').nth(1); await t.click(); await pg.keyboard.press('End'); await pg.keyboard.press('Enter'); await pg.keyboard.type('- item'); 
+  const t = pg.locator('.blk .txt').nth(1); await t.click(); await pg.keyboard.press('Home'); await pg.keyboard.press('Shift+End'); await pg.keyboard.press('Control+b'); await pg.waitForSelector('.blk .txt b');
+  if ((await pg.locator('.blk .txt b').textContent()) !== 'First line') { console.log('FAIL bold'); process.exitCode = 1; }
+  await pg.keyboard.press('Control+b'); await pg.waitForFunction(() => !document.querySelector('.blk .txt b'));
+  await t.click(); await pg.keyboard.press('End'); await pg.keyboard.press('Enter'); await pg.keyboard.type('- item'); 
   await pg.keyboard.press('Enter'); await pg.keyboard.type('/head'); await pg.waitForTimeout(100);
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages2.png' });
   await pg.keyboard.press('Enter'); await pg.keyboard.type('Big'); await pg.waitForTimeout(200);

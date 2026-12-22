@@ -525,6 +525,7 @@ crate::pages: impl Pages :: pub fn set_spaces(&mut self, spaces: Vec<(String, St
 crate::pages: impl Pages :: pub fn snapshots(&self) -> Result<Vec<(DocId, Vec<u8>)>, String>
 crate::pages: impl Record for Owners<'_>
 crate::pages: pub const KINDS: &[&str]
+crate::pages: pub const MARKS: &[&str]
 crate::pages: pub const MAX_TEXT: usize
 crate::pages: pub const PRIVATE: &str
 crate::pages: pub const ROOT: &str

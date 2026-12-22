@@ -584,6 +584,15 @@ impl Pages {
                 let (at, del, ins) = diff(&old, t);
                 d.splice(&b, at, del, &ins).map_err(err)?;
             }
+            Some("mark") => {
+                let key = s("key")?;
+                if !MARKS.contains(&key) { return Err("not a mark".into()); }
+                let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
+                if start > end { return Err("a range runs forward".into()); }
+                let b = self.real(id, s("block")?);
+                let on = e["on"].as_bool().unwrap_or(true);
+                self.page_doc(page)?.mark(&b, start, end, key, &json!(on)).map_err(err)?;
+            }
             Some("set_type") => {
                 let b = self.real(id, s("block")?);
                 let kind = s("type")?;
@@ -667,8 +676,17 @@ fn plain(b: &Block) -> String {
     b.text.iter().map(|s| s.text.as_str()).collect()
 }
 
+/// The marks the editor offers; the engine knows more (links, mentions) for later
+pub const MARKS: &[&str] = &["bold", "italic", "underline", "strike", "code"];
+
 fn block_json(b: &Block) -> Value {
     let mut v = json!({ "id": b.id, "type": b.kind, "text": plain(b) });
+    // the runs of text with the offered marks on them, when there are any
+    let spans: Vec<Value> = b.text.iter().map(|sp| json!({
+        "text": sp.text,
+        "marks": sp.marks.keys().filter(|k| MARKS.contains(&k.as_str())).collect::<Vec<_>>(),
+    })).collect();
+    if spans.iter().any(|s| !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
     v
 }
@@ -1001,6 +1019,25 @@ mod tests {
         assert!(tree.iter().filter(|n| n["parent"] == c.as_str()).count() == 0);
         assert!(tree.iter().any(|n| n["id"] == child.as_str()));
         assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["title"], "Trip");
+    }
+
+    #[test]
+    fn marks_go_on_and_off_and_survive_typing() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "hello world" }, { "do": "mark", "block": b, "start": 0, "end": 5, "key": "bold" }]));
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!(r["blocks"][0]["spans"], json!([{ "text": "hello", "marks": ["bold"] }, { "text": " world", "marks": [] }]));
+        // typing in the middle of the bold word stays bold; text after it does not become bold
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "helXlo world" }]));
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!(r["blocks"][0]["spans"][0], json!({ "text": "helXlo", "marks": ["bold"] }));
+        edit(&mut p, &page, json!([{ "do": "mark", "block": b, "start": 0, "end": 6, "key": "bold", "on": false }]));
+        assert!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0].get("spans").is_none());
+        for bad in [json!({ "do": "mark", "block": b, "start": 0, "end": 1, "key": "link" }), json!({ "do": "mark", "block": b, "start": 3, "end": 1, "key": "bold" }),
+            json!({ "do": "mark", "block": "nope", "start": 0, "end": 1, "key": "bold" })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad.clone()] })).is_err(), "{bad}");
+        }
     }
 
     #[test]

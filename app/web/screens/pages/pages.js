@@ -42,22 +42,24 @@ export function shortcut(text) {
 let queue = [];
 let flushing = false;
 let shown = null;
+async function flush() {
+  const batch = queue;
+  queue = [];
+  flushing = false;
+  // consecutive edits on one page go together, in the order made
+  const runs = [];
+  for (const { page, edit } of batch) {
+    if (runs.at(-1)?.page === page) runs.at(-1).edits.push(edit);
+    else runs.push({ page, edits: [edit] });
+  }
+  try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) { fail(e); }
+}
+
 function send(edit) {
   queue.push({ page: shown, edit });
   if (flushing) return;
   flushing = true;
-  requestAnimationFrame(async () => {
-    const batch = queue;
-    queue = [];
-    flushing = false;
-    // consecutive edits on one page go together, in the order made
-    const runs = [];
-    for (const { page, edit } of batch) {
-      if (runs.at(-1)?.page === page) runs.at(-1).edits.push(edit);
-      else runs.push({ page, edits: [edit] });
-    }
-    try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) { fail(e); }
-  });
+  requestAnimationFrame(flush);
 }
 
 // ---- databases: the table view ----
@@ -407,7 +409,8 @@ function blockEl(b, mirror, index, focusAt) {
   if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
   const text = el("div", { className: `txt ${b.type}`, contentEditable: "plaintext-only", spellcheck: true,
     role: "textbox", ariaLabel: KINDS.find((k) => k.type === b.type)?.label ?? "Text", ariaMultiline: "true",
-    dataset: { placeholder: b.type === "text" ? "Type / for commands" : "" }, textContent: b.text ?? "" });
+    dataset: { placeholder: b.type === "text" ? "Type / for commands" : "" } });
+  paintText(text, b);
   const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })
     : b.type === "number" ? el("span", { className: "mark", text: `${numberAt(mirror, index)}.`, ariaHidden: "true" })
       : b.type === "todo" ? el("input", { type: "checkbox", className: "tick", checked: Boolean(b.checked), ariaLabel: "Done",
@@ -417,6 +420,62 @@ function blockEl(b, mirror, index, focusAt) {
   text.addEventListener("input", () => onInput(b, text, mirror, row));
   text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
   return row;
+}
+
+// a block's text, its marked runs as elements (the mark's name a class)
+const MARK_TAGS = { bold: "b", italic: "i", underline: "u", strike: "s", code: "code" };
+function paintText(text, b) {
+  if (!b.spans) { text.textContent = b.text ?? ""; return; }
+  text.replaceChildren(...b.spans.map((sp) => {
+    let node = document.createTextNode(sp.text);
+    for (const m of sp.marks) { const w = document.createElement(MARK_TAGS[m] ?? "span"); w.append(node); node = w; }
+    return node;
+  }));
+}
+
+// where the selection is in a block's text, in UTF-16 units
+function selection(text) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !text.contains(sel.anchorNode) || !text.contains(sel.focusNode)) return null;
+  const r = sel.getRangeAt(0);
+  const upTo = (node, off) => { const x = document.createRange(); x.selectNodeContents(text); x.setEnd(node, off); return x.toString().length; };
+  return { start: upTo(r.startContainer, r.startOffset), end: upTo(r.endContainer, r.endOffset) };
+}
+
+// whether every character in start..end already carries `key`
+function covered(b, start, end, key) {
+  let at = 0;
+  for (const sp of b.spans ?? [{ text: b.text ?? "", marks: [] }]) {
+    const to = at + sp.text.length;
+    if (to > start && at < end && !sp.marks.includes(key)) return false;
+    at = to;
+  }
+  return end > start;
+}
+
+const MARK_KEYS = { b: "bold", i: "italic", u: "underline", e: "code" };
+
+// Ctrl or Cmd with B, I, U, E (code) or Shift+X (strike) on the selected text
+async function toggleMark(e, b, text, mirror) {
+  const key = e.shiftKey && e.key.toLowerCase() === "x" ? "strike" : e.shiftKey ? null : MARK_KEYS[e.key.toLowerCase()];
+  if (!key) return false;
+  e.preventDefault();
+  const sel = selection(text);
+  if (!sel || sel.start === sel.end) return true;
+  const refresh = async () => {
+    await flush();
+    try {
+      const data = await ask({ do: "read", page: shown });
+      for (const nb of data.blocks) { const mine = mirror.blocks.find((x) => x.id === nb.id); if (mine) mine.spans = nb.spans; }
+    } catch (err) { fail(err); }
+  };
+  // what the block carries now (typing since the last read may have changed it)
+  await refresh();
+  const on = !covered(b, sel.start, sel.end, key);
+  send({ do: "mark", block: b.id, start: sel.start, end: sel.end, key, on });
+  await refresh();
+  redrawBlocks(mirror, b.id, sel);
+  return true;
 }
 
 function numberAt(mirror, i) {
@@ -440,6 +499,7 @@ function onInput(b, text, mirror, row) {
     return;
   }
   b.text = value;
+  b.spans = undefined;
   send({ do: "set_text", block: b.id, text: value });
   if (b.type !== "code" && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else closeSlash();
@@ -456,6 +516,7 @@ function caret(text) {
 
 function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) { toggleMark(e, b, text, mirror); return; }
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -564,6 +625,16 @@ function pageView(page, data, spaces) {
     const t = body.querySelector(`[data-id="${CSS.escape(id)}"] .txt`);
     if (!t) return;
     t.focus();
+    if (where && typeof where === "object") {
+      const find = (n) => { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let left = n; for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.length) return [x, left]; left -= x.length; } return [t, t.childNodes.length]; };
+      const r = document.createRange();
+      r.setStart(...find(where.start));
+      r.setEnd(...find(where.end));
+      const s = getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      return;
+    }
     const r = document.createRange();
     r.selectNodeContents(t);
     const n = where === "end" ? t.textContent.length : where;
