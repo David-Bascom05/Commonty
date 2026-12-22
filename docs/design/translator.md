@@ -211,6 +211,26 @@ sentences each way, whole segments):
 
 It would take a model trained that way.
 
+### Getting a step to near real time
+
+A step here is about 0.4 s: the encoder about 140 ms and the decoder about
+175 ms on the window being spoken, and about 45 ms of new words. Gains below
+are estimates from those parts, not measurements.
+
+| Option | Expected step, of today's | Costs |
+| --- | --- | --- |
+| **Frozen rows:** keep a second's encoder rows once it has heard 1 to 2 s past them, and keep the decoder's cache up to there. Partial steps only; the segment's last step hears it all again | 0.4 to 0.6 | No training. Changes what partial steps hear |
+| The same, with the encoder fine-tuned to hear in chunks | 0.35 to 0.5 | A GPU, speech data and training code |
+| A smaller recogniser distilled from this one, for partial steps | 0.3 to 0.5 | As above, and a second model in memory |
+| Attention over 2 s for partial steps, all of it at the end | about 0.6 (measured by another run of this engine) | No training. More errors in partial steps |
+| 4-bit weights for the recogniser | 0.7 to 0.85, a re-run as much | More errors, to be measured |
+| Our own kernels for both halves | 0.5 to 0.85, a re-run as much | Work on each chip (the kernel work) |
+| A streaming model such as Nemotron 3.5, ported to ggml | under 0.25 | About 20% character errors on Mandarin by its card |
+
+Frozen rows come first: the largest gain that needs no training. If it costs
+too many errors, fine-tuning the encoder for it is the next step, and the same
+program serves both.
+
 ## Measured
 
 Linux, 4 virtual cores of a 2.1 GHz Xeon; development figures, not the
