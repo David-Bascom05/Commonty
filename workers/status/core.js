@@ -3,6 +3,7 @@
 // answer. The Worker (worker.js) does the asking and the keeping
 import { accept, meaning, typed, worse } from './beat.js';
 import { BEAT_SECS, GRACE_SECS, ORDER, SERVICES } from './types.js';
+import { COMMONTY, PARTS, ROWS } from './rows.js';
 
 export const DAY = 86400;
 export const DAYS = 90;
@@ -26,6 +27,7 @@ export const SOURCES = {
   network: ['storage', 'boxes'],
   computers: ['controller', 'boxes'],
   website: ['site'],
+  notifications: ['storage'],
   status: ['self'],
 };
 
@@ -50,7 +52,32 @@ function credit(state, name, to, column) {
     (days[day] ??= [0, 0, 0, 0])[column] += end - t;
     t = end;
   }
+  // a part of the Commonty row keeps its stretch until the row has counted it
+  if (PARTS.includes(name) && column !== 0 && to > s.credited) state.shared.spans.push([s.credited, to, column]);
   s.credited = Math.max(s.credited, to);
+}
+
+// The Commonty row's time: a moment is counted once however many parts were in
+// trouble, as the worst of them. Counted as far as every part has been
+const WORST = [2, 1, UNHEARD];
+function creditShared(state) {
+  const shared = state.shared;
+  const to = Math.min(...PARTS.map((name) => state.services[name].credited));
+  const cuts = [...new Set([shared.credited, to, ...shared.spans.flatMap(([a, b]) => [a, b])])]
+    .filter((t) => t >= shared.credited && t <= to).sort((a, b) => a - b);
+  const days = (state.days[COMMONTY] ??= {});
+  for (let i = 1; i < cuts.length; i += 1) {
+    const [from, end] = [cuts[i - 1], cuts[i]];
+    const column = WORST.find((c) => shared.spans.some(([a, b, k]) => k === c && a <= from && b >= end)) ?? 0;
+    for (let t = from; t < end;) {
+      const day = Math.floor(t / DAY);
+      const stop = Math.min(end, (day + 1) * DAY);
+      (days[day] ??= [0, 0, 0, 0])[column] += stop - t;
+      t = stop;
+    }
+  }
+  shared.credited = Math.max(shared.credited, to);
+  shared.spans = shared.spans.filter(([, b]) => b > shared.credited);
 }
 
 function trim(state, now) {
@@ -96,6 +123,7 @@ export function current(state, name, now, manual = []) {
 export function tick(state, answers, kept, now) {
   const gap = state.tick && !stands(state.tick, now);
   for (const name of ORDER) state.services[name] ??= born(now);
+  state.shared ??= { credited: now, spans: [] };
   if (gap) {
     // the collector was down: nobody was heard. Its own row is down for the
     // stretch; the others are "not heard", never working, and their clocks for
@@ -137,6 +165,7 @@ export function tick(state, answers, kept, now) {
     fresh.push(...history(kept.errors, name, is, now));
     note(kept.incidents, name, is, is.silent ? heard : (is.since ?? now), now);
   }
+  creditShared(state);
   trim(state, now);
   return fresh;
 }
@@ -207,22 +236,50 @@ export const words = (w) => (typeof w === 'string' && w.length <= 400 && !ADDRES
 
 // ---- the public answer: built field by field, so nothing else is in it
 
+function daysOf(state, name, today) {
+  const days = [];
+  for (let d = today - DAYS + 1; d <= today; d += 1) {
+    const t = state.days[name]?.[d];
+    days.push(t ? [t[0], t[1], t[2], t[3]] : null);
+  }
+  return days;
+}
+
+// each part of the Commonty row on its own, for the admins
+export function partViews(state, kept, now) {
+  const manual = kept.incidents.filter((i) => i.manual);
+  const today = Math.floor(now / DAY);
+  return PARTS.filter((name) => state.services[name]).map((name) => {
+    const { state: level, affected, since } = current(state, name, now, manual);
+    return { service: name, state: level, affected, since: level === 'working' ? null : since, days: daysOf(state, name, today) };
+  });
+}
+
 export function publicView(state, kept, now) {
   const listening = state.tick > 0 && stands(state.tick, now);
   const manual = kept.incidents.filter((i) => i.manual);
   const today = Math.floor(now / DAY);
-  const services = ORDER.map((name) => {
-    const s = state.services[name];
+  const stateOf = (name) => {
     let is = null;
-    if (s && listening) is = current(state, name, now, manual);
-    // our own silence is our own row's; nothing is said of the others
-    else if (s && name === 'status') is = { state: 'down', affected: ['listen'], since: state.tick };
-    const days = [];
-    for (let d = today - DAYS + 1; d <= today; d += 1) {
-      const t = state.days[name]?.[d];
-      days.push(t ? [t[0], t[1], t[2], t[3]] : null);
-    }
-    return { service: name, state: is?.state ?? null, affected: is?.affected ?? [], since: is && is.state !== 'working' ? is.since : null, days };
+    if (state.services[name] && listening) is = current(state, name, now, manual);
+    // our own silence is our own part's; nothing is said of the others
+    else if (state.services[name] && name === 'status') is = { state: 'down', affected: ['listen'], since: state.tick };
+    return { service: name, state: is?.state ?? null, affected: is?.affected ?? [], since: is && is.state !== 'working' ? is.since : null };
+  };
+  // the Commonty row is as bad as its worst part, and names the ones in trouble
+  const services = ROWS.map((id) => {
+    if (id !== COMMONTY) return { ...stateOf(id), days: daysOf(state, id, today) };
+    const parts = PARTS.map(stateOf);
+    const heard = parts.filter((p) => p.state !== null);
+    const troubled = heard.filter((p) => p.state !== 'working');
+    return {
+      service: id,
+      state: heard.length ? heard.reduce((worst, p) => worse(worst, p.state), 'working') : null,
+      affected: [],
+      since: troubled.length ? Math.min(...troubled.map((p) => p.since)) : null,
+      days: daysOf(state, id, today),
+      parts: troubled,
+    };
   });
   return {
     at: now,

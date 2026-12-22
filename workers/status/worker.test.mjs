@@ -9,7 +9,9 @@ import { ADMINS_CONTEXT, askMessage } from './admin.js';
 import { accept, Book, broadcaster } from './beat.js';
 import { current, DAY, empty, publicView, SOURCES, tick } from './core.js';
 import { local } from './local.mjs';
+import { COMMONTY, PARTS, ROWS } from './rows.js';
 import { ORDER, SERVICES } from './types.js';
+import * as page from '../../app/web/status/words.js';
 import { sentences } from '../../app/web/status/words.js';
 import worker, { ASK, forget } from './worker.js';
 
@@ -182,8 +184,9 @@ test('when the collector is down, only its own row is down; the others are not h
   // while the collector is not ticking, the public answer says no service works
   later(900);
   const view = publicView(w.state, w.kept, now());
-  assert.deepEqual(view.services.filter((s) => s.service !== 'status').map((s) => s.state), Array(9).fill(null));
-  assert.equal(view.services.find((s) => s.service === 'status').state, 'down');
+  assert.deepEqual(view.services.filter((s) => s.service !== COMMONTY).map((s) => s.state), Array(6).fill(null));
+  const [shared] = view.services;
+  assert.deepEqual([shared.service, shared.state, shared.parts.map((p) => p.service)], [COMMONTY, 'down', ['status']]);
 });
 
 test('days before a service was listened for are blank', () => {
@@ -193,6 +196,57 @@ test('days before a service was listened for are blank', () => {
   assert.equal(days.length, 90);
   assert.ok(days.slice(0, 89).every((d) => d === null));
   assert.equal(days[89][0], 240);
+});
+
+// ---- the one row for everything shared
+
+const rowOf = (w, id) => publicView(w.state, w.kept, now()).services.find((s) => s.service === id);
+const today = (w, id) => w.state.days[id]?.[Math.floor(now() / DAY)] ?? [0, 0, 0, 0];
+
+test('the rows are the apps, and Commonty first with everything shared', () => {
+  assert.deepEqual(ROWS, ['commonty', 'files', 'photos', 'movies', 'mail', 'git', 'computers']);
+  assert.deepEqual(PARTS, ['sign-in', 'network', 'website', 'notifications', 'status']);
+  assert.deepEqual([page.ROWS, page.PARTS], [ROWS, PARTS], 'the pages and the collector agree');
+});
+
+test('Commonty takes the worst of its parts, names them, and counts a moment once', () => {
+  const w = world();
+  w.beats(240);
+  const both = () => allWell((a) => {
+    a.users.beats = [beat('sign-in', [fail('sign-in')])];
+    a.site.beats = [beat('website', [{ error: { kind: 'slow', of: 'download' }, since: now() }])];
+    return a;
+  });
+  later(120);
+  w.run(both());
+  w.beats(600, both);
+  const row = rowOf(w, COMMONTY);
+  assert.equal(row.state, 'down');
+  assert.deepEqual(row.parts.flatMap((p) => sentences(p.service, p.state, p.affected)), ['Signing in is failing', 'Downloads and updates are slow']);
+  assert.deepEqual(today(w, COMMONTY), [360, 0, 600, 0], 'two parts in trouble, the time counted once');
+  assert.deepEqual(today(w, 'sign-in'), [360, 0, 600, 0]);
+  assert.deepEqual(today(w, 'website'), [360, 600, 0, 0]);
+  assert.deepEqual(w.kept.incidents.map((i) => i.service).sort(), ['sign-in', 'website'], 'an incident names the part');
+  // nothing is copied to an app whose own state does not say so
+  assert.deepEqual([rowOf(w, 'files').state, today(w, 'files')], ['working', [960, 0, 0, 0]]);
+});
+
+test('parts in trouble at different moments both count, and a silent part counts from its last beat', () => {
+  const w = world();
+  w.beats(240);
+  for (let i = 0; i < 4; i += 1) { later(120); w.run(without('site')); }
+  w.beats(240);
+  assert.deepEqual(today(w, COMMONTY), today(w, 'website'));
+  assert.equal(today(w, COMMONTY)[2], 600);
+});
+
+test('the collector being down counts against Commonty; the apps are not heard', () => {
+  const w = world();
+  w.beats(600);
+  later(3600);
+  w.run();
+  assert.deepEqual(today(w, COMMONTY), [600, 0, 3600, 0]);
+  assert.deepEqual(today(w, 'files'), [600, 0, 0, 3600]);
 });
 
 // ---- the service's own judging (core/status Book, the same rules)
@@ -295,7 +349,12 @@ function service() {
     s.restart();
     return JSON.parse((await call('/status.json'))[1]);
   };
-  const of = async (name) => (await view()).services.find((x) => x.service === name);
+  // an app's row, or a part of the Commonty row (absent there while it works)
+  const of = async (name) => {
+    const [shared, ...apps] = (await view()).services;
+    if (!PARTS.includes(name)) return apps.find((x) => x.service === name);
+    return shared.parts.find((x) => x.service === name) ?? { state: 'working' };
+  };
   return { s, call, tick, check, order, view, of, device, mail, silent, asked };
 }
 
@@ -303,7 +362,10 @@ test('a tick asks every source over its binding and the answer shows every servi
   const t = service();
   await t.tick();
   assert.deepEqual([...new Set(t.asked)].sort(), Object.keys(ASK).sort());
-  assert.deepEqual((await t.view()).services.map((s) => s.state), Array(10).fill('working'));
+  const { services } = await t.view();
+  assert.deepEqual(services.map((s) => s.service), ROWS);
+  assert.deepEqual(services.map((s) => s.state), Array(7).fill('working'));
+  assert.deepEqual(services[0].parts, []);
 });
 
 test('a forged, foreign, replayed or skewed outside report is refused; a good one only adds trouble', async () => {
@@ -354,7 +416,9 @@ test('the error history is for an admin\'s device alone; an unknown error is mai
   const ask = (key, at = now()) => t.call('/api/errors', { device: key.hex, at, sig: key.sign(askMessage('status', key.hex, at), 'hex') });
   assert.equal((await ask(ed()))[0], 403, 'not an admin');
   const at = now();
-  assert.equal((await ask(t.device, at))[0], 200);
+  const [status, text] = await ask(t.device, at);
+  assert.equal(status, 200);
+  assert.deepEqual(JSON.parse(text).parts.map((p) => p.service), PARTS, 'each part on its own');
   assert.equal((await ask(t.device, at))[0], 403, 'replayed');
   assert.equal((await ask(t.device, now() - 700))[0], 403);
 });
@@ -367,7 +431,7 @@ test('no public response says anything of boxes', async () => {
   t.silent.add('boxes');
   for (let i = 0; i < 4; i += 1) { later(120); await t.tick(); }
   await t.order({ action: 'planned', from: now(), to: now() + 3600, words: 'Planned work tonight.' });
-  const allowed = new Set(['at', 'heard', 'services', 'service', 'state', 'affected', 'since', 'days', 'incidents', 'id', 'start', 'end', 'words', 'notices', 'from', 'to']);
+  const allowed = new Set(['at', 'heard', 'services', 'service', 'state', 'affected', 'since', 'days', 'parts', 'incidents', 'id', 'start', 'end', 'words', 'notices', 'from', 'to']);
   const walk = (v) => {
     if (Array.isArray(v)) return v.forEach(walk);
     if (v && typeof v === 'object') return Object.entries(v).forEach(([k, x]) => { assert.ok(allowed.has(k), `public field ${k}`); walk(x); });

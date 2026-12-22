@@ -544,6 +544,7 @@ in
         cp ${../workers/status/beat.js} status/beat.js
         cp ${../workers/status/types.js} status/types.js
         cp ${../workers/status/core.js} status/core.js
+        cp ${../workers/status/rows.js} status/rows.js
         cp ${../workers/status/worker.js} status/worker.js
         cp ${../workers/status/admin.js} status/admin.js
         cp ${../workers/status/local.mjs} status/local.mjs

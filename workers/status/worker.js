@@ -9,7 +9,7 @@
 // base64), USERS_KEY (the users Worker's names key).
 import { signedByAdmin } from '../unlock/worker.js';
 import { KEPT } from './beat.js';
-import { empty, outside, outsideChecks, publicView, SOURCES, tick, words } from './core.js';
+import { empty, outside, outsideChecks, partViews, publicView, SOURCES, tick, words } from './core.js';
 import { adminDevice } from './admin.js';
 import { ORDER, SERVICES } from './types.js';
 
@@ -208,7 +208,8 @@ export class Status {
   // for an admin's device: each error with its times
   async errors(body) {
     if (!(await adminDevice(this.env, this.storage, 'status', body))) return text(403, 'not an admin\'s device');
-    return json({ errors: (await this.load()).errors });
+    const kept = await this.load();
+    return json({ errors: kept.errors, parts: partViews(kept.state, kept, now()), at: now() });
   }
 }
 

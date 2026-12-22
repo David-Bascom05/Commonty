@@ -3144,15 +3144,17 @@ const object = (space, name) => space.get(space.idFromName(name));
 
 // the app network's relay, as this isolate sees it
 const relayBook = new Book('network');
+const notifyBook = new Book('notifications');
 const publishers = new WeakMap();
 
 // files, photos (the object's) and the app network (the relay's): each one's
 // beat; a part that cannot answer is left out, which counts against it
 function statusOf(env) {
   if (!publishers.has(env)) {
-    publishers.set(env, broadcaster({ network: relayBook }, async () => {
+    publishers.set(env, broadcaster({ network: relayBook, notifications: notifyBook }, async () => {
       const ok = await object(env.MAILBOX, 'status').fetch('https://mailbox/internal/alive').then((r) => r.ok, () => false);
-      return { network: ok ? [] : [{ kind: 'own', of: 'database-unreachable' }] };
+      const errors = ok ? [] : [{ kind: 'own', of: 'database-unreachable' }];
+      return { network: errors, notifications: errors };
     }));
   }
   return publishers.get(env);
@@ -3203,7 +3205,8 @@ export default {
         } catch {
           return text(400, 'not json');
         }
-        return path === '/feed/wake' ? wakes(body, env) : pushHandle(body, env);
+        return await observed([[notifyBook, 'deliver']], () => (path === '/feed/wake' ? wakes(body, env) : pushHandle(body, env)),
+          now, (a) => a.status === 500);
       }
       if (path.startsWith('/relay/send/')) {
         const box = path.slice('/relay/send/'.length);

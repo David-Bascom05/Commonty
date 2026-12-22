@@ -7,7 +7,7 @@ issues; the page is built from that, and outside checks confirm it.
 
 | Page | Who | Shows | From |
 |---|---|---|---|
-| status.commonty.org | anyone | each service, 90 days, past incidents | the status Worker |
+| status.commonty.org | anyone | Commonty and each app, 90 days, past incidents | the status Worker |
 | the app, Settings, Status | members | the same, and **Your things** | the status Worker; the member's own lists |
 | the app, Settings, Admin | admins | each box, what is wrong, its history | the alerts Worker, from the reports boxes already send |
 
@@ -16,6 +16,21 @@ A clickable mockup with made-up data, drawn by the pages' own code:
 `python3 -m http.server`, then open
 <http://localhost:8000/docs/design/uptime/mockup.html>.
 
+## One row for what is shared
+
+David, 2026-12-22. An app people open has its own row, from the day it ships:
+Files, Photos, Movies, Mail, Git, Computers and games. Everything they share is
+a part of the one row **Commonty**, listed first: sign-in, the app network, the
+website with downloads and updates, notifications, and the status page's own
+collector. Which a service is, is its `group`, set once in `core/status`.
+
+Each part keeps its own type, state, errors and history. The row is as bad as
+its worst part and says which in plain words ("Signing in is failing"), and an
+incident names the part. Its time counts a moment once however many parts were
+in trouble. A shared part's trouble shows on an app's row only if that app's
+own state says so; nothing is copied across. Admins see each part on its own.
+The collector being down is Commonty down; the other rows are hatched.
+
 ## The type
 
 Defined once, in `core/status` (Rust). The Rust services use it, and
@@ -23,7 +38,8 @@ Defined once, in `core/status` (Rust). The Rust services use it, and
 from it (a test holds the committed file to it).
 
 - **Service**: `sign-in`, `files`, `photos`, `movies`, `mail`, `git`,
-  `network`, `computers`, `website`, `status` (the status page itself).
+  `network`, `computers`, `website`, `notifications`, `status` (the status
+  page itself).
 - **State**: `Working`, `Slow`, `Down`. There is no "no data".
 - **Operations**: an enum per service (Files: upload, download).
 - **Errors**: an enum per service. Each error is given, in one place, its state,
@@ -71,6 +87,7 @@ would show how much a service is used.
 | Git | controller | its state loads; it serves a small public repository's refs |
 | App network | storage Worker (wake and relay), and the boxes | as above; boxes reach each other |
 | Computers and games | controller, and the boxes | controller state loads; a box whose compute service has not failed |
+| Notifications | storage Worker (wake and push) | as the network's: its objects keep what they are given |
 | Website and downloads | site Worker | its page is served and the release index is read and checked |
 | Status page | the status Worker | it took its own last beat on time |
 
@@ -97,8 +114,8 @@ row make it slow). Its results are signed with its own key (`PROBES`).
 ## When the collector itself is down
 
 If the status Worker's own last tick was too long ago, it could not have heard
-anyone. That stretch is **downtime of the status page**, on its own row. For
-every other service the stretch is **not heard**: hatched in its bar, left out
+anyone. That stretch is **downtime of the status page**, a part of Commonty. For
+every app's row the stretch is **not heard**: hatched in its bar, left out
 of its percentage on both sides, and never counted as working. Their clocks for
 silence start again when the collector does. While the public answer itself is
 stale, the page says "Not heard since" for each, never "Working".

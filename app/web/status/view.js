@@ -1,8 +1,8 @@
 // The status rows and incidents, as the public page, the app and the mockup
 // draw them (docs/design/uptime.md). Everything is set as text; nothing from
 // an answer is ever markup
-import { ORDER, SERVICES } from './types.js';
-import { sentences, STATE_WORDS } from './words.js';
+import { SERVICES } from './types.js';
+import { COMMONTY, ROWS, rowName, sentences, STATE_WORDS } from './words.js';
 
 const DAY = 86400;
 
@@ -25,8 +25,11 @@ export function read(v) {
   const time = (t) => t === null || (Number.isSafeInteger(t) && t >= 0);
   const known = (service, ops) => Object.hasOwn(SERVICES, service) && Array.isArray(ops) && ops.every((o) => Object.hasOwn(SERVICES[service].ops, o));
   const text = (w) => typeof w === 'string' && w.length <= 400;
+  const row = (s) => (s.service === COMMONTY
+    ? Array.isArray(s.parts) && s.parts.every((p) => known(p.service, p.affected) && state(p.state))
+    : Object.hasOwn(SERVICES, s.service) && known(s.service, s.affected));
   const good = v && Number.isSafeInteger(v.at) && time(v.heard) && Array.isArray(v.services) && Array.isArray(v.incidents) && Array.isArray(v.notices) &&
-    v.services.every((s) => known(s.service, s.affected) && state(s.state) && time(s.since) && Array.isArray(s.days) && s.days.length <= 90 &&
+    v.services.every((s) => row(s) && state(s.state) && time(s.since) && Array.isArray(s.days) && s.days.length <= 90 &&
       s.days.every((d) => d === null || (Array.isArray(d) && d.length === 4 && d.every((n) => Number.isFinite(n) && n >= 0)))) &&
     v.incidents.every((i) => known(i.service, i.affected) && state(i.state) && time(i.start) && time(i.end) && text(i.words)) &&
     v.notices.every((n) => time(n.from) && time(n.to) && text(n.words));
@@ -37,16 +40,24 @@ const list = (names) => (names.length < 3 ? names.join(' and ') : `${names.slice
 
 // the current state first, in plain words
 export function headline(v) {
-  const rows = v.services.filter((s) => s.service !== 'status');
+  const rows = v.services;
   if (rows.some((s) => s.state === null)) return { tone: 'down', words: 'We can’t hear our services right now' };
-  const names = (state) => rows.filter((s) => s.state === state).map((s) => SERVICES[s.service].name);
+  const names = (state) => rows.filter((s) => s.state === state).map((s) => rowName(s.service));
   const [down, slow] = [names('down'), names('slow')];
+  // only something shared is in trouble: say which
+  const bad = rows.filter((s) => s.state !== 'working');
+  if (bad.length === 1 && bad[0].service === COMMONTY) return { tone: bad[0].state, words: said(bad[0])[0] };
   if (down.length > 3) return { tone: 'down', words: 'Several things are down' };
   if (down.length) return { tone: 'down', words: `${list(down)} ${down.length > 1 ? 'are' : 'is'} down` };
   if (slow.length > 3) return { tone: 'slow', words: 'Several things are slow' };
   if (slow.length) return { tone: 'slow', words: `${list(slow)} ${slow.length > 1 ? 'are' : 'is'} slow` };
   return { tone: 'working', words: 'Everything is working' };
 }
+
+// what a row says is wrong: the Commonty row, which parts
+export const said = (row) => (row.service === COMMONTY
+  ? row.parts.flatMap((p) => sentences(p.service, p.state, p.affected))
+  : sentences(row.service, row.state, row.affected));
 
 export const date = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 export const clock = (t) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
@@ -88,15 +99,15 @@ export function pill(state) {
 }
 
 export function serviceRows(v) {
-  const rows = [...v.services].sort((a, b) => ORDER.indexOf(a.service) - ORDER.indexOf(b.service));
+  const order = (id) => (ROWS.includes(id) ? ROWS.indexOf(id) : ROWS.length);
+  const rows = [...v.services].sort((a, b) => order(a.service) - order(b.service));
   return h('ul', { class: 'st-rows' }, ...rows.map((row) => {
     const pct = share(row.days);
-    const said = row.state === null ? [`Not heard since ${v.heard ? clock(v.heard) : 'we started'}`]
-      : sentences(row.service, row.state, row.affected);
-    const since = row.since !== null && said.length ? ` since ${clock(row.since)}` : '';
+    const words = row.state === null ? [`Not heard since ${v.heard ? clock(v.heard) : 'we started'}`] : said(row);
+    const since = row.since !== null && words.length ? ` since ${clock(row.since)}` : '';
     return h('li', { class: 'st-row', 'data-service': row.service },
-      h('div', { class: 'st-line' }, h('h3', { text: SERVICES[row.service].name }), pill(row.state)),
-      said.length ? h('p', { class: 'st-said', text: `${said.join('. ')}${since}` }) : null,
+      h('div', { class: 'st-line' }, h('h3', { text: row.service === COMMONTY ? 'Commonty' : SERVICES[row.service].name }), pill(row.state)),
+      words.length ? h('p', { class: 'st-said', text: `${words.join('. ')}${since}` }) : null,
       bar(row, v.at),
       h('div', { class: 'st-ends' }, h('span', { text: '90 days ago' }), h('span', { text: pct === null ? '' : `${pct}%` }), h('span', { text: 'Today' })));
   }));

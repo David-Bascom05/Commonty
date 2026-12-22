@@ -2596,7 +2596,7 @@ async function statusBeats(env) {
 
 test('files, photos and the network say they work, and nothing else', async () => {
   const { env } = await service();
-  assert.deepEqual(await statusBeats(env), { files: [], photos: [], network: [] });
+  assert.deepEqual(await statusBeats(env), { files: [], photos: [], network: [], notifications: [] });
 });
 
 test('a store that will not write makes each of them say so', async () => {
@@ -2605,7 +2605,7 @@ test('a store that will not write makes each of them say so', async () => {
   env.STORAGE.get('fleet').kept.set = no;
   env.MAILBOX.get('status').kept.set = no;
   const gone = [{ kind: 'own', of: 'database-unreachable' }];
-  assert.deepEqual(await statusBeats(env), { files: gone, photos: gone, network: gone });
+  assert.deepEqual(await statusBeats(env), { files: gone, photos: gone, network: gone, notifications: gone });
 });
 
 test('requests that fault count, and right refusals do not', async () => {

@@ -43,9 +43,18 @@ pub trait Kinds: 'static {
     fn meaning(own: Self::Own) -> (Level, &'static [Self::Op]);
 }
 
+/// What the pages show a service as. An app people open has its own row, from
+/// the day it ships; everything they share is a part of the one row "Commonty"
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Group {
+    Commonty,
+    Own,
+}
+
 macro_rules! services {
     ($(
-        $svc:ident($module:ident) $name:literal {
+        $svc:ident($module:ident) $name:literal $group:ident {
             ops { $($op:ident $noun:literal $plural:literal),+ }
             errors { $($err:ident => $level:ident [$($eop:ident),+]),* }
         }
@@ -56,6 +65,10 @@ macro_rules! services {
 
         impl Service {
             pub const ALL: &'static [Service] = &[$(Service::$svc),+];
+            /// the row it is shown in: set here and nowhere else
+            pub fn group(self) -> Group {
+                match self { $(Service::$svc => Group::$group),+ }
+            }
             pub fn name(self) -> &'static str {
                 match self { $(Service::$svc => $name),+ }
             }
@@ -93,14 +106,14 @@ macro_rules! services {
 }
 
 services! {
-    SignIn(sign_in) "Sign-in" {
-        ops { SignIn "Sign-ins" "are", AccountChanges "Account changes" "are" }
+    SignIn(sign_in) "Sign-in" Commonty {
+        ops { SignIn "Signing in" "is", AccountChanges "Account changes" "are" }
         errors {
             DatabaseUnreachable => Down [SignIn, AccountChanges],
             SigningFailed => Down [SignIn, AccountChanges]
         }
     }
-    Files(files) "Files" {
+    Files(files) "Files" Own {
         ops { Upload "Uploads" "are", Download "Downloads" "are" }
         errors {
             DatabaseUnreachable => Down [Upload, Download],
@@ -110,7 +123,7 @@ services! {
             BoxesDisputed => Slow [Upload, Download]
         }
     }
-    Photos(photos) "Photos" {
+    Photos(photos) "Photos" Own {
         ops { Upload "Uploads" "are", View "Viewing photos" "is" }
         errors {
             DatabaseUnreachable => Down [Upload, View],
@@ -120,7 +133,7 @@ services! {
             BoxesDisputed => Slow [Upload, View]
         }
     }
-    Movies(movies) "Movies" {
+    Movies(movies) "Movies" Own {
         ops { Play "Playing films" "is", Download "Film downloads" "are" }
         errors {
             FilmServiceStopped => Down [Play],
@@ -129,19 +142,19 @@ services! {
             BoxesDisputed => Slow [Play, Download]
         }
     }
-    Mail(mail) "Mail" {
+    Mail(mail) "Mail" Own {
         ops { Send "Sending mail" "is", Receive "Receiving mail" "is" }
         errors {
             DatabaseUnreachable => Down [Send, Receive]
         }
     }
-    Git(git) "Git" {
+    Git(git) "Git" Own {
         ops { Fetch "Fetching code" "is", Push "Pushing code" "is" }
         errors {
             DatabaseUnreachable => Down [Fetch, Push]
         }
     }
-    Network(network) "App network" {
+    Network(network) "App network" Commonty {
         ops { Connect "Connecting your devices" "is" }
         errors {
             DatabaseUnreachable => Down [Connect],
@@ -149,7 +162,7 @@ services! {
             BoxesDisputed => Slow [Connect]
         }
     }
-    Computers(computers) "Computers and games" {
+    Computers(computers) "Computers and games" Own {
         ops { Start "Starting computers and game servers" "is", Connect "Reaching computers and game servers" "is" }
         errors {
             DatabaseUnreachable => Down [Start],
@@ -158,14 +171,18 @@ services! {
             BoxesDisputed => Slow [Connect]
         }
     }
-    Website(website) "Website and downloads" {
-        ops { Pages "The website" "is", Download "App downloads" "are" }
+    Website(website) "Website and downloads" Commonty {
+        ops { Pages "The website" "is", Download "Downloads and updates" "are" }
         errors {
             PageMissing => Down [Pages],
             ReleaseIndexUnreachable => Down [Download]
         }
     }
-    Status(status) "Status page" {
+    Notifications(notifications) "Notifications" Commonty {
+        ops { Deliver "Notifications" "are" }
+        errors { DatabaseUnreachable => Down [Deliver] }
+    }
+    Status(status) "Status page" Commonty {
         ops { Listen "Status updates" "are" }
         errors { CollectorStopped => Down [Listen] }
     }
@@ -186,6 +203,7 @@ macro_rules! with_service {
             $crate::Service::Network => { type $k = $crate::network::Svc; $body }
             $crate::Service::Computers => { type $k = $crate::computers::Svc; $body }
             $crate::Service::Website => { type $k = $crate::website::Svc; $body }
+            $crate::Service::Notifications => { type $k = $crate::notifications::Svc; $body }
             $crate::Service::Status => { type $k = $crate::status::Svc; $body }
         }
     };

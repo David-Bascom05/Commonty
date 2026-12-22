@@ -16,6 +16,7 @@ export const ORDER = [
   "network",
   "computers",
   "website",
+  "notifications",
   "status"
 ];
 export const SERVICES = {
@@ -47,6 +48,7 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "own",
     "name": "Computers and games",
     "ops": {
       "connect": [
@@ -96,6 +98,7 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "own",
     "name": "Files",
     "ops": {
       "download": [
@@ -118,6 +121,7 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "own",
     "name": "Git",
     "ops": {
       "fetch": [
@@ -140,6 +144,7 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "own",
     "name": "Mail",
     "ops": {
       "receive": [
@@ -182,6 +187,7 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "own",
     "name": "Movies",
     "ops": {
       "download": [
@@ -215,11 +221,30 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "commonty",
     "name": "App network",
     "ops": {
       "connect": [
         "Connecting your devices",
         "is"
+      ]
+    }
+  },
+  "notifications": {
+    "errors": {
+      "database-unreachable": {
+        "ops": [
+          "deliver"
+        ],
+        "state": "down"
+      }
+    },
+    "group": "commonty",
+    "name": "Notifications",
+    "ops": {
+      "deliver": [
+        "Notifications",
+        "are"
       ]
     }
   },
@@ -260,6 +285,7 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "own",
     "name": "Photos",
     "ops": {
       "upload": [
@@ -289,6 +315,7 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "commonty",
     "name": "Sign-in",
     "ops": {
       "account-changes": [
@@ -296,8 +323,8 @@ export const SERVICES = {
         "are"
       ],
       "sign-in": [
-        "Sign-ins",
-        "are"
+        "Signing in",
+        "is"
       ]
     }
   },
@@ -310,6 +337,7 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "commonty",
     "name": "Status page",
     "ops": {
       "listen": [
@@ -333,10 +361,11 @@ export const SERVICES = {
         "state": "down"
       }
     },
+    "group": "commonty",
     "name": "Website and downloads",
     "ops": {
       "download": [
-        "App downloads",
+        "Downloads and updates",
         "are"
       ],
       "pages": [

@@ -100,3 +100,10 @@ fn a_beat_stands_for_the_interval_and_the_grace() {
     assert!(standing(1000, 1000 + BEAT_SECS + GRACE_SECS));
     assert!(!standing(1000, 1001 + BEAT_SECS + GRACE_SECS));
 }
+
+#[test]
+fn what_is_shared_is_in_the_one_row_and_apps_have_their_own() {
+    let own: Vec<Service> = Service::ALL.iter().copied().filter(|s| s.group() == Group::Own).collect();
+    use Service::*;
+    assert_eq!(own, [Files, Photos, Movies, Mail, Git, Computers]);
+}

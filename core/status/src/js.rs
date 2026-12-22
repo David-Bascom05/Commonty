@@ -26,7 +26,7 @@ fn one<K: Kinds>() -> (String, Value) {
         })
         .collect();
     let key = tag(&K::SERVICE).as_str().unwrap_or_default().to_string();
-    (key, json!({ "name": K::SERVICE.name(), "ops": ops, "errors": errors }))
+    (key, json!({ "name": K::SERVICE.name(), "group": tag(&K::SERVICE.group()), "ops": ops, "errors": errors }))
 }
 
 pub fn js() -> String {

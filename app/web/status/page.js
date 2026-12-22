@@ -27,8 +27,9 @@ export function statusPage(view, { things = [], alerts = {}, change = () => {}, 
     ...(view ? [h('h2', { class: 'st-h', text: 'Past incidents' }), incidentList(view)] : []));
 }
 
-export function healthPage({ boxes = [], errors = [] }) {
+export function healthPage({ boxes = [], errors = [], parts = [], at = 0 }) {
   return h('div', { class: 'st' },
+    h('h2', { class: 'st-h', text: 'Parts of Commonty' }), serviceRows({ at, heard: at, services: parts }),
     h('h2', { class: 'st-h', text: 'Boxes' }), boxRows(boxes),
     h('h2', { class: 'st-h', text: 'Service errors' }), errorRows(errors));
 }

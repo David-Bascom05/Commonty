@@ -3,32 +3,39 @@ import '../../../app/web/kit/row.js';
 import '../../../app/web/kit/toggle.js';
 import { h, headline, incidentList, METHOD, notices, serviceRows } from '../../../app/web/status/view.js';
 import { healthPage, statusPage } from '../../../app/web/status/page.js';
-import { ORDER, SERVICES } from '../../../app/web/status/types.js';
+import { COMMONTY, PARTS, ROWS } from '../../../app/web/status/words.js';
 
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
 const today = Math.floor(now / DAY);
 const born = { movies: 40, computers: 62 };
-const troubles = { files: { 71: [0, 1500] }, photos: { 71: [0, 1500] }, mail: { 22: [5400, 0] }, git: { 9: [0, 600] }, network: { 55: [2400, 0] }, status: { 33: [0, 900] } };
+const troubles = { files: { 71: [0, 1500] }, photos: { 71: [0, 1500] }, mail: { 22: [5400, 0] }, git: { 9: [0, 600] }, network: { 55: [2400, 0] }, 'sign-in': { 55: [2400, 0] }, status: { 33: [0, 900] }, commonty: { 33: [0, 900], 55: [2400, 0] } };
 
 function days(service) {
   return Array.from({ length: 90 }, (_, i) => {
     if (i < 90 - (born[service] ?? 90)) return null;
     const [slow, down] = troubles[service]?.[i] ?? [0, 0];
-    const unheard = service !== 'status' && i === 33 ? 900 : 0;
+    const unheard = service !== 'status' && service !== COMMONTY && i === 33 ? 900 : 0;
     return [DAY - slow - down - unheard, slow, down, unheard];
   });
 }
 
 function view(kind) {
-  const bad = kind === 'trouble' ? { files: ['down', ['upload']], photos: ['down', ['upload']], mail: ['slow', ['send']] } : {};
-  const services = ORDER.map((service) => {
+  const bad = kind === 'trouble' ? { files: ['down', ['upload']], photos: ['down', ['upload']], mail: ['slow', ['send']], 'sign-in': ['down', ['sign-in']], website: ['slow', ['download']] } : {};
+  const stopped = kind === 'silent';
+  const part = (service) => {
     const [state, affected] = bad[service] ?? ['working', []];
-    const row = { service, state: kind === 'silent' && service !== 'status' ? null : state, affected, since: bad[service] ? now - 1260 : null, days: days(service) };
-    if (kind === 'silent' && service === 'status') Object.assign(row, { state: 'down', affected: Object.keys(SERVICES.status.ops), since: now - 900 });
-    return row;
+    if (stopped && service === 'status') return { service, state: 'down', affected: ['listen'], since: now - 900 };
+    return { service, state: stopped ? null : state, affected, since: bad[service] ? now - 1260 : null };
+  };
+  const services = ROWS.map((id) => {
+    if (id !== COMMONTY) return { ...part(id), days: days(id) };
+    const parts = PARTS.map(part).filter((p) => p.state !== null && p.state !== 'working');
+    const state = parts.some((p) => p.state === 'down') ? 'down' : parts.length ? 'slow' : 'working';
+    return { service: id, state, affected: [], since: parts.length ? Math.min(...parts.map((p) => p.since)) : null, days: days(id), parts };
   });
   const past = [
+    { id: 4, service: 'sign-in', state: 'slow', affected: ['sign-in'], start: now - 35 * DAY, end: now - 35 * DAY + 2400, words: '' },
     { id: 3, service: 'files', state: 'down', affected: ['upload'], start: now - 19 * DAY, end: now - 19 * DAY + 1500, words: 'A disk filled up. Nothing was lost.' },
     { id: 2, service: 'mail', state: 'slow', affected: ['send'], start: now - 68 * DAY, end: now - 68 * DAY + 5400, words: '' },
   ];
@@ -43,6 +50,10 @@ const things = (kind) => [
 ];
 
 const health = (kind) => ({
+  at: now,
+  parts: PARTS.map((service) => ({ service, state: kind === 'trouble' && service === 'sign-in' ? 'down' : kind === 'trouble' && service === 'website' ? 'slow' : 'working',
+    affected: kind === 'trouble' && service === 'sign-in' ? ['sign-in'] : kind === 'trouble' && service === 'website' ? ['download'] : [],
+    since: kind === 'trouble' && (service === 'sign-in' || service === 'website') ? now - 1260 : null, days: days(service) })),
   boxes: [
     { box: 'kitchen', silent: false, lastReport: now - 240, open: {}, errors: [], history: [{ at: now - 3 * DAY, text: 'disk warning cleared' }] },
     { box: 'attic', silent: false, lastReport: now - 500, open: kind === 'good' ? {} : { disk: '96% full' }, errors: kind === 'good' ? [] : [{ service: 'files', error: { kind: 'own', of: 'storage-full' }, since: now - 1260 }], history: [{ at: now - 1260, text: 'disk: 96% full' }] },
