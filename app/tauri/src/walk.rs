@@ -1742,14 +1742,15 @@ fn total() -> usize {
 #[cfg(not(target_os = "android"))]
 const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
 
-// the window at `w`×`h`, then, once the page has that width and has had a
-// moment to lay itself out again, its layout check (walk_layout.js)
+// the window at `w`×`h`, then, once the page has that width and has laid
+// itself out again, its layout check (walk_layout.js)
 fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
     let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
     let size = format!("{w}x{h}");
+    let check = std::env::var_os("WALK_SETTLE_CHECK").is_some();
     let ask = |look: bool| {
         *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
+        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look}, {check})"));
         let start = std::time::Instant::now();
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
         while seen.is_none() && start.elapsed() < STEP_MOST {
@@ -1771,7 +1772,6 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
         std::thread::sleep(Duration::from_millis(50));
     }
     if look {
-        std::thread::sleep(Duration::from_millis(150));
         ask(true);
         shot(&format!("{step}@{size}"));
     }
