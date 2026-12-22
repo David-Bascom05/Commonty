@@ -15,11 +15,15 @@ import subprocess
 import sys
 import tomllib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from linux_only import change_is_linux_only  # noqa: E402
+
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh",
-          ".github/actions/cargo-cache", ".github/tests/test_cache.py"]
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/linux_only.py",
+          ".github/tests/test_linux_only.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py", ".github/macos",
+          ".github/tests/test_macos.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
@@ -174,18 +178,27 @@ def has_system_code(d, read_tree):
     return any(DESKTOP_CFG.search(text) for text in read_tree(d))
 
 
-def platform_reasons(files, read_head, read_base, changed_lines, read_tree, crate_dirs=None):
+def platform_reasons(files, read_head, read_base, changed_lines, read_tree, crate_dirs=None, changed_at=None):
     """Why a change needs Windows and the Macs: [(file, reason)], empty when Linux is enough.
     read_head/read_base(file) -> text or None; changed_lines(file) -> the added
-    and removed lines; read_tree(crate dir) -> the texts of its .rs files"""
+    and removed lines; read_tree(crate dir) -> the texts of its .rs files;
+    changed_at(file) -> (head's changed line numbers, base's), for a change
+    wholly inside items compiled for Linux alone (.github/linux_only.py)"""
     crate_dirs = APP if crate_dirs is None else crate_dirs
     reasons, system_crates = [], {}
+
+    def linux_alone(f):
+        if changed_at is None:
+            return False
+        added, removed = changed_at(f)
+        return change_is_linux_only(read_head(f), read_base(f), added, removed)
+
     for f in files:
         if not needs([f], JOBS["app"]) or needs([f], DOCS):
             continue
         if WALK.match(f):
             hit = next((m for t in (read_head(f), read_base(f)) if t for m in [DESKTOP_CFG.search(t)] if m), None)
-            if hit:
+            if hit and not linux_alone(f):
                 reasons.append((f, f"the walk's code for one system ({hit.group(0).strip()})"))
             continue
         if needs([f], LINUX_ONLY):
@@ -203,6 +216,8 @@ def platform_reasons(files, read_head, read_base, changed_lines, read_tree, crat
             continue
         if not f.endswith(".rs"):
             reasons.append((f, "a file a crate may read, maybe with other line endings"))
+            continue
+        if linux_alone(f):
             continue
         if d not in system_crates:
             system_crates[d] = has_system_code(d, read_tree)
@@ -233,6 +248,17 @@ def sep():
     return ".." if os.environ.get("CHANGES_TREE") == "true" else "..."
 
 
+def diff_at(base, head, f):
+    """(head's changed line numbers, base's), from the diff's hunk headers"""
+    r = git("diff", "-U0", "--no-renames", f"{base}{sep()}{head}", "--", f)
+    added, removed = [], []
+    for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", r.stdout, re.M):
+        a, b, c, d = int(m[1]), int(m[2] or 1), int(m[3]), int(m[4] or 1)
+        removed += range(a, a + b)
+        added += range(c, c + d)
+    return added, removed
+
+
 def diff_lines(base, head, f):
     r = git("diff", "-U0", "--no-renames", f"{base}{sep()}{head}", "--", f)
     return [line[1:] for line in r.stdout.splitlines()
@@ -259,10 +285,10 @@ def changed(base, head):
 
 
 def main_push(env):
-    """A run for main itself: a push, or a dispatch on main (the merge
+    """A run for main itself: a push, the daily run, or a dispatch on main (the merge
     queue's after it merged gives a base, and main still runs everything).
     Never a queue branch's run"""
-    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch") and env.get("GITHUB_REF") == "refs/heads/main"
+    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch", "schedule") and env.get("GITHUB_REF") == "refs/heads/main"
 
 
 def plan(files, reasons_of):
@@ -292,7 +318,7 @@ def main():
         mb = base if sep() == ".." else (git("merge-base", base, head).stdout.strip() or base)
         reasons.extend(platform_reasons(
             fs, lambda f: show(head, f), lambda f: show(mb, f),
-            lambda f: diff_lines(base, head, f), tree_texts))
+            lambda f: diff_lines(base, head, f), tree_texts, changed_at=lambda f: diff_at(base, head, f)))
         return reasons
 
     out = plan(files, reasons_of)

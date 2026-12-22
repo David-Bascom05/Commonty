@@ -954,9 +954,10 @@ How it works:
   runner name, no step started, cancelled or failed) and the gate job that
   reports them, the queue asks GitHub to run that run's failed jobs again
   (`rerun-failed-jobs`): the same run, the other workflows' runs and
-  results kept. Each try is logged; the n-th comes 5n minutes after the
-  last attempt ended, and after four attempts in all the pull request goes
-  out with a comment that GitHub had no machine, not that it failed. A job
+  results kept. Each try is logged and comes at once, on the next pass:
+  GitHub already waits 15 minutes before it gives up on a job, and a gap
+  only loses our place in line. After six attempts in all the pull request
+  goes out with a comment that it was GitHub's capacity, not a failure. A job
   that got a machine and failed, was cancelled or timed out is a result and
   is never run again. The run still counts only as `genuine` says: an
   attempt someone else asked for has their name as its triggering actor
@@ -966,6 +967,33 @@ How it works:
   both `macos-latest` jobs went without a machine while both
   `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
   not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
+- Macs are the scarce machines (decided 2026-12-22, from the last ten days'
+  1,332 Mac jobs: arm64 20% given no machine, Intel 8%; with five or more
+  of our own Mac jobs waiting or running, arm64 24% and a median wait of 9
+  minutes, with four or fewer 10 to 16% and under 2 minutes). So:
+  - main asks for no Mac on a tree the queue proved (`proven.py`, the
+    platforms job): its Mac tests and bundles there would only refresh the
+    caches. A merge the queue did not test runs them on main as before.
+  - the caches and the Mac bundles are refreshed once a day instead, by
+    app.yml's schedule (01:30 UTC, outside the 04:15 to 07:15 release
+    window): every system's tests in cache mode and every bundle, after
+    waiting until no queue run wants a Mac. It is then the only place Mac
+    bundles are built between releases, so a failure opens (or comments on)
+    an issue at once rather than waiting for release night.
+  - a change only to code compiled for Linux alone asks for no Windows or
+    Mac (`.github/linux_only.py`): only when every changed line sits wholly
+    inside an item whose `#[cfg(...)]` is false on Windows and macOS for
+    every setting of the other names (features, test); a file it cannot read
+    or a line outside such an item asks for them.
+- A Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`): a build
+  against one Xcode's SDK is never restored into another when a label moves
+  to a newer image (`macos-latest` is `macos-26-arm64` since before 0.12,
+  whose binaries were linked against SDK 26.5). The oldest macOS the app
+  runs on is said, not left to the SDK: Tauri's `minimumSystemVersion` 10.13
+  in Info.plist, `MACOSX_DEPLOYMENT_TARGET` 11.0 for the arm64 build
+  (arm64's own floor), as the released 0.12 has; the bundle job checks the
+  built app (`.github/macos/minimum.py`): Info.plist 10.13 and no binary
+  asking for a newer macOS than 11.0 (arm64) or 10.13 (Intel).
 - A queued pull request is finished: nothing is pushed to it while it waits
   or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
   comment naming the head it was labelled with and the one pushed), its
