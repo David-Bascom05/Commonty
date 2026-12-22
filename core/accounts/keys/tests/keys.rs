@@ -2099,7 +2099,7 @@ fn the_music_family_library_removes_and_never_rolls_back() {
     let mut owner = w.honest("owner", w.david, key(2));
     let mut member = w.honest("member", ravi, key(12));
     settle(&mut [&mut owner, &mut member], &w.record);
-    let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], store: Arc::new(MemStore::new(32 << 20)) }).collect();
+    let boxes: Vec<_> = (0..3).map(|i| BoxStore { home: Some(i as u64 + 1), region: Some(1), disk: [i + 1; 32], store: retaining_store(&w, 32 << 20) }).collect();
     let thing = hex::encode(blake3::derive_key("commonty music family library v1", &w.record));
     let namespace = Namespace { record: hex::encode(w.record), service: "music".into(), thing };
     // nothing opens before the Open change makes Music's key set
@@ -2165,6 +2165,7 @@ fn the_music_family_library_removes_and_never_rolls_back() {
     assert!(owner.users.remember_content(&[fork]).is_err());
     let c = Content::open(&owner.users, owner.t.as_ref(), w.david, &dw, &mut owner.ring, namespace, &boxes).unwrap();
     assert_eq!(c.get("music/t/after").unwrap(), b"added after the removal");
+}
 
 #[test]
 fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services() {
