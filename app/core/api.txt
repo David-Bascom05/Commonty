@@ -547,9 +547,12 @@ crate::pages: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -
 crate::pages: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages_md: pub const MAX_LINE: usize
 crate::pages_md: pub const MAX_LINES: usize
+crate::pages_md: pub const MAX_NOTES: usize
+crate::pages_md: pub fn enml_blocks(enml: &str) -> Vec<Value>
 crate::pages_md: pub fn escape(t: &str) -> String
 crate::pages_md: pub fn export_html(title: &str, blocks: &[Value]) -> String
 crate::pages_md: pub fn export_markdown(title: &str, blocks: &[Value]) -> String
+crate::pages_md: pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String>
 crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String>
 crate::recovery_schedule: #[derive(Default, Serialize, Deserialize)] pub struct RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle

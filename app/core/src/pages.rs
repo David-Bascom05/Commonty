@@ -342,6 +342,7 @@ impl Pages {
             Some("export") => self.export(action),
             Some("import") => self.import(action),
             Some("import_folder") => self.import_folder(action),
+            Some("import_enex") => self.import_enex(action),
             Some("duplicate") => self.duplicate(action),
             Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
@@ -482,6 +483,22 @@ impl Pages {
             first.get_or_insert(id);
         }
         Ok(json!({ "id": first, "pages": docs.len() }))
+    }
+
+    /// An Evernote export: a page of its own holding a page for each note
+    fn import_enex(&mut self, a: &Value) -> Result<Value, String> {
+        let xml = a["xml"].as_str().ok_or("no export")?;
+        if xml.len() > MAX_IMPORT_BYTES { return Err("that export is too large".into()); }
+        let notes = crate::pages_md::import_enex(xml)?;
+        let section = a["section"].as_str().unwrap_or(PRIVATE).to_string();
+        let top = self.add_page(&json!({ "section": section, "parent": a["parent"] }))?["id"].as_str().ok_or("no page")?.to_string();
+        self.set_title_of(&top, "Evernote import")?;
+        for (title, blocks) in &notes {
+            let id = self.add_page(&json!({ "section": section, "parent": top }))?["id"].as_str().ok_or("no page")?.to_string();
+            self.set_title_of(&id, title)?;
+            self.fill(&id, blocks)?;
+        }
+        Ok(json!({ "id": top, "pages": notes.len() }))
     }
 
     fn set_title_of(&mut self, page: &str, title: &str) -> Result<(), String> {
@@ -1181,6 +1198,21 @@ mod tests {
         assert!(p.handle(&json!({ "do": "import_folder", "files": [{ "path": "a.txt", "text": "x" }] })).is_err());
         assert!(p.handle(&json!({ "do": "import_folder", "files": (0..=MAX_IMPORT_FILES).map(|i| json!({ "path": format!("{i}.md"), "text": "x" })).collect::<Vec<_>>() })).is_err());
         assert!(p.handle(&json!({ "do": "import_folder", "files": [{ "path": "../../etc/x.md", "text": "# hi" }] })).is_ok(), "dots in a path are dropped, not followed");
+    }
+
+    #[test]
+    fn an_evernote_export_becomes_pages() {
+        let mut p = pages();
+        let xml = "<en-export><note><title>One</title><content><![CDATA[<en-note><div>first</div></en-note>]]></content></note><note><title>Two</title><content><![CDATA[<en-note><ul><li>a</li></ul></en-note>]]></content></note></en-export>";
+        let r = p.handle(&json!({ "do": "import_enex", "section": "private", "xml": xml })).unwrap();
+        assert_eq!(r["pages"], 2);
+        let tree = p.handle(&json!({ "do": "open" })).unwrap()["tree"].clone();
+        let top = tree.as_array().unwrap().iter().find(|n| n["title"] == "Evernote import").unwrap();
+        let kids: Vec<&Value> = tree.as_array().unwrap().iter().filter(|n| n["parent"] == top["id"]).collect();
+        assert_eq!(kids.len(), 2);
+        let two = kids.iter().find(|n| n["title"] == "Two").unwrap();
+        assert_eq!(p.handle(&json!({ "do": "read", "page": two["id"] })).unwrap()["blocks"][0]["type"], "bullet");
+        assert!(p.handle(&json!({ "do": "import_enex", "xml": "nothing" })).is_err());
     }
 
     #[test]

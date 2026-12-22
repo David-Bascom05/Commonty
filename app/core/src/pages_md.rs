@@ -164,6 +164,102 @@ pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
     Ok((title, blocks))
 }
 
+/// The most notes one Evernote export may hold
+pub const MAX_NOTES: usize = 5_000;
+
+fn unescape(t: &str) -> String {
+    let mut o = String::with_capacity(t.len());
+    let mut rest = t;
+    while let Some(i) = rest.find('&') {
+        o.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest.find(';').filter(|e| *e <= 10) else { o.push('&'); rest = &rest[1..]; continue };
+        match &rest[1..end] {
+            "amp" => o.push('&'),
+            "lt" => o.push('<'),
+            "gt" => o.push('>'),
+            "quot" => o.push('"'),
+            "apos" => o.push('\''),
+            "nbsp" => o.push(' '),
+            e if e.starts_with("#x") => match u32::from_str_radix(&e[2..], 16).ok().and_then(char::from_u32) { Some(c) => o.push(c), None => o.push_str(&rest[..=end]) },
+            e if e.starts_with('#') => match e[1..].parse::<u32>().ok().and_then(char::from_u32) { Some(c) => o.push(c), None => o.push_str(&rest[..=end]) },
+            _ => o.push_str(&rest[..=end]),
+        }
+        rest = &rest[end + 1..];
+    }
+    o.push_str(rest);
+    o
+}
+
+// the text between the first `<tag ...>` and its `</tag>`
+fn between<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
+    let open = s.find(&format!("<{tag}>")).or_else(|| s.find(&format!("<{tag} ")))?;
+    let from = s[open..].find('>')? + open + 1;
+    let to = s[from..].find(&format!("</{tag}>"))? + from;
+    Some(&s[from..to])
+}
+
+/// An Evernote note's ENML (XHTML with `en-todo`) read into blocks. Tags are
+/// read, never kept: what comes out is plain text in blocks
+pub fn enml_blocks(enml: &str) -> Vec<Value> {
+    let mut blocks: Vec<Value> = vec![];
+    let mut cur = String::new();
+    let mut kind = "text";
+    let mut checked: Option<bool> = None;
+    let flush = |cur: &mut String, kind: &mut &str, checked: &mut Option<bool>, blocks: &mut Vec<Value>| {
+        let t = unescape(cur).trim().to_string();
+        if !t.is_empty() || *checked == Some(true) {
+            let mut b = json!({ "type": if checked.is_some() { "todo" } else { *kind }, "text": t });
+            if let Some(c) = *checked { b["checked"] = json!(c); }
+            blocks.push(b);
+        }
+        cur.clear();
+        *kind = "text";
+        *checked = None;
+    };
+    let mut rest = enml;
+    while let Some(i) = rest.find('<') {
+        cur.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest.find('>') else { break };
+        let tag = rest[1..end].trim();
+        let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("").to_lowercase();
+        let closing = tag.starts_with('/');
+        match (name.as_str(), closing) {
+            ("div" | "p" | "br" | "ul" | "ol" | "en-note" | "blockquote" | "pre" | "table" | "tr", _) | ("li" | "h1" | "h2" | "h3", true) => flush(&mut cur, &mut kind, &mut checked, &mut blocks),
+            ("li", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); kind = "bullet"; }
+            ("h1", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); kind = "h1"; }
+            ("h2", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); kind = "h2"; }
+            ("h3", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); kind = "h3"; }
+            ("en-todo", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); checked = Some(tag.contains("checked=\"true\"")); }
+            _ => {}
+        }
+        rest = &rest[end + 1..];
+    }
+    cur.push_str(rest);
+    flush(&mut cur, &mut kind, &mut checked, &mut blocks);
+    blocks
+}
+
+/// An Evernote export (.enex) read into (title, blocks) for each note
+pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
+    let mut out = vec![];
+    let mut rest = xml;
+    while let Some(i) = rest.find("<note>") {
+        let after = &rest[i + 6..];
+        let Some(j) = after.find("</note>") else { break };
+        let note = &after[..j];
+        rest = &after[j + 7..];
+        if out.len() >= MAX_NOTES { return Err("that export has too many notes".into()); }
+        let title = between(note, "title").map(unescape).unwrap_or_default();
+        let content = between(note, "content").unwrap_or_default().trim();
+        let enml = match content.strip_prefix("<![CDATA[") { Some(c) => c.strip_suffix("]]>").unwrap_or(c).to_string(), None => unescape(content) };
+        out.push((if title.trim().is_empty() { "Untitled".to_string() } else { title.trim().to_string() }, enml_blocks(&enml)));
+    }
+    if out.is_empty() { return Err("no notes in that file".into()); }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,6 +302,29 @@ mod tests {
         let (_, back) = import_markdown("<b onclick=x>hi</b>\n\n[a](javascript:alert(1))").unwrap();
         assert_eq!(back[0]["text"], "<b onclick=x>hi</b>");
         assert_eq!(back[0]["type"], "text");
+    }
+
+    const ENEX: &str = r#"<?xml version="1.0"?><en-export><note><title>Shopping &amp; more</title><content><![CDATA[<?xml version="1.0"?><en-note><div>Buy:</div><ul><li>milk</li><li>eggs &amp; ham</li></ul><div><en-todo checked="true"/>done</div><div><en-todo/>not yet</div><h2>Later</h2><div>x&nbsp;y<br/>z</div><en-media hash="abc"/></en-note>]]></content></note><note><title></title><content>&lt;en-note&gt;&lt;div&gt;plain&lt;/div&gt;&lt;/en-note&gt;</content></note></en-export>"#;
+
+    #[test]
+    fn an_evernote_export_is_read_into_notes() {
+        let notes = import_enex(ENEX).unwrap();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].0, "Shopping & more");
+        let kinds: Vec<(&str, &str)> = notes[0].1.iter().map(|b| (b["type"].as_str().unwrap(), b["text"].as_str().unwrap())).collect();
+        assert_eq!(kinds, [("text", "Buy:"), ("bullet", "milk"), ("bullet", "eggs & ham"), ("todo", "done"), ("todo", "not yet"), ("h2", "Later"), ("text", "x y"), ("text", "z")]);
+        assert_eq!(notes[0].1[3]["checked"], true);
+        assert_eq!(notes[0].1[4]["checked"], false);
+        assert_eq!((notes[1].0.as_str(), notes[1].1[0]["text"].as_str()), ("Untitled", Some("plain")));
+    }
+
+    #[test]
+    fn an_evernote_note_never_keeps_markup() {
+        let n = import_enex("<note><title>t</title><content><![CDATA[<en-note><div>&lt;script&gt;alert(1)&lt;/script&gt;<script>bad()</script></div></en-note>]]></content></note>").unwrap();
+        // the escaped text is text; the tags are read and dropped
+        assert_eq!(n[0].1[0]["text"], "<script>alert(1)</script>bad()");
+        assert!(import_enex("not an export").is_err());
+        assert!(import_enex(&"<note><title>a</title><content>x</content></note>".repeat(MAX_NOTES + 1)).is_err());
     }
 
     #[test]

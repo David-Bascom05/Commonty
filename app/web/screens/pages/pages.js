@@ -412,9 +412,22 @@ function importer(section) {
       } catch (e) { fail(e); }
       folder.value = "";
     } });
-  return el("div", { className: "pimport" }, pick, folder,
+  // an Evernote export (.enex)
+  const enex = el("input", { type: "file", accept: ".enex", hidden: true, ariaLabel: "Evernote export",
+    onchange: async () => {
+      const f = enex.files[0];
+      if (!f) return;
+      try {
+        if (f.size > 20_000_000) throw new Error("That export is too large");
+        const r = await ask({ do: "import_enex", section, xml: await f.text() });
+        go("pages", { page: r.id });
+      } catch (e) { fail(e); }
+      enex.value = "";
+    } });
+  return el("div", { className: "pimport" }, pick, folder, enex,
     el("button", { type: "button", className: "plain-btn", onclick: () => pick.click() }, icon("upload", 14), "Import Markdown"),
-    el("button", { type: "button", className: "plain-btn", onclick: () => folder.click() }, icon("folder", 14), "Import a folder"));
+    el("button", { type: "button", className: "plain-btn", onclick: () => folder.click() }, icon("folder", 14), "Import a folder"),
+    el("button", { type: "button", className: "plain-btn", onclick: () => enex.click() }, icon("upload", 14), "Import Evernote"));
 }
 
 // ---- the page's blocks ----
