@@ -8,7 +8,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, fail, toast, go } from "../../app.js";
+import { invoke, fail, toast, go, take } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -19,6 +19,12 @@ let kind = "all";
 let picked = null;
 let editing = null;
 let shown = new Set();
+// the tabs of the left pane (David's design): the items, Sends, Emergency access
+let tab = "items";
+let sends = null;
+let sendPicked = null;
+let sendEditing = null;
+let emergency = null;
 
 const KINDS = [
   { key: "all", label: "All items", test: () => true },
@@ -106,8 +112,17 @@ function frame(nav, view) {
   return el("div", { className: "pw-page" }, el("aside", { className: "pw-nav" }, ...nav), el("section", { className: "pw-view" }, view));
 }
 
+// every item the member can see: their own, and those of folders shared with them
+const everyItem = () => [...(data?.items ?? []), ...(data?.shared ?? []).flatMap((f) => f.items.map((r) => ({ ...r, editable: f.write, _shared: { folder: f.id, name: f.name, account: f.account, write: f.write } })))];
+
+const tabs = (page) => el("div", { className: "pw-tabs", role: "tablist" }, ...[["items", "Items"], ["sends", "Sends"], ["emergency", "Emergency"]].map(([k, label]) =>
+  el("button", { type: "button", role: "tab", className: `pw-tab${tab === k ? " on" : ""}`, ariaSelected: String(tab === k), text: label,
+    onclick: async () => { tab = k; editing = null; sendEditing = null; redraw(page); try { if (k === "sends") sends = await ask({ do: "sends" }); if (k === "emergency") emergency = await ask({ do: "emergency" }); } catch (e) { fail(e); } redraw(page); } })));
+
 function navPane(page) {
-  const items = (data?.items ?? []).filter((r) => !r.deletedDate);
+  if (tab === "sends") return sendsNav(page);
+  if (tab === "emergency") return [tabs(page), el("div", { className: "pw-list" }), el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("settings", { tab: "passwords" }) })];
+  const items = everyItem().filter((r) => !r.deletedDate);
   const counts = Object.fromEntries(KINDS.map((k) => [k.key, items.filter(k.test).length]));
   const picker = el("div", { className: "pw-kinds", role: "tablist" }, ...KINDS.filter((k) => k.key === "all" || counts[k.key]).map((k) =>
     el("button", { type: "button", role: "tab", className: `pw-kind${kind === k.key ? " on" : ""}`, ariaSelected: String(kind === k.key),
@@ -120,12 +135,12 @@ function navPane(page) {
   for (const r of shownItems) {
     const row = el("button", { type: "button", className: `pw-row${picked === r.id && !editing ? " on" : ""}`, onclick: () => { picked = r.id; editing = null; shown = new Set(); redraw(page); } },
       tile(r),
-      el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: r.name }), el("span", { className: "pw-ru", text: r.login?.username || TYPE_WORD[r.type] || "" })));
+      el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: r.name }), el("span", { className: "pw-ru", text: [r._shared ? `Shared · ${r._shared.name}` : null, r.login?.username || TYPE_WORD[r.type] || ""].filter(Boolean).join(" · ") })));
     if (!r.editable) row.append(el("c-badge", { text: "Conflict", tone: "amber" }));
     list.append(row);
   }
   const settings = el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("settings", { tab: "passwords" }) });
-  return [el("div", { className: "pw-head" }, picker, add), list, settings];
+  return [tabs(page), el("div", { className: "pw-head" }, picker, add), list, settings];
 }
 
 // ---- the item ----
@@ -166,7 +181,7 @@ function detail(page, r) {
   }
   if (r.notes) more.push(field("notes", el("span", { className: "pw-value pw-notes", text: r.notes })));
   for (const f of r.fields ?? []) if (f.name) more.push(field(f.name, el("span", { className: "pw-value", text: f.type === 1 ? "••••••" : f.value ?? "" }), pill("Copy", () => copy(f.value ?? "", f.name))));
-  const folder = data.folders.find((f) => f.id === r.folderId)?.name;
+  const folder = r._shared ? `Shared by ${r._shared.account}${r._shared.write ? "" : " · view only"}` : data.folders.find((f) => f.id === r.folderId)?.name;
   const edited = r.revisionDate ? new Date(r.revisionDate).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
   const history = (login.passwordHistory ?? r.passwordHistory ?? []).length;
   return el("div", { className: "pw-item" },
@@ -188,7 +203,7 @@ function editor(page, r) {
   const badge = (v) => { const s = strength(v); return s ? [el("c-badge", { text: s[0], tone: s[1] })] : []; };
   const tag = el("span", {}, ...badge(login.password));
   const uri = (login.uris ??= [])[0]?.uri ?? "";
-  const folders = el("select", { className: "pw-input", onchange: (e) => { r.folderId = e.target.value || null; } },
+  const folders = r._shared ? el("span", { className: "pw-value", text: `Shared · ${r._shared.name}` }) : el("select", { className: "pw-input", onchange: (e) => { r.folderId = e.target.value || null; } },
     el("option", { value: "", text: "None", selected: !r.folderId }), ...data.folders.map((f) => el("option", { value: f.id, text: f.name, selected: r.folderId === f.id })));
   const card1 = el("div", { className: "card pw-card" },
     field("username", input(login.username, (v) => { login.username = v; })),
@@ -200,16 +215,17 @@ function editor(page, r) {
   const save = async () => {
     if (!r.name.trim()) { toast("Give it a name", "error"); return; }
     try {
-      const saved = await ask({ do: "save", item: r, revisionDate: r.revisionDate ?? null });
+      const { _shared, ...plain } = r;
+      const saved = _shared ? await ask({ do: "sharedSave", folder: _shared.folder, item: plain }) : await ask({ do: "save", item: r, revisionDate: r.revisionDate ?? null });
       editing = null;
       picked = saved.id;
       await load(page);
       toast("Saved");
     } catch (e) { fail(e); }
   };
-  const trash = r.id ? el("c-row", { icon: "trash", title: "Move to Trash", action: "Move to Trash", danger: true, confirm: "Move to Trash?" }) : null;
+  const trash = r.id ? el("c-row", { icon: "trash", title: r._shared ? "Delete from the shared folder" : "Move to Trash", action: r._shared ? "Delete" : "Move to Trash", danger: true, confirm: r._shared ? "Delete it for everyone the folder is shared with?" : "Move to Trash?" }) : null;
   if (trash) trash.onaction = async () => {
-    try { await ask({ do: "trash", id: r.id, on: true }); editing = null; picked = null; await load(page); toast("Moved to Trash"); }
+    try { if (r._shared) await ask({ do: "sharedDelete", folder: r._shared.folder, id: r.id }); else await ask({ do: "trash", id: r.id, on: true }); editing = null; picked = null; await load(page); toast(r._shared ? "Deleted" : "Moved to Trash"); }
     catch (e) { fail(e); }
   };
   return el("div", { className: "pw-item" },
@@ -220,8 +236,10 @@ function editor(page, r) {
 }
 
 function viewPane(page) {
+  if (tab === "sends") return sendsView(page);
+  if (tab === "emergency") return emergencyView(page);
   if (editing) return editor(page, editing);
-  const r = data?.items.find((x) => x.id === picked);
+  const r = everyItem().find((x) => x.id === picked);
   if (r) return detail(page, r);
   return el("div", { className: "empty", text: "" });
 }
@@ -235,8 +253,108 @@ function redraw(page) {
 async function load(page) {
   const d = await ask({ do: "items" });
   data = d;
-  if (!picked && !editing) picked = [...d.items].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
+  if (!picked && !editing) picked = [...everyItem()].filter((r) => !r.deletedDate).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? null;
   redraw(page);
+}
+
+// ---- Sends: text shared by a link anyone can open ----
+const DAYS = [[1, "1 day"], [2, "2 days"], [7, "7 days"], [14, "14 days"], [30, "30 days"]];
+
+function sendsNav(page) {
+  const list = el("div", { className: "pw-list" });
+  const add = el("c-button", { label: "New Send", size: "small", onclick: () => { sendEditing = { name: "", text: "", deleteInDays: 7, maxAccessCount: null, hidden: false }; sendPicked = null; redraw(page); } });
+  if (!sends) list.append(el("div", { className: "empty", text: "" }));
+  else if (!sends.available) list.append(el("div", { className: "empty", text: "Sends need Commonty's link page, which this device does not have yet" }));
+  else if (!sends.sends.length) list.append(el("div", { className: "empty", text: "No Sends yet" }));
+  for (const x of sends?.sends ?? []) {
+    list.append(el("button", { type: "button", className: `pw-row${sendPicked === x.id && !sendEditing ? " on" : ""}`, onclick: () => { sendPicked = x.id; sendEditing = null; redraw(page); } },
+      tile(x),
+      el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: x.name }), el("span", { className: "pw-ru", text: x.type === 1 ? "File" : "Text" }))));
+  }
+  return [tabs(page), el("div", { className: "pw-head" }, sends?.available ? add : null), list, el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("settings", { tab: "passwords" }) })];
+}
+
+function sendsView(page) {
+  if (sendEditing) return sendEditor(page, sendEditing);
+  const x = sends?.sends.find((y) => y.id === sendPicked);
+  if (!x) return el("div", { className: "empty", text: "" });
+  const rows = [field("link", el("span", { className: "pw-value mono", text: x.link ?? "" }), pill("Copy", () => copy(x.link, "Link")))];
+  if (x.type === 0 && x.text) rows.push(field("text", el("span", { className: "pw-value pw-notes", text: x.text })));
+  if (x.type === 1) rows.push(field("file", el("span", { className: "pw-value", text: x.fileName ?? "" })));
+  const more = [];
+  const day = (iso) => iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "";
+  more.push(field("deleted on", el("span", { className: "pw-value", text: day(x.deletionDate) })));
+  more.push(field("opened", el("span", { className: "pw-value", text: `${x.accessCount ?? 0}${x.maxAccessCount ? ` of ${x.maxAccessCount}` : ""} times` })));
+  if (x.hasPassword) more.push(field("password", el("span", { className: "pw-value", text: "Asked for when it is opened" })));
+  if (x.notes) more.push(field("notes", el("span", { className: "pw-value pw-notes", text: x.notes })));
+  const del = el("c-row", { icon: "trash", title: "Delete", action: "Delete", danger: true, confirm: "Delete this Send? Its link stops working." });
+  del.onaction = async () => { try { await ask({ do: "sendDelete", id: x.id }); sendPicked = null; sends = await ask({ do: "sends" }); redraw(page); toast("Deleted"); } catch (e) { fail(e); } };
+  return el("div", { className: "pw-item" },
+    el("div", { className: "pw-ihead" }, tile(x, true), el("div", { className: "pw-it" }, el("h1", { text: x.name }), el("span", { className: "pw-sub", text: "Send · anyone with the link" })),
+      x.type === 0 ? el("c-button", { label: "Edit", size: "small", onclick: () => { sendEditing = { id: x.id, name: x.name, text: x.text ?? "", notes: x.notes, deleteInDays: 7, maxAccessCount: x.maxAccessCount, hidden: false }; redraw(page); } }) : null),
+    el("div", { className: "card pw-card" }, ...rows), el("div", { className: "card pw-card" }, ...more), el("div", { className: "card rows" }, del));
+}
+
+function sendEditor(page, x) {
+  const input = (value, onput, opts = {}) => el("input", { className: `pw-input${opts.mono ? " mono" : ""}`, value: value ?? "", placeholder: opts.placeholder ?? "", type: opts.type ?? "text", autocomplete: "off", spellcheck: false, oninput: (e) => onput(e.target.value) });
+  const text = el("textarea", { className: "pw-input pw-textarea", value: x.text ?? "", oninput: (e) => { x.text = e.target.value; } });
+  const days = el("select", { className: "pw-input", onchange: (e) => { x.deleteInDays = Number(e.target.value); } }, ...DAYS.map(([d, w]) => el("option", { value: String(d), text: w, selected: x.deleteInDays === d })));
+  const card = el("div", { className: "card pw-card" },
+    field("text", text),
+    field("deleted after", days),
+    field("most opens", input(x.maxAccessCount ?? "", (v) => { x.maxAccessCount = v ? Number(v) : null; }, { placeholder: "No limit", type: "number" })),
+    field("password", el("c-field", { id: "send-password", label: "", type: "password", placeholder: "Asked for when it is opened (optional)" })));
+  const save = async () => {
+    if (!x.name.trim() || !x.text.trim()) { toast("Give it a name and a text", "error"); return; }
+    try {
+      await ask({ do: "sendSave", id: x.id ?? null, name: x.name, text: x.text, notes: x.notes ?? "", deleteInDays: x.deleteInDays, maxAccessCount: x.maxAccessCount, hidden: x.hidden, password: take("send-password") || null }).then(async (saved) => {
+        sendEditing = null;
+        sends = await ask({ do: "sends" });
+        sendPicked = saved.id;
+        redraw(page);
+        toast("Saved");
+      });
+    } catch (e) { fail(e); }
+  };
+  const name = input(x.name, (v) => { x.name = v; }, { placeholder: "Name" });
+  name.classList.add("pw-name-input");
+  return el("div", { className: "pw-item" },
+    el("div", { className: "pw-ihead" }, tile({ name: x.name || "S" }, true), el("div", { className: "pw-it" }, name),
+      el("c-button", { label: "Cancel", variant: "secondary", size: "small", onclick: () => { sendEditing = null; redraw(page); } }),
+      el("c-button", { label: "Save", size: "small", onclick: save })),
+    card, el("p", { className: "meta", text: "The link holds the key after its #, which never reaches a server. Anyone with the whole link can read this until it is deleted." }));
+}
+
+// ---- Emergency access: who may ask, and the requests to refuse ----
+function emergencyView(page) {
+  if (!emergency) return el("div", { className: "empty", text: "" });
+  if (!emergency.available) return el("div", { className: "pw-item" }, el("div", { className: "pw-ihead" }, el("div", { className: "pw-it" }, el("h1", { text: "Emergency access" }))),
+    el("div", { className: "empty", text: "Emergency access needs the boxes and Commonty's account service, which this device does not reach yet" }));
+  const parts = [el("div", { className: "pw-ihead" }, el("div", { className: "pw-it" }, el("h1", { text: "Emergency access" }), el("span", { className: "pw-sub", text: "Someone you trust may see your passwords after a wait you choose, unless you refuse" })))];
+  if (emergency.requests.length) {
+    parts.push(el("div", { className: "card rows" }, ...emergency.requests.map((q) => {
+      const r = el("c-row", { icon: "warn", title: `${q.grantee} asked for emergency access to your passwords`, meta: new Date(q.at).toLocaleString(), action: "Refuse", danger: true });
+      r.onaction = async () => { try { await ask({ do: "emergencyRefuse", id: q.grant }); emergency = await ask({ do: "emergency" }); redraw(page); toast("Refused"); } catch (e) { fail(e); } };
+      return r;
+    })));
+  }
+  const waitDays = (g) => `${g.waitDays} day${g.waitDays > 1 ? "s" : ""}`;
+  parts.push(el("div", { className: "card rows" }, ...(emergency.grants.length ? emergency.grants.map((g) => {
+    const r = el("c-row", { icon: "person", title: g.grantee, meta: `May view after a wait of ${waitDays(g)}`, action: "End", danger: true, confirm: `End ${g.grantee}'s access? What they were given of your passwords stops working.` });
+    r.onaction = async () => { try { await ask({ do: "emergencyEnd", id: g.id }); emergency = await ask({ do: "emergency" }); redraw(page); toast("Ended"); } catch (e) { fail(e); } };
+    return r;
+  }) : [el("div", { className: "empty", text: "Nobody has emergency access" })])));
+  let who = "";
+  let wait = emergency.defaultWait;
+  const whoIn = el("input", { className: "pw-input", placeholder: "Their username", autocomplete: "off", spellcheck: false, oninput: (e) => { who = e.target.value.trim(); } });
+  const waitIn = el("select", { className: "pw-input", onchange: (e) => { wait = Number(e.target.value); } }, ...[1, 3, 7, 14, 30, 90].map((d) => el("option", { value: String(d), text: `${d} day${d > 1 ? "s" : ""}`, selected: d === wait })));
+  parts.push(el("div", { className: "card pw-card" }, field("who", whoIn), field("wait", waitIn),
+    el("div", { className: "pw-acts" }, el("c-button", { label: "Give access", size: "small", onclick: async () => {
+      if (!who) { toast("Say who", "error"); return; }
+      try { await ask({ do: "emergencyGrant", grantee: who, waitDays: wait }); emergency = await ask({ do: "emergency" }); redraw(page); toast("Access given, after the wait"); } catch (e) { fail(e); }
+    } }))));
+  parts.push(el("p", { className: "meta", text: "They can view and copy, not change. Skipping the wait would take them together with a box and Commonty's account service; neither alone can." }));
+  return el("div", { className: "pw-item" }, ...parts);
 }
 
 // Passwords closed: Commonty's lock card over the page; Cancel goes Home
@@ -268,7 +386,7 @@ export const passwords = {
     }).catch(fail);
     return page;
   },
-  leave() { document.querySelector(".locked.over")?.remove(); data = null; editing = null; shown = new Set(); },
+  leave() { document.querySelector(".locked.over")?.remove(); data = null; editing = null; shown = new Set(); tab = "items"; sends = null; sendEditing = null; emergency = null; },
 };
 
 export const screens = { passwords };

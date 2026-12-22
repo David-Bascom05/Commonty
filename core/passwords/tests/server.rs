@@ -1224,3 +1224,29 @@ fn shared_folders() {
     assert_eq!(sync["profile"]["organizations"].as_array().unwrap().len(), 2);
     assert_eq!(get(&d, "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", Some(&token)).0, 404);
 }
+
+#[test]
+fn shared_folders_from_the_screen() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(list["shared"].as_array().unwrap().len(), 2);
+    assert_eq!((list["shared"][0]["write"].clone(), list["shared"][1]["write"].clone()), (json!(true), json!(false)));
+    let (fam, team) = ("11111111-aaaa-4aaa-8aaa-111111111111", "22222222-bbbb-4bbb-8bbb-222222222222");
+    // new, changed and deleted at Write; nothing at Read
+    let made = api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": { "type": 1, "name": "Hulu", "login": { "password": "h" } } })).unwrap();
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items.len(), 2);
+    let mut again = made.clone();
+    again["name"] = "Hulu 2".into();
+    api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": again })).unwrap();
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items.iter().filter(|r| r["name"] == "Hulu 2").count(), 1);
+    assert!(api.screen(&json!({ "do": "sharedSave", "folder": team, "item": { "type": 1, "name": "x" } })).is_err());
+    assert!(api.screen(&json!({ "do": "sharedDelete", "folder": team, "id": "bbbbbbbb-0000-4000-8000-000000000002" })).is_err());
+    assert!(api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": { "id": "bbbbbbbb-0000-4000-8000-000000000002", "type": 1, "name": "x" } })).is_err(), "another folder's item");
+    assert!(api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": { "type": 1, "name": "k", "key": "2.AAAA" } })).is_err());
+    assert!(api.screen(&json!({ "do": "sharedSave", "folder": "no-such", "item": { "type": 1, "name": "x" } })).is_err());
+    api.screen(&json!({ "do": "sharedDelete", "folder": fam, "id": made["id"] })).unwrap();
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items.len(), 1);
+}

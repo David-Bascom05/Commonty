@@ -283,7 +283,10 @@ impl Api {
             Some("items") => {
                 let items: Vec<Value> = o.vault.all_items().into_iter().map(|(mut r, editable)| { r["editable"] = editable.into(); r }).collect();
                 let folders: Vec<Value> = o.vault.folders.values().cloned().collect();
-                return Ok(json!({ "items": items, "folders": folders, "revision": o.vault.revision }));
+                // folders shared with the member: their items, read-only below Write
+                let shared: Vec<Value> = self.host.shared().map(|sh| sh.folders().into_iter().map(|f| json!({
+                    "id": f.id, "name": f.name, "account": f.account_name, "write": f.rung == crate::sharing::Rung::Write, "items": f.items })).collect()).unwrap_or_default();
+                return Ok(json!({ "items": items, "folders": folders, "shared": shared, "revision": o.vault.revision }));
             }
             Some("save") => {
                 let mut record = action["item"].clone();
@@ -405,6 +408,42 @@ impl Api {
                 let mut all: Vec<(&str, &[u8])> = vec![("data.json", data.as_bytes())];
                 all.extend(files.iter().map(|(n, b)| (n.as_str(), b.as_slice())));
                 return Ok(json!({ "zip": base64::engine::general_purpose::STANDARD.encode(crate::import::zip::write(&all)), "files": files.len() }));
+            }
+            // an item written in, or taken from, a folder shared with the member: at Write only
+            Some("sharedSave") => {
+                let sh = self.host.shared().ok_or("no folders are shared with you")?;
+                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
+                if f.rung != crate::sharing::Rung::Write {
+                    return Err("this folder is shared to view only".into());
+                }
+                let mut r = action["item"].clone();
+                if r.as_object().is_none_or(Vault::key_fields) {
+                    return Err("an item never carries keys".into());
+                }
+                Self::check_shared_item(&r)?;
+                let old = r["id"].as_str().and_then(|i| f.items.iter().find(|x| x["id"] == i)).cloned();
+                if r.get("id").is_some_and(|i| !i.is_null()) && old.is_none() {
+                    return Err("no such item in this folder".into());
+                }
+                if let Some(m) = r.as_object_mut() {
+                    m.remove("editable");
+                }
+                r["id"] = old.as_ref().map(|o| o["id"].clone()).unwrap_or_else(|| crate::keys::uuid().into());
+                r["creationDate"] = old.as_ref().map(|o| o["creationDate"].clone()).unwrap_or_else(|| iso(now_ms()).into());
+                r["deletedDate"] = Value::Null;
+                r["folderId"] = Value::Null;
+                r["revisionDate"] = iso(now_ms()).into();
+                sh.put(&f.id, &r)?;
+                r
+            }
+            Some("sharedDelete") => {
+                let sh = self.host.shared().ok_or("no folders are shared with you")?;
+                let f = sh.folders().into_iter().find(|f| action["folder"] == f.id.as_str()).ok_or("no such folder")?;
+                if f.rung != crate::sharing::Rung::Write {
+                    return Err("this folder is shared to view only".into());
+                }
+                sh.delete(&f.id, &id()?)?;
+                Value::Null
             }
             // the Passwords screen's Sends: listed with the address to share, made, deleted
             Some("sends") => {
@@ -768,6 +807,14 @@ impl Api {
         let saved = o.vault.save_send(store.as_ref(), r).map_err(vault_error)?;
         self.hub.sync_vault(&o.keys.user);
         Ok(saved)
+    }
+
+    fn check_shared_item(r: &Value) -> Result<(), String> {
+        let t = r["type"].as_i64().ok_or("an item has a type")?;
+        if !cipher::type_ok(t) || !r["name"].is_string() {
+            return Err("an item has a type and a name".into());
+        }
+        Ok(())
     }
 
     fn shared_find(&self, id: &str) -> Option<(crate::sharing::Folder, Value)> {
