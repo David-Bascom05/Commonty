@@ -207,7 +207,7 @@ keeps the last answer and shows its age.
 David switches on (nothing runs before):
 
 1. `node workers/status/probe.mjs --new-key <file>`; the public half goes in
-   `PROBES`.
+   `PROBES` under `github` (`PROBES_FILE` for the deploy).
 2. Repository secret `STATUS_PROBE_KEY` (that file), variable `STATUS_URL`
    (`https://status.commonty.org`).
 3. Pages: source "GitHub Actions"; variable `STATUS_PAGES=true`.

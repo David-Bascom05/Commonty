@@ -1,13 +1,21 @@
 // Uploads the built site as the Worker's static assets and the Worker itself
 // (Cloudflare's direct upload: a session naming every file by hash, the
 // files it lacks in buckets, then the script with the session's token)
-//   node upload.mjs <built folder> <account id> <worker name> <token file>
+//   node upload.mjs <built folder> <account id> <worker name> <token file> [settings]
+// `settings`: a JSON file for another Worker with static files (the status
+// page): its main_module, modules (paths under workers/), bindings and
+// migrations
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [dir, account, name, tokenFile] = process.argv.slice(2);
+const [dir, account, name, tokenFile, settingsFile] = process.argv.slice(2);
+const settings = settingsFile ? JSON.parse(readFileSync(settingsFile, "utf8")) : {
+  main_module: "site/worker.js",
+  // the status page's shared modules keep their place beside the Worker's own
+  modules: ["site/worker.js", "site/headers.mjs", "status/beat.js", "status/types.js"],
+};
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const API = `https://api.cloudflare.com/client/v4/accounts/${account}/workers`;
 const token = readFileSync(tokenFile, "utf8").trim();
@@ -63,17 +71,17 @@ console.log(`assets: ${files.length} files, ${sent} new`);
 const config = { html_handling: "auto-trailing-slash", not_found_handling: "none" };
 for (const f of CONFIG_FILES) config[f.slice(1)] = readFileSync(join(dir, f), "utf8");
 const metadata = {
-  main_module: "site/worker.js",
+  main_module: settings.main_module,
   compatibility_date: "2026-11-01",
   assets: { jwt, config },
-  bindings: [{ type: "assets", name: "ASSETS" }],
+  bindings: [{ type: "assets", name: "ASSETS" }, ...(settings.bindings ?? [])],
+  ...(settings.migrations ? { migrations: settings.migrations } : {}),
   observability: { enabled: false },
   logpush: false,
 };
 const form = new FormData();
 form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
-// the status page's shared modules keep their place beside the Worker's own
-for (const m of ["site/worker.js", "site/headers.mjs", "status/beat.js", "status/types.js"]) {
+for (const m of settings.modules) {
   form.append(m, new File([readFileSync(join(HERE, "..", m))], m, { type: "application/javascript+module" }), m);
 }
 await call(`${API}/scripts/${name}`, { method: "PUT", body: form });

@@ -1,0 +1,58 @@
+# The outside check of the status page (docs/design/uptime.md): from GitHub,
+# not Cloudflare, fetch what anyone can, tell the status page, and publish a
+# plain copy to GitHub Pages. Runs nothing until the repository variable
+# STATUS_URL is set. Signs in to nothing and needs no secret but the key its
+# reports are signed with
+name: status
+
+on:
+  schedule:
+    - cron: "6-59/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: status
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: vars.STATUS_URL != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ask every service from outside
+        env:
+          STATUS_URL: ${{ vars.STATUS_URL }}
+          STATUS_PROBE_KEY: ${{ secrets.STATUS_PROBE_KEY }}
+        run: |
+          key="$RUNNER_TEMP/probe.pem"
+          if [ -n "$STATUS_PROBE_KEY" ]; then
+            (umask 077 && printf '%s\n' "$STATUS_PROBE_KEY" > "$key")
+            export PROBE_KEY_FILE="$key"
+          fi
+          node --experimental-detect-module workers/status/probe.mjs --copy "$RUNNER_TEMP/copy"
+      - if: always() && vars.STATUS_PAGES == 'true'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/copy
+
+  copy:
+    needs: check
+    if: always() && vars.STATUS_URL != '' && vars.STATUS_PAGES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5.0.0

@@ -4,7 +4,8 @@
     "commonty-control": "the old system's relay, until node1 is retired",
     "commonty-dns": "the old system's DNS Worker, until node1 is retired",
     "commonty-crash": "crash reports, deployed by workers/crash/deploy.sh (its host, DO and keys)",
-    "commonty-site": "commonty.org, deployed by workers/site/deploy.sh with the newest app release"
+    "commonty-site": "commonty.org, deployed by workers/site/deploy.sh with the newest app release",
+  "commonty-status": "the status page, deployed by workers/status/deploy.sh (its host, DO and static files)"
   },
   "workers": {
     "assetlinks": {
