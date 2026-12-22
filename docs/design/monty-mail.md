@@ -24,7 +24,7 @@ requests, with its own `monty.rs` and manifest, as the doc's Build plan says.
 ## Mail's manifest (version 1)
 
 Places: inbox, sent, spam, write mail, aliases, a message (item parameter).
-Routine: `mail.tour`. Actions are only those with an agent.md request:
+Routines: `mail.tour`, `mail.where-compose` (points at the Write button). Actions are only those with an agent.md request:
 `mail.list` and `mail.read` (read), `mail.send` (risky). Marking read or spam and
 labelling have no agent request, so they are not actions yet.
 
@@ -46,8 +46,7 @@ delete the stand-in and import the crate.
 
 Next:
 - Swap the stand-in for `commonty-monty-api`; run its test kit as the contract test.
-- The evaluation phrasings (at least five per place, routine and action, plus the
-  injection set for subjects) once W3's case format lands in `tests/monty/`.
+- Move `core/mail/seal/tests/monty/mail.jsonl` (72 cases in W3's format: six phrasings for each place, routine and action, and six subject-injection cases) into `tests/monty/eval/` with a `mail@v1` fixture, once W3 lands. `tests/monty_eval.rs` is Mail's five-phrasings check until then.
 - `data-monty` marks on the Mail screens (`app/web/screens`) once W2's UI hooks land.
 - Hook `state_of` and `index_items` to the app's screens and the sealed device index.
 - PR 2, needs W1's panel: actions through the rules, ask cards, `mail.tour` run.
