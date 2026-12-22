@@ -20,6 +20,7 @@ cargo run -p commonty-decision-eval -- check                    # the set is sou
 cargo run -p commonty-decision-eval -- run  [--decider D] [--misses]
 cargo run -p commonty-decision-eval -- gate [--decider D]       # run, then hold to eval/line.json
 cargo run -p commonty-decision-eval -- record --decider D       # write the line; refuses to lower it
+cargo run -p commonty-decision-eval -- tune --decider scripted:run.jsonl [--cap 0.3] [--write]   # margin thresholds from a run with log-probabilities
 cargo test -p commonty-decision-eval -p commonty-decision-bench    # what CI runs (nix build .#checks.<system>.monty-eval)
 ```
 
@@ -60,3 +61,5 @@ does not forbid `do`, or when a tag falls under its minimum in
 | `src/shortlist.rs` (keywords only) | W2 PR 2 | W2's `index.shortlist` (keyword and embedding) |
 | `approx_tokens` (3 bytes a token) | a GGUF on the runner | the model's tokenizer counts |
 | `fixtures/files+git+settings@v3.json` | W2's fixture registries | the same name, from W2 |
+
+`survey.md` is the licence and availability survey; `run-matrix.sh` runs a folder of GGUFs through everything for the laptop.

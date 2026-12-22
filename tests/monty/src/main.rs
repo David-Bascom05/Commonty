@@ -4,6 +4,8 @@
 //!   monty-score run [--decider D]     score and print the table
 //!   monty-score gate [--decider D]    run, then hold to the recorded line
 //!   monty-score record [--decider D]  write the line, only ever raised
+//!   monty-score tune --decider scripted:F [--cap 0.3] [--write]
+//!                                     margin thresholds from a saved run with log-probabilities
 //!
 //! D is `floor` (default), `oracle`, or `scripted:<file.jsonl>` (recorded
 //! outputs of a model, from `monty-bench --save`).
@@ -45,6 +47,8 @@ fn real() -> Result<ExitCode, String> {
     let mut spec = "floor".to_string();
     let mut root = default_root();
     let mut misses = false;
+    let mut cap = 0.3f64;
+    let mut write = false;
     let mut seed = 0u64;
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -52,6 +56,8 @@ fn real() -> Result<ExitCode, String> {
             "--root" => root = PathBuf::from(args.next().ok_or("--root needs a value")?),
             "--seed" => seed = args.next().ok_or("--seed needs a value")?.parse().map_err(|_| "bad seed")?,
             "--misses" => misses = true,
+            "--cap" => cap = args.next().ok_or("--cap needs a value")?.parse().map_err(|_| "bad cap")?,
+            "--write" => write = true,
             o => return Err(format!("unknown option {o}")),
         }
     }
@@ -93,6 +99,29 @@ fn real() -> Result<ExitCode, String> {
                 }
                 Ok(ExitCode::FAILURE)
             }
+        }
+        "tune" => {
+            use commonty_monty_score::margin::{confidence, tune, Record};
+            let recs: Vec<Record> = outcomes
+                .iter()
+                .map(|o| Record {
+                    kind: o.got.as_ref().ok().map(|d| d.kind()),
+                    exact: o.exact,
+                    conf: confidence(&o.text, &o.top),
+                    expects_two: o.wants_two,
+                })
+                .collect();
+            if recs.iter().all(|r| r.conf.is_none()) {
+                return Err("the run has no log-probabilities (monty-bench accuracy --save on a server)".into());
+            }
+            let (th, r) = tune(&recs, cap).ok_or("no thresholds keep the wrong-action rate under the cap")?;
+            println!("p_hi {} p_lo {} p_two {}\ndecided {}/{} (right {}), wrong action {}, wrong go {}, two buttons {} (on expected {}), asked {}",
+                th.p_hi, th.p_lo, th.p_two, r.decided, r.cases, r.decided_right, r.decided_wrong_action, r.decided_wrong_go, r.two, r.two_on_expected_two, r.asked);
+            if write {
+                let v = serde_json::json!({"model": d.name(), "thresholds": th, "result": r, "cap_percent": cap});
+                std::fs::write(root.join("eval").join("thresholds.json"), serde_json::to_string_pretty(&v).unwrap() + "\n").map_err(|e| e.to_string())?;
+            }
+            Ok(ExitCode::SUCCESS)
         }
         "record" => {
             let new = Line::of(&d.name(), &rep);

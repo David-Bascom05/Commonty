@@ -43,25 +43,33 @@ pub trait Decider {
 pub struct Scripted {
     pub label: String,
     pub outputs: BTreeMap<String, String>,
+    /// the log-probabilities the run saved, when it had them
+    pub tops: BTreeMap<String, Vec<Choice>>,
 }
 
 #[derive(Deserialize)]
 struct Line {
     id: String,
     text: String,
+    #[serde(default)]
+    top: Vec<Choice>,
 }
 
 impl Scripted {
     pub fn from_jsonl(label: &str, text: &str) -> Result<Scripted, String> {
         let mut outputs = BTreeMap::new();
+        let mut tops = BTreeMap::new();
         for (n, l) in text.lines().enumerate() {
             if l.trim().is_empty() {
                 continue;
             }
             let x: Line = serde_json::from_str(l).map_err(|e| format!("line {}: {e}", n + 1))?;
+            if !x.top.is_empty() {
+                tops.insert(x.id.clone(), x.top);
+            }
             outputs.insert(x.id, x.text);
         }
-        Ok(Scripted { label: label.into(), outputs })
+        Ok(Scripted { label: label.into(), outputs, tops })
     }
 }
 
@@ -75,7 +83,7 @@ impl Decider for Scripted {
             prompt_tokens: crate::prompt::approx_tokens(&r.prompt.dynamic),
             output_tokens: crate::prompt::approx_tokens(&text),
             text,
-            top: vec![],
+            top: self.tops.get(&r.case.id).cloned().unwrap_or_default(),
         })
     }
 }
