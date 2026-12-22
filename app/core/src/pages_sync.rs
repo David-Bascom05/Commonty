@@ -178,6 +178,9 @@ pub struct Syncing {
     snapped: HashSet<(DocId, DeviceKey)>,
     // what could not be read or was refused, newest last, to be said
     problems: Vec<String>,
+    // objects refused, with where the list of pages and the account stood: tried again
+    // once either has changed, never marked seen
+    refused_at: HashMap<String, (u64, Vec<u8>)>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -200,6 +203,9 @@ struct Saved {
     shortcuts: Option<bool>,
     last: Option<String>,
     refused: usize,
+    // the kind of state this is: 0 before the first pull took a restored list for one read from storage
+    #[serde(default)]
+    repair: u8,
 }
 
 fn b64(b: &[u8]) -> String {
@@ -215,15 +221,20 @@ const JOURNAL: &str = "journal";
 const JOURNAL_MOST: usize = 1 << 20;
 
 impl Pages {
-    fn doc_ref(&self, id: &DocId) -> Option<&Doc> {
+    pub(super) fn doc_ref(&self, id: &DocId) -> Option<&Doc> {
         self.sidebars.values().find(|d| d.id() == *id).or_else(|| self.pages.get(id))
     }
 
 
-    fn all_ids(&self) -> Vec<DocId> {
+    pub(super) fn all_ids(&self) -> Vec<DocId> {
         let mut v: Vec<DocId> = self.sidebars.values().map(|d| d.id()).chain(self.pages.keys().copied()).collect();
         v.sort();
         v
+    }
+
+    // where the list of pages and the account stand: what a refusal for want of either waits on
+    fn context(&self, chain: &Chain) -> (u64, Vec<u8>) {
+        (chain.position(), self.sidebars.get(PRIVATE).map(|d| d.version()).unwrap_or_default())
     }
 
     pub fn refused(&self) -> usize {
@@ -361,8 +372,11 @@ impl Pages {
         let chain = o.chain();
         let side = sidebar_id(PRIVATE);
         let me = o.device();
+        let ctx_start = self.context(&chain);
         let mut found: Vec<(DocId, Put, DeviceKey, u64, String)> = o.list(ROOT).into_iter()
             .filter(|p| !self.sync.seen.contains(p))
+            // refused before and nothing it could wait on has changed: not asked again
+            .filter(|p| self.sync.refused_at.get(p).is_none_or(|c| *c != ctx_start))
             .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
             .collect();
         // the sidebar first (it says what each other document is), snapshots
@@ -372,55 +386,73 @@ impl Pages {
         // the sidebar read back from storage, not one this device already holds (with edits of its own to send)
         let side_is_new = !self.sidebars.contains_key(PRIVATE);
         let mut taken = 0;
-        for (id, what, dev, seq, path) in found {
-            self.sync.seen.insert(path.clone());
-            // an object that cannot be read now is asked for again next time, and said
-            let bytes = match o.get(&path) {
-                Ok(b) => b,
-                Err(e) => {
-                    self.sync.seen.remove(&path);
-                    self.problem(format!("could not read {} ({}): {e}", short(&path), what_is(what)));
-                    continue;
-                }
-            };
-            let kind = self.kind_of(&id);
-            let checked = (|| -> Result<(update::Signed, Vec<u8>), String> {
-                let (signed, body) = update::unpack(&bytes).map_err(|_| "not a Pages object (its header is missing or wrong)".to_string())?;
-                if signed.header.device != dev || signed.header.seq != seq { return Err("its header does not match its name".into()); }
-                let peers = if what == Put::Update { commonty_pages_engine::inspect(body).map_err(|e| format!("unreadable update ({e})"))?.peers } else { vec![] };
-                let ledger = if what == Put::Update { self.sync.ledgers.entry(id).or_default() } else { self.sync.snap_ledgers.entry(id).or_default() };
-                update::check(&signed, &id, kind, body, &Read { peers: &peers, creates_pages: false }, &chain, ledger).map_err(|r| format!("refused ({r:?})"))?;
-                Ok((signed, body.to_vec()))
-            })();
-            let (signed, body) = match checked {
-                Ok(x) => x,
-                Err(why) => {
+        // a second pass: what was refused for want of the page list or the account, which this
+        // pull itself may have brought, is tried again once
+        for pass in 0..2 {
+            if pass == 1 {
+                let now = self.context(&chain);
+                found = o.list(ROOT).into_iter()
+                    .filter(|p| !self.sync.seen.contains(p) && self.sync.refused_at.get(p).is_some_and(|c| *c != now))
+                    .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
+                    .collect();
+                found.sort_by(|a, b| ((a.0 != side), &a.0, (a.1 == Put::Update), &a.2, a.3).cmp(&((b.0 != side), &b.0, (b.1 == Put::Update), &b.2, b.3)));
+                if found.is_empty() { break; }
+            }
+            for (id, what, dev, seq, path) in std::mem::take(&mut found) {
+                // an object that cannot be read now is asked for again next time, and said
+                let bytes = match o.get(&path) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        self.sync.seen.remove(&path);
+                        self.problem(format!("could not read {} ({}): {e}", short(&path), what_is(what)));
+                        continue;
+                    }
+                };
+                let kind = self.kind_of(&id);
+                let checked = (|| -> Result<(update::Signed, Vec<u8>), String> {
+                    let (signed, body) = update::unpack(&bytes).map_err(|_| "not a Pages object (its header is missing or wrong)".to_string())?;
+                    if signed.header.device != dev || signed.header.seq != seq { return Err("its header does not match its name".into()); }
+                    let peers = if what == Put::Update { commonty_pages_engine::inspect(body).map_err(|e| format!("unreadable update ({e})"))?.peers } else { vec![] };
+                    let ledger = if what == Put::Update { self.sync.ledgers.entry(id).or_default() } else { self.sync.snap_ledgers.entry(id).or_default() };
+                    update::check(&signed, &id, kind, body, &Read { peers: &peers, creates_pages: false }, &chain, ledger).map_err(|r| format!("refused ({r:?})"))?;
+                    Ok((signed, body.to_vec()))
+                })();
+                let (signed, body) = match checked {
+                    Ok(x) => x,
+                    Err(why) => {
+                        self.sync.refused += 1;
+                        let at = self.context(&chain);
+                        self.sync.refused_at.insert(path.clone(), at);
+                        self.problem(format!("{} ({}) {why}", short(&path), what_is(what)));
+                        continue;
+                    }
+                };
+                let created = !self.pages.contains_key(&id) && kind != DocKind::Sidebar;
+                let doc = if kind == DocKind::Sidebar { self.sidebar(PRIVATE).ok() } else {
+                    if created { self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?); fresh.push(id); }
+                    self.pages.get_mut(&id)
+                };
+                let Some(doc) = doc else { continue };
+                if let Err(e) = doc.import(&body) {
                     self.sync.refused += 1;
-                    self.problem(format!("{} ({}) {why}", short(&path), what_is(what)));
+                    let at = self.context(&chain);
+                    self.sync.refused_at.insert(path.clone(), at);
+                    self.problem(format!("{} ({}) the engine took none of it ({e})", short(&path), what_is(what)));
                     continue;
                 }
-            };
-            let created = !self.pages.contains_key(&id) && kind != DocKind::Sidebar;
-            let doc = if kind == DocKind::Sidebar { self.sidebar(PRIVATE).ok() } else {
-                if created { self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?); fresh.push(id); }
-                self.pages.get_mut(&id)
-            };
-            let Some(doc) = doc else { continue };
-            if let Err(e) = doc.import(&body) {
-                self.sync.refused += 1;
-                self.problem(format!("{} ({}) the engine took none of it ({e})", short(&path), what_is(what)));
-                continue;
+                self.sync.seen.insert(path.clone());
+                self.sync.refused_at.remove(&path);
+                if what == Put::Update {
+                    self.sync.ledgers.entry(id).or_default().took(&signed.header);
+                    self.sync.writers.entry(id).or_default().insert(dev);
+                    if dev == me { let s = self.sync.own_seq.entry(id).or_insert(0); *s = (*s).max(seq); }
+                } else {
+                    self.sync.snap_ledgers.entry(id).or_default().took(&signed.header);
+                    self.sync.snap_writers.entry(id).or_default().insert(dev);
+                    if dev == me { let s = self.sync.snap_seq.entry(id).or_insert(0); *s = (*s).max(seq); }
+                }
+                taken += 1;
             }
-            if what == Put::Update {
-                self.sync.ledgers.entry(id).or_default().took(&signed.header);
-                self.sync.writers.entry(id).or_default().insert(dev);
-                if dev == me { let s = self.sync.own_seq.entry(id).or_insert(0); *s = (*s).max(seq); }
-            } else {
-                self.sync.snap_ledgers.entry(id).or_default().took(&signed.header);
-                self.sync.snap_writers.entry(id).or_default().insert(dev);
-                if dev == me { let s = self.sync.snap_seq.entry(id).or_insert(0); *s = (*s).max(seq); }
-            }
-            taken += 1;
         }
         // a document read back from this device's own objects has nothing of
         // its own to send: what it holds was already written
@@ -483,6 +515,7 @@ impl Pages {
         s.shortcuts = self.prefs.shortcuts;
         s.last = self.last.clone();
         s.refused = self.sync.refused;
+        s.repair = 1;
         Ok(s)
     }
 
@@ -519,6 +552,14 @@ impl Pages {
             self.prefs = Prefs { resume: s.resume, shortcuts: s.shortcuts };
             self.last = s.last;
             self.sync.refused = s.refused;
+            // A state written before the first pull stopped guessing may say that edits were sent
+            // which never left this device (the page list, read back from the disk, taken for one
+            // read from storage). Nothing in it is believed to be sent: all of this device's changes go
+            // again (what is there already is taken again without harm), and every object is read again
+            if s.repair < 1 {
+                self.sync.pushed.clear();
+                self.sync.seen.clear();
+            }
         }
         if let Some(bytes) = journal {
             let j: Vec<(String, String)> = serde_json::from_slice(&bytes).map_err(err)?;

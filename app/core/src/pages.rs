@@ -994,6 +994,99 @@ pub(crate) mod tests {
         assert_eq!(back.push(&mut ma).unwrap(), 0);
     }
 
+    // a page made, the device locked before any write went out, then unlocked
+    #[test]
+    fn a_page_made_just_before_a_lock_reaches_the_other_device() {
+        let (mut ma, mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_title", "title": "Trip plan" }, { "do": "set_text", "block": blk, "text": "Book the train" }]));
+        a.after_edit(&mut ma, 0).unwrap();
+        // the lock: everything kept on this device, nothing sent
+        a.save(&mut ma, true).unwrap();
+        let mut back = Pages::new(ma.device());
+        assert!(back.restore(&ma).unwrap());
+        back.pull(&ma).unwrap();
+        let sent = back.push(&mut ma).unwrap();
+        let mut other = Pages::new(mb.device());
+        other.pull(&mb).unwrap();
+        let shown = other.all_nodes().len();
+        assert!(shown == 1, "sent {sent} objects; the other device lists {shown} pages");
+        assert!(other.problems().is_empty(), "{:?}", other.problems());
+    }
+
+    #[test]
+    fn what_a_device_kept_while_it_wrongly_counted_it_as_sent_is_sent_again() {
+        // a state written before the fix: it says the page list was sent when it never left
+        let (mut ma, mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_title", "title": "Kept wrongly" }, { "do": "set_text", "block": blk, "text": "text" }]));
+        a.after_edit(&mut ma, 0).unwrap();
+        a.save(&mut ma, true).unwrap();
+        let mut state: Value = serde_json::from_slice(&ma.kept("state").unwrap()).unwrap();
+        let sent_as: Vec<(String, i64)> = a.all_ids().iter().map(|i| (hex(i), a.doc_ref(i).unwrap().own_counter() as i64)).collect();
+        state["pushed"] = json!(sent_as);
+        state.as_object_mut().unwrap().remove("repair");
+        ma.keep("state", &serde_json::to_vec(&state).unwrap()).unwrap();
+        let mut back = Pages::new(ma.device());
+        assert!(back.restore(&ma).unwrap());
+        back.pull(&ma).unwrap();
+        assert!(back.push(&mut ma).unwrap() >= 2, "an old state's claim that all was sent is not believed");
+        assert!(!files.borrow().is_empty());
+        let mut other = Pages::new(mb.device());
+        other.pull(&mb).unwrap();
+        assert_eq!(other.handle(&json!({ "do": "read", "page": page })).unwrap()["title"], "Kept wrongly");
+    }
+
+    #[test]
+    fn a_refused_object_is_tried_again_once_the_list_has_changed() {
+        // a database's and a page's comments' objects reach a device before the page list that says what they are
+        let (mut ma, mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let db = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        a.handle(&json!({ "do": "db_edit", "page": db, "edits": [{ "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "name", "value": "Tiles" }] })).unwrap();
+        a.handle(&json!({ "do": "comment_add", "page": db, "text": "check the cost" })).unwrap();
+        a.push(&mut ma).unwrap();
+        let side = hex(&sidebar_id(PRIVATE));
+        let hidden: Vec<(String, Vec<u8>)> = files.borrow().iter().filter(|(k, _)| k.contains(&side)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        assert!(!hidden.is_empty());
+        for (k, _) in &hidden { files.borrow_mut().remove(k); }
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        assert!(b.refused() >= 2 && !b.problems().is_empty(), "the database's and the comments' objects are refused without the list: {:?}", b.problems());
+        // the list arrives: what was refused is read again and taken
+        for (k, v) in hidden { files.borrow_mut().insert(k, v); }
+        b.pull(&mb).unwrap();
+        assert_eq!(b.handle(&json!({ "do": "db_read", "page": db })).unwrap()["rows"][0]["cells"]["name"], "Tiles");
+        assert_eq!(b.handle(&json!({ "do": "comment_list", "page": db })).unwrap()["threads"][0]["replies"][0]["text"], "check the cost");
+        // and a refusal that nothing changes is not tried over and over
+        let n = b.refused();
+        b.pull(&mb).unwrap();
+        assert_eq!(b.refused(), n);
+    }
+
+    #[test]
+    fn a_lock_in_the_middle_of_an_import_loses_none_of_it() {
+        let (mut ma, mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let files: Vec<Value> = (0..30).map(|i| json!({ "path": format!("Vault/Folder {}/Note {i}.md", i % 3), "text": format!("# Note {i}\n\nbody {i}") })).collect();
+        a.handle(&json!({ "do": "import_folder", "section": "private", "files": files })).unwrap();
+        a.after_edit(&mut ma, 0).unwrap();
+        a.save(&mut ma, true).unwrap();
+        drop(a);
+        let mut back = Pages::new(ma.device());
+        back.restore(&ma).unwrap();
+        back.pull(&ma).unwrap();
+        back.push(&mut ma).unwrap();
+        let mut other = Pages::new(mb.device());
+        other.pull(&mb).unwrap();
+        assert_eq!(other.all_nodes().len(), 33, "30 notes in 3 folders: {:?}", other.problems());
+        let titles: Vec<String> = other.all_nodes().into_iter().map(|(_, n, _)| n.title).collect();
+        assert!((0..30).all(|i| titles.contains(&format!("Note {i}"))));
+        assert!(other.problems().is_empty(), "{:?}", other.problems());
+    }
+
     #[test]
     fn a_removed_devices_pages_stay_readable() {
         let w = World::default();
