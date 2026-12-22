@@ -44,6 +44,10 @@ fn a_new_device_reads_the_repository_and_its_talk_from_the_boxes() {
     let issue = ask(&w, json!({ "do": "newIssue", "repo": "garden", "title": "Slugs" }))["number"].as_u64().unwrap();
     ask(&w, json!({ "do": "setIssue", "repo": "garden", "number": issue, "field": "label", "key": "pest", "value": "on" }));
     let tip = ask(&w, json!({ "do": "commits", "repo": "garden" }))["commits"][0]["id"].clone();
+    w.push_tag("garden", "v1").unwrap();
+    ask(&w, json!({ "do": "releaseNew", "repo": "garden", "tag": "v1", "name": "First beans", "notes": "Sow in May." }));
+    let releases = ask(&w, json!({ "do": "releases", "repo": "garden" }));
+    let tags = ask(&w, json!({ "do": "repo", "repo": "garden" }))["tags"].clone();
     let talk = ask(&w, json!({ "do": "issue", "repo": "garden", "number": pr }));
 
     let second = tmp.path().join("second");
@@ -62,4 +66,6 @@ fn a_new_device_reads_the_repository_and_its_talk_from_the_boxes() {
     assert_eq!(back["comments"][0]["text"], "In rows.", "{back}");
     let slugs = ask(&r, json!({ "do": "issue", "repo": "garden", "number": issue }));
     assert_eq!(slugs["labels"][0], "pest", "{slugs}");
+    assert_eq!(ask(&r, json!({ "do": "releases", "repo": "garden" })), releases);
+    assert_eq!(ask(&r, json!({ "do": "repo", "repo": "garden" }))["tags"], tags);
 }

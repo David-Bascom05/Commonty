@@ -353,6 +353,7 @@ crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Libr
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: LibraryUpdate { name: String, at: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: LineComment { owner: Option<String>, repo: String, number: u64, path: String, line: u32, start: Option<u32>, old: bool, text: String, reply: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: Merge { repo: String, number: u64, method: String }
+crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: MirrorGitHub { repo: String, to: String, token: Option<String>}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: NewBranch { repo: String, name: String, from: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: NewForkPull { repo: String, title: String, body: String, base: String, head: String, draft: bool}
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: NewIssue { owner: Option<String>, repo: String, title: String, body: String}

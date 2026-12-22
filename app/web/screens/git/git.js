@@ -1373,8 +1373,33 @@ function settings(p, host, root) {
     main.append(
       el("section", { className: "card set" }, el("h2", { text: "Name" }), el("div", { className: "row" }, name, rename), nameSaid),
       el("section", { className: "card set inline" }, el("div", { className: "grow-row" }, el("h2", { text: "Who can see it" }), vis(repo.public)), flip),
+      mirrorCard(p, host),
       el("section", { className: "card set danger-zone" }, el("div", { className: "grow-row" }, el("h2", { text: "Delete this repository" }), ask), confirm));
   });
+}
+
+// branches and tags sent to a GitHub repository when asked, forward only
+function mirrorCard(p, host) {
+  const to = el("input", { ariaLabel: "Repository on GitHub", placeholder: "owner/name", autocomplete: "off", spellcheck: false });
+  const token = el("input", { type: "password", ariaLabel: "GitHub token", placeholder: "Token that may push there (not kept)", autocomplete: "off" });
+  const said = el("span", { className: "said", role: "alert" });
+  const send = el("button", { type: "submit", className: "gbtn big", text: "Send to GitHub" });
+  return el("form", { className: "card set mirror", onsubmit: async (e) => {
+    e.preventDefault();
+    if (!to.value.trim() || !token.value.trim()) { said.textContent = "Say which repository, and give a token that may push to it"; return; }
+    send.disabled = true;
+    said.textContent = "";
+    try {
+      const r = await host.data.mirrorGitHub(p.repo, to.value.trim(), token.value.trim());
+      token.value = "";
+      const left = r.left ?? [];
+      host.toast(r.sent?.length ? `Sent ${plural(r.sent.length, "branch or tag", "branches and tags")}` : "Nothing new to send");
+      said.textContent = left.join(". ");
+    } catch (err) { said.textContent = String(err); }
+    send.disabled = false;
+  } }, el("h2", { text: "Mirror to GitHub" }),
+    el("span", { className: "note", text: "Sends branches and tags, forward only; nothing there is forced or deleted." }),
+    el("div", { className: "row" }, to, token, send), said);
 }
 
 // ---- issues and pull requests (docs/design/git.md, Collaboration)
@@ -2071,6 +2096,7 @@ export function appData(call, me, onChange) {
     lineComment: (o, r, number, what) => wrote(call({ do: "lineComment", owner: whose(o), repo: r, number, path: "", line: 0, ...what })),
     queue: (r, number, on) => wrote(call({ do: "queue", repo: r, number, on })),
     restack: (r, number) => wrote(call({ do: "restack", repo: r, number })),
+    mirrorGitHub: (r, to, token) => call({ do: "mirrorGitHub", repo: r, to, token }),
     importGitHub: (from, repo, isPublic, token) => wrote(call({ do: "importGitHub", from, repo, public: isPublic, token })),
   };
 }
