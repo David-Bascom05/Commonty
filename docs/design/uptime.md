@@ -83,10 +83,10 @@ would show how much a service is used.
 | Sign-in | users Worker | writes, reads back and removes a check row; signs and verifies with its own key |
 | Mail | mail Worker | accepts a check item into a queue of nobody's, reads it back, removes it |
 | Files, Photos | storage Worker, and the boxes | the Worker writes, reads and removes a check row; each box writes, reads and removes a check piece |
-| Movies | the boxes | as Files, on a box whose film service has not failed |
-| Git | controller | its state loads; it serves a small public repository's refs |
+| Movies | the boxes | as Files, on a box that keeps films |
+| Git | controller | its state loads; an instance is ready to serve the public Git site; pushes and fetches there are counted |
 | App network | storage Worker (wake and relay), and the boxes | as above; boxes reach each other |
-| Computers and games | controller, and the boxes | controller state loads; a box whose compute service has not failed |
+| Computers and games | controller, and the boxes | controller state loads; a box whose compute service is running |
 | Notifications | storage Worker (wake and push) | as the network's: its objects keep what they are given |
 | Website and downloads | site Worker | its page is served and the release index is read and checked |
 | Status page | the status Worker | it took its own last beat on time |
@@ -219,20 +219,20 @@ added without David's word.
 
 ## Your things
 
-The member's computers, game servers and (when sites exist) sites, from the
-lists the app already reads. Alerts, each can be turned off on this device:
+The member's computers and game servers, from the lists the app already reads
+(sites join when the app has them). Alerts, each can be turned off on this device:
 
 | Kind | When |
 |---|---|
 | Services | a service stops working, and when it is back |
 | Computers | one of yours stops by itself or fails |
 | Game servers | the same |
-| Sites | the same |
 
 Said in the app; as a system notification on Linux (the desktop's notification
 service). Windows and Mac system notifications need
 `tauri-plugin-notification`, a new library: not added without David's word.
-The app asks only while unlocked, at most every 30 minutes.
+The app asks only while unlocked: the page when it is opened, and hourly for
+the alerts. It asks the controller then only for someone who has a computer.
 
 ## Threats
 
@@ -241,7 +241,7 @@ The app asks only while unlocked, at most every 30 minutes.
 | A member or box marks a service up or down | states come over bindings; outside checks signed, lower only | forged report refused |
 | A lying or broken box | the good, disputed, bad rule | one liar |
 | A captured outside report is replayed, or its clock is wrong | newer than the last, within 10 minutes; time counted from receipt | replay, skew |
-| Silence reads as health | down after 210 s, dated from the last good beat | stopped beat |
+| Silence reads as health | down after 6½ minutes, dated from the last good beat | stopped beat |
 | A service says it works while broken | no state in a beat; errors decide it | type |
 | A new service ships without broadcasting | exhaustive matches and a list test | the services list |
 | The collector's own outage reads as working | not heard, never counted | collector down |
