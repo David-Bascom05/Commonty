@@ -171,6 +171,22 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         &self.fold.applied
     }
 
+    /// The records written by the batches applied since `before` (the applied
+    /// count of each log then). None when that cannot say what changed: a
+    /// batch of them is under a checkpoint now.
+    pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>> {
+        let mut out = std::collections::BTreeSet::new();
+        for (log, head) in &self.fold.applied {
+            for n in count(before, log)..head.count {
+                // a fork holds several under one number: all they touch
+                for h in self.held.get(&(*log, n))? {
+                    out.extend(h.batch.ops.iter().map(|o| (o.table.clone(), o.record)));
+                }
+            }
+        }
+        Some(out)
+    }
+
     /// The settled checkpoint held, if any
     pub fn settled(&self) -> Option<&Checkpoint> {
         self.base.id.map(|_| &self.base.checkpoint)
@@ -332,7 +348,46 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     /// Writes one batch: confirmed, on disk, when this returns
-    pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
+    pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
+        let (n, plain, batch) = self.next(ops, time)?;
+        let sealed = self.seal.seal(&self.log, n, &plain);
+        self.append(&Self::entry(&self.log, n, &sealed));
+        if self.broken || self.disk.sync().is_err() {
+            self.broken = true;
+            return Err(Refused::Disk);
+        }
+        self.take_own(n, &plain, sealed, batch);
+        Ok(n)
+    }
+
+    /// Own batches held that do not count, though the log may still write
+    pub fn stuck(&self) -> bool {
+        let applied = count(&self.fold.applied, &self.log);
+        self.held.range((self.log, applied)..=(self.log, u64::MAX)).next().is_some() && applied < self.access.upto(&self.log)
+    }
+
+    /// Writes own batches again on top of what is here now. Only for a log
+    /// none of whose batches has left this device (a number sent twice with
+    /// two contents is a fork). The journal changes at once or not at all.
+    pub fn rewrite_own(&mut self) -> Result<(), Refused> {
+        let own: Vec<(u64, Batch)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some((*n, v.first()?.batch.clone()))).collect();
+        self.held.retain(|(log, _), _| *log != self.log);
+        self.refold();
+        for (_, old) in own {
+            let time = old.ops.first().map_or(0, |o| o.time);
+            let (n, plain, batch) = self.next(old.ops, time)?;
+            let sealed = self.seal.seal(&self.log, n, &plain);
+            self.take_own(n, &plain, sealed, batch);
+        }
+        self.rewrite_journal();
+        if self.broken {
+            return Err(Refused::Disk);
+        }
+        Ok(())
+    }
+
+    /// The batch these changes make here and now
+    fn next(&mut self, mut ops: Vec<Op>, time: u64) -> Result<(u64, Vec<u8>, Batch), Refused> {
         let head = self.fold.applied.get(&self.log).copied().unwrap_or_default();
         let n = head.count;
         if n >= self.access.upto(&self.log) {
@@ -370,19 +425,16 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if plain.len() > MOST_BATCH {
             return Err(Refused::TooBig);
         }
-        let sealed = self.seal.seal(&self.log, n, &plain);
-        self.append(&Self::entry(&self.log, n, &sealed));
-        if self.broken || self.disk.sync().is_err() {
-            self.broken = true;
-            return Err(Refused::Disk);
-        }
+        Ok((n, plain, batch))
+    }
+
+    fn take_own(&mut self, n: u64, plain: &[u8], sealed: Vec<u8>, batch: Batch) {
         self.ack = None;
-        self.held.insert((self.log, n), vec![Held { hash: hash(&plain), sealed, batch }]);
+        self.held.insert((self.log, n), vec![Held { hash: hash(plain), sealed, batch }]);
         let mut fold = std::mem::take(&mut self.fold);
         self.advance(&mut fold, None);
         self.fold = fold;
         self.settle();
-        Ok(n)
     }
 
     fn ahead_of_base(&self, f: &Frontier) -> bool {

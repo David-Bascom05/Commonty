@@ -27,6 +27,14 @@ impl Keys {
         Keys { ring, device, store: store.to_string(), signers: Arc::default() }
     }
 
+    /// The writers as the chain names them, and this device for its own log
+    /// until it does
+    pub(crate) fn expect(&self, chain: &crate::chain::Chain, own: LogId) {
+        let mut signers = self.signers.write().unwrap_or_else(|e| e.into_inner());
+        signers.clone_from(&chain.signers);
+        signers.entry(own).or_insert_with(|| self.device.public());
+    }
+
     fn hidden(&self, what: &str, id: &[u8]) -> String {
         let mut w = Writer::default();
         w.bytes(self.store.as_bytes());

@@ -28,6 +28,12 @@ impl Access {
             self.since.insert(log, self.version);
         }
     }
+    /// Takes `log` as this device's own before the list names it, so a device
+    /// that has reached no box can write. It is no writer to anyone else: the
+    /// version stays, and no agreement of its is waited for.
+    pub fn expect(&mut self, log: LogId) {
+        self.logs.entry(log).or_insert(None);
+    }
     /// The version that admitted `log`
     pub fn since(&self, log: &LogId) -> Option<u64> {
         self.since.get(log).copied()

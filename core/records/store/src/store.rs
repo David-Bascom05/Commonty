@@ -4,7 +4,7 @@ use crate::chain::{Chain, Change};
 use crate::journal::Journal;
 use crate::seal::Keys;
 use commonty_records::codec::{Reader, Writer};
-use commonty_records::{Checkpoint, Op, Refused, Replica, LogId};
+use commonty_records::{Access, Checkpoint, Op, Refused, Replica, LogId};
 use commonty_storage::boxes::PieceStore;
 use std::collections::BTreeSet;
 use std::io;
@@ -69,6 +69,14 @@ pub struct Store {
     accepts: Accepts,
 }
 
+/// The writers as this device sees them: itself among them until the chain
+/// says otherwise
+fn own(chain: &Chain, log: LogId) -> Access {
+    let mut access = chain.access.clone();
+    access.expect(log);
+    access
+}
+
 fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
     match b.get(name) {
         Ok(v) => Ok(Some(v)),
@@ -113,9 +121,9 @@ impl Store {
             }
             links.push(plain);
         }
-        keys.signers.write().unwrap_or_else(|e| e.into_inner()).clone_from(&chain.signers);
         let log = new_log(dir)?;
-        let replica = Replica::open(log, Journal::new(dir.join("journal"))?, keys.clone(), chain.access.clone())?;
+        keys.expect(&chain, log);
+        let replica = Replica::open(log, Journal::new(dir.join("journal"))?, keys.clone(), own(&chain, log))?;
         Ok(Store { replica, keys, chain, links, links_file, accepts })
     }
 
@@ -127,7 +135,8 @@ impl Store {
         &self.chain
     }
 
-    /// Whether this device may write now
+    /// Whether the chain names this device as a writer. It writes before that
+    /// too, and what it wrote counts from its first sync
     pub fn admitted(&self) -> bool {
         self.chain.access.upto(&self.replica.log) == u64::MAX
     }
@@ -154,8 +163,8 @@ impl Store {
         }
         self.links.push(plain);
         self.save_links()?;
-        self.keys.signers.write().unwrap_or_else(|e| e.into_inner()).clone_from(&self.chain.signers);
-        self.replica.set_access(self.chain.access.clone());
+        self.keys.expect(&self.chain, self.replica.log);
+        self.replica.set_access(own(&self.chain, self.replica.log));
         Ok(())
     }
 
@@ -214,7 +223,8 @@ impl Store {
             if self.chain.signers.contains_key(&self.replica.log) {
                 return Ok(());
             }
-            let start = self.replica.applied().iter().map(|(l, h)| (*l, h.count)).collect();
+            // what others wrote that it has; never its own, which waits on nothing
+            let start = self.replica.applied().iter().filter(|(l, _)| **l != self.replica.log).map(|(l, h)| (*l, h.count)).collect();
             let change = Change::Admit { log: self.replica.log, signer: self.keys.device.public(), start };
             if self.append(b, change)? {
                 return Ok(());
@@ -264,6 +274,14 @@ impl Store {
         for b in &able {
             self.pull(*b)?;
         }
+        // written before joining a store that has since cleaned up: written
+        // again on top, while no box holds any of it
+        if self.replica.stuck() {
+            let dir = self.keys.log_dir(&self.replica.log);
+            if able.iter().try_fold(true, |none, b| names(*b, &dir).map(|n| none && n.is_empty()))? {
+                self.replica.rewrite_own().map_err(Error::Refused)?;
+            }
+        }
         if self.replica.owes_ack() && self.admitted() {
             self.write(Vec::new(), 0)?;
         }
@@ -302,7 +320,7 @@ impl Store {
         }
         // the checkpoint being agreed, if this device has none yet to agree to
         let name = self.candidate_name();
-        if !self.replica.owes_ack() {
+        if !self.replica.owes_ack() && self.admitted() {
             let cp = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)).and_then(|(plain, _)| Checkpoint::decode(&plain));
             if let Some(cp) = cp {
                 self.replica.verify(&cp);

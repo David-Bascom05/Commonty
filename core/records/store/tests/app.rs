@@ -2,7 +2,7 @@
 //! type says, a newer app takes a table over, and what was found stays found.
 use commonty_records_store::app::{position, Bytes, Counter, Db, Indexes, Kept, Set, Table, Text};
 use commonty_records_store::seal::Keys;
-use commonty_records_store::{Error, Standing, Store};
+use commonty_records_store::{Error, Standing};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::keys::{GenKeys, Ring};
 use ed25519_dalek::SigningKey;
@@ -17,13 +17,12 @@ const TAGS: Set = Set::new("tags");
 const PLAYS: Counter = Counter::new("plays");
 const ORDER: Bytes = Bytes::new("order");
 
-fn db(dir: &Path, n: u8) -> (Db, Keys) {
+fn db(dir: &Path, n: u8) -> Db {
     let mut ring = Ring::default();
     ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
     let keys = Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[n; 32])), "personal");
-    let store = Store::open(dir, keys.clone(), Box::new(|_| Standing::Now)).unwrap();
     let indexes = Indexes::default().by_value(&SONGS, ARTIST).words(&SONGS, TITLE);
-    (Db::new(store, &keys, indexes).unwrap(), keys)
+    Db::open(dir, keys, Box::new(|_| Standing::Now), indexes).unwrap()
 }
 
 #[test]
@@ -31,9 +30,9 @@ fn each_field_merges_as_its_type_says() {
     let dir = tempfile::TempDir::new().unwrap();
     let place = DirStore::create_local(&dir.path().join("box")).unwrap();
     let boxes: [&dyn PieceStore; 1] = [&place];
-    let (mut a, ak) = db(&dir.path().join("a"), 11);
-    let (mut b, bk) = db(&dir.path().join("b"), 12);
-    a.sync(&ak, &boxes).unwrap();
+    let mut a = db(&dir.path().join("a"), 11);
+    let mut b = db(&dir.path().join("b"), 12);
+    a.sync(&boxes).unwrap();
     let song = a
         .edit(&SONGS, |e| {
             let song = e.new_record();
@@ -48,8 +47,8 @@ fn each_field_merges_as_its_type_says() {
         })
         .unwrap();
     assert_eq!((a.total(&SONGS, song, PLAYS), a.find(&SONGS, ARTIST, "Davis")), (2, vec![song]));
-    a.sync(&ak, &boxes).unwrap();
-    b.sync(&bk, &boxes).unwrap();
+    a.sync(&boxes).unwrap();
+    b.sync(&boxes).unwrap();
     assert_eq!(b.search(&SONGS, "green blue"), vec![song]);
 
     // both change apart
@@ -65,9 +64,9 @@ fn each_field_merges_as_its_type_says() {
         e.count(song, PLAYS, 5);
     })
     .unwrap();
-    a.sync(&ak, &boxes).unwrap();
-    b.sync(&bk, &boxes).unwrap();
-    a.sync(&ak, &boxes).unwrap();
+    a.sync(&boxes).unwrap();
+    b.sync(&boxes).unwrap();
+    a.sync(&boxes).unwrap();
     for d in [&a, &b] {
         assert_eq!(d.total(&SONGS, song, PLAYS), 10);
         assert_eq!(d.members(&SONGS, song, TAGS), ["jazz", "trumpet"]);
@@ -88,19 +87,78 @@ fn a_newer_app_takes_a_table_over() {
     let dir = tempfile::TempDir::new().unwrap();
     let place = DirStore::create_local(&dir.path().join("box")).unwrap();
     let boxes: [&dyn PieceStore; 1] = [&place];
-    let (mut old, ok) = db(&dir.path().join("old"), 11);
-    let (mut new, nk) = db(&dir.path().join("new"), 12);
-    old.sync(&ok, &boxes).unwrap();
+    let mut old = db(&dir.path().join("old"), 11);
+    let mut new = db(&dir.path().join("new"), 12);
+    old.sync(&boxes).unwrap();
     let song = old.edit(&SONGS, |e| { let s = e.new_record(); e.put(s, TITLE, "a"); s }).unwrap();
-    old.sync(&ok, &boxes).unwrap();
-    new.sync(&nk, &boxes).unwrap();
+    old.sync(&boxes).unwrap();
+    new.sync(&boxes).unwrap();
     let newer = Table::new("songs", 2);
     new.edit(&newer, |e| e.put(song, TITLE, "b")).unwrap();
-    new.sync(&nk, &boxes).unwrap();
-    old.sync(&ok, &boxes).unwrap();
+    new.sync(&boxes).unwrap();
+    old.sync(&boxes).unwrap();
     assert!(!old.writable(&SONGS));
     assert!(matches!(old.edit(&SONGS, |e| e.put(song, TITLE, "c")), Err(Error::NewerApp)));
     assert_eq!(old.text(&SONGS, song, TITLE).as_deref(), Some("b"));
+}
+
+/// The copy kept on the device is what is read at open; it follows every change
+/// and is passed over when it does not match the journal
+#[test]
+fn the_read_copy_is_kept_and_never_stale() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let at = dir.path().join("a");
+    let mut a = db(&at, 11);
+    let song = a.edit(&SONGS, |e| { let s = e.new_record(); e.put(s, TITLE, "first"); e.put(s, ARTIST, "x"); s }).unwrap();
+    drop(a);
+    a = db(&at, 11);
+    assert_eq!(a.text(&SONGS, song, TITLE).as_deref(), Some("first"));
+    a.edit(&SONGS, |e| e.put(song, TITLE, "second")).unwrap();
+    let kept = std::fs::read(at.join("view")).unwrap();
+    drop(a);
+    a = db(&at, 11);
+    assert_eq!((a.text(&SONGS, song, TITLE).as_deref(), a.search(&SONGS, "second")), (Some("second"), vec![song]));
+    a.edit(&SONGS, |e| e.put(song, TITLE, "third")).unwrap();
+    drop(a);
+    // an old copy, and a torn one: the journal wins
+    for copy in [kept.clone(), kept[..kept.len() - 3].to_vec(), Vec::new()] {
+        std::fs::write(at.join("view"), copy).unwrap();
+        let a = db(&at, 11);
+        assert_eq!(a.text(&SONGS, song, TITLE).as_deref(), Some("third"));
+    }
+    for name in ["second", "third", "first"] {
+        let kept = std::fs::read(at.join("view")).unwrap();
+        assert!(!kept.windows(name.len()).any(|w| w == name.as_bytes()), "{name} in the clear");
+    }
+}
+
+/// A device writes before it has reached any box, and what it wrote counts,
+/// also when the store it then joins has cleaned up since
+#[test]
+fn a_device_writes_before_it_has_met_a_box() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let mut new = db(&dir.path().join("new"), 12);
+    let early = new.edit(&SONGS, |e| { let s = e.new_record(); e.put(s, TITLE, "early"); e.count(s, PLAYS, 2); s }).unwrap();
+    new.edit(&SONGS, |e| e.count(early, PLAYS, 1)).unwrap();
+    assert_eq!((new.text(&SONGS, early, TITLE).as_deref(), new.total(&SONGS, early, PLAYS)), (Some("early"), 3));
+
+    // another device's store, with a deletion already forgotten
+    let mut old = db(&dir.path().join("old"), 11);
+    old.sync(&boxes).unwrap();
+    let gone = old.edit(&SONGS, |e| { let s = e.new_record(); e.put(s, TITLE, "gone"); s }).unwrap();
+    old.edit(&SONGS, |e| e.delete(gone)).unwrap();
+    for _ in 0..3 {
+        old.checkpoint(&boxes).unwrap();
+        old.sync(&boxes).unwrap();
+    }
+    new.sync(&boxes).unwrap();
+    old.sync(&boxes).unwrap();
+    for d in [&old, &new] {
+        assert_eq!((d.text(&SONGS, early, TITLE).as_deref(), d.total(&SONGS, early, PLAYS)), (Some("early"), 3));
+        assert_eq!(d.list(&SONGS, 10), vec![early]);
+    }
 }
 
 #[test]

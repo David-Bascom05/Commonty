@@ -264,7 +264,17 @@ impl<S: Seal + Sync> View<S> {
 
     /// Lays a record's state now over the image
     pub fn changed(&mut self, cells: &Cells, table: &str, id: RecordId) {
-        self.over.insert((table.to_string(), id), record(cells, table, &id));
+        self.lay(table, id, record(cells, table, &id));
+    }
+
+    /// The same, from a record's state kept with the image; none: gone
+    pub fn lay(&mut self, table: &str, id: RecordId, state: Option<Record>) {
+        self.over.insert((table.to_string(), id), state);
+    }
+
+    /// How many records are laid over the image
+    pub fn laid(&self) -> usize {
+        self.over.len()
     }
 
     /// A blob that does not open reads as empty and marks the image damaged

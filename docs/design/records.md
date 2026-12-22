@@ -310,9 +310,11 @@ checkpoint publishing and clean-up) and the box's rules
 (`core/storage/net/src/records.rs`; a box says it keeps records in its free
 space answer), tested through real box servers.
 
-Also built: the app interface above (`core/records/store/src/app.rs`). Its
-read copy is built in memory when a store is opened and after a sync; saving it
-on the device, so a large store shows its first list at once, is not done.
+Also built: the app interface above (`core/records/store/src/app.rs`). The
+read copy is kept on the device with what changed since laid after it, so
+opening 100,000 records and showing a first list takes about 9 ms while the
+store loads behind it; a copy that does not match the journal is passed over.
+A device writes before it has reached any box, and joins at its first sync.
 
 Also built: the read copy (`view`, `words`): columns in sealed pages opened
 when looked at, declared indexes, the word index, changes laid over it.
@@ -323,13 +325,15 @@ quarter of the phone's budget, with no cipher:
 | What | Measured | Allowed |
 | --- | --- | --- |
 | Merge 10,000 changes | 7 ms | 25 ms |
-| Open 100,000 records and show a first list | 0.06 ms | 12.5 ms |
+| Open a read copy of 100,000 records and list | 0.06 ms | 12.5 ms |
+| Open a store of 100,000 records and list | 9 ms | 50 ms |
 | Query through an index (25,000 found) | 0.4 ms | 1.25 ms |
 | Query without an index | 1.4 ms | 12.5 ms |
 | A small change | under 512 bytes | under 512 bytes |
 
-Not yet held: memory (an opened page is kept until the copy is rebuilt). A
-write safe on disk in 5 ms is not measured on a phone or a laptop.
+A write safe on disk takes 0.2 ms in the sandbox; no phone or laptop has
+measured it. Not yet held: memory (an opened page is kept until the copy is
+rebuilt, and the store holds everything once loaded).
 
 Sync copies a whole checkpoint and lists whole logs; both grow with the store
 and are the next thing to make incremental.

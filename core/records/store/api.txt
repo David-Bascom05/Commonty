@@ -11,16 +11,17 @@ crate::app: #[derive(Clone, Copy, Debug)] pub struct Table
 crate::app: #[derive(Clone, Default)] pub struct Indexes(Declared)
 crate::app: impl Db
 crate::app: impl Db :: pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>>
+crate::app: impl Db :: pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::app: impl Db :: pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error>
 crate::app: impl Db :: pub fn filter(&self, table: &Table, field: impl Single, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId>
 crate::app: impl Db :: pub fn find(&self, table: &Table, field: impl Single, value: impl AsRef<[u8]>) -> Vec<RecordId>
 crate::app: impl Db :: pub fn kept(&self, table: &Table, id: RecordId, field: Kept) -> Vec<String>
 crate::app: impl Db :: pub fn list(&self, table: &Table, limit: usize) -> Vec<RecordId>
 crate::app: impl Db :: pub fn members(&self, table: &Table, id: RecordId, set: Set) -> Vec<String>
-crate::app: impl Db :: pub fn new(store: Store, keys: &Keys, indexes: Indexes) -> Result<Db, Error>
+crate::app: impl Db :: pub fn open(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<Db, Error>
 crate::app: impl Db :: pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId>
-crate::app: impl Db :: pub fn store(&self) -> &Store
-crate::app: impl Db :: pub fn sync(&mut self, keys: &Keys, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::app: impl Db :: pub fn store(&self) -> Result<&Store, Error>
+crate::app: impl Db :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::app: impl Db :: pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String>
 crate::app: impl Db :: pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64
 crate::app: impl Db :: pub fn writable(&self, table: &Table) -> bool

@@ -28,6 +28,7 @@ crate::access: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Access
 crate::access: impl Access
 crate::access: impl Access :: pub fn admit(&mut self, log: LogId, start: Vec<(LogId, u64)>)
 crate::access: impl Access :: pub fn cut(&self, log: &LogId) -> Option<(u64, Hash)>
+crate::access: impl Access :: pub fn expect(&mut self, log: LogId)
 crate::access: impl Access :: pub fn open(&self) -> impl Iterator<Item = &LogId>
 crate::access: impl Access :: pub fn remove(&mut self, log: LogId, count: u64, last: Hash)
 crate::access: impl Access :: pub fn removed(&self) -> impl Iterator<Item = (&LogId, u64)>
@@ -128,18 +129,21 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn applied(&self) ->
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) -> impl Iterator<Item = (LogId, u64, &[u8])>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Checkpoint
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) -> Option<&Checkpoint>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_bytes(&self) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from(&mut self, settled: &[u8]) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stuck(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, mut ops: Vec<Op>, time: u64) -> Result<u64, Refused>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
 crate::replica: pub struct Replica<D: Disk, S: Seal>
 crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub disk: D
@@ -177,6 +181,8 @@ crate::view: impl<S: Seal + Sync> View<S> :: pub fn changed(&mut self, cells: &C
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn damaged(&self) -> bool
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn find(&self, table: &str, field: &str, value: &[u8]) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn get(&self, table: &str, id: &RecordId, field: &str) -> Option<Vec<u8>>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn laid(&self) -> usize
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn lay(&mut self, table: &str, id: RecordId, state: Option<Record>)
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn list(&self, table: &str, limit: usize) -> Vec<RecordId>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn open(image: Vec<u8>, declared: Declared, seal: S) -> Option<View<S>>
 crate::view: impl<S: Seal + Sync> View<S> :: pub fn scan(&self, table: &str, field: &str, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId>
