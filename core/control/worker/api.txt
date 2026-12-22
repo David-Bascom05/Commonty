@@ -146,7 +146,9 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub home_bytes: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub image: Option<String>
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub invites_seen: u64
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub keys: Vec<String>
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub kind: String
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub left: Vec<(u64, String)>
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub mine_only: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub name: String
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub os: String
@@ -189,6 +191,7 @@ crate::compute: impl Computers :: pub fn purge_banned(&mut self, owner: &[u8; 32
 crate::compute: impl Computers :: pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize
 crate::compute: impl Computers :: pub fn reopen_owner(&mut self, owner: &[u8; 32], now: u64)
 crate::compute: impl Computers :: pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a[Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)>
+crate::compute: impl Computers :: pub fn rooms<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a[Candidate], policy: &Policy) -> Vec<(Res, &'a Candidate)>
 crate::compute: impl Default for Policy
 crate::compute: impl Kept
 crate::compute: impl Kept :: pub fn held(&self) -> Res
@@ -610,6 +613,8 @@ crate::games: impl Computers :: pub fn settle_resizes(&mut self, now: u64) -> bo
 crate::games: impl GameAsk
 crate::games: impl GameAsk :: pub fn check(&self) -> Result<(), String>
 crate::games: impl GameAsk :: pub fn res(&self) -> Res
+crate::games: pub const BOX_FULL: &str
+crate::games: pub const BOX_GONE: &str
 crate::games: pub const LOGIN: &str
 crate::games: pub const MOST_CHIPS: usize
 crate::games: pub fn charge(k: &Kept) -> Res

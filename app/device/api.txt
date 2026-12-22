@@ -303,10 +303,13 @@ crate::hooks: pub fn forget(device: &Device)
 crate::hooks: pub fn forget_keys(dir: &Path)
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
 crate::hooks: pub fn keep_keys(dir: &Path, client: &Client, epoch: u64)
+crate::hooks: pub fn offered(device: &Device, name: &str) -> bool
 crate::hooks: pub fn register(name: &'static str, service: &'static dyn Service)
+crate::hooks: pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value>
 crate::hooks: pub fn services() -> Vec<(&'static str, &'static dyn Service)>
 crate::hooks: pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String>
 crate::hooks: pub fn stop()
+crate::hooks: pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String>
 crate::hooks: pub fn stopping() -> bool
 crate::hooks: pub fn update_ready() -> Option<String>
 crate::hooks: pub fn users_ready(device: &Device)
@@ -317,7 +320,10 @@ crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, _device: &Devic
 crate::hooks: pub trait Service: Sync + Send :: fn forget_keys(&self, _dir: &Path)
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _dir: &Path, _client: &Client, _epoch: u64)
+crate::hooks: pub trait Service: Sync + Send :: fn offered(&self, _device: &Device) -> bool
+crate::hooks: pub trait Service: Sync + Send :: fn running(&self, _device: &Device) -> Vec<serde_json::Value>
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
+crate::hooks: pub trait Service: Sync + Send :: fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String>
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
 crate::hooks: pub trait Service: Sync + Send :: fn users_ready(&self, _device: &Device)
 crate::net: #[derive(Default)] pub struct Net

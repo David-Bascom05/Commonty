@@ -35,6 +35,20 @@ pub trait Service: Sync + Send {
     }
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
+    /// Whether the fleet offers the service's app yet: one it does not is
+    /// not listed (Home, search, Settings, Apps)
+    fn offered(&self, _device: &Device) -> bool {
+        true
+    }
+    /// What the service has running for the person, which turning its app off
+    /// may stop: each an id and a name
+    fn running(&self, _device: &Device) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    /// Stops those of `ids` it has running
+    fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String> {
+        Err("nothing of it is running".into())
+    }
     /// A newer version of the app ready to install, by its number
     fn update_ready(&self) -> Option<String> {
         None
@@ -84,6 +98,20 @@ pub fn after_unlock(device: &Device) {
 
 pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {
     services().into_iter().filter_map(|(_, s)| s.shared_changed(device, ns)).collect::<Result<Vec<()>, String>>().map(|_| ())
+}
+
+/// Whether app `name` is offered, by the service of that name
+pub fn offered(device: &Device, name: &str) -> bool {
+    services().into_iter().filter(|(n, _)| *n == name).all(|(_, s)| s.offered(device))
+}
+
+/// What each app's service has running, by app
+pub fn running(device: &Device) -> serde_json::Map<String, serde_json::Value> {
+    services().into_iter().map(|(n, s)| (n.to_string(), s.running(device))).filter(|(_, r)| !r.is_empty()).map(|(n, r)| (n, r.into())).collect()
+}
+
+pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), String> {
+    services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("nothing of {name} is running")), |(_, s)| s.stop(device, ids))
 }
 
 pub fn boxes_changed() {

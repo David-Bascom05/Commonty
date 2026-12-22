@@ -515,6 +515,22 @@ Built:
   downloads as its zip. The walk drives all of it on a stand-in source with
   no network (`walk_games.rs`), David's targets held.
 
+- Games is listed in the app once the controller offers it (a box has the
+  games image and KVM, or the member has a server): Home, search (the
+  member's servers and the library by name) and Settings, Apps, which lists
+  the running servers to stop. A game no box has room for says so on its
+  ribbon, with Start off, before anything is made.
+- A stop, delete, resize or rebuild order stops the game in the VM first
+  (the runner backs the world up, stops it the egg's way, and backs up what
+  it left) and copies the newest backup out before the VM goes off; the
+  runner does the same on SIGTERM, so a VM shut down never kills a game.
+- Moving a server: a stopped one whose box cannot run it is moved on its
+  page to one that can. The app first takes its latest world into storage,
+  then asks the controller (`move`), gives the new box its settings and,
+  once the game is installed there, puts the world back. Passwords are made
+  anew, and mods stay on the old box (the page says both). The move is kept
+  on the device and finished by the next pass if the app was closed.
+
 - The controller places game servers (`core/control/worker`, games.rs;
   the requests in compute.md, Interfaces for other services): a member's
   device asks `game-create` with the catalogue's figures, and the
@@ -635,3 +651,7 @@ Not yet:
   MB a file from the app), dropped or linked mod files, the players'
   modpack code, resizing from the page, scheduled restarts, logs kept in
   storage, and everything else.
+- A move carries the world only: mods, the server's passwords and anything
+  else on the game's disk stay on the box it left.
+- Inviting a member from the server's page (only guests are invited there;
+  chip-in waits on an invite list).

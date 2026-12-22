@@ -15,6 +15,10 @@ crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struc
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub settings: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub status: Value
 crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Heard :: pub worlds: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move :: pub from: String
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move :: pub settings: Value
+crate::games: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Move :: pub version: Option<String>
 crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited
 crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub carrier: [u8; 32]
 crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub name: String
@@ -30,9 +34,12 @@ crate::games: impl Games :: pub fn known(&self, src: &dyn Source, id: &str) -> R
 crate::games: impl Games :: pub fn list_asked(&self) -> Option<u64>
 crate::games: impl Games :: pub fn list_heard(&self, now: u64, answer: Result<Value, String>)
 crate::games: impl Games :: pub fn load_for(&self, src: &dyn Source) -> Result<(), String>
+crate::games: impl Games :: pub fn offered(&self, dir: &std::path::Path, who: &str) -> bool
 crate::games: impl Games :: pub fn owned(&self) -> Vec<String>
 crate::games: impl Games :: pub fn roll_end(&self, id: &str, why: Option<String>)
 crate::games: impl Games :: pub fn roll_start(&self, id: &str) -> bool
+crate::games: impl Games :: pub fn running(&self) -> Vec<Value>
+crate::games: impl Games :: pub fn stopped(&self, entry: &Value)
 crate::games: impl Games :: pub fn take_end(&self, now: u64)
 crate::games: impl Games :: pub fn take_start(&self) -> bool
 crate::games: impl Games :: pub fn took(&self, id: &str, why: Option<String>)
@@ -42,11 +49,14 @@ crate::games: impl Source for Live
 crate::games: impl State
 crate::games: pub const KEPT: &str
 crate::games: pub const MOD_MOST: usize
+crate::games: pub fn controller_call(d: &commonty_app_device::device::Device, op: &str, payload: &Value) -> Result<Value, String>
 crate::games: pub fn create_ask(id: &str, name: &str, g: &Game, place: &str, key: &str) -> Value
 crate::games: pub fn disk_gib(g: &Game) -> u64
 crate::games: pub fn invited_from(f: &commonty_network::records::Facts, account: &[u8; 32], device: &[u8; 32]) -> Vec<Invited>
 crate::games: pub fn live() -> &'static Games
 crate::games: pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String
+crate::games: pub fn no_room(list: &Value, g: &Game, place: &str) -> Option<String>
+crate::games: pub fn plain(e: String) -> String
 crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub fn port(g: &Game, settings: &Value) -> u16
 crate::games: pub fn settings_ask(game: &str, a: &Value) -> Result<Value, String>
@@ -101,6 +111,8 @@ crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, E
 crate::games_worlds: impl Games
 crate::games_worlds: impl Games :: #[cfg(not(target_os = "android"))] pub fn download(&self, src: &dyn Source, id: &str, a: &Value, to: &std::path::Path) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn backup_now(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String>
+crate::games_worlds: impl Games :: pub fn move_offer(&self, src: &dyn Source, id: &str, why: &str) -> Value
+crate::games_worlds: impl Games :: pub fn move_server(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn roll_back(&'static self, src: &Arc<dyn Source>, id: &str, a: &Value) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn worlds_of(&self, src: &dyn Source, id: &str) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn worlds_pass(&'static self, src: &Arc<dyn Source>, only: Option<&str>)
@@ -108,6 +120,7 @@ crate::games_worlds: pub const FOLDER: &str
 crate::games_worlds: pub const PASS_EVERY: u64
 crate::games_worlds: pub const PIECE: u64
 crate::games_worlds: pub const TAKE_MOST: u64
+crate::games_worlds: pub fn asked_again(game: &str, shown: &Value) -> Value
 crate::games_worlds: pub fn index_path(id: &str) -> String
 crate::games_worlds: pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)>
 crate::games_worlds: pub fn world_path(id: &str) -> String

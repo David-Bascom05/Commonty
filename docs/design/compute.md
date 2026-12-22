@@ -829,8 +829,14 @@ stable, and changes are noted here.
     "sshKeys": the creating device's}`, answered with the server as
     `games` lists it.
   - `game-change`: `{"id", "do": "start" | "stop" | "restart" | "delete" |
-    "restore" | "purge" | "resize"}`, a resize with `"cpuMillis",
-    "memory", "disk"`; answered with the server.
+    "restore" | "purge" | "resize" | "move"}`, a resize with `"cpuMillis",
+    "memory", "disk"`; answered with the server. A `start` the server's own
+    box cannot run is refused in the words `its box has no room for it now`
+    or `its box is not running servers now`, which the app reads to offer
+    `move`: a stopped server placed again on another box with room (same id,
+    name and address), created there and started, the box it left putting
+    its disks in Trash (taken out again if it comes back; purged when the
+    server is deleted for good).
   - `game-chip-in`: `{"server": "game:<owner hex>:<name>", "cpuMillis",
     "memory", "invites": {"body", "by", "sig"}}`, the amount the asker
     gives it from now (0 and 0 takes it all back). Giving more needs the
@@ -845,7 +851,10 @@ stable, and changes are noted here.
     "boxKey", "ours", "unmade", "purging", "failed", "pending", "address":
     "<name>.<member>.internal", "thing", "chipIns": [{"account",
     "cpuMillis", "memory"}], "chipped"}], "chippedIn": [{"server", "name",
-    "owner", "running", "mine", "chipped"}], "room": {"any", "mine"},
+    "owner", "running", "mine", "chipped"}], "offered": a box can run a
+    game or the member has one (the app lists Games only then),
+    "room": {"any", "mine"}, "fits": {"any": [{"cpuMillis", "memory"}],
+    "mine"}: what each box that may run one has free,
     "elsewhere": {"running", "most", "free"}}`.
   Computers' requests never list or change a game server, nor Games' a
   computer. The box's order for one is a computer's, with OS `games`, the

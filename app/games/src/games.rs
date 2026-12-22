@@ -127,6 +127,21 @@ struct Kept {
     list: Option<Value>,
     #[serde(default)]
     heard: BTreeMap<String, Heard>,
+    #[serde(default)]
+    moves: BTreeMap<String, Move>,
+}
+
+/// A server on its way to another box, until its world is put there; kept on
+/// the device so it is finished after the app was closed, and so the new
+/// box's empty world is never taken as the server's newest
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Move {
+    /// the box it leaves
+    pub from: String,
+    /// storage's version of the world to put back; None: it had none
+    pub version: Option<String>,
+    /// its settings as the box it leaves had them (no passwords)
+    pub settings: Value,
 }
 
 #[derive(Default)]
@@ -153,6 +168,7 @@ struct State {
     took: BTreeMap<String, String>,
     // a roll back under way, or why the last failed
     rolling: BTreeMap<String, Option<String>>,
+    moves: BTreeMap<String, Move>,
 }
 
 /// The screen's state for one source
@@ -305,6 +321,44 @@ fn res(v: &Value) -> Value {
     json!({ "memory_mib": v["memory"].as_u64().unwrap_or(0) >> 20, "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0 })
 }
 
+/// A controller's refusal as a person reads it: its words without the code
+/// before them
+pub fn plain(e: String) -> String {
+    for code in ["no-box: ", "not-made: ", "not-changed: ", "not-chipped: "] {
+        if let Some((_, words)) = e.split_once(code) {
+            return words.to_string();
+        }
+    }
+    e
+}
+
+/// Whether a start was refused because the server's own box cannot run it
+fn box_cannot(e: &str) -> bool {
+    use commonty_control_worker::games::{BOX_FULL, BOX_GONE};
+    e.contains(BOX_FULL) || e.contains(BOX_GONE)
+}
+
+/// Why a server of `g` cannot be made now, when the controller's list says
+/// no box the member may use has room for it; None when one has, or the list
+/// does not say
+pub fn no_room(list: &Value, g: &Game, place: &str) -> Option<String> {
+    let mine = place == "mine";
+    let boxes = list["fits"][if mine { "mine" } else { "any" }].as_array()?;
+    let (cpu, memory) = (u64::from(g.cores.max(1)) * 1000, u64::from(g.memory_mib.max(512)) << 20);
+    if boxes.iter().any(|b| b["cpuMillis"].as_u64().unwrap_or(0) >= cpu && b["memory"].as_u64().unwrap_or(0) >= memory) {
+        return None;
+    }
+    let needs = format!("{} needs {} GB of memory and {} cores", g.name, (u64::from(g.memory_mib) * 10 / 1024) as f64 / 10.0, g.cores.max(1));
+    let full = list["elsewhere"]["running"].as_u64().unwrap_or(0) >= list["elsewhere"]["most"].as_u64().unwrap_or(u64::MAX);
+    Some(if mine {
+        format!("None of your boxes has room: {needs}.")
+    } else if full {
+        format!("No box has room: {needs}, and you already have a server running on other people's boxes. Stop it, or run this on your own.")
+    } else {
+        format!("No box has room for it now: {needs}.")
+    })
+}
+
 fn node_ask(node: &str, req: Value) -> Value {
     json!({ "node": node, "req": req })
 }
@@ -371,7 +425,7 @@ impl State {
                 o.remove("secrets");
             }
         }
-        Kept { who: self.who.clone(), list: self.list.clone(), heard }
+        Kept { who: self.who.clone(), list: self.list.clone(), heard, moves: self.moves.clone() }
     }
 }
 
@@ -410,10 +464,11 @@ impl Games {
         if let Some(k) = kept.filter(|k| k.who == who) {
             st.list = k.list;
             st.heard = k.heard;
+            st.moves = k.moves;
         }
     }
 
-    fn save(&self, src: &dyn Source) {
+    pub(crate) fn save(&self, src: &dyn Source) {
         let Some(dir) = src.dir() else { return };
         let kept = self.st().kept();
         if let Ok(b) = serde_json::to_vec(&kept) {
@@ -422,6 +477,63 @@ impl Games {
                 let _ = std::fs::rename(&tmp, dir.join(KEPT));
             }
         }
+    }
+
+    /// Whether the controller offers Games to `who` (a box can run a game,
+    /// or they have a server), as last heard, here or in the copy in `dir`:
+    /// until it has said so, the app does not list Games
+    pub fn offered(&self, dir: &std::path::Path, who: &str) -> bool {
+        let said = |list: &Option<Value>| list.as_ref().is_some_and(|l| l["offered"] == true);
+        {
+            let st = self.st();
+            if st.loaded && st.who == who {
+                return said(&st.list);
+            }
+        }
+        std::fs::read(dir.join(KEPT)).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()).is_some_and(|k| k.who == who && said(&k.list))
+    }
+
+    /// A server stopped outside its page: the controller's answer is the
+    /// list's newest word on it
+    pub fn stopped(&self, entry: &Value) {
+        let at = self.st().asked.unwrap_or(0);
+        self.st().changed(at, entry);
+    }
+
+    /// The member's servers that run, for Settings, Apps: id and name
+    pub fn running(&self) -> Vec<Value> {
+        self.st().games().iter().filter(|c| c["running"] == true && c["trashed"].as_u64().unwrap_or(0) == 0).map(|c| json!({ "id": c["id"], "name": c["name"] })).collect()
+    }
+
+    pub(crate) fn mods_heard(&self, id: &str) -> usize {
+        self.st().heard.get(id).and_then(|h| h.mods["mods"].as_array().map(Vec::len)).unwrap_or(0)
+    }
+
+    pub(crate) fn settings_heard(&self, id: &str) -> Value {
+        self.st().heard.get(id).map(|h| h.settings.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn move_of(&self, id: &str) -> Option<Move> {
+        self.st().moves.get(id).cloned()
+    }
+
+    pub(crate) fn moving(&self) -> Vec<String> {
+        self.st().moves.keys().cloned().collect()
+    }
+
+    pub(crate) fn set_move(&self, src: &dyn Source, id: &str, m: Option<Move>) {
+        match m {
+            Some(m) => self.st().moves.insert(id.to_string(), m),
+            None => self.st().moves.remove(id),
+        };
+        self.save(src);
+    }
+
+    /// the controller's word on the list, asked now
+    pub(crate) fn refresh_list(&self, src: &dyn Source) {
+        let answer = src.controller("games", &Value::Null);
+        self.st().listed(src.now(), answer);
+        self.save(src);
     }
 
     /// the controller asked again behind the screen, when due
@@ -548,9 +660,9 @@ impl Games {
         self.load(&**src, &me);
         self.list_later(src);
         let invited = src.invited();
-        let (mine, heard, joining, failed, listed) = {
+        let (mine, heard, joining, failed, listed, list) = {
             let st = self.st();
-            (st.games(), st.heard.clone(), st.joining.clone(), st.failed.clone(), st.list.is_some())
+            (st.games(), st.heard.clone(), st.joining.clone(), st.failed.clone(), st.list.is_some(), st.list.clone().unwrap_or(Value::Null))
         };
         let short = |id: &str, name: &str, game: &str, owner: Option<&str>, c: Option<&Value>| {
             json!({ "id": id, "name": name, "game": game, "owner": owner, "state": state(c, heard.get(id), joining.contains_key(id)) })
@@ -566,7 +678,19 @@ impl Games {
                 self.look_later(src, s["id"].as_str().unwrap_or_default(), false);
             }
         }
-        Ok(json!({ "mine": mine, "invited": invited, "listed": listed, "failed": failed }))
+        let full = list["elsewhere"]["running"].as_u64().unwrap_or(0) >= list["elsewhere"]["most"].as_u64().unwrap_or(u64::MAX);
+        Ok(json!({ "mine": mine, "invited": invited, "listed": listed, "failed": failed, "fits": list["fits"], "elsewhereFull": full }))
+    }
+
+    /// Why game `game` cannot be made now, anywhere and on the member's own
+    /// boxes, as the controller's last list says: nothing is asked
+    fn room(&self, src: &Arc<dyn Source>, game: &str) -> Value {
+        if let Ok((me, _)) = src.me() {
+            self.load(&**src, &me);
+        }
+        let st = self.st();
+        let why = |place| st.list.as_ref().and_then(|l| catalogue().game(game).and_then(|g| no_room(l, g, place)));
+        json!({ "any": why("any"), "mine": why("mine") })
     }
 
     /// A server's page, as last heard; its box asked again behind it
@@ -581,6 +705,8 @@ impl Games {
         };
         let mut p = page(&k, &heard, joining, &list, &src.names(), &src.players_of(&k.thing));
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
+        p["moving"] = json!(self.move_of(id).is_some());
+        p["can"]["download"] = json!(cfg!(not(target_os = "android")));
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);
         Ok(p)
@@ -663,11 +789,16 @@ impl Games {
         match a["do"].as_str().unwrap_or_default() {
             "servers" => self.servers(&src),
             "server" => self.server(&src, id),
+            "room" => Ok(self.room(&src, a["game"].as_str().unwrap_or_default())),
             "create" => self.create(&src, a),
             what @ ("start" | "stop" | "restart") => {
                 let k = self.known(&*src, id)?;
                 if k.entry.is_some() {
-                    return self.change(&*src, id, json!({ "id": id, "do": what }));
+                    return match self.change(&*src, id, json!({ "id": id, "do": what })) {
+                        // its box cannot run it now: the page offers to move it
+                        Err(e) if what == "start" && box_cannot(&e) => Ok(self.move_offer(&*src, id, &plain(e))),
+                        r => r.map_err(plain),
+                    };
                 }
                 if !may(k.place, Action::StartStop) {
                     return Err("only the server's owner and managers may".into());
@@ -721,6 +852,7 @@ impl Games {
             "chipIn" => self.chip_in(&*src, id, a),
             "takeBack" => self.chip_in(&*src, id, &json!({ "memoryMib": 0, "cores": 0 })),
             "join" => self.join(&src, id),
+            "move" => self.move_server(&src, id),
             "backupNow" => self.backup_now(&src, id),
             "rollBack" => self.roll_back(&src, id, a),
             other => Err(format!("{other:?}: not a games action")),
@@ -761,6 +893,14 @@ impl Games {
         self.load(&**src, &me);
         let g = catalogue().game(a["game"].as_str().unwrap_or_default()).ok_or("a game from the library")?;
         let settings = settings_ask(&g.id, a)?;
+        let placement = a["placement"].as_str().unwrap_or("any");
+        // said before anything is made; the controller checks again
+        {
+            let st = self.st();
+            if let Some(why) = st.list.as_ref().and_then(|l| no_room(l, g, placement)) {
+                return Err(why);
+            }
+        }
         let key = src.ssh_key()?;
         let mut taken: BTreeSet<String> = self.st().games().iter().filter_map(|c| c["name"].as_str().map(String::from)).collect();
         let mut id = [0u8; 8];
@@ -769,13 +909,13 @@ impl Games {
         let mut tries = 0;
         let c = loop {
             let name = new_name(g, &taken);
-            match src.controller("game-create", &create_ask(&id, &name, g, a["placement"].as_str().unwrap_or("any"), &key)) {
+            match src.controller("game-create", &create_ask(&id, &name, g, placement, &key)) {
                 // a name a computer of theirs has, which this list does not show
                 Err(e) if e.contains("by that name already") && tries < 4 => {
                     tries += 1;
                     taken.insert(name);
                 }
-                r => break r?,
+                r => break r.map_err(plain)?,
             }
         };
         {
@@ -1065,6 +1205,15 @@ pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(S
     out
 }
 
+/// A request to the controller, signed by this device
+pub fn controller_call(d: &commonty_app_device::device::Device, op: &str, payload: &Value) -> Result<Value, String> {
+    let control = commonty_app_device::control::Control::from_fleet()?;
+    let key = d.with_client(|c| Ok(c.device_key()))?;
+    let device = hex::encode(key.public());
+    let answer = control.call(&|m| key.sign(m), &device, op, payload.to_string())?;
+    serde_json::from_str(&answer).map_err(|e| e.to_string())
+}
+
 /// The device's own source: its controller calls, its transport to the
 /// boxes, its network records and network
 pub struct Live(pub tauri::AppHandle);
@@ -1085,12 +1234,7 @@ impl Source for Live {
     }
 
     fn controller(&self, op: &str, payload: &Value) -> Result<Value, String> {
-        let d = self.device();
-        let control = commonty_app_device::control::Control::from_fleet()?;
-        let key = d.with_client(|c| Ok(c.device_key()))?;
-        let device = hex::encode(key.public());
-        let answer = control.call(&|m| key.sign(m), &device, op, payload.to_string())?;
-        serde_json::from_str(&answer).map_err(|e| e.to_string())
+        controller_call(&self.device(), op, payload)
     }
 
     fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String> {
@@ -1398,5 +1542,50 @@ mod tests {
         assert_eq!((got[0].node.as_str(), got[0].owner.as_str(), got[0].place, got[0].carrier), ("craft.sam", "sam", Place::Player, [50; 32]));
         assert!(invited_from(&f, &dana, &[99; 32]).is_empty(), "another account's device");
         assert_eq!(players_from(&f, &craft), vec![(hex::encode(dana), "Dana".to_string(), false)]);
+    }
+
+    #[test]
+    fn a_game_no_box_has_room_for_is_said_in_plain_words() {
+        let list = json!({ "fits": { "any": [{ "cpuMillis": 2000, "memory": 4u64 << 30 }], "mine": [] }, "elsewhere": { "running": 0, "most": 1 } });
+        let small = catalogue().game("terraria").unwrap();
+        let big = catalogue().game("satisfactory").unwrap();
+        assert_eq!(no_room(&list, small, "any"), None);
+        assert_eq!(no_room(&list, big, "any").unwrap(), "No box has room for it now: Satisfactory needs 12 GB of memory and 4 cores.");
+        assert!(no_room(&list, small, "mine").unwrap().starts_with("None of your boxes has room"));
+        let full = json!({ "fits": { "any": [] }, "elsewhere": { "running": 1, "most": 1 } });
+        assert!(no_room(&full, small, "any").unwrap().contains("already have a server running"));
+        // a controller that says nothing of room is asked, and answers itself
+        assert_eq!(no_room(&json!({}), big, "any"), None);
+        assert_eq!(plain("refused no-box: no box hosts game servers yet".into()), "no box hosts game servers yet");
+        assert_eq!(plain("could not reach the controller".into()), "could not reach the controller");
+    }
+
+    // listed only once the controller says Games is offered, to this account
+    #[test]
+    fn games_is_offered_only_when_the_controller_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let games = Games::default();
+        assert!(!games.offered(dir.path(), "dana"), "never heard");
+        let keep = |list: Value| {
+            let kept = Kept { who: "dana".into(), list: Some(list), ..Kept::default() };
+            std::fs::write(dir.path().join(KEPT), serde_json::to_vec(&kept).unwrap()).unwrap();
+        };
+        keep(json!({ "games": [] }));
+        assert!(!games.offered(dir.path(), "dana"), "a controller that does not say");
+        keep(json!({ "games": [], "offered": true }));
+        assert!(games.offered(dir.path(), "dana"));
+        assert!(!games.offered(dir.path(), "sam"), "another account's");
+    }
+
+    // the settings a moved server is given: what its old box showed, no passwords
+    #[test]
+    fn a_moved_server_is_configured_as_it_was() {
+        let shown = json!({ "game": { "catalogue": "terraria" }, "settings": { "WORLD_NAME": "Midgard" }, "secrets": [{ "label": "p", "value": "s" }],
+            "update_on_start": true, "auto_stop": { "enabled": false, "after_secs": 1200 }, "backup_every_secs": 600 });
+        let asked = crate::games_worlds::asked_again("terraria", &shown);
+        let s: commonty_games_core::spec::Settings = serde_json::from_value(asked.clone()).unwrap();
+        assert_eq!((s.settings.len(), s.update_on_start, s.auto_stop, s.auto_stop_after_secs, s.backup_every_secs), (1, true, Some(false), Some(1200), Some(600)));
+        assert!(!asked.to_string().contains("secrets"));
+        serde_json::from_value::<commonty_games_core::spec::Settings>(crate::games_worlds::asked_again("terraria", &Value::Null)).unwrap();
     }
 }

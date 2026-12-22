@@ -14,6 +14,8 @@ let loading = null;
 // the last answer for the servers, and for each server's page
 let servers = null;
 const pages = new Map();
+// a server whose box cannot run it: the move offered until answered
+const offers = new Map();
 
 export function loadLibrary() {
   if (library) return Promise.resolve(library);
@@ -116,6 +118,18 @@ function settingsFields(g, values) {
   ];
 }
 
+// Search (home.js): the member's servers and the library's games by name
+export async function find(q) {
+  const s = q.trim().toLowerCase();
+  const [list, library] = await Promise.all([ask({ do: "servers" }), loadLibrary()]);
+  return {
+    servers: [...list.mine, ...list.invited].filter((x) => x.name.toLowerCase().includes(s))
+      .map((x) => ({ title: x.name, sub: byId.get(x.game)?.name ?? x.game, to: ["gameServer", { id: x.id }] })),
+    games: library.filter((g) => g.name.toLowerCase().includes(s)).slice(0, 10)
+      .map((g) => ({ title: g.name, sub: "Start a server", to: ["games", { open: g.id }] })),
+  };
+}
+
 // the game opened over the library: a ribbon the width of the window, the
 // cover standing proud of it on the left, the settings scrolling inside it,
 // Start at the far right
@@ -124,6 +138,17 @@ function ribbon(g, close) {
   const where = el("select", { className: "where", ariaLabel: "Where it runs" },
     el("option", { value: "any", text: "Any box" }), el("option", { value: "mine", text: "My hardware only" }));
   const start = el("button", { type: "submit", className: "start", text: "Start a server" });
+  // said before anything is made: no box has room for this game
+  const short = el("span", { className: "spec short", role: "status", hidden: true });
+  let room = {};
+  const fits = () => {
+    const why = room[where.value];
+    short.textContent = why ?? "";
+    short.hidden = !why;
+    start.disabled = Boolean(why);
+  };
+  where.addEventListener("change", fits);
+  ask({ do: "room", game: g.id }).then((r) => { room = r; fits(); }).catch(() => {});
   const form = el("form", { className: "open", onsubmit: async (e) => {
     e.preventDefault();
     start.disabled = true;
@@ -131,7 +156,7 @@ function ribbon(g, close) {
       const s = await ask({ do: "create", game: g.id, settings: formValues(fields), placement: where.value });
       servers = null;
       go("gameServer", { id: s.id });
-    } catch (err) { fail(err); start.disabled = false; }
+    } catch (err) { fail(err); start.disabled = false; fits(); }
   } },
     cover(g, "big"),
     el("div", { className: "body" },
@@ -140,7 +165,8 @@ function ribbon(g, close) {
       fields),
     el("div", { className: "actions" }, start, where,
       el("span", { className: "spec", text: `${gb(g.memory_mib)} of memory, ${g.cores} cores` }),
-      el("span", { className: `spec fit ${g.free ? "free" : ""}`, text: g.free ? "Fits the free allowance" : "Runs on your hardware, or with chip-ins" })));
+      el("span", { className: `spec fit ${g.free ? "free" : ""}`, text: g.free ? "Fits the free allowance" : "Runs on your hardware, or with chip-ins" }),
+      short));
   const veil = el("div", { className: "veil", onclick: close });
   const dialog = el("div", { className: "ribbon", role: "dialog", ariaModal: "true", ariaLabelledBy: "game-name" },
     el("button", { type: "button", className: "close", ariaLabel: "Close", onclick: close }, icon("x")), form);
@@ -216,8 +242,9 @@ export const games = {
     });
     const drawServers = (list) => {
       const all = [...list.mine, ...list.invited];
-      mine.hidden = all.length === 0;
-      mine.replaceChildren(el("h2", { text: "My servers" }), el("div", { className: "servers" }, ...all.map(serverCard)));
+      const unheard = !list.listed && list.failed ? el("p", { className: "spec", role: "status", text: `Your servers could not be listed: ${list.failed}` }) : null;
+      mine.hidden = all.length === 0 && !unheard;
+      mine.replaceChildren(...[el("h2", { text: "My servers" }), unheard, el("div", { className: "servers" }, ...all.map(serverCard))].filter(Boolean));
       // each server's page read ahead, so opening one is instant
       for (const s of all) if (!pages.has(s.id)) ask({ do: "server", id: s.id }).then((v) => pages.set(s.id, v)).catch(() => {});
     };
@@ -369,7 +396,7 @@ function chipSection(s, again) {
 function worldRow(s, w, again, from) {
   return el("li", {}, el("span", { text: when(w.at) }), el("span", { className: "kind", text: size(w.bytes) }),
     confirmed(from ? "Put on this server" : "Roll back to this", "Roll back", w.version ? { do: "rollBack", id: s.id, version: w.version, from: w.from } : { do: "rollBack", id: s.id, save: w.save }, () => { toast("Rolling back: the server restarts with that world"); again(); }),
-    w.version ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
+    w.version && s.can.download ? doing("Download", { do: "download", id: s.id, name: s.name, version: w.version, from: w.from }) : null);
 }
 
 function worldsSection(s, again) {
@@ -438,6 +465,18 @@ function consoleSection(s) {
   return box;
 }
 
+// its box cannot run it: move it to one that can, saying what comes along
+function moveOffer(s, offer, again) {
+  const words = [`${offer.why[0].toUpperCase()}${offer.why.slice(1)}. Move it to another box?`,
+    offer.at ? `It starts with the world backed up ${when(offer.at)}.` : "It has no backed-up world yet, so it starts with a new one.",
+    offer.mods ? "Its mods stay behind: add them again after." : "",
+    "Passwords are made anew."];
+  const done = () => { offers.delete(s.id); again(); };
+  return el("div", { className: "move-offer" }, el("p", { className: "spec", text: words.filter(Boolean).join(" ") }),
+    el("div", { className: "row" }, doing("Move and start", { do: "move", id: s.id }, done, false),
+      el("button", { type: "button", className: "quiet", text: "Not now", onclick: done })));
+}
+
 // the panel at the top: the server, how to join it, Start and Stop
 function head(s, again) {
   const g = byId.get(s.game);
@@ -450,7 +489,8 @@ function head(s, again) {
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed("Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? doing("Stop", { do: "stop", id: s.id }, again) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
+      s.can.startStop ? (up ? doing("Stop", { do: "stop", id: s.id }, again)
+        : doing("Start", { do: "start", id: s.id }, (r) => { if (r?.move) offers.set(s.id, r); again(); }, false)) : null,
       s.can.startStop && st === "running" ? doing("Restart", { do: "restart", id: s.id }, again) : null,
       join,
       owner ? confirmed("Delete", "Delete it", { do: "delete", id: s.id }, again) : null,
@@ -460,6 +500,9 @@ function head(s, again) {
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
+      s.moving ? el("p", { className: "spec", role: "status", text: "Moving to another box: the world goes there once the game is installed." }) : null,
+      s.rollFailed && s.moving ? el("p", { className: "spec", text: s.rollFailed }) : null,
+      offers.has(s.id) && !up && !s.moving ? moveOffer(s, offers.get(s.id), again) : null,
       el("div", { className: "join" }, el("label", {}, el("span", { className: "lab", text: "Address" }), copyable(addr))),
       el("p", { className: "spec", text: `With the Commonty app's network on, ${g?.join ?? "paste the address where the game asks for a server."}` }),
       el("div", { className: "row" }, ...actions)));
@@ -501,7 +544,7 @@ export const gameServer = {
     let seen = "";
     let drawn = null;
     const draw = (s) => {
-      const now = JSON.stringify(s);
+      const now = JSON.stringify([s, offers.get(s.id) ?? null]);
       if (now === seen) return;
       seen = now;
       if (drawn?.isConnected) { drawn.update(s); return; }

@@ -186,6 +186,13 @@ pub struct Kept {
     /// else succeeds meanwhile)
     #[serde(default, skip_serializing_if = "is_false")]
     pub resize_failed: bool,
+    /// boxes a game server was moved away from, each holding its disks in
+    /// its Trash until the server is deleted for good
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<(u64, String)>,
+    /// a game server's creating device's SSH keys, for the box it moves to
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
 }
 
 /// What a resize replaced
@@ -495,16 +502,21 @@ impl Computers {
         best.map(|(b, _, _)| b).ok_or_else(|| why.to_string())
     }
 
+    /// The largest of `rooms`: what one more thing may be at most
+    pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)> {
+        self.rooms(owner, mine_only, os, boxes, policy).into_iter().reduce(|best, r| if (r.0.memory, r.0.cpu_millis) > (best.0.memory, best.0.cpu_millis) { r } else { best })
+    }
+
     /// The largest computer the member could make now by their choice, on
     /// one box: the cores and memory free there under the same rules as
     /// `choose` (room on the box, the pin share on their own boxes for My
     /// hardware only, the always-on allowance on others'), and that box.
     /// None when no box may take even the smallest.
-    pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)> {
+    pub fn rooms<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Vec<(Res, &'a Candidate)> {
         let allowance = self.free_elsewhere(owner, policy, None);
         let less = |a: Res, b: Res| a.less(b);
         let min = |a: Res, b: Res| Res { cpu_millis: a.cpu_millis.min(b.cpu_millis), memory: a.memory.min(b.memory) };
-        let mut best: Option<(Res, &Candidate)> = None;
+        let mut all = Vec::new();
         for b in boxes {
             let Some(cap) = b.capacity() else { continue };
             if !b.active || !(b.ours || (!mine_only && b.genuine)) || !b.kvm || !b.images.iter().any(|i| i == os) {
@@ -529,11 +541,9 @@ impl Computers {
             if free.cpu_millis < 250 || free.memory < GIB / 2 {
                 continue;
             }
-            if best.is_none_or(|(r, _)| (free.memory, free.cpu_millis) > (r.memory, r.cpu_millis)) {
-                best = Some((free, b));
-            }
+            all.push((free, b));
         }
-        best
+        all
     }
 
     pub(crate) fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
@@ -622,6 +632,9 @@ impl Computers {
                 chips: BTreeMap::new(),
                 invites_seen: 0,
                 resizing: None,
+                left: Vec::new(),
+                keys: Vec::new(),
+                
                 resize_failed: false,
             },
         );
@@ -659,9 +672,18 @@ impl Computers {
             let id = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).unwrap_or_default();
             let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
             match &d.error {
-                None if what == "purge" => {
-                    self.kept.remove(id);
-                }
+                None if what == "purge" => match k.left.pop() {
+                    // a closed account's server that moved: the disks it left
+                    // are purged next, box by box, by the same signed time
+                    Some((b, key)) if k.closing => {
+                        (k.box_id, k.box_key) = (b, key);
+                        (k.purging, k.closing_confirmed) = (false, true);
+                        k.failed.clear();
+                    }
+                    _ => {
+                        self.kept.remove(id);
+                    }
+                },
                 None => {
                     if what == "resize" {
                         k.resizing = None;
@@ -830,6 +852,13 @@ impl Computers {
             if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "delete", "id": id, "closing": true }), now).is_err() {
                 continue;
             }
+            // the boxes it moved off note the close now too (once: a box
+            // counts its 90 days from the last one it took)
+            if !k.closing {
+                for (b, key) in &k.left {
+                    self.push_anyway(*b, key, serde_json::json!({ "do": "delete", "id": id, "closing": true }), now);
+                }
+            }
             let by_close = k.trashed_by_close || k.trashed == 0;
             let trashed = if k.trashed == 0 { now.max(1) } else { k.trashed };
             self.kept.insert(id, Kept { running: false, trashed, closing: true, trashed_by_close: by_close, ..k });
@@ -898,6 +927,9 @@ impl Computers {
             {
                 continue;
             }
+            for (b, key) in &k.left {
+                self.push_anyway(*b, key, serde_json::json!({ "do": "purge", "id": id }), now);
+            }
             let trashed = if k.trashed == 0 { now.max(1) } else { k.trashed };
             if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "purge", "id": id }), now).is_err() {
                 self.kept.insert(id, Kept { running: false, trashed, ..k });
@@ -942,13 +974,18 @@ impl Computers {
         for (b, o) in self.boxes.iter_mut() {
             o.waiting.retain(|w| w.live(now));
             // a stop that waits for good goes once its server is no longer
-            // kept on that box (purged, or never made there)
+            // kept on that box (purged, or never made there). The disks a
+            // moved server left are still its own: what puts them in Trash
+            // and purges them waits for that box, the server purged or not
             o.waiting.retain(|w| {
                 !w.durable
-                    || serde_json::from_str::<serde_json::Value>(&w.order)
-                        .ok()
-                        .and_then(|v| v["id"].as_str().map(String::from))
-                        .is_some_and(|id| kept.get(&id).is_some_and(|k| k.box_id.to_string() == *b))
+                    || serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
+                        let gone = v["do"] == "delete" || v["do"] == "purge";
+                        v["id"].as_str().is_some_and(|id| match kept.get(id) {
+                            Some(k) => k.box_id.to_string() == *b || k.left.iter().any(|(l, _)| l.to_string() == *b),
+                            None => gone,
+                        })
+                    })
             });
         }
         self.settle_resizes(now);
