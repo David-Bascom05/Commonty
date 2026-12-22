@@ -1,0 +1,149 @@
+diff -ruN a/ggml/src/ggml-cpu/arch/arm/repack.cpp b/ggml/src/ggml-cpu/arch/arm/repack.cpp
+--- a/ggml/src/ggml-cpu/arch/arm/repack.cpp	2026-12-22 16:18:08.606913809 +0000
++++ b/ggml/src/ggml-cpu/arch/arm/repack.cpp	2026-12-22 16:23:22.977621150 +0000
+@@ -4144,6 +4144,115 @@
+         }
+     }
+ }
++
++// The same for Q6_K, whose 6-bit weights come with a scale for every 16 and no mins.
++struct commonty_q6_Kx8 {
++    int8_t  a[16][2][4][16]; // [16 weights][8 of them][column pair][2 columns x 8], the 32 taken off
++    int32_t scale[16][4][4]; // [16 weights][column pair], lanes as smmla gives them
++};
++
++static void commonty_unpack_q6_Kx8(const block_q6_Kx8 & x, commonty_q6_Kx8 & u) {
++    const uint8x16_t m4b = vdupq_n_u8(0x0f);
++    const uint8x16_t m2h = vdupq_n_u8(0x30);
++    const int8x16_t  off = vdupq_n_s8(32);
++    int8_t * a = &u.a[0][0][0][0];
++    for (int half = 0; half < 2; ++half) {
++        // 32 weights from a quarter: their low 4 bits in ql, their high 2 in qh
++        for (int quarter = 0; quarter < 4; ++quarter) {
++            for (int k = 0; k < 4; ++k, a += 64) {
++                const uint8x16x4_t ql = vld1q_u8_x4(x.ql + (8 * half + 4 * (quarter % 2) + k) * 64);
++                const uint8x16x4_t qh = vld1q_u8_x4(x.qh + (4 * half + k) * 64);
++                for (int cp = 0; cp < 4; ++cp) {
++                    const uint8x16_t low = quarter < 2 ? vandq_u8(ql.val[cp], m4b) : vshrq_n_u8(ql.val[cp], 4);
++                    const uint8x16_t high =
++                        quarter == 0 ? vandq_u8(vshlq_n_u8(qh.val[cp], 4), m2h) :
++                        quarter == 1 ? vandq_u8(vshlq_n_u8(qh.val[cp], 2), m2h) :
++                        quarter == 2 ? vandq_u8(qh.val[cp], m2h) :
++                                       vandq_u8(vshrq_n_u8(qh.val[cp], 2), m2h);
++                    vst1q_s8(a + 16 * cp, vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(low, high)), off));
++                }
++            }
++        }
++    }
++    for (int g = 0; g < 16; ++g) {
++        for (int cp = 0; cp < 4; ++cp) {
++            const int32_t s0 = x.scales[g * 8 + 2*cp];
++            const int32_t s1 = x.scales[g * 8 + 2*cp + 1];
++            const int32x4_t s = { s0, s0, s1, s1 };
++            vst1q_s32(u.scale[g][cp], s);
++        }
++    }
++}
++
++extern "C" void ggml_commonty_gemm_q6_K_8x8_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx,
++                                                const void * GGML_RESTRICT vy, int nr, int nc) {
++    const int nb = n / QK_K;
++
++    for (int x = 0; x < nc / 8; ++x) {
++        const block_q6_Kx8 * q6 = (const block_q6_Kx8 *) vx + (size_t) x * nb;
++
++        for (int b = 0; b < nb; ++b) {
++            commonty_q6_Kx8 u;
++            commonty_unpack_q6_Kx8(q6[b], u);
++
++            const float32x4_t x_d[2] = { vcvt_f32_f16(vld1_f16((const __fp16 *) q6[b].d)),
++                                         vcvt_f32_f16(vld1_f16((const __fp16 *) q6[b].d + 4)) };
++
++            for (int y = 0; y < nr / 4; ++y) {
++                const block_q8_Kx4 & q8 = ((const block_q8_Kx4 *) vy)[(size_t) y * nb + b];
++
++                int32x4_t acc[2][4]; // [row pair][column pair]: r0c0 r1c0 r0c1 r1c1
++                for (int rp = 0; rp < 2; ++rp) {
++                    int32x4_t t0 = vdupq_n_s32(0), t1 = vdupq_n_s32(0), t2 = vdupq_n_s32(0), t3 = vdupq_n_s32(0);
++                    const int8_t *  pa = &u.a[0][0][0][0];
++                    const int32_t * ps = &u.scale[0][0][0];
++                    const int8_t *  pb = q8.qs + 16 * rp;
++#if defined(__clang__)
++#pragma clang loop unroll(disable)
++#elif defined(__GNUC__)
++#pragma GCC unroll 1
++#endif
++                    for (int g = 0; g < 16; ++g) {
++                        int32x4_t p0 = vdupq_n_s32(0), p1 = vdupq_n_s32(0), p2 = vdupq_n_s32(0), p3 = vdupq_n_s32(0);
++                        for (int k = 0; k < 2; ++k, pa += 64, pb += 32) {
++                            const int8x16_t   v8 = vld1q_s8(pb);
++                            const int8x16x4_t v6 = vld1q_s8_x4(pa);
++                            p0 = vmmlaq_s32(p0, v6.val[0], v8);
++                            p1 = vmmlaq_s32(p1, v6.val[1], v8);
++                            p2 = vmmlaq_s32(p2, v6.val[2], v8);
++                            p3 = vmmlaq_s32(p3, v6.val[3], v8);
++                        }
++                        const int32x4x4_t scale = vld1q_s32_x4(ps);
++                        ps += 16;
++                        t0 = vmlaq_s32(t0, p0, scale.val[0]);
++                        t1 = vmlaq_s32(t1, p1, scale.val[1]);
++                        t2 = vmlaq_s32(t2, p2, scale.val[2]);
++                        t3 = vmlaq_s32(t3, p3, scale.val[3]);
++                    }
++                    acc[rp][0] = t0;
++                    acc[rp][1] = t1;
++                    acc[rp][2] = t2;
++                    acc[rp][3] = t3;
++                }
++
++                for (int r = 0; r < 4; ++r) {
++                    const int rp = r / 2;
++                    const float32x4_t y_d = vdupq_n_f32(q8.d[r]);
++                    float * out = s + (size_t) (4*y + r) * bs + 8*x;
++
++                    for (int h = 0; h < 2; ++h) {
++                        const int32x4_t isum = r % 2 == 0
++                            ? vuzp1q_s32(acc[rp][2*h], acc[rp][2*h + 1])
++                            : vuzp2q_s32(acc[rp][2*h], acc[rp][2*h + 1]);
++                        float32x4_t v = b == 0 ? vdupq_n_f32(0.0f) : vld1q_f32(out + 4*h);
++                        v = vfmaq_f32(v, vcvtq_f32_s32(isum), vmulq_f32(x_d[h], y_d));
++                        vst1q_f32(out + 4*h, v);
++                    }
++                }
++            }
++        }
++    }
++}
+ #endif
+ 
+ void ggml_gemm_q4_K_8x8_q8_K(int                        n,
+diff -ruN a/ggml/src/ggml-cpu/repack.cpp b/ggml/src/ggml-cpu/repack.cpp
+--- a/ggml/src/ggml-cpu/repack.cpp	2026-12-22 16:18:08.608458045 +0000
++++ b/ggml/src/ggml-cpu/repack.cpp	2026-12-22 16:23:22.973654505 +0000
+@@ -4507,6 +4507,13 @@
+ }
+ 
+ template <> void gemm<block_q6_K, 8, 8, GGML_TYPE_Q8_K>(int n, float * s, size_t bs, const void * vx, const void * vy, int nr, int nc) {
++#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8) && !defined(__ARM_FEATURE_SVE)
++    const char * commonty = getenv("GGML_CPU_COMMONTY");
++    if (nr >= 8 && (commonty == NULL || strcmp(commonty, "0") != 0)) {
++        ggml_commonty_gemm_q6_K_8x8_q8_K(n, s, bs, vx, vy, nr, nc);
++        return;
++    }
++#endif
+     ggml_gemm_q6_K_8x8_q8_K(n, s, bs, vx, vy, nr, nc);
+ }
+ 
+diff -ruN a/ggml/src/ggml-cpu/repack.h b/ggml/src/ggml-cpu/repack.h
+--- a/ggml/src/ggml-cpu/repack.h	2026-12-22 16:18:08.608540291 +0000
++++ b/ggml/src/ggml-cpu/repack.h	2026-12-22 16:23:22.981510925 +0000
+@@ -171,7 +171,8 @@
+ void ggml_gemm_q4_0_8x8_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);
+ void ggml_gemm_q2_K_8x8_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);
+ void ggml_gemm_q4_K_8x4_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);
+-// Commonty (arch/arm/repack.cpp, needs i8mm): ggml_gemm_q4_K_8x8_q8_K for a batch
++// Commonty (arch/arm/repack.cpp, needs i8mm): ggml's Q4_K and Q6_K 8x8 products for a batch
++void ggml_commonty_gemm_q6_K_8x8_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);
+ void ggml_commonty_gemm_q4_K_8x8_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);
+ void ggml_gemm_q4_K_8x8_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);
+ void ggml_gemm_q5_K_8x4_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);

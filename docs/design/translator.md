@@ -314,21 +314,22 @@ not repack it, and it unpacks the same two rows of weights again for every two
 columns of the batch. At 2048 by 120,818 it is about a quarter of the
 instructions of checking a token on the CPU.
 
-Two kernels take the two largest, for batches of 8 or more, in builds with
-`+i8mm` and without SVE for the second (`GGML_CPU_COMMONTY=0` keeps ggml's
+Three kernels take all three, for batches of 8 or more, in builds with
+`+i8mm`, the last two without SVE (`GGML_CPU_COMMONTY=0` keeps ggml's
 paths):
 
 | Patch | Product | Batch 8 | 16 | 32 | ggml |
 | --- | --- | --- | --- | --- | --- |
 | `0002-cpu-q6k-batch-kernel.patch` | Q6_K, not repacked | 4.1 | 5.1 | 5.1 | 2.2 |
 | `0003-cpu-q4k-batch-kernel.patch` | Q4_K, repacked | 6.7 | 7.8 | 8.4 | 5.8 |
+| `0004-cpu-q6k-repacked-batch-kernel.patch` | Q6_K, repacked | 4.4 | 5.8 | 6.8 | 3.9 |
 
-Both unpack the weights once for many columns or rows of the batch, where
-ggml unpacks them again for every two or four. Neither does anything for what
-the GPU takes. The repacked Q6_K layers are left as ggml has them.
+Each unpacks the weights once for many columns or rows of the batch, where
+ggml unpacks them again for every two or four. None does anything for what the
+GPU takes.
 
 **Correctness** (`test-cpu-kernels.cpp`, Nix check `translate-kernels-cpu`,
-emulated): 324 cases, rows and columns around the tiles' edges, through
+emulated): 421 cases, rows and columns around the tiles' edges, through
 `ggml_mul_mat` with threads and alone. The kernels' answers are the same to
 the bit as the arithmetic redone in the test (the rows left over from a
 multiple of four stay ggml's), and every input and output of a kernel called
