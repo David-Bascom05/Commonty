@@ -234,6 +234,12 @@ screen whose own row is down or slow (Files, Photos, Movies, Mail, Git, and
 Computers or Games); Home shows none. An answer older than two hours marks
 nothing. The admins' box health is under Settings, Admin.
 
+When the page has no fresh answer it says which of these it is, and writes the
+reason to the app's log: not fetched yet, no connection, an answer refused (not
+one the page reads, or a bad HTTP status), an answer too old (over two hours),
+or a fault in the page. The public answer is not signed: it is taken for what
+TLS to `status.commonty.org` gives.
+
 ## Your things
 
 The member's computers and game servers, from the lists the app already reads

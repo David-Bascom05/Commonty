@@ -34,7 +34,12 @@ fn read(answer: ureq::http::Response<ureq::Body>) -> Result<Value, String> {
 
 /// The answer as it is now, kept for next time
 pub fn fetch(dir: &Path, url: &str) -> Result<Value, String> {
-    let answer = read(agent().get(url).call().map_err(|_| "Status can\u{2019}t be read right now".to_string())?)?;
+    // "offline: …" or "refused: …", which the page tells apart (problem.js)
+    let answer = agent().get(url).call().map_err(|e| match e {
+        ureq::Error::StatusCode(code) => format!("refused: the status page answered {code}"),
+        e => format!("offline: {e}"),
+    })?;
+    let answer = read(answer).map_err(|e| format!("refused: {e}"))?;
     let _ = std::fs::write(dir.join(KEPT), answer.to_string());
     Ok(answer)
 }
@@ -133,7 +138,13 @@ impl crate::device::Device {
     pub fn service_status(&self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("kept") => Ok(kept(&self.dir)),
-            Some("fetch") => fetch(&self.dir, URL),
+            Some("fetch") => fetch(&self.dir, URL).inspect_err(|e| eprintln!("status: not fetched: {e}")),
+            // why the page could not show it
+            Some("note") => {
+                let reason = action["reason"].as_str().unwrap_or_default();
+                eprintln!("status: {}", reason.chars().take(500).collect::<String>());
+                Ok(Value::Null)
+            }
             Some("health") => {
                 let (key, device) = self.device_signer()?;
                 let fleet = hex::encode(crate::signin::Config::from_fleet().owner.ok_or("this build names no fleet")?);
@@ -158,7 +169,7 @@ impl crate::device::Device {
             return Vec::new();
         }
         let settings = self.settings();
-        let answer = fetch(&self.dir, URL).unwrap_or(Value::Null);
+        let answer = fetch(&self.dir, URL).inspect_err(|e| eprintln!("status: not fetched: {e}")).unwrap_or(Value::Null);
         // the controller is asked only for someone who has a computer
         let known = self.computers(&json!({ "do": "known" })).unwrap_or(Value::Null);
         let computers = if settings.status_alert("computers") && known["computers"].as_array().is_some_and(|c| !c.is_empty()) {

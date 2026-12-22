@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fromLists } from '../../app/web/status/things.js';
-import { marks, STALE } from '../../app/web/status/view.js';
+import { marks, STALE, unreadable } from '../../app/web/status/view.js';
+import { problemOf } from '../../app/web/status/problem.js';
+import { empty, publicView, tick } from './core.js';
 
 test('the app’s own lists become your things, a failed one said to be down', () => {
   const things = fromLists(
@@ -24,4 +26,19 @@ test('a mark while something is down, words only for what is being used', () => 
   assert.equal(marks({ ...v, services: [row('mail', 'slow', ['send'])] }, 'Files', 1000).mark, false, 'slow alone is no mark');
   assert.deepEqual(marks(v, 'Files', 1000 + STALE + 1), { mark: false, words: null });
   assert.deepEqual(marks(null, 'Files', 1000), { mark: false, words: null });
+});
+
+test('what the collector publishes is what the app reads, and a refusal says which part', () => {
+  const state = empty();
+  const kept = { incidents: [], errors: [], notices: [] };
+  const beat = (service, errors = []) => ({ service, at: 1000, seq: 1000000, errors });
+  tick(state, { users: { beats: [beat('sign-in', [{ error: { kind: 'failing', of: 'sign-in' }, since: 990 }])] } }, kept, 1000);
+  const v = JSON.parse(JSON.stringify(publicView(state, kept, 1000)));
+  assert.equal(unreadable(v), null);
+  assert.equal(unreadable({ ...v, incidents: [{ ...v.incidents[0], service: 'boxes' }] }), 'an incident of boxes');
+  assert.equal(unreadable({ ...v, services: [{ ...v.services[1], state: 'fine' }] }), `the row of ${v.services[1].service}`);
+  assert.equal(unreadable(null), 'not a status answer');
+  assert.equal(problemOf('offline: timed out'), 'offline');
+  assert.equal(problemOf('refused: not an answer'), 'refused');
+  assert.equal(problemOf(new TypeError('x is not a function')), 'fault');
 });

@@ -20,8 +20,9 @@ export function h(tag, props = {}, ...children) {
 }
 
 // The answer as the pages take it, or null: the types' services, operations
-// and states only, so nothing else is ever shown, least of all as working
-export function read(v) {
+// and states only, so nothing else is ever shown, least of all as working.
+// `unreadable` says which part of an answer is not that, or null
+export function unreadable(v) {
   const state = (s) => s === null || Object.hasOwn(STATE_WORDS, s);
   const time = (t) => t === null || (Number.isSafeInteger(t) && t >= 0);
   const known = (service, ops) => Object.hasOwn(SERVICES, service) && Array.isArray(ops) && ops.every((o) => Object.hasOwn(SERVICES[service].ops, o));
@@ -29,13 +30,17 @@ export function read(v) {
   const row = (s) => (s.service === COMMONTY
     ? Array.isArray(s.parts) && s.parts.every((p) => known(p.service, p.affected) && state(p.state))
     : Object.hasOwn(SERVICES, s.service) && known(s.service, s.affected));
-  const good = v && Number.isSafeInteger(v.at) && time(v.heard) && Array.isArray(v.services) && Array.isArray(v.incidents) && Array.isArray(v.notices) &&
-    v.services.every((s) => row(s) && state(s.state) && time(s.since) && Array.isArray(s.days) && s.days.length <= 90 &&
-      s.days.every((d) => d === null || (Array.isArray(d) && d.length === 4 && d.every((n) => Number.isFinite(n) && n >= 0)))) &&
-    v.incidents.every((i) => known(i.service, i.affected) && state(i.state) && time(i.start) && time(i.end) && text(i.words)) &&
-    v.notices.every((n) => time(n.from) && time(n.to) && text(n.words));
-  return good ? v : null;
+  const days = (d) => d === null || (Array.isArray(d) && d.length === 4 && d.every((n) => Number.isFinite(n) && n >= 0));
+  if (!v || !Number.isSafeInteger(v.at) || !time(v.heard) || ![v.services, v.incidents, v.notices].every(Array.isArray)) return 'not a status answer';
+  const s = v.services.find((s) => !(s && row(s) && state(s.state) && time(s.since) && Array.isArray(s.days) && s.days.length <= 90 && s.days.every(days)));
+  if (s !== undefined) return `the row of ${String(s?.service).slice(0, 40)}`;
+  const i = v.incidents.find((i) => !(i && known(i.service, i.affected) && state(i.state) && time(i.start) && time(i.end) && text(i.words)));
+  if (i !== undefined) return `an incident of ${String(i?.service).slice(0, 40)}`;
+  if (!v.notices.every((n) => n && time(n.from) && time(n.to) && text(n.words))) return 'a notice';
+  return null;
 }
+
+export const read = (v) => (unreadable(v) === null ? v : null);
 
 const list = (names) => (names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 

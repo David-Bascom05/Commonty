@@ -3,6 +3,7 @@
 import { clock, date, h, headline, incidentList, METHOD, notices, serviceRows } from './view.js';
 import { alertRows, thingRows } from './things.js';
 import { boxRows, errorRows } from './health.js';
+import { PROBLEMS } from './problem.js';
 
 // An answer kept from before is shown at once, saying how old it is once that
 // is more than a few minutes
@@ -11,10 +12,11 @@ export function ageWords(at, now) {
   return `As of ${date(at)}, ${clock(at)}`;
 }
 
-export function statusPage(view, { things = [], alerts = {}, change = () => {}, now = Math.floor(Date.now() / 1000) } = {}) {
+export function statusPage(view, { things = [], alerts = {}, change = () => {}, problem = null, now = Math.floor(Date.now() / 1000) } = {}) {
   const top = [];
-  if (!view) top.push(h('p', { class: 'st-none', text: 'Status can’t be read right now.' }));
-  else {
+  // over a kept answer too: what is shown is then from before
+  if (problem || !view) top.push(h('p', { class: 'st-none', text: PROBLEMS[problem ?? 'waiting'] }));
+  if (view) {
     const head = headline(view);
     const age = ageWords(view.at, now);
     top.push(h('div', { class: `st-head ${head.tone}` }, h('span', { class: 'st-dot', 'aria-hidden': 'true' }), h('h2', { text: head.words })),

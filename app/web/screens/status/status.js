@@ -6,11 +6,17 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, fail, settingsWrite, status, heard } from "../../app.js";
-import { read } from "../../status/view.js";
+import { STALE, unreadable } from "../../status/view.js";
+import { PROBLEMS, problemOf } from "../../status/problem.js";
 import { healthPage, statusPage } from "../../status/page.js";
 import { fromLists } from "../../status/things.js";
 
 const ask = (what) => invoke("service_status", { action: { do: what } });
+// why the page is not right, into the app's log
+const note = (reason) => {
+  console.error(`status: ${reason}`);
+  invoke("service_status", { action: { do: "note", reason: String(reason).slice(0, 500) } }).catch(() => {});
+};
 // what was last shown this sitting, so the page draws whole when opened again
 const last = { view: null, things: [], health: null };
 
@@ -23,13 +29,44 @@ function statusScreen() {
       await settingsWrite(() => invoke("set_setting", { name: "statusAlerts", value: { [kind]: on } }));
     } catch (e) { fail(e); }
   };
-  const draw = () => page.replaceChildren(statusPage(last.view, { things: last.things, alerts, change }));
-  draw();
-  const take = (v) => {
-    const view = read(v);
-    if (view) { last.view = view; draw(); heard(view); }
+  let problem = null;
+  const fault = (e) => {
+    note(`page fault: ${e?.stack ?? e}`);
+    page.replaceChildren(el("p", { className: "st-none", text: PROBLEMS.fault }));
   };
-  ask("kept").then(take).then(() => ask("fetch")).then(take).catch(() => {});
+  const draw = () => {
+    try { page.replaceChildren(statusPage(last.view, { things: last.things, alerts, change, problem })); }
+    catch (e) { fault(e); }
+  };
+  draw();
+  // an answer the page can read is shown; says why when it cannot
+  const take = (v, from) => {
+    const why = unreadable(v);
+    if (why !== null) {
+      note(`${from} answer refused: ${why}`);
+      return false;
+    }
+    last.view = v;
+    heard(v);
+    return true;
+  };
+  ask("kept")
+    .then((v) => { if (v !== null) { take(v, "kept"); draw(); } })
+    .catch((e) => note(`kept answer not read: ${e}`))
+    .then(() => ask("fetch"))
+    .then((v) => {
+      if (!take(v, "fetched")) problem = "refused";
+      else if (Date.now() / 1000 - v.at > STALE) {
+        problem = "old";
+        note(`fetched answer is from ${new Date(v.at * 1000).toISOString()}`);
+      }
+      draw();
+    }, (e) => {
+      problem = problemOf(e);
+      note(e);
+      draw();
+    })
+    .catch(fault);
   Promise.all([
     invoke("computers", { action: { do: "known" } }).catch(() => null),
     invoke("games", { action: { do: "servers" } }).catch(() => null),
@@ -47,6 +84,7 @@ export function boxHealth() {
   const draw = () => box.replaceChildren(...(last.health ? [healthPage(last.health)] : []));
   draw();
   ask("health").then((h) => { last.health = h; draw(); }).catch((e) => {
+    note(`box health: ${e?.stack ?? e}`);
     if (!last.health) box.replaceChildren(el("p", { className: "st-none", text: String(e) }));
   });
   return box;
