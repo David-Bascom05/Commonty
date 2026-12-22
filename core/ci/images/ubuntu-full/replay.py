@@ -12,6 +12,7 @@
 # certificate goes to the guest, which drops it again when the stage ends.
 import argparse
 import datetime
+import gzip
 import hashlib
 import http.client
 import ipaddress
@@ -275,8 +276,41 @@ class Replayer:
                 return p
         raise FileNotFoundError(sha)
 
+    # An OData page past the end of what was recorded (PowerShellGet asks for
+    # pages ahead of the one it reads, so which it asks for depends on
+    # timing): when the same query's page at a lower $skip was recorded
+    # empty, every later page is empty too, and that answer is given
+    def past_end(self, key):
+        m = re.search(r"([?&]\$skip=)(\d+)(&|$)", key)
+        if not m:
+            return None
+        skip = int(m.group(2))
+        for other, responses in self.index.items():
+            o = re.search(r"([?&]\$skip=)(\d+)(&|$)", other)
+            if not o or int(o.group(2)) >= skip or other[:o.start(2)] + other[o.end(2):] != key[:m.start(2)] + key[m.end(2):]:
+                continue
+            for r in responses:
+                if r["status"] == 200 and r["body"] and self.empty_feed(r["body"]):
+                    return r
+        return None
+
+    def empty_feed(self, sha):
+        try:
+            with open(self.path(sha), "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            return False
+        if data[:2] == b"\x1f\x8b":
+            data = gzip.decompress(data)
+        return data.lstrip().startswith(b"<?xml") and b"<feed" in data and b"<entry" not in data
+
     def exchange(self, ex, out, _):
         responses = self.index.get(ex["key"]) or self.loose.get(loose(ex["key"]))
+        if not responses:
+            empty = self.past_end(ex["key"])
+            if empty:
+                log("PAST THE END", ex["key"])
+                responses = [empty]
         if not responses:
             log("MISS", ex["key"])
             with self.lock, open(self.misses, "a") as f:

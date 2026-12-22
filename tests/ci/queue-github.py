@@ -102,8 +102,16 @@ def protected_merge(s, pr, body):
     if body.get("merge_method") != "merge":
         return 405, {"message": "merge commits only"}
     for name in s["required"]:
-        mine = [c for c in s["checks"] if c["head_sha"] == pr["head_sha"] and c["name"] == name]
-        if not mine or max(mine, key=lambda c: c["id"])["conclusion"] != "success":
+        # GitHub Actions' own, as main's protection names its source. A check
+        # run in a superseded workflow run's suite is not seen (checks_unseen,
+        # #392); statuses_unseen: neither is anything else
+        mine = [c for c in s["checks"] if c["head_sha"] == pr["head_sha"] and c["name"] == name
+                and not s.get("checks_unseen")]
+        st = [x for x in s.get("statuses", []) if x["sha"] == pr["head_sha"] and x["context"] == name
+              and x["creator"] == "github-actions[bot]" and not s.get("statuses_unseen")]
+        green = (bool(mine) and max(mine, key=lambda c: c["id"])["conclusion"] == "success") or \
+                (bool(st) and st[-1]["state"] == "success")
+        if not green:
             return 405, {"message": f"Required status check \"{name}\" is expected."}
     m = merge_of(s, pr)
     if not m:
@@ -186,6 +194,14 @@ def api(s, method, path, body):
         cs = [dict(c, app={"slug": c["app"]}) for c in s["checks"] if c["head_sha"] == rest[1]
               and c["name"] == q.get("check_name", c["name"])]
         return 200, {"check_runs": cs}
+    if rest[0] == "statuses" and method == "POST":
+        x = {"sha": rest[1], "context": body["context"], "state": body["state"],
+             "target_url": body.get("target_url"), "creator": s.get("token_actor", "github-actions[bot]")}
+        s.setdefault("statuses", []).append(x)
+        s["log"].append(f"status {x['context']} {x['state']} on {x['sha'][:8]}")
+        return 201, x
+    if rest[0] == "commits" and rest[2:] == ["statuses"]:
+        return 200, [x for x in reversed(s.get("statuses", [])) if x["sha"] == rest[1]]
     if rest == ["check-runs"] and method == "POST":
         c = {"id": len(s["checks"]) + 1, "name": body["name"], "head_sha": body["head_sha"],
              "status": body["status"], "conclusion": body["conclusion"], "app": "github-actions",

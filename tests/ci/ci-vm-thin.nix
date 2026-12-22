@@ -23,5 +23,5 @@ in
     })
   ];
   name = lib.mkForce "ci-vm-thin";
-  nodes.box.environment.systemPackages = [ pkgs.qemu_kvm ];
+  containers.box.environment.systemPackages = [ pkgs.qemu_kvm ];
 }
