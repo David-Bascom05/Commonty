@@ -1,13 +1,79 @@
 # commonty-buckets: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod http
 crate: pub mod md5
+crate: pub mod public
 crate: pub mod s3
 crate: pub mod service
 crate: pub mod sigv4
 crate: pub mod store
 crate: pub mod xml
+crate::http: pub fn public_router(public: Arc<Public>, chunks: Arc<dyn Chunks>) -> Router
 crate::http: pub fn router(server: Arc<Server>) -> Router
 crate::md5: pub fn md5(data: &[u8]) -> [u8; 16]
+crate::public: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order
+crate::public: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub at: u64
+crate::public: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub digest: [u8; 32]
+crate::public: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub number: u64
+crate::public: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Order :: pub public: bool
+crate::public: #[derive(Clone, Debug)] pub struct Signed
+crate::public: #[derive(Clone, Debug)] pub struct Signed :: pub bytes: Vec<u8>
+crate::public: #[derive(Clone, Debug)] pub struct Signed :: pub signature: [u8; 64]
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Takedown
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Takedown :: Bucket(String)
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Takedown :: Chunk(String)
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub hash: String
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub key: String
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Chunk :: pub len: u64
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub chunks: Vec<Chunk>
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub etag: String
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub kind: String
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub modified: u64
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct File :: pub size: u64
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct List
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct List :: pub bucket: String
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct List :: pub files: BTreeMap<String, File>
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct List :: pub immutable: bool
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct List :: pub listing: bool
+crate::public: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct List :: pub number: u64
+crate::public: #[derive(Debug)] pub enum Body
+crate::public: #[derive(Debug)] pub enum Body :: Bytes(Vec<u8>)
+crate::public: #[derive(Debug)] pub enum Body :: Chunks(Vec<(Chunk, u64, u64)>)
+crate::public: #[derive(Debug)] pub struct Answer
+crate::public: #[derive(Debug)] pub struct Answer :: pub body: Body
+crate::public: #[derive(Debug)] pub struct Answer :: pub headers: Vec<(String, String)>
+crate::public: #[derive(Debug)] pub struct Answer :: pub status: u16
+crate::public: impl List
+crate::public: impl List :: pub fn sign(&self, key: &SigningKey) -> Signed
+crate::public: impl Public
+crate::public: impl Public :: pub fn add(&self, host: &str, member: [u8; 32], cap: u64)
+crate::public: impl Public :: pub fn new(admins: Vec<[u8; 32]>, order: impl Fn(&str) -> Option<Order> + Send + Sync + 'static) -> Public
+crate::public: impl Public :: pub fn serve(&self, req: &Request, time: u64) -> Answer
+crate::public: impl Public :: pub fn take(&self, host: &str, signed: &Signed) -> bool
+crate::public: impl Public :: pub fn take_down(&self, bytes: &[u8], signature: &[u8; 64]) -> bool
+crate::public: impl Request<'_>
+crate::public: impl Signed
+crate::public: impl Signed :: pub fn digest(&self) -> [u8; 32]
+crate::public: impl Signed :: pub fn open(&self, by: &[u8; 32]) -> Option<List>
+crate::public: impl Takedown
+crate::public: impl Takedown :: pub fn sign(&self, admin: &SigningKey) -> (Vec<u8>, [u8; 64])
+crate::public: pub const FRESH: u64
+crate::public: pub const WINDOW: u64
+crate::public: pub const WINDOW_BYTES: u64
+crate::public: pub const WINDOW_REQUESTS: u32
+crate::public: pub fn checked(chunks: &dyn Chunks, chunk: &Chunk, from: u64, to: u64) -> Option<Vec<u8>>
+crate::public: pub fn host(bucket: &str, member: &str, domain: &str) -> String
+crate::public: pub struct Public
+crate::public: pub struct Request<'a>
+crate::public: pub struct Request<'a> :: pub address: IpAddr
+crate::public: pub struct Request<'a> :: pub headers: &'a[(String, String)]
+crate::public: pub struct Request<'a> :: pub host: &'a str
+crate::public: pub struct Request<'a> :: pub method: &'a str
+crate::public: pub struct Request<'a> :: pub path: &'a str
+crate::public: pub struct Request<'a> :: pub query: &'a str
+crate::public: pub trait Chunks: Send + Sync
+crate::public: pub trait Chunks: Send + Sync :: fn chunk(&self, chunk: &Chunk) -> Option<Vec<u8>>
 crate::s3: #[derive(Debug, Clone, Copy)] pub struct Error(pub u16, pub &'static str, pub &'static str)
 crate::s3: #[derive(Default)] pub struct Keys
 crate::s3: #[derive(Default)] pub struct Keys :: pub list: KeyList

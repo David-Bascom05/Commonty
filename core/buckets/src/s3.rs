@@ -170,7 +170,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// `Sun, 06 Nov 1994 08:49:37 GMT` and `1994-11-06T08:49:37.000Z`.
-fn dates(t: u64) -> (String, String) {
+pub(crate) fn dates(t: u64) -> (String, String) {
     let (days, secs) = (t / 86400, t % 86400);
     let z = days + 719_468;
     let era = z / 146_097;
@@ -224,7 +224,7 @@ fn kept(headers: &[(String, String)]) -> BTreeMap<String, String> {
 }
 
 /// The bytes a `Range` names: None for the whole object.
-fn range(header: Option<&str>, size: usize) -> Result<Option<(usize, usize)>, Error> {
+pub(crate) fn range(header: Option<&str>, size: usize) -> Result<Option<(usize, usize)>, Error> {
     let Some(spec) = header.and_then(|h| h.strip_prefix("bytes=")) else { return Ok(None) };
     let bad = Error(416, "InvalidRange", "The range is not in the object");
     let Some((a, b)) = spec.split_once('-') else { return Ok(None) };

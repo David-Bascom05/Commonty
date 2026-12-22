@@ -6690,6 +6690,16 @@ rec {
             packageId = "commonty-accounts-limited";
           }
           {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.2.17";
           }
@@ -6700,6 +6710,15 @@ rec {
           {
             name = "hmac";
             packageId = "hmac 0.12.1";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
           {
             name = "sha2";

@@ -96,6 +96,7 @@ fn hmac(key: &[u8], data: &str) -> Vec<u8> {
 }
 
 /// A request signed as S3 clients sign, sent to the server.
+#[allow(clippy::too_many_arguments)]
 pub fn send(t: &Test, key: &Key, now: u64, method: &str, path: &str, query: &str, more: &[(&str, &str)], body: &[u8]) -> commonty_buckets::s3::Reply {
     let date = amz_date(now);
     let mut headers: Vec<(String, String)> = vec![

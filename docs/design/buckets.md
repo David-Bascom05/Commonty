@@ -61,8 +61,8 @@ you see it before it is coded.
   may stay after it is private again. The users Worker orders the change as
   it does a repository's (git.md, Writing in the clear), so a device that
   missed "private" publishes nothing.
-- **The public list** is pages of `name, size, type, hash, chunk keys`,
-  signed by the member's device and numbered. It never holds a key set, so
+- **The public list** is pages of `name, size, type, and each chunk's hash
+  and key`, signed by the member's device and numbered. It never holds a key set, so
   the epoch chain, and with it history, stays closed.
 - **Private again:** the order first, then boxes drop the list; new and
   changed files get new keys.
@@ -173,14 +173,24 @@ s3fs (FUSE), and the sites domain's DNS records.
 
 ## Built and not yet
 
-Built (`core/buckets`): the S3 interface above, signature version 4, every
-request checked against a limited key, over a `Store` trait with a store in
-memory. Its tests drive it with the AWS CLI, rclone and restic over loopback
-(`tests/clients.rs`, run by the `buckets` check).
+Built (`core/buckets`):
+
+- The S3 interface above, signature version 4, every request checked against
+  a limited key, over a `Store` trait with a store in memory. Tested with the
+  AWS CLI, rclone and restic over loopback.
+- Public serving (`public.rs`): the signed list, the order with its 10 s
+  freshness, chunks checked against their hashes before they are sent, ranges,
+  conditions, caching, the page sandbox, listing, the per-address and monthly
+  limits, admin takedown. Nix reads a public bucket as a binary cache. A test
+  for each threat (`tests/public.rs`).
 
 Not yet: the store over Files, so the crash and two-writer promises above are
-of the trait only; the app's loopback address; public serving; the screens;
-s3fs and the Nix binary cache tests; the speed budgets; buckets in the
-simulator. Open multipart uploads are held in memory, so a restart drops them
-and the program starts the upload again. A request body is held whole, at
-most 128 MiB a part.
+of the trait only; the device making the list and the users Worker giving the
+order; a box running any of it; the report path; automatic checks; the app's
+loopback address; the screens; s3fs; the speed budgets; buckets in the
+simulator. The public list is one list, not pages yet. The monthly cap is
+counted in memory, so a restart starts it again. Behind a tunnel every reader
+has the tunnel's address until the box's wiring passes the real one in memory.
+Nix was tested over HTTP; HTTPS is the box's tunnel. Open multipart uploads
+are held in memory, so a restart drops them and the program starts the upload
+again. An S3 request's body is held whole, at most 128 MiB a part.

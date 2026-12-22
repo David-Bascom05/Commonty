@@ -3,11 +3,15 @@
 //! (`commonty_accounts_limited::check`) before the store is touched: the
 //! store's operations in [`service`] take the check's `Permit`.
 //!
-//! Not here yet: the store over Files (only [`store::Memory`]), the app's
-//! and a box's wiring, and streaming bodies.
+//! [`public`] is what a box serves of a public bucket: no key, only a signed
+//! list.
+//!
+//! Not here yet: the store over Files (only [`store::Memory`]) and the app's
+//! and a box's wiring.
 
 pub mod http;
 pub mod md5;
+pub mod public;
 pub mod s3;
 pub mod service;
 pub mod sigv4;

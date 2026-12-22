@@ -32,6 +32,7 @@ if runTests then
       pkgs.awscli2
       pkgs.rclone
       pkgs.restic
+      pkgs.nix
     ];
     testCrateFlags = [ "--include-ignored" ];
   }

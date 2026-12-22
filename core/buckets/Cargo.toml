@@ -16,6 +16,12 @@ getrandom = "0.2"
 # already in the workspace: the box's own HTTP server
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+# already in the workspace: a public list is signed as the rest of Commonty
+# signs, and large files are sent a chunk at a time
+ed25519-dalek = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"

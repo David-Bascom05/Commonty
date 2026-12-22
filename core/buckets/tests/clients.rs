@@ -1,13 +1,19 @@
-//! Real S3 programs against the server on loopback: the AWS CLI, rclone and
-//! restic. They must be on PATH, so these are ignored unless asked for:
+//! Real programs against the server on loopback: the AWS CLI, rclone and
+//! restic against the S3 address, and Nix against a public bucket. They must be on PATH, so these are ignored unless asked for:
 //! `cargo test -p commonty-buckets --test clients -- --ignored`
 //! (core/buckets/package.nix brings the programs). s3fs needs FUSE and runs on
 //! the laptop.
 
 mod common;
 
-use commonty_buckets::http::router;
+use commonty_buckets::http::{public_router, router};
+use commonty_buckets::public::*;
 use common::*;
+use ed25519_dalek::SigningKey;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap};
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -156,4 +162,82 @@ fn restic() {
     assert_eq!(r.read("out/work/data"), data);
     r.run("restic", &["forget", "--keep-last", "1", "--prune"]);
     r.run("restic", &["check"]);
+}
+
+struct Held(HashMap<String, Vec<u8>>);
+
+impl Chunks for Held {
+    fn chunk(&self, chunk: &Chunk) -> Option<Vec<u8>> {
+        self.0.get(&chunk.hash).cloned()
+    }
+}
+
+/// A public bucket as a Nix binary cache: what `nix copy` wrote to a
+/// directory, served by a box, fetched by another Nix. Over plain HTTP here;
+/// a box's tunnel adds the TLS.
+#[test]
+#[ignore = "needs Nix on PATH"]
+fn nix_reads_a_public_bucket_as_a_binary_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let nix = |args: &[&str]| {
+        let out = Command::new("nix")
+            .args(args)
+            .current_dir(dir.path())
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", dir.path())
+            .env("NIX_STATE_DIR", dir.path().join("state"))
+            .env("NIX_CONF_DIR", dir.path())
+            .env("NIX_CONFIG", "experimental-features = nix-command\nsubstituters =")
+            .output()
+            .unwrap_or_else(|e| panic!("nix must be on PATH: {e}"));
+        assert!(out.status.success(), "nix {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let at = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+    let data: Vec<u8> = (0..3_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    std::fs::write(at("input"), &data).unwrap();
+    let path = nix(&["--store", &at("a"), "store", "add-file", &at("input")]);
+    nix(&["--store", &at("a"), "copy", "--to", &format!("file://{}", at("cache")), &path]);
+
+    let mut held = HashMap::new();
+    let mut files = BTreeMap::new();
+    let mut walk = vec![dir.path().join("cache")];
+    while let Some(d) = walk.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk.push(p);
+                continue;
+            }
+            let data = std::fs::read(&p).unwrap();
+            let chunks = data
+                .chunks(1 << 20)
+                .map(|c| {
+                    let hash = hex::encode(Sha256::digest(c));
+                    held.insert(hash.clone(), c.to_vec());
+                    Chunk { hash, len: c.len() as u64, key: String::new() }
+                })
+                .collect();
+            let name = p.strip_prefix(dir.path().join("cache")).unwrap().to_str().unwrap().to_string();
+            let file = File { size: data.len() as u64, etag: name.clone(), modified: 0, kind: String::new(), chunks };
+            files.insert(name, file);
+        }
+    }
+    let member = SigningKey::from_bytes(&[1; 32]);
+    let list = List { bucket: "cache".into(), number: 1, listing: false, immutable: true, files };
+    let signed = list.sign(&member);
+    let now = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let digest = signed.digest();
+    let public = Arc::new(Public::new(Vec::new(), move |_| Some(Order { public: true, number: 1, digest, at: now() })));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    public.add(&address, member.verifying_key().to_bytes(), 0);
+    assert!(public.take(&address, &signed));
+    let app = public_router(public, Arc::new(Held(held)));
+    runtime.spawn(async move { axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap() });
+
+    nix(&["--store", &at("b"), "copy", "--no-check-sigs", "--from", &format!("http://{address}"), &path]);
+    assert_eq!(std::fs::read(format!("{}{path}", at("b"))).unwrap(), data);
 }
