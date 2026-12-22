@@ -11,7 +11,8 @@ use commonty_pages_core::view::{self, Sort, View};
 pub const MAX_ROWS: usize = 50_000;
 pub const MAX_COLUMNS: usize = 100;
 pub const MAX_CELL: usize = 10_000;
-const TYPES: &[&str] = &["text", "number", "checkbox", "select", "date", "formula"];
+const TYPES: &[&str] = &["text", "number", "checkbox", "select", "date", "formula", "relation", "rollup"];
+const ROLLUPS: &[&str] = &["count", "sum", "min", "max", "list"];
 
 pub fn to_cell(v: &Value) -> Result<Cell, String> {
     Ok(match v {
@@ -54,8 +55,23 @@ fn column_ok(def: &Value) -> Result<(), String> {
         let src = def["formula"].as_str().ok_or("a formula column has a formula")?;
         formula::parse(src).map_err(|e| format!("formula: {e:?}"))?;
     }
+    if kind == "relation" && def["target"].as_str().is_none_or(|t| unhex(t).is_none()) {
+        return Err("a relation points at a database".into());
+    }
+    if kind == "rollup" {
+        if def["relation"].as_str().is_none() || def["prop"].as_str().is_none() { return Err("a rollup names a relation and a column".into()); }
+        if !def["fn"].as_str().is_some_and(|f| ROLLUPS.contains(&f)) { return Err("a rollup counts, sums, finds the least or most, or lists".into()); }
+    }
     if kind == "select" && def["options"].as_array().is_some_and(|o| o.len() > 100 || o.iter().any(|x| x.as_str().is_none_or(|s| s.len() > 80))) {
         return Err("a select has up to 100 short options".into());
+    }
+    Ok(())
+}
+
+// a rollup reads a relation of this database
+fn check_links(def: &Value, schema: &BTreeMap<String, Value>) -> Result<(), String> {
+    if def["type"] == "rollup" && !schema.get(def["relation"].as_str().unwrap_or_default()).is_some_and(|d| d["type"] == "relation") {
+        return Err("a rollup reads one of this database's relations".into());
     }
     Ok(())
 }
@@ -82,11 +98,38 @@ impl Pages {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
         self.last = Some(page.clone());
-        let d = self.database(&page)?;
-        let schema = d.schema();
-        let order = d.order();
-        let rows = d.rows();
+        let (schema, order, rows) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows()) };
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
+        // relations: what each points at, for the cells' choices and the rollups
+        let mut targets: BTreeMap<String, (BTreeMap<String, BTreeMap<String, Cell>>, Vec<String>)> = BTreeMap::new();
+        let mut options = serde_json::Map::new();
+        for (k, def) in schema.iter().filter(|(_, d)| d["type"] == "relation") {
+            let t = def["target"].as_str().unwrap_or_default().to_string();
+            let Ok(d) = self.database(&t) else { options.insert(k.clone(), json!([])); continue };
+            let (rows, order) = (d.rows(), d.order());
+            options.insert(k.clone(), json!(order.iter().filter_map(|id| rows.get(id).map(|r| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_default() }))).collect::<Vec<_>>()));
+            targets.insert(k.clone(), (rows, order));
+        }
+        // rollups, from each row's related rows; then formulas, which may read them
+        for cells in values.values_mut() {
+            for (k, def) in schema.iter().filter(|(_, d)| d["type"] == "rollup") {
+                let rel = def["relation"].as_str().unwrap_or_default();
+                let ids: Vec<String> = match cells.get(rel) { Some(Cell::List(l)) => l.iter().filter_map(|v| if let Cell::Text(t) = v { Some(t.clone()) } else { None }).collect(), _ => vec![] };
+                let there = targets.get(rel).map(|(r, _)| r);
+                let found: Vec<&BTreeMap<String, Cell>> = ids.iter().filter_map(|id| there?.get(id)).collect();
+                let prop = def["prop"].as_str().unwrap_or("name");
+                let vals: Vec<&Cell> = found.iter().filter_map(|r| r.get(prop)).collect();
+                let nums: Vec<f64> = vals.iter().filter_map(|v| if let Cell::Num(n) = v { Some(*n) } else { None }).collect();
+                let out = match def["fn"].as_str() {
+                    Some("count") => Cell::Num(found.len() as f64),
+                    Some("sum") => Cell::Num(nums.iter().sum()),
+                    Some("min") => nums.iter().copied().reduce(f64::min).map_or(Cell::Empty, Cell::Num),
+                    Some("max") => nums.iter().copied().reduce(f64::max).map_or(Cell::Empty, Cell::Num),
+                    _ => Cell::List(vals.iter().map(|v| Cell::Text(formula::text_of(v))).collect()),
+                };
+                cells.insert(k.clone(), out);
+            }
+        }
         // formula columns, computed here from each row's other cells
         let formulas: BTreeMap<String, Expr> = schema.iter()
             .filter(|(_, def)| def["type"] == "formula")
@@ -130,7 +173,7 @@ impl Pages {
         }).collect();
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
-        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped }))
+        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped, "options": options }))
     }
 
     pub(super) fn db_edit(&mut self, a: &Value) -> Result<Value, String> {
@@ -138,6 +181,13 @@ impl Pages {
         let edits = a["edits"].as_array().ok_or("no edits")?;
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
+        // a relation points at a database that is there
+        for e in edits.iter().filter(|e| e["def"]["type"] == "relation") {
+            match e["def"]["target"].as_str().and_then(|t| self.find(t)) {
+                Some((_, n)) if n.kind == "database" => {}
+                _ => return Err("a relation points at a database".into()),
+            }
+        }
         for e in edits {
             let s = |k: &str| e[k].as_str().ok_or_else(|| format!("no {k}"));
             let d = self.database(&page)?;
@@ -152,7 +202,10 @@ impl Pages {
                 Some("set_cell") => {
                     let prop = s("prop")?;
                     let def = d.schema().get(prop).cloned().ok_or("no such column")?;
-                    if def["type"] == "formula" { return Err("a formula column is worked out, not typed".into()); }
+                    if def["type"] == "formula" || def["type"] == "rollup" { return Err("that column is worked out, not typed".into()); }
+                    if def["type"] == "relation" && !matches!(&e["value"], Value::Array(l) if l.iter().all(|x| x.as_str().is_some_and(|t| t.len() <= 64))) {
+                        return Err("a relation holds row ids".into());
+                    }
                     let cell = to_cell(&e["value"])?;
                     d.set_cell(s("row")?, prop, &cell).map_err(err)?;
                 }
@@ -160,6 +213,7 @@ impl Pages {
                     let col = s("column")?;
                     id_ok(col)?;
                     column_ok(&e["def"])?;
+                    check_links(&e["def"], &d.schema())?;
                     if d.schema().len() >= MAX_COLUMNS { return Err("too many columns".into()); }
                     if d.schema().contains_key(col) { return Err("that column exists".into()); }
                     d.set_schema(col, &e["def"]).map_err(err)?;
@@ -168,6 +222,7 @@ impl Pages {
                     let col = s("column")?;
                     if !d.schema().contains_key(col) { return Err("no such column".into()); }
                     column_ok(&e["def"])?;
+                    check_links(&e["def"], &d.schema())?;
                     d.set_schema(col, &e["def"]).map_err(err)?;
                 }
                 Some("remove_column") => {
@@ -220,6 +275,49 @@ mod tests {
         assert_eq!(r["columns"][0]["id"], "name");
         edit(&mut p, &page, json!([{ "do": "delete_row", "row": "r2" }])).unwrap();
         assert_eq!(names(&mut p, &page, json!({})), ["Tiles", "Sink"]);
+    }
+
+    #[test]
+    fn relations_and_rollups() {
+        let (mut p, tasks) = db();
+        let projects = p.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &tasks, json!([
+            { "do": "add_row", "row": "t1" }, { "do": "set_cell", "row": "t1", "prop": "name", "value": "Tiles" },
+            { "do": "add_column", "column": "h", "def": { "name": "Hours", "type": "number" } },
+            { "do": "set_cell", "row": "t1", "prop": "h", "value": 5 },
+            { "do": "add_row", "row": "t2" }, { "do": "set_cell", "row": "t2", "prop": "name", "value": "Paint" }, { "do": "set_cell", "row": "t2", "prop": "h", "value": 3 },
+            { "do": "add_row", "row": "t3" }, { "do": "set_cell", "row": "t3", "prop": "name", "value": "Unrelated" },
+        ])).unwrap();
+        edit(&mut p, &projects, json!([
+            { "do": "add_column", "column": "tk", "def": { "name": "Tasks", "type": "relation", "target": tasks } },
+            { "do": "add_column", "column": "sum", "def": { "name": "Hours", "type": "rollup", "relation": "tk", "prop": "h", "fn": "sum" } },
+            { "do": "add_column", "column": "cnt", "def": { "name": "Tasks", "type": "rollup", "relation": "tk", "prop": "name", "fn": "count" } },
+            { "do": "add_column", "column": "lst", "def": { "name": "Names", "type": "rollup", "relation": "tk", "prop": "name", "fn": "list" } },
+            { "do": "add_column", "column": "dbl", "def": { "name": "Double", "type": "formula", "formula": "prop(\"sum\") * 2" } },
+            { "do": "add_row", "row": "p1" }, { "do": "set_cell", "row": "p1", "prop": "name", "value": "Reno" },
+            { "do": "set_cell", "row": "p1", "prop": "tk", "value": ["t1", "t2", "gone"] },
+        ])).unwrap();
+        let r = p.handle(&json!({ "do": "db_read", "page": projects })).unwrap();
+        let c = &r["rows"][0]["cells"];
+        assert_eq!((c["sum"].as_f64(), c["cnt"].as_f64(), c["dbl"].as_f64()), (Some(8.0), Some(2.0), Some(16.0)), "a gone row counts for nothing");
+        assert_eq!(c["lst"], json!(["Tiles", "Paint"]));
+        // the choices a cell offers: every row of the other database, by name
+        assert_eq!(r["options"]["tk"].as_array().unwrap().len(), 3);
+        // changing a row there changes the rollup here
+        edit(&mut p, &tasks, json!([{ "do": "set_cell", "row": "t1", "prop": "h", "value": 10 }])).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "db_read", "page": projects })).unwrap()["rows"][0]["cells"]["sum"], 13.0);
+        // what they refuse
+        let note = p.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        for bad in [
+            json!({ "do": "add_column", "column": "x", "def": { "name": "X", "type": "relation", "target": note } }),
+            json!({ "do": "add_column", "column": "x", "def": { "name": "X", "type": "relation", "target": "0".repeat(32) } }),
+            json!({ "do": "add_column", "column": "x", "def": { "name": "X", "type": "rollup", "relation": "name", "prop": "h", "fn": "sum" } }),
+            json!({ "do": "add_column", "column": "x", "def": { "name": "X", "type": "rollup", "relation": "tk", "prop": "h", "fn": "eval" } }),
+            json!({ "do": "set_cell", "row": "p1", "prop": "sum", "value": 1 }),
+            json!({ "do": "set_cell", "row": "p1", "prop": "tk", "value": [1] }),
+        ] {
+            assert!(edit(&mut p, &projects, json!([bad.clone()])).is_err(), "{bad}");
+        }
     }
 
     #[test]
