@@ -18,7 +18,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "org"]
+SECTIONS = ["shell", "mail", "photos", "movies", "files", "git", "settings", "ai", "games", "computers", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -41,6 +41,7 @@ WALKED = {
 # the window's pages: a service's screens are its section's; the rest of
 # the pages (app.js, the kit, styles, fonts) are every section's
 SCREENS = {
+    "app/web/screens/ai": ["ai"],
     "app/web/screens/computers": ["computers"],
     "app/web/screens/images": ["computers"],
     "app/web/screens/files": ["files"],
@@ -49,6 +50,7 @@ SCREENS = {
     "app/web/screens/mail": ["mail"],
     "app/web/screens/movies": ["movies"],
     "app/web/screens/photos": ["photos"],
+    "app/web/screens/settings/ai.js": ["settings", "ai"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/movies.js": ["settings", "movies"],
@@ -62,6 +64,7 @@ PAGES = ["app/web", "app/isolation"]
 
 # the walk's own files: its fixtures of one service, else every section
 WALK_FILES = {
+    "app/tauri/src/walk_ai.rs": ["ai"],
     "app/tauri/src/walk_movies.rs": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
     "app/tauri/src/walk_computers.rs": ["computers"],
