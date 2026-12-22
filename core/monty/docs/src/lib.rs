@@ -9,6 +9,7 @@
 //! No model and no network live here. The embedding model is a trait the runtime implements.
 
 pub mod answer;
+pub mod ask;
 pub mod bundle;
 pub mod chunk;
 pub mod coverage;
