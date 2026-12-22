@@ -201,7 +201,12 @@ mod tests {
         assert_eq!(c["packages"][0], "qemu-guest-agent");
         let files = c["write_files"].to_string();
         assert!(files.contains("vsock-listen -p 3:1024") && files.contains("install vsock_loopback /bin/false"), "{files}");
-        assert!(!all.contains("vsock"));
+        // vsock carries the guest agent alone (David, 2026-12-22): never SSH
+        // or anything else, and only where the guest has the vsock device
+        let units: Vec<&str> = c["write_files"].as_array().unwrap().iter().filter_map(|f| f["content"].as_str()).filter(|t| t.contains("vsock-listen")).collect();
+        assert_eq!(units.len(), 1, "{all}");
+        assert!(units[0].contains("ExecStart=qemu-ga -m vsock-listen -p 3:1024\n") && units[0].contains("ConditionPathExistsGlob=/sys/bus/virtio/drivers/vmw_vsock_virtio_transport/"), "{}", units[0]);
+        assert!(!all.contains("sshd-vsock") && !all.contains("ssh-vsock") && !all.contains("vhost"), "{all}");
         let n: Value = serde_json::from_str(&seed(&settings(), 1, "dana", &[SSH.into()], &[]).network_config).unwrap();
         assert_eq!(n["ethernets"]["wan"]["dhcp4-overrides"]["use-dns"], false);
     }
