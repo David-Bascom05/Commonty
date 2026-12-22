@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-mail-core = { path = "../core" }
+commonty-monty-api = { path = "../../monty/api" }
 commonty-storage = { path = "../../storage/store" }
 aes-gcm = "0.10"
 blake3 = "1"

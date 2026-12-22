@@ -6677,6 +6677,10 @@ rec {
             packageId = "commonty-mail-core";
           }
           {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

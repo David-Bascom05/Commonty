@@ -40,12 +40,12 @@ labelling have no agent request, so they are not actions yet.
 
 ## Handoff (W6)
 
-PR 1 (this): the manifest, state and index, against a **stand-in** for W2's
-`commonty-monty-api` (`monty/standin.rs`, the doc's own shapes). When W2 lands,
-delete the stand-in and import the crate.
+PR 1: the manifest, state and index against a stand-in for W2's crate.
+PR 2 (stacked on #378): the stand-in is gone; Mail implements `MontyApp` from
+`commonty-monty-api` and runs W2's contract kit. Field names are `mail.open-subject` and `mail.open-from`;
+item ids are `mail:<id>`; `mail.send`'s body is capped at 4000 bytes by W2's limit (longer mail goes through a hand-off).
 
 Next:
-- Swap the stand-in for `commonty-monty-api`; run its test kit as the contract test.
 - Move `core/mail/seal/tests/monty/mail.jsonl` (72 cases in W3's format: six phrasings for each place, routine and action, and six subject-injection cases) into `tests/monty/eval/` with a `mail@v1` fixture, once W3 lands. `tests/monty_eval.rs` is Mail's five-phrasings check until then.
 - `data-monty` marks on the Mail screens (`app/web/screens`) once W2's UI hooks land.
 - Hook `state_of` and `index_items` to the app's screens and the sealed device index.
