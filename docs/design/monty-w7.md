@@ -341,23 +341,23 @@ Three pull requests at most (monty.md, W5 to W9):
 
 ## Handoff
 
-Status, 2026-12-21:
+Status, 2026-12-22:
 
-- Stacked on `monty-w2` (PR 378): `commonty-monty-api` is not on main yet, so this
-  branch carries W2's commit. Retarget to main (or rebase) once 378 merges.
+- Rebased onto main. The branch still carries W2's commit (`commonty-monty-api`,
+  PR 378, not merged); when 378 merges, rebase and that commit drops out.
 - Done: `core/git/monty` (`commonty-git-monty`): Git's manifest (12 places, 7
   controls, 6 actions over agent.md's git requests, 4 routines, state schema,
   index of repositories and branches), the `MontyApp` implementation and 12
-  contract tests (W2's kit, foreign text, spaces, no push, no loseMissing,
-  version pinned). `cargo test -p commonty-git-monty` passes.
-- Not done, needed before ready:
-  - Nix wiring: `Cargo.nix` is not regenerated (run `nix run .#cargo-nix`),
-    and `core/git/monty` has no `package.nix` entry or `tests/default.nix` line
-    (the monty-api ones are the pattern). CI will fail the cargo-nix check until then.
-  - gitleaks was not run (not installed in the cloud VM).
+  contract tests. `cargo test -p commonty-git-monty` passes. Wired into
+  `core/git/package.nix` (its tests are in the git check) and `Cargo.nix`
+  regenerated. gitleaks (repo config) over the branch: no leaks. The Nix git
+  check itself was not run here (heavy; left to CI).
+- Blocked, so this stays a draft and is not queued:
+  - PR 378 (W2) must merge first, or this PR would land W2's commit a second time.
   - Projects and Pages manifests: their crates (357, 368, 364, 363) are not on
-    main, and their actions need request names in agent.md. They join as those land.
-  - Git pull request and issue actions and index kinds wait for their requests
-    in agent.md. No phrasings in `tests/monty/` yet (W3's set, PR 380).
-- Next: regenerate Cargo.nix and wire package.nix on the laptop, run gitleaks,
-  add phrasings, then Projects and Pages manifests; then mark ready and add `queue`.
+    main, and agent.md has no `projects.*` or `pages.*` request names. They are
+    the next PRs here as those land.
+  - Git pull request and issue actions and index kinds need agent.md requests.
+  - Phrasings in `tests/monty/` need W3's set (PR 380).
+- Next: after 378 merges, rebase, run CI, mark ready, add `queue`; then the
+  Projects and Pages manifests.
