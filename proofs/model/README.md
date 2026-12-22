@@ -972,3 +972,15 @@ can see the library; others' boxes only when not opted out and the viewer has ro
 ranking, so whatever box is chosen is one of those given and its owner can see the library
 (`choose_permitted`, `never_stranger`); for a personal library, only its owner's boxes
 (`personal_own_boxes`). The rule is `placement::choose` in `core/movies/core/src/placement.rs`.
+
+## Translator: a checked draft changes no word (`Translate/`; translator.md)
+
+`Translate/Draft.lean`, about `core/translate/native/mt.cpp`. The model is any function from a
+context to its next token. Checking a draft and going on from where the model disagrees gives
+the tokens of decoding one at a time, whatever the draft (`drafted_eq_greedy`); stopping early
+gives the start of the longer decoding (`greedy_take`), so the bounded look-ahead changes how
+much is said in a step, never what. What two translations agree on is no longer than the earlier
+one (`agree_le`) and depends only on that many tokens of the newer (`agree_take`), so tokens made
+past it cannot be committed in the same step. Assumed: evaluating a batch chooses as evaluating
+one token at a time does. Rounding can break a tie differently; the benchmark's comparison with
+`--plain` is what checks it.

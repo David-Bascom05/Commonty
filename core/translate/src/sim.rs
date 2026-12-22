@@ -1,0 +1,152 @@
+//! A session on a clock. Audio arrives at the speed of speech; each step
+//! takes as long as it really takes; while one runs, audio waits. The
+//! result is what a person would have heard, and when, without playing
+//! anything or waiting for it. One thing computes at a time: a phone that
+//! runs recognition and translation on different chips can only do better.
+
+use crate::audio::{self, RATE};
+use crate::engines::{Recogniser, Speaker, Translator};
+use crate::session::{Event, Session};
+use crate::{text, Lang};
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Run {
+    /// from the first sound to the last, ms
+    pub speech_ms: f64,
+    pub audio_ms: f64,
+    /// from the first sound to the first translated words on screen, ms
+    pub first_text_ms: Option<f64>,
+    /// and to the first translated sound
+    pub first_audio_ms: Option<f64>,
+    /// the time of each translated unit on screen, from the first sound
+    pub text_at: Vec<f64>,
+    /// the time each translated unit starts to be heard
+    pub voice_at: Vec<f64>,
+    /// from the last sound to the end of the translated speech
+    pub voice_tail_ms: Option<f64>,
+    /// time spent in steps
+    pub compute_ms: f64,
+    pub worst_step_ms: f64,
+    pub source: String,
+    pub translation: String,
+}
+
+/// How a voice is timed where none is run: a fixed delay to the first sound
+/// and a speaking rate
+pub struct Assumed {
+    pub first_ms: f64,
+}
+
+impl Speaker for Assumed {
+    fn speak(&mut self, lang: Lang, text: &str) -> Result<crate::engines::Spoken, String> {
+        let per = match lang {
+            Lang::En => 350.0,
+            Lang::Zh => 220.0,
+        };
+        Ok(crate::engines::Spoken { first_ms: self.first_ms, audio_ms: per * text::units(text).len() as f64 })
+    }
+}
+
+/// `clock` reads milliseconds that only go forward
+pub fn run<R: Recogniser, T: Translator>(
+    session: &mut Session<R, T>,
+    voice: &mut dyn Speaker,
+    pcm: &[i16],
+    chunk_ms: usize,
+    clock: &dyn Fn() -> f64,
+) -> Result<Run, String> {
+    let chunk = (chunk_ms.max(20)) * RATE / 1000;
+    let threshold = audio::Noise::of(pcm);
+    let start = audio::speech_start(pcm, threshold).unwrap_or(0) as f64 * 1000.0 / RATE as f64;
+    let end = audio::speech_end(pcm, threshold).unwrap_or(0) as f64 * 1000.0 / RATE as f64;
+    // silence after, so the last pause is heard as it would be
+    let mut all = pcm.to_vec();
+    all.extend(std::iter::repeat_n(0, (session.settings.pause_ms + chunk_ms) * RATE / 1000));
+    let mut run = Run { speech_ms: end - start, audio_ms: pcm.len() as f64 * 1000.0 / RATE as f64, ..Run::default() };
+    let (mut now, mut fed, mut voice_free) = (0.0f64, 0usize, 0.0f64);
+    while fed < all.len() {
+        // the next chunk's end, or everything that came while we worked
+        now = now.max((fed + chunk).min(all.len()) as f64 * 1000.0 / RATE as f64);
+        let upto = ((now * RATE as f64 / 1000.0) as usize / chunk * chunk).max(fed + chunk).min(all.len());
+        session.push(&all[fed..upto]);
+        fed = upto;
+        let before = clock();
+        let events = session.step(fed == all.len())?;
+        let took = clock() - before;
+        now += took;
+        run.compute_ms += took;
+        run.worst_step_ms = run.worst_step_ms.max(took);
+        for event in events {
+            match event {
+                Event::Show { new, .. } => {
+                    let at = now - start;
+                    run.first_text_ms.get_or_insert(at);
+                    run.text_at.extend(text::units(&new).iter().map(|_| at));
+                }
+                Event::Say { lang, text, .. } => {
+                    let spoken = voice.speak(lang, &text)?;
+                    let begins = (now + spoken.first_ms).max(voice_free);
+                    voice_free = begins + spoken.audio_ms;
+                    let units = text::units(&text).len();
+                    run.first_audio_ms.get_or_insert(begins - start);
+                    run.voice_at.extend((0..units).map(|i| begins - start + spoken.audio_ms * i as f64 / units as f64));
+                    run.voice_tail_ms = Some(voice_free - end);
+                }
+                Event::Done { source, translation, .. } => {
+                    for (all, part) in [(&mut run.source, source), (&mut run.translation, translation)] {
+                        if !all.is_empty() {
+                            all.push(' ');
+                        }
+                        all.push_str(part.trim());
+                    }
+                }
+                Event::Heard { .. } => {}
+            }
+        }
+    }
+    Ok(run)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engines::Heard;
+    use crate::session::tests::{tone, Echo, Script};
+    use crate::session::Settings;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct Costs<E>(E, Rc<Cell<f64>>, f64);
+
+    impl<E: Recogniser> Recogniser for Costs<E> {
+        fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+            self.1.set(self.1.get() + self.2);
+            self.0.recognise(segment, pcm)
+        }
+    }
+
+    fn timed(asr_ms: f64) -> Run {
+        let now = Rc::new(Cell::new(0.0));
+        let asr = Costs(Script("我们明天早上九点见面好吗"), now.clone(), asr_ms);
+        let mut session = Session::new(Settings::default(), asr, Echo);
+        let mut pcm = vec![0; RATE / 2];
+        pcm.extend(tone(2400));
+        run(&mut session, &mut Assumed { first_ms: 100.0 }, &pcm, 500, &|| now.get()).unwrap()
+    }
+
+    #[test]
+    fn words_come_while_the_speaker_talks() {
+        let r = timed(0.0);
+        assert_eq!(r.speech_ms, 2400.0);
+        assert!(r.first_audio_ms.unwrap() < r.speech_ms, "{r:?}");
+        assert!(r.first_text_ms.unwrap() < r.first_audio_ms.unwrap());
+        assert_eq!(text::units(&r.translation).len(), r.text_at.len());
+    }
+
+    #[test]
+    fn slower_engines_show_as_later_words() {
+        let (fast, slow) = (timed(0.0), timed(400.0));
+        assert!(slow.first_text_ms.unwrap() >= fast.first_text_ms.unwrap() + 400.0);
+        assert!(slow.compute_ms > 0.0 && slow.worst_step_ms == 400.0);
+    }
+}
