@@ -266,9 +266,10 @@ listed file must read back. Nightly, against v0.46 and app-v0.12; it uses the
 programs' own clocks and keys, so it is not byte for byte. 150 runs of each
 pairing found no refused command, lost version or disagreement.
 
-**Found (v0.46, app-v0.12 and today): two conflict copies from one device
-share a name** (`tests/twins.rs`). Only one opens by it; the other's content
-is reachable through history alone.
+**Found and fixed: two conflict copies from one device shared a name** (v0.46
+and app-v0.12; `core/storage/store/tests/conflict_names.rs`). Only one opened
+by it. The oldest now keeps the name and later ones are numbered; released
+programs beside a new one still list them alike.
 
 ## Uploads get slower with history (main, not released)
 

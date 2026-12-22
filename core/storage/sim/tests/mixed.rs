@@ -33,8 +33,8 @@ enum Kind {
     Lost,
     /// a listed file does not read back as something saved
     Unreadable,
-    /// two files listed under one name: only one of them opens by it (in
-    /// v0.46 and app-v0.12; two conflict copies from one device)
+    /// the new program lists two files under one name (v0.46 and app-v0.12
+    /// do, for two conflict copies from one device)
     SameName,
 }
 
@@ -134,17 +134,35 @@ impl Model for Mixed {
         for d in [0, 1, 0, 1] {
             cli(new, d, &["sync"])?;
         }
-        let listed = |d| -> Result<BTreeSet<String>, Fail<Kind>> { Ok(cli(new, d, &["ls"])?.lines().map(|l| l.trim().to_string()).collect()) };
-        let (a, b) = (listed(0)?, listed(1)?);
-        if a != b {
-            return Err(fail(Kind::Disagree, format!("{a:?} and {b:?}")));
+        let listed = |d| -> Result<Vec<String>, Fail<Kind>> { Ok(cli(new, d, &["ls"])?.lines().map(|l| l.trim().to_string()).collect()) };
+        let lists = [listed(0)?, listed(1)?];
+        // an old program gives two copies from one device one name, the new
+        // one numbers the later: the same files either way
+        let unnumbered = |line: &str| match (line.find("(conflict from "), line.rfind(')')) {
+            (Some(from), Some(end)) => {
+                let inside = line[from..end].trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+                format!("{}{inside}{}", &line[..from], &line[end..])
+            }
+            _ => line.to_string(),
+        };
+        let as_files = |l: &[String]| {
+            let mut v: Vec<String> = l.iter().map(|l| unnumbered(l)).collect();
+            v.sort();
+            v
+        };
+        if as_files(&lists[0]) != as_files(&lists[1]) {
+            return Err(fail(Kind::Disagree, format!("{:?} and {:?}", lists[0], lists[1])));
         }
         let name_of = |line: &str| line.splitn(3, ' ').nth(2).map(|n| n.trim().to_string()).unwrap_or_default();
-        let mut names = BTreeMap::new();
-        for line in &a {
-            *names.entry(name_of(line)).or_insert(0) += 1;
-        }
-        for d in 0..2 {
+        let mut shared = None;
+        for (d, lines) in lists.iter().enumerate() {
+            let mut names = BTreeMap::new();
+            for line in lines {
+                *names.entry(name_of(line)).or_insert(0) += 1;
+            }
+            if new[d] {
+                shared = shared.or(names.iter().find(|(_, n)| **n > 1).map(|(name, n)| format!("device {d} lists {n} files as {name}")));
+            }
             let mut known: Vec<BTreeSet<usize>> = Vec::new();
             for name in NAMES {
                 // columns: version, time, size, unit, device; no history for a
@@ -155,21 +173,20 @@ impl Model for Mixed {
             if let Some((size, name)) = saved.iter().find(|(size, name)| !known[**name].contains(size)) {
                 return Err(fail(Kind::Lost, format!("device {d}: the {size} byte save of {} is not in its history", NAMES[*name])));
             }
-            for line in &a {
-                let mut words = line.splitn(3, ' ');
-                let (Some(size), Some(_), Some(name)) = (words.next().and_then(|s| s.parse::<usize>().ok()), words.next(), words.next()) else { continue };
+            for line in lines {
+                let Some(size) = line.split(' ').next().and_then(|s| s.parse::<usize>().ok()) else { continue };
                 if names.get(&name_of(line)) != Some(&1) {
                     continue;
                 }
                 let out = t.path().join("out");
-                cli(new, d, &["get", name.trim(), &path(out.clone())]).map_err(|e| fail(Kind::Unreadable, e.detail))?;
+                cli(new, d, &["get", &name_of(line), &path(out.clone())]).map_err(|e| fail(Kind::Unreadable, e.detail))?;
                 if std::fs::read(&out).ok() != Some(content(size)) {
-                    return Err(fail(Kind::Unreadable, format!("device {d}: {name} is not the {size} bytes saved")));
+                    return Err(fail(Kind::Unreadable, format!("device {d}: {line} does not read back")));
                 }
             }
         }
-        match names.into_iter().find(|(_, n)| *n > 1) {
-            Some((name, n)) => Err(fail(Kind::SameName, format!("{n} files are listed as {name}"))),
+        match shared {
+            Some(detail) => Err(fail(Kind::SameName, detail)),
             None => Ok(()),
         }
     }
@@ -199,10 +216,7 @@ fn an_old_client_beside_a_new_one() {
             if let Some((steps, o)) = shrink(&model, seed) {
                 println!("{}", story(seed, &steps, &o));
             }
-            // known, and no reason to fail: reported above all the same
-            if kind != "SameName" {
-                broke.push((begins_new, kind));
-            }
+            broke.push((begins_new, kind));
         }
     }
     assert!(broke.is_empty(), "{broke:?}");

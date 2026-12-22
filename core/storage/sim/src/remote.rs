@@ -10,6 +10,10 @@ use commonty_drive::VersionId;
 use commonty_storage_core::index::{compare_version, conflict_name, forget, listing, merge, Index, Version};
 use std::collections::{BTreeSet, HashMap};
 
+fn copy_name(path: &[u8], device: String) -> String {
+    String::from_utf8_lossy(&conflict_name(path, device.as_bytes())).into_owned()
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Replica {
     pub index: Index,
@@ -19,8 +23,9 @@ pub struct Replica {
     pub now: u64,
     // raised whenever `index` changes
     gen: u64,
-    // the listing of `index`, until it next changes
-    listed: std::cell::OnceCell<Vec<commonty_storage_core::index::Entry>>,
+    // the listing of `index`, and the rows of it that are numbered, until it
+    // next changes
+    listed: std::cell::OnceCell<(Vec<commonty_storage_core::index::Entry>, HashMap<usize, String>)>,
 }
 
 impl Replica {
@@ -84,11 +89,45 @@ impl Replica {
     /// Every live file and folder entry: its shown name, its version, and
     /// whether it is a conflict copy
     pub fn rows(&self) -> impl Iterator<Item = (String, &Version, bool)> {
-        self.listed.get_or_init(|| listing(&self.index)).iter().map(|e| {
+        let (entries, numbered) = self.listed.get_or_init(|| {
+            let entries = listing(&self.index);
+            let numbered = self.numbered(&entries);
+            (entries, numbered)
+        });
+        entries.iter().enumerate().map(|(i, e)| {
             let v = &self.index.versions[e.at as usize];
-            let name = if e.conflict { conflict_name(&v.path, format!("d{}", v.id.device).as_bytes()) } else { v.path.clone() };
-            (String::from_utf8_lossy(&name).into_owned(), v, e.conflict)
+            let shown = match numbered.get(&i) {
+                Some(name) => name.clone(),
+                None if e.conflict => copy_name(&v.path, format!("d{}", v.id.device)),
+                None => String::from_utf8_lossy(&v.path).into_owned(),
+            };
+            (shown, v, e.conflict)
         })
+    }
+
+    // numbered as the client numbers copies that would share a name
+    fn numbered(&self, entries: &[commonty_storage_core::index::Entry]) -> HashMap<usize, String> {
+        let at = |i: usize| &self.index.versions[entries[i].at as usize];
+        let mut order: Vec<usize> = (0..entries.len()).filter(|&i| entries[i].conflict).collect();
+        let mut out = HashMap::new();
+        if order.len() < 2 {
+            return out;
+        }
+        order.sort_by_key(|&i| (at(i).id.device, at(i).id.seq));
+        let mut taken: BTreeSet<String> = (0..entries.len()).filter(|&i| !entries[i].conflict).map(|i| String::from_utf8_lossy(&at(i).path).into_owned()).collect();
+        for i in order {
+            let v = at(i);
+            let mut name = copy_name(&v.path, format!("d{}", v.id.device));
+            let mut n = 1;
+            while !taken.insert(name.clone()) {
+                n += 1;
+                name = copy_name(&v.path, format!("d{} {n}", v.id.device));
+            }
+            if n > 1 {
+                out.insert(i, name);
+            }
+        }
+        out
     }
 
     pub fn resolve(&self, name: &str) -> Option<&Version> {
