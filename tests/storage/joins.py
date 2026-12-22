@@ -120,11 +120,26 @@ with subtest("a removed box is cut off within the bound, and its pieces are rebu
     took = until(f"{gone} off every list", lambda: all(listed(n) == set(left) for n in left))
     print(f"{gone} is off every list after {took:.0f} s")
     assert took <= BOUND, took
-    for m in left.values():
-        m.succeed("journalctl -u commonty-storage --no-pager -o cat | grep '1 box(es) no longer listed, cut off'")
+    closed = 0
+    for n, m in left.items():
+        said = m.succeed("journalctl -u commonty-storage --no-pager -o cat | grep '1 box(es) no longer listed, cut off'")
+        closed += sum(int(c) for c in re.findall(r"cut off \((\d+) open connections\)", said))
+    # over the transport, those a sibling dialled (the feed's, repair's) as
+    # well as those it took; and none left over the house network, by either side
+    print(f"{closed} open connections with {gone} closed")
+    assert closed > 0, "no sibling had a connection with it open"
+    ip = boxes[gone]["ip"]
+    until(
+        f"no connection with {gone} left",
+        lambda: all(m.succeed(f"ss -Htn state established '( dst {ip} )'").strip() == "" for m in left.values()),
+        timeout=60,
+    )
     # it still runs and still asks, and is told nothing: every sibling silent
     named[gone].wait_until_succeeds("journalctl -u commonty-storage --no-pager -o cat --since -8s | grep -E 'repair \\(disk 0\\).*waiting [1-9]'", timeout=60)
     until("its pieces on the others", lambda: lost <= set().union(*(pieces(n) for n in left)))
     assert {n: started(n) for n in named} == runs, "a box was restarted"
+    # and it stays out: nothing with it since
+    for m in left.values():
+        assert m.succeed(f"ss -Htn state established '( dst {ip} )'").strip() == ""
     for f in files:
         laptop.succeed(f"commonty-storage get {f} /tmp/out", f"cmp /tmp/{f} /tmp/out")
