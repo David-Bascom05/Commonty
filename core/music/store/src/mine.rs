@@ -102,6 +102,76 @@ impl Marks {
     }
 }
 
+/// How far the person got in one episode, and whether they finished it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Played {
+    pub ms: u64,
+    #[serde(default)]
+    pub done: bool,
+    pub at: i64,
+}
+
+/// One subscription: a feed address's show, kept removed (not dropped) so a
+/// device that has not heard of the removal cannot bring it back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sub {
+    pub title: String,
+    pub added: i64,
+    /// when the subscription (or its removal) was last said
+    pub at: i64,
+    #[serde(default)]
+    pub removed: bool,
+    #[serde(default)]
+    pub played: BTreeMap<String, Played>,
+}
+
+/// The person's podcasts (`music/p/podcasts`), by feed address.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subscriptions {
+    pub feeds: BTreeMap<String, Sub>,
+}
+
+pub const MOST_SUBSCRIPTIONS: usize = 500;
+pub const MOST_PLAYED: usize = 5000;
+
+fn web_address(u: &str) -> bool {
+    u.len() <= 2048 && (u.starts_with("https://") || u.starts_with("http://")) && !u.chars().any(|c| c.is_control() || c == ' ')
+}
+
+impl Subscriptions {
+    /// Each feed by its later word, and each episode's place by its later word.
+    pub fn merge(&self, other: &Subscriptions) -> Subscriptions {
+        let mut feeds = self.feeds.clone();
+        for (url, theirs) in &other.feeds {
+            let merged = match feeds.get(url) {
+                None => theirs.clone(),
+                Some(mine) => {
+                    let (newer, older) = if (theirs.at, &theirs.title) > (mine.at, &mine.title) { (theirs, mine) } else { (mine, theirs) };
+                    let mut s = newer.clone();
+                    s.added = mine.added.min(theirs.added);
+                    s.played = older.played.clone();
+                    for (ep, p) in &newer.played {
+                        match s.played.get(ep) { Some(o) if (o.at, o.ms) > (p.at, p.ms) => {} _ => { s.played.insert(ep.clone(), p.clone()); } }
+                    }
+                    s
+                }
+            };
+            feeds.insert(url.clone(), merged);
+        }
+        Subscriptions { feeds }
+    }
+
+    pub fn valid(&self) -> bool {
+        self.feeds.len() <= MOST_SUBSCRIPTIONS && self.feeds.iter().all(|(u, s)| web_address(u) && s.title.len() <= 400 && s.title.chars().all(|c| !c.is_control())
+            && s.played.len() <= MOST_PLAYED && s.played.keys().all(|e| !e.is_empty() && e.len() <= 512 && e.chars().all(|c| !c.is_control())))
+    }
+
+    /// The subscriptions not removed, by address.
+    pub fn active(&self) -> impl Iterator<Item = (&String, &Sub)> {
+        self.feeds.iter().filter(|(_, s)| !s.removed)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Repeat {

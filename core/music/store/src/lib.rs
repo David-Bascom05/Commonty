@@ -28,7 +28,7 @@ use commonty_music_core::tags::{self, Tags};
 use commonty_photos_core::{fingerprint, kept};
 use commonty_photos_store::cache::{Disk, Memory};
 pub use commonty_photos_store::Blobs;
-use mine::{Item, Mark, Marks, Playlist, Queue, Settings};
+use mine::{Item, Mark, Marks, Played, Playlist, Queue, Settings, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -239,6 +239,8 @@ struct Own {
     history: BTreeMap<String, Vec<Play>>,
     #[serde(default)]
     queue: Option<Queue>,
+    #[serde(default)]
+    subscriptions: Subscriptions,
     #[serde(default)]
     settings: Settings,
 }
@@ -636,6 +638,10 @@ impl Music {
             if let (true, Some(lines)) = (ok, history::decode(bytes)) {
                 let merged = history::merge(own.history.get(n).map_or(&[][..], Vec::as_slice), &lines);
                 own.history.insert(n.into(), merged);
+            }
+        } else if n == Personal::podcasts().as_str() {
+            if let Ok(s) = serde_json::from_slice::<Subscriptions>(bytes) {
+                if s.valid() { own.subscriptions = own.subscriptions.merge(&s); }
             }
         } else if n == Personal::queue().as_str() {
             if let Ok(q) = serde_json::from_slice::<Queue>(bytes) {
@@ -1166,6 +1172,47 @@ impl Music {
     pub fn playlists(&self) -> impl Iterator<Item = &Playlist> { self.local.own.playlists.values().filter(|p| !p.deleted) }
     pub fn marks(&self, space: &str) -> Option<&Marks> { self.local.own.marks.get(space) }
     pub fn queue(&self) -> Option<&Queue> { self.local.own.queue.as_ref() }
+    pub fn subscriptions(&self) -> &Subscriptions { &self.local.own.subscriptions }
+
+    // a change to the person's podcasts, merged with what this device holds and what
+    // storage holds, written, and kept
+    fn say_subscriptions(&mut self, mine: &Mine, change: Subscriptions) -> Result<(), String> {
+        if !change.valid() { return Err("not a podcast".into()); }
+        let n = Personal::podcasts();
+        let there = mine.0.get(n.as_str()).ok().and_then(|b| serde_json::from_slice::<Subscriptions>(&b).ok()).filter(Subscriptions::valid).unwrap_or_default();
+        let merged = self.local.own.subscriptions.merge(&there).merge(&change);
+        if !merged.valid() { return Err("too many podcasts".into()); }
+        Self::put_json(mine.0, n.as_str(), &merged)?;
+        self.local.own.subscriptions = merged;
+        self.save()
+    }
+
+    /// A podcast followed (again, after a removal: the newer word stands).
+    pub fn subscribe(&mut self, mine: &Mine, url: &str, title: &str, now: i64) -> Result<(), String> {
+        let mut c = Subscriptions::default();
+        let added = self.local.own.subscriptions.feeds.get(url).map_or(now, |s| s.added);
+        c.feeds.insert(url.into(), Sub { title: title.into(), added, at: now, removed: false, played: Default::default() });
+        self.say_subscriptions(mine, c)
+    }
+
+    /// A podcast no longer followed: kept as removed so no device brings it back.
+    pub fn unsubscribe(&mut self, mine: &Mine, url: &str, now: i64) -> Result<(), String> {
+        let mut s = self.local.own.subscriptions.feeds.get(url).cloned().ok_or("not a podcast of yours")?;
+        (s.removed, s.at) = (true, now);
+        let mut c = Subscriptions::default();
+        c.feeds.insert(url.into(), s);
+        self.say_subscriptions(mine, c)
+    }
+
+    /// How far the person got in an episode of a podcast they follow.
+    pub fn listened(&mut self, mine: &Mine, url: &str, episode: &str, ms: u64, done: bool, now: i64) -> Result<(), String> {
+        let mut s = self.local.own.subscriptions.feeds.get(url).filter(|s| !s.removed).cloned().ok_or("not a podcast of yours")?;
+        // a place is a word on the episode alone: the subscription's own word (title, removal) keeps its date
+        s.played = [(episode.to_string(), Played { ms, done, at: now })].into();
+        let mut c = Subscriptions::default();
+        c.feeds.insert(url.into(), s);
+        self.say_subscriptions(mine, c)
+    }
     pub fn settings(&self) -> &Settings { &self.local.own.settings }
     /// Every line of the person's history this device knows, oldest first.
     pub fn history(&self) -> Vec<Play> {

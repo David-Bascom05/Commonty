@@ -882,3 +882,41 @@ fn a_conflict_copy_from_a_writer_without_the_right_changes_nothing() {
     t.look(&mut c, 600);
     assert_eq!(c.entry(&id).unwrap().trashed, None);
 }
+
+// ---- podcast subscriptions: the person's own, merged across devices ----
+
+#[test]
+fn subscriptions_merge_by_the_later_word_and_a_stale_device_cannot_bring_one_back() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let mine = Mine(&t.mine);
+    a.subscribe(&mine, "https://example.test/a.xml", "Field Notes", 100).unwrap();
+    a.subscribe(&mine, "https://example.test/b.xml", "Tides", 101).unwrap();
+    t.look(&mut b, 200);
+    assert_eq!(b.subscriptions().feeds.len(), 2);
+    // b removes one; a (not having looked) listens to it, which must not bring it back
+    b.unsubscribe(&mine, "https://example.test/b.xml", 300).unwrap();
+    a.listened(&mine, "https://example.test/b.xml", "ep1", 90_000, false, 250).unwrap();
+    t.look(&mut a, 400);
+    assert!(a.subscriptions().active().all(|(u, _)| u != "https://example.test/b.xml"), "removed stays removed");
+    // listening is kept per episode, the later word each, across devices
+    a.listened(&mine, "https://example.test/a.xml", "ep1", 60_000, false, 500).unwrap();
+    b.listened(&mine, "https://example.test/a.xml", "ep1", 120_000, true, 600).unwrap();
+    b.listened(&mine, "https://example.test/a.xml", "ep2", 5_000, false, 601).unwrap();
+    t.look(&mut a, 700);
+    t.look(&mut b, 700);
+    for m in [&a, &b] {
+        let f = &m.subscriptions().feeds["https://example.test/a.xml"];
+        assert_eq!((f.played["ep1"].ms, f.played["ep1"].done), (120_000, true));
+        assert_eq!(f.played["ep2"].ms, 5_000);
+        assert_eq!(f.title, "Field Notes");
+    }
+    // subscribing again after a removal is a newer word and stands
+    a.subscribe(&mine, "https://example.test/b.xml", "Tides", 800).unwrap();
+    t.look(&mut b, 900);
+    assert!(b.subscriptions().active().any(|(u, _)| u == "https://example.test/b.xml"));
+    // what is not a web address, or is far too big, is refused
+    assert!(a.subscribe(&mine, "file:///etc/passwd", "x", 1).is_err());
+    assert!(a.subscribe(&mine, "https://e.test/x.xml", &"t".repeat(500), 1).is_err());
+    assert!(a.listened(&mine, "https://never.test/x.xml", "e", 1, false, 1).is_err(), "only a feed the person has");
+}
