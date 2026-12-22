@@ -563,7 +563,7 @@ mod tests {
         std::fs::create_dir_all(d.path().join("a/b")).unwrap();
         for f in ["a/one.flac", "a/b/two.MP3", "a/notes.txt", "a/cover.jpg", "three.opus"] { std::fs::write(d.path().join(f), b"x").unwrap(); }
         let got = audio_files(&[d.path().to_path_buf()]);
-        let names: Vec<_> = got.iter().map(|p| p.strip_prefix(d.path()).unwrap().to_string_lossy().into_owned()).collect();
+        let names: Vec<_> = got.iter().map(|p| p.strip_prefix(d.path()).unwrap().to_string_lossy().replace('\\', "/")).collect();
         assert_eq!(names, ["a/b/two.MP3", "a/one.flac", "three.opus"]);
         // a file picked by name that is not a song is not taken
         assert!(audio_files(&[d.path().join("a/notes.txt")]).is_empty());
