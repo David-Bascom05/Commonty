@@ -18,6 +18,10 @@ import time
 import urllib.error
 import urllib.request
 
+# the rule the release gates use too, kept in gate.py: it runs alone elsewhere
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release"))
+from gate import classify  # noqa: E402
+
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
 BASE = os.environ.get("QUEUE_BASE", "main")
@@ -28,9 +32,12 @@ POLL = int(os.environ.get("QUEUE_POLL", "90"))
 # a job GitHub never gave a machine (no runner, no step run: "not acquired by
 # Runner ... capacity constraints") is no result: its run's failed jobs are
 # asked for again, the n-th time NO_MACHINE_WAIT * n seconds after the last
-# attempt ended, at most NO_MACHINE_TRIES attempts in all
-NO_MACHINE_WAIT = int(os.environ.get("QUEUE_NO_MACHINE_WAIT", "300"))
-NO_MACHINE_TRIES = int(os.environ.get("QUEUE_NO_MACHINE_TRIES", "4"))
+# attempt ended, at most NO_MACHINE_TRIES attempts in all. At once: GitHub
+# itself waits 15 minutes before it gives up on a job, and a gap only loses
+# our place in line (2026-12-22: of 20 jobs asked for again, 5 of 5 asked
+# within 2.3 minutes got a machine, 10 of 15 asked 4 to 33 minutes later)
+NO_MACHINE_WAIT = int(os.environ.get("QUEUE_NO_MACHINE_WAIT", "0"))
+NO_MACHINE_TRIES = int(os.environ.get("QUEUE_NO_MACHINE_TRIES", "6"))
 # a job lives six hours at most; the driver hands over to a new run before
 HOURS = float(os.environ.get("QUEUE_HOURS", "5.5"))
 # pushes and merges: a token that may change workflow files, when there is
@@ -352,11 +359,9 @@ class Queue:
     def no_machine(self, r, wf):
         attempt = r.get("run_attempt") or 1
         jobs = api(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{attempt}/jobs?per_page=100")["jobs"]
-        bad = [j for j in jobs if j.get("conclusion") not in ("success", "skipped", "neutral")]
-        unstarted = [j for j in bad if not j.get("runner_name") and not any(s.get("started_at") for s in j.get("steps") or [])
-                     and j.get("conclusion") in ("cancelled", "failure")]
-        rest = [j for j in bad if j not in unstarted and j.get("name") != GATES[wf]]
-        return [j["name"] for j in unstarted] if unstarted and not rest else None
+        # the rule the release gates use too (.github/release/gate.py)
+        said, lost = classify(jobs, GATES[wf])
+        return lost if said == "no machine" else None
 
     # pass, fail (with the run that failed), nomachine or pending, for one
     # combination
@@ -375,7 +380,7 @@ class Queue:
             if ok:
                 latest[wf] = max(ok, key=lambda r: r["id"])
         # a failure that ran decides; a job GitHub never gave a machine is
-        # asked for again, spaced out, and after NO_MACHINE_TRIES attempts the
+        # asked for again, at once, and after NO_MACHINE_TRIES attempts the
         # pull request goes out saying so
         lost = {}
         for wf, r in latest.items():
