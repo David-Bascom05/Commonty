@@ -725,22 +725,26 @@ runner for nothing.
   "main is red": that commit's app cannot be released. The release gate
   (`.github/release/gate.py`) takes only main's own runs of app, os, proofs
   and deps, so every system is green on a released commit.
-- A newer push to a pull request, or a queue branch built again, cancels
-  its older run (`concurrency`, `cancel-in-progress` for those only); runs
+- A queue branch built again cancels its older run (`concurrency`, `cancel-in-progress` for those only); runs
   for main, tags and other dispatches have one group per commit and are
   never cancelled.
 
-- Drafts run nothing (David, 2026-12-20). Every workflow's `pull_request`
-  trigger takes `opened`, `synchronize`, `reopened` and `ready_for_review`;
-  on a draft the `changes` job, and so every job after it, is skipped, and
-  each gate (`app-required`, `os-required`, `proofs-required`, `cargo-deny`)
-  fails with "a draft pull request is not checked", so a draft can never
-  pass. Marking it ready starts the full run. Pushes to main and dispatches
-  are unaffected. Agents open pull requests as drafts and push freely while
+- A push to a pull request starts no test, draft or ready (David,
+  2026-12-22: a merge queue means one pull request gets runs, everything
+  else waits). app, os, proofs, deps, storage and vm have no `pull_request`
+  trigger: they run for the merge queue's dispatches, pushes to main,
+  schedules and dispatches by hand. Main requires only `queue-tested`, and
+  `.github/queue.py` reads no pull request's own runs, so nothing needed
+  them. `.github/tests/test_workflows.py` fails if any workflow but
+  `queue-label.yml` listens to pull requests. Before this, drafts ran their
+  gates to fail on purpose and storage.yml ran its whole suite on every
+  draft push; ready pull requests ran everything on every push, beside the
+  queue's run of the same change.
+- Agents open pull requests as drafts and push freely while
   the security review runs on each push, fixing what it finds. A pull
   request stays a draft until its agent is ready to merge it: feature
-  complete, tests passing locally, security review clean. Marking it ready
-  starts CI. The security review runs in the coordinating session on every
+  complete, tests passing locally, security review clean. Then it is
+  queued, and the queue's run is its CI. The security review runs in the coordinating session on every
   commit and push and speaks only when it finds something; its findings are
   relayed to the pull request's agent. A push with no findings about ten
   minutes after it counts as reviewed clean.
@@ -861,21 +865,9 @@ goes by itself.
 How it works:
 
 - Order is when `queue` was added (last added, last served).
-- A queued pull request's own runs leave Windows, the Macs and the bundles
-  to the queue's run of it: free accounts get five Mac jobs at once, and a
-  pull request's run and the queue's run of it each asking for two starved
-  both until GitHub cancelled one unstarted ("not acquired by Runner"). The
-  label cancels the pull request's app runs still going
-  (`queue-label.yml`), and a later one's `changes` job reads its labels
-  from the API when it starts (`changes.py`, `queued`; never the event's
-  payload, which has the labels of when it fired) and plans Linux, the walk
-  and Android only. app-required passes those skips as planned.
-  So a queued pull request's own green app-required says nothing of
-  Windows or the Macs: it is merged only from a green queue run, by the
-  queue or, while main still requires the gate checks on the head, by an
-  administrator merging exactly the tree a green queue run tested on the
-  current main. Never by hand on its own run alone. Taken out of the
-  queue, it needs a push (or the label again) for a full run of its own.
+- A pull request has no runs of its own (no workflow but the label's
+  listens to pull requests): the queue's run of it is its only CI, and
+  Windows, the Macs and the bundles run there when the change needs them.
 - One driver at a time (concurrency group `queue`), started by the label
   (`queue-label.yml`), by hand, and every 15 minutes, which also takes up a
   push to or the closing of a queued pull request while none runs and
@@ -883,22 +875,49 @@ How it works:
   no secret and only `actions: write`, and does nothing but dispatch main's
   `queue.yml`: GitHub refuses `pull_request_target` on public repositories
   by default, and at worst a branch's copy starts a driver early. It polls every 90 seconds until the queue is empty and
-  hands over to a new run before GitHub's six hours.
-- The first four queued pull requests A, B, C, D are built as merges on
-  throwaway branches: `queue/A` is main+A, `queue/B` is main+A+B, and so on.
+  hands over to a new run before GitHub's six hours. GitHub keeps one run
+  waiting in the group and cancels the one waiting before it, so the label
+  and the hand-over dispatch nothing while a driver already waits: the
+  cancelled `queue` runs in the list (2026-12-22: 12:22, 12:34, 12:44,
+  14:53) were such waiting drivers, never a driver that had started, and no
+  test was lost with them.
+- A label appends a combination behind the ones being tested: their
+  branches, runs and results stay as they are (`tests/ci/queue.sh`, 14).
+  What builds combinations again is only what changes their trees: a
+  failure, a conflict, a pull request taken out for a push, or main moved
+  by anything but the queue.
+- Nothing is dispatched twice: before dispatching a workflow on a queue
+  branch or main, the driver looks for a run of it on that commit by the
+  queue's identity with that base that has not finished, and dispatches
+  nothing while there is one. On a queue branch a second dispatch would
+  cancel the first (the gated workflows' concurrency). Such a run is never
+  adopted, since only a run a dispatch answer names is the queue's: when a
+  driver has lost the record of its runs, it waits for them to end and
+  then asks again (`tests/ci/queue.sh`, 15).
+- One pull request gets runs at a time (`QUEUE_DEPTH`, 1; David,
+  2026-12-22): the front one A is built as a merge on a throwaway branch,
+  `queue/A`, main+A, and the next only once A merged or was taken out
+  (`tests/ci/queue.sh`, 16). With a greater depth the next ones are built
+  behind it: `queue/B` is main+A+B, and so on.
   Each commit says what it holds (`Queue-PR`, `Queue-Head`, `Queue-At`), so
   the driver keeps no state: the labels, the branches and their runs are
   all of it.
-- The four gated workflows (`app.yml`, `os.yml`, `proofs.yml`, `deps.yml`)
-  are dispatched on each branch at once, with `base` the main they are built
+- The six gated workflows (`app.yml`, `os.yml`, `proofs.yml`, `deps.yml`,
+  `storage.yml`, `vm.yml`) are dispatched on each branch at once, with `base` the main they are built
   on. `changes.py` picks the jobs from the difference between main's tree and
   the branch's (`CHANGES_TREE`), so each combination runs what all its pull
   requests together need. A newer build of a branch cancels the runs of the
   older one.
 - A combination passes when, for each workflow, the latest run the queue
   dispatched on that exact commit succeeded and that run's own gate check
-  (`app-required`, `os-required`, `proofs-required`, `cargo-deny`, from
-  GitHub Actions, in the run's check suite) is green. A run is the queue's
+  (`app-required`, `os-required`, `proofs-required`, `cargo-deny`,
+  `storage-required`, `vm-required`, from GitHub Actions, in the run's check
+  suite) is green. Main's protection names `queue-tested` alone, so the
+  storage and VM tests gate main through the queue (David, 2026-12-22); like
+  the others they pass at once when `changes.py` finds nothing of theirs in
+  the combination (for the VM tests: only notes, proofs or other workflows'
+  files), and the Windows guest tests do not hold it (vm.yml's
+  `vm-windows`, docs/design/repository-ci.md, VM tests). A run is the queue's
   only by its id as GitHub's dispatch answer names it
   (`return_run_details`); a dispatch answered without one stops the driver
   rather than guess which run on the branch is its own. The ids are kept by
@@ -927,9 +946,18 @@ How it works:
   the ones behind are built again without it. A failure behind a
   combination still running waits: the one in front may be the cause.
   Nothing is retried: a flaky test is a bug, fixed before anything else.
-- A push to a queued pull request: its tests were of the old head, so the
-  ones behind it are built again without it, and it is queued again, at the
-  back, with the new head.
+- A queued pull request is finished: nothing is pushed to it while it waits
+  or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
+  comment naming the head it was labelled with and the one pushed), its
+  queue branch goes and with it its runs, the ones behind are built again
+  without it, and only a person queues it again. Neither head is tested or
+  merged. A push between the label and the driver's first look is caught
+  too: the head that counts is the branch's last push at or before the
+  label, from the repository's activity (`GET /repos/{repo}/activity`,
+  pushes and force pushes with their times). When GitHub lists no push of
+  the branch that old (its activity is kept for a limited time) the head
+  the driver first sees stands for it, and a push in that gap is not
+  caught.
 - Main moved by anything but the queue: every combination is built again on
   it.
 - A tree already proven is not tested again (`.github/proven.py`): a
@@ -940,7 +968,7 @@ How it works:
   proves nothing. A pull request's own runs prove nothing either: they test
   a merge GitHub made, not a commit, and can change `app.yml`.
 - After merging, main's runs: merges by GitHub's own token start no push
-  runs, so the driver dispatches the four workflows on main once, measured
+  runs, so the driver dispatches the gated workflows on main once, measured
   from the main before. Their trees are proven, so app only builds its tests
   for the cache and android is skipped; os, proofs and cargo-deny take
   minutes and run as before, keeping Lean's caches current.
