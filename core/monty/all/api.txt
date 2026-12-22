@@ -6,4 +6,5 @@ crate: pub fn manifests() -> Vec<Manifest>
 crate: pub fn registry() -> Result<Registry, Vec<Problem>>
 crate: pub fn requests() -> RequestSet
 crate: pub fn space() -> SpaceView
+crate: pub fn space_without<S: AsRef<str>>(off: &[S]) -> SpaceView
 crate: pub use commonty_monty_api as api

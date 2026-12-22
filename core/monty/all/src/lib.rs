@@ -86,3 +86,12 @@ pub fn live() -> Result<Registry, Vec<Problem>> {
     let ms = manifests().into_iter().filter(|m| !NOT_YET.contains(&m.app.as_str())).collect();
     Registry::new(ms, &requests(), &Limits::default())
 }
+
+/// The space with the apps the member (or an organisation, for its space)
+/// has switched off in Settings, Apps taken away: their places, tours and
+/// actions are not listed. Names that are not services of this build are
+/// ignored.
+pub fn space_without<S: AsRef<str>>(off: &[S]) -> SpaceView {
+    let on: Vec<&str> = PRESENT.iter().copied().filter(|p| !off.iter().any(|o| o.as_ref() == *p)).collect();
+    SpaceView::new(&on)
+}

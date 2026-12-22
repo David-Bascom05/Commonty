@@ -16,15 +16,15 @@ use serde::Deserialize;
 use std::sync::{Mutex, OnceLock};
 
 /// The places, tours and actions of the apps this build has, from every app's
-/// own manifest (`commonty-monty-all`), built once. A registry that does not
-/// validate shows nothing rather than half of it.
-fn live_registry() -> Registry {
-    static LIVE: OnceLock<Registry> = OnceLock::new();
-    LIVE.get_or_init(|| match commonty_monty_all::live() {
-        Ok(r) => commonty_monty::adapt::registry(&r.available(&commonty_monty_all::space())),
-        Err(_) => Registry::default(),
-    })
-    .clone()
+/// own manifest (`commonty-monty-all`), minus the apps the member (or the
+/// organisation, in its space) has switched off. The manifests are checked
+/// once; a registry that does not validate shows nothing rather than half.
+fn live_registry(off: &[String]) -> Registry {
+    static LIVE: OnceLock<Option<commonty_monty_all::api::Registry>> = OnceLock::new();
+    match LIVE.get_or_init(|| commonty_monty_all::live().ok()) {
+        Some(r) => commonty_monty::adapt::registry(&r.available(&commonty_monty_all::space_without(off))),
+        None => Registry::default(),
+    }
 }
 
 pub struct Inner {
@@ -65,7 +65,7 @@ struct FaceReq {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Req {
-    Send { text: String, #[serde(default)] state: AppState },
+    Send { text: String, #[serde(default)] state: AppState, #[serde(default)] off: Vec<String> },
     Press { id: u64 },
     Answer { ask_id: u64, choice: String },
     Close,
@@ -136,7 +136,10 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
     let inner = &mut *guard;
     let t = now();
     let settings = Settings::default();
-    let registry = live_registry();
+    let registry = match &req {
+        Req::Send { off, .. } => live_registry(off),
+        _ => live_registry(&[]),
+    };
     if let Req::Face(f) = &req {
         let c = Clock { s: t, day: f.day, month: f.month, dom: f.dom, minute_of_day: f.minute };
         let x = FaceCtx { window_visible: f.visible, idle_s: f.idle_s, panel_open: f.panel_open, point_running: f.point_running, modal_or_ask: f.modal, form_focus: f.form_focus, other_app_front: f.other_app_front, reduced_motion: f.reduced_motion };
@@ -179,7 +182,7 @@ pub fn command(m: &Monty, store: &dyn Store, action: &serde_json::Value) -> Resu
         return Ok(serde_json::json!({ "on": s.memory.on, "notes": notes }));
     }
     let events = match req {
-        Req::Send { text, state } => {
+        Req::Send { text, state, .. } => {
             ensure(inner, store, &state, t);
             let s = inner.session.as_mut().ok_or("no session")?;
             s.send(&text, &env(&settings, &registry, &state, t))

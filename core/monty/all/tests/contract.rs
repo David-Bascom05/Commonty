@@ -104,3 +104,20 @@ fn a_screens_state_json_reads_into_the_decisions_state_and_never_fields_stay_out
         assert_ne!(f.share, Share::Never);
     }
 }
+
+#[test]
+fn an_app_switched_off_in_settings_disappears_from_the_lists() {
+    let r = live().unwrap();
+    let all = r.available(&space());
+    assert!(all.places.iter().any(|(m, _)| m.app == "games"));
+    let off = r.available(&space_without(&["games", "files"]));
+    for (m, _) in off.places.iter() {
+        assert!(m.app != "games" && m.app != "files", "{} still listed", m.app);
+    }
+    assert!(off.actions.iter().all(|(m, _)| m.app != "files"));
+    assert!(off.routines.iter().all(|(m, _)| m.app != "files"));
+    // other apps stay, and a name that is not a service changes nothing
+    assert!(off.places.iter().any(|(m, _)| m.app == "mail"));
+    assert_eq!(r.available(&space_without(&["nonsense"])).places.len(), all.places.len());
+    assert_eq!(r.available(&space_without::<&str>(&[])).places.len(), all.places.len());
+}

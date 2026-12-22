@@ -21,7 +21,7 @@ function face() {
   return { root, eyes, z, hat };
 }
 
-export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" })) {
+export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => []) {
   if (document.getElementById("monty")) return null;
   let st = empty();
   let open = false;
@@ -72,7 +72,7 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
     if (!t) return;
     st = member(st, t);
     draw();
-    call({ do: "send", text: t, state: where() });
+    call({ do: "send", text: t, state: where(), off: off() });
   }
   function press(id) { st = { ...st, buttons: [] }; call({ do: "press", id }); }
   function answer(id, choice) { st = { ...st, ask: null }; call({ do: "answer", ask_id: id, choice }); }
