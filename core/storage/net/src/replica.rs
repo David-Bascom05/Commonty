@@ -374,7 +374,7 @@ mod tests {
         // put back): none held is not none there
         let dir = tempfile::TempDir::new().unwrap();
         let wk = [9; 32];
-        std::fs::write(dir.path().join(crate::listed::DATED), t.to_string()).unwrap();
+        std::fs::write(dir.path().join(crate::listed::DATED), format!("{t} {t}")).unwrap();
         let listed = Arc::new(Listed::kept_at(dir.path().join(crate::listed::FILE), &wk));
         assert!(listed.boxes().is_empty());
         let c = Copies::new(Arc::new(k(1)), listed, CopiesConfig::default(), vec![], None);

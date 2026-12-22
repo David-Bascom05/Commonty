@@ -491,6 +491,7 @@ fn run(cli: Cli) -> Result<(), Error> {
                         }
                     };
                     enforce();
+                    listed.note_time();
                     if let Some(word) = listed.word() {
                         reads.heard(start.elapsed().as_secs(), &word, listed.mark().as_deref());
                     }

@@ -453,6 +453,7 @@ crate::listed: impl Listed :: pub fn kept_at(path: PathBuf, worker_key: &Key) ->
 crate::listed: impl Listed :: pub fn lapsed(&self) -> bool
 crate::listed: impl Listed :: pub fn mark(&self) -> Option<String>
 crate::listed: impl Listed :: pub fn new(boxes: Vec<FleetBox>) -> Listed
+crate::listed: impl Listed :: pub fn note_time(&self)
 crate::listed: impl Listed :: pub fn replace(&self, boxes: Vec<FleetBox>)
 crate::listed: impl Listed :: pub fn replace_at(&self, boxes: Vec<FleetBox>, at: u64)
 crate::listed: impl Listed :: pub fn set_names_ok(&self, check: NameCheck)
