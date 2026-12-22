@@ -303,3 +303,19 @@ fn every_grammar_is_in_the_syntax_llama_cpp_reads() {
         }
     }
 }
+
+#[test]
+fn the_few_shot_examples_are_valid_in_their_own_message() {
+    let (reg, c) = setup("nav-001");
+    let (t, g) = table_for(&reg, &c, 2);
+    let text = commonty_monty_score::prompt::few_shot(&reg, &t);
+    let gr = Grammar::parse(&g).unwrap();
+    let mut n = 0;
+    for line in text.lines().filter(|l| l.starts_with("Decision: ")) {
+        let d = line.trim_start_matches("Decision: ");
+        assert!(gr.recognize(d), "{d}");
+        assert!(t.resolve(&reg, d).is_ok(), "{d}");
+        n += 1;
+    }
+    assert!(n >= 5, "{n}");
+}

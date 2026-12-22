@@ -241,6 +241,8 @@ crate::prompt: pub const PERSONA: &str
 crate::prompt: pub fn approx_tokens(s: &str) -> usize
 crate::prompt: pub fn build(case: &Case, reg: &Registry, state: &State, shortlist: &[Item], seed: u64) -> Prompt
 crate::prompt: pub fn data_block(origin: &str, text: &str) -> String
+crate::prompt: pub fn few_shot(reg: &Registry, table: &CodeTable) -> String
+crate::prompt: pub static FEW_SHOT: std::sync::atomic::AtomicBool
 crate::prompt: pub static STABLE_PREFIX: std::sync::atomic::AtomicBool
 crate::prompt: pub struct Prompt
 crate::prompt: pub struct Prompt :: pub dynamic: String

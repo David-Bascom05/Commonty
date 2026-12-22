@@ -1,7 +1,7 @@
 //! `monty-bench`: the benchmark tool (docs/design/monty.md, Model choice and
 //! benchmark plan). One binary, one table.
 //!
-//!   monty-bench accuracy --server http://127.0.0.1:8080 [--save run.jsonl] [--misses] [--no-grammar] [--stable-prefix] [--every K]
+//!   monty-bench accuracy --server http://127.0.0.1:8080 [--save run.jsonl] [--misses] [--no-grammar] [--stable-prefix] [--few-shot] [--every K]
 //!   monty-bench accuracy --decider floor|oracle|scripted:FILE
 //!   monty-bench latency  --server http://127.0.0.1:8080 [--runs 10] [--sizes 300,600,1000]
 //!
@@ -50,6 +50,7 @@ fn real() -> Result<(), String> {
             "--misses" => misses = true,
             "--no-grammar" => no_grammar = true,
             "--stable-prefix" => commonty_monty_score::prompt::STABLE_PREFIX.store(true, std::sync::atomic::Ordering::Relaxed),
+            "--few-shot" => commonty_monty_score::prompt::FEW_SHOT.store(true, std::sync::atomic::Ordering::Relaxed),
             "--every" => every = val("--every")?.parse().map_err(|_| "bad --every")?,
             o => return Err(format!("unknown option {o}")),
         }

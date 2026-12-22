@@ -1431,6 +1431,12 @@ template; whether either helps a stock model is not tested here. Both runs say t
 candidates are not usable stock on this task, so the 600-case set, the data recipe and the tuning
 scripts are on the critical path, and the first real fine-tune (a GPU) is the next measurement.
 
+With seven worked examples in the cached prefix (`monty-bench --few-shot`: three places, a routine, a
+`say`, a `hand`, written from the registry's own titles with this message's codes) the same stock 2B
+model on the same 62 cases goes from 3.2% to 30.6% decision exact, wrong-action rate 61% to 42%. Examples
+help a great deal and cost nothing per message once cached, so the product's prompt (W1) should carry them
+and the tuned model should be trained with them present.
+
 Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
 session; the runs are listed in the pull request for the laptop), so the model
 choice per device class, the recorded margin thresholds and any tuned model's
