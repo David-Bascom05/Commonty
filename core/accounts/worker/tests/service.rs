@@ -3113,3 +3113,51 @@ fn closing_notices_go_to_every_address_and_erasing_touches_no_one_elses() {
     assert_eq!(erased["email"], "ann@new.example");
     assert_eq!(erased["forget"], true);
 }
+
+// what the other services ask of this one (docs/design/uptime.md): who an
+// admin's devices are, signed, and how signing in is doing
+#[test]
+fn the_admins_table_holds_admins_ways_alone_and_is_signed_with_the_names_key() {
+    use commonty_accounts_worker::mailside::MailSide;
+    use commonty_accounts_worker::status::ADMINS_CONTEXT;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    assert_eq!(w.call("GET", "/v1/admins", None, b"").status, 503);
+    let names = SigningKey::from_bytes(&[91; 32]);
+    w.s.set_mail(Some(MailSide { names: names.clone(), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    let r = w.call("GET", "/v1/admins", None, b"");
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let text = v["table"].as_str().unwrap();
+    let mut sig = [0u8; 64];
+    hex::decode_to_slice(v["signature"].as_str().unwrap(), &mut sig).unwrap();
+    names
+        .verifying_key()
+        .verify_strict(format!("{ADMINS_CONTEXT}{text}").as_bytes(), &ed25519_dalek::Signature::from_bytes(&sig))
+        .unwrap();
+    let table: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(table, json!({ "devices": [hex::encode(public(50))] }), "ann's device is no admin's");
+}
+
+#[test]
+fn signing_in_is_said_to_fail_only_on_faults_of_ours() {
+    use commonty_accounts_worker::mailside::MailSide;
+    use commonty_status::{sign_in::Op, sign_in::Own, Error};
+    let mut w = World::new();
+    let said = |w: &mut World, stored: bool| -> Vec<_> { w.s.status_beat(stored, w.now).errors.into_iter().map(|h| h.error).collect() };
+    // no key to sign with, and a store that did not keep the row
+    assert_eq!(said(&mut w, false), [Error::Own(Own::DatabaseUnreachable), Error::Own(Own::SigningFailed)]);
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: "https://commonty.org".into() }));
+    assert_eq!(said(&mut w, true), []);
+    // wrong passwords and refusals are not faults
+    for _ in 0..30 {
+        w.s.note_request("POST", "/v1/password/login", 403, 10, w.now);
+        w.s.note_request("GET", "/v1/log", 500, 10, w.now);
+    }
+    assert_eq!(said(&mut w, true), []);
+    for _ in 0..40 {
+        w.s.note_request("POST", "/v1/password/login", 500, 10, w.now);
+    }
+    assert_eq!(said(&mut w, true), [Error::Failing(Op::SignIn)]);
+}

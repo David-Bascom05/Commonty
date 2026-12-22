@@ -73,6 +73,8 @@ pub struct Users {
     state: State,
     env: Env,
     service: RefCell<Option<Service>>,
+    // the status answer, kept a minute: asking often costs nothing
+    said: RefCell<Option<(u64, String)>>,
 }
 
 impl Users {
@@ -208,6 +210,47 @@ impl Users {
     }
 }
 
+impl Users {
+    // a row of nobody's written, read back and removed
+    async fn stores(&self) -> bool {
+        let storage = self.state.storage();
+        let stamp = Date::now().as_millis().to_string();
+        let read = async {
+            storage.put("status-check", &stamp).await?;
+            let got = storage.get::<String>("status-check").await?;
+            storage.delete("status-check").await?;
+            Ok::<_, Error>(got)
+        };
+        matches!(read.await, Ok(Some(got)) if got == stamp)
+    }
+
+    // GET /v1/status: this service's beat (docs/design/uptime.md)
+    async fn status(&self) -> Result<Response> {
+        let now = Date::now().as_millis() / 1000;
+        let kept = self.said.borrow().as_ref().filter(|(at, _)| now < at + 60).map(|(_, body)| body.clone());
+        let body = match kept {
+            Some(body) => body,
+            None => {
+                let loaded = self.load().await.is_ok();
+                // a failing check is run once more before it is said
+                let stored = self.stores().await || self.stores().await;
+                let beat = self.service.borrow_mut().as_mut().map(|s| s.status_beat(stored && loaded, now));
+                // not loaded is no beat, which the status page counts as down
+                let Some(beat) = beat else {
+                    return Response::error("not loaded", 503);
+                };
+                let body = serde_json::json!({ "beats": [beat] }).to_string();
+                *self.said.borrow_mut() = Some((now, body.clone()));
+                body
+            }
+        };
+        let headers = Headers::new();
+        headers.set("content-type", "application/json")?;
+        headers.set("access-control-allow-origin", "*")?;
+        Ok(Response::ok(body)?.with_headers(headers))
+    }
+}
+
 fn seed(env: &Env, name: &str) -> Option<ed25519_dalek::SigningKey> {
     let hexed = env.secret(name).ok()?.to_string();
     let mut k = [0u8; 32];
@@ -246,6 +289,7 @@ impl DurableObject for Users {
             state,
             env,
             service: RefCell::new(None),
+            said: RefCell::new(None),
         }
     }
 
@@ -256,6 +300,10 @@ impl DurableObject for Users {
             // (deploy.sh waits until it answers the new one)
             return Response::ok(self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default());
         }
+        if url.path() == "/v1/status" && req.method() == Method::Get {
+            return self.status().await;
+        }
+        let began = Date::now().as_millis();
         self.load().await?;
         let method = req.method().to_string();
         let body = if method == "POST" || method == "PUT" {
@@ -342,6 +390,10 @@ impl DurableObject for Users {
         }
         if let Err(e) = self.send_mail().await {
             console_error!("the mail Worker: {e}");
+        }
+        if let Some(s) = self.service.borrow_mut().as_mut() {
+            let millis = Date::now().as_millis().saturating_sub(began);
+            s.note_request(&method, url.path(), reply.status, millis, now);
         }
         let body = match &reply.page {
             Some(p) => self.page(p).await?,

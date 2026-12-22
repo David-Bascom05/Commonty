@@ -24,6 +24,7 @@ pub mod password;
 pub mod removed;
 pub mod service;
 pub mod snapshot;
+pub mod status;
 pub mod sshsig;
 pub mod visibility;
 pub mod wire;

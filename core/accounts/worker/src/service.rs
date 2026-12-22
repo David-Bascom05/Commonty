@@ -666,6 +666,8 @@ pub struct Service {
     // the source of the request in hand (handle_from), for those counts;
     // never stored
     source: Option<String>,
+    // sign-in requests answered, in memory only (status.rs)
+    pub(crate) book: commonty_status::Book<commonty_status::sign_in::Svc>,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -716,6 +718,7 @@ impl Service {
             email_set: BTreeMap::new(),
             signup_email: BTreeMap::new(),
             added_by: BTreeMap::new(),
+            book: Default::default(),
             access: crate::orgs::Book::default(),
             mls: crate::mls::Store::default(),
             content: crate::content::Store::default(),
@@ -2388,6 +2391,7 @@ impl Service {
                 Reply::json(self.page(from, limit))
             }
             "removed" if method == "GET" => self.removed_table(),
+            "admins" if method == "GET" => self.admins_table(),
             "roots" if method == "GET" => self.roots_table(),
             "policies" if method == "GET" => self.policies_table(now),
             "batch" if post => got(self.batch(body, now)),
