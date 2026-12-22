@@ -81,7 +81,7 @@ pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     // the macOS menu bar takes black on clear and tints it itself
     #[cfg(target_os = "macos")]
     {
-        tray = tray.icon(tauri::include_image!("icons/tray-template.png")).icon_as_template(true);
+        tray = tray.icon_templated(tauri::include_image!("icons/tray-template.png"));
     }
     tray.build(app)?;
     Ok(())
