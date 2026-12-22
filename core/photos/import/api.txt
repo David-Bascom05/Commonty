@@ -1,0 +1,45 @@
+# commonty-photos-import: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod ente
+crate: pub mod plan
+crate: pub mod secretstream
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub caption: Option<String>
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub modified: Option<i64>
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub place: Option<(f64, f64)>
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub taken: Option<i64>
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Details :: pub title: Option<String>
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Opened
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Opened :: pub albums: BTreeMap<String, Vec<String>>
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Opened :: pub details: BTreeMap<String, Details>
+crate::ente: #[derive(Clone, Debug, Default, PartialEq)] pub struct Opened :: pub favourites: BTreeSet<String>
+crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record
+crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record :: pub file_id: String
+crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record :: pub modified: Option<i64>
+crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record :: pub owner: String
+crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record :: pub sha256: String
+crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record :: pub taken: Option<i64>
+crate::ente: #[derive(Clone, Debug, PartialEq)] pub struct Record :: pub title: String
+crate::ente: pub fn manifest(jsonl: &[u8]) -> Result<BTreeMap<String, Record>, String>
+crate::ente: pub fn open(dump: &[u8], owner: &str, master_key: &[u8]) -> Result<Opened, String>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub albums: Vec<String>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub caption: Option<String>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub favourite: bool
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub from: String
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub modified: i64
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub name: String
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub path: PathBuf
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub place: Option<(f64, f64)>
+crate::plan: #[derive(Clone, Debug, Default, PartialEq)] pub struct Found :: pub taken: Option<i64>
+crate::plan: pub fn ente(dirs: &[PathBuf], records: &BTreeMap<String, Record>, opened: Option<&Opened>) -> Result<Vec<Found>, String>
+crate::plan: pub fn files(dirs: &[PathBuf]) -> Result<Vec<PathBuf>, String>
+crate::plan: pub fn sha256(p: &Path) -> Result<String, String>
+crate::plan: pub fn takeout(dir: &Path) -> Result<Vec<Found>, String>
+crate::secretstream: impl Pull
+crate::secretstream: impl Pull :: pub fn new(key: &[u8; 32], header: &[u8]) -> Result<Pull, String>
+crate::secretstream: impl Pull :: pub fn pull(&mut self, sealed: &[u8], ad: &[u8]) -> Result<(Vec<u8>, u8), String>
+crate::secretstream: pub const ABYTES: usize
+crate::secretstream: pub const HEADER: usize
+crate::secretstream: pub const TAG_FINAL: u8
+crate::secretstream: pub fn open_one(key: &[u8; 32], header: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String>
+crate::secretstream: pub struct Pull

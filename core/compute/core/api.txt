@@ -1,0 +1,80 @@
+# commonty-compute-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod egress
+crate: pub mod placement
+crate: pub mod sites
+crate::egress: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict
+crate::egress: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Allowed
+crate::egress: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Mail
+crate::egress: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Mining
+crate::egress: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: NotPublic
+crate::egress: pub const MAIL_PORTS: [u16; 1]
+crate::egress: pub const MINING_PORTS: [u16; 9]
+crate::egress: pub const V4_PRIVATE: [([u8; 4], u8); 15]
+crate::egress: pub const V6_PRIVATE: [([u16; 2], u8); 8]
+crate::egress: pub fn lan_update(table: &str, lan4: &[String], lan6: &[String]) -> String
+crate::egress: pub fn nft(table: &str, uids: (u32, u32)) -> String
+crate::egress: pub fn on_link(routes4: &str, routes6: &str) -> Result<(Vec<String>, Vec<String>), String>
+crate::egress: pub fn public(a: IpAddr) -> bool
+crate::egress: pub fn public_v4(a: Ipv4Addr) -> bool
+crate::egress: pub fn public_v6(a: Ipv6Addr) -> bool
+crate::egress: pub fn verdict(to: IpAddr, port: u16, mining: bool) -> Verdict
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Choice
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Choice :: Any
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Choice :: MineOnly
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Mode
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Mode :: AlwaysOn
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Mode :: Metered
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Allowance
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Allowance :: pub always_on: Res
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Allowance :: pub at_once: Res
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Allowance :: pub cpu_minutes: u64
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Allowance :: pub memory_mib_minutes: u64
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxFacts
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxFacts :: pub attested: bool
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxFacts :: pub hosts_for_others: bool
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxFacts :: pub leaving: bool
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxFacts :: pub ours: bool
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Res
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Res :: pub cpu_millis: u64
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Res :: pub memory: u64
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Used
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Used :: pub cpu_minutes: u64
+crate::placement: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Used :: pub memory_mib_minutes: u64
+crate::placement: pub fn add(a: Res, b: Res) -> Option<Res>
+crate::placement: pub fn admit(mode: Mode, a: Allowance, running: Res, used: Used, request: Res) -> bool
+crate::placement: pub fn charge(used: Used, r: Res, minutes: u64, standby: bool, ours: bool) -> Used
+crate::placement: pub fn chip_in_allowed(may_access: bool, own: Res, given: Res, more: Res) -> bool
+crate::placement: pub fn fits(a: Res, limit: Res) -> bool
+crate::placement: pub fn kept(own: Res, given: Res) -> Res
+crate::placement: pub fn may_run(choice: Choice, b: BoxFacts) -> bool
+crate::placement: pub fn percent_of(x: u64, percent: u64) -> u64
+crate::placement: pub fn pin_allowed(capacity: Res, pinned: Res, request: Res, pin_percent: u64) -> bool
+crate::placement: pub fn pin_limit(capacity: Res, pin_percent: u64) -> Res
+crate::placement: pub fn pinned(choice: Choice, b: BoxFacts) -> bool
+crate::placement: pub fn pool(owner: Res, chipped: &[Res]) -> Option<Res>
+crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Long
+crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Member
+crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Official
+crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Shape
+crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Short
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Address<'a>
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Address<'a> :: pub member: &'a str
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Address<'a> :: pub name: &'a str
+crate::sites: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Address<'a> :: pub preview: Option<u32>
+crate::sites: impl Refused
+crate::sites: impl Refused :: pub fn why(self) -> &'static str
+crate::sites: pub const MAX_LABEL: usize
+crate::sites: pub const MAX_PR_DIGITS: usize
+crate::sites: pub const MIN_NAME: usize
+crate::sites: pub const OFFICIAL_COUNT: usize
+crate::sites: pub const OFFICIAL_STEM_COUNT: usize
+crate::sites: pub const PREVIEW_ROOM: usize
+crate::sites: pub fn label(name: &str, member: &str) -> String
+crate::sites: pub fn name_ok(name: &[u8], member: &[u8]) -> Result<(), Refused>
+crate::sites: pub fn official(s: &[u8]) -> bool
+crate::sites: pub fn official_is(s: &[u8], i: usize) -> bool
+crate::sites: pub fn official_stem_is(s: &[u8], i: usize) -> bool
+crate::sites: pub fn parse(label: &str) -> Option<Address<'_>>
+crate::sites: pub fn preview_label(pr: u32, name: &str, member: &str) -> String
+crate::sites: pub fn preview_part(s: &[u8]) -> bool

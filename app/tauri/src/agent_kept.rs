@@ -9,6 +9,8 @@
 //! fresh Allow starts a list again. Every read-modify-write holds one lock;
 //! Stop and turn-off fail closed: what cannot be made final is all
 //! forgotten, and the error is said (security review, 2026-12-15)
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use commonty_agent::gate::Row;
 use commonty_agent::peer::Program;
 use commonty_agent::proto::{Grant, Level, Service};
