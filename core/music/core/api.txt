@@ -8,6 +8,8 @@ crate: pub mod lookup
 crate: pub mod lyrics
 crate: pub mod matching
 crate: pub mod names
+crate: pub mod podcast
+crate: pub mod radio
 crate: pub mod rights
 crate: pub mod source
 crate: pub mod tags
@@ -205,6 +207,39 @@ crate::names: pub const PERSONAL_PREFIX: &str
 crate::names: pub fn ok_content(s: &str) -> bool
 crate::names: pub fn ok_id(s: &str) -> bool
 crate::names: pub fn ok_month(m: &str) -> bool
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub audio: String
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub bytes: Option<u64>
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub description: String
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub id: String
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub mime: Option<String>
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub published: Option<i64>
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub seconds: Option<u64>
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Episode :: pub title: String
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub author: String
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub description: String
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub episodes: Vec<Episode>
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub image: Option<String>
+crate::podcast: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Show :: pub title: String
+crate::podcast: pub const MOST_EPISODES: usize
+crate::podcast: pub const MOST_FEED: usize
+crate::podcast: pub const MOST_FEEDS: usize
+crate::podcast: pub fn newest_first(show: &mut Show)
+crate::podcast: pub fn read_feed(xml: &str) -> Result<Show, String>
+crate::podcast: pub fn read_opml(xml: &str) -> Result<Vec<(String, String)>, String>
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub codec: String
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub country: String
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub favicon: Option<String>
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub id: String
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub kbps: u32
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub name: String
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub stream: String
+crate::radio: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Station :: pub tags: Vec<String>
+crate::radio: pub const MOST_STATIONS: usize
+crate::radio: pub fn search_url(server: &str, name: &str, tag: Option<&str>, limit: usize) -> String
+crate::radio: pub fn take_stations(answer: &Value) -> Vec<Station>
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Admin
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Guest

@@ -9,6 +9,8 @@ pub mod lookup;
 pub mod lyrics;
 pub mod matching;
 pub mod names;
+pub mod podcast;
+pub mod radio;
 pub mod rights;
 pub mod source;
 pub mod tags;
