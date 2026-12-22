@@ -42,6 +42,12 @@ jobs:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
             http-connections = 32
+            fallback = true
+      # No GitHub Actions cache: magic-nix-cache saved every store path a
+      # run built as a cache of its own, 4,347 of the repository's 4,351
+      # (docs/design/ci.md, Caches from main). nixpkgs comes from
+      # cache.nixos.org; our own outputs are built here
+      #
       # a test whose box is a container runs its driver as root, as vm.yml does
       - id: kind
         env:

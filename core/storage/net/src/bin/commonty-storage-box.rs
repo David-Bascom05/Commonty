@@ -459,6 +459,12 @@ fn run(cli: Cli) -> Result<(), Error> {
                     // beside the key, outside the piece store
                     cfg.key_file.parent().map(|d| d.join("relay-chains")),
                 );
+                // guests by the signed guests ledger the keeper holds; with no
+                // keeper, no guests
+                let gate = match &keeper {
+                    Some(k) => gate.with_guests(k.clone()),
+                    None => gate,
+                };
                 let _ = relay_gate.set(gate.clone());
                 let kicked = servers.clone();
                 gate.on_kick(Arc::new(move |k| {
@@ -705,7 +711,9 @@ fn run(cli: Cli) -> Result<(), Error> {
                 for (s, (d, dcfg, repairer, state)) in disk_servers.into_iter().zip(repairers) {
                     tokio::spawn(async move {
                         loop {
-                            tokio::time::sleep(every).await;
+                            // longer while the fleet is quiet (relay_budget.rs)
+                            let quiet = commonty_storage_net::relay_budget::quiet_now();
+                            tokio::time::sleep(Duration::from_secs(commonty_storage_net::relay_budget::stretch(every.as_secs(), quiet))).await;
                             // a disk that failed is not touched at all: reads of a
                             // pool that lost its disk can spin in the kernel, past
                             // any kill, and hold up the box's shutdown

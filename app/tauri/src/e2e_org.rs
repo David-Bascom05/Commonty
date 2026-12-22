@@ -30,7 +30,7 @@ fn pin() -> Option<Zeroizing<String>> {
 }
 
 // `commonty account first-invite`: the admin key signs an invite for the fleet's key
-fn first_invite(u: &Users, admin: &Path, invitee: Key) {
+pub(crate) fn first_invite(u: &Users, admin: &Path, invitee: Key) {
     let st = u.state().unwrap();
     let act = Act::Names(Entry { signer: u.owner(), seq: Users::next_names_seq(&st, &u.owner()), action: Action::Invite(invitee), at: 0 });
     let mut sign = Command::new("ssh-keygen")

@@ -274,17 +274,22 @@ pub fn piece(path: &str) -> Result<Vec<u8>, String> {
 /// ffmpeg: the best PSNR of the frames around it, in dB (a picture decoded
 /// without its keyframe is blocks and smears, well under 25 dB).
 pub fn frame_psnr(action: &Value) -> Result<Value, String> {
+    frame_psnr_of(&film().ok_or("no film")?.path, action)
+}
+
+/// The same against the film at `path` (livecheck.rs)
+pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String> {
     use base64::Engine;
-    let f = film().ok_or("no film")?;
     let gray = base64::engine::general_purpose::STANDARD.decode(action["gray"].as_str().unwrap_or_default()).map_err(|e| e.to_string())?;
     let (w, h) = (action["width"].as_u64().ok_or("width")? as usize, action["height"].as_u64().ok_or("height")? as usize);
     let at = action["at"].as_f64().ok_or("at")?;
     if gray.len() != w * h { return Err("not a picture of that size".into()); }
     let mut best = 0f64;
+    let mut best_k = 0i32;
     let mut times = Vec::new();
     for k in -3i32..=3 {
         let t = (at + f64::from(k) / 24.0).max(0.0);
-        let out = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{t:.4}")]).arg("-i").arg(&f.path)
+        let out = std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{t:.4}")]).arg("-i").arg(path)
             .args(["-frames:v", "1", "-vf", &format!("scale={w}:{h}"), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]).output().map_err(|e| e.to_string())?;
         if out.stdout.len() != gray.len() * 3 { continue; }
         // its luma as the page takes it from the canvas's colours
@@ -292,7 +297,9 @@ pub fn frame_psnr(action: &Value) -> Result<Value, String> {
         let mse = luma.iter().zip(&gray).map(|(a, b)| { let d = f64::from(*a) - f64::from(*b); d * d }).sum::<f64>() / gray.len() as f64;
         let psnr = if mse == 0.0 { 99.0 } else { 10.0 * (255.0 * 255.0 / mse).log10() };
         times.push(format!("{t:.3}:{psnr:.1}"));
-        best = best.max(psnr);
+        if psnr > best { best = psnr; best_k = k; }
     }
-    Ok(json!({ "psnr": best, "tried": times.join(" ") }))
+    // `frame`: which of them matched best, in frames from `at` (0 is the
+    // picture that belongs at that time)
+    Ok(json!({ "psnr": best, "frame": best_k, "tried": times.join(" ") }))
 }

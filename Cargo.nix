@@ -353,6 +353,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-loopback" = rec {
+      packageId = "commonty-loopback";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-loopback";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-mail" = rec {
       packageId = "commonty-mail";
       build = internal.buildRustCrateWithFeatures {
@@ -4886,6 +4896,14 @@ rec {
             packageId = "commonty-feed";
           }
           {
+            name = "commonty-games-core";
+            packageId = "commonty-games-core";
+          }
+          {
+            name = "commonty-games-mods";
+            packageId = "commonty-games-mods";
+          }
+          {
             name = "commonty-git";
             packageId = "commonty-git";
           }
@@ -4968,6 +4986,11 @@ rec {
             name = "jni";
             packageId = "jni 0.21.1";
             target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
           }
           {
             name = "ndk-context";
@@ -5360,6 +5383,13 @@ rec {
             name = "windows-future";
             packageId = "windows-future";
             target = { target, features }: (target."windows" or false);
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "blocking-api" ];
           }
           {
             name = "zeroize";
@@ -5924,6 +5954,10 @@ rec {
           {
             name = "commonty-ci-core";
             packageId = "commonty-ci-core";
+          }
+          {
+            name = "commonty-compute-core";
+            packageId = "commonty-compute-core";
           }
           {
             name = "commonty-control-core";
@@ -6548,6 +6582,64 @@ rec {
           }
         ];
         devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-loopback" = rec {
+        crateName = "commonty-loopback";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/loopback; };
+        libName = "commonty_loopback";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" "tls12" "logging" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha1";
+            packageId = "sha1 0.10.7";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "rustls-webpki";
+            packageId = "rustls-webpki";
+            usesDefaultFeatures = false;
+            features = [ "ring" "std" ];
+          }
           {
             name = "tempfile";
             packageId = "tempfile";

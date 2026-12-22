@@ -609,6 +609,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
                     throttle: &Throttle::new(0),
                     now: 2_000_000,
                     full: commonty_storage::repair::FullCheck::ALWAYS,
+                    quiet: &commonty_storage::repair::Quiet::default(),
                 },
             );
         })
@@ -767,6 +768,7 @@ fn diverging_views_never_commit_two_rebuilds() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
+                quiet: &commonty_storage::repair::Quiet::default(),
             },
         );
         b_store.put(&rec_name, &b_record).unwrap();
@@ -780,6 +782,7 @@ fn diverging_views_never_commit_two_rebuilds() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
+                quiet: &commonty_storage::repair::Quiet::default(),
             },
         );
         assert_eq!(ra.rebuilt + rb.rebuilt, expect, "{ra:?} {rb:?}");
@@ -1144,6 +1147,7 @@ fn an_old_keep_record_put_back_deletes_nothing() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
+                quiet: &commonty_storage::repair::Quiet::default(),
             },
         )
     };
@@ -1242,6 +1246,7 @@ fn a_record_signed_before_a_second_rebuild_does_not_drop_it() {
             throttle: &Throttle::new(0),
             now: 2_000_000,
             full: commonty_storage::repair::FullCheck::ALWAYS,
+            quiet: &commonty_storage::repair::Quiet::default(),
         })
     };
     // signed having seen the first rebuild only: the second stays
@@ -1332,4 +1337,97 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         .put(&rname, &worker.receipt(&lease, x, 1).encode())
         .unwrap();
     assert_eq!(seen(&mut c), 1, "the Worker's receipt did not count");
+}
+
+// A box that is up and answers for everything but one piece, refusing it with
+// an answer that only claims it is gone (a NotFound no store of ours gave). It
+// never goes silent as a box, so the piece has its own clock: the forged
+// answer keeps it silent, not lost, until that clock passes the deadline, and
+// then it is rebuilt. The clock is on disk, so a restart does not reset it.
+struct Refuses {
+    inner: Arc<MemStore>,
+    piece: String,
+}
+
+impl PieceStore for Refuses {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        if name == self.piece {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such address"));
+        }
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        if name == self.piece {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such address"));
+        }
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+#[test]
+fn a_live_box_refusing_one_piece_has_it_rebuilt_after_the_deadline() {
+    use commonty_storage::repair::Quiet;
+    use commonty_storage_core::repair::RELAXED_AFTER;
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(4);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 84)).unwrap();
+    c.sync().unwrap();
+    let st = c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let owner = c.signers();
+    let x = st.holders[0];
+    let pname = piece_name(&st.bundle, st.k, st.m, x.piece as u32);
+    let mut fleet = c.fleet();
+    let xi = fleet.places.iter().position(|p| p.id == x.place).unwrap();
+    fleet.stores[xi] = Some(Arc::new(Refuses { inner: honest[x.place as usize - 1].clone(), piece: pname.clone() }));
+    let held = || honest.iter().filter(|b| b.exists(&pname).unwrap()).count();
+    assert_eq!(held(), 1);
+    let clocks = TempDir::new().unwrap();
+    // every other box's round at `now`, the box itself always live (silence 0)
+    let rounds = |now: u64, quiet: &Quiet| -> usize {
+        let mut rebuilt = 0;
+        for (i, p) in fleet.places.iter().enumerate() {
+            if p.id == x.place {
+                continue;
+            }
+            rebuilt += run_box(&fleet, i, &owner, &|_| 0, &Helpers {
+                arbiter: c.arbiter.as_ref(),
+                throttle: &Throttle::new(0),
+                now,
+                full: commonty_storage::repair::FullCheck::ALWAYS,
+                quiet,
+            })
+            .rebuilt;
+        }
+        quiet.save(now).unwrap();
+        rebuilt
+    };
+    let t0 = 2_000_000;
+    let quiet = Quiet::open(clocks.path(), "quiet", 1);
+    assert_eq!(rounds(t0, &quiet), 0, "a single forged answer made the piece lost");
+    assert_eq!(rounds(t0 + 60, &quiet), 0, "rebuilt while only briefly refused");
+    drop(quiet);
+    // a fresh clock at the late time has seen nothing: still silent
+    assert_eq!(rounds(t0 + RELAXED_AFTER + 1, &Quiet::default()), 0);
+    // restarted: the clock read back from disk is past the deadline
+    let quiet = Quiet::open(clocks.path(), "quiet", 1);
+    assert!(rounds(t0 + RELAXED_AFTER + 1, &quiet) > 0, "a piece a live box never serves is never rebuilt");
+    assert_eq!(held(), 2, "the refused piece is held again by another box");
 }

@@ -206,12 +206,18 @@ function admin() {
     members.replaceChildren(...list.map((m) => {
       const row = el("c-row", {
         icon: "person", title: m.name,
-        badge: m.purged ? "Export ended" : m.exportDeadline ? "Export only" : m.owner ? "Owner" : m.admin ? "Admin" : m.proposed ? "Proposed" : undefined,
+        badge: m.kind === "test" ? "Test" : m.purged ? "Export ended" : m.exportDeadline ? "Export only" : m.owner ? "Owner" : m.admin ? "Admin" : m.proposed ? "Proposed" : undefined,
         badgeTone: m.owner ? "green" : m.admin ? "blue" : "amber",
       });
       // the owner is never made a member or removed; nobody acts on their own row
       if (m.owner || m.me) return row;
       if (m.purged) return row;
+      // a declared account: removed at once, never an admin
+      if (m.kind) {
+        row.update({ action: "Remove", danger: true, confirm: `Remove the test account ${m.name}? Its name stays held.` });
+        row.onaction = () => act("removeDeclared", m.key, () => `${m.name} is removed`);
+        return row;
+      }
       if (m.exportDeadline) {
         row.update({ meta: `Downloads until ${new Date(m.exportDeadline * 1000).toLocaleDateString()}`, action: "Extend 30 days" });
         row.onaction = async () => {
@@ -456,11 +462,24 @@ function device() {
       el("c-row", { icon: "laptop", title: "Keep running in the background", end: toggle("Keep running in the background", s.background, "background") }))),
     section("Locking", rows(el("c-row", { icon: "lock", title: "Lock after", end: idle }), pinRow())),
     lockScreen(s),
+    crashReports(s, toggle),
     section("About", rows(
       el("c-row", { icon: "info", title: `Commonty ${status.version}`,
         badge: status.updateReady ? `${status.updateReady} ready` : undefined, badgeTone: "amber" }),
       el("c-row", { icon: "key", title: "Device key", badge: status.keyStore, badgeTone: "grey" }),
       el("c-row", { icon: "file", title: "Licences", action: "Show", onaction: () => go("licences") }))));
+}
+
+// Crash reports (docs/design/app.md, Crash reports): off to start with;
+// Send without asking shows once it is on, to turn it back off
+function crashReports(s, toggle) {
+  return section("Crash reports", rows(
+    el("c-row", { icon: "info", title: "Send crash reports",
+      meta: "After a crash, sends the app's version, your system's version and where in the app's code it failed, never your files, names or anything you wrote.",
+      end: toggle("Send crash reports", Boolean(s.crashReports), "crashReports") }),
+    s.crashReports && s.crashAlways
+      ? el("c-row", { icon: "upload", title: "Send without asking", end: toggle("Send without asking", true, "crashAlways") })
+      : null));
 }
 
 // A phone's lock screen (docs/design/feed.md, Notify-only key): with the app
@@ -496,12 +515,24 @@ function developer() {
   // each service's switch (docs/design/cli.md): off to start with
   const switches = rows();
   const services = section("Services", switches);
+  // drawn at once from what was read last, read again behind: never
+  // Loading for good (2026-12-20: it waited on a sync holding the client)
   const draw = async () => {
-    try { devState = await invoke("agent", { action: { do: "state" } }); }
-    catch (e) { list.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
-    programs.hidden = !devState.on;
-    services.hidden = !devState.on;
-    switches.replaceChildren(...(devState.services ?? []).map((sv) => {
+    if (devState) show(devState);
+    const slow = setTimeout(() => {
+      if (!devState) list.replaceChildren(el("div", { className: "empty", text: "Commonty is busy and has not answered yet; the programs show when it does" }));
+    }, 3000);
+    let st;
+    try { st = await invoke("agent", { action: { do: "state" } }); }
+    catch (e) { list.replaceChildren(el("div", { className: "empty", text: `The programs could not be read: ${e}` })); return; }
+    finally { clearTimeout(slow); }
+    devState = st;
+    show(st);
+  };
+  const show = (st) => {
+    programs.hidden = !st.on;
+    services.hidden = !st.on;
+    switches.replaceChildren(...(st.services ?? []).map((sv) => {
       const t = el("c-toggle", { label: sv.label, checked: sv.on && sv.app, disabled: !sv.app });
       t.addEventListener("change", async (e) => {
         try { devState = await invoke("agent", { action: { do: "service", name: sv.name, on: e.detail } }); }
@@ -512,10 +543,15 @@ function developer() {
       row.dataset.service = sv.name;
       return row;
     }));
-    left.hidden = !devState.left.length;
-    left.text = `Already taken by another program: ${devState.left.join(", ")}`;
-    if (!devState.programs.length) { list.replaceChildren(el("div", { className: "empty", text: "No program has used Commonty yet" })); return; }
-    list.replaceChildren(...devState.programs.map((p) => {
+    left.hidden = !st.left.length;
+    left.text = `Already taken by another program: ${st.left.join(", ")}`;
+    // the remembered programs could not be read: said over what shows
+    const why = st.error ? el("div", { className: "empty", text: st.error }) : null;
+    if (!st.programs.length) {
+      list.replaceChildren(why ?? el("div", { className: "empty", text: st.reading ? "Reading the remembered programs…" : "No program has used Commonty yet" }));
+      return;
+    }
+    list.replaceChildren(...(why ? [why] : []), ...st.programs.map((p) => {
       const row = el("c-row", {
         icon: "code", title: p.name, meta: `${p.services.join(", ")}${p.photos ? ` (Photos: ${p.photos})` : ""}${p.last ? ` · ${when(p.last)}` : ""} · ${p.path}`,
         badge: p.allowed || p.remembered ? "Allowed" : undefined, badgeTone: "green",

@@ -16,6 +16,7 @@ pub mod disks;
 pub mod feed;
 pub mod link;
 pub mod listed;
+pub mod relay_budget;
 pub mod relay_check;
 pub mod relay_gate;
 pub mod mine;

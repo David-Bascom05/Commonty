@@ -237,6 +237,9 @@ impl Client {
     /// bundle is still Stored under that same stripe. Reads go to the boxes
     /// from then on (`read_sealed`).
     pub fn drop_cached(&self, c: &Cached) -> bool {
+        if self.is_copy() {
+            return false;
+        }
         let same = self.cat.bundles.get(&c.bundle).is_some_and(|b| {
             b.state == BundleState::Stored
                 && b.stripe.as_ref().is_some_and(|s| (s.k, s.m, s.len, &s.fingerprints) == (c.stripe.k, c.stripe.m, c.stripe.len, &c.stripe.fingerprints))

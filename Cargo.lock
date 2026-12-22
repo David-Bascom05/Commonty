@@ -1360,6 +1360,8 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-feed",
+ "commonty-games-core",
+ "commonty-games-mods",
  "commonty-git",
  "commonty-mail",
  "commonty-mail-box",
@@ -1381,6 +1383,7 @@ dependencies = [
  "hex",
  "image",
  "jni 0.21.1",
+ "libc",
  "minisign",
  "ndk-context",
  "num-bigint 0.5.1",
@@ -1466,6 +1469,7 @@ dependencies = [
  "tss-esapi",
  "windows",
  "windows-future",
+ "zbus",
  "zeroize",
  "zvariant",
 ]
@@ -1623,6 +1627,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-ci-core",
  "commonty-ci-workflow",
+ "commonty-compute-core",
  "commonty-control-core",
  "commonty-provenance",
  "crypto_box",
@@ -1783,6 +1788,22 @@ dependencies = [
  "gix",
  "serde",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "commonty-loopback"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.2.17",
+ "libc",
+ "rcgen",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
  "tempfile",
 ]
 

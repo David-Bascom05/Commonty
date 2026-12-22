@@ -93,8 +93,9 @@ impl Client {
         let body = frame(&mut stream, MAX_BODY)?;
         match response.error {
             None => Ok(body),
+            // the custodian's own word (a local socket only this box reaches)
+            Some((kind, message)) if kind == "not_found" => Err(crate::boxes::absent(&message)),
             Some((kind, message)) => Err(io::Error::new(match kind.as_str() {
-                "not_found" => io::ErrorKind::NotFound,
                 "permission" => io::ErrorKind::PermissionDenied,
                 "invalid" => io::ErrorKind::InvalidInput,
                 _ => io::ErrorKind::Other,

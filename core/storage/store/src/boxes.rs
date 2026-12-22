@@ -8,6 +8,31 @@ use std::sync::{Arc, Mutex};
 // What a box offers: named blobs it stores and returns, nothing more. It never
 // sees a key; everything it holds is pieces, signed stripe records and sealed
 // indexes. Names are relative paths such as "pieces/ab/<bundle>.0".
+/// A store's own word that it holds no such name: a box's authenticated
+/// answer, a local disk's, never the path's. Repair counts a holder as having
+/// lost a piece only on this (or on bytes that fail their fingerprint);
+/// anything else, a forged or unreadable answer or a transport error among
+/// them, is silence
+#[derive(Debug)]
+pub struct Absent(pub String);
+impl std::fmt::Display for Absent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: not held", self.0)
+    }
+}
+impl std::error::Error for Absent {}
+
+pub fn absent(name: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, Absent(name.to_string()))
+}
+
+/// Whether an error is a store's own word that the name is absent: `absent`,
+/// or the local file system's (an OS error)
+pub fn says_absent(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::NotFound
+        && (e.raw_os_error().is_some() || e.get_ref().is_some_and(|i| i.is::<Absent>()))
+}
+
 pub trait PieceStore: Send + Sync {
     // whole or not at all: a crash leaves the old blob or none, never part
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()>;
@@ -1110,7 +1135,7 @@ impl PieceStore for MemStore {
             .unwrap_or_else(|e| e.into_inner())
             .get(name)
             .cloned()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_string()))?;
+            .ok_or_else(|| absent(name))?;
         self.read_bytes.fetch_add(b.len() as u64, Ordering::Relaxed);
         Ok(b)
     }
@@ -1120,7 +1145,7 @@ impl PieceStore for MemStore {
         let blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
         let b = blobs
             .get(name)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_string()))?;
+            .ok_or_else(|| absent(name))?;
         let start = (offset as usize).min(b.len());
         let end = (offset.saturating_add(len) as usize).min(b.len());
         self.read_bytes

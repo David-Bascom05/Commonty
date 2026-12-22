@@ -31,6 +31,7 @@ struct Release {
     latest: bool,
     target: String,
     assets: Vec<Asset>,
+    immutable: bool,
 }
 
 #[derive(Default)]
@@ -109,7 +110,7 @@ fn asset_json(a: &Asset) -> Value {
 
 fn release_json(r: &Release, base: &str) -> Value {
     json!({
-        "id": r.id, "tag_name": r.tag, "draft": r.draft,
+        "id": r.id, "tag_name": r.tag, "draft": r.draft, "immutable": r.immutable,
         "upload_url": format!("{base}/upload/{}/assets{{?name,label}}", r.id),
     })
 }
@@ -203,6 +204,7 @@ fn answer(
                 latest,
                 target: v["target_commitish"].as_str().unwrap_or("main").into(),
                 assets: vec![],
+                immutable: false,
             });
             state
                 .log
@@ -435,6 +437,7 @@ fn a_second_run_uploads_only_what_is_missing_or_wrong() {
             latest: false,
             target: "old".into(),
             assets,
+            immutable: false,
         });
         state.ids = 200;
     }
@@ -568,6 +571,7 @@ fn the_index_replaces_its_files_after_the_new_ones_are_up() {
             latest: true,
             target: "x".into(),
             assets: vec![],
+            immutable: false,
         });
         state.ids = 10;
     }
@@ -620,4 +624,47 @@ fn only_a_loopback_test_server_stands_in_for_github() {
     ] {
         assert!(!loopback(api), "{api}");
     }
+}
+
+// published, a release's files never change (the repository has immutable
+// releases): a file that differs or is missing is said, never uploaded
+#[test]
+fn a_published_release_is_never_changed() {
+    let fake = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let files = files(dir.path(), 2);
+    fake.state().releases.push(Release {
+        id: 1,
+        tag: "v0.7".into(),
+        draft: false,
+        latest: true,
+        target: "abc".into(),
+        assets: vec![],
+        immutable: true,
+    });
+    let error = fake.client().publish("o/r", "v0.7", "abc", "t", "n", &files).unwrap_err();
+    assert!(format!("{error:#}").contains("published and its files cannot change"), "{error:#}");
+    let events = fake.state().events();
+    assert!(!events.iter().any(|e| e.starts_with("upload") || e.starts_with("delete")), "{events:?}");
+}
+
+// a rolling release made immutable is refused before anything is uploaded
+#[test]
+fn an_immutable_index_is_refused() {
+    let fake = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let index = dir.path().join("os.json");
+    std::fs::write(&index, "new").unwrap();
+    fake.state().releases.push(Release {
+        id: 1,
+        tag: "index".into(),
+        draft: false,
+        latest: false,
+        target: "main".into(),
+        assets: vec![],
+        immutable: true,
+    });
+    let error = fake.client().replace("o/r", "index", &[index]).unwrap_err();
+    assert!(format!("{error:#}").contains("immutable"), "{error:#}");
+    assert!(!fake.state().events().iter().any(|e| e.starts_with("upload")));
 }

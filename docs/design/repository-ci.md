@@ -140,7 +140,11 @@ GitHub; David does.
    controller and storage down): the train checks before each Worker it
    deploys and before a box OS release, and the alerts Worker holds every
    rollout until the next UTC day once its hourly check finds one (urgent
-   releases aside).
+   releases aside). Since anyone can burn the budget, a hold is never silent
+   and never lasts: each is said in an open issue that mails the admins,
+   after two held days in a row the train goes ahead anyway, and an urgent
+   dispatch (only people who may write to the repository) deploys the
+   Workers past it at once.
 
 ## Threats
 
@@ -197,6 +201,12 @@ signed by a release key is refused, and a release not in the log or with
 other bytes is not taken (layer 3). Tests: `releaselog::tests::*`,
 `admission::tests::a_log_rolled_back_under_a_box_is_refused`,
 `admission::tests::only_a_logged_release_is_taken_once_the_log_is_on`.
+
+**Burning the budget to hold releases back.** Requests to the Workers cost
+the free daily limits, so anyone can hold deploys and releases by spending
+them. Every hold is said in an issue the admins are mailed about, it lasts at
+most two days, and an urgent dispatch goes past it. Tests:
+`test_release.Holds.*`, `test_release.Workflow.test_only_an_urgent_dispatch_deploys_past_the_budget_and_a_plain_one_stays_dry`.
 
 **A leaked Cloudflare token.** It can replace any Worker's code, and new code
 reads its Worker's secrets; Cloudflare cannot scope a token to one Worker.

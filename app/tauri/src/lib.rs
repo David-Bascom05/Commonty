@@ -11,13 +11,16 @@ mod commands;
 mod control;
 mod device;
 mod devkey;
+mod games_covers;
 mod git;
+mod guests;
 mod gitworld;
 mod mail;
 mod map;
 mod org;
 mod photos;
 mod plans;
+mod reads;
 mod photos_agent;
 mod photos_albums;
 mod movies;
@@ -41,6 +44,8 @@ mod e2e_git;
 #[cfg(all(test, unix))]
 mod e2e_org;
 #[cfg(all(test, unix))]
+mod e2e_guests;
+#[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]
 mod e2e_close;
@@ -53,6 +58,7 @@ mod privnet;
 mod notify;
 mod frametest;
 mod headless;
+mod livecheck;
 mod smoke;
 mod testexit;
 mod titlebar;
@@ -61,11 +67,15 @@ mod updater;
 #[cfg(target_os = "android")]
 mod android;
 mod walk;
+mod crash;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
 mod walk_games;
+mod games;
+mod games_worlds;
 mod walk_computers;
+mod walk_crash;
 mod computers;
 mod images;
 mod walk_movies;
@@ -111,12 +121,14 @@ fn handler() -> Handler {
         commands::scan_code,
         commands::org,
         commands::games,
+        commands::guests,
         commands::photos,
         commands::movies,
         commands::apps,
         commands::agent,
         commands::network,
         commands::computers,
+        commands::crash,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -209,6 +221,9 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // a device's caps on the Cloudflare relay, before any request
+    // (docs/internal/cloudflare-budget.md, Per path caps)
+    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE);
     // the private networks' helper, run as root by pkexec once the person
     // approves an interface (privnet.rs): nothing else of the app starts
     #[cfg(target_os = "linux")]
@@ -242,6 +257,7 @@ pub fn run() {
     }
     smoke::start();
     agenttest::start();
+    livecheck::start();
     frametest::start();
     walk::start();
     // the dialogs and the browser are asked for from Rust only: no
@@ -306,8 +322,10 @@ pub fn run() {
                     if let Ok(a) = answer { responder.respond(a); }
                     return;
                 }
-                // Movies' pictures (movies.rs): posters, backdrops, stills
-                let found = if walk::on() { walk::photo(&path) }
+                // Movies' pictures (movies.rs): posters, backdrops, stills;
+                // Games' covers, fetched from Steam here (games_covers.rs)
+                let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
+                    else if walk::on() { walk::photo(&path) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page
@@ -338,16 +356,21 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = if agenttest::on() { agenttest::device(&dir) } else { Device::open(&dir) };
+            let device = if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // crash reports: caught only while the setting is on, never in
+            // the walk or the tests' made-up devices
+            if !walk::on() && !agenttest::on() && !frametest::on() {
+                crash::start(&dir, &settings);
+            }
             app.manage(device);
             app.manage(agent::Agent::default());
             agent::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() {
+            if !walk::on() && !agenttest::on() && !livecheck::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
@@ -381,6 +404,7 @@ pub fn run() {
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
+            livecheck::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
             if !walk::on() {
@@ -472,8 +496,22 @@ pub fn run() {
                 if device.with_client(|_| Ok(())).is_ok() {
                     map::weekly(&device, device::now());
                 }
+                // game servers' new backups into the owner's storage (games_worlds.rs)
+                if device.with_client(|_| Ok(())).is_ok() && !walk::on() {
+                    let g = games::live();
+                    let src: std::sync::Arc<dyn games::Source> = std::sync::Arc::new(games::Live(handle.clone()));
+                    if g.load_for(&*src).is_ok() && g.worlds_due(device::now()) {
+                        std::thread::spawn(move || g.worlds_pass(&src, None));
+                    }
+                }
                 if synced {
                     new_mail(&handle, &device);
+                }
+                // what a sync (this one, or the one after an unlock) changed:
+                // each screen showing it reads it again, from the device
+                let changed: Vec<&str> = std::mem::take(&mut *device.changed.lock().unwrap_or_else(|e| e.into_inner())).into_iter().collect();
+                if !changed.is_empty() {
+                    reads::tell(&handle, &changed);
                 }
                 // public CI: pull requests looked at with that sync; jobs
                 // already queued or sent moved on, off this loop

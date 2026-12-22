@@ -25,7 +25,8 @@ def jobs(text):
 class Workflows(unittest.TestCase):
     def test_no_workflow_runs_on_a_machine_of_our_own(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
-            text = path.read_text()
+            # what a workflow does, not what its comments say
+            text = "\n".join(l for l in path.read_text().splitlines() if not l.lstrip().startswith("#"))
             self.assertNotIn("pull_request_target", text, path.name)
             self.assertNotIn("self-hosted", text, path.name)
             self.assertNotIn("kvm\"]", text, path.name)

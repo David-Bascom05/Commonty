@@ -1,0 +1,352 @@
+#!/usr/bin/env bash
+# The merge queue's logic (.github/queue.py) against a stand-in GitHub
+# (queue-github.py): a bare repository for the branches, a JSON file for pull
+# requests, labels, runs, checks and the protected merge.
+#   bash tests/ci/queue.sh [queue.py queue-github.py proven.py]
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+driver=${1:-$here/../../.github/queue.py}
+github=${2:-$here/queue-github.py}
+proven=${3:-$here/../../.github/proven.py}
+tmp=$(mktemp -d)
+done_() {
+  local rc=$?
+  [ "$rc" = 0 ] || tail -20 "$tmp/driver.log" >&2
+  rm -rf "$tmp"
+  exit "$rc"
+}
+trap done_ EXIT
+
+export FAKE_ORIGIN=$tmp/origin.git FAKE_STATE=$tmp/state.json
+export GITHUB_REPOSITORY=owner/repo QUEUE_DEPTH=4 GH_TOKEN=test QUEUE_POLL_DISPATCH=0 PYTHONDONTWRITEBYTECODE=1
+export GIT_CONFIG_GLOBAL=$tmp/gitconfig GIT_CONFIG_NOSYSTEM=1
+git config --global user.name test
+git config --global user.email test@invalid
+git config --global init.defaultBranch main
+mkdir "$tmp/bin"
+printf '#!/bin/sh\nexec python3 %s "$@"\n' "$github" > "$tmp/bin/gh"
+chmod +x "$tmp/bin/gh"
+export PATH=$tmp/bin:$PATH
+fake() { python3 "$github" "$@"; }
+
+git init -q --bare "$FAKE_ORIGIN"
+git clone -q "$FAKE_ORIGIN" "$tmp/work" 2>/dev/null
+cd "$tmp/work"
+echo base > README
+git add README
+git commit -qm base
+git push -q origin main
+git clone -q "$FAKE_ORIGIN" "$tmp/driver"
+fake init owner/repo
+
+pass=0
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { pass=$((pass + 1)); echo "ok - $*"; }
+q() { (cd "$tmp/driver" && python3 "$driver" once 2>>"$tmp/driver.log"); }
+get() { fake get "$1"; }
+ref() { git -C "$FAKE_ORIGIN" rev-parse -q --verify "$1" 2>/dev/null || true; }
+tree() { git -C "$FAKE_ORIGIN" rev-parse "$1^{tree}"; }
+# a pull request n on branch b adding file f
+pr() {
+  local n=$1 b=$2 f=$3 content=${4:-$3}
+  git checkout -q -B "$b" origin/main
+  mkdir -p "$(dirname "$f")"
+  echo "$content" > "$f"
+  git add "$f"
+  git commit -qm "$b"
+  git push -q -f origin "$b"
+  fake open "$n" "$b" "${@:5}"
+}
+labels() { get prs | jq -r --arg n "$1" '.[$n].labels | join(",")'; }
+state() { get prs | jq -r --arg n "$1" '.[$n].state'; }
+comments() { get comments | jq -r --argjson n "$1" '[.[] | select(.pr == $n) | .body] | join("\n")'; }
+# the pull requests merged into main, oldest first, from its first parents
+merged() { git -C "$FAKE_ORIGIN" log --first-parent --reverse --format=%s main | sed -n 's/^Merge pull request #\([0-9]*\) .*/\1/p' | tr '\n' ' '; }
+dispatches() { get log | jq -r '[.[] | select(startswith("dispatch"))] | length'; }
+git fetch -q origin
+
+# 1. Order is the order labels were added; the combinations are tested at
+# once and merge in that order, each merge the tree tested
+pr 1 one a.txt
+pr 2 two b.txt
+pr 3 three c.txt
+base=$(ref main)
+fake label 2 queue
+fake label 1 queue
+fake label 3 queue
+q
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/2^1)" = "$base" ] || fail "queue/2 is not main+#2"
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/1^1)" = "$(ref queue/2)" ] || fail "queue/1 is not main+#2+#1"
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/3^1)" = "$(ref queue/1)" ] || fail "queue/3 is not main+#2+#1+#3"
+[ "$(dispatches)" = 12 ] || fail "expected the 4 gates on each of 3 combinations, got $(dispatches)"
+get runs | jq -e --arg b "$base" 'all(.[]; .inputs.base == $b)' >/dev/null || fail "a combination measured against another base"
+ok "three combinations built in label order and dispatched together"
+tested=$(for n in 2 1 3; do tree "queue/$n"; done)
+q  # nothing finished: nothing merges, nothing is dispatched again
+[ "$(merged)" = "" ] && [ "$(dispatches)" = 12 ] || fail "merged or dispatched before the gates finished"
+fake ci
+q
+[ "$(merged)" = "2 1 3 " ] || fail "merged in order '$(merged)', not 2 1 3"
+landed=$(for i in 3 2 1; do tree "main~$((i - 1))"; done)
+[ "$tested" = "$landed" ] || fail "main's merges are not the trees tested"
+[ -z "$(git -C "$FAKE_ORIGIN" for-each-ref refs/heads/queue/)" ] || fail "queue branches left"
+get checks | jq -e '[.[] | select(.name == "queue-tested" and .conclusion == "success")] | length == 3' >/dev/null || fail "queue-tested not on the heads"
+get runs | jq -e --arg b "$base" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == 4' >/dev/null || fail "main's runs not dispatched once, against the old main"
+[ "$(labels 1)" = "" ] || fail "#1 keeps its label"
+ok "merged 2, 1, 3 in order; each merge on main is the tree tested; main's runs asked for once"
+
+# 2. A failing pull request is taken out, and the ones behind it are tested
+# again without it; nothing retried
+pr 4 four fail-proofs
+pr 5 five e.txt
+pr 6 six f.txt
+for n in 4 5 6; do fake label $n queue; done
+q
+fake ci
+q
+[ "$(labels 4)" = "queue-failed" ] || fail "#4 labels: $(labels 4)"
+comments 4 | grep -q 'proofs.yml failure' || fail "#4's comment does not say what failed"
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/5^1)" = "$(ref main)" ] || fail "#5 not rebuilt on main without #4"
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/6^1)" = "$(ref queue/5)" ] || fail "#6 not rebuilt on #5"
+git -C "$FAKE_ORIGIN" cat-file -e queue/6:fail-proofs 2>/dev/null && fail "#4 still in #6's combination"
+fake ci
+q
+[ "$(state 4)" = open ] || fail "#4 merged"
+[ "$(merged)" = "2 1 3 5 6 " ] || fail "after the failure: $(merged)"
+ok "failing #4 out with its run linked; #5 and #6 tested again without it and merged"
+
+# 3. A failure behind a combination still running waits: the one in front
+# may be the cause
+pr 7 seven g.txt
+pr 8 eight fail-os
+fake set hold '["g.txt"]'
+fake label 7 queue
+fake label 8 queue
+q
+fake ci
+q
+[ "$(labels 8)" = queue ] || fail "#8 taken out while #7 still ran"
+fake set hold '[]'
+fake ci
+q
+[ "$(labels 8)" = queue-failed ] && [ "$(state 7)" = merged ] || fail "#7 $(state 7), #8 $(labels 8)"
+ok "a failure is blamed only once everything before it passed"
+
+# 4. A push to a queued pull request: out of its place, the ones behind it
+# rebuilt without its old head, and queued again at the back
+pr 9 nine h.txt
+pr 10 ten i.txt
+pr 11 eleven j.txt
+fake set hold '["h.txt"]'
+for n in 9 10 11; do fake label $n queue; done
+q
+old11=$(ref queue/11)
+git checkout -q ten
+echo more > i2.txt
+git add i2.txt
+git commit -qm more
+git push -q origin ten
+fake sync 10
+q
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/11^1)" = "$(ref queue/9)" ] || fail "#11 not rebuilt on #9 alone"
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/10^1)" = "$(ref queue/11)" ] || fail "#10 not at the back"
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/10^2)" = "$(ref ten)" ] || fail "#10 not with its new head"
+get runs | jq -e --arg s "$old11" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length == 4' >/dev/null || fail "old #11 runs not cancelled"
+comments 10 | grep -q 'queued again, at the back' || fail "#10 not told"
+fake set hold '[]'
+fake ci
+q
+[ "$(merged)" = "2 1 3 5 6 7 9 11 10 " ] || fail "after the push: $(merged)"
+git -C "$FAKE_ORIGIN" cat-file -e main:i2.txt || fail "#10's new head not merged"
+ok "#10 updated while queued: dropped, #11 tested without it, #10 queued again behind and merged with its new head"
+
+# 5. The tree guard: what merges must be the tree tested. A queue branch
+# whose tree is not the merge it claims (pushed by hand) is tested, but never
+# merged: built again from the pull request and tested again
+pr 12 twelve k.txt
+fake label 12 queue
+q
+q12=$(ref queue/12)
+blob=$(echo surprise | git -C "$FAKE_ORIGIN" hash-object -w --stdin)
+t=$( (git -C "$FAKE_ORIGIN" ls-tree "$q12"; printf '100644 blob %s\tsurprise\n' "$blob") | git -C "$FAKE_ORIGIN" mktree)
+forged=$(git -C "$FAKE_ORIGIN" log -1 --format=%B "$q12" | git -C "$FAKE_ORIGIN" commit-tree "$t" -p "$q12^1" -p "$q12^2")
+git -C "$FAKE_ORIGIN" update-ref refs/heads/queue/12 "$forged"
+q  # the forged commit is tested: its runs are asked for
+fake ci
+q  # passed, but it is not the merge of #12: not merged, built again
+[ "$(state 12)" = open ] || fail "the hand-pushed tree was merged"
+q
+fake ci
+q
+[ "$(state 12)" = merged ] || fail "#12 not merged after its branch was built again"
+git -C "$FAKE_ORIGIN" cat-file -e main:surprise 2>/dev/null && fail "the hand-pushed tree reached main"
+get checks | jq -e --arg h "$(ref twelve)" '[.[] | select(.name == "queue-tested" and .head_sha == $h)] | length == 1' >/dev/null || fail "#12 got more than one queue-tested"
+ok "a queue branch whose tree is not its merge is built again, never merged"
+
+pr 13 thirteen l.txt
+fake set tamper_final '[13]'
+fake label 13 queue
+q
+fake ci
+if q; then fail "the driver carried on after main became an untested tree"; fi
+comments 13 | grep -q 'has stopped' || fail "#13 not told the queue stopped"
+[ -n "$(ref queue/stop)" ] || fail "no queue/stop"
+if q; then fail "a later driver ran past queue/stop"; fi
+git push -q origin :queue/stop
+fake set tamper_final '[]'
+git -C "$FAKE_ORIGIN" update-ref refs/heads/main "$(ref main^1)"
+fake set prs "$(get prs | jq '.["13"].state = "closed"')"
+ok "a merge that lands a different tree stops the queue loudly"
+
+# 6. Who may queue: the owner's own branches only; and protection holds
+pr 14 fourteen m.txt m owner other/repo
+pr 15 fifteen n.txt n mallory
+for n in 14 15; do fake label $n queue; done
+q
+comments 14 | grep -q 'fork' || fail "a fork's pull request not refused"
+comments 15 | grep -q 'opened by mallory' || fail "a stranger's pull request not refused"
+[ "$(labels 14)$(labels 15)" = queue-failedqueue-failed ] || fail "fork or stranger still queued"
+[ -z "$(ref queue/14)$(ref queue/15)" ] || fail "a fork's or stranger's head was pushed to a queue branch"
+# without the queue's check, the protected merge refuses
+pr 16 sixteen o.txt
+if gh api -X PUT repos/owner/repo/pulls/16/merge --input - <<<"{\"merge_method\":\"merge\",\"sha\":\"$(ref sixteen)\"}" >/dev/null 2>&1; then
+  fail "merged without queue-tested"
+fi
+ok "forks and other authors refused; protection refuses a merge without queue-tested"
+
+# 7. A conflict is taken out; a workflow change needs QUEUE_TOKEN
+pr 17 seventeen same.txt one
+pr 18 eighteen same.txt two
+pr 19 nineteen .github/workflows/x.yml x
+for n in 17 18 19; do fake label $n queue; done
+q
+comments 18 | grep -q 'does not merge cleanly' || fail "#18's conflict"
+comments 19 | grep -q 'QUEUE_TOKEN' || fail "#19's workflow change without a token"
+[ -n "$(ref queue/17)" ] || fail "#17 not queued"
+fake label 19 queue
+# from here on the queue has a token that may push workflow changes
+export QUEUE_TOKEN=writer
+q
+[ -n "$(ref queue/19)" ] || fail "#19 not queued with a token"
+ok "a conflict and a token-less workflow change are refused; with a token it queues"
+
+# 8. Main moved outside the queue (an admin's merge): everything is built
+# again on it
+fake set hold '["same.txt"]'
+fake ci
+n_before=$(dispatches)
+git checkout -q -B admin origin/main
+git pull -q origin main
+echo admin > admin.txt
+git add admin.txt
+git commit -qm admin
+git push -q origin admin:main
+q
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/17^1)" = "$(ref main)" ] || fail "#17 not rebuilt on the new main"
+[ "$(dispatches)" -gt "$n_before" ] || fail "nothing dispatched again"
+fake set hold '[]'
+fake ci
+q
+[ "$(state 17)" = merged ] && [ "$(state 19)" = merged ] || fail "#17 $(state 17), #19 $(state 19)"
+ok "main moved by someone else: combinations rebuilt on it, then merged"
+
+# 9. A relabel after a fix takes the pull request back, queue-failed goes
+git checkout -q four
+git rm -q fail-proofs
+git commit -qm fix
+git push -q origin four
+fake sync 4
+fake label 4 queue
+q
+[ "$(labels 4)" = queue ] || fail "#4 labels after requeue: $(labels 4)"
+fake ci
+q
+[ "$(state 4)" = merged ] || fail "#4 not merged after its fix"
+ok "fixed and queued again: queue-failed removed, merged"
+
+# 10. Only the queue's own runs count: a run dispatched by hand on a queue
+# branch, with another base, passes nothing
+pr 30 thirty fail-app
+fake set hold '["fail-app"]'
+fake label 30 queue
+q
+fake set actor '"David"'
+gh api -X POST repos/owner/repo/actions/workflows/app.yml/dispatches --input - <<<'{"ref":"queue/30","inputs":{"base":"0000"}}' >/dev/null
+fake set actor '"github-actions[bot]"'
+fake set force "[$(get runs | jq 'map(.id) | max')]"
+fake set hold '[]'
+fake ci
+q
+[ "$(state 30)" = open ] || fail "a run dispatched by hand passed #30"
+fake ci
+q
+[ "$(labels 30)" = queue-failed ] || fail "#30 not taken out by the queue's own run: $(labels 30)"
+ok "a hand-dispatched run on a queue branch counts for nothing; the queue's own run decides"
+
+# 12. A dispatch GitHub answers without the run's id: the queue stops
+# rather than guess which run on the branch is its own
+pr 32 thirtytwo r.txt
+fake set no_run_details true
+fake label 32 queue
+if q; then fail "the queue judged #32 by a run it could not name"; fi
+grep -q 'named no run' "$tmp/driver.log" || fail "no word of the missing run id"
+fake set no_run_details false
+fake ci
+q
+fake ci
+q
+[ "$(state 32)" = merged ] || fail "#32 not merged once dispatches name their runs: $(state 32)"
+ok "a dispatch without a run id stops the queue; it never adopts a run found on the branch"
+
+# 13. A forged queue-runs check, naming a run another workflow dispatched
+# with the wrong base, passes nothing: every run is checked with GitHub
+pr 33 thirtythree fail-os
+fake set hold '["fail-os"]'
+fake label 33 queue
+q
+gh api -X POST repos/owner/repo/actions/workflows/os.yml/dispatches --input - <<<'{"ref":"queue/33","inputs":{"base":"0000"},"return_run_details":true}' >/dev/null
+forged=$(get runs | jq 'map(.id) | max')
+fake set force "[$forged]"
+q33=$(ref queue/33)
+runs=$(get runs | jq -c --arg s "$q33" '[.[] | select(.head_sha == $s and .conclusion != "cancelled")] | group_by(.path) | map({key: (.[0].path | split("/") | last), value: max_by(.id).id}) | from_entries')
+gh api -X POST repos/owner/repo/check-runs --input - >/dev/null <<EOF2
+{"name":"queue-runs","head_sha":"$q33","status":"completed","conclusion":"neutral",
+ "output":{"title":"forged","summary":$(jq -n --arg b "$(git -C "$FAKE_ORIGIN" log -1 --format=%B "$q33" | sed -n 's/^Queue-Base: //p')" --argjson r "$runs" '{base: $b, runs: $r} | tostring')}}
+EOF2
+fake set hold '[]'
+fake ci
+q
+[ "$(state 33)" = open ] || fail "a forged queue-runs record passed #33"
+fake ci
+q
+[ "$(labels 33)" = queue-failed ] || fail "#33 not taken out by the queue's own run: $(labels 33)"
+ok "a forged queue-runs record naming someone else's run passes nothing"
+
+# 11. A proof counts only from app.yml's own successful run on main or the
+# queue's dispatch, of that very tree
+isproven() { (cd "$tmp/driver" && python3 "$proven" "$1" test); }
+[ "$(isproven "$(tree main^1)")" = true ] || fail "a tree the queue tested is not proven"
+git checkout -q -B untested origin/main
+echo u > u.txt
+git add u.txt
+git commit -qm untested
+git push -q origin untested
+u=$(ref untested)
+forge() {
+  local id
+  id=$(fake run "$@")
+  fake artifact "proven-app-$(tree "$u")-test" "$id"
+  [ "$(isproven "$(tree "$u")")" = false ] || fail "proven by a forged artifact: $*"
+}
+forge os.yml main push owner success "$u"
+forge app.yml feature push owner success "$u"
+forge app.yml queue/99 workflow_dispatch owner success "$u"
+forge app.yml main push owner failure "$u"
+forge app.yml main push owner success "$(ref main)"
+id=$(fake run app.yml main push owner success "$u")
+fake artifact "proven-app-$(tree "$u")-test" "$id"
+[ "$(isproven "$(tree "$u")")" = true ] || fail "app.yml's own run on main does not prove its tree"
+ok "proofs from another workflow, branch, dispatcher, failed run or tree are refused"
+
+echo "$pass passed"

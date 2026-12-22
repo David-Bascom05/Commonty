@@ -104,6 +104,137 @@ this budget reads.
 
 The usage alert did not warn: see The alert below.
 
+## What happened on 2026-12-20
+
+A box OS rollout from 0.45 to 0.46, the release that moved boxes'
+addresses from the storage Worker's list into the reach book
+(docs/design/addresses.md). The first box on 0.46 asked old boxes for the
+book (Op::Reach), which 0.45 does not know, and no longer read the
+addresses the old Worker still listed: it knew no way to any box but the
+Cloudflare relay, and every repair check of every stripe went through it.
+
+```
+Durable Object requests   ~300 an hour before; 144,295 from 0.46's first box
+                          in one hour: past the day's 100,000
+Worker requests           97,700 of 100,000 for the day
+down until 00:00 UTC      the users Worker, the controller, storage; unlock
+                          was a few thousand requests from failing too
+```
+
+The controller's floods were fixed with pacing (2026-12-09); the relay had
+no cap at all, and nothing tied a rollout to the reach book being readable.
+Fixed (the `relay-budget` branch):
+
+- A hard relay budget on both sides (Per path caps, below): each box and
+  device counts its own relay frames, a minute's and a day's, before
+  anything is sent; the storage Worker holds every sender and every box's
+  mailbox to theirs, refusing with a Retry-After before any object where it
+  can. A node refused backs off, doubling to 30 minutes; repair treats a
+  frame its budget held back as the box out of reach for that round
+  (silent, never "lost"), so a stripe is never retried through the relay in
+  a loop and nothing is rebuilt because of a refusal.
+- Mixed releases: a box or app reads the addresses an old Worker's list
+  still carries (each box's own signature, as before 0.46; never the relay
+  it names, which no Worker vouched for), takes them into its reach book
+  and hands them on. A new box never publishes its own address to any
+  Worker (David, 2026-12-21): old boxes reach it through the capped relay,
+  slower, never a flood, and all boxes are rolled out together. Kept for
+  the release after the reach book's (0.46) and the one after
+  (docs/design/addresses.md, Migration). A storage Worker
+  that lists no addresses goes out only once every box answers Op::Reach.
+  `core/storage/net/tests/net.rs` runs a rollout with old and new boxes,
+  checks the new box's binding names no address, and counts the relay both
+  ways.
+- The fleet's guard (below): past 60% of the day's Worker or Durable Object
+  requests, every box and app goes quiet and the owners are told.
+
+## Per path caps
+
+Every path that can reach a Durable Object, what holds it to its count, and
+the test that holds it there (`CAPS` in workers/budget/budget.mjs: the
+budget test fails for a source that asks an object and is not named there,
+or not on this page). Counts are a day at 100 members and 40 boxes.
+
+```
+path                                        DO req a day   cap                                       test
+alerts: box reports (on change, heartbeat)       9,600     report timer, one a box a heartbeat       alerts worker.test
+alerts: rollout questions and views                480     a question every 5 min, rollouts only     alerts worker.test
+users: names log read by busy boxes              2,880     LOG_EVERY a box, FRESH_SECS kept          budget test
+storage: roots and ban tables read by the fleet object
+                                                 2,880     ROOTS_EVERY, POLICY_EVERY an isolate      budget test
+mail: hold watch and fallback rounds, per member 1,600     the box's fallback round                  mail worker.test
+mail: messages in, woken and fetched            12,000     an object request a message step          mail worker.test
+mail: names table republished                      576     REPUBLISH_SECS                            budget test
+controller: alarm                                2,880     armed on work, else 5 min; slow mode      scheduling.rs
+controller: box socket reports                   1,440     REPORT_SECONDS, 480 s slow                scheduling.rs
+controller: box reconnects                         960     the agent's socket backoff                scheduling.rs
+controller: box job-take                        28,800     REPORT_SECONDS, on a hint when slow       scheduling.rs
+controller: box network placements                 160     ASK_EVERY                                 budget test
+users: guests ledger read by members' devices      400     READ_EVERY                                budget test
+controller: box owner refresh                      960     owner_checked                             budget test
+app: CI scan with a sync (controller, names log) 1,680     with a sync only; QUIET_EVERY quiet       app sync tests
+feed: wakes for devices away                       125     WAKE_EVERY a device, BOX_WAKES a box      storage worker.test
+feed: fallback sockets, no box reachable            40     a challenge a connect, hibernating        storage worker.test
+app: the fleet's boxes, from the storage Worker    800     LEARN_EVERY                               budget test
+app: relay, away from the boxes                  5,040     the relay budget, below                   relay_budget.rs,
+                                                                                                     storage worker.test,
+                                                                                                     net.rs rollout,
+                                                                                                     budget test
+CI: public jobs                                  1,200     a job's calls                             control tests
+sites: public visits (routes kept a minute)      2,880     routes kept a minute an isolate           budget test
+```
+
+The relay, every frame a Worker request and a Durable Object request (the
+box's mailbox), at most:
+
+```
+who                     a minute   a day   where
+a box (repair, book)          10     200   core/storage/net/src/relay_budget.rs BOX
+a member's device             10     100   relay_budget.rs DEVICE
+any node, fleet quiet          2      30   relay_budget.rs QUIET, urgent frames only
+each sender, Worker           20     600   workers/storage/worker.js RELAY_FROM, in the
+                                           Worker's memory: no object asked to refuse
+each sender, quiet             2      30   RELAY_QUIET_FROM
+each box's mailbox            30   1,000   RELAY_BOX, counted in the object's memory,
+                                           the day written every 10 frames
+each box's mailbox, quiet      5     100   RELAY_QUIET_BOX
+one sender at one box          8     250   RELAY_SHARE: a quarter of the box's minute and day
+members' devices at one box          600   all but RELAY_RESERVED (40%), which is kept for
+                                           the fleet's boxes, this service and the fleet
+                                           owner's devices
+```
+
+No one sender can lock others out of a box: past its share its frames are
+refused and only its own (the mailbox says `x-commonty-spent: sender`).
+The reserve is kept within each minute as well as each day, so `box` (the
+whole box spent) comes only once reserved senders used their part too; the
+Worker then holds that box for members' devices, never for the fleet's
+boxes, itself or the owner's devices, whose frames the mailbox counts.
+
+- Background work (a box's repair, a device's sync) never goes through the
+  relay while the fleet is quiet; what a person waits on, and a box's or
+  device's first ask for the reach book, is urgent.
+- A refusal about this node (its caps at the Worker, the fleet quiet) or a
+  Worker failure stops every relay frame of that node; one about a single
+  box (`x-commonty-spent`, or the box not connected: 502, 504) stops only
+  frames to that box. Either waits the Retry-After, or 30 s doubling, never
+  more than 30 minutes (backoff.rs). A mailbox's refusal is kept in the
+  Worker's memory until it runs out, so a refused flood asks no object. A sender is
+  counted only once it is known (this service, a served account's device,
+  a box of the fleet): a frame signed by a made-up key is refused and never
+  counted, and a full count lets go of the sender heard from longest ago,
+  never of all of them, so no spray of keys resets anyone's count.
+- The worst day: every box and device of the 100-member fleet sending all
+  it may all day (a bad release), 35,200 Worker and object requests, on
+  top of the normal 49,600 and 45,000: 85% and 80% of the limits. The
+  budget test holds it under 90%.
+- What a refusal still costs: a Worker request each (Cloudflare counts a
+  request the Worker refused). Boxes from before the budget (0.45) are held
+  by the Worker's caps for objects, not for Worker requests: a new box
+  reads their addresses so its own traffic to them stays off the relay, and
+  their traffic to it is held by each box's mailbox caps (Mixed releases,
+  above).
+
 ## Per source
 
 Each source, what calls it and how often, at 1 member with 3 boxes and at
@@ -116,7 +247,7 @@ source                                     every              1 member, 3 boxes 
                                                               Worker / DO / rows wr.    Worker / DO / rows read / rows wr.
 alerts: box reports (on change, heartbeat) 540 s              480 / 720 / 720           6,400 / 9,600 / 70,400 / 9,600
 alerts: rollout questions and views        60 min a week      5 / 36 / 5                69 / 480 / 2,057 / 69
-alerts: hourly usage check                 1 h                24 / 0 / 0                24 / 0 / 0 / 0
+alerts: usage check (brake, quiet mode)    15 min             96 / 0 / 0                96 / 0 / 0 / 0
 unlock: box check-in (KV 3 reads)          1 h                72 / 0 / 0                960 / 0 / 0 / 0
 users: names log read by busy boxes        300 s              432 / 432 / 0             5,760 / 2,880 / 0 / 0
 storage: roots and ban tables              60 s / 120 s       1,080 / 2,880 / 0         1,080 / 2,880 / 0 / 0
@@ -200,7 +331,9 @@ app: relay, away from home    a request per frame   target 2,000 a day at 100 me
 
 The relay is a design question for David: every storage request a device
 makes away from home is a Worker request and a Durable Object request. A
-Photos library browsed from a phone on mobile data is thousands a day.
+Photos library browsed from a phone on mobile data is thousands a day. Since
+2026-12-20 it is capped (Per path caps): a device away with no box relay to
+go through gets 100 frames a day and then waits for midnight.
 
 ## The rules
 
@@ -244,7 +377,8 @@ within 2 minutes; a box down is mailed after 20 minutes.
 ## The alert
 
 The alerts Worker reads the day's usage from the GraphQL Analytics API every
-hour (`checkUsage`, a cron trigger at :07) and mails the owners once a day for
+15 minutes (`checkUsage`, a cron trigger at :07, :22, :37 and :52; hourly
+until 2026-12-20, when an hour was all the relay needed) and mails the owners once a day for
 each limit past 50%, and, from 02:00 UTC, once for each limit on pace to run
 out before midnight (its share over the share of the day gone).
 
@@ -265,7 +399,9 @@ and `ACCOUNT_ID`.
 puts the brake on when any counter (Worker or object requests, GB-s, rows
 read or written, KV reads or writes) passes 70% of its daily limit: it
 writes `slow` (when slow mode ends, the next 00:00 UTC) into the controller's
-routes KV namespace (the alerts Worker's `CONTROL` binding), once a day. The
+routes KV namespace (the alerts Worker's `CONTROL` binding, which `commonty
+alerts deploy` binds to the namespace titled `commonty-controller-routes`),
+once a day. The
 controller's five-minute watchdog reads it (288 KV reads a day) and hands it
 to the object on its internal path; the object keeps it in memory and one
 row. Until midnight:
@@ -277,3 +413,32 @@ row. Until midnight:
 - the routes snapshot is written only when trust is taken away;
 - nothing optional is written: no hourly clock or demand windows, no
   collection, and a busy alarm comes back in 120 s, not 30 s.
+
+## The fleet's guard
+
+"Boxes and apps switch to their quietest mode" (2026-12-20). The brake
+above goes on sooner for the requests every Worker shares: past 60% of the
+day's Worker requests or Durable Object requests (`USAGE_QUIET`, 70% for
+the other counters as before), and with it the alerts Worker writes
+`quiet` (the next 00:00 UTC) beside `slow` in the same KV namespace. Until
+midnight:
+
+- the storage Worker, which binds that namespace as `CONTROL` and reads
+  `quiet` once every five minutes an isolate, refuses relay frames that are
+  not urgent before reading them, lets urgent ones through at the quiet
+  caps, and says `x-commonty-budget: quiet <until>` on every relay and
+  storage answer;
+- boxes and apps hear it there (a relay answer, the hourly boxes list, any
+  storage call): the relay carries urgent frames only, at 2 a minute and 30
+  a day; a box's repair rounds wait six times as long (at least 30
+  minutes); an app's clock sync waits three hours (`QUIET_EVERY`);
+- the controller is slow (The brake);
+- the owners get one mail that day, "quiet mode on", with the counters
+  past it.
+
+Unlock is never starved: it reads no quiet word, has no Durable Object and
+spends Worker requests only (an hourly check-in a box, 2,400 a day at 100
+boxes). Past 60% everything else goes quiet, so what is left of the day,
+40,000 Worker requests, is unlock's reserve: the budget test holds it at
+ten times unlock's day at 250 members, and the worst relay day above leaves
+it untouched.

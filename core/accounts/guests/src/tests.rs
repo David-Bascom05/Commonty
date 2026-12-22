@@ -79,15 +79,17 @@ fn a_guest_joins_by_link_once() {
 }
 
 #[test]
-fn links_expire_and_are_capped() {
+fn links_expire_and_are_not_capped() {
     let mut s = Guests::default();
     invite(&mut s, 1, "game:a", 100, 1).unwrap();
     assert_eq!(accept(&mut s, 50, 100, 1 + INVITE_LIFE), Err(Refused::Expired));
-    for t in 0..MAX_OPEN_INVITES as u8 - 1 {
+    for t in 0..60u8 {
         invite(&mut s, 1, "game:a", 120 + t, 2).unwrap();
     }
-    assert_eq!(invite(&mut s, 1, "game:a", 200, 2), Err(Refused::TooManyInvites));
     assert_eq!(invite(&mut s, 2, "game:b", 100, 2), Err(Refused::TokenInUse));
+    // a link run out is dropped, not kept
+    tidy(&mut s, &F, 1 + INVITE_LIFE);
+    assert!(!s.invites.iter().any(|i| i.token == lock(100)) && s.invites.len() == 60);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 /* Games: the old Games page's look (a library of covers, the ribbon) in the
-   kit's palette. The ribbon's numbers are David's: 460 px high, a 450 px
+   kit's palette. A cover is the game's name on a colour of the palette (by
+   its id) until the picture fades in over it. The ribbon's numbers are David's: 460 px high, a 450 px
    cover standing proud of it, the fields scrolling inside with a fade,
    the description three lines, Start at the far right */
 
@@ -21,22 +22,32 @@
 .ggrid .tile { display: block; width: 100%; padding: 0; border: 0; text-align: left; cursor: pointer; border-radius: var(--r-md);
   overflow: hidden; background: var(--paper); box-shadow: var(--shadow-card); transition: transform .15s, box-shadow .15s; }
 .ggrid .tile:hover, .ggrid .tile:focus-visible { transform: translateY(-3px); box-shadow: var(--shadow-pop); }
-.games-page .cover { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; background: linear-gradient(160deg, var(--navy-2), var(--green)); }
-.games-page .cover.blank { display: grid; place-items: center; padding: 14px; color: #fff; font-weight: 700; font-size: 15px; text-align: center; }
+.games-page .cover { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; padding: 14px;
+  background: var(--navy-2); color: #fff; font-weight: 700; font-size: 15px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
+.games-page .cover[data-hue="1"] { background: var(--navy); }
+.games-page .cover[data-hue="2"] { background: var(--green); }
+.games-page .cover[data-hue="3"] { background: var(--green-dark); }
+.games-page .cover[data-hue="4"] { background: var(--navy-deep); }
+.games-page .cover[data-hue="5"] { background: var(--warn-ink); }
+.games-page .cover[data-hue="6"] { background: var(--wait-ink); }
+.games-page .cover[data-hue="7"] { background: var(--del-ink); }
+.games-page .cover::before { content: attr(data-name); }
+.games-page .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
+.games-page .cover img.in { opacity: 1; }
+.games-page .cover img.now { transition: none; }
 .ggrid .t { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 10px 10px; font-size: 13px; font-weight: 600; }
 .ggrid .t .n { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ggrid .t .tag { flex: none; margin-left: 0; }
 .games-page .tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: var(--r-sm); background: var(--panel);
   color: var(--ink-4); font-size: 11px; font-weight: 600; vertical-align: 1px; }
-@media (prefers-reduced-motion: reduce) { .ggrid .tile { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ggrid .tile, .games-page .cover img { transition: none; } }
 
 /* My servers */
 .games-page .servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s4); }
 .games-page .server { display: flex; gap: 14px; padding: 14px; border: 0; text-align: left; cursor: pointer; background: var(--paper);
   border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
 .games-page .server:hover { box-shadow: var(--shadow-pop); }
-.games-page .server .cover { width: 64px; height: 96px; flex: none; border-radius: var(--r-sm); }
-.games-page .server .cover.blank { font-size: 10px; padding: 4px; }
+.games-page .server .cover { width: 64px; height: 96px; flex: none; border-radius: var(--r-sm); font-size: 10px; padding: 4px; }
 .games-page .server .who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .games-page .server .name { font-weight: 700; font-size: 16px; }
 .games-page .server .game { font-size: 13.5px; color: var(--ink-4); }
@@ -60,7 +71,7 @@
   max-width: 1400px; margin: 0 auto; padding: 32px 56px; height: 460px; }
 .games-page .cover.big { width: 450px; margin-block: -108px; border-radius: var(--r-md);
   box-shadow: 0 24px 60px -12px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .06); }
-.games-page .cover.big.blank { font-size: 30px; padding: 24px; }
+.games-page .cover.big { font-size: 30px; padding: 24px; }
 .games-page .open .body { min-width: 0; height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .games-page .open h2 { font-size: 32px; margin: 0 0 8px; letter-spacing: -.02em; }
 .games-page .open .desc { color: var(--ink-4); font-size: 15px; margin: 0 0 16px; max-width: 70ch; max-height: 4.5em; overflow: auto; padding-right: 8px; }
@@ -110,8 +121,8 @@
 .gsection { background: var(--paper); border-radius: var(--r-lg); box-shadow: var(--shadow-card); padding: 20px 24px; }
 .gsection .fields { max-width: 640px; }
 .games-page .plist { list-style: none; margin: 0; padding: 0; }
-.games-page .plist li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
-.games-page .plist li > span:first-child { flex: 1; }
+.games-page .plist li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); }
+.games-page .plist li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .games-page .plist .kind { color: var(--ink-5); font-size: 13px; }
 .games-page .check { display: flex; gap: 8px; align-items: center; margin: 16px 0; font-size: 14px; }
 .games-page .invite-link { margin-top: 12px; }
@@ -120,3 +131,7 @@
 .games-page .cmdline { display: flex; gap: 8px; align-items: center; margin-top: 8px; font-family: var(--mono); }
 .games-page .cmdline input { font-family: var(--mono); }
 @media (max-width: 720px) { .spanel { grid-template-columns: 1fr; } .spanel .cover { width: 160px; } }
+.games-page .check input.mins { width: 84px; flex: none; }
+.games-page .secrets .copy input { width: 260px; }
+.games-page .restart { padding: 10px 14px; background: var(--panel); border-radius: var(--r-sm); }
+.games-page .plist .confirm { margin-top: 0; }

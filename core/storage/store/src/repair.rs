@@ -333,8 +333,10 @@ pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 // A cheap sign that a sibling holds a piece: its header, checked against the
 // signed fingerprint. A box answering "yes" proves nothing; this costs a few
 // kilobytes, and the Worker's spot checks cover the data behind it.
-// Some(whether the box holds the piece whole at its header), or None when
-// the box did not answer: a missing piece is NotFound, anything else unknown
+// Some(whether the box holds the piece whole at its header: its bytes against
+// the signed fingerprint, or its own word that it holds none), or None for
+// anything else (no answer, a forged or unreadable one, the relay's budget):
+// such a holder is silent, not lost, until its silence is long enough
 fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool> {
     let Some(fp) = st.fingerprints.get(piece as usize) else {
         return Some(false);
@@ -345,23 +347,16 @@ fn header_state(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<bool>
             Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
             Err(_) => false,
         }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+        // only the store's own word that it holds no such piece; a forged or
+        // unreadable answer, a transport error or any other kind may come from
+        // the path, so it is silence and follows the silence deadline
+        Err(e) if crate::boxes::says_absent(&e) => Some(false),
         Err(_) => None,
     }
 }
 
 fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
-    let Some(fp) = st.fingerprints.get(piece as usize) else {
-        return false;
-    };
-    let size = piece::header_size_for(st.piece_len) as u64;
-    let Ok(bytes) = store.get_range(&piece_name(&st.bundle, st.k, st.m, piece), 0, size) else {
-        return false;
-    };
-    match piece::parse_header(&bytes, fp) {
-        Ok(h) => h.len == st.piece_len && h.index == piece && h.bundle == st.bundle,
-        Err(_) => false,
-    }
+    header_state(store, st, piece) == Some(true)
 }
 
 // a place for each piece, no place used twice (augmenting paths; n is small)
@@ -502,6 +497,90 @@ pub struct Helpers<'a> {
     pub now: u64,
     // which of the box's own pieces this round reads in full
     pub full: FullCheck,
+    // how long each holder has not served its piece
+    pub quiet: &'a Quiet,
+}
+
+// When each holder (place, piece) first failed to serve its piece. A box that
+// stays up and answers everything else but never that one piece is silent for
+// that piece alone, and the piece is rebuilt once that silence passes the
+// deadline. Kept on disk, so a restart does not start the clocks again.
+pub struct Quiet {
+    file: Option<(std::path::PathBuf, String)>,
+    scale: u64,
+    // holder -> (first unanswered, last unanswered), in the caller's clock
+    since: Mutex<BTreeMap<String, (u64, u64)>>,
+    dirty: std::sync::atomic::AtomicBool,
+}
+
+// a holder not asked about for this long has gone (rebuilt elsewhere, or its
+// stripe deleted): its clock is dropped
+const QUIET_FORGOTTEN: u64 = 4 * WEEK;
+const QUIET_MAX_FILE: u64 = 16 << 20;
+
+impl Default for Quiet {
+    fn default() -> Self {
+        Quiet::new(None, 1)
+    }
+}
+
+impl Quiet {
+    fn new(file: Option<(std::path::PathBuf, String)>, scale: u64) -> Quiet {
+        Quiet { file, scale: scale.max(1), since: Mutex::new(BTreeMap::new()), dirty: false.into() }
+    }
+
+    // the clocks kept in `dir`/`name`; an unreadable file starts them again
+    pub fn open(dir: &std::path::Path, name: &str, scale: u64) -> Quiet {
+        use std::io::Read;
+        let q = Quiet::new(Some((dir.to_path_buf(), name.to_string())), scale);
+        let mut bytes = Vec::new();
+        let read = std::fs::File::open(dir.join(name))
+            .and_then(|f| f.take(QUIET_MAX_FILE + 1).read_to_end(&mut bytes));
+        if read.is_ok() && bytes.len() as u64 <= QUIET_MAX_FILE {
+            if let Ok(m) = serde_json::from_slice::<BTreeMap<String, (u64, u64)>>(&bytes) {
+                *q.since.lock().unwrap_or_else(|e| e.into_inner()) = m;
+            }
+        }
+        q
+    }
+
+    fn key(owner: &[u8], place: u64, st: &Stripe, piece: u32) -> String {
+        format!("{}/{}/{}/{piece}", hex(owner), place, stripe_name(&st.bundle, st.k, st.m))
+    }
+
+    // the holder did not serve its piece now: how long it has not, counted
+    // from the first time
+    fn unanswered(&self, key: String, now: u64) -> u64 {
+        let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        let e = m.entry(key).or_insert((now, now));
+        e.1 = now.max(e.1);
+        self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        now.saturating_sub(e.0).saturating_mul(self.scale)
+    }
+
+    // the holder answered for its piece (it serves it, or said it is gone)
+    fn answered(&self, key: &str) {
+        let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        if m.remove(key).is_some() {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    // writes the clocks down if they changed
+    pub fn save(&self, now: u64) -> std::io::Result<()> {
+        let Some((dir, name)) = &self.file else { return Ok(()) };
+        if !self.dirty.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        let bytes = {
+            let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+            m.retain(|_, (_, last)| now.saturating_sub(*last).saturating_mul(self.scale) < QUIET_FORGOTTEN);
+            serde_json::to_vec(&*m).map_err(std::io::Error::other)?
+        };
+        crate::boxes::atomic_write(dir, name, &bytes, None).inspect_err(|_| {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        })
+    }
 }
 
 // A box reads each of its own pieces in full once every `every` seconds, each
@@ -710,7 +789,7 @@ fn run_box_names(
     fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
     h: &Helpers, names: &[String],
 ) -> Report {
-    let (arbiter, now) = (h.arbiter, h.now);
+    let (arbiter, now, quiet) = (h.arbiter, h.now, h.quiet);
     let mut report = Report::default();
     let Some(mine) = fleet.stores[me].clone() else {
         return report;
@@ -832,14 +911,19 @@ fn run_box_names(
                     } else {
                         header_state(s.as_ref(), &st, h.piece as u32)
                     };
+                    // a box that answers for everything but this piece is
+                    // silent for this piece: its own clock, which the box
+                    // being up does not stop
+                    let key = Quiet::key(&owner.owner, h.place, &st, h.piece as u32);
+                    let silent_for = match present {
+                        Some(true) => { quiet.answered(&key); 0 }
+                        Some(false) => { quiet.answered(&key); LOST }
+                        None => silence(h.place).max(quiet.unanswered(key, now)),
+                    };
                     Seen {
                         holder: *h,
                         alive: present == Some(true),
-                        silent_for: match present {
-                            Some(true) => 0,
-                            Some(false) => LOST,
-                            None => silence(h.place),
-                        },
+                        silent_for,
                     }
                 }
                 None => Seen {
@@ -1056,7 +1140,82 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen]) -> Option<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{distinct_places, Lease, Throttle};
+    use super::{distinct_places, header_state, Lease, Throttle};
+
+    // only a store's own word that a piece is absent, or bytes that fail their
+    // fingerprint, count as lost; anything else, a forged answer among them,
+    // is silence
+    #[test]
+    fn only_the_boxs_own_word_or_bad_bytes_make_a_piece_lost() {
+        use crate::boxes::{absent, PieceStore};
+        use std::io::{Error, ErrorKind};
+        struct Answers(fn() -> Error);
+        impl PieceStore for Answers {
+            fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
+            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Err((self.0)()) }
+            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Err((self.0)()) }
+            fn exists(&self, _: &str) -> std::io::Result<bool> { Ok(false) }
+            fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+            fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn free(&self) -> std::io::Result<u64> { Ok(0) }
+        }
+        let st = crate::stripe::Stripe {
+            bundle: [1; 32], k: 2, m: 1, piece_len: 100, len: 200,
+            fingerprints: vec![[0; 32]; 3], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
+        };
+        // the box's word, and a local disk's
+        assert_eq!(header_state(&Answers(|| absent("p")), &st, 0), Some(false));
+        assert_eq!(header_state(&Answers(|| Error::from_raw_os_error(2)), &st, 0), Some(false));
+        // a NotFound the path made up (an address, a forged reply), a forged
+        // or unreadable answer, refusals, failures, timeouts: silence
+        let silent: [fn() -> Error; 8] = [
+            || Error::new(ErrorKind::NotFound, "no such address"),
+            || Error::new(ErrorKind::InvalidData, "an answer not the box's own"),
+            || Error::new(ErrorKind::PermissionDenied, "refused"),
+            || Error::new(ErrorKind::InvalidInput, "bad"),
+            || Error::other("failed"),
+            || Error::from(ErrorKind::TimedOut),
+            || Error::from(ErrorKind::WouldBlock),
+            || Error::from(ErrorKind::ConnectionRefused),
+        ];
+        for e in silent {
+            assert_eq!(header_state(&Answers(e), &st, 0), None, "{}", e());
+        }
+        // bytes the box really holds that fail their fingerprint: lost
+        struct Corrupt;
+        impl PieceStore for Corrupt {
+            fn put(&self, _: &str, _: &[u8]) -> std::io::Result<()> { Ok(()) }
+            fn get(&self, _: &str) -> std::io::Result<Vec<u8>> { Ok(vec![7; 64]) }
+            fn get_range(&self, _: &str, _: u64, _: u64) -> std::io::Result<Vec<u8>> { Ok(vec![7; 64]) }
+            fn exists(&self, _: &str) -> std::io::Result<bool> { Ok(true) }
+            fn delete(&self, _: &str) -> std::io::Result<()> { Ok(()) }
+            fn list(&self, _: &str) -> std::io::Result<Vec<String>> { Ok(vec![]) }
+            fn free(&self) -> std::io::Result<u64> { Ok(0) }
+        }
+        assert_eq!(header_state(&Corrupt, &st, 0), Some(false));
+    }
+
+    // a holder that stays silent is rebuilt once its silence passes the
+    // relaxed deadline, never sooner
+    #[test]
+    fn a_holder_silent_past_the_deadline_is_rebuilt() {
+        use commonty_storage_core::durable::Holder;
+        use commonty_storage_core::repair::{plan, Report, RELAXED_AFTER};
+        let places: Vec<commonty_storage_core::place::Place> = (1..=4u64)
+            .map(|id| commonty_storage_core::place::Place { id, home: id, region: id, box_id: id, free: 1 << 30, up: true })
+            .collect();
+        let seen = |silent: u64| -> Vec<Report> {
+            vec![
+                Report { holder: Holder { piece: 0, place: 1, gen: 0 }, alive: true, silent_for: 0 },
+                Report { holder: Holder { piece: 1, place: 2, gen: 0 }, alive: true, silent_for: 0 },
+                Report { holder: Holder { piece: 2, place: 3, gen: 0 }, alive: false, silent_for: silent },
+            ]
+        };
+        let soon = plan(2, 1, &seen(60), &places, 1000, &[]).unwrap();
+        assert!(soon.tasks.is_empty(), "rebuilt while only briefly silent");
+        let late = plan(2, 1, &seen(RELAXED_AFTER + 1), &places, 1000, &[]).unwrap();
+        assert!(!late.tasks.is_empty(), "never rebuilt however long it stays silent");
+    }
 
     fn rebuild(n: u8) -> Lease {
         Lease {

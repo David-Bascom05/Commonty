@@ -35,7 +35,9 @@ class Workflows(unittest.TestCase):
         reached = []
         for path in sorted(WORKFLOWS.glob("*.yml")):
             text = path.read_text()
-            self.assertNotIn("pull_request_target", text, path.name)
+            # used, not named in a comment (queue.yml says why it does not)
+            code = "\n".join(l.split("#", 1)[0] for l in text.splitlines())
+            self.assertNotIn("pull_request_target", code, path.name)
             for job, body in jobs(text).items():
                 if "kvm" not in body.split("runs-on:", 1)[-1].split("\n", 1)[0]:
                     continue
