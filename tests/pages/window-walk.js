@@ -23,6 +23,8 @@ srv.listen(0, async () => {
         if (a.do==='search') return { hits: [{ id:'a', title:'Welcome', section:'private', snippet:'…hello…' }] };
         if (a.do==='db_read') return { title:'Costs', icon:'', columns:[{id:'name',name:'Name',type:'text'},{id:'dt',name:'Due',type:'date'},{id:'c1',name:'Cost',type:'number'},{id:'c2',name:'Double',type:'formula'},{id:'s',name:'Status',type:'select',options:['todo','done']}], groups: a.group ? [{key:'todo',rows:['r1']},{key:'done',rows:['r2']}] : [], rows:[{id:'r1',cells:{name:'Tiles',c1:300,c2:600,dt:{date:Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),5)}}},{id:'r2',cells:{name:'Paint',c1:40,c2:80}}] };
         if (a.do==='comment_list') return { threads: [{ id:'t1', block:null, resolved:false, replies:[{ device:'abcd', at: 1700000000000, text:'Looks good', mine:false }] }] };
+        if (a.do==='history') return { versions: [{ peer: 1, counter: 5, at: 1700000100, count: 3 }, { peer: 1, counter: 1, at: 1700000000, count: 1 }] };
+        if (a.do==='history_view') return { blocks: [{ id:'x', type:'h1', text:'Old title' }] };
         if (a.do==='export') return { name:'Welcome.md', text:'# Welcome\n' };
         return {}; }
       return {}; } }, event: { listen: async () => () => {} } };
@@ -70,6 +72,9 @@ srv.listen(0, async () => {
   await pg.click('.tail'); await pg.keyboard.type('/file'); await pg.keyboard.press('Enter'); await pg.waitForSelector('.c-popup .fcard');
   await pg.click('.c-popup .fcard'); await pg.waitForSelector('.filecard .fcard:has-text("plan.pdf")');
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'a' }); }); await pg.waitForSelector('.blk');
+  await pg.click('text=History'); await pg.waitForSelector('.hitem'); await pg.click('.hitem >> nth=1'); await pg.waitForSelector('.hblock');
+  if (!(await pg.locator('.hblock:has-text("Old title")').count())) { console.log('FAIL history'); process.exitCode = 1; }
+  await pg.keyboard.press('Escape');
   const dl = pg.waitForEvent('download'); await pg.click('text=Export'); const d = await dl;
   if (d.suggestedFilename() !== 'Welcome.md') { console.log('FAIL export', d.suggestedFilename()); process.exitCode = 1; }
   await pg.click('text=Delete'); if (!(await pg.locator('.c-popup').count())) { console.log('FAIL delete popup'); process.exitCode = 1; }

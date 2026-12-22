@@ -2,6 +2,10 @@
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect :: pub changes: u32
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect :: pub peers: Vec<u64>
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Version
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Version :: pub at: i64
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Version :: pub counter: i32
+crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Version :: pub peer: u64
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub children: Vec<Block>
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub id: String
@@ -31,10 +35,12 @@ crate: impl Doc :: pub fn add_row(&mut self, row: &str, index: usize) -> Result<
 crate: impl Doc :: pub fn block_census(&self) -> (usize, usize)
 crate: impl Doc :: pub fn block_count(&self) -> usize
 crate: impl Doc :: pub fn blocks(&self) -> Vec<Block>
+crate: impl Doc :: pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error>
 crate: impl Doc :: pub fn delete_block(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_page(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_row(&mut self, row: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn entries(&self, map: &str) -> BTreeMap<String, serde_json::Value>
+crate: impl Doc :: pub fn history(&self) -> Result<Vec<Version>, Error>
 crate: impl Doc :: pub fn id(&self) -> DocId
 crate: impl Doc :: pub fn import(&mut self, bytes: &[u8]) -> Result<(), Error>
 crate: impl Doc :: pub fn json(&self) -> serde_json::Value

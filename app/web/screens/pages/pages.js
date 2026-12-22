@@ -372,6 +372,33 @@ function iconPicker(page, current) {
   return field;
 }
 
+// the page's past: when it changed, how it looked then, and putting it back
+async function historyPopup(page) {
+  try { await flush(); } catch { /* shown by flush */ }
+  let h;
+  try { h = await ask({ do: "history", page }); } catch (e) { fail(e); return; }
+  const preview = el("div", { className: "hpreview" }, el("div", { className: "empty", text: "Pick a time to see the page then" }));
+  const list = el("div", { className: "hlist" });
+  let chosen = null;
+  const restore = el("button", { type: "button", className: "c-btn primary", text: "Put the page back to this", disabled: true, onclick: async () => {
+    try { await ask({ do: "history_restore", page, peer: chosen.peer, counter: chosen.counter }); p.close(); go("pages", { page }); } catch (e) { fail(e); }
+  } });
+  list.replaceChildren(...(h.versions.length ? h.versions.map((v, i) => el("button", { type: "button", className: "hitem", ariaPressed: "false",
+    onclick: async (ev) => {
+      try {
+        const r = await ask({ do: "history_view", page, peer: v.peer, counter: v.counter });
+        chosen = v;
+        restore.disabled = false;
+        for (const b of list.children) b.ariaPressed = "false";
+        ev.currentTarget.ariaPressed = "true";
+        preview.replaceChildren(...(r.blocks.length ? r.blocks.map((b) => el("p", { className: `hblock ${b.type}`, text: b.type === "divider" ? "———" : (b.text || " ") })) : [el("div", { className: "empty", text: "The page was empty" })]));
+      } catch (e) { fail(e); }
+    } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
+    : [el("div", { className: "empty", text: "No history yet" })]));
+  const p = popup({ title: "Page history", className: "wide", body: el("div", { className: "hwrap" }, list, preview),
+    foot: [el("button", { type: "button", className: "c-btn quiet", text: "Close", onclick: () => p.close() }), restore] });
+}
+
 // the page's comment threads, in a panel beside the page
 async function commentsPanel(page) {
   document.querySelector(".cpanel")?.remove();
@@ -754,6 +781,7 @@ function pageView(page, data, spaces) {
     el("div", { className: "crumbs" }, el("span", { text: where }),
       el("span", { className: "crumb-acts" },
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
+        el("button", { type: "button", className: "plain-btn", onclick: () => historyPopup(page) }, icon("clock", 14), "History"),
         el("button", { type: "button", className: "plain-btn", onclick: () => commentsPanel(page) }, icon("reply", 14), "Comments"),
         el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
         el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),

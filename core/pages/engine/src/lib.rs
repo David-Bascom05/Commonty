@@ -91,6 +91,15 @@ pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error> {
     Ok(Inspect { peers, changes: m.change_num })
 }
 
+/// One change made to a document, by whom and when: a place in its history
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    pub peer: u64,
+    pub counter: i32,
+    // seconds since 1970, as the device that made it said
+    pub at: i64,
+}
+
 pub struct Doc {
     doc: LoroDoc,
     id: DocId,
@@ -113,6 +122,8 @@ fn new_loro(peer: u64) -> Result<LoroDoc, Error> {
     }
     d.config_text_style(styles);
     d.set_record_timestamp(true);
+    // every commit a change of its own, so history has a place for each edit
+    d.set_change_merge_interval(-1);
     Ok(d)
 }
 
@@ -241,6 +252,29 @@ impl Doc {
     }
 
     // undo and redo take back only this device's own edits
+    /// Every change the document has, newest first
+    pub fn history(&self) -> Result<Vec<Version>, Error> {
+        self.commit();
+        let tips: Vec<loro::ID> = self.doc.oplog_frontiers().iter().collect();
+        let mut out = vec![];
+        self.doc
+            .travel_change_ancestors(&tips, &mut |c| {
+                out.push(Version { peer: c.id.peer, counter: c.id.counter + c.len as i32 - 1, at: c.timestamp });
+                std::ops::ControlFlow::Continue(())
+            })
+            .map_err(corrupt)?;
+        out.sort_by(|a, b| b.at.cmp(&a.at).then(b.counter.cmp(&a.counter)));
+        Ok(out)
+    }
+
+    /// The page's blocks as they were after `v`
+    pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error> {
+        self.commit();
+        let past = self.doc.fork_at(&loro::Frontiers::from(loro::ID::new(v.peer, v.counter))).map_err(corrupt)?;
+        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, undo: None, waiting: false };
+        Ok(d.blocks())
+    }
+
     pub fn undo(&mut self) -> Result<bool, Error> {
         self.commit();
         self.undo_manager().undo().map_err(corrupt)

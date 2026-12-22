@@ -341,6 +341,9 @@ impl Pages {
             Some("edit") => self.edit(action),
             Some("export") => self.export(action),
             Some("import") => self.import(action),
+            Some("history") => self.history(action),
+            Some("history_view") => self.history_view(action, false),
+            Some("history_restore") => self.history_view(action, true),
             Some("import_folder") => self.import_folder(action),
             Some("import_enex") => self.import_enex(action),
             Some("duplicate") => self.duplicate(action),
@@ -552,6 +555,53 @@ impl Pages {
         }
         self.touched.push(id);
         Ok(json!({ "id": page }))
+    }
+
+    /// A page's past: where it can be looked at, newest first, edits made
+    /// within five minutes of each other by one device counted as one
+    fn history(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?.to_string();
+        let all = self.page_doc(&page)?.history().map_err(err)?;
+        let mut out: Vec<Value> = vec![];
+        let mut last: Option<(u64, i64)> = None;
+        for v in all.iter() {
+            let same = last.is_some_and(|(peer, at)| peer == v.peer && (at - v.at).abs() <= 300);
+            if same {
+                if let Some(g) = out.last_mut() { g["count"] = json!(g["count"].as_u64().unwrap_or(1) + 1); }
+            } else {
+                out.push(json!({ "peer": v.peer, "counter": v.counter, "at": v.at, "count": 1 }));
+            }
+            last = Some((v.peer, v.at));
+        }
+        Ok(json!({ "versions": out.into_iter().take(200).collect::<Vec<_>>() }))
+    }
+
+    /// A page as it was at a place in its history; with `restore`, the page
+    /// made like that again (as new edits, so what was undone stays in history)
+    fn history_view(&mut self, a: &Value, restore: bool) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?.to_string();
+        let v = commonty_pages_engine::Version {
+            peer: a["peer"].as_u64().ok_or("no peer")?,
+            counter: a["counter"].as_i64().and_then(|c| i32::try_from(c).ok()).ok_or("no place")?,
+            at: 0,
+        };
+        let d = self.page_doc(&page)?;
+        if !d.history().map_err(err)?.iter().any(|h| h.peer == v.peer && h.counter == v.counter) { return Err("not a place in this page's history".into()); }
+        let old: Vec<Value> = d.blocks_at(&v).map_err(err)?.iter().map(block_json).collect();
+        if !restore { return Ok(json!({ "blocks": old })); }
+        let now: Vec<String> = d.blocks().iter().map(|b| b.id.clone()).collect();
+        for b in now { d.delete_block(&b).map_err(err)?; }
+        for b in &old {
+            let kind = b["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
+            let bid = d.add_block(None, usize::MAX, kind).map_err(err)?;
+            d.splice(&bid, 0, 0, b["text"].as_str().unwrap_or_default()).map_err(err)?;
+            if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
+            for k in ["name", "namespace"] { if let Some(x) = b[k].as_str() { d.set_block_prop(&bid, k, &json!(x)).map_err(err)?; } }
+        }
+        self.touched.push(unhex(&page).ok_or("not a page")?);
+        // the window's block ids no longer mean anything here
+        self.alias.retain(|(p, _), _| *p != unhex(&page).unwrap_or_default());
+        Ok(json!({ "ok": true }))
     }
 
     /// A copy of a page beside it (a template is a page that is copied)
@@ -1213,6 +1263,36 @@ mod tests {
         let two = kids.iter().find(|n| n["title"] == "Two").unwrap();
         assert_eq!(p.handle(&json!({ "do": "read", "page": two["id"] })).unwrap()["blocks"][0]["type"], "bullet");
         assert!(p.handle(&json!({ "do": "import_enex", "xml": "nothing" })).is_err());
+    }
+
+    #[test]
+    fn a_page_can_be_seen_as_it_was_and_put_back() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "draft" }]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "draft, then final" }, { "do": "add_block", "after": b, "new": "n", "type": "bullet" }, { "do": "set_text", "block": "n", "text": "extra" }]));
+        let h = p.handle(&json!({ "do": "history", "page": page })).unwrap();
+        let versions = h["versions"].as_array().unwrap();
+        assert!(!versions.is_empty() && versions.len() <= 200);
+        // everything made within five minutes by this device is one group, whose newest place is now
+        assert_eq!(versions.len(), 1);
+        assert!(versions[0]["count"].as_u64().unwrap() >= 3);
+        let now = p.handle(&json!({ "do": "history_view", "page": page, "peer": versions[0]["peer"], "counter": versions[0]["counter"] })).unwrap();
+        assert_eq!(now["blocks"].as_array().unwrap().len(), 2);
+        // the very first place: from the raw history, the oldest change
+        let doc_old = { let d = p.page_doc(&page).unwrap(); d.history().unwrap().into_iter().last().unwrap() };
+        let old = p.handle(&json!({ "do": "history_view", "page": page, "peer": doc_old.peer, "counter": doc_old.counter })).unwrap();
+        assert!(old["blocks"].as_array().unwrap().len() <= 1);
+        // putting the page back to then, and the page now holds what it held
+        p.handle(&json!({ "do": "history_restore", "page": page, "peer": doc_old.peer, "counter": doc_old.counter })).unwrap();
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!(r["blocks"].as_array().unwrap().len(), old["blocks"].as_array().unwrap().len());
+        // and that was an edit like any other: the later page is still in history
+        let h2 = p.handle(&json!({ "do": "history", "page": page })).unwrap();
+        assert!(h2["versions"].as_array().unwrap().iter().map(|v| v["count"].as_u64().unwrap()).sum::<u64>() > 3);
+        // a place that is not in the history, and one that is not even a place
+        assert!(p.handle(&json!({ "do": "history_view", "page": page, "peer": 1, "counter": 1 })).is_err());
+        assert!(p.handle(&json!({ "do": "history_view", "page": page, "peer": "x", "counter": 1 })).is_err());
     }
 
     #[test]
