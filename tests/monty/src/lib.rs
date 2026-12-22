@@ -8,6 +8,7 @@ pub mod backend;
 pub mod case;
 pub mod codes;
 pub mod decision;
+pub mod entry;
 pub mod floor;
 pub mod gen;
 pub mod gate;

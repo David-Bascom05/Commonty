@@ -21,6 +21,7 @@ cargo run -p commonty-decision-eval --bin monty-score -- run  [--decider D] [--m
 cargo run -p commonty-decision-eval --bin monty-score -- gate [--decider D]       # run, then hold to eval/line.json
 cargo run -p commonty-decision-eval --bin monty-score -- record --decider D       # write the line; refuses to lower it
 cargo run -p commonty-decision-eval --bin monty-score -- tune --decider scripted:run.jsonl [--cap 0.3] [--write]   # margin thresholds from a run with log-probabilities
+cargo run -p commonty-decision-eval --bin monty-score -- entry --id I --class phone --licence Apache-2.0 --repo R --commit C --file F --sha256 H --size N --quant Q   # the `decision` list entry, for the model that set the line
 cargo test -p commonty-decision-eval -p commonty-decision-bench    # what CI runs (nix build .#checks.<system>.monty-eval)
 ```
 
