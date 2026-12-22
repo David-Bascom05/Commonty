@@ -4,6 +4,7 @@
 //! and index merging, with simulated clock, boxes and faults. A failing
 //! script is cut down to a short one and told as a story.
 pub mod content;
+pub mod durable;
 pub mod real;
 pub mod remote;
 pub mod script;

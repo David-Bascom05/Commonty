@@ -2,6 +2,7 @@
 //! failure; fails, with the smallest story and its seed, on one that must
 //! not happen (the gate's list, docs/design/storage-sim.md).
 use commonty_sim::{run_many, shrink, story};
+use commonty_storage_sim::durable::{self, Durable};
 use commonty_storage_sim::{Config, Faults, Kind, Storage, OPS_PER_YEAR};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -50,6 +51,27 @@ fn nightly() {
             if let Some(seed) = bad {
                 let (steps, o) = shrink(&model, seed).expect("it failed once");
                 panic!("{name}: SIM_SEED={seed}\n{}", story(seed, &steps, &o));
+            }
+        }
+        // the client's own state on a failing disk: stops lose nothing, and
+        // full disks are held only to the client opening, until the
+        // bugs in tests/disk.rs are fixed
+        let stops = (Durable { full: false, ..Durable::default() }, &[][..]);
+        let full = (Durable::default(), &[durable::Kind::Lost, durable::Kind::Back, durable::Kind::Unreadable, durable::Kind::History, durable::Kind::Panic][..]);
+        for (model, known) in [stops, full] {
+            let tally = Mutex::new((0u64, None::<u64>));
+            run_many(&model, next..next + 1000, |seed, o| {
+                let mut t = tally.lock().unwrap_or_else(|e| e.into_inner());
+                t.0 += o.ops;
+                if o.kind().is_some_and(|k| !known.contains(&k)) && t.1.is_none_or(|s| seed < s) {
+                    t.1 = Some(seed);
+                }
+            });
+            let (n, bad) = tally.into_inner().unwrap_or_else(|e| e.into_inner());
+            ops += n;
+            if let Some(seed) = bad {
+                let (steps, o) = shrink(&model, seed).expect("it failed once");
+                panic!("the client on a failing disk: SIM_SEED={seed}\n{}", story(seed, &steps, &o));
             }
         }
         next += 5000;

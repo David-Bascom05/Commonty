@@ -163,6 +163,16 @@ where the leftover is. The save reports success, `flush` succeeds, and the file
 never reads back. `move_chunk` appends to the same file. Fix: cut the file back
 to `rec.len` before appending (as `open` already does at start).
 
+**In main, not yet released: a save that never reaches the log leaves the
+next one unreadable** (`tests/disk.rs`). `commit_log` takes `pending` before
+it writes, and drops it on failure. A bundle's own entry is recorded only when
+the bundle is new or full, so a bundle first used by the failed save is never
+recorded; the next save into it reads until a restart, then not at all unless
+it was uploaded first. Into a bundle recorded before, the next save reports
+done, the restart cuts its bytes off the cache file as never recorded, and
+after an upload reading it panics (`decode_range`): the data is gone. v0.46 and app-v0.12 record the bundle every time and do
+not have this. Fix: keep the entries when the append fails.
+
 ### In the drive (not released)
 
 
@@ -229,6 +239,19 @@ Seen and not yet kept as tests:
   by name. It needs saves on a stale base, which only the drive's calls make.
 - A folder made in a space disappears after a commit while it is empty; a
   rename of it then is refused.
+
+## The client's own state on a failing disk
+
+`src/durable.rs` is a second model on `core/sim`: one device's saves,
+deletions, restores, uploads and restarts on the real `Client`, with the disk
+full at any write step (`boxes::Faults`) or the program stopped there with any
+length of the unsynced log tail kept. After each step every name holds what was
+last reported; after the last restart every content reported saved is in its
+name's history. Stops and torn tails pass. It uses real files (in `/dev/shm`
+where there is one) and the client's random keys, so a seed gives the same
+steps and faults but not the same bytes on disk. It does not lose renames or
+unsynced whole files, which needs the client on the simulated disk, and reaches
+no write outside the client's `Faults` hook (bundle appends among them).
 
 ## Status
 

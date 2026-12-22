@@ -2,6 +2,7 @@
 crate: pub const OPS_PER_YEAR: u64
 crate: pub fn run_seed(seed: u64, cfg: &Config) -> Outcome
 crate: pub mod content
+crate: pub mod durable
 crate: pub mod real
 crate: pub mod remote
 crate: pub mod script
@@ -19,6 +20,29 @@ crate::content: impl Content :: pub fn hash(self) -> Hash
 crate::content: impl Content :: pub fn of_hash(h: &Hash) -> Option<Content>
 crate::content: impl Content :: pub fn of_token(t: &[u8]) -> Option<Content>
 crate::content: impl Content :: pub fn token(self) -> Vec<u8>
+crate::durable: #[derive(Clone, Copy, Debug)] pub struct Durable
+crate::durable: #[derive(Clone, Copy, Debug)] pub struct Durable :: pub full: bool
+crate::durable: #[derive(Clone, Copy, Debug)] pub struct Durable :: pub steps: u32
+crate::durable: #[derive(Clone, Copy, Debug)] pub struct Durable :: pub stop: bool
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fault
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fault :: Full
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Fault :: Stop
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Back
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: History
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lost
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Open
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Panic
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unreadable
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Delete { name: u8, fail: Option<(Fault, u8)> }
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Flush
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Put { name: u8, size: u32, fail: Option<(Fault, u8)> }
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restart
+crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Restore { name: u8, which: u8, fail: Option<(Fault, u8)> }
+crate::durable: impl Default for Durable
+crate::durable: impl Model for Durable
+crate::durable: impl World
 crate::real: impl Default for Real
 crate::real: impl Files for Real
 crate::real: impl Real
