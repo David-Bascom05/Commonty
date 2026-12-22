@@ -93,7 +93,15 @@
       "secrets": ["FCM_SERVICE_ACCOUNT", "TO", "WORKER_SEED"],
       "workers_dev": true,
       "domains": ["storage.commonty.org"],
-      "health": [{ "url": "https://storage.commonty.org/feed/challenge", "status": 200, "contains": "challenge" }]
+      "health": [{ "url": "https://storage.commonty.org/feed/challenge", "status": 200, "contains": "challenge" }],
+      "no_way_back": [
+        {
+          "url": "https://storage.commonty.org/storage/boxes",
+          "field": "sig",
+          "code": "commonty storage boxes list v1",
+          "why": "A box that has taken a dated boxes list takes no other, so 24 hours after such a deploy no box would accept any other box and repair would stop. Go forward instead: fix the current version (docs/internal/releases.md, Workers)."
+        }
+      ]
     },
     "unlock": {
       "script": "commonty-os-unlock",

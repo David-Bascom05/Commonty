@@ -72,6 +72,16 @@ deploy`) and `wrangler secret put`. Every update after that goes through
 `workers.py`, which sends every binding the declaration has; a binding added
 by hand at Cloudflare fails the next check until it is declared.
 
+**The storage Worker has no way back past dated boxes lists.** Once it has
+served a boxes list with its date and signature, every box that took one
+takes no list without them (docs/design/transport.md). Put back a version from
+before (0.46 is one), and 24 hours later no box accepts any other box: repair,
+copies and the boxes' own sync stop, until a version that dates its list is
+deployed again. `workers.py` and `commonty storage deploy` refuse such a
+version and say so; `wrangler rollback` and Cloudflare's dashboard do not ask.
+Fix forward. If it did happen, deploy the current version: boxes take its list
+at their next read, within the hour, and nothing on them needs repair by hand.
+
 ### The app on David's laptop
 
 `app/nightly/setup.sh` installs `~/.local/bin/commonty-nightly` and the user

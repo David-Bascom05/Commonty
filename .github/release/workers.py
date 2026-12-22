@@ -367,6 +367,29 @@ def healthy(worker, version):
         time.sleep(5)
 
 
+def answered(url):
+    """What `url` answers to a POST of {} now, as JSON"""
+    request = urllib.request.Request(url, data=b"{}", method="POST", headers={"Content-Type": "application/json", "User-Agent": "commonty-release-train"})
+    with urllib.request.urlopen(request, timeout=30) as r:
+        return json.load(r)
+
+
+def no_way_back(name, worker, files, ask=answered):
+    """Refuses code from before something the live Worker already serves and
+    those who hear it never go back from (`no_way_back` in fleet/workers.json).
+    Code that has it passes without a question; other code only when the live
+    Worker is seen not to serve it yet, never on no answer"""
+    for rule in worker.get("no_way_back", []):
+        if any(rule["code"].encode() in data for _, data, _ in files):
+            continue
+        try:
+            served = rule["field"] in ask(rule["url"])
+        except (OSError, ValueError) as e:
+            raise Refused(f"{name}: this version lacks {rule['code']!r}, and whether the live one serves it could not be read ({e}); not deployed. {rule['why']}") from None
+        if served:
+            raise Refused(f"{name}: NOT DEPLOYED, there is no way back to this version. The live one serves {rule['code']!r} and this one does not. {rule['why']}")
+
+
 def one(cf, name, worker, fleet, repo, mode, rev, build):
     script = worker["script"]
     listed, settings = live_state(cf, script)
@@ -375,6 +398,8 @@ def one(cf, name, worker, fleet, repo, mode, rev, build):
         print(f"{name}: not built (--no-build); bindings checked only")
     have = deployed_digest(settings)
     needed = files is not None and have != d
+    if needed and mode in ("deploy", "dry-run"):
+        no_way_back(name, worker, files)
     if needed and mode in ("deploy", "dry-run"):
         newer = newer_deployed(repo, rev, settings)
         if newer:
