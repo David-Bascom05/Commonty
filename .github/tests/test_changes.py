@@ -33,6 +33,13 @@ def decide(files, head=None, base=None, lines=None, system_crates=(SYSTEM_CRATE,
 
 
 class Plan(unittest.TestCase):
+    def test_the_flake_checks_skip_only_notes_and_proofs(self):
+        for f in ("core/git/remote/src/lib.rs", "Cargo.lock", "tests/default.nix", "workers/mail/worker.js",
+                  ".github/workflows/os.yml", ".github/changes.py"):
+            self.assertTrue(decide([f])[0]["rust_checks"], f)
+        for f in ("README.md", "docs/design/ci.md", "proofs/model/a.lean", ".github/workflows/app.yml"):
+            self.assertFalse(decide([f])[0]["rust_checks"], f)
+
     def test_web_only_runs_linux_alone(self):
         out, _ = decide(["app/web/photos.js", "app/web/app.css", "app/web/index.html"])
         self.assertTrue(out["app"])

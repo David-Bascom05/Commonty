@@ -319,6 +319,13 @@ commit at a time (its `concurrency`; ghbuild follows a run already going
 rather than send the same dispatch again). vm.yml runs for the merge
 queue's dispatches, main, and by hand, never on a pull request's push.
 
+The flake's other checks run in [os.yml](../../.github/workflows/os.yml):
+the quick ones on every change (`checks`), the crates' tests and what builds
+them in one job (`rust-checks`) on any change but notes and proofs.
+`.github/tests/test_checks_run.py` fails when a check, a test file or a
+crate with tests is added that no workflow runs, and lists what is left out
+and why.
+
 One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
 `ci-vm-windows-disks`) run in vm.yml's `vm-windows` job, which
 `vm-required` does not wait for. On GitHub's Xeon 6975P-C runners their

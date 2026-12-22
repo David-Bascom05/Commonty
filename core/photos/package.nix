@@ -19,12 +19,19 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-photos-core" "commonty-photos-codecs" "commonty-photos-render" "commonty-photos-store" ]
+    lib.getAttrs [
+      "commonty-photos-core"
+      "commonty-photos-codecs"
+      "commonty-photos-render"
+      "commonty-photos-store"
+      "commonty-photos-import"
+    ]
       (rust.workspace {
         commonty-photos-core = crate ./core [ ./core/tests ];
         commonty-photos-codecs = crate ./codecs [ ./codecs/tests ];
         commonty-photos-render = crate ./render [ ./render/tests ./render/fonts ];
         commonty-photos-store = crate ./store [ ];
+        commonty-photos-import = crate ./import [ ./import/tests ];
       }).workspaceMembers;
 in
 if runTests then

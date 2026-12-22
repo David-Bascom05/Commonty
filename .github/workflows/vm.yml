@@ -168,6 +168,9 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       # the plan's rules again, with the flake reference tried on real nix
+      # and that the checks' list reads tests/default.nix as nix does
+      - name: The checks' list
+        run: python3 -B -m unittest discover -s .github/tests -p test_checks_run.py
       - name: The plan
         env:
           VM_PLAN_NEEDS_NIX: "1"

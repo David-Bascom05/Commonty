@@ -33,6 +33,7 @@ jobs:
     outputs:
       boxes: ${{ steps.changes.outputs.boxes }}
       cargo_nix: ${{ steps.changes.outputs.cargo_nix }}
+      rust_checks: ${{ steps.changes.outputs.rust_checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,7 +52,7 @@ jobs:
 
   os-required:
     if: always()
-    needs: [changes, boxes, cargo-nix]
+    needs: [changes, boxes, cargo-nix, checks, rust-checks]
     runs-on: ubuntu-24.04
     steps:
       # a skipped job passes in the queue's run (changes.py found nothing for
@@ -60,7 +61,7 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
-          echo "changes, boxes, cargo-nix: $RESULTS"
+          echo "changes, boxes, cargo-nix, checks, rust-checks: $RESULTS"
           for r in $RESULTS; do
             case $r in
               success) ;;
@@ -120,3 +121,79 @@ jobs:
           done
           [ "$failed" = 1 ] || echo "::error::the boxes did not evaluate together"
           exit 1
+
+  # the flake's quick checks and the test files no other job runs, on every
+  # change (.github/tests/test_checks_run.py holds the list complete)
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: The release's own tests
+        run: python3 -m unittest discover -s .github/release -p 'test_*.py'
+      # the other two still expect the self-hosted KVM runner (the allow list
+      # in test_checks_run.py)
+      - name: The runner's scripts
+        working-directory: .github/runner
+        run: >-
+          python3 -B -m unittest test_runner.Setup
+          test_runner.Workflows.test_a_vm_test_is_never_advisory_or_inconclusive
+      - name: Checks
+        run: >-
+          nix build -L --no-link --keep-going
+          .#checks.x86_64-linux.public-facts
+          .#checks.x86_64-linux.fleet-keys
+          .#checks.x86_64-linux.storage-alone
+          .#checks.x86_64-linux.docs-links
+          .#checks.x86_64-linux.no-addresses
+          .#checks.x86_64-linux.scripts
+          .#checks.x86_64-linux.cookies
+          .#checks.x86_64-linux.image-builds-say
+          .#checks.x86_64-linux.firmware
+          .#checks.x86_64-linux.worker
+          .#checks.x86_64-linux.git-site
+          .#checks.x86_64-linux.photos-video
+          .#checks.x86_64-linux.arm
+          .#checks.x86_64-linux.storage-config
+          .#checks.x86_64-linux.mail-config
+          .#checks.x86_64-linux.games-guest
+          .#checks.x86_64-linux.ci-images
+
+  # every crate's tests app.yml and storage.yml do not run, and what builds
+  # crates with them: one job, so each dependency compiles once
+  rust-checks:
+    needs: changes
+    if: needs.changes.outputs.rust_checks == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Checks
+        run: >-
+          nix build -L --no-link --keep-going
+          .#checks.x86_64-linux.accounts
+          .#checks.x86_64-linux.accounts-worker
+          .#checks.x86_64-linux.app-audit
+          .#checks.x86_64-linux.app-mail-frame
+          .#checks.x86_64-linux.ci
+          .#checks.x86_64-linux.ci-engine
+          .#checks.x86_64-linux.ci-windows-lean-capability
+          .#checks.x86_64-linux.cli
+          .#checks.x86_64-linux.compute
+          .#checks.x86_64-linux.control
+          .#checks.x86_64-linux.control-worker
+          .#checks.x86_64-linux.feed
+          .#checks.x86_64-linux.games
+          .#checks.x86_64-linux.git
+          .#checks.x86_64-linux.mail
+          .#checks.x86_64-linux.movies
+          .#checks.x86_64-linux.network
+          .#checks.x86_64-linux.photos
+          .#checks.x86_64-linux.provenance
+          .#checks.x86_64-linux.updates
