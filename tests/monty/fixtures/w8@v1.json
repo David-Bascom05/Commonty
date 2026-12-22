@@ -34,7 +34,7 @@
   {"id": "ai.connectors", "title": "Connectors", "description": "Choose which of your apps and services the AI may read, per service", "say": ["data access", "what can the ai see"]},
   {"id": "ai.models", "title": "AI models", "description": "The models on your devices and boxes, and the one each task uses", "say": ["llm", "local models"]},
   {"id": "ai.providers", "title": "AI providers", "description": "Outside providers you added with your own key, and their routes", "say": ["api key", "openai", "claude key"]},
-  {"id": "ai.rules", "title": "AI rules", "description": "What the AI may do: allow, ask and deny rules", "say": ["permissions", "what may the ai do"]},
+  {"id": "ai.rules", "title": "AI rules", "description": "What the AI may do: allow, ask and deny rules", "say": ["ai limits", "what may the ai do"]},
   {"id": "ai.routes", "title": "AI routes", "description": "Where each kind of AI job may run: this device, helpers, your boxes, community boxes", "say": ["where does the ai run", "my devices only"]},
   {"id": "ai.agent", "title": "Agent", "description": "Coding and task sessions that run on your devices or in the cloud", "say": ["code", "agent sessions"]},
   {"id": "ai.allowance", "title": "AI allowance", "description": "What you have earned and used for AI on community boxes", "say": ["credits", "usage"]},

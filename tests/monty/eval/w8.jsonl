@@ -270,7 +270,7 @@
 {"id": "w8-270", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "go to providers", "expect": {"k": "go", "p": "ai.providers"}, "tags": ["navigation", "ai"]}
 {"id": "w8-271", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what is the ai allowed to do", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
 {"id": "w8-272", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show the ai rules", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
-{"id": "w8-273", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open permissions for the ai", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
+{"id": "w8-273", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open the ai limits page", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
 {"id": "w8-274", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "where are the allow and deny rules", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
 {"id": "w8-275", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what may the ai change", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
 {"id": "w8-276", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "where does the ai run", "expect": {"k": "go", "p": "ai.routes"}, "tags": ["navigation", "ai"]}

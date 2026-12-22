@@ -59,7 +59,7 @@ go ai.new-chat | start a new chat | open a blank chat | I want to talk to the ai
 go ai.connectors | which of my apps can the ai read | open connectors | what data can the ai see | change what the ai can access | go to the connectors page
 go ai.models | what models do I have | show the ai models | which model runs on my laptop | open the models page | list my local models
 go ai.providers | add an api key | open ai providers | where do I put my openai key | show the providers I added | go to providers
-go ai.rules | what is the ai allowed to do | show the ai rules | open permissions for the ai | where are the allow and deny rules | what may the ai change
+go ai.rules | what is the ai allowed to do | show the ai rules | open the ai limits page | where are the allow and deny rules | what may the ai change
 go ai.routes | where does the ai run | open ai routes | which devices may run my ai | choose where ai jobs go | show the places the ai can run
 go ai.agent | show my agent sessions | open the agent | where are my coding sessions | go to agent | list running agents
 go ai.allowance | how much ai have I used | show my ai allowance | what credits do I have | how many tokens are left | open usage

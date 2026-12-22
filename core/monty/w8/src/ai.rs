@@ -15,7 +15,7 @@ pub fn manifest() -> Manifest {
             place("ai.connectors", "Connectors", "Choose which of your apps and services the AI may read, per service", &["data access", "what can the ai see"], "ai/connectors"),
             place("ai.models", "AI models", "The models on your devices and boxes, and the one each task uses", &["llm", "local models"], "ai/models"),
             place("ai.providers", "AI providers", "Outside providers you added with your own key, and their routes", &["api key", "openai", "claude key"], "ai/providers"),
-            place("ai.rules", "AI rules", "What the AI may do: allow, ask and deny rules", &["permissions", "what may the ai do"], "ai/rules"),
+            place("ai.rules", "AI rules", "What the AI may do: allow, ask and deny rules", &["ai limits", "what may the ai do"], "ai/rules"),
             place("ai.routes", "AI routes", "Where each kind of AI job may run: this device, helpers, your boxes, community boxes", &["where does the ai run", "my devices only"], "ai/routes"),
             place("ai.agent", "Agent", "Coding and task sessions that run on your devices or in the cloud", &["code", "agent sessions"], "ai/agent"),
             place("ai.allowance", "AI allowance", "What you have earned and used for AI on community boxes", &["credits", "usage"], "ai/allowance"),
