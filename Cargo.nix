@@ -483,6 +483,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-monty" = rec {
+      packageId = "commonty-monty";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-monty";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-monty-api" = rec {
       packageId = "commonty-monty-api";
       build = internal.buildRustCrateWithFeatures {
@@ -5058,6 +5068,10 @@ rec {
             packageId = "commonty-mail-box";
           }
           {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
+          }
+          {
             name = "commonty-movies-convert";
             packageId = "commonty-movies-convert";
           }
@@ -7998,6 +8012,33 @@ rec {
           {
             name = "proptest";
             packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-monty" = rec {
+        crateName = "commonty-monty";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/monty; };
+        libName = "commonty_monty";
+        dependencies = [
+          {
+            name = "commonty-monty-api";
+            packageId = "commonty-monty-api";
+          }
+          {
+            name = "regex";
+            packageId = "regex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 
