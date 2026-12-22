@@ -1,0 +1,37 @@
+# commonty-pages-monty: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl IndexProvider for PagesMonty
+crate: impl MontyApp for PagesMonty
+crate: pub const VERSION: u32
+crate: pub fn manifest() -> Manifest
+crate: pub fn request_set() -> RequestSet
+crate: pub fn requests() -> Vec<(&'static str, Effect)>
+crate: pub mod data
+crate: pub struct PagesMonty
+crate: pub struct PagesMonty :: pub pages: Vec<Page>
+crate: pub struct PagesMonty :: pub screen: Option<PagesScreen>
+crate: pub use data::
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kind
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kind :: Database
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kind :: Page
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Kind :: Section
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub columns: Vec<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub id: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub kind: Kind
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub mine: bool
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub parents: Vec<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub space: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub title: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Page :: pub updated: u64
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen :: pub can_edit: Option<bool>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen :: pub id: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen :: pub mine: bool
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen :: pub place: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen :: pub published: Option<bool>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen :: pub section: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen :: pub selected_blocks: usize
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct PagesScreen :: pub title: String
+crate::data: impl PagesScreen
+crate::data: impl PagesScreen :: pub fn state(&self) -> AppState
+crate::data: pub fn items(pages: &[Page], space: &str) -> Vec<IndexItem>
