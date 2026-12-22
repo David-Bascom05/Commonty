@@ -276,7 +276,6 @@ impl PasswordsExt for Device {
                 self.passwords_unlock(action["pin"].as_str())?;
                 view(p, true)
             }
-            Some("items" | "save" | "trash" | "purge" | "folder" | "deleteFolder") => p.api().ok_or("the app is still starting")?.screen(action),
             // the PIN step for a Bitwarden app's sign-in, asked in the window
             Some("approve") => {
                 let id = action["id"].as_str().ok_or("which sign-in")?;
@@ -311,7 +310,9 @@ impl PasswordsExt for Device {
                 p.remove()?;
                 view(p, true)
             }
-            _ => Err("no such Passwords action".into()),
+            // the screen's own reads and writes (items, folders, import, export, ...): the server
+            // answers them while it is open, and refuses any it does not know
+            _ => p.api().ok_or("the app is still starting")?.screen(action),
         }
     }
 }

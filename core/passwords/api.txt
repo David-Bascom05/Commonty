@@ -39,6 +39,7 @@ crate: pub mod cipher
 crate: pub mod crypto
 crate: pub mod hub
 crate: pub mod icons
+crate: pub mod import
 crate: pub mod keys
 crate: pub mod sso
 crate: pub mod tokens
@@ -187,6 +188,67 @@ crate::icons: pub struct Fetched :: pub location: Option<String>
 crate::icons: pub struct Fetched :: pub status: u16
 crate::icons: pub trait Fetch: Send + Sync
 crate::icons: pub trait Fetch: Send + Sync :: fn get(&self, url: &str, max: usize) -> Result<Fetched, String>
+crate::import: #[derive(Debug, Clone, PartialEq)] pub struct Entry
+crate::import: #[derive(Debug, Clone, PartialEq)] pub struct Entry :: pub files: Vec<(String, Vec<u8>)>
+crate::import: #[derive(Debug, Clone, PartialEq)] pub struct Entry :: pub folder: Option<String>
+crate::import: #[derive(Debug, Clone, PartialEq)] pub struct Entry :: pub record: Value
+crate::import: #[derive(Debug, Clone, PartialEq)] pub struct Entry :: pub source: Option<String>
+crate::import: #[derive(Debug, Default, PartialEq)] pub struct Parsed
+crate::import: #[derive(Debug, Default, PartialEq)] pub struct Parsed :: pub format: &'static str
+crate::import: #[derive(Debug, Default, PartialEq)] pub struct Parsed :: pub items: Vec<Entry>
+crate::import: #[derive(Debug, Default, PartialEq)] pub struct Parsed :: pub skipped: Vec<String>
+crate::import: impl Entry
+crate::import: impl Entry :: pub fn new(record: Value, folder: Option<String>) -> Entry
+crate::import: impl Parsed
+crate::import: impl Parsed :: pub fn folders(&self) -> Vec<String>
+crate::import: impl Parsed :: pub fn push(&mut self, e: Entry) -> Result<(), String>
+crate::import: pub const MOST_FILE: usize
+crate::import: pub const MOST_ITEMS: usize
+crate::import: pub fn fingerprint(r: &Value) -> String
+crate::import: pub fn login(name: &str, url: &str, user: &str, pass: &str, notes: &str, totp: &str) -> Value
+crate::import: pub fn note(name: &str, notes: &str) -> Value
+crate::import: pub fn parse_any(bytes: &[u8], password: Option<&str>, keyfile: Option<&[u8]>, mapping: Option<&csvs::Mapping>) -> Result<Parsed, String>
+crate::import: pub fn without_duplicates(parsed: Parsed, existing: &[Value]) -> (Parsed, usize)
+crate::import: pub mod csv
+crate::import: pub mod csvs
+crate::import: pub mod json
+crate::import: pub mod kdbx
+crate::import: pub mod zip
+crate::import: pub mod zips
+crate::import::csv: pub const MOST_FIELD: usize
+crate::import::csv: pub const MOST_ROWS: usize
+crate::import::csv: pub fn parse(text: &str) -> Result<Vec<Vec<String>>, String>
+crate::import::csv: pub fn quote(s: &str) -> String
+crate::import::csvs: #[derive(Debug, Clone, Default, PartialEq)] pub struct Mapping
+crate::import::csvs: #[derive(Debug, Clone, Default, PartialEq)] pub struct Mapping :: pub folder: Option<usize>
+crate::import::csvs: #[derive(Debug, Clone, Default, PartialEq)] pub struct Mapping :: pub name: Option<usize>
+crate::import::csvs: #[derive(Debug, Clone, Default, PartialEq)] pub struct Mapping :: pub notes: Option<usize>
+crate::import::csvs: #[derive(Debug, Clone, Default, PartialEq)] pub struct Mapping :: pub password: Option<usize>
+crate::import::csvs: #[derive(Debug, Clone, Default, PartialEq)] pub struct Mapping :: pub totp: Option<usize>
+crate::import::csvs: #[derive(Debug, Clone, Default, PartialEq)] pub struct Mapping :: pub url: Option<usize>
+crate::import::csvs: #[derive(Debug, Clone, Default, PartialEq)] pub struct Mapping :: pub username: Option<usize>
+crate::import::csvs: pub fn headers(header: &[String]) -> Option<Mapping>
+crate::import::csvs: pub fn parse(text: &str, mapping: Option<&Mapping>) -> Result<Parsed, String>
+crate::import::json: pub fn bitwarden(v: &Value, password: Option<&str>) -> Result<Parsed, String>
+crate::import::json: pub fn export(folders: &[Value], items: &[Value], password: Option<&str>) -> Result<String, String>
+crate::import::json: pub fn proton(v: &Value) -> Result<Parsed, String>
+crate::import::kdbx: impl Inner
+crate::import::kdbx: impl Salsa20
+crate::import::kdbx: impl Salsa20 :: pub fn apply(&mut self, data: &mut[u8])
+crate::import::kdbx: impl Salsa20 :: pub fn new(key: &[u8; 32], iv: &[u8; 8]) -> Salsa20
+crate::import::kdbx: pub fn parse(b: &[u8], password: &str, keyfile: Option<&[u8]>) -> Result<Parsed, String>
+crate::import::kdbx: pub struct Salsa20
+crate::import::zip: #[derive(Debug)] pub struct Entry
+crate::import::zip: #[derive(Debug)] pub struct Entry :: pub bytes: Vec<u8>
+crate::import::zip: #[derive(Debug)] pub struct Entry :: pub name: String
+crate::import::zip: pub const MOST_ENTRIES: usize
+crate::import::zip: pub const MOST_ENTRY: u64
+crate::import::zip: pub const MOST_TOTAL: u64
+crate::import::zip: pub fn entries(b: &[u8]) -> Result<Vec<Entry>, String>
+crate::import::zip: pub fn is_zip(b: &[u8]) -> bool
+crate::import::zip: pub fn write(files: &[(&str, &[u8])]) -> Vec<u8>
+crate::import::zips: pub fn bitwarden(b: &[u8], password: Option<&str>) -> Result<Parsed, String>
+crate::import::zips: pub fn one_password(b: &[u8]) -> Result<Parsed, String>
 crate::keys: impl DeviceKeys
 crate::keys: impl DeviceKeys :: pub fn from_bytes(b: &[u8]) -> Result<DeviceKeys, Error>
 crate::keys: impl DeviceKeys :: pub fn master_b64(&self) -> String
