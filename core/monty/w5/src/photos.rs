@@ -43,7 +43,7 @@ pub fn manifest() -> Manifest {
             control("photos.empty-trash", "photos.trash", "Empty Trash"),
         ],
         actions: vec![
-            action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 }), Param::new("limit", ParamType::Int { lo: 1, hi: 200 })], Effect::Read, "photos.list", None, "photos"),
+            action("photos.list", "List photos", "List photos and videos of a view or an album, by date, place or words", vec![Param::new("text", ParamType::Text { max: 200 })], Effect::Read, "photos.list", None, "photos"),
             action("photos.albums-list", "List albums", "List the albums with how many photos each holds", vec![], Effect::Read, "photos.albums", None, "photos"),
             action("photos.album-add", "Add to an album", "Add the chosen photos to an album", vec![item("album", "album"), ids()], Effect::Change, "photos.albumAdd", Some("photos.album-remove"), "photos"),
             action("photos.album-remove", "Remove from an album", "Take the chosen photos out of an album; they stay in Photos", vec![item("album", "album"), ids()], Effect::Change, "photos.albumRemove", None, "photos"),
@@ -258,9 +258,9 @@ pub fn phrasings() -> Vec<Phrasing> {
         p("photos.albums-list", "list my albums with counts"), p("photos.albums-list", "how many albums do I have"), p("photos.albums-list", "what are my albums called"),
         p("photos.albums-list", "list albums"), p("photos.albums-list", "how many photos are in each album"),
         p("photos.album-add", "add these to the holiday album"), p("photos.album-add", "put the selected photos in Lisbon"), p("photos.album-add", "add this photo to the kids album"),
-        p("photos.album-add", "move these three into the wedding album"), p("photos.album-add", "album add"),
+        p("photos.album-add", "move these three into the wedding album"), p("photos.album-add", "file these under the Kids album"),
         p("photos.album-remove", "take these out of the holiday album"), p("photos.album-remove", "remove the selected from this album"), p("photos.album-remove", "remove this photo from the album"),
-        p("photos.album-remove", "not in the wedding album"), p("photos.album-remove", "album remove"),
+        p("photos.album-remove", "not in the wedding album"), p("photos.album-remove", "pull these out of the Kids album"),
         p("photos.move-to-trash", "delete these photos"), p("photos.move-to-trash", "trash the selected photos"), p("photos.move-to-trash", "move this picture to the trash"),
         p("photos.move-to-trash", "get rid of these"), p("photos.move-to-trash", "delete this photo"),
     ]

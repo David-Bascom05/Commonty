@@ -75,7 +75,7 @@ pub fn manifest() -> Manifest {
             ),
         ],
         // titles come from TMDB or a file's name: other people's words
-        index: IndexSpec { kinds: vec!["film".into(), "show".into()], default_on: true },
+        index: IndexSpec { kinds: vec!["title".into()], default_on: true },
         state: StateSchema { shares: true, fields: vec![FieldSpec { name: "tab".into(), origin: Origin::App, share: Share::Decide }] },
     }
 }
@@ -98,16 +98,16 @@ impl IndexProvider for Movies {
             if lib.videos_of(&t.id).next().is_none() {
                 continue;
             }
-            let (kind, description) = match t.kind {
-                Kind::Film => ("film", t.year.map_or("Film".to_string(), |y| format!("Film, {y}"))),
+            let description = match t.kind {
+                Kind::Film => t.year.map_or("Film".to_string(), |y| format!("Film, {y}")),
                 Kind::Show => {
                     let n = lib.seasons(&t.id).len();
-                    ("show", format!("Show, {n} season{}", if n == 1 { "" } else { "s" }))
+                    format!("Show, {n} season{}", if n == 1 { "" } else { "s" })
                 }
             };
             out.push(IndexItem {
                 id: format!("movies:title:{}", t.id),
-                kind: kind.into(),
+                kind: "title".into(),
                 title: t.name.clone(),
                 description,
                 place: "movies.title".into(),
@@ -137,7 +137,7 @@ impl MontyApp for Movies {
             .visible
             .iter()
             .filter_map(|id| lib.titles.get(id).filter(|t| t.trashed.is_none()))
-            .map(|t| ItemRef { id: format!("movies:title:{}", t.id), kind: if t.kind == Kind::Film { "film" } else { "show" }.into(), title: t.name.clone(), origin: Origin::Foreign })
+            .map(|t| ItemRef { id: format!("movies:title:{}", t.id), kind: "title".into(), title: t.name.clone(), origin: Origin::Foreign })
             .collect();
         Some(AppState {
             app: "movies".into(),
