@@ -87,7 +87,7 @@ crate::arbiter: impl Worker :: pub fn mine_list(&self) -> Result<MineRecords, St
 crate::arbiter: impl Worker :: pub fn mine_put(&self, id: &[u8; 32], slot: &[u8; 32], sealed: Option<&[u8]>) -> Result<(), String>
 crate::arbiter: impl Worker :: pub fn new(base: &str, key: Arc<dyn KeySigner>) -> Worker
 crate::arbiter: impl Worker :: pub fn post(&self, path: &str, op: &str, mut fields: Value) -> Result<Value, String>
-crate::arbiter: impl Worker :: pub fn report(&self, r: &Report) -> Result<Value, String>
+crate::arbiter: impl Worker :: pub fn report(&self, r: &Report) -> Result<Option<String>, String>
 crate::arbiter: impl Worker :: pub fn where_now(&self) -> Result<(Vec<Seen>, Vec<Named>), String>
 crate::arbiter: pub const PIECE_PORT: u16
 crate::arbiter: pub const RELAY_FRESH: u64
@@ -99,6 +99,9 @@ crate::arbiter: pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<F
 crate::arbiter: pub fn fleet_boxes_text(base: &str, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String>
 crate::arbiter: pub fn lease_name(l: &Lease) -> String
 crate::arbiter: pub fn legacy_reach(e: &Value, key: &Key) -> (Vec<String>, Option<RelayRecord>)
+crate::arbiter: pub fn list_dated(text: &str, worker_key: &Key) -> Result<Option<u64>, String>
+crate::arbiter: pub fn list_mark(text: &str) -> Option<String>
+crate::arbiter: pub fn list_message(at: u64, mark: &str) -> String
 crate::arbiter: pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
 crate::arbiter: pub fn parse_mine_list(text: &str) -> Result<MineRecords, String>
 crate::arbiter: pub fn parse_where(v: &Value) -> (Vec<Seen>, Vec<Named>)
@@ -414,8 +417,13 @@ crate::game: pub struct Game
 crate::game: pub struct Game :: pub keeper: Arc<Keeper>
 crate::game: pub struct Game :: pub router: Arc<Router>
 crate::game: pub struct Game :: pub socket: PathBuf
+crate::link: #[derive(Default)] pub struct Incoming
+crate::link: impl Incoming
+crate::link: impl Incoming :: pub fn dropped(&self, keys: &[Key])
+crate::link: impl Incoming :: pub fn listed(&self, keys: &[Key])
 crate::link: impl Link
 crate::link: impl Link :: pub fn clear(&self)
+crate::link: impl Link :: pub fn dropped(&self, keys: &[Key])
 crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>>
 crate::link: impl Link :: pub fn new(rt: tokio::runtime::Handle) -> Arc<Link>
 crate::link: impl Link :: pub fn path(&self, key: &NodeKey) -> Option<commonty_transport::Path>
@@ -423,7 +431,7 @@ crate::link: impl Link :: pub fn set(&self, transport: Arc<dyn Transport>)
 crate::link: impl Link :: pub fn transport(&self) -> Option<Arc<dyn Transport>>
 crate::link: impl Trust for BoxTrust
 crate::link: pub async fn serve(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>)
-crate::link: pub async fn serve_all(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>, convert: Option<Other>, network: Option<Arc<commonty_network::Router>>, compute_now: Option<Other>, game: Option<Other>, observer: Option<Arc<crate::observe::Observer>>, extra: Vec<(&'static[u8], Other)>)
+crate::link: pub async fn serve_all(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>, convert: Option<Other>, network: Option<Arc<commonty_network::Router>>, compute_now: Option<Other>, game: Option<Other>, observer: Option<Arc<crate::observe::Observer>>, extra: Vec<(&'static[u8], Other)>, incoming: Arc<Incoming>)
 crate::link: pub async fn serve_with(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>)
 crate::link: pub const ALPN: &[u8]
 crate::link: pub const PORT: u16
@@ -434,6 +442,7 @@ crate::link: pub struct BoxTrust :: pub servers: Vec<Arc<PieceServer>>
 crate::link: pub struct Link
 crate::link: pub type Other = Arc<dyn Fn(Conn) -> BoxFuture<'static, ()> + Send + Sync>
 crate::listed: #[derive(Default)] pub struct Listed
+crate::listed: impl Early
 crate::listed: impl Listed
 crate::listed: impl Listed :: pub fn book(&self) -> Book
 crate::listed: impl Listed :: pub fn boxes(&self) -> Vec<FleetBox>
@@ -441,20 +450,34 @@ crate::listed: impl Listed :: pub fn has(&self, key: &Key) -> bool
 crate::listed: impl Listed :: pub fn heard(&self, text: &str, boxes: Vec<FleetBox>)
 crate::listed: impl Listed :: pub fn homes(&self) -> (std::collections::BTreeMap<Key, String>, Vec<commonty_storage::locate::Named>)
 crate::listed: impl Listed :: pub fn kept_at(path: PathBuf, worker_key: &Key) -> Listed
+crate::listed: impl Listed :: pub fn mark(&self) -> Option<String>
 crate::listed: impl Listed :: pub fn new(boxes: Vec<FleetBox>) -> Listed
+crate::listed: impl Listed :: pub fn on_gone(&self, f: Gone)
 crate::listed: impl Listed :: pub fn replace(&self, boxes: Vec<FleetBox>)
 crate::listed: impl Listed :: pub fn replace_at(&self, boxes: Vec<FleetBox>, at: u64)
 crate::listed: impl Listed :: pub fn set_names_ok(&self, check: NameCheck)
 crate::listed: impl Listed :: pub fn set_peers(&self, keys: Vec<Key>)
+crate::listed: impl Listed :: pub fn take(&self, text: &str, worker_key: &Key) -> Result<(), String>
 crate::listed: impl Listed :: pub fn take_book(&self, mut other: Book) -> usize
 crate::listed: impl Listed :: pub fn take_declines(&self, declines: Vec<crate::copies::Decline>) -> usize
 crate::listed: impl Listed :: pub fn take_own(&self, mut own: crate::reach::Record)
 crate::listed: impl Listed :: pub fn take_own_room(&self, key: Key, room: crate::copies::Room)
 crate::listed: impl Listed :: pub fn take_statements(&self, statements: Vec<commonty_storage::homes::Statement>, named: Vec<commonty_storage::locate::Named>) -> usize
+crate::listed: impl Listed :: pub fn told(&self, word: String)
+crate::listed: impl Listed :: pub fn word(&self) -> Option<(String, u64)>
+crate::listed: impl Reads
+crate::listed: impl Reads :: pub fn due(&self, now: u64) -> bool
+crate::listed: impl Reads :: pub fn heard(&mut self, now: u64, word: &str, mine: Option<&str>)
+crate::listed: impl Reads :: pub fn made(&mut self, now: u64, missing: bool, mine: Option<&str>)
+crate::listed: impl Reads :: pub fn new(every: u64) -> Reads
+crate::listed: pub const EARLY: u64
 crate::listed: pub const FILE: &str
 crate::listed: pub const FRESH_FOR: u64
+crate::listed: pub const UNHEARD: u64
 crate::listed: pub fn kept_status(path: &PathBuf, worker_key: &Key, me: &str, t: u64) -> (bool, usize)
 crate::listed: pub fn read_kept(path: &PathBuf, worker_key: &Key) -> Option<(Vec<FleetBox>, u64)>
+crate::listed: pub struct Reads
+crate::listed: pub type Gone = std::sync::Arc<dyn Fn(&[Key]) + Send + Sync>
 crate::listed: pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> bool + Send + Sync>
 crate::mine: impl Slots for WorkerSlots
 crate::mine: impl WorkerSlots

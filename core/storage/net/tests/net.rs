@@ -2540,6 +2540,44 @@ fn a_box_dropped_from_the_list_loses_its_relay_session() {
     assert!(!rt.block_on(gate.admit(&NodeKey(key(23).verifying_key().to_bytes()), None)));
 }
 
+// What a removed box can do on another, before that box reads the new list
+// and after (docs/design/transport.md, The boxes list, read again): reads of
+// what is sealed and writes that check out until then, no delete at any
+// time, and nothing at all from the moment the list is taken
+#[test]
+fn a_box_off_the_list_reads_and_writes_nothing_more() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(5);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 41)).unwrap();
+    c.flush().unwrap();
+    let me = 0;
+    let piece = w.boxes[me].disk.list(&format!("{}pieces/", owner_prefix(&w.keys.owner()))).unwrap().remove(0);
+    let bytes = w.boxes[me].disk.get(&piece).unwrap();
+    let record = w.boxes[me].disk.list(&format!("{}stripes/", owner_prefix(&w.keys.owner()))).unwrap().remove(0);
+    let gone = w.boxes.iter().position(|b| b.key.verifying_key().to_bytes() != w.boxes[me].key.verifying_key().to_bytes()).unwrap();
+    let ask = |op: Op, name: &str, body: Vec<u8>| w.remote(me, &w.boxes[gone].key).call(op, name, 0, 0, body).unwrap().status;
+    let space = format!("{}pieces/", owner_prefix(&w.keys.owner()));
+    assert_eq!(ask(Op::Get, &piece, vec![]), Status::Ok);
+    assert_eq!(ask(Op::Get, &record, vec![]), Status::Ok);
+    assert_eq!(ask(Op::List, &space, vec![]), Status::Ok);
+    assert_eq!(ask(Op::Put, &piece, bytes.clone()), Status::Ok);
+    assert_eq!(ask(Op::Put, &piece, vec![1; 100]), Status::Refused, "only what checks out");
+    assert_eq!(ask(Op::Delete, &piece, vec![]), Status::Refused, "never a delete");
+    // the list without it, as the box takes it
+    let key = w.boxes[gone].key.verifying_key().to_bytes();
+    listed.replace(listed.boxes().into_iter().filter(|b| b.key != key).collect());
+    for (op, name, body) in [(Op::Get, piece.as_str(), vec![]), (Op::Get, &record, vec![]), (Op::List, &space, vec![]), (Op::Exists, &piece, vec![]), (Op::Put, &piece, bytes), (Op::Delete, &piece, vec![]), (Op::Reach, "", vec![7; 32])] {
+        assert_eq!(ask(op, name, body), Status::Refused, "{op:?} {name}");
+    }
+    // another box still on it is served, and the piece is where it was
+    let other = (1..5).find(|i| *i != gone).unwrap();
+    assert_eq!(w.remote(me, &w.boxes[other].key).call(Op::Get, &piece, 0, 0, vec![]).unwrap().status, Status::Ok);
+    assert!(w.boxes[me].disk.exists(&piece).unwrap());
+    // it counts for no home and no copy: the book leaves it out
+    assert!(listed.boxes().iter().all(|b| b.key != key) && !listed.book().records.contains_key(&key) && !listed.homes().0.contains_key(&key));
+}
+
 // A device away from home reaches its box only through a box's relay (no
 // direct path at all), showing its account chain; Cloudflare carries no
 // frame. Without the chain the relay does not serve it.
