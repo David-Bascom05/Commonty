@@ -1,0 +1,14 @@
+[package]
+name = "commonty-ai-engine"
+description = "The ggml engine: whisper.cpp (vendored, pinned) behind our own thin C layer (docs/design/dictation.md, Dependencies)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+build = "build.rs"
+
+[dependencies]
+
+[dev-dependencies]
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }

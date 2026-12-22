@@ -1,0 +1,152 @@
+//! The ggml engine (docs/design/dictation.md, Engines and Dependencies):
+//! whisper.cpp, vendored at one pinned release, behind our own thin C layer
+//! (`native/shim.cpp`). This crate is the only place with `unsafe` for it.
+//! Nothing here reaches the network or the disk beyond opening the model
+//! file it is given, and it never translates.
+use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong};
+use std::path::Path;
+
+#[repr(C)]
+struct Raw {
+    _private: [u8; 0],
+}
+
+unsafe extern "C" {
+    fn ce_whisper_open(path: *const c_char, use_gpu: c_int) -> *mut Raw;
+    fn ce_whisper_close(w: *mut Raw);
+    fn ce_whisper_run(w: *mut Raw, pcm: *const c_float, n: c_int, lang: *const c_char, threads: c_int) -> c_int;
+    fn ce_whisper_segments(w: *mut Raw) -> c_int;
+    fn ce_whisper_t0(w: *mut Raw, i: c_int) -> c_longlong;
+    fn ce_whisper_t1(w: *mut Raw, i: c_int) -> c_longlong;
+    fn ce_whisper_text(w: *mut Raw, i: c_int) -> *const c_char;
+    fn ce_whisper_no_speech(w: *mut Raw, i: c_int) -> c_float;
+    fn ce_whisper_lang(w: *mut Raw) -> *const c_char;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    /// the model file could not be opened or is not a whisper model
+    Model,
+    /// no samples, or too many for one pass
+    Audio,
+    /// the engine failed while recognising
+    Engine,
+    /// the language code is not plain letters
+    Language,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Error::Model => "the model could not be opened",
+            Error::Audio => "no audio, or too much for one pass",
+            Error::Engine => "the engine failed",
+            Error::Language => "not a language code",
+        })
+    }
+}
+impl std::error::Error for Error {}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+    /// the model's own estimate that this segment holds no speech
+    pub no_speech: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recognised {
+    /// the language the model used or detected (a code such as "en")
+    pub language: String,
+    pub segments: Vec<Segment>,
+}
+
+/// Sixteen kHz samples per second; the only rate the engine takes.
+pub const SAMPLE_RATE: usize = 16_000;
+/// One pass is at most this many samples (an hour); longer audio is cut by the caller.
+pub const MAX_SAMPLES: usize = SAMPLE_RATE * 3600;
+
+pub struct Whisper {
+    raw: *mut Raw,
+}
+
+// One context is used from one thread at a time (`&mut self`), and may move.
+unsafe impl Send for Whisper {}
+
+impl Whisper {
+    /// Opens a whisper model file (ggml format). `use_gpu` asks for a GPU
+    /// where this build has one; the CPU build ignores it.
+    pub fn open(path: &Path, use_gpu: bool) -> Result<Whisper, Error> {
+        let c = CString::new(path.to_str().ok_or(Error::Model)?).map_err(|_| Error::Model)?;
+        // SAFETY: `c` is a valid NUL-terminated string for the call.
+        let raw = unsafe { ce_whisper_open(c.as_ptr(), use_gpu as c_int) };
+        if raw.is_null() { Err(Error::Model) } else { Ok(Whisper { raw }) }
+    }
+
+    /// Recognises 16 kHz mono samples in [-1, 1]. `language` is a code
+    /// ("en", "zh") or `None` to detect it. Never translates.
+    pub fn transcribe(&mut self, pcm: &[f32], language: Option<&str>, threads: usize) -> Result<Recognised, Error> {
+        if pcm.is_empty() || pcm.len() > MAX_SAMPLES {
+            return Err(Error::Audio);
+        }
+        let lang = match language {
+            Some(l) if !l.is_empty() && l.len() <= 8 && l.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-') => {
+                Some(CString::new(l).map_err(|_| Error::Language)?)
+            }
+            Some(_) => return Err(Error::Language),
+            None => None,
+        };
+        let lp = lang.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        // SAFETY: pcm is valid for its length; raw is live while self is.
+        let rc = unsafe { ce_whisper_run(self.raw, pcm.as_ptr(), pcm.len() as c_int, lp, threads.clamp(1, 64) as c_int) };
+        if rc != 0 {
+            return Err(Error::Engine);
+        }
+        // SAFETY: indexes come from the segment count; strings are copied at once.
+        unsafe {
+            let n = ce_whisper_segments(self.raw);
+            let mut segments = Vec::with_capacity(n.max(0) as usize);
+            for i in 0..n {
+                let t = ce_whisper_text(self.raw, i);
+                let text = if t.is_null() { String::new() } else { CStr::from_ptr(t).to_string_lossy().into_owned() };
+                segments.push(Segment {
+                    start_ms: ce_whisper_t0(self.raw, i).max(0) as u64,
+                    end_ms: ce_whisper_t1(self.raw, i).max(0) as u64,
+                    text,
+                    no_speech: ce_whisper_no_speech(self.raw, i),
+                });
+            }
+            let l = ce_whisper_lang(self.raw);
+            let language = if l.is_null() { String::new() } else { CStr::from_ptr(l).to_string_lossy().into_owned() };
+            Ok(Recognised { language, segments })
+        }
+    }
+}
+
+impl Drop for Whisper {
+    fn drop(&mut self) {
+        // SAFETY: raw came from ce_whisper_open and is closed once.
+        unsafe { ce_whisper_close(self.raw) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_or_garbage_model_is_refused() {
+        assert_eq!(Whisper::open(Path::new("/nonexistent/model.bin"), false).err(), Some(Error::Model));
+        let d = std::env::temp_dir().join(format!("ce-garbage-{}", std::process::id()));
+        std::fs::write(&d, b"not a model at all, just bytes").unwrap();
+        assert_eq!(Whisper::open(&d, false).err(), Some(Error::Model));
+        std::fs::remove_file(&d).unwrap();
+    }
+
+    #[test]
+    fn a_path_with_a_nul_is_refused() {
+        assert_eq!(Whisper::open(Path::new("a\0b"), false).err(), Some(Error::Model));
+    }
+}

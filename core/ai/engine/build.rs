@@ -1,0 +1,65 @@
+// Builds the vendored whisper.cpp and ggml (CPU) and our C layer with CMake,
+// then links them statically. No download: everything is in vendor/.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn run(cmd: &mut Command) {
+    let status = cmd.status().expect("cmake must be installed to build the engine");
+    assert!(status.success(), "engine build step failed: {cmd:?}");
+}
+
+fn find_libs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            find_libs(&p, out);
+        } else if p.extension().is_some_and(|x| x == "a") {
+            out.push(p);
+        }
+    }
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=native");
+    println!("cargo:rerun-if-changed=vendor");
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("engine");
+    let jobs = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).to_string();
+    run(Command::new("cmake")
+        .arg("-S").arg(manifest.join("native"))
+        .arg("-B").arg(&out)
+        .arg("-DCMAKE_BUILD_TYPE=Release")
+        .arg("-DCMAKE_POLICY_VERSION_MINIMUM=3.5"));
+    run(Command::new("cmake")
+        .arg("--build").arg(&out)
+        .args(["--target", "commonty_engine", "-j", &jobs]));
+
+    let mut libs = Vec::new();
+    find_libs(&out, &mut libs);
+    // consumers before what they use: engine, whisper, then ggml's parts
+    let rank = |name: &str| match name {
+        "commonty_engine" => 0,
+        "whisper" => 1,
+        "ggml" => 2,
+        "ggml-cpu" => 3,
+        "ggml-base" => 4,
+        _ => 5,
+    };
+    let mut names: Vec<(i32, String, PathBuf)> = libs
+        .iter()
+        .filter_map(|p| {
+            let stem = p.file_stem()?.to_str()?.strip_prefix("lib")?.to_string();
+            Some((rank(&stem), stem, p.parent()?.to_path_buf()))
+        })
+        .collect();
+    names.sort();
+    for (_, name, dir) in &names {
+        println!("cargo:rustc-link-search=native={}", dir.display());
+        println!("cargo:rustc-link-lib=static={name}");
+    }
+    println!("cargo:rustc-link-lib=stdc++");
+    println!("cargo:rustc-link-lib=m");
+    println!("cargo:rustc-link-lib=pthread");
+    println!("cargo:rustc-link-lib=dl");
+}
