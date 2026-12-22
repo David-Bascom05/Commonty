@@ -296,6 +296,38 @@ phone); a shader reads past a buffer (rows and columns are clamped to the
 last one and ggml's robust access is left on; no test shows it, and the
 validation layer's GPU checks did not notice an overrun planted on purpose).
 
+### The CPU
+
+ggml already multiplies with i8mm on this CPU (the Cortex-X4 and A720), 32
+multiply-adds an instruction in `smmla` alone. Instructions actually executed
+were counted by running ggml, built by clang for Arm, in qemu one instruction
+at a time. These are counts, not times.
+
+| Product | Multiply-adds an instruction | Of 32 |
+| --- | --- | --- |
+| Q4_K, weights repacked 8 wide | 5.8 | 18% |
+| Q6_K, repacked | 3.9 | 12% |
+| Q6_K, not repacked | 2.2 | 7% |
+
+The last is the output layer. Its rows are not a multiple of 8, so ggml does
+not repack it, and it unpacks the same two rows of weights again for every two
+columns of the batch. At 2048 by 120,818 it is about a quarter of the
+instructions of checking a token on the CPU.
+
+`0002-cpu-q6k-batch-kernel.patch` unpacks two rows once and multiplies them by
+up to 16 columns: **5.1 an instruction at 16 columns, 4.1 at 8**, against
+2.2. It runs for batches of 8 or more (`GGML_CPU_COMMONTY=0` keeps ggml's
+path) and, like ggml's i8mm kernels, only in a build with `+i8mm`. It does
+nothing when the GPU takes the output layer. The two repacked paths have room
+too and are left as they are.
+
+**Correctness** (`test-cpu-kernels.cpp`, Nix check `translate-kernels-cpu`,
+emulated): 227 cases, rows and columns around the tiles' edges, through
+`ggml_mul_mat` with threads and alone, each answer the same to the bit as the
+arithmetic redone in the test, with every input and output ending at a page
+that faults. A short translation with the real model, emulated, gave the same
+words with the kernel on and off.
+
 ### The phone runs
 
 Untried: written here without an NDK or a phone. They need the NDK, `glslc`,
@@ -306,7 +338,7 @@ and Vulkan-Headers and SPIRV-Headers for the build machine (the NDK ships no
 pip download --no-deps --no-binary :all: llama-cpp-python==0.3.38
 tar xzf llama_cpp_python-0.3.38.tar.gz
 L=$PWD/llama_cpp_python-0.3.38/vendor/llama.cpp
-patch -p1 -d $L < core/translate/native/ggml/0001-vulkan-mali-batch-kernels.patch
+for p in core/translate/native/ggml/000*.patch; do patch -p1 -d $L < $p; done
 android="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DCMAKE_BUILD_TYPE=Release
   -DBUILD_SHARED_LIBS=OFF -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF
@@ -319,10 +351,10 @@ cmake -S $L -B llama-android $android && cmake --build llama-android --target ll
 ```
 
 With `D=/data/local/tmp/tr` holding what The phone session pushes, and
-`test-kernels` pushed beside it. Battery, screen on, cool between runs.
+`test-kernels` and `test-cpu-kernels` pushed beside it. Battery, screen on, cool between runs.
 
 ```
-adb push k-android/test-kernels mt-android/mt llama-android/bin/llama-bench $D/
+adb push k-android/test-kernels k-android/test-cpu-kernels mt-android/mt llama-android/bin/llama-bench $D/
 
 # 0. the driver, and that it reports "int dot: 1"
 adb shell "cd $D && ./llama-bench --list-devices"
@@ -344,9 +376,15 @@ for c in 0 1 2; do
   adb shell "cd $D && GGML_VK_COMMONTY=$c ./translate-bench --data en-zh.jsonl --limit 12 --mt 'cmd:./mt models/Hy-MT2-1.8B-Q4_K_M.gguf --ahead 4 --gpu-layers 99' --out gpu$c.json"
   adb pull $D/gpu$c.json .
 done
+
+# 5. the CPU: right answers on the phone's cores, then the output layer's time,
+#    ours and ggml's, on one thread and on four
+adb shell "cd $D && ./test-cpu-kernels | tail -20"
+for t in 1 4; do for c in 0 1; do adb shell "cd $D && echo COMMONTY=$c; GGML_CPU_COMMONTY=$c ./test-cpu-kernels --time $t"; sleep 60; done; done
 ```
 
-The default for Arm becomes 2 only if runs 2 to 4 beat 1 and run 1 passes.
+The default for Arm becomes 2 only if runs 2 to 4 beat 1 and run 1 passes. The
+CPU's kernel stays only if run 5 passes and it is faster.
 
 ## The screen, inside Dictation
 
@@ -514,8 +552,8 @@ Built: the session, the policies, the clocked benchmark and its scores, the
 engines over llama-server and over any program, the drafting decoder, its
 proof, and the test-set fetcher.
 
-The GPU batch kernels (Batch kernels) are built and checked on a software
-driver.
+The GPU batch kernels and the CPU's output-layer kernel (Batch kernels) are
+built and checked on a software driver and an emulated CPU.
 
 Not yet: anything on a phone; a voice (its times are assumed); recognition
 that does not start over each step; the threats marked "to write"; the app.
