@@ -253,6 +253,23 @@ steps and faults but not the same bytes on disk. It does not lose renames or
 unsynced whole files, which needs the client on the simulated disk, and reaches
 no write outside the client's `Faults` hook (bundle appends among them).
 
+## Years of history
+
+Measured on the real client, one device, a few small files saved several times
+a day (`tests/years.rs` keeps the first):
+
+- **The catalog never levels off.** About 490 bytes a save of a 4 KiB file, 325 of a 256-byte one (537 KB after 1,095
+  saves, 2.7 MB after 5,475), since the default history rules keep every
+  version of a file under 8 MiB. Over those five years a save went from 0.08
+  to 0.21 ms, opening from 3 to 15 ms and rewriting the catalog from 2 to
+  10 ms (tmpfs).
+- **The app never thins or cleans up** (v0.46, app-v0.12 and main): the only
+  caller of `thin_history` and `gc` I found is the CLI's `clean`. So large,
+  often-changed files are never thinned in the app, and space is never freed.
+- **Each `clean` publishes the index**, and a box retains every published
+  copy: 10 MB on one box after six months of weekly cleaning, 1.3 MB without.
+  Whether expiry bounds this is not checked; it needs signed time evidence.
+
 ## Status
 
 Still to do, in order: full disks, torn and lost writes and an old client beside
