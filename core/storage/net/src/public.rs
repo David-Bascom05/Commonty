@@ -69,6 +69,16 @@ impl PieceStore for Gated {
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.store.list(prefix) }
     fn free(&self) -> std::io::Result<u64> { self.store.free() }
     fn space(&self) -> std::io::Result<(u64, u64)> { self.store.space() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 pub struct PublicGate {

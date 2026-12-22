@@ -2108,6 +2108,19 @@ impl Device {
             fn free(&self) -> std::io::Result<u64> {
                 self.0.free()
             }
+            fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+                commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+            }
+            fn space(&self) -> std::io::Result<(u64, u64)> {
+                self.free().map(|f| (f, 0))
+            }
+            fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+                Ok(vec![])
+            }
+            fn takes_checkpoints(&self) -> std::io::Result<bool> {
+                Ok(true)
+            }
+            commonty_storage::no_retention!();
         }
         let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), Box::new(K(key)));
         let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));

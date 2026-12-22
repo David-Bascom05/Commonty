@@ -117,6 +117,60 @@ impl PieceStore for Reach {
     fn space(&self) -> io::Result<(u64, u64)> {
         self.call(|s| s.space())
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        self.call(|s| s.list_page(prefix, after, limit))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.call(|s| s.disks())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        self.call(|s| s.takes_checkpoints())
+    }
+    fn retention_capability(&self) -> io::Result<bool> {
+        self.call(|s| s.retention_capability())
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], deps: &[(String, [u8; 32])]) -> io::Result<()> {
+        self.call(|s| s.commit_recovery(name, bytes, deps))
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
+        self.call(|s| s.commit_recovery_listed(name, bytes, list))
+    }
+    fn retention_protected(&self, ns: &str) -> io::Result<bool> {
+        self.call(|s| s.retention_protected(ns))
+    }
+    fn latch_protection(&self, ns: &str) -> io::Result<()> {
+        self.call(|s| s.latch_protection(ns))
+    }
+    fn protection_receipt(&self, ns: &str) -> io::Result<Vec<u8>> {
+        self.call(|s| s.protection_receipt(ns))
+    }
+    fn authority_key(&self) -> io::Result<[u8; 32]> {
+        self.call(|s| s.authority_key())
+    }
+    fn shared_challenge(&self, ns: &str) -> io::Result<[u8; 32]> {
+        self.call(|s| s.shared_challenge(ns))
+    }
+    fn authorize_shared(&self, ns: &str, commit: [u8; 32], auth: &[u8]) -> io::Result<()> {
+        self.call(|s| s.authorize_shared(ns, commit, auth))
+    }
+    fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.call(|s| s.retirement_proof(name))
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+        self.call(|s| s.recovery_receipt(name, epoch))
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.call(|s| s.admit_recovery_certificate(name, bytes))
+    }
+    fn reserve_capacity(&self, ns: &str, desired: u64) -> io::Result<u64> {
+        self.call(|s| s.reserve_capacity(ns, desired))
+    }
+    fn capacity_grant(&self, ns: &str) -> io::Result<u64> {
+        self.call(|s| s.capacity_grant(ns))
+    }
+    fn charged_usage(&self, ns: &str) -> io::Result<u64> {
+        self.call(|s| s.charged_usage(ns))
+    }
 }
 
 type Reached = (Option<Key>, BTreeMap<u64, Arc<Reach>>);
@@ -1183,6 +1237,19 @@ mod reach_tests {
         fn free(&self) -> io::Result<u64> {
             self.answer().map(|_| 1)
         }
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+            commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+        }
+        fn space(&self) -> io::Result<(u64, u64)> {
+            self.free().map(|f| (f, 0))
+        }
+        fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+            Ok(vec![])
+        }
+        fn takes_checkpoints(&self) -> io::Result<bool> {
+            Ok(true)
+        }
+        commonty_storage::no_retention!();
     }
 
     fn fake(fail: Option<io::ErrorKind>) -> (Arc<Fake>, Reach) {

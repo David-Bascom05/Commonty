@@ -374,6 +374,24 @@ impl PieceStore for InterruptedAuthority {
         if cert.protected && !cert.upgrade && self.reject_final.load(Ordering::SeqCst){return Err(std::io::Error::other("interrupted final publication"));}
         self.inner.admit_recovery_certificate(n,b)
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 #[test]

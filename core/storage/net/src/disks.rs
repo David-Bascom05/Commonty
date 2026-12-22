@@ -99,6 +99,70 @@ impl PieceStore for Watched {
         self.up()?;
         self.inner.space()
     }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.up()?;
+        self.inner.disks()
+    }
+    fn retention_capability(&self) -> io::Result<bool> {
+        self.up()?;
+        self.inner.retention_capability()
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], deps: &[(String, [u8; 32])]) -> io::Result<()> {
+        self.up()?;
+        self.inner.commit_recovery(name, bytes, deps)
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
+        self.up()?;
+        self.inner.commit_recovery_listed(name, bytes, list)
+    }
+    fn retention_protected(&self, ns: &str) -> io::Result<bool> {
+        self.up()?;
+        self.inner.retention_protected(ns)
+    }
+    fn latch_protection(&self, ns: &str) -> io::Result<()> {
+        self.up()?;
+        self.inner.latch_protection(ns)
+    }
+    fn protection_receipt(&self, ns: &str) -> io::Result<Vec<u8>> {
+        self.up()?;
+        self.inner.protection_receipt(ns)
+    }
+    fn authority_key(&self) -> io::Result<[u8; 32]> {
+        self.up()?;
+        self.inner.authority_key()
+    }
+    fn shared_challenge(&self, ns: &str) -> io::Result<[u8; 32]> {
+        self.up()?;
+        self.inner.shared_challenge(ns)
+    }
+    fn authorize_shared(&self, ns: &str, commit: [u8; 32], auth: &[u8]) -> io::Result<()> {
+        self.up()?;
+        self.inner.authorize_shared(ns, commit, auth)
+    }
+    fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.up()?;
+        self.inner.retirement_proof(name)
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+        self.up()?;
+        self.inner.recovery_receipt(name, epoch)
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.up()?;
+        self.inner.admit_recovery_certificate(name, bytes)
+    }
+    fn reserve_capacity(&self, ns: &str, desired: u64) -> io::Result<u64> {
+        self.up()?;
+        self.inner.reserve_capacity(ns, desired)
+    }
+    fn capacity_grant(&self, ns: &str) -> io::Result<u64> {
+        self.up()?;
+        self.inner.capacity_grant(ns)
+    }
+    fn charged_usage(&self, ns: &str) -> io::Result<u64> {
+        self.up()?;
+        self.inner.charged_usage(ns)
+    }
 }
 
 impl DiskServers {
