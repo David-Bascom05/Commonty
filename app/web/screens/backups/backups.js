@@ -77,7 +77,7 @@ function devStatus(d) {
   if (d.here && running()) {
     const j = V.job;
     const pct = j.readTotal ? Math.round((j.read / j.readTotal) * 100) : 0;
-    s.append(dot("run"), j.paused || j.powerPaused ? "Paused" : "Backing up", el("span", { className: "data", text: j.phase === 1 ? ` ${pct}%` : "" }));
+    s.append(dot("run"), j.lockedWait ? "Waiting for unlock" : j.paused || j.powerPaused ? "Paused" : "Backing up", el("span", { className: "data", text: j.phase === 1 ? ` ${pct}%` : "" }));
     return s;
   }
   const list = d.backups ?? [];
@@ -256,7 +256,8 @@ function jobInner(j) {
   const f = j.phase < reading ? 0 : j.phase > reading ? 1 : j.readTotal ? j.read / j.readTotal : 0;
   const uf = j.uploadTotal ? Math.min(1, j.uploaded / j.uploadTotal) : j.phase > reading ? 1 : 0;
   const held = j.paused || j.powerPaused;
-  const eta = held ? el("span", { className: "eta est", text: j.powerPaused && !j.paused ? "Paused: battery under 20%" : "Paused" })
+  const eta = j.lockedWait ? el("span", { className: "eta est", text: "Locked: this backup goes on by itself after you unlock" })
+    : held ? el("span", { className: "eta est", text: j.powerPaused && !j.paused ? "Paused: battery under 20%" : "Paused" })
     : j.left === "estimating" || j.phase !== reading ? el("span", { className: "eta est", text: j.phase > reading ? j.phases[j.phase] : "Estimating" })
     : el("span", { className: "eta", text: left(j.left) });
   const pause = act(j.paused ? "Resume" : "Pause", () => pauseJob(!j.paused), { icon: j.paused ? "play" : "pause" });
@@ -274,6 +275,15 @@ function jobInner(j) {
   ];
 }
 
+// only what the read-back did is said: matched, found damage, or did not run
+function readNotice(j) {
+  const c = j.checked ?? { state: "wait" };
+  const base = `Backup done: ${fmt(j.uploadTotal)} new`;
+  if (c.state === "ok") return notice("ok", `${base}, read back and matched.`);
+  if (c.state === "bad") return notice("warn", `${base}, but ${c.bad} chunk${c.bad === 1 ? "" : "s"} did not match on read-back: the next backup uploads ${c.bad === 1 ? "it" : "them"} again.`);
+  return notice("warn", `${base} and stored. Not read back yet: it will be checked later.`);
+}
+
 function jobPanel() {
   const j = V.job;
   if (j.failed) {
@@ -282,7 +292,7 @@ function jobPanel() {
   }
   if (j.done) {
     const skipped = j.skipped?.length ?? 0;
-    return el("div", { className: "panel" }, notice("ok", `Backup done: ${fmt(j.uploadTotal)} new, read back and matched.`),
+    return el("div", { className: "panel" }, readNotice(j),
       skipped ? notice("warn", `${skipped} item${skipped === 1 ? "" : "s"} left out: ${j.skipped.slice(0, 3).map((s) => `${s.path} (${s.why})`).join(", ")}${skipped > 3 ? ", …" : ""}`) : null,
       el("div", { className: "row" }, el("span", { className: "grow" }), btn("Browse", () => { dismiss(); browse(j.done); }, { variant: "secondary" }), btn("Close", dismiss, { variant: "secondary" })));
   }
@@ -548,7 +558,12 @@ function browseView() {
   const rows = [];
   for (const e of here?.entries ?? []) {
     if (e.dir) {
-      rows.push(el("div", { className: "fr", onclick: () => openDir(S.b.root, [...S.b.names, e.name]) }, el("span"), el("span", { className: "fn dir" }, icon("folder"), el("span", { text: e.name })), el("span", { className: "d" }), el("span", { className: "s" })));
+      // a folder can be ticked for restore as a file is; its name opens it
+      const onDir = sel.has(e.name);
+      const tick = el("input", { type: "checkbox", checked: onDir, ariaLabel: `${e.name} (folder)`,
+        onclick: (ev) => { ev.stopPropagation(); if (onDir) sel.delete(e.name); else sel.add(e.name); S.b.versions = null; S.b.note = null; draw(); } });
+      rows.push(el("div", { className: `fr${onDir ? " on" : ""}` }, tick,
+        el("span", { className: "fn dir", onclick: () => openDir(S.b.root, [...S.b.names, e.name]) }, icon("folder"), el("span", { text: e.name })), el("span", { className: "d" }), el("span", { className: "s" })));
       continue;
     }
     const on = sel.has(e.name);

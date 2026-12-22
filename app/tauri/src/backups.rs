@@ -32,7 +32,7 @@ struct Job {
     // stops a commit still waiting on its last bundles
     halt: Arc<AtomicBool>,
     // how it ended: done (the backup's id and what it left out) or the error
-    ended: Option<Result<(String, Vec<(String, String)>), String>>,
+    ended: Option<Result<(String, Vec<(String, String)>, Value), String>>,
 }
 
 #[derive(Default)]
@@ -544,8 +544,9 @@ fn job_view(j: &Job) -> Value {
     let mut v = j.progress.view(j.kind);
     match &j.ended {
         None => {}
-        Some(Ok((id, skipped))) => {
+        Some(Ok((id, skipped, checked))) => {
             v["done"] = json!(id);
+            v["checked"] = checked.clone();
             v["skipped"] = json!(skipped.iter().take(50).map(|(p, w)| json!({ "path": p, "why": w })).collect::<Vec<_>>());
         }
         Some(Err(e)) => v["failed"] = json!(e),
@@ -573,7 +574,7 @@ fn ticker(app: &tauri::AppHandle) {
     }
 }
 
-fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&str>, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>) -> Result<(String, Vec<(String, String)>), String> {
+fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&str>, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>) -> Result<(String, Vec<(String, String)>, Value), String> {
     progress.set_phase(0);
     let scanned = folders::scan(plan, progress);
     if progress.stop.load(Relaxed) {
@@ -581,6 +582,8 @@ fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&st
     }
     let mut store = ClientStore::new(lend(app));
     store.stop = halt;
+    // locked meanwhile: it waits and goes on by itself after the unlock
+    store.locked = progress.locked.clone();
     let parent = match parent {
         Some(id) => {
             let bid = parse_id(id)?;
@@ -596,18 +599,29 @@ fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&st
     progress.set_phase(3);
     let mut s = out.snapshot;
     let plan_rb = commonty_app_backup::engine::check::plan_for(&s, false);
-    if let Ok(ids) = commonty_app_backup::engine::check::chunks_to_read(&store, &s, plan_rb, parent.as_ref()) {
-        if let Ok(rb) = commonty_app_backup::engine::check::read_back(&store, &ids) {
-            let kind = match plan_rb {
-                commonty_app_backup::engine::check::ReadBackPlan::Full => snap::CheckKind::Full,
-                commonty_app_backup::engine::check::ReadBackPlan::Added => snap::CheckKind::Added,
-            };
-            if let Err(e) = commonty_app_backup::engine::check::record_check(&mut store, &mut s, kind, &rb, commonty_app_device::device::now()) {
-                eprintln!("backups: the check of {id} was not recorded: {e}");
+    // what the page may say about the read-back: only what happened
+    let mut checked = json!({ "state": "wait", "why": "the read-back did not run" });
+    match commonty_app_backup::engine::check::chunks_to_read(&store, &s, plan_rb, parent.as_ref()) {
+        Ok(ids) => match commonty_app_backup::engine::check::read_back(&store, &ids) {
+            Ok(rb) => {
+                let kind = match plan_rb {
+                    commonty_app_backup::engine::check::ReadBackPlan::Full => snap::CheckKind::Full,
+                    commonty_app_backup::engine::check::ReadBackPlan::Added => snap::CheckKind::Added,
+                };
+                match commonty_app_backup::engine::check::record_check(&mut store, &mut s, kind, &rb, commonty_app_device::device::now()) {
+                    Ok(()) if rb.bad.is_empty() => checked = json!({ "state": "ok", "chunks": rb.checked }),
+                    Ok(()) => checked = json!({ "state": "bad", "bad": rb.bad.len() }),
+                    Err(e) => {
+                        eprintln!("backups: the check of {id} was not recorded: {e}");
+                        checked = json!({ "state": "wait", "why": "the result was not recorded" });
+                    }
+                }
             }
-        }
+            Err(e) => eprintln!("backups: the read-back of {id}: {e}"),
+        },
+        Err(e) => eprintln!("backups: what to read back of {id}: {e}"),
     }
-    Ok((id, out.skipped))
+    Ok((id, out.skipped, checked))
 }
 
 // what the page shows read again behind it, then the page told

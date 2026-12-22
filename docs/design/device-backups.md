@@ -519,6 +519,21 @@ that reads no file's content:
   every chunk already stored is skipped by dedup, so only the reading is
   repeated.
 
+- Locking the app. A backup under way does not go on while the app is
+  locked, and does not end: it waits and goes on by itself from where it
+  was after the next unlock, and the page says so ("Locked: this backup goes
+  on by itself after you unlock"). While it waits it holds no key: the
+  storage client, with the keys, is what the lock drops; the backup keeps
+  only its upload session and the ids and lengths of chunks it has seen,
+  which tell nothing. A lock timer therefore never stops a long backup; it
+  only delays it. Stopping it while locked ends it (the session and what was
+  uploaded are kept, as for any stop).
+- A commit never waits for a clock. The last small pieces of a backup may be
+  in a bundle nothing has closed: the commit closes it and tells the app's
+  sender (storage's sync-on-save), so the backup finishes when its upload
+  does. The page says "read back and matched" only when the read-back ran and
+  matched, and "Not read back yet" while it has not.
+
 ### When it counts
 
 - A backup exists once its snapshot record is committed, which happens only
