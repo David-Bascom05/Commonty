@@ -116,7 +116,10 @@ impl Transport for Local {
             if tries >= 3 { return Err("local authority lazy load did not converge".into()); }
             tries += 1;
             for key in &r.need { s.supply(key, stored.get(key).cloned()); }
-            if let Some(prefix) = &r.list { s.supply_list(prefix, stored.keys().filter(|k| k.starts_with(prefix)).cloned().collect()); }
+            // the guests' rows come with their values, as the Worker's glue reads them
+            if r.list.as_deref() == Some(commonty_accounts_worker::guestbook::ROWS) {
+                s.guestbook_rows(stored.iter().filter(|(k, _)| k.starts_with(commonty_accounts_worker::guestbook::ROWS)).map(|(k, v)| (k.clone(), v.clone())).collect());
+            } else if let Some(prefix) = &r.list { s.supply_list(prefix, stored.keys().filter(|k| k.starts_with(prefix)).cloned().collect()); }
         };
         for (key, value) in &r.writes.put { stored.insert(key.clone(), value.clone()); }
         for key in &r.writes.delete { stored.remove(key); }

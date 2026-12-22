@@ -6,6 +6,13 @@ import AccountsProofs
 import MailProofs
 -- the headline theorems may use only Lean's three standard axioms: no sorry, no std gaps
 open StorageCore
+#print axioms durable.survives_home_loss_spec
+#print axioms retention.minimum_spec
+#print axioms retention.advance_policy_spec
+#print axioms retention.admit_spec
+#print axioms retention.elapsed_spec
+#print axioms retention.reclaim_spec
+#print axioms retention.bounds_preserve_minimum
 #print axioms durable.rebuildable_spec
 #print axioms durable.rebuildable_of_distinct
 #print axioms gc.deletable_safe
@@ -182,7 +189,6 @@ open StorageCore
 #print axioms AccountsCore.usage.stored_spec
 #print axioms AccountsCore.log.check_heartbeat_spec
 #print axioms AccountsCore.log.check_invite_guest_spec
-#print axioms AccountsCore.log.recent_guests_spec
 #print axioms AccountsCore.log.check_close_spec
 #print axioms AccountsCore.log.guest_invite_live_spec
 #print axioms AccountsCore.log.check_claim_spec
@@ -252,6 +258,7 @@ open StorageCore
 #print axioms AccountsCore.guess.lock_for_spec
 #print axioms AccountsCore.guess.guessed_spec
 #print axioms MailCore.hold.may_drop_spec
+#print axioms MailCore.hold.box_counts_never_release
 #print axioms MailCore.stream.take_spec
 #print axioms MailCore.stream.nonce_spec
 #print axioms MailCore.stream.nonce_inj

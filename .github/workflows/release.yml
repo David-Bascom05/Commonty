@@ -23,7 +23,7 @@ name: release
 
 on:
   workflow_run:
-    workflows: [app, os, proofs, deps]
+    workflows: [app, os, proofs, deps, storage]
     types: [completed]
   # each hour from 23:15 to 02:15 in New York, before the boxes' 3-5 am
   # window: the first whose main has passed its checks releases, the later
@@ -33,7 +33,16 @@ on:
     - cron: "15 5 * * *"
     - cron: "15 6 * * *"
     - cron: "15 7 * * *"
+  # a dry run, unless urgent: then the Workers deploy for real even on a day
+  # burning Cloudflare's budget (a security fix cannot wait for it). Only
+  # people who may write to the repository can dispatch; the release
+  # environment admits main alone
   workflow_dispatch:
+    inputs:
+      urgent:
+        description: deploy the Workers now, past a budget hold
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -96,6 +105,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      # holds for the budget are said in an issue (holds.py)
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,13 +117,43 @@ jobs:
       # no binary cache but cache.nixos.org, whose paths are signed: a cache
       # other workflows can write to could hand this job someone's build
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # a day burning Cloudflare's budget holds deploys, said in an issue each
+      # time and capped (holds.py); an urgent dispatch goes past it
+      - id: budget
+        if: github.event_name != 'workflow_dispatch' || inputs.urgent
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          URGENT: ${{ github.event_name == 'workflow_dispatch' && inputs.urgent }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ ! -f .github/release/budget.py ]; then exit 0; fi
+          status=0
+          python3 .github/release/budget.py check | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" = 0 ]; then
+            python3 .github/release/holds.py clear --what workers
+          elif [ "$status" = 3 ] && [ "$URGENT" = true ]; then
+            echo "::warning title=release train::urgent: the Workers deploy past the budget hold"
+            echo "override=urgent" >> "$GITHUB_OUTPUT"
+          elif [ "$status" = 3 ]; then
+            python3 .github/release/holds.py held --what workers --why "Worker deploys of $GITHUB_SHA held" | tee -a "$GITHUB_STEP_SUMMARY"
+            if grep -qx 'go=true' "$GITHUB_OUTPUT"; then echo "override=cap" >> "$GITHUB_OUTPUT"; else echo "override=hold" >> "$GITHUB_OUTPUT"; fi
+          else
+            exit "$status"
+          fi
       - name: Deploy what changed, then check every Worker
+        if: steps.budget.outputs.override != 'hold'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
           REV: ${{ needs.gate.outputs.rev }}
-          DRY: ${{ github.event_name == 'workflow_dispatch' && '--dry-run' || '' }}
+          DRY: ${{ (github.event_name == 'workflow_dispatch' && !inputs.urgent) && '--dry-run' || '' }}
+          BUDGET_OVERRIDE: ${{ steps.budget.outputs.override }}
         run: |
           set -euo pipefail
+          if [ ! -f .github/release/workers.py ] || [ ! -f fleet/workers.json ]; then
+            echo "$REV predates the release train: no Worker deployed" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # shellcheck disable=SC2086 # DRY is one flag or nothing
           python3 -u .github/release/workers.py deploy --rev "$REV" $DRY | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -133,6 +174,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,9 +210,30 @@ jobs:
           jq -r '.releaseProvenance.keys[0]' fleet/fleet.json > "$RUNNER_TEMP/cd-release.pub"
           grep -q '^ssh-' "$RUNNER_TEMP/cd-release.pub" || { echo "fleet.json names no CD release key" >&2; exit 1; }
           python3 .github/release/boxes.py plan --rev "$GITHUB_SHA" --key-pub "$RUNNER_TEMP/cd-release.pub" | tee -a "$GITHUB_STEP_SUMMARY"
+      # boxes' reports and repairs during a rollout cost Workers requests:
+      # none starts on a day already being burned (budget.py)
+      - id: budget
+        if: steps.plan.outputs.release == 'true' && github.event_name == 'schedule'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 .github/release/budget.py check | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ "$status" = 3 ]; then
+            # said in an issue each night, and past the cap it goes ahead (holds.py)
+            python3 .github/release/holds.py held --what os --why "The box OS release of $GITHUB_SHA held" | tee -a "$GITHUB_STEP_SUMMARY"
+            if grep -qx 'go=true' "$GITHUB_OUTPUT"; then echo "room=true" >> "$GITHUB_OUTPUT"; else echo "room=false" >> "$GITHUB_OUTPUT"; fi
+          elif [ "$status" = 0 ]; then
+            python3 .github/release/holds.py clear --what os
+            echo "room=true" >> "$GITHUB_OUTPUT"
+          else
+            exit "$status"
+          fi
       - name: Build and sign
         id: build
-        if: steps.plan.outputs.release == 'true'
+        if: steps.plan.outputs.release == 'true' && (github.event_name != 'schedule' || steps.budget.outputs.room == 'true')
         env:
           CD_KEY: ${{ secrets.CD_RELEASE_KEY }}
           DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
@@ -248,7 +311,7 @@ jobs:
       # no Rust cache: a build for David's laptop reads nothing other runs wrote
       - name: Linux libraries
         run: |
-          sudo apt-get update
+          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
           sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
       - run: cargo install --locked tauri-cli@^2

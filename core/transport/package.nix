@@ -16,6 +16,8 @@ let
           ./Cargo.toml
           ./src
           ./tests
+          # the box's QUIC firewall, which tests/preaccept_memory.rs reads
+          ./firewall.nft
         ];
       };
     }).workspaceMembers.commonty-transport;

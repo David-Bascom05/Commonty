@@ -29,7 +29,9 @@
 // (seconds a slot written once, and one written since, is kept unwritten),
 // USERS (the users Worker, a service binding; USERS_URL on an ordinary
 // machine), NAMES_KEY (hex: the users Worker's names key), REMOVED_EVERY and
-// REMOVED_GRACE, POLICY_EVERY and ROOTS_EVERY (seconds, for tests).
+// REMOVED_GRACE, POLICY_EVERY and ROOTS_EVERY (seconds, for tests), CONTROL
+// (the alerts Worker's KV namespace, read for its `quiet` key: the relay's
+// budget below).
 //
 // Members an admin removed (docs/design/storage.md, Removing a member): the
 // users Worker's table of their storage keys, signed with its names key as
@@ -517,7 +519,7 @@ export function decodeAccount(bytes) {
     let raw = r.bytes();
     let kind = null;
     if (v2) {
-      if (!raw.length || raw[0] > 3) throw new Error('account link: kind');
+      if (!raw.length || raw[0] > 7) throw new Error('account link: kind');
       kind = raw[0];
       raw = raw.subarray(1);
     }
@@ -554,9 +556,10 @@ export function decodeAccount(bytes) {
     let witness = null;
     let proof = null;
     let witnessed = null;
+    // and the protection mark after those (PROTECT1)
     const left = raw.length - l.at;
-    const handsOver = kind === null ? left === 256 : (kind & 1) === 1;
-    if (kind === null && left !== 256 && left !== 64) throw new Error('account link');
+    const handsOver = kind === null ? left === 256 || left === 264 : (kind & 1) === 1;
+    if (kind === null && ![64, 72, 256, 264].includes(left)) throw new Error('account link');
     if (handsOver) {
       newRoot = hex(l.raw(32));
       witness = hex(l.raw(32));
@@ -573,6 +576,8 @@ export function decodeAccount(bytes) {
       if (l.bytes().length > MOST_ARCHIVE) throw new Error('account link: archive too long');
       checkpoint = { root, vouched: lists[0], roots: lists[1], devices: lists[2] };
     }
+    const protectedMark = kind === null ? left === 72 || left === 264 : (kind & 4) === 4;
+    if (protectedMark && decoder.decode(l.raw(8)) !== 'PROTECT1') throw new Error('account link');
     const body = raw.subarray(0, l.at);
     if (newRoot !== null) {
       proof = l.raw(64);
@@ -580,7 +585,7 @@ export function decodeAccount(bytes) {
     }
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint });
+    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint, protected: protectedMark });
   }
   if (r.at !== bytes.length) throw new Error('account');
   // MOST_HAND_OVERS
@@ -664,7 +669,7 @@ const ACCOUNT_PART = 1024 * 1024;
 export const MOST_NAME = 64;
 export const MOST_SEALED = 160;
 export const MOST_PREV = 160;
-export const MOST_LINK_BYTES = 8 + 32 + 8 + 64 * (8 + 8 + MOST_NAME + 32 + 32) + 8 + 65 * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256;
+export const MOST_LINK_BYTES = 8 + 32 + 8 + 64 * (8 + 8 + MOST_NAME + 32 + 32) + 8 + 65 * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256 + 8;
 export const MOST_ACCOUNT_BYTES = 8 + 32 + 8 + 1024 * (8 + MOST_LINK_BYTES);
 // the body: the account in hex, in a little JSON
 export const MOST_ACCOUNT_BODY = 2 * MOST_ACCOUNT_BYTES + 1024;
@@ -766,6 +771,8 @@ export async function accountCheck(acc, owner, trusted = 0) {
     } else if (prev === null) {
       if (signer !== owner || l.newRoot !== null) return null;
     } else {
+      // protection is never taken back
+      if (prev.protected && !l.protected) return null;
       const byRoot = signer === root;
       if (!byRoot && !prev.devices.includes(signer)) return null;
       // the last HEADROOM links below MOST_LINKS are the root's alone, and a
@@ -774,7 +781,8 @@ export async function accountCheck(acc, owner, trusted = 0) {
       run = byRoot ? 0 : run + 1;
       if (run > DEVICE_RUN) return null;
       const pairs = (x) => x.devices.map((d, j) => `${d}:${x.deviceSeals[j]}`).sort().join(',');
-      if (!byRoot && l.gen === prev.gen && pairs(l) === pairs(prev)) return null;
+      // unless its one change is the protection mark (account.rs, mark_protected)
+      if (!byRoot && l.gen === prev.gen && pairs(l) === pairs(prev) && !(l.protected && !prev.protected)) return null;
       const removed = prev.devices.some((d) => !l.devices.includes(d));
       // a device moves the generation to the next; the root past any
       const up = byRoot ? l.gen > prev.gen : l.gen === prev.gen + 1n;
@@ -868,6 +876,8 @@ export function extendsKeeping(nextWhole, oldWhole) {
 // `logRoot`: the root the users log holds for this owner, when known
 export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
   if (hex(nextWhole.owner) !== hex(oldWhole.owner)) return false;
+  // a chain that drops the protection mark never replaces one holding it
+  if (oldWhole.links.some((l) => l.protected) && !nextWhole.links.some((l) => l.protected)) return false;
   const len = (a) => (a.start ?? 0) + a.links.length;
   const both = alignedAccounts(nextWhole, oldWhole);
   // a checkpoint past everything held, whose links before it are not here:
@@ -1075,7 +1085,23 @@ export class Mailbox {
       }
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
-    if (path === '/send') return this.send(new Uint8Array(await request.arrayBuffer()));
+    if (path === '/send') {
+      // a frame from outside (the Worker's relay path marks it; this
+      // service's own spot checks are paced by their alarm): the box's relay
+      // budget first, before the frame is read or sent on
+      const counted = request.headers.get(RELAYED_HEADER);
+      if (counted) {
+        const from = request.headers.get(RELAY_FROM_HEADER) ?? '';
+        const reserved = request.headers.get(RELAY_CLASS_HEADER) === 'reserved';
+        const [wait, whose] = await this.budget(now(), counted === 'quiet', from, reserved);
+        if (wait > 0) {
+          const r = budgetRefusal(wait, whose === 'box' ? 'that box\'s relay budget is spent' : 'your share of that box\'s relay budget is spent');
+          r.headers.set(SPENT_HEADER, whose);
+          return r;
+        }
+      }
+      return this.send(new Uint8Array(await request.arrayBuffer()));
+    }
     // a feed signal sealed to the device on this socket: sent, no answer
     if (path === '/notify') {
       const [socket] = this.ctx.getWebSockets();
@@ -1088,6 +1114,50 @@ export class Mailbox {
       return text(200);
     }
     return text(404);
+  }
+
+  // The box's relay budget (RELAY_BOX, or RELAY_QUIET_BOX while the fleet is
+  // quiet): counted in memory, the day's count written every
+  // RELAY_SAVE_EVERY requests and read back once a wake, so a flood is
+  // counted exactly and costs a row written per RELAY_SAVE_EVERY frames.
+  // No one sender may starve the rest: each sender has at most
+  // RELAY_SHARE of the box's day and minute, and RELAY_RESERVED of the day
+  // is kept for the fleet's boxes (repair), this service and the fleet
+  // owner's devices, which other members' devices cannot spend.
+  // [seconds to wait, 'box' or 'sender'], or [0, ''] for a frame let through.
+  // Seconds to wait, or 0 for a request let through.
+  async budget(t, quiet, from = '', reserved = false) {
+    const fresh = (d) => ({ d, normal: { n: 0, open: 0, by: {} }, quiet: { n: 0, open: 0, by: {} } });
+    this.relay ??= (await this.ctx.storage.get('relay')) ?? fresh(0);
+    if (!this.relay.normal) this.relay = fresh(0);
+    this.minute ??= { m: 0, n: 0, open: 0, by: {} };
+    const d = Math.floor(t / 86400);
+    const m = Math.floor(t / 60);
+    if (this.relay.d !== d) this.relay = fresh(d);
+    if (this.minute.m !== m) this.minute = { m, n: 0, open: 0, by: {} };
+    const caps = scaled(this.env, quiet ? RELAY_QUIET_BOX : RELAY_BOX);
+    const day = quiet ? this.relay.quiet : this.relay.normal;
+    const toMidnight = (d + 1) * 86400 - t;
+    const toMinute = (m + 1) * 60 - t;
+    if (day.n >= caps.day) return [toMidnight, 'box'];
+    if (this.minute.n >= caps.minute) return [toMinute, 'box'];
+    // each sender's share; senders past MOST_SHARES share one count
+    const who = from && (Object.hasOwn(day.by, from) || Object.keys(day.by).length < MOST_SHARES) ? from : 'others';
+    if ((day.by[who] ?? 0) >= Math.max(1, Math.floor(caps.day * RELAY_SHARE))) return [toMidnight, 'sender'];
+    if ((this.minute.by[who] ?? 0) >= Math.max(1, Math.ceil(caps.minute * RELAY_SHARE))) return [toMinute, 'sender'];
+    // members' devices other than the owner's: never into the reserve, the
+    // day's nor the minute's, so 'box' (everyone held back) only ever comes
+    // once reserved senders spent their part too
+    if (!reserved && day.open >= caps.day - Math.floor(caps.day * RELAY_RESERVED)) return [toMidnight, 'sender'];
+    if (!reserved && this.minute.open >= caps.minute - Math.floor(caps.minute * RELAY_RESERVED)) return [toMinute, 'sender'];
+    this.minute.n += 1;
+    if (!reserved) this.minute.open += 1;
+    this.minute.by[who] = (this.minute.by[who] ?? 0) + 1;
+    day.n += 1;
+    day.by[who] = (day.by[who] ?? 0) + 1;
+    if (!reserved) day.open += 1;
+    if ((this.relay.normal.n + this.relay.quiet.n) % RELAY_SAVE_EVERY === 0) await this.ctx.storage.put('relay', this.relay);
+    return [0, ''];
   }
 
   // A box has one socket: a new one replaces the old. Each signed connect
@@ -1163,7 +1233,7 @@ export class Mailbox {
 }
 
 // Leases, receipts, spot checks and what boxes report: one object for the fleet.
-// Storage: lease:<owner>:<name> {holder, until, gen, grants, owner}; box:<key> {pass, fail,
+// Storage: lease:<owner>:<name> {holder, until, gen, target, claimed, grants, owner}; box:<key> {pass, fail,
 // failing, report, behindSince, alerted, at}.
 export class Storage {
   constructor(ctx, env) {
@@ -1183,6 +1253,7 @@ export class Storage {
     const url = new URL(request.url);
     if (url.pathname === '/internal/bound') return json(await this.boxes());
     if (url.pathname === '/internal/signers') return json([...(await this.allSigners())]);
+    if (url.pathname === '/internal/owner-signers') return json([...(await this.signers())]);
     if (url.pathname === '/internal/seen') return this.seen(await request.json());
     if (url.pathname === '/internal/policy') return json({ allowed: await this.relayPolicy(await request.json()) });
     const path = url.pathname.replace(/^\/storage\//, '');
@@ -1954,7 +2025,9 @@ export class Storage {
     if (e.holder !== key && t < e.until) return json({ granted: false });
     e.holder = key;
     e.until = t + LEASE_FOR;
-    e.target = place;
+    // the target the commit will name; `target` stays where the last
+    // committed rebuild went, the copy checks ask for, until then
+    e.claimed = place;
     await this.storage.put(`lease:${lease}`, e);
     return json({ granted: true });
   }
@@ -1981,6 +2054,9 @@ export class Storage {
       e.root = String(root);
       e.pieceLen = String(len);
     }
+    // a lease claimed before claims kept their target apart has it in `target`
+    e.target = e.claimed ?? e.target;
+    delete e.claimed;
     e.grants = [...e.grants, { box: key, place: e.target, gen, at: t }].slice(-8);
     await this.storage.put(`lease:${lease}`, e);
     const message = receiptMessage(o, l, BigInt(e.target), gen);
@@ -2424,13 +2500,200 @@ async function policyFor(env, from, op, name) {
   return allowed;
 }
 
+// ---- The relay's budget (docs/internal/cloudflare-budget.md, Per path caps)
+//
+// 2026-12-20: one box of a new release whose reach book stayed empty sent
+// every repair request through the relay, 144,295 Durable Object requests
+// in an hour, and the account's free plan was out until midnight. Each
+// relay frame is a Worker request and a Durable Object request (the box's
+// mailbox), so the relay is held to hard caps:
+// - each box's mailbox counts the frames sent to it (RELAY_BOX), the only
+//   exact count: an object is one per box;
+// - each sender is counted in the Worker's memory before any object is
+//   asked (RELAY_FROM: a little above what a box or device holds itself to,
+//   core/storage/net/src/relay_budget.rs), and a mailbox's refusal is kept
+//   there until it runs out, so a refused flood costs Worker requests only;
+// - while the fleet is quiet (the alerts Worker's CONTROL key `quiet`, past
+//   60% of the day's Worker or Durable Object requests) only urgent frames
+//   go, at the quiet caps, and every answer says so (BUDGET_HEADER).
+// A refusal is a 429 with Retry-After; the nodes back off.
+export const RELAY_BOX = { minute: 30, day: 1000 };
+export const RELAY_QUIET_BOX = { minute: 5, day: 100 };
+export const RELAY_FROM = { minute: 20, day: 600 };
+export const RELAY_QUIET_FROM = { minute: 2, day: 30 };
+export const RELAY_SAVE_EVERY = 10;
+export const BUDGET_HEADER = 'x-commonty-budget';
+export const URGENT_HEADER = 'x-commonty-urgent';
+// from the Worker to a mailbox: a frame from outside, counted ("1", or
+// "quiet" while the fleet is quiet), its sender as the Worker checked it,
+// and whether the sender may spend the box's reserve; nothing else sets them
+const RELAYED_HEADER = 'x-commonty-relayed';
+const RELAY_FROM_HEADER = 'x-commonty-relay-from';
+const RELAY_CLASS_HEADER = 'x-commonty-relay-class';
+// one sender's most of a box's mailbox budget, and the share kept for the
+// fleet's boxes, this service and the fleet owner's devices
+export const RELAY_SHARE = 0.25;
+export const RELAY_RESERVED = 0.4;
+const MOST_SHARES = 256;
+// from a mailbox's refusal: the whole box is spent ('box'), or only that
+// sender's share ('sender'); only the first is held for everyone
+const SPENT_HEADER = 'x-commonty-spent';
+// the alerts Worker's key in the shared CONTROL namespace (its brake), and
+// how long a read of it is kept per isolate
+export const QUIET_KEY = 'quiet';
+export const QUIET_KEPT = 300;
+const MOST_COUNTED = 10_000;
+// the caps times RELAY_SCALE: for tests on an ordinary machine (serve.mjs),
+// whose relay bills nobody
+export const scaled = (env, caps) => {
+  const k = Number(env.RELAY_SCALE ?? 1) || 1;
+  return { minute: caps.minute * k, day: caps.day * k };
+};
+
+export function budgetRefusal(wait, why, quiet = null) {
+  const headers = { 'retry-after': String(Math.max(1, Math.ceil(wait))) };
+  if (quiet) headers[BUDGET_HEADER] = `quiet ${quiet.until}`;
+  return new Response(why, { status: 429, headers });
+}
+
+// One request in a minute's and a day's window kept in `counts` under
+// `key`: 0 when it is let through, else the seconds to wait. The map is kept
+// in order of use: when full, the sender heard from longest ago goes, never
+// all of them, so no number of new keys resets a sender still sending.
+// Only senders the fleet knows are counted (relayCount): a stranger's frame
+// is refused before it is counted, so strangers cannot fill it either.
+export function relayTake(counts, key, caps, t) {
+  const m = Math.floor(t / 60);
+  const d = Math.floor(t / 86400);
+  let c = counts.get(key);
+  if (c) {
+    counts.delete(key);
+  } else {
+    if (counts.size >= MOST_COUNTED) counts.delete(counts.keys().next().value);
+    c = { m, nm: 0, d, nd: 0, until: 0 };
+  }
+  counts.set(key, c);
+  if (c.until > t) return c.until - t;
+  if (c.m !== m) {
+    c.m = m;
+    c.nm = 0;
+  }
+  if (c.d !== d) {
+    c.d = d;
+    c.nd = 0;
+  }
+  if (c.nd >= caps.day) c.until = (d + 1) * 86400;
+  else if (c.nm >= caps.minute) c.until = (m + 1) * 60;
+  if (c.until > t) return c.until - t;
+  c.nm += 1;
+  c.nd += 1;
+  return 0;
+}
+
+// A box's mailbox refused: kept until it runs out, so no object is asked
+// meanwhile. Holds are their own map, one a box of the fleet (only a box
+// whose mailbox answered 429 is held), and only those run out go to make room
+export function relayHold(holds, box, until, t = now()) {
+  if (!holds.has(box) && holds.size >= MOST_COUNTED) {
+    for (const [k, h] of holds) if (h <= t) holds.delete(k);
+    if (holds.size >= MOST_COUNTED) return;
+  }
+  holds.set(box, Math.max(holds.get(box) ?? 0, until));
+}
+
+const relayCounts = new WeakMap();
+// this isolate's counts: senders (in order of use) and boxes held
+export function relayCountsFor(env) {
+  let c = relayCounts.get(env);
+  if (!c) {
+    c = { senders: new Map(), holds: new Map() };
+    relayCounts.set(env, c);
+  }
+  return c;
+}
+
+// Whether the fleet is quiet: { until } or null. One KV read an isolate
+// every QUIET_KEPT seconds; none without the binding
+const quietKept = new WeakMap();
+export async function fleetQuiet(env, t = now()) {
+  if (!env.CONTROL) return null;
+  let kept = quietKept.get(env);
+  if (!kept || t - kept.at >= QUIET_KEPT) {
+    let until = 0;
+    try {
+      until = Number(await env.CONTROL.get(QUIET_KEY)) || 0;
+    } catch {
+      until = kept?.until ?? 0;
+    }
+    kept = { at: t, until };
+    quietKept.set(env, kept);
+  }
+  return kept.until > t ? { until: kept.until } : null;
+}
+
+// the fleet's word on its budget on an answer, while it is quiet
+export function withBudget(response, quiet) {
+  if (!quiet || response.status === 101) return response;
+  const out = new Response(response.body, response);
+  out.headers.set(BUDGET_HEADER, `quiet ${quiet.until}`);
+  return out;
+}
+
+// A relay frame, before anything is read or any object asked: refused (a
+// Response) while the fleet is quiet and it is not urgent; else null
+export function relayGate(env, box, urgent, quiet, t = now()) {
+  if (quiet && !urgent) return budgetRefusal(quiet.until - t, 'the fleet is quiet: urgent frames only', quiet);
+  return null;
+}
+
+// A known sender's frame for a box whose mailbox said it is spent: refused
+// (a Response) while the hold lasts, unless the sender may spend the box's
+// reserve, whose own frames the mailbox counts and refuses itself
+export function relayHeld(env, box, reserved, quiet, t = now()) {
+  if (reserved) return null;
+  const until = relayCountsFor(env).holds.get(box) ?? 0;
+  if (until <= t) return null;
+  const r = budgetRefusal(until - t, 'that box\'s relay budget is spent', quiet);
+  r.headers.set(SPENT_HEADER, 'box');
+  return r;
+}
+
+// whether `from` may send through the relay at all: this service, a device
+// of a served account, a box of the fleet (the answers kept per isolate)
+async function knownSender(env, from) {
+  return from === env.WORKER_KEY || (await fleetSigners(env, from)).has(from) || Object.hasOwn(await fleetBoxes(env, from), from);
+}
+
+// whether a known sender may spend a box's reserve: a box of the fleet,
+// this service, or a device of the fleet's owner (OWNER's signers, kept per
+// isolate as the fleet's signers are)
+const ownerCaches = new WeakMap();
+async function reservedSender(env, from) {
+  if (from === env.WORKER_KEY || Object.hasOwn(await fleetBoxes(env), from)) return true;
+  const t = Date.now();
+  const cached = ownerCaches.get(env);
+  if (cached && t - cached.at <= 30_000) return cached.keys.has(from);
+  const answer = await env.STORAGE.get(env.STORAGE.idFromName('fleet')).fetch('https://storage/internal/owner-signers', { method: 'POST' });
+  const fresh = { at: t, keys: new Set(answer.status === 200 ? await answer.json() : []) };
+  ownerCaches.set(env, fresh);
+  return fresh.keys.has(from);
+}
+
+// A known sender's frame counted against its caps: refused (a Response)
+// past them, else null. Called only once `from` is known (knownSender)
+export function relayCount(env, from, quiet, t = now()) {
+  const wait = relayTake(relayCountsFor(env).senders, `${quiet ? 'quiet:' : ''}${from}`, scaled(env, quiet ? RELAY_QUIET_FROM : RELAY_FROM), t);
+  return wait > 0 ? budgetRefusal(wait, 'your relay budget is spent', quiet) : null;
+}
+
 // whoever sends through the relay signs for a box of the fleet: the owner or
-// one of its devices, another box, or this service
-export async function sending(box, frame, env) {
+// one of its devices, another box, or this service. `peeked`: the request's
+// parts as peekRequest read them already
+export async function sending(box, frame, env, peeked = null) {
   if (!HEX64.test(box) || frame.length > MOST_FRAME) return false;
   try {
     if (!Object.hasOwn(await fleetBoxes(env, box), box)) return false;
-    const { to, from, time, op, name } = await peekRequest(frame);
+    const { to, from, time, op, name } = peeked ?? (await peekRequest(frame));
     const allowed = from === env.WORKER_KEY || (await fleetSigners(env, from)).has(from)
       || Object.hasOwn(await fleetBoxes(env, from), from);
     if (to !== box || !allowed || Math.abs(now() - time) > SKEW) return false;
@@ -2750,9 +3013,36 @@ export default {
       if (path.startsWith('/relay/send/')) {
         const box = path.slice('/relay/send/'.length);
         if (Number(request.headers.get('content-length') ?? 0) > MOST_FRAME) return text(413, 'too long');
+        const t = now();
+        const quiet = await fleetQuiet(env, t);
+        const urgent = request.headers.get(URGENT_HEADER) === '1';
+        // the cheap refusals first: nothing read, no object asked
+        const gated = relayGate(env, box, urgent, quiet, t);
+        if (gated) return gated;
         const frame = new Uint8Array(await request.arrayBuffer());
-        if (!(await sending(box, frame, env))) return text(403, 'not a signed request for a box of the fleet');
-        return object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', body: frame });
+        let peeked;
+        try {
+          peeked = await peekRequest(frame);
+        } catch {
+          return text(403, 'not a signed request for a box of the fleet');
+        }
+        // counted only once the sender is one the fleet knows: a stranger's
+        // key, made up per frame, is refused and never counted
+        if (!(await knownSender(env, peeked.from))) return text(403, 'not a signed request for a box of the fleet');
+        const over = relayCount(env, peeked.from, quiet, t);
+        if (over) return over;
+        const reserved = await reservedSender(env, peeked.from);
+        const held = relayHeld(env, box, reserved, quiet, t);
+        if (held) return held;
+        if (!(await sending(box, frame, env, peeked))) return text(403, 'not a signed request for a box of the fleet');
+        const headers = {
+          [RELAYED_HEADER]: quiet ? 'quiet' : '1',
+          [RELAY_FROM_HEADER]: peeked.from,
+          [RELAY_CLASS_HEADER]: reserved ? 'reserved' : 'member',
+        };
+        const answer = await object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', headers, body: frame });
+        if (answer.status === 429 && answer.headers.get(SPENT_HEADER) === 'box') relayHold(relayCountsFor(env).holds, box, t + (Number(answer.headers.get('retry-after')) || 60), t);
+        return withBudget(answer, quiet);
       }
       if (path.startsWith('/storage/')) {
         // an account may be its whole chain, in hex; the rest is small. The
@@ -2784,7 +3074,8 @@ export default {
         // where a bind came from: a box's relay is taken only at that address
         if (path === '/storage/bind') headers['x-commonty-ip'] = request.headers.get('cf-connecting-ip') ?? '';
         const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body });
-        return answer;
+        // the fleet's budget, said on every answer while it is quiet
+        return withBudget(answer, await fleetQuiet(env));
       }
     } catch (error) {
       console.error(error.stack ?? String(error));

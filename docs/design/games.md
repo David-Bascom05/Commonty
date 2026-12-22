@@ -1,7 +1,8 @@
 # Game servers
 
-Status: designed 2026-12-08 (David, in conversation), nothing built. Open
-questions are listed near the end.
+Status: designed 2026-12-08 (David, in conversation); the open questions
+were decided 2026-12-19 (Decided 2026-12-19, near the end). What is built is
+listed in Built and not yet.
 
 This page covers members running dedicated game servers for themselves and
 the people they play with: picking a game from a library, starting its
@@ -23,7 +24,7 @@ look and logic are ported, nothing of their runtime is carried.
   allowance on other people's boxes.
 - Nobody reaches a server they were not invited to. Someone invited can be
   cut off at once.
-- Worlds are never lost: every save is kept with history, and an old world
+- Worlds are never lost: every backup is kept with history, and an old world
   can always be brought back.
 - $0 spend: nothing here needs a paid service.
 
@@ -36,7 +37,7 @@ look and logic are ported, nothing of their runtime is carried.
 - The VM image is one for every game: a small Linux with the runtimes the
   recipes reach for (SteamCMD, .NET, Mono, a JRE, Python, Wine) and the
   runner, which installs, configures, runs and stops the game and speaks to
-  it (console, RCON, saves).
+  it (console, RCON, backups).
 - The game's files are the VM's own disk. The world is kept apart from them,
   in storage (Worlds), so a rebuild, an update or a move never touches it.
 - A server can run on any box with room, the box picked by placement. Its
@@ -61,6 +62,14 @@ opened on any router.
   invited to it, and the people the owner shares it with through an
   organisation's grants. The network refuses everyone else; nobody else
   on Commonty sees that it exists.
+- An organisation's servers use the organisation's grants (decided
+  2026-12-19, David): Read on the ladder (accounts.md, Access) is a place
+  to join, as an invited member's; Manage is a manager's place: settings,
+  console, logs, start and stop. Deleting and the passwords stay the
+  owner's.
+- Joining from inside the game wakes an asleep server (Where they run): the
+  player types the address as usual, and the first try may time out while
+  it boots.
 - The network's relay is boxes, not Cloudflare (compute.md, Networking), so
   game traffic stays off Cloudflare's terms. A guest's device is served by
   our relays on the pass its invite made (transport.md, Relays); the host
@@ -86,11 +95,18 @@ hack: Git's guests use it later (git.md, Who may post).
   linked to no email: a guest has no @commonty.org mailbox, and the mail
   Worker refuses mail to and from a guest's names. The member's invite is
   enough to take one; no admin approves it.
-- A member brings in at most 20 guests at once (live guest accounts their
-  invites made and their open guest invites together), and makes at most 20
-  guest accounts in any 30 days, closed and removed ones counted, so
-  inviting, closing and inviting again squats no names either. A removed
-  member's open guest invites go with them.
+- No caps on guests (decided 2026-12-19, David): a member invites as many
+  guests as they like, with no limit on live guests, open invites or guest
+  accounts made over time. A removed member's open guest invites go with
+  them.
+- An invite holds no name: a username is taken only when someone completes
+  guest sign-up (the guest's claim in the names log), and from then on it
+  is held for good (decided 2026-12-19, David). Sign-ups are paced against
+  scripted squatting: so many an hour through one member's links and from
+  one source, counted in the users Worker's memory only and gone with the
+  hour; no address is stored, on disk or anywhere else. A member's count
+  is spent only by sign-ups that are taken; tries that fail count against
+  their source and the guest key.
 - A guest has no storage, no mail, no Files, Photos or Git, and creates
   nothing: no servers, organisations, repositories or sites. A guest cannot
   invite anyone or chip in (Chip in).
@@ -118,16 +134,22 @@ hack: Git's guests use it later (git.md, Who may post).
   own key, so the record alone grants nothing and an accept seen by
   someone else cannot be replayed under another key. A link works once,
   for 7 days.
+- The link is `https://<domain>/guest#<code>`: 128 random bits and a check
+  byte in the invite code's letters, after the `#`, which no browser sends.
+  The key of the link is the names log's guest invite, the guestbook's
+  invite, and the new guest's account key. The member's app shows the link
+  once with a Copy button and keeps nothing of it; the guest's app keeps
+  nothing of it either once the server is taken. The link is pasted into
+  the app's Join screen (or Games, for someone already a guest).
 - Proved, in the model (`proofs/model/Accounts/Guests.lean`): a guest's
   step adds no thing, invite or chip-in, and grants only itself; accepting
   needs the link's secret, and the record alone changes nothing; after a
   revoke the guest does not reach the thing, and stays out until they take
   a new link to it; every grant was made by a member, to a non-member;
   usernames are one namespace whose names stay with their holder, so a
-  member never takes a guest's name; every guest holds one; no admin is
-  asked; a member's live guests stay within the cap, and closing a guest
-  frees no place in the 30-day count; a removed member's
-  links grant nothing; and only the guest's own close or an admin's remove
+  member never takes a guest's name; an invite holds no name; every guest
+  holds one; no admin is
+  asked; a removed member's links grant nothing; and only the guest's own close or an admin's remove
   ends a guest account. The names log's code is proved too
   (`proofs/code/README.md`, log).
 
@@ -139,7 +161,8 @@ Decided 2026-12-08 (David).
   script, startup line, stop command, ready line, settings and the config
   files it rewrites. The catalogue is made from a pinned commit of the
   eggs by a script run by hand, with the result committed: which games,
-  their recipes, their settings, their Steam ids and covers.
+  their recipes, their settings, their Steam ids and whether Steam has a
+  cover for each.
 - Steam games install and update through SteamCMD, signed in anonymously.
   Each server has an "update on start" toggle, off by default.
 - Games whose server needs an owned copy: the member signs in to Steam for
@@ -149,8 +172,8 @@ Decided 2026-12-08 (David).
   hardware only (compute.md, Where things run).
 - The library shows each game by its Steam store id: the game's own id
   (not the dedicated server's), its name and its 600x900 library cover.
-  Games not on Steam (Minecraft, Terraria's own server, Factorio's
-  headless) come from their eggs with covers of their own.
+  Games with no store id (Minecraft and its loaders, Veloren, Xonotic) show
+  their name on a coloured tile.
 - Windows-only servers run under Wine, with a `proton` stand-in for eggs
   that ask for Proton, and a virtual display where they want one. The
   library marks them ("Windows server, via Wine").
@@ -163,6 +186,10 @@ Decided 2026-12-08 (David).
   (pasted or dropped onto the library) or from a Dockerfile, built as a
   site's is (compute.md, Sites). They run in the same VM, with the same
   console, worlds and access.
+- Each game carries a new server's auto-stop and backup period: on, after
+  15 minutes empty, and a backup every 15 minutes, for every game but ARK's
+  two, which stop after 30 minutes as they take many minutes to start. The
+  owner changes both per server.
 - The settings form is made from the egg's variables: the four every game
   has first (server name, password, players, world), then "More settings".
   A choice list where the egg has one, a number where it wants one, yes and
@@ -176,27 +203,36 @@ Decided 2026-12-08 (David).
   sign-in) are never made up and start empty. All of them show as
   passwords, to the owner only. Settings change from the server page; a running
   server restarts for them, its world kept.
-- The catalogue and every cover are bundled in the app, so the library
-  never waits on the network (The Games screen). A new catalogue arrives
-  with an app update.
+- The catalogue is bundled in the app, so the library never waits on the
+  network (The Games screen). A new catalogue arrives with an app update.
+  Covers are not bundled (decided 2026-12-19, David): the app fetches them
+  from Steam when they are shown.
+- Each game in the catalogue carries its auto-stop default: on or off, and
+  how long empty before it stops, and its backup interval (Where they run).
 
 ## Worlds
 
 Decided 2026-12-08 (David): worlds are stored in storage with version
-history.
+history. Decided 2026-12-19 (David): Commonty's periodic step is a world
+backup, never called a save; the game's own autosave is the game's, set in
+its config like any other setting.
 
 - A server's world is the set of folders its game saves in, named per game
   in the catalogue (Minecraft's `world/`, Valheim's `worlds_local/`,
   Satisfactory's `SaveGames/`), or the whole server folder for a game the
   catalogue does not know.
-- After each save the runner copies the world into the owner's storage,
-  encrypted like any file, keeping history (storage.md, History): changed
-  chunks only. It counts against the owner's storage limit.
-- Periodic saves, every 15 minutes by default, and "Save now" on the server
-  page: the runner asks the game to save first (its save command through
-  the console or RCON), waits for it to finish, then copies.
-- Roll back: pick any saved version of the world; the server stops, the
-  world is put back, and it starts again.
+- After each backup the owner's app takes it from the box into the owner's
+  storage, encrypted like any file, keeping history (storage.md, History):
+  every backup a version of `.commonty/games/<server id>/world.zip`, changed
+  chunks only, beside `worlds.json`, which says which backup each version
+  is. It counts against the owner's storage limit. The app does it whenever
+  it runs, on any of the owner's devices; each backup is taken once.
+- Backups run periodically, at an interval set per server (15 minutes by
+  default), and on "Back up now" on the server page: the runner asks the
+  game to save first (its save command through the console or RCON),
+  waits for it to finish, then copies.
+- Roll back: pick any backup of the world; the server stops, the world is
+  put back, and it starts again.
 - Keep old worlds: a new world, or deleting the server, keeps the old world
   on the Worlds section; any kept world starts a new server, or replaces a
   server's current one.
@@ -217,13 +253,16 @@ Decided 2026-12-08 (David).
   games: Terraria, Factorio, vanilla Minecraft. Heavier games need the
   member's own hardware or others chipping in (Chip in). The library says
   which games fit the free allowance.
-- Auto-stop when empty: a server with no players for 15 minutes saves and
-  stops. It can be turned off per server. A stopped server uses storage
-  only.
-- Wake on join: a stopped server starts when someone presses Join on it in
-  the app, or when a player's game first reaches its address through the
-  app's network. The app shows it starting, and the game connects once it
-  is up.
+- Auto-stop when empty (decided 2026-12-19, David): a server with no
+  players for a while backs up its world and stops; it is then asleep. Each
+  game has a default in the catalogue (on or off, and the delay), and each
+  server can turn it on or off and set its own delay. A stopped server uses
+  storage only.
+- Wake on first packet (decided 2026-12-19, David): the private network
+  answers for an asleep server's address, and the first packet a player's
+  game sends to it starts the server. That first try may time out while
+  the server boots; the next one connects. Join in the app stays: it
+  reaches the address, which wakes the server, and shows it starting.
 - One running server per member on other people's boxes, to start; more on
   their own hardware. The number is a fleet setting.
 - Players are counted from the game's own query or RCON where the game has
@@ -238,7 +277,7 @@ Allowance).
   own allowance: cores, memory, or metered time. A server with enough given
   can run a heavier game on other people's boxes.
 - They can take it back at any time. If the server then falls short, it
-  warns everyone on it, then saves and stops.
+  warns everyone on it, then backs up its world and stops.
 - The owner sees who chipped in and how much; others see only the total.
 - Guests cannot chip in.
 
@@ -249,8 +288,16 @@ fast it ran. The look is kept, in the app (a Games tile on Home), and it
 stays instant.
 
 - The library: a grid of covers with the game's name under each, a search
-  that filters as you type, and a Wine tag where it applies. A game without
-  a cover shows its name on a wash.
+  that filters as you type, and a Wine tag where it applies. Until its cover
+  arrives, and for a game Steam has none for, a game is its name on a tile
+  coloured from the app's palette by its id: never a blank grid.
+- Covers come from Steam on demand: the game's own store id's 600x900
+  library art from `cdn.cloudflare.steamstatic.com`, fetched by the app
+  itself, never the page (the page's CSP names no outside host), and kept
+  on the device within Keep recently viewed (Settings, 200 MB unless
+  changed), the budget Photos, Movies, the map and Git share, least
+  recently used first. A cover fades in over its tile when it arrives; one
+  kept on the device shows at once. The ribbon's cover is the same.
 - Opening a game opens the ribbon over the dimmed library: a 460 px ribbon
   the full width of the window, the 450 px rounded cover standing proud of
   it on the left, the name, a description capped at three lines, the
@@ -260,10 +307,12 @@ stays instant.
   (running, starting, stopped, failed), and the servers one is invited to.
 - A server's page: its address and how to join, state and Start/Stop, then
   sections: Settings, Players (and inviting guests), Chip in, Worlds, Mods,
-  Console, Logs.
-- Instant: the catalogue and covers are bundled in the app, the servers
-  list is drawn from the device's last copy and refreshed behind it, and
-  nothing on the screen waits on the network. Failing targets in the app's
+  Console, Logs. Settings ends with the server's auto-stop (on or off, and
+  after how long empty) and how often its world is backed up, the game's
+  defaults marked. Worlds has Back up now and the backups.
+- Instant: the catalogue is bundled in the app and covers draw over tiles
+  already there, the servers list is drawn from the device's last copy and
+  refreshed behind it, and nothing on the screen waits on the network. Failing targets in the app's
   walk: the library's first paint under 100 ms, a search keystroke filtering
   the grid within one frame (16 ms), a game's ribbon open under 50 ms, a
   server's page from My servers under 100 ms.
@@ -294,7 +343,8 @@ Decided 2026-12-08 (David).
 Decided 2026-12-08 (David).
 
 - A live console: the game's output as it comes, and a line to type
-  commands into the game. Owner and those with Manage only.
+  commands into the game. Owner and those with Manage only (an
+  organisation's Manage included).
 - RCON is spoken by the runner inside the VM, to the game on its own
   loopback, with a password made at creation. The RCON port is never on the
   network. Where a game has no RCON, its console takes the same commands.
@@ -306,7 +356,9 @@ Decided 2026-12-08 (David).
   `permittedlist.txt`), so a revoke also drops the player in-game.
 - Optional scheduled restarts (daily at a time the owner picks), with a
   warning in the game's chat before.
-- Periodic world saves and Save now (Worlds).
+- Periodic world backups and Back up now (Worlds), the interval set per
+  server.
+- Auto-stop on or off and its delay, per server (Where they run).
 - Logs: the game's output kept for the owner, encrypted in storage, as
   long as the owner sets (compute.md, Logs and monitoring).
 - No voice chat.
@@ -320,33 +372,36 @@ Decided 2026-12-08 (David).
 - What is stored (worlds, mods, logs) is encrypted in storage like
   everything else.
 
-## Open
+## Decided 2026-12-19
 
-Inferred while writing this page, not yet decided with David:
+David decided the questions this page left open:
 
-- Whether the guest caps (20 live, 20 in 30 days here) are fleet settings
-  rather than constants of the names log.
-- How many guests a member may invite, and whether that is a fleet setting.
-- The auto-stop delay (15 minutes here) and save period (15 minutes here):
-  per server, or fleet settings.
-- Wake on join from a player's first packet needs the network to hold a
-  stopped server's address: whether that is built, or Join in the app is
-  enough.
-- Covers are the publishers' art, carried in the app to name their games:
-  whether that is acceptable, or covers are fetched and cached instead.
-- Organisations' servers: whether an organisation's members reach its
-  servers through grants (Read: join; Manage: settings, console) as
-  written here.
+1. No caps on guest accounts: the names log's 20 live guests and 20 in 30
+   days go (Guests).
+2. No limit on how many guests one member invites (Guests).
+3. Auto-stop is set per game (a default in the catalogue) and per server:
+   on or off, and the delay. The game's own autosave stays in its config;
+   Commonty's periodic step is a world backup to storage with history, its
+   interval set per server (Worlds; Where they run).
+4. Joining from inside the game wakes an asleep server: the network answers
+   for its address and starts it, the first try may time out while it
+   boots, and Join in the app stays (Where they run).
+5. Covers are fetched from Steam on demand and cached, in a bounded cache
+   like Photos', none bundled; a game's name shows on a coloured tile until
+   its cover arrives (The catalogue; The Games screen).
+6. An organisation's servers use its grants: Read joins; Manage has the
+   settings, console and start and stop (Joining).
 
 ## Order of building
 
-1. The catalogue resolver and the bundled covers.
+1. The catalogue resolver.
 2. The runner in the VM image: eggs, SteamCMD, Wine.
 3. The settings form, and the Games screen with its timing targets.
 4. Console and RCON; worlds in storage; mods.
 5. Guests: the account kind, invites, revoking, signing in, and the model.
 6. On the remote computers (compute.md): VMs, placement, the network,
-   auto-stop, wake on join, chip in.
+   auto-stop per game and per server, wake on first packet, backups at a
+   per-server interval, chip in.
 
 ## Built and not yet
 
@@ -354,18 +409,19 @@ Built:
 
 - The catalogue (`core/games/catalogue`): `resolve.py` reads Pelican's
   games-steamcmd, games-standalone and minecraft eggs at pinned commits and
-  `curated.json`, and writes `core/games/core/src/catalogue.json` (147 games, 117 with covers,
-  40 under Wine) and the app's `library.json` and covers. `curated.json`
-  holds what eggs do not say: default ports, memory and cores, world
-  folders, mods, RCON and the game's own commands, how to join, and the
-  Steam ids of games whose names Steam's search does not find.
+  `curated.json`, and writes `core/games/core/src/catalogue.json` (147
+  games, 128 with a Steam cover, 40 under Wine) and the app's
+  `library.json`; no cover is carried. `curated.json` holds what eggs do
+  not say: default ports, memory and cores, world folders, mods, RCON and
+  the game's own commands, how to join, auto-stop where a game's differs,
+  and the Steam ids of games whose names Steam's search does not find.
 - The rules (`core/games/core`): the catalogue's checks (paths stay inside
   the server's folder, names are names, commands are one line), the
   settings form and the environment made from it (public default passwords
   replaced, RCON passwords always made), the egg's placeholders (startup
   lines name variables, never values), who may do what at a server (a
-  guest joins and nothing more), chipping in and the allowance, auto-stop,
-  and the state words.
+  guest joins and nothing more), chipping in and the allowance, auto-stop
+  and the backup period with each game's defaults, and the state words.
 - Mods from their sources (`core/games/mods`, `commonty-games-mods`):
   Modrinth search by loader and game version, the newest matching version's
   primary file and its required dependencies; Thunderstore search by
@@ -384,30 +440,130 @@ Built:
   then terminate; whatever the game left running goes with it. The live console (numbered lines, the log turned over at
   8 MiB), commands down the console or over RCON on the VM's loopback,
   players read from the game's list, kick, ban, say and the whitelist with
-  checked names, saves after the game's own save command (every 15 minutes,
-  and on asking), rolling back to a save, mods put in, switched and
-  removed, auto-stop when empty. Every file the runner touches in the
+  checked names, backups after the game's own save command (on the
+  server's period, the game's unless the owner set one, and on asking),
+  rolling back to a backup, mods put in, switched and removed, auto-stop
+  when empty. Every file the runner touches in the
   server's folder goes through a confined directory handle (cap-std): no
   write or read escapes it by `..`, an absolute path or a planted link, and
   archives are checked entry by entry before anything is written. The host
   speaks to it on a socket, one JSON request a line.
 - Checks `games-guest` (the image evaluates) and `games-vm` (the runner in
-  a NixOS VM installs, configures, runs, saves and stops a stand-in game).
+  a NixOS VM installs, configures, runs, backs up and stops a stand-in
+  game, on the spec's backup period).
 - The guest rules (`core/accounts/guests`, `commonty-accounts-guests`):
   invites by members who manage the thing, accepting with the link's
   secret, revoking by the inviter or a manager, guests refused anything a
   member does, tidying grants whose inviter left, closing unused guest
   accounts; property tests hold the model's theorems on the code.
-- The Games screen (`app/web/screens/games`): the library of covers with
-  search, the ribbon (460 px, the 450 px cover standing proud, the fields
+- No caps on guests (2026-12-19): the names log and the guest rules take
+  any number of guests and guest invites from one member; guest sign-ups
+  are paced in the users Worker's memory; each open guest invite and each
+  grant is kept in a row of its own in the users Worker, read with one
+  listing, out of the shared record, and deleted when it goes (a link run
+  out, a grant taken off), so a revoke, cancel or leave always applies and
+  only an accept waits for room; a unit test pins an organisation's Read to
+  joining and its Manage to settings, console and start and stop.
+- A box's relay serves a guest's key only while the guests ledger the box
+  holds grants the pass's thing to a guest whose newest chain lists the
+  key (`relay_gate.rs`, the box's network keeper as `GuestLedger`); a
+  relay with no ledger serves no guest, and a guest taken off is closed
+  at the next sweep (transport.md, Relays).
+- The Games screen (`app/web/screens/games`): the library of name tiles
+  and covers with search, the ribbon (460 px, the 450 px cover standing proud, the fields
   scrolling with a fade, Start at the far right), My servers, and a
   server's page (address and how to join, Start and Stop, then Players
   with guest invites, Settings, Chip in, Worlds, Mods, Console). The walk
   holds David's targets, failing: the library painted within 100 ms of
   the tap, a search keystroke within a frame, a ribbon within 50 ms, a
-  server's page from My servers within 100 ms. The app's `games` command
-  has no servers until remote computers run on the fleet; the walk's are
-  made up (`app/tauri/src/walk_games.rs`).
+  server's page from My servers within 100 ms. Covers are fetched and kept
+  by `app/tauri/src/games_covers.rs`, served to the page as `photo:`
+  `games/gc/<store id>`; the walk's are made by the app, never fetched.
+- The Games screen on real servers (`app/tauri/src/games.rs`): My servers
+  are the controller's `games` list and the servers the member is invited
+  to are the game networks the device's records put it on, each server's
+  state, players, mods and settings its box's word over `commonty/game/1`
+  (the status names the game, so a player's app knows it). The list and
+  every page are drawn from the last word, kept on the device without the
+  server's passwords, and asked again behind the screen: the controller
+  paced as the Computers list is, a page's box every few seconds while it
+  is open, and the pages of My servers read ahead. Start makes the server
+  with the catalogue's cores, memory and disk (the game's twice over and
+  room for worlds), then gives its box the form's settings once it is
+  placed; the box makes the passwords, which the owner alone sees on
+  Settings. Start, Stop, Restart, Delete (to Trash), Restore and Delete
+  forever for the owner, the game started and stopped for managers;
+  settings with auto-stop on or off and its delay, the backup interval and
+  update on start, a running server restarted to take them; the console;
+  kick, ban and say where the game has them; mods searched on Modrinth or
+  Thunderstore through `commonty-games-mods`, each with what it requires,
+  checked and put in, switched and removed, with a restart offered; chip
+  in and take back for invited members (the owner's invite list as the
+  records hold it goes with it), the owner seeing each giver. Join sends a
+  packet to the server's address over the device's network (the app's own
+  stack, or the system's), which wakes an asleep server, and the page shows
+  it starting until it says it runs.
+- Worlds in storage (`app/tauri/src/games_worlds.rs`): a pass every five
+  minutes while the app runs, one at a time and at most eight servers,
+  asks each of the owner's servers' boxes for its backups and takes the
+  newest, if no device of the owner's has, a piece at a time, into
+  storage (Worlds). Back up now asks the game to save and takes it at once.
+  The Worlds section lists the kept versions newest first, the box's own
+  backups, and the worlds of the owner's deleted servers of the same game;
+  any of them rolls the server back (its VM started first if it is off, a
+  kept version put on the box, then the runner's roll back), and a kept one
+  downloads as its zip. The walk drives all of it on a stand-in source with
+  no network (`walk_games.rs`), David's targets held.
+
+- The controller places game servers (`core/control/worker`, games.rs;
+  the requests in compute.md, Interfaces for other services): a member's
+  device asks `game-create` with the catalogue's figures, and the
+  controller picks a box as for a computer, one with the `games` image
+  ready. It places the server on its owner's network and on its own game
+  network (`NetId::of("game", "game:<owner>:<name>")`), node
+  `<name>.<owner>` on both, and orders its box to make and start it.
+  `game-change` starts, stops, restarts, resizes (a running one is
+  restarted at its new size at once, so it never runs larger than it is
+  charged; the disk only grows; until its box answers, it is charged the
+  larger of the old and new sizes, and if the box refuses, the old sizes
+  come back, the allowance is checked again (a server it no longer covers
+  stops), and the refusal stays shown until a resize succeeds; an unknown
+  outcome is no refusal, and such a resize, or one whose order ran out, is
+  settled at the larger of each size, so no server stays resizing), deletes, restores and purges, and
+  `games` lists the member's servers with their address, state, box,
+  pending order, failure and chip-ins, and what they chipped in to
+  others'. Computers' requests never see a game server, nor Games' a
+  computer.
+- The allowance on other people's boxes: a running server takes from its
+  owner's free allowance (fleet.json's `alwaysOn`, less what their other
+  things there take and what they gave away), and what members chipped in
+  to it adds to that; a stopped one takes nothing. One running server per
+  member there, fleet.json's `gamesElsewhere`. Starting one there again is
+  admitted again. A server the box put to sleep stays running in the
+  controller's record, holding its place and room, so a wake needs no
+  admission.
+- Chip in (`game-chip-in`): a member (never a guest: the names log's
+  members only) gives a server cores and memory from their own allowance,
+  never past it (`placement::chip_in_allowed`), and takes it back at any
+  time. Giving needs the server's invite list as a device of its owner
+  signed it, naming the giver; the controller checks the signature, that
+  the device is the owner's, and that the list is no older than one it
+  has seen with a chip-in. Taking back needs nothing; a running server
+  that no longer fits is stopped (its box backs its world up as it
+  stops). A giver the names log no longer lets run work (banned,
+  removed) loses their chip-ins at the next renewal of the log, or at the
+  next game request, and a server then short stops; such a stop, and one
+  for a chip-in taken back, is ordered even when the box's orders are
+  full, and waits for its box however long it is away (other orders run
+  out after a day). Taking back is a giver's alone: anyone else, invited or
+  not, is told `no such game server`, as for one that is not there.
+  Deleting a server gives every chip-in back. The owner sees each
+  giver, the giver what they gave and the total.
+- The box takes these orders as they are (`commonty-compute-box`,
+  `the_controllers_game_server_orders_are_taken`: the games image, both
+  networks, a resize while running).
+- Rows written: `ROWS_PER_GAME_CREATE` (6) and `ROWS_PER_CHIP_IN` (4: 3
+  measured, and a stop order besides), measured in `controller_rows_written_a_day`.
 
 - A game server is a computer on a box (`core/compute/box` games.rs;
   compute.md, Built and not yet and Interfaces for other services): the
@@ -433,7 +589,49 @@ Built:
   invited members, the organisation's Read and guests its status, players
   and mods list; its credentials to the owner only.
 
-Not yet: the backups taken into the owner's storage with history (the app
-takes them over `commonty/game/1`), the app's server pages on real
-servers, the controller's game servers, mods larger than a request line (8 MiB on
-`game.sock`), and everything else.
+- Guests in the app (`app/tauri` guests.rs, account.rs; `app/web` signin.js,
+  games.js): on a server's page the owner or a manager makes a guest link
+  (the names log's `invite-guest` and the guestbook's `Invite` for the key
+  its secret makes) and takes guests off (the guestbook's `Revoke`, the
+  signed ledger offered to the box at once); the link pasted at Join holds a
+  username like a member's invite, then a display name and this device are
+  the account, no password, recovery key or email, and the link is taken
+  for its server (`Accept`, the link key's proof over the account). A guest
+  already here pastes another link in Games to add that server. A guest's
+  app has Games alone: the servers they reach with their owners and
+  addresses, whether each is up, who plays and which mods, Join (a packet
+  to the address, which wakes an asleep server) and Leave. Refusals read in
+  plain words: a used or taken-back link, an expired one, a name taken,
+  sign-ups too fast. `e2e_guests.rs` runs it against the users Worker's
+  logic over HTTP.
+
+Not yet:
+
+- A guest's device reaching the fleet. Its relay pass (the inviter's device
+  signs it for a day at most, `relay_gate.rs`) has no way to the guest yet;
+  a box lets in only devices of members it serves and network-only keys,
+  and a network-only key takes the network's packets alone, so a guest's
+  device can neither follow a box's feed (its chain and the ledger offered,
+  the records of its servers taken) nor ask a server's status. The OS does
+  not open the link in the app: it is pasted.
+- The signed guests ledger (guests and their grants) is still one record
+  and grows with every accepted guest: past about 150 grants it outgrows
+  the feed's 48 KiB record and needs pages (compute.md, Limits). The users
+  Worker keeps it beside the guests' list and holds an accept back (never a
+  revoke, cancel or leave) once that nears the storage's 2 MB value.
+- Organisations' servers at the controller: joining by Read and settings
+  and console by Manage are the box's, from the access records it holds
+  (above); the controller makes servers for members only. What it would
+  add is a server an organisation owns, started, stopped and resized by a
+  device of an account with Manage, checked on the organisation's access
+  record sent with the request, and placed on the organisation's own boxes
+  or its pool on other people's, which waits on how members contribute to
+  that pool (compute.md, Open).
+- The warning to players before a server stops for a chip-in taken back,
+  and an invite list carried with a chip-in held to the request's size
+  (about 200 accounts).
+- Uploading a world from another host, a custom server from an egg or a
+  Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
+  MB a file from the app), dropped or linked mod files, the players'
+  modpack code, resizing from the page, scheduled restarts, logs kept in
+  storage, and everything else.

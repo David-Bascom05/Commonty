@@ -2,7 +2,9 @@
   "account": "dc8a3af40ebd4827dc8f7f77afe1d23e",
   "unmanaged": {
     "commonty-control": "the old system's relay, until node1 is retired",
-    "commonty-dns": "the old system's DNS Worker, until node1 is retired"
+    "commonty-dns": "the old system's DNS Worker, until node1 is retired",
+    "commonty-crash": "crash reports, deployed by workers/crash/deploy.sh (its host, DO and keys)",
+    "commonty-site": "commonty.org, deployed by workers/site/deploy.sh with the newest app release"
   },
   "workers": {
     "assetlinks": {
@@ -63,7 +65,7 @@
         { "type": "plain_text", "name": "RELEASE_KEYS", "fleet": "releaseKeysPeople" }
       ],
       "secrets": ["ACCOUNT_ID", "OWNERS", "USAGE_TOKEN"],
-      "crons": ["7 * * * *"],
+      "crons": ["7,22,37,52 * * * *"],
       "domains": ["alerts.commonty.org"],
       "health": [{ "url": "https://alerts.commonty.org/", "status": 404 }]
     },
@@ -80,6 +82,7 @@
         { "type": "plain_text", "name": "BOXES", "boxes": "key" },
         { "type": "plain_text", "name": "FROM", "text": "storage@commonty.org" },
         { "type": "send_email", "name": "MAIL", "keep": ["destination_address"] },
+        { "type": "kv_namespace", "name": "CONTROL", "namespace_id": "c7722007c43144f297ee921b4ac5b03a" },
         { "type": "durable_object_namespace", "name": "MAILBOX", "class_name": "Mailbox" },
         { "type": "plain_text", "name": "NAMES_KEY", "fleet": "usersNamesKey" },
         { "type": "plain_text", "name": "OWNER", "text": "2aba3507595c47013853367407f26ef68a148e45ccb57104bc84b3e0b5f7c388" },
@@ -116,9 +119,11 @@
         { "type": "plain_text", "name": "FLEET_OWNER", "fleet": "usersOwner" },
         { "type": "plain_text", "name": "LINK_ORIGIN", "text": "https://commonty.org" },
         { "type": "service", "name": "MAIL", "service": "commonty-mail-v2", "environment": "production" },
+        { "type": "plain_text", "name": "STORAGE_URL", "fleet": "storageUrl" },
+        { "type": "plain_text", "name": "STORAGE_WORKER_KEY", "fleet": "storageWorkerKey" },
         { "type": "durable_object_namespace", "name": "USERS", "class_name": "Users" }
       ],
-      "secrets": ["NAMES_SEED", "TMDB_TOKEN", "USERS_SEED"],
+      "secrets": ["ALLOWANCE_SEED", "NAMES_SEED", "TMDB_TOKEN", "USERS_SEED"],
       "domains": ["users.commonty.org"],
       "health": [{ "url": "https://users.commonty.org/v1/info", "status": 200 }]
     },

@@ -114,6 +114,12 @@ with subtest("the yardstick: plain TCP from a box in the house"):
 
 with subtest("files in the house: saved to the two boxes there, read by devices that never saw them"):
     house = device("/tmp/house", ["a1", "a2"])
+    # the owner pins the boxes' home (an enrollment fact, never the
+    # Worker's), on this device; the owner's other devices take the pins
+    # from the boxes
+    laptop.succeed(f"{house} commonty-storage sync")
+    for name in ["a1", "a2"]:
+        laptop.succeed(f"{house} commonty-storage protect-home {name} NA-US-northeast house1")
     laptop.succeed(f"{house} commonty-storage put /tmp/movie movie", f"{house} commonty-storage sync")
     for i in range(3):
         r = device(f"/tmp/house-reader{i}", ["a1", "a2"])
@@ -150,6 +156,12 @@ with subtest("a movie starting through the relay, from boxes in the other home")
 with subtest("a device back after a week away catches up within seconds, files aside"):
     phone = device("/tmp/phone", ["a1", "a2"])
     laptop.succeed(f"{phone} commonty-storage sync")
+    # the phone took the owner's home pins from the boxes, and the house's
+    # recovery commits are admitted (best effort: one home). The phone,
+    # recovered from the key, needs protected admission, which one home
+    # cannot give: its saves wait, by design (storage-retention-protocol.md)
+    laptop.succeed("test -e /tmp/phone/recovery-homes")
+    laptop.succeed("grep -q best-effort /tmp/house/recovery-flush-seq")
     for week in range(3):
         # a week of the house device's changes: new files, new versions, deletions
         laptop.succeed(

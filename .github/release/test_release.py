@@ -37,7 +37,7 @@ def check_run(name, suite, status="completed", conclusion="success"):
 
 
 def facts():
-    names = ["app-required", "os-required", "proofs-required", "cargo-deny"]
+    names = ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]
     return {
         "branch": {"protected": True, "protection": {"required_status_checks": {
             "contexts": names, "checks": [{"context": n, "app_id": 15368} for n in names]}}},
@@ -63,7 +63,7 @@ class Gate(unittest.TestCase):
             self.assertIsNotNone(gate.judge(f, REV), (status, conclusion))
         f = facts()
         f["check_runs"].pop()
-        self.assertIn("cargo-deny: no run", gate.judge(f, REV))
+        self.assertIn("storage-required: no run", gate.judge(f, REV))
 
     def test_a_pull_requests_or_a_forks_run_does_not_count(self):
         for over in [{"event": "pull_request"}, {"head_branch": "other"}, {"event": "workflow_dispatch"},
@@ -96,6 +96,23 @@ class Gate(unittest.TestCase):
         with self.assertRaises(gate.Refused):
             gate.judge(f, REV)
 
+    def test_with_only_the_queues_check_required_the_floors_gate_jobs_decide(self):
+        # main's protection since 2026-12-21 names queue-tested alone, which
+        # is set on pull requests' heads and never on main's commits
+        f = facts()
+        f["branch"]["protection"]["required_status_checks"] = {
+            "contexts": ["queue-tested"], "checks": [{"context": "queue-tested", "app_id": 15368}]}
+        self.assertIsNone(gate.judge(f, REV))
+        for gone in ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]:
+            f = facts()
+            f["branch"]["protection"]["required_status_checks"] = {"contexts": ["queue-tested"], "checks": []}
+            f["check_runs"] = [c for c in f["check_runs"] if c["name"] != gone]
+            self.assertIn(f"{gone}: no run", gate.judge(f, REV))
+        f = facts()
+        f["branch"]["protection"]["required_status_checks"] = {"contexts": ["queue-tested"], "checks": []}
+        f["check_runs"][0] = check_run("app-required", 10, "completed", "failure")
+        self.assertIsNotNone(gate.judge(f, REV))
+
     def test_a_commit_id_is_whole(self):
         with self.assertRaises(gate.Refused):
             gate.check(None, "abc; rm -rf /")
@@ -123,6 +140,99 @@ class OsPlan(unittest.TestCase):
         go, why = self.m.decide(self.release, 10**6, 20, False, {}, {"a": "1"})
         self.assertFalse(go)
         self.assertIn("do not trust the CD key", why)
+
+
+class Budget(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("budget", os.path.join(os.path.dirname(os.path.abspath(__file__)), "budget.py"))
+        self.b = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.b)
+
+    def test_a_day_past_half_or_on_pace_is_burned(self):
+        quiet = {"workerRequests": 10_000}
+        self.assertEqual(self.b.burning(quiet, 0.5), [])
+        self.assertTrue(self.b.burning({"workerRequests": 97_700}, 0.9))
+        self.assertTrue(self.b.burning({"rowsWritten": 50_000}, 0.9))
+        # 30% at 06:00 UTC is on pace for 120%
+        self.assertTrue(self.b.burning({"kvWrites": 300}, 0.25))
+        # not judged on pace in the first two hours
+        self.assertEqual(self.b.burning({"kvWrites": 30}, 0.02), [])
+
+    def test_the_same_limits_as_the_alerts_worker(self):
+        import re
+
+        with open(os.path.join(REPO, "workers/alerts/worker.js")) as f:
+            js = f.read()
+        block = js[js.index("export const FREE = {") : js.index("};", js.index("export const FREE = {"))]
+        limits = {k: int(v.replace("_", "")) for k, v in re.findall(r"(\w+): ([\d_]+)", block)}
+        self.assertEqual(limits, self.b.FREE)
+
+    def test_totals_from_graphql(self):
+        data = {"viewer": {"accounts": [{"w": [{"sum": {"requests": 5}}, {"sum": {"requests": 7}}],
+                                         "o": [], "p": [{"sum": {"duration": 1, "rowsRead": 2, "rowsWritten": 3, "inboundWebsocketMsgCount": 40}}],
+                                         "k": [{"dimensions": {"actionType": "read"}, "sum": {"requests": 9}},
+                                               {"dimensions": {"actionType": "write"}, "sum": {"requests": 4}}]}]}}
+        t = self.b.totals(data)
+        self.assertEqual((t["workerRequests"], t["objectRequests"], t["kvReads"], t["kvWrites"]), (12, 2, 9, 4))
+
+
+class Holds(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("holds", os.path.join(os.path.dirname(os.path.abspath(__file__)), "holds.py"))
+        self.h = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.h)
+
+    def comment(self, date, login="github-actions[bot]", body="Held, day 1 of 2"):
+        return {"created_at": f"{date}T05:00:00Z", "user": {"login": login}, "body": body}
+
+    def test_held_days_count_only_consecutive_days_and_only_the_train(self):
+        c = self.comment
+        self.assertEqual(self.h.held_days([], "2026-12-21"), 1)
+        self.assertEqual(self.h.held_days([c("2026-12-20")], "2026-12-21"), 2)
+        self.assertEqual(self.h.held_days([c("2026-12-18")], "2026-12-21"), 1)
+        # someone else's comments, or the train's other words, never count
+        self.assertEqual(self.h.held_days([c("2026-12-20", login="attacker")], "2026-12-21"), 1)
+        self.assertEqual(self.h.held_days([c("2026-12-20", body="Room again")], "2026-12-21"), 1)
+        # many holds in one day are one day
+        self.assertEqual(self.h.held_days([c("2026-12-21"), c("2026-12-21")], "2026-12-21"), 1)
+
+    def test_the_cap_fires_however_many_comments_the_issue_has(self):
+        old = [self.comment(f"2026-11-{d:02d}") for d in range(1, 29) for _ in range(6)]
+        recent = [self.comment("2026-12-20")]
+        self.assertGreater(len(old), 100)
+        # only comments from CAP days back are asked for, so the count holds
+        self.assertEqual(self.h.since("2026-12-21"), "2026-12-19T00:00:00Z")
+        asked = [c for c in old + recent if c["created_at"] >= self.h.since("2026-12-21")]
+        self.assertEqual(self.h.held_days(asked, "2026-12-21"), 2)
+        self.assertTrue(self.h.decide(self.h.held_days(asked, "2026-12-21"))[0])
+
+    def test_one_hold_comment_a_day(self):
+        self.assertFalse(self.h.said_today([self.comment("2026-12-20")], "2026-12-21"))
+        self.assertTrue(self.h.said_today([self.comment("2026-12-21")], "2026-12-21"))
+        self.assertFalse(self.h.said_today([self.comment("2026-12-21", login="someone")], "2026-12-21"))
+
+    def test_a_hold_is_capped(self):
+        self.assertFalse(self.h.decide(1)[0])
+        go, said = self.h.decide(self.h.CAP)
+        self.assertTrue(go)
+        self.assertIn("goes ahead", said)
+        self.assertTrue(self.h.decide(self.h.CAP + 5)[0])
+
+    def test_past_the_hold_the_budget_is_not_asked(self):
+        class Never:
+            account = "a"
+
+            def ask_graphql(self, *_):
+                raise AssertionError("asked Cloudflare's usage past the hold")
+
+        for override in ("urgent", "cap"):
+            self.assertEqual(workers.budget_hold(Never(), "users", override), [])
+        with self.assertRaises(AssertionError):
+            workers.budget_hold(Never(), "users", "")
 
 
 class Declaration(unittest.TestCase):
@@ -154,6 +264,22 @@ class Declaration(unittest.TestCase):
                 sent, decided = workers.resolve(spec, self.fleet, REPO, live)
                 self.assertEqual(sent["name"], spec["name"])
                 self.assertNotIn("destination_address", decided)
+
+    def test_every_worker_deployed_by_its_own_script_is_named_unmanaged(self):
+        # the train fails on any Worker in the account it does not know
+        # (commonty-crash and commonty-site held it back, 2026-12-22)
+        import re
+        declared, _ = workers.load(REPO)
+        known = {w["script"] for w in declared["workers"].values()} | set(declared.get("unmanaged", {}))
+        folder = os.path.join(REPO, "workers")
+        for d in sorted(os.listdir(folder)):
+            script = os.path.join(folder, d, "deploy.sh")
+            if not os.path.exists(script):
+                continue
+            with open(script) as f:
+                m = re.search(r"^name=(\S+)$", f.read(), re.M)
+            self.assertIsNotNone(m, f"{d}/deploy.sh names no Worker (name=...)")
+            self.assertIn(m.group(1), known, f"{m.group(1)} ({d}/deploy.sh) is not in fleet/workers.json")
 
     def test_kept_values_never_come_from_nowhere(self):
         spec = {"type": "send_email", "name": "MAIL", "keep": ["destination_address"]}
@@ -280,6 +406,14 @@ class Workflow(unittest.TestCase):
             with open(os.path.join(REPO, path)) as f:
                 name = next(l.split(":", 1)[1].strip() for l in f if l.startswith("name:"))
             self.assertIn(name, self.text[: self.text.index("types: [completed]")], path)
+
+    def test_only_an_urgent_dispatch_deploys_past_the_budget_and_a_plain_one_stays_dry(self):
+        self.assertIn("urgent:\n        description:", self.text)
+        self.assertIn("type: boolean\n        default: false", self.text)
+        self.assertIn("(github.event_name == 'workflow_dispatch' && !inputs.urgent) && '--dry-run'", self.text)
+        self.assertIn("if: steps.budget.outputs.override != 'hold'", self.text)
+        # every hold is said, by both jobs
+        self.assertEqual(self.text.count("holds.py held --what"), 2)
 
     def test_boxes_check_what_the_workflow_attests(self):
         """fleet.json's provenance rule names this very workflow, trigger and environment"""

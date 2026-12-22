@@ -274,19 +274,25 @@ fn a_member_turns_a_code_into_a_box_key_with_few_wrong_guesses() {
 
 // One signed request through the engine, under a fresh challenge
 fn ask(engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payload: String, accounts: Option<(&commonty_accounts_worker::service::State, u64)>, fleet: &[u8; 32]) -> Result<String, String> {
+    ask_from("home-r", engine, signer, by, op, payload, accounts, fleet)
+}
+// the same from network `home`: a refused request leaves its challenge
+// pending, and each network holds only so many
+#[allow(clippy::too_many_arguments)]
+fn ask_from(home: &str, engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payload: String, accounts: Option<(&commonty_accounts_worker::service::State, u64)>, fleet: &[u8; 32]) -> Result<String, String> {
     let config = commonty_control_worker::engine::Config { fleet: hex::encode(fleet), controller: hex::encode(Speaker::public(signer)), epoch: 1 };
     let subject = hex::encode(Speaker::public(by));
     let mut req = commonty_control_worker::authority::ClientRequest {
         subject: subject.clone(), nonce: hex::encode(rand_nonce()), expires: now() + 30, operation: "challenge".into(), payload: "null".into(), signature: String::new(),
     };
     req.signature = hex::encode(Speaker::sign(by, &req.bytes(&config.fleet).unwrap()));
-    let reply = engine.client(&config, &req, accounts, "home-r", now(), signer)?;
+    let reply = engine.client(&config, &req, accounts, home, now(), signer)?;
     let challenge: commonty_control_worker::authority::Challenge = serde_json::from_str(&reply.payload).unwrap();
     let mut req = commonty_control_worker::authority::ClientRequest {
         subject, nonce: challenge.nonce, expires: now() + 30, operation: op.into(), payload, signature: String::new(),
     };
     req.signature = hex::encode(Speaker::sign(by, &req.bytes(&config.fleet).unwrap()));
-    Ok(engine.client(&config, &req, accounts, "home-r", now(), signer)?.payload)
+    Ok(engine.client(&config, &req, accounts, home, now(), signer)?.payload)
 }
 
 // an owner request: signed by the per-box key `by`, with a proof from ravi's
@@ -1210,4 +1216,105 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     assert!(ask(&mut engine, &signer, &key(4), "computers", "null".into(), Some((&st, count)), &w.fleet).is_ok());
     change(&mut engine, "delete").unwrap();
     change(&mut engine, "purge").unwrap();
+}
+
+// A member's game server (games.md, Where they run; Chip in): placed on a
+// box with the games image, on its owner's network and its own, listed by
+// Games and never by Computers; another member chips in with the owner's
+// signed invite list, and nobody else may.
+#[test]
+fn a_members_game_server_and_its_chip_ins() {
+    use commonty_control_worker::protocol::{Observed, ResourceRequest};
+    use commonty_control_worker::scheduler::{Lifecycle as Life, Node};
+    let w = world();
+    // gus, a guest by david's invite: he joins things and gives nothing
+    let st = w.u.state().unwrap();
+    let act = Act::Names(Entry { signer: w.david, seq: Users::next_names_seq(&st, &w.david), action: Action::InviteGuest(Speaker::public(&key(7))), at: 0 });
+    w.u.submit(vec![w.u.signed(&act, &key(2))], json!({})).unwrap();
+    w.u.sign_up(&key(7), "gus", &key(8), &key(9), None).unwrap();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+    let hosts = vec!["compute".to_string(), "compute-cpu:16000".into(), "compute-memory:65536".into()];
+    for (id, images) in [(1u64, vec!["nixos".to_string()]), (3, vec!["games".to_string(), "nixos".to_string()])] {
+        engine.state.nodes.insert(id, Node {
+            id, epoch: 1, key: hexkey(id as u8 + 60), name: format!("home{id}"), endpoint: None, origins: Default::default(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: hosts.clone(), capacity: none(), headroom: none(),
+            installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Life::Active, sequence: 0, seen: now(),
+            admission_backoff: 0, observed: Observed { kvm: true, compute_images: images, ..Default::default() }, report_minute: 0, reports: 0,
+        });
+        engine.pinned.insert(hexkey(id as u8 + 60));
+    }
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let acc = Some((&st, count));
+    let ssh = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri";
+    let create = |id: &str, name: &str, cpu: u64, mem: u64| json!({ "id": id, "name": name, "game": "minecraft-vanilla", "cpuMillis": cpu,
+        "memory": mem, "disk": 16u64 << 30, "where": "any", "sshKeys": [ssh] }).to_string();
+    let id = "0123456789abcdef";
+    assert!(ask(&mut engine, &signer, &key(9), "game-create", create(id, "craft", 1000, 2 << 30), acc, &w.fleet).unwrap_err().contains("not-member"), "a guest makes nothing");
+    let made: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "game-create", create(id, "craft", 1000, 2 << 30), acc, &w.fleet).unwrap()).unwrap();
+    assert_eq!((made["box"].as_str(), made["address"].as_str(), made["game"].as_str()), (Some("home3"), Some("craft.david.internal"), Some("minecraft-vanilla")));
+    let david = hex::encode(w.david);
+    let thing = format!("game:{david}:craft");
+    assert_eq!(made["thing"], thing);
+    let placed = &engine.net.things[&format!("{david}/craft")];
+    assert_eq!((placed.kind.as_str(), placed.thing.as_str(), placed.box_key.as_str()), ("game-server", thing.as_str(), hexkey(63).as_str()));
+    // one at a time on other people's boxes
+    assert!(ask(&mut engine, &signer, &key(2), "game-create", create("1123456789abcdef", "two", 1000, 1 << 30), acc, &w.fleet).unwrap_err().contains("at a time"));
+    // Computers never list or change it; Games never a computer
+    let computers: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "computers", "null".into(), acc, &w.fleet).unwrap()).unwrap();
+    assert_eq!(computers["computers"], json!([]));
+    assert!(ask(&mut engine, &signer, &key(2), "computer-change", json!({ "id": id, "do": "stop" }).to_string(), acc, &w.fleet).is_err());
+    // the order its box takes names the games image and both networks
+    let got: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(63), "compute-orders", json!({ "after": 0 }).to_string(), None, &w.fleet).unwrap()).unwrap();
+    let first: serde_json::Value = serde_json::from_str(got["orders"][0]["payload"].as_str().unwrap()).unwrap();
+    assert_eq!(first["settings"]["os"], "games");
+    assert_eq!(first["settings"]["networks"][1]["node"], "craft.david");
+    // grown past david's own allowance, stopped: it waits for chip-ins
+    let change = |e: &mut Engine, by: u8, c: serde_json::Value| ask(e, &signer, &key(by), "game-change", c.to_string(), acc, &w.fleet);
+    change(&mut engine, 2, json!({ "id": id, "do": "stop" })).unwrap();
+    change(&mut engine, 2, json!({ "id": id, "do": "resize", "cpuMillis": 3000, "memory": 6u64 << 30, "disk": 16u64 << 30 })).unwrap();
+    assert!(change(&mut engine, 4, json!({ "id": id, "do": "start" })).is_err(), "not ravi's");
+    assert!(change(&mut engine, 2, json!({ "id": id, "do": "start" })).unwrap_err().contains("allowance"));
+    // ravi chips in, with david's invite list as his device signed it
+    let list = |by: &SigningKey, invited: &[String]| {
+        let body = json!({ "thing": thing, "version": 2, "managers": [], "invited": invited }).to_string();
+        let mut m = b"commonty network invites v1\0".to_vec();
+        m.extend_from_slice(body.as_bytes());
+        json!({ "body": body, "by": hex::encode(by.verifying_key().to_bytes()), "sig": hex::encode(ed25519_dalek::Signer::sign(by, &m).to_bytes()) })
+    };
+    let ravi = hex::encode(w.ravi);
+    let chip = |e: &mut Engine, by: u8, cpu: u64, mem: u64, invites: Option<serde_json::Value>| {
+        let mut c = json!({ "server": thing, "cpuMillis": cpu, "memory": mem });
+        if let Some(i) = invites {
+            c["invites"] = i;
+        }
+        ask_from(&format!("home-{by}"), e, &signer, &key(by), "game-chip-in", c.to_string(), acc, &w.fleet)
+    };
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, None).unwrap_err().contains("no such game server"), "no list");
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(4), std::slice::from_ref(&ravi)))).unwrap_err().contains("no such game server"), "his own list");
+    assert!(chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(2), &[]))).unwrap_err().contains("no such game server"), "not on it");
+    let e = chip(&mut engine, 9, 1000, 2 << 30, Some(list(&key(2), &[hex::encode(Speaker::public(&key(7)))]))).unwrap_err();
+    assert!(e.contains("not-member"), "a guest gives nothing: {e}");
+    assert!(chip(&mut engine, 77, 1000, 2 << 30, Some(list(&key(2), std::slice::from_ref(&ravi)))).is_err(), "no member at all");
+    let given: serde_json::Value = serde_json::from_str(&chip(&mut engine, 4, 1000, 2 << 30, Some(list(&key(2), std::slice::from_ref(&ravi)))).unwrap()).unwrap();
+    assert_eq!(given["chipped"], json!({ "cpuMillis": 1000, "memory": 2u64 << 30 }));
+    let started: serde_json::Value = serde_json::from_str(&change(&mut engine, 2, json!({ "id": id, "do": "start" })).unwrap()).unwrap();
+    assert_eq!(started["running"], true);
+    // the owner sees each giver; ravi sees what he gave and the total
+    let mine: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(2), "games", "null".into(), acc, &w.fleet).unwrap()).unwrap();
+    assert_eq!(mine["games"][0]["chipIns"], json!([{ "account": ravi, "cpuMillis": 1000, "memory": 2u64 << 30 }]));
+    assert_eq!(mine["elsewhere"]["running"], 1);
+    let his: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(4), "games", "null".into(), acc, &w.fleet).unwrap()).unwrap();
+    assert_eq!(his["games"], json!([]));
+    assert_eq!((his["chippedIn"][0]["owner"].as_str(), his["chippedIn"][0]["name"].as_str()), (Some("david"), Some("craft")));
+    assert!(his["chippedIn"][0].get("chipIns").is_none());
+    // taken back, with no list: the server no longer fits and stops
+    let back: serde_json::Value = serde_json::from_str(&chip(&mut engine, 4, 0, 0, None).unwrap()).unwrap();
+    assert_eq!((back["stopped"].as_bool(), back["running"].as_bool()), (Some(true), Some(false)));
+    assert!(engine.compute.kept[id].chips.is_empty());
+    // taking back again, or by one who never gave: no such server
+    assert!(chip(&mut engine, 4, 0, 0, None).unwrap_err().contains("no such game server"));
+    assert!(chip(&mut engine, 2, 0, 0, None).is_err(), "nor the owner");
 }

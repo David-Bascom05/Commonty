@@ -1,20 +1,28 @@
-# cargo-deny on every pull request and merge: advisories, licences, bans
+# cargo-deny in the merge queue's runs and on every merge: advisories, licences, bans
 # and sources, as deny.toml says (docs/internal/dependencies.md). Required
-# on main: a pull request merges only with it green
+# on main: a pull request merges only with it green in the queue
 name: deps
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured against (the merge queue's runs)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+# as app.yml's: a queue branch's newer run replaces its older
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
   cargo-deny:

@@ -1,6 +1,6 @@
 // The member's side, for the mail VM test: a names table published, a box
 // named as a fetcher, the hold listed, a kept message opened. Test keys only.
-//   node helper.mjs <worker url> publish | fetchers <box key> | list | open <file>
+//   node helper.mjs <worker url> publish | fetchers <box key> | list | ack <id> | open <file>
 import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { CONTEXT, NAMES_CONTEXT, hex, join, openSealed, unhex } from './worker.js';
@@ -41,6 +41,9 @@ if (what === 'publish') {
   console.log(await post('/mail/fetchers', signed('fetchers', { account: ACCOUNT, keys: [arg] })));
 } else if (what === 'list') {
   console.log(await post('/mail/list', signed('list', { account: ACCOUNT })));
+} else if (what === 'ack') {
+  // the member's device, once the kept copy is admitted to storage
+  console.log(await post('/mail/ack', signed('ack', { account: ACCOUNT, id: arg })));
 } else if (what === 'open') {
   const m = await openSealed(unhex(MAIL_SECRET), new Uint8Array(readFileSync(arg)));
   console.log(JSON.stringify({ summary: JSON.parse(new TextDecoder().decode(m.json)), length: m.raw.length, marker: Buffer.from(m.raw).includes('VM-PLAINTEXT-MARKER'), proof: m.proof[0] }));

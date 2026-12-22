@@ -13,6 +13,18 @@ pub struct BoxConfig {
     pub listen: String,
     // the piece store: a directory on the box's encrypted data dataset
     pub data: PathBuf,
+    #[serde(default)]
+    pub state_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub retention_socket: Option<PathBuf>,
+    #[serde(default)]
+    pub retention_custodian_socket: Option<PathBuf>,
+    #[serde(default)]
+    pub retention_disk: u64,
+    #[serde(default = "default_retention_reserve")]
+    pub retention_reserve_bytes: u64,
+    #[serde(default)]
+    pub retention_time_policy: Option<commonty_storage::time_evidence::Policy>,
     // the box's other data disks' piece stores, disk 1 first (disk 0 is
     // data): one a disk, kept in its place in the list when it fails or is
     // gone, so every disk keeps its number (commonty_storage_core::disks)
@@ -70,6 +82,9 @@ pub struct BoxConfig {
     // tests only: silence counts this many times faster
     #[serde(default = "one")]
     pub time_scale: u64,
+    // tests only: seconds between the retention authority's cleanup rounds
+    #[serde(default = "default_retention_poll")]
+    pub retention_poll_every: u64,
     // The users service (fleet.json's usersUrl), the fleet's key there
     // (usersOwner) and the admin keys that sign its first invite
     // (adminKeys): the box reads the names log, checked whole, for members
@@ -140,10 +155,6 @@ pub struct BoxConfig {
     // its room, its front door. None: it places and holds no copies
     #[serde(default)]
     pub copies: Option<crate::copies::CopiesConfig>,
-    // the most frames this box sends through the Cloudflare relay in an
-    // hour (remote.rs, RELAY); tests may raise it, never 0 on a box
-    #[serde(default = "relay_per_hour")]
-    pub relay_per_hour: u64,
     // this box's own relay: where it listens (behind its tunnel) and the
     // https URL nodes reach it at; none without both
     #[serde(default)]
@@ -167,13 +178,12 @@ pub struct BoxConfig {
     pub relay_check_every: u64,
 }
 
-fn relay_per_hour() -> u64 {
-    crate::remote::BOX_RELAY_PER_HOUR
-}
-
 fn default_relay_check() -> u64 {
     3600
 }
+
+fn default_retention_reserve() -> u64 { 64 * 1024 * 1024 }
+fn default_retention_poll() -> u64 { 60 }
 
 fn default_relay_rate() -> u32 {
     8 << 20
@@ -230,6 +240,15 @@ fn default_removed_grace() -> u64 {
 }
 
 impl BoxConfig {
+    pub fn state(&self) -> &Path { self.state_dir.as_deref().unwrap_or(&self.data) }
+    pub fn store(&self, read_only: bool) -> io::Result<commonty_storage::boxes::DirStore> {
+        use commonty_storage::boxes::DirStore;
+        if let Some(socket) = &self.retention_socket {
+            return Ok(if read_only { DirStore::remote_readonly(self.state(), socket, self.retention_disk) }
+                else { DirStore::remote(self.state(), socket, self.retention_disk) });
+        }
+        if read_only { DirStore::reading(&self.data) } else { DirStore::create(&self.data) }
+    }
     pub fn load(path: &Path) -> Result<BoxConfig, Error> {
         let text = fs::read_to_string(path)?;
         serde_json::from_str(&text).map_err(|e| Error::Refused(format!("{}: {e}", path.display())))
@@ -315,7 +334,9 @@ impl BoxConfig {
     // this box's settings for one of its disks: its own store and records
     pub fn on_disk(&self, disk: u64) -> BoxConfig {
         let mut c = self.clone();
+        c.retention_disk = disk;
         if disk > 0 {
+            c.state_dir = self.state_dir.as_ref().map(|p| p.join(format!("disk-{disk}")));
             c.data = self.disks[disk as usize - 1].clone();
             c.disks = vec![];
             c.disk_states = vec![];

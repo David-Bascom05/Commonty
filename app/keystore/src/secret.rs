@@ -58,6 +58,25 @@ fn open_sealed(key: &[u8; 32], name: &str, bytes: &[u8]) -> Result<Secret> {
         .map_err(|_| Error::Refused)
 }
 
+/// A keyring session that has answered one plain call first. gnome-keyring
+/// 46.1 records a caller from an idle queued as its message arrives, and a
+/// call queued in the same moment can run before it: an OpenSession then
+/// finds no record and the daemon aborts (SIGTRAP), dropping every caller's
+/// calls ("Message recipient disconnected", CI, about one run in 200). The
+/// Collections property needs no record, and once it has answered the record
+/// comes before anything sent after
+fn connect() -> std::result::Result<SecretService<'static>, secret_service::Error> {
+    let conn = zbus::blocking::Connection::session()?;
+    conn.call_method(
+        Some("org.freedesktop.secrets"),
+        "/org/freedesktop/secrets",
+        Some("org.freedesktop.DBus.Properties"),
+        "Get",
+        &("org.freedesktop.Secret.Service", "Collections"),
+    )?;
+    SecretService::connect_with_existing(EncryptionType::Dh, conn)
+}
+
 /// Whether `item` is one of `collection`'s own items
 fn inside(collection: &Collection, item: &str) -> bool {
     item.strip_prefix(collection.collection_path.as_str())
@@ -69,7 +88,7 @@ impl SecretStore {
     /// None when no keyring answers on the session bus. `dir` holds the
     /// sealing key and which keyring item holds each secret
     pub fn open(dir: PathBuf) -> Option<SecretStore> {
-        let ss = SecretService::connect(EncryptionType::Dh).ok()?;
+        let ss = connect().ok()?;
         ss.get_default_collection().ok()?;
         Some(SecretStore { dir })
     }
@@ -120,7 +139,7 @@ impl KeyStore for SecretStore {
         check_name(name)?;
         let key = self.key_or_new()?;
         let sealed = seal(&key, name, secret)?;
-        let ss = SecretService::connect(EncryptionType::Dh).map_err(failed)?;
+        let ss = connect().map_err(failed)?;
         let collection = ss.get_default_collection().map_err(failed)?;
         collection.ensure_unlocked().map_err(|_| Error::Refused)?;
         let item = collection
@@ -147,7 +166,7 @@ impl KeyStore for SecretStore {
             .ok_or_else(|| Error::Failed("the keyring sealing key is missing".into()))?;
         let path = String::from_utf8(path).map_err(|_| Error::Refused)?;
         let path = OwnedObjectPath::try_from(path.trim()).map_err(|_| Error::Refused)?;
-        let ss = SecretService::connect(EncryptionType::Dh).map_err(failed)?;
+        let ss = connect().map_err(failed)?;
         let collection = ss.get_default_collection().map_err(failed)?;
         if !inside(&collection, path.as_str()) {
             return Err(Error::Refused);
@@ -203,7 +222,7 @@ mod tests {
         s.put("test-other", b"other", None).unwrap();
         assert_eq!(s.get("test-key", None).unwrap().unwrap().as_slice(), b"second");
         // the keyring holds the sealed value, not the secret
-        let ss = SecretService::connect(EncryptionType::Dh).unwrap();
+        let ss = connect().unwrap();
         let path = std::fs::read_to_string(dir.path().join("test-key.keyring-item")).unwrap();
         let raw = ss.get_item_by_path(path.as_str().try_into().unwrap()).unwrap().get_secret().unwrap();
         assert!(!raw.windows(6).any(|w| w == b"second"));
@@ -214,7 +233,7 @@ mod tests {
         if !private_keyring() {
             return;
         }
-        let ss = SecretService::connect(EncryptionType::Dh).unwrap();
+        let ss = connect().unwrap();
         let default = ss.get_default_collection().unwrap();
         let other = ss
             .get_collection_by_alias("session")

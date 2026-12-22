@@ -61,6 +61,13 @@ def device(d):
             f"{env} commonty-storage boxes add {spec(name)} "
             f"--region {b['region']} --home {b['homeName']} --name {name}"
         )
+    # as `init --recover` says: add the boxes, then sync. The sync puts this
+    # device in the account and gives that to the Worker, which says where
+    # boxes are only to keys it knows; nothing is placed on an unlocated box
+    laptop.succeed(f"{env} commonty-storage sync")
+    # the owner pins each box's home (one house here)
+    for name in boxes:
+        laptop.succeed(f"{env} commonty-storage protect-home {name} NA-US-northeast house")
 
 
 start_all()
@@ -87,7 +94,18 @@ with subtest("each box takes a piece before either takes a second, never two on 
     device("/root/.local/share/commonty-storage")
     for n in range(1, 4):
         device(f"/tmp/reader{n}")
+    # every box answers and is where the Worker signed it is (one home),
+    # before anything is placed: a box just started can take a few seconds
+    laptop.wait_until_succeeds(
+        # synced again with every box answering, so the device's account is
+        # confirmed and a box's later absence cannot leave it unknown
+        "commonty-storage sync >/dev/null 2>&1; commonty-storage status 2>&1 | tee /dev/stderr"
+        " | grep -c 'box a[12] (NA-US-northeast / .*): up' | grep -qx 2",
+        timeout=120,
+    )
     laptop.succeed("commonty-storage put /tmp/movie movie", "commonty-storage sync")
+    # one home is never enough for home-loss protection: best effort, and said so
+    assert "BEST EFFORT" in laptop.succeed("commonty-storage status")
     now = held()
     stripes = {s for by in now.values() for s in by}
     assert stripes, now

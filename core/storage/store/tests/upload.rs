@@ -192,7 +192,7 @@ fn a_file_goes_straight_to_the_boxes_with_no_cached_copy() {
     let mut d = c.direct_begin().unwrap();
     c.direct_file(&mut d, "photos/o/film", big.len() as u64).unwrap();
     let mut went = 0;
-    for part in big.chunks(8 << 20) {
+    for part in big.chunks(4 << 20) {
         if let Some(job) = c.direct_add(&mut d, part).unwrap() {
             send(&mut c, job);
             went += 1;
@@ -211,7 +211,7 @@ fn a_file_goes_straight_to_the_boxes_with_no_cached_copy() {
     // two small files after it share one bundle
     let mut d = c.direct_begin().unwrap();
     c.direct_file(&mut d, "photos/o/again", big.len() as u64).unwrap();
-    for part in big.chunks(8 << 20) {
+    for part in big.chunks(4 << 20) {
         assert!(c.direct_add(&mut d, part).unwrap().is_none(), "every chunk was stored already");
     }
     let small: Vec<Vec<u8>> = (0..2).map(|i| data(300_000, 20 + i)).collect();
@@ -251,7 +251,13 @@ fn a_direct_save_the_boxes_cannot_take_leaves_nothing() {
     let big = data(20_000_000, 4);
     let mut d = c.direct_begin().unwrap();
     c.direct_file(&mut d, "photos/o/x", big.len() as u64).unwrap();
-    let job = c.direct_add(&mut d, &big).unwrap().expect("a full bundle");
+    assert!(c.direct_add(&mut d,&big).is_err(), "oversized compatibility call rejected before mutation");
+    let mut at=0;
+    let job=loop {
+        let (used,job)=c.direct_add_part(&mut d,&big[at..]).unwrap();at+=used;
+        if let Some(job)=job {break job;}
+        assert!(at<big.len());
+    };
     assert!(job.prepare().is_err(), "no room");
     c.direct_abort(d);
     assert!(c.get("photos/o/x").is_err());
@@ -448,4 +454,49 @@ fn no_stripe_is_recorded_before_every_piece_is_on_its_box() {
     assert_eq!(c.take_upload().map(|j| j.bundle()), Some(bundle), "the bundle no longer waits to go up");
     assert_eq!(c.reclaim_cache(), 0);
     assert!(dir.path().join("dev/cache").join(commonty_storage::stripe::hex(&bundle)).exists());
+}
+
+// a box that stops answering when the test says: as every box is at an
+// app's start, before any is reached
+struct Away(Arc<MemStore>, Arc<std::sync::atomic::AtomicBool>);
+impl Away {
+    fn check(&self) -> std::io::Result<()> {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(std::io::Error::other("not reached"));
+        }
+        Ok(())
+    }
+}
+impl PieceStore for Away {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> { self.check()?; self.0.put(name, bytes) }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.check()?; self.0.get(name) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.check()?; self.0.get_range(name, offset, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.check()?; self.0.exists(name) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.check()?; self.0.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.check()?; self.0.list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.check()?; self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.check()?; self.0.space() }
+}
+
+// 2026-12-20: an app's uploader at its start, no box reached yet, said "no
+// room on the boxes for 3 pieces" with hundreds of GB free on each. Boxes
+// that do not answer are away; only boxes that said they are full have no room
+#[test]
+fn boxes_not_reached_are_away_not_full() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _recovery) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for i in 0..3u64 {
+        let b: Arc<dyn PieceStore> = Arc::new(Away(Arc::new(MemStore::new(1 << 40)), away.clone()));
+        c.attach(100 + i, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b);
+    }
+    c.upload_elsewhere = true;
+    c.put("notes.txt", &data(300_000, 3)).unwrap();
+    c.sync().unwrap();
+    let job = c.take_upload().expect("a sealed bundle");
+    away.store(true, std::sync::atomic::Ordering::SeqCst);
+    let e = job.prepare().err().expect("nowhere to put it").to_string();
+    assert!(!e.contains("no room"), "{e}");
+    assert!(e.contains("none of the 3 boxes answered"), "{e}");
 }

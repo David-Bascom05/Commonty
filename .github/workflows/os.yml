@@ -1,29 +1,38 @@
 # Every box evaluates: each fleet/boxes/<name>.json's system, its toplevel's
 # derivation instantiated and nothing built (a fleet.json block no option
-# takes, a module that does not evaluate). Runs when a Nix file, the fleet or
-# the os changed (.github/changes.py); "os-required" reports for the whole run
+# takes, a module that does not evaluate). Runs in the merge queue's run when a Nix
+# file, the fleet or the os changed (.github/changes.py) and on every push to
+# main; "os-required" reports for the whole run
 name: os
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured against (the merge queue's runs)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
-# A newer push to a pull request replaces its older run. Merges to main and
+# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
 # dispatches each keep their own run to the end
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
       boxes: ${{ steps.changes.outputs.boxes }}
+      cargo_nix: ${{ steps.changes.outputs.cargo_nix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,22 +41,48 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
-          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-        run: python3 .github/changes.py "$BASE" "$HEAD"
+          # a merge queue run's changes against the
+          # main it is built on; main, tags and other dispatches run everything
+          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          # the queue's runs: what differs from main's tree (.github/queue.py)
+          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
+          HEAD: ${{ github.sha }}
+        run: python3 -B .github/changes.py "$BASE" "$HEAD"
 
   os-required:
     if: always()
-    needs: [changes, boxes]
+    needs: [changes, boxes, cargo-nix]
     runs-on: ubuntu-24.04
     steps:
+      # a skipped job passes in the queue's run (changes.py found nothing for
+      # it), never on main, which runs everything
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
-          echo "changes, boxes: $RESULTS"
+          echo "changes, boxes, cargo-nix: $RESULTS"
           for r in $RESULTS; do
-            case $r in success|skipped) ;; *) exit 1 ;; esac
+            case $r in
+              success) ;;
+              skipped) if [ "$MAIN" = true ]; then echo "::error title=main is red::a job was skipped on main"; exit 1; fi ;;
+              *) exit 1 ;;
+            esac
           done
+
+  # Cargo.nix as crate2nix makes it from the manifests and the lock, byte
+  # for byte (tests/default.nix, cargo-nix): a stale one breaks every build
+  cargo-nix:
+    needs: changes
+    if: needs.changes.outputs.cargo_nix == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - name: Cargo.nix is current
+        run: nix build -L --no-link .#checks.x86_64-linux.cargo-nix
 
   boxes:
     needs: changes

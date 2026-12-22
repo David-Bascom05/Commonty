@@ -37,18 +37,21 @@ done
 deploys=$(
   {
     find workers core -name wrangler.toml -not -path '*/node_modules/*'
-    find workers core -name deploy.sh -not -path '*/node_modules/*'
+    # a deploy.sh that hands the upload to upload.mjs beside it is judged there
+    find workers core -name deploy.sh -not -path '*/node_modules/*' | while read -r f; do
+      if [ -f "${f%deploy.sh}upload.mjs" ]; then echo "${f%deploy.sh}upload.mjs"; else echo "$f"; fi
+    done
     grep -rl 'api.cloudflare.com/client/v4/accounts/{}/workers/scripts' core/cli/src || true
     # the release train's deploys (fleet/workers.json)
     echo .github/release/workers.py
   } | sort -u
 )
 for file in $deploys; do
-  if ! tr -d ' \n' <"$file" | grep -qiE '(\[observability\]enabled=false|"observability":\{"enabled":(false|False)\})'; then
+  if ! tr -d ' \n' <"$file" | grep -qiE '(\[observability\]enabled=false|"?observability"?:\{"?enabled"?:(false|False)\})'; then
     echo "$file deploys a Worker without turning Workers Logs off"
     failed=1
   fi
-  if ! tr -d ' \n' <"$file" | grep -qiE '(logpush=false|"logpush":(false|False))'; then
+  if ! tr -d ' \n' <"$file" | grep -qiE '(logpush=false|"?logpush"?:(false|False))'; then
     echo "$file deploys a Worker without turning Logpush off"
     failed=1
   fi

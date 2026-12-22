@@ -2,8 +2,10 @@
 # The users Worker's build (core/accounts/worker.nix, the accounts-worker
 # check's output) uploaded to commonty-users as it is, keeping every binding,
 # secret, Durable Object and route it has, as core/control/worker/deploy.sh
-# does. It then asks until the Durable Object answers with the new code: a
-# shared namespace's gate (`POST /v1/content/gate`) is a route only it has.
+# does. Each upload is named (VERSION) and the script waits until the
+# Durable Object itself answers that name at /v1/version: one already running
+# keeps the code it started with until it restarts. The upload is made again
+# when the new name is not seen within two minutes.
 #   core/accounts/worker/deploy.sh <account id> <token file> <build dir>
 set -euo pipefail
 account=$1 token=$2 build=$3
@@ -20,13 +22,13 @@ settings=$(cf "$api/settings")
 fleet=$(dirname "$0")/../../../fleet/fleet.json
 storage_key=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["storageWorkerKey"])' "$fleet")
 storage_url=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["storageUrl"])' "$fleet")
+version="$(cat "$build"/*.wasm | sha256sum | cut -c1-16)-$(date +%s)"
 metadata=$(printf '%s' "$settings" | STORAGE_KEY=$storage_key STORAGE_URL=$storage_url python3 -c '
 import json, os, sys
 s = json.load(sys.stdin)["result"]
-bindings = [b for b in s["bindings"] if b["type"] != "secret_text"]
-bindings = [b for b in bindings if b.get("name") not in ("STORAGE_WORKER_KEY", "STORAGE_URL")]
-bindings.append({"type": "plain_text", "name": "STORAGE_WORKER_KEY", "text": os.environ["STORAGE_KEY"]})
-bindings.append({"type": "plain_text", "name": "STORAGE_URL", "text": os.environ["STORAGE_URL"]})
+ours = {"VERSION": sys.argv[1], "STORAGE_WORKER_KEY": os.environ["STORAGE_KEY"], "STORAGE_URL": os.environ["STORAGE_URL"]}
+bindings = [b for b in s["bindings"] if b["type"] != "secret_text" and b["name"] not in ours]
+bindings += [{"type": "plain_text", "name": k, "text": v} for k, v in ours.items()]
 print(json.dumps({
   "main_module": "index.js",
   "compatibility_date": s.get("compatibility_date") or "2026-11-01",
@@ -35,7 +37,7 @@ print(json.dumps({
   # no request logs kept: Workers Logs and Logpush off
   "observability": {"enabled": False},
   "logpush": False,
-}))')
+}))' "$version")
 form=(--form "metadata=$metadata;type=application/json")
 for f in "$build"/*; do
   base=$(basename "$f")
@@ -45,17 +47,17 @@ for f in "$build"/*; do
   esac
 done
 url=${USERS_URL:-https://users.commonty.org}
-# a namespace that is no one's: the new code refuses it (409), the old has no route (404)
-probe='{"record":"'$(printf '0%.0s' $(seq 64))'","service":"photos","thing":"'$(printf '0%.0s' $(seq 64))'","challenge":"'$(printf '0%.0s' $(seq 64))'"}'
 live=
 for attempt in 1 2 3; do
   cf --request PUT "$api" "${form[@]}" | ok
-  echo "uploaded $name (attempt $attempt); waiting for its Durable Object"
+  echo "uploaded $name $version (attempt $attempt); waiting for its Durable Object"
   for _ in $(seq 1 24); do
-    code=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 -X POST --data "$probe" "$url/v1/content/gate" || true)
-    if [ "$code" != 404 ] && [ "$code" != 000 ] && [ "${code:0:1}" != 5 ]; then live=1; break 2; fi
+    if [ "$(curl --silent --max-time 10 "$url/v1/version" || true)" = "$version" ]; then
+      live=1
+      break 2
+    fi
     sleep 5
   done
 done
-[ -n "$live" ] || { echo "the Durable Object never answered the new routes" >&2; exit 1; }
-echo "deployed $name: content routes answer"
+[ -n "$live" ] || { echo "the Durable Object never answered $version" >&2; exit 1; }
+echo "deployed $name: the Durable Object runs $version"

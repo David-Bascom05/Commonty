@@ -245,6 +245,19 @@ anything else here, and the controller must not learn where copies are:
   stops keeping addresses, and its sweep deletes `addrs:`, `relay:`,
   `where:` and `named:` rows. The fleet's owner's devices sign their homes
   again as statements.
+- Mixed releases (2026-12-20: the first box on 0.46 asked 0.45 boxes for
+  the book, which they do not know, and sent all its repair through the
+  Cloudflare relay; docs/internal/cloudflare-budget.md). For the release
+  after the reach book's and the one after, a box or app still reads the
+  addresses an old Worker's list carries, as each box signed them
+  (`arbiter::legacy_reach`), takes them into its book (they are the box's
+  own records) and hands them on; the book's newer word wins. A relay such
+  a list names is never taken: it carries no Worker voucher.
+  A new box never publishes its own address to a Worker, not even an old
+  one during a mixed rollout (David, 2026-12-21): old boxes reach upgraded
+  ones through the capped Cloudflare relay, slower, never a flood, and all
+  boxes are rolled out together. The Worker that stops listing addresses
+  deploys only after every box runs a release that answers Op::Reach.
 - Controller: nodes lose their `home` on load; join codes and challenges
   keep their per-network counts in memory only. Replicated services move to
   the boxes in one release: boxes and the app first (they start and stop

@@ -14,13 +14,31 @@ def waits_saying(machine, text):
     retry(lambda _: f"unlock: {text}" in machine.get_console_log(), 300)
 
 
-def types_at_prompt(machine, text):
-    # only once the next prompt shows: the asking agent drops what was typed
-    # before it opened the line, and the box can take a while between saying
-    # why it waits and asking (it reports the wait first)
+def types_at_prompt(machine, text, answer):
+    # typed at each question until the box answers it (`answer`, what it
+    # says next). The asking agent drops what was typed before it opened the
+    # line, and the prompt ends no line, so the driver cannot see it open;
+    # the agent's own line about the query does end, at its start. A key
+    # typed too early is lost, the question times out and is asked again:
+    # typed again then, a little later each time, as a person would
+    import time
+
     seen = len(machine.get_console_log())
-    retry(lambda _: "Disk key, or wait:" in machine.get_console_log()[seen:], 300)
-    machine.send_console(text + "\n")
+    sent = seen
+    delay = 0.5
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        log = machine.get_console_log()
+        if f"unlock: {answer}" in log[seen:]:
+            return
+        query = log.find("Starting password query on /dev/ttyS0", sent)
+        if query >= 0:
+            time.sleep(delay)
+            sent = query + 1
+            machine.send_console(text + "\n")
+            delay = min(delay * 2, 3)
+        time.sleep(0.2)
+    raise AssertionError(f"the box never answered the typed key with: {answer}")
 
 
 def up():
@@ -54,9 +72,8 @@ with subtest("marked stolen it stays shut, and only its own disk key opens it"):
     admin(laptop, "stolen box")
     power_cycle()
     waits_saying(box, "the unlock service refused this box")
-    types_at_prompt(box, "0" * 64)
-    waits_saying(box, "that is not this box's disk key")
-    types_at_prompt(box, disk_key)
+    types_at_prompt(box, "0" * 64, "that is not this box's disk key")
+    types_at_prompt(box, disk_key, "unlocked (")
     up()
     unlocked_by("typed")
     assert "STOLEN" in admin(laptop, "status")

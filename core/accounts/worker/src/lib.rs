@@ -13,6 +13,7 @@ pub mod held;
 pub mod limits;
 pub mod answers;
 pub mod content;
+pub mod declared;
 pub mod fleet;
 pub mod guestbook;
 pub mod mailside;

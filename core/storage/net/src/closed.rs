@@ -14,8 +14,12 @@
 //! is 90 days past that. No answer, a short quorum or answers that disagree
 //! erase nothing: the space waits. A restore before the expiry leaves the
 //! close's note inert; a later close starts its own.
+//!
+//! With retention (storage-retention-protocol.md) both holding is still not
+//! enough: the retention authority holds the files, and erasing an account
+//! waits for verified retirement evidence, as a removed member's does
+//! (removed.rs). Until then a due close is reported, never erased.
 use crate::wire::{hex, unhex32, Key};
-use commonty_storage::boxes::owner_prefix;
 use commonty_storage::time_evidence::{self as time, Evidence, Policy};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -126,9 +130,10 @@ impl Closures {
     }
 
     /// One pass over what the checked log says is closed (`closed`, the
-    /// whole list): new closes noted and their start asked for, expired ones
-    /// erased from `data` once signed time allows. Returns the bytes freed.
-    pub fn pass(&self, data: &Path, closed: &[Closed]) -> io::Result<u64> {
+    /// whole list): new closes noted and their start asked for; an expired
+    /// one whose signed 90 days are over is refused erasure while retention
+    /// holds it (the module's note). Returns the bytes freed.
+    pub fn pass(&self, _data: &Path, closed: &[Closed]) -> io::Result<u64> {
         let mut notes = self.notes.lock().unwrap_or_else(|e| e.into_inner());
         // a close no longer in the log as closed or expired was restored:
         // its note goes (a later close is a new one)
@@ -168,7 +173,6 @@ impl Closures {
             self.save(&notes)?;
         }
         // the expired, once signed time says their 90 days are over here
-        let mut freed = 0;
         for c in closed.iter().filter(|c| c.expired) {
             let k = id(&c.storage, c.index);
             let Some(n) = notes.get(&k) else { continue };
@@ -192,52 +196,17 @@ impl Closures {
             if now.lower < from.saturating_add(CLOSE_SECONDS) {
                 continue;
             }
-            freed += erase_space(data, &c.storage)?;
-            if let Some(n) = notes.get_mut(&k) {
-                n.erased = true;
-            }
-            self.save(&notes)?;
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied,
+                "retention blocks account erasure: no verified retirement/expiry evidence"));
         }
-        Ok(freed)
+        Ok(0)
     }
-}
-
-// Every piece, record and account of `owner` in the store at `data` (its
-// files and their history, its mail, its public Git copies: all inside its
-// space), and what other boxes sent for it that waits for a record. Nothing
-// of another owner is touched. Returns the bytes freed.
-pub fn erase_space(data: &Path, owner: &Key) -> io::Result<u64> {
-    let space = data.join(owner_prefix(owner));
-    let mut freed = size_of(&space);
-    match fs::remove_dir_all(&space) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-    }
-    // pieces sent ahead of their record, filed as incoming/o_<owner>_...
-    let staged = owner_prefix(owner).replace('/', "_");
-    for e in fs::read_dir(data.join("incoming")).into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with(&staged) {
-            freed += e.metadata().map(|m| m.len()).unwrap_or(0);
-            fs::remove_file(e.path())?;
-        }
-    }
-    Ok(freed)
-}
-
-fn size_of(path: &Path) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if !meta.is_dir() {
-        return meta.len();
-    }
-    fs::read_dir(path).into_iter().flatten().flatten().map(|e| size_of(&e.path())).sum()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use commonty_storage::boxes::owner_prefix;
     use commonty_storage::time_evidence::fake;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
@@ -280,15 +249,15 @@ mod tests {
         t.store(1_000_001 + CLOSE_SECONDS, Ordering::SeqCst);
         assert_eq!(c.pass(dir.path(), &[expired]).unwrap(), 0);
         assert!(dir.path().join(owner_prefix(&GONE)).exists());
-        // and past them: the space and its staged pieces go, nobody else's
+        // and past them: due, and retention still keeps every byte until
+        // verified retirement evidence exists (as for a removed member)
         t.store(1_000_002 + CLOSE_SECONDS, Ordering::SeqCst);
-        assert_eq!(c.pass(dir.path(), &[expired]).unwrap(), 1010);
-        assert!(!dir.path().join(owner_prefix(&GONE)).exists());
+        assert!(c.pass(dir.path(), &[expired]).unwrap_err().to_string().contains("retention blocks"));
+        assert!(dir.path().join(owner_prefix(&GONE)).join("pieces/ab/x.2-1.0").exists());
         assert!(dir.path().join(owner_prefix(&KEPT)).join("pieces/ab/x.2-1.0").exists());
-        assert_eq!(fs::read_dir(dir.path().join("incoming")).unwrap().count(), 1);
-        // remembered across a restart
+        assert_eq!(fs::read_dir(dir.path().join("incoming")).unwrap().count(), 2);
         let again = Closures::load(dir.path(), fake::policy(40), Box::new(Clock(t, 40))).unwrap();
-        assert!(again.erased(&GONE, 12));
+        assert!(!again.erased(&GONE, 12) && again.started(&GONE, 12));
     }
 
     #[test]
@@ -338,6 +307,6 @@ mod tests {
         t.store(5_000_000 + CLOSE_SECONDS, Ordering::SeqCst);
         assert_eq!(c.pass(dir.path(), &[expired]).unwrap(), 0);
         t.store(5_000_002 + CLOSE_SECONDS, Ordering::SeqCst);
-        assert!(c.pass(dir.path(), &[expired]).unwrap() > 0);
+        assert!(c.pass(dir.path(), &[expired]).is_err(), "due now (and kept by retention)");
     }
 }

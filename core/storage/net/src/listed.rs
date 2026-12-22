@@ -210,7 +210,13 @@ impl Listed {
                 eprintln!("boxes list: not kept: {e}");
             }
         }
+        let legacy = boxes.iter().any(|b| !b.addrs.is_empty());
         self.replace_at(boxes, at);
+        // the boxes' own signed addresses an old Worker still lists, into the
+        // book: handed on to whoever asks this box, as any record is
+        if legacy {
+            self.take_book(Book::from_legacy_list(text, at));
+        }
     }
 
     // the boxes while the list is fresh, with where each answers from the
@@ -385,6 +391,52 @@ mod book_tests {
         let file = std::fs::read_to_string(path.with_file_name(crate::reach::FILE)).unwrap();
         assert!(!file.contains(&crate::wire::hex(&b.verifying_key().to_bytes())));
         assert!(file.contains(&crate::wire::hex(&me.verifying_key().to_bytes())));
+    }
+
+    // A rollout (2026-12-20): a Worker from before the reach book lists the
+    // boxes' own signed addresses, and boxes of the old release answer no
+    // Op::Reach. A box of the new release takes those addresses (into its
+    // book too, so it hands them on), and the book's newer word wins
+    #[test]
+    fn an_old_workers_list_fills_the_book_until_the_book_says_newer() {
+        use crate::arbiter::{box_message, parse_boxes};
+        use crate::wire::hex;
+        let worker = SigningKey::from_bytes(&[9; 32]);
+        let wk = worker.verifying_key().to_bytes();
+        let old = SigningKey::from_bytes(&[1; 32]);
+        let ok = old.verifying_key().to_bytes();
+        let t = now();
+        let addrs = vec!["http://192.168.1.21:7480".to_string(), "udp://192.168.1.21:7481".to_string()];
+        let entry = |with: bool| {
+            let mut e = serde_json::json!({ "name": "home1", "key": hex(&ok), "at": 10,
+                "sig": hex(&worker.sign(box_message("home1", &ok, 10).as_bytes()).to_bytes()) });
+            if with {
+                e["addrs"] = serde_json::json!(addrs);
+                e["addrs_at"] = serde_json::json!(t - 60);
+                e["addrs_sig"] = serde_json::json!(hex(&old.sign(addrs_message(&ok, t - 60, &addrs).as_bytes()).to_bytes()));
+            }
+            serde_json::json!({ "boxes": [e] }).to_string()
+        };
+        let l = Listed::default();
+        let text = entry(true);
+        l.heard(&text, parse_boxes(&text, &wk).unwrap());
+        assert_eq!(l.boxes()[0].addrs, addrs, "the old box's addresses, from the old Worker's list");
+        let book = l.book();
+        assert_eq!(book.records[&ok].addrs, addrs, "and in the book, handed to whoever asks");
+        assert_eq!(book.records[&ok].addrs_at, t - 60);
+        // the box's own newer record wins over what the list carries
+        let newer = vec!["http://192.168.1.30:7480".to_string()];
+        let mut b = Book::default();
+        b.take(Record { key: ok, addrs_sig: Some(old.sign(addrs_message(&ok, t, &newer).as_bytes()).to_bytes()), addrs: newer.clone(), addrs_at: t, relay: None, room: None });
+        assert_eq!(l.take_book(b), 1);
+        assert_eq!(l.boxes()[0].addrs, newer);
+        // heard again, the old list's older word changes nothing
+        l.heard(&text, parse_boxes(&text, &wk).unwrap());
+        assert_eq!(l.boxes()[0].addrs, newer);
+        // a Worker of the reach book: keys only
+        let bare = entry(false);
+        l.heard(&bare, parse_boxes(&bare, &wk).unwrap());
+        assert_eq!(l.boxes()[0].addrs, newer, "the book still says where it is");
     }
 }
 

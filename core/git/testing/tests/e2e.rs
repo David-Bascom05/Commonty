@@ -148,6 +148,13 @@ fn boxes_hold(w: &World, needle: &[u8]) -> bool {
     })
 }
 
+// whether one box (or a box set aside) holds `needle`
+fn box_holds(w: &World, b: &str, needle: &[u8]) -> bool {
+    let mut all = Vec::new();
+    files(&w.p(b), &mut all);
+    all.iter().any(|f| std::fs::read(f).unwrap_or_default().windows(needle.len()).any(|x| x == needle))
+}
+
 fn place_of(path: &Path) -> u64 {
     let p = std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned();
     u64::from_le_bytes(blake3::hash(p.as_bytes()).as_bytes()[..8].try_into().unwrap())
@@ -374,6 +381,11 @@ fn stock_git_end_to_end() {
     w.git("desktop", "b", &["fetch", "-q", "origin"]);
     std::fs::rename(w.p("box2"), w.p("box2.away")).unwrap();
     w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    // no users service orders records here, and not every box answered: no
+    // word that the private record is current, so the purge is written down
+    // and waits (ordered.rs has the service, and box1 purging at once)
+    assert!(box_holds(&w, "box2.away", &secret[1000..1064]));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().flatten().any(|e| e.path().is_file()));
     std::fs::rename(w.p("box2.away"), w.p("box2")).unwrap();
     std::fs::rename(w.p("box1"), w.p("box1.away")).unwrap();
     let later = noise(64 * 1024, 11);
@@ -382,9 +394,18 @@ fn stock_git_end_to_end() {
     assert!(stale.contains("every box answering"), "{stale}");
     assert!(!boxes_hold(&w, &later[1000..1064]));
     std::fs::rename(w.p("box1.away"), w.p("box1")).unwrap();
-    // running it again cleans the box that was away
-    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    // tried by a device that has seen a newer record than the purge's: it
+    // waits, written down, and box2 keeps the copy
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    commonty_git::repo::retry_purges(&mut c, &|_| 1 << 40);
+    drop(c);
+    assert!(box_holds(&w, "box2", &secret[1000..1064]));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().flatten().any(|e| e.path().is_file()));
+    // back, the box that was away purges on the laptop's next request: the
+    // purge was written down until every box took it
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
     assert!(!boxes_hold(&w, &secret[1000..1064]));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).map_or(true, |d| d.flatten().all(|e| e.path().is_dir())));
     // now private everywhere, the push goes, encrypted
     w.git("desktop", "b", &["push", "-q", "origin", "main"]);
     assert!(!boxes_hold(&w, &later[1000..1064]));
@@ -393,6 +414,63 @@ fn stock_git_end_to_end() {
     assert!(!w.p("box1/git/pub/demo/packs").exists() || std::fs::read_dir(w.p("box1/git/pub/demo/packs")).unwrap().next().is_none());
     w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "c"]);
     assert_eq!(w.git("desktop", "c", &["rev-parse", "HEAD"]).trim(), pubpush);
+
+    // public once more, then private, cut short between the encrypted write
+    // and the purge: no box takes the purge, as if the device stopped there.
+    // The repository reads, private; the public copy is kept, not purged,
+    // until the next run purges it
+    w.ask("laptop", Request::GitPublic { repo: "demo".into() }).unwrap();
+    assert!(boxes_hold(&w, &secret[1000..1064]));
+    for b in ["box1", "box2"] {
+        let journal = w.p(&format!("{b}/.retained-v1/purging"));
+        let _ = std::fs::remove_dir(&journal);
+        std::fs::write(journal, b"in the way").unwrap();
+    }
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    assert!(boxes_hold(&w, &secret[1000..1064]));
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", url, "d"]);
+    assert_eq!(w.git("desktop", "d", &["rev-parse", "HEAD"]).trim(), pubpush);
+    for b in ["box1", "box2"] {
+        std::fs::remove_file(w.p(&format!("{b}/.retained-v1/purging"))).unwrap();
+    }
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    assert!(!boxes_hold(&w, &secret[1000..1064]));
+
+    // public again, then private while box2 is away: box2's purge is left
+    // written down on the laptop. The desktop makes it public again before
+    // the laptop tries it once more: that older purge is dropped, and box2,
+    // and box1, keep the public copy the repository lives in now
+    w.ask("laptop", Request::GitPublic { repo: "demo".into() }).unwrap();
+    std::fs::rename(w.p("box2"), w.p("box2.away")).unwrap();
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    std::fs::rename(w.p("box2.away"), w.p("box2")).unwrap();
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().flatten().any(|e| e.path().is_file()));
+    w.git("desktop", "d", &["fetch", "-q", "origin"]);
+    w.ask("desktop", Request::GitPublic { repo: "demo".into() }).unwrap();
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
+    assert!(box_holds(&w, "box1", &secret[1000..1064]));
+    assert!(box_holds(&w, "box2", &secret[1000..1064]));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().flatten().all(|e| e.path().is_dir()));
+    // private again, every box answering: purged everywhere
+    w.ask("laptop", Request::GitPrivate { repo: "demo".into(), lose_missing: false }).unwrap();
+    assert!(!boxes_hold(&w, &secret[1000..1064]));
+    assert!(std::fs::read_dir(w.p("laptop/git-purges")).unwrap().flatten().all(|e| e.path().is_dir()));
+    // a history purge written down for a repository with no record here
+    // stays written down; one for a repository confirmed private since goes
+    // (its whole public copy was purged instead)
+    let h = "0".repeat(64);
+    let pending = |repo: &str| format!(r#"{{"repo":"{repo}","seq":0,"done":[],"history":true,"drops":[["lfs/x.1.0.{h}","{h}"]]}}"#);
+    let dir = w.p("laptop/git-purges/history");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ghost-1"), pending("ghost")).unwrap();
+    std::fs::write(dir.join("demo-1"), pending("demo")).unwrap();
+    w.git("laptop", "a", &["fetch", "-q", "origin"]);
+    let held = || -> Vec<String> { std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect() };
+    assert!(held().iter().any(|n| n.starts_with("ghost-")), "{:?}", held());
+    assert!(!held().iter().any(|n| n.starts_with("demo-")), "{:?}", held());
+    for n in held() {
+        std::fs::remove_file(dir.join(n)).unwrap();
+    }
 
     // a file over the limit is refused, by name
     w.git("laptop", "a", &["pull", "-q", "--no-rebase", "origin", "main"]);

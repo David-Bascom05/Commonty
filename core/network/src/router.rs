@@ -17,7 +17,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore, OwnedSemaphorePermit};
 
 pub const ALPN: &[u8] = b"commonty/net/1";
 
@@ -35,6 +35,13 @@ const QUEUE: usize = 512;
 // packets held for a peer while it is dialed
 const PENDING: usize = 64;
 const DIAL: Duration = Duration::from_secs(15);
+const CONNECTIONS: usize = 32;
+const PER_PEER: usize = 2;
+const READERS: usize = 64;
+const READERS_PER_CONNECTION: usize = 2;
+const LOCAL_PORTS: usize = 64;
+const FRAME_TIME: Duration = Duration::from_secs(30);
+
 /// a node with no port here is asked to wake at most once in this long
 pub const WAKE_EVERY: Duration = Duration::from_secs(5);
 
@@ -59,15 +66,21 @@ pub struct Port {
     pub rx: mpsc::Receiver<Bytes>,
 }
 
+struct Queued {
+    bytes: Bytes,
+    // One maximum-MTU frame reserved across dialing, queueing and writing.
+    _permit: OwnedSemaphorePermit,
+}
 struct Link {
     conn: Conn,
-    stream: tokio::sync::Mutex<Option<SendHalf>>,
+    out: mpsc::Sender<Queued>,
+    _permit: OwnedSemaphorePermit,
 }
 
 #[derive(Default)]
 struct Peers {
     links: HashMap<NodeKey, Vec<Arc<Link>>>,
-    pending: HashMap<NodeKey, Vec<Bytes>>,
+    pending: HashMap<NodeKey, Vec<Queued>>,
 }
 
 pub struct Router {
@@ -77,6 +90,11 @@ pub struct Router {
     locals: Mutex<HashMap<(Tag, String), mpsc::Sender<Bytes>>>,
     peers: Mutex<Peers>,
     hints: RwLock<HashMap<NodeKey, NodeAddr>>,
+    stopped: std::sync::atomic::AtomicBool,
+    packets: Arc<Semaphore>,
+    connections: Arc<Semaphore>,
+    dials: Arc<Semaphore>,
+    readers: Arc<Semaphore>,
     wake: RwLock<Option<Wake>>,
     woken: Mutex<HashMap<String, std::time::Instant>>,
     /// packets refused (by rule, by address or as unknown), for tests and logs
@@ -99,6 +117,11 @@ impl Router {
             locals: Mutex::new(HashMap::new()),
             peers: Mutex::new(Peers::default()),
             hints: RwLock::new(HashMap::new()),
+            stopped: Default::default(),
+            packets: Arc::new(Semaphore::new(QUEUE)),
+            connections: Arc::new(Semaphore::new(CONNECTIONS)),
+            dials: Arc::new(Semaphore::new(CONNECTIONS)),
+            readers: Arc::new(Semaphore::new(READERS)),
             wake: RwLock::new(None),
             woken: Mutex::new(HashMap::new()),
             refused: Default::default(),
@@ -136,6 +159,7 @@ impl Router {
         *self.view.write().unwrap_or_else(|e| e.into_inner()) = v.clone();
         let gone: Vec<Arc<Link>> = {
             let mut p = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            p.pending.retain(|k, _| rules::peers(&v.nets, &self.me, k));
             let drop: Vec<NodeKey> = p.links.keys().filter(|k| !rules::peers(&v.nets, &self.me, k)).copied().collect();
             drop.iter().flat_map(|k| {
                 p.pending.remove(k);
@@ -168,8 +192,11 @@ impl Router {
         let v = self.view();
         let n = &v.nets[*v.by_tag.get(&net.tag())?];
         n.nodes.iter().find(|x| x.key() == node && x.carrier == self.me)?;
+        let mut locals = self.locals.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (net.tag(), node.to_string());
+        if locals.len() >= LOCAL_PORTS && !locals.contains_key(&key) { return None; }
         let (tx, rx) = mpsc::channel(QUEUE);
-        self.locals.lock().unwrap_or_else(|e| e.into_inner()).insert((net.tag(), node.to_string()), tx);
+        locals.insert(key, tx);
         Some(Port { net: *net, node: node.to_string(), rx })
     }
 
@@ -219,6 +246,7 @@ impl Router {
     /// A packet a local node sent: answered here (its network's DNS),
     /// delivered to another local node, or sent to the destination's carrier.
     pub fn send(self: &Arc<Self>, net: &NetId, node: &str, p: Bytes) {
+        if self.stopped.load(std::sync::atomic::Ordering::Acquire) || p.len() > packet::MTU { return self.refuse(); }
         let tag = net.tag();
         let v = self.view();
         let Some(&ni) = v.by_tag.get(&tag) else { return self.refuse() };
@@ -245,19 +273,26 @@ impl Router {
     }
 
     fn to_peer(self: &Arc<Self>, key: NodeKey, f: Bytes) {
+        if f.len() > 8 + packet::MTU { return self.refuse(); }
+        let Ok(permit) = self.packets.clone().try_acquire_owned() else { return self.refuse(); };
+        let f = Queued { bytes: f, _permit: permit };
         let link = {
             let mut p = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            if self.stopped.load(std::sync::atomic::Ordering::Acquire) { return self.refuse(); }
             match p.links.get(&key).and_then(|l| l.last()).cloned() {
                 Some(l) => l,
                 None => {
+                    if p.pending.len() >= CONNECTIONS && !p.pending.contains_key(&key) { return self.refuse(); }
                     let q = p.pending.entry(key).or_default();
                     let first = q.is_empty();
-                    if q.len() < PENDING {
-                        q.push(f);
-                    }
+                    if q.len() < PENDING { q.push(f); } else { self.refuse(); }
                     if first {
+                        let Ok(permit) = self.dials.clone().try_acquire_owned() else {
+                            p.pending.remove(&key);
+                            return self.refuse();
+                        };
                         let me = self.clone();
-                        tokio::spawn(async move { me.dial(key).await });
+                        tokio::spawn(async move { let _permit = permit; me.dial(key).await });
                     }
                     return;
                 }
@@ -266,24 +301,34 @@ impl Router {
         self.write(link, f);
     }
 
-    fn write(self: &Arc<Self>, link: Arc<Link>, f: Bytes) {
-        if link.conn.max_datagram().is_some_and(|m| f.len() <= m) && link.conn.send_datagram(f.clone()).is_ok() {
-            return;
+    fn write(self: &Arc<Self>, link: Arc<Link>, frame: Queued) {
+        // Enqueue synchronously before any spawn/await, preserving stream FIFO.
+        // IP is lossy: excess packets are refused, never retained in new tasks.
+        if link.out.try_send(frame).is_err() { self.refuse(); }
+    }
+
+    async fn writer(conn: Conn, mut queue: mpsc::Receiver<Queued>) {
+        let mut stream: Option<SendHalf> = None;
+        loop {
+            let packet = tokio::select! {
+                _ = conn.closed() => break,
+                packet = queue.recv() => match packet { Some(p) => p, None => break },
+            };
+            if conn.max_datagram().is_some_and(|m| packet.bytes.len() <= m)
+                && conn.send_datagram(packet.bytes.clone()).is_ok() { continue; }
+            let write = async {
+                if stream.is_none() { stream = Some(conn.open().await.map_err(std::io::Error::other)?.send); }
+                let send = stream.as_mut().expect("opened");
+                send.write_all(&(packet.bytes.len() as u16).to_be_bytes()).await?;
+                send.write_all(&packet.bytes).await
+            };
+            let result = tokio::select! {
+                _ = conn.closed() => break,
+                result = tokio::time::timeout(FRAME_TIME, write) => result,
+            };
+            if !matches!(result, Ok(Ok(()))) { conn.close("network stream stalled"); break; }
         }
-        tokio::spawn(async move {
-            let mut s = link.stream.lock().await;
-            if s.is_none() {
-                match link.conn.open().await {
-                    Ok(st) => *s = Some(st.send),
-                    Err(_) => return,
-                }
-            }
-            let w = s.as_mut().expect("opened");
-            let len = (f.len() as u16).to_be_bytes();
-            if w.write_all(&len).await.is_err() || w.write_all(&f).await.is_err() {
-                *s = None;
-            }
-        });
+        // Dropping the queue returns all reservations, including on cancellation.
     }
 
     async fn dial(self: Arc<Self>, key: NodeKey) {
@@ -301,19 +346,29 @@ impl Router {
     /// carries a node ours may reach; then read until it closes.
     pub fn take(self: &Arc<Self>, conn: Conn) {
         let key = conn.key();
-        if !rules::peers(&self.view().nets, &self.me, &key) {
+        if self.stopped.load(std::sync::atomic::Ordering::Acquire) || !rules::peers(&self.view().nets, &self.me, &key) {
+            self.peers.lock().unwrap_or_else(|e| e.into_inner()).pending.remove(&key);
             conn.close("403 not on a network with this node");
             return;
         }
-        let link = Arc::new(Link { conn: conn.clone(), stream: tokio::sync::Mutex::new(None) });
-        let pending = {
-            let mut p = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-            p.links.entry(key).or_default().push(link.clone());
-            p.pending.remove(&key).unwrap_or_default()
+        let Ok(connection_permit) = self.connections.clone().try_acquire_owned() else {
+            self.peers.lock().unwrap_or_else(|e| e.into_inner()).pending.remove(&key);
+            conn.close("network connection budget exhausted"); self.refuse(); return;
         };
-        for f in pending {
-            self.write(link.clone(), f);
+        let (out, queue) = mpsc::channel(PENDING);
+        let link = Arc::new(Link { conn: conn.clone(), out, _permit: connection_permit });
+        {
+            let mut p = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            if self.stopped.load(std::sync::atomic::Ordering::Acquire) { conn.close("leaving"); return; }
+            if p.links.get(&key).is_some_and(|links| links.len() >= PER_PEER) {
+                p.pending.remove(&key);
+                conn.close("network peer connection budget exhausted"); self.refuse(); return;
+            }
+            // Drain pre-dial packets before making the link visible to senders.
+            for frame in p.pending.remove(&key).unwrap_or_default() { self.write(link.clone(), frame); }
+            p.links.entry(key).or_default().push(link.clone());
         }
+        tokio::spawn(Self::writer(conn.clone(), queue));
         let me = self.clone();
         let c = conn.clone();
         tokio::spawn(async move {
@@ -324,23 +379,35 @@ impl Router {
         let me = self.clone();
         let c = conn.clone();
         tokio::spawn(async move {
-            while let Ok(mut s) = c.accept().await {
-                let me = me.clone();
-                tokio::spawn(async move {
-                    let mut len = [0u8; 2];
-                    while s.recv.read_exact(&mut len).await.is_ok() {
-                        let n = u16::from_be_bytes(len) as usize;
-                        if n > 8 + packet::MTU {
-                            return;
-                        }
-                        let mut buf = vec![0u8; n];
-                        if s.recv.read_exact(&mut buf).await.is_err() {
-                            return;
-                        }
-                        me.heard(&key, buf.into());
+            let per_connection = Arc::new(Semaphore::new(READERS_PER_CONNECTION));
+            let mut tasks = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    incoming = c.accept() => {
+                        let Ok(mut stream) = incoming else { break; };
+                        let Ok(local) = per_connection.clone().try_acquire_owned() else { me.refuse(); continue; };
+                        let Ok(global) = me.readers.clone().try_acquire_owned() else { me.refuse(); continue; };
+                        let me = me.clone();
+                        tasks.spawn(async move {
+                            let (_local, _global) = (local, global);
+                            loop {
+                                let read = async {
+                                    let mut len = [0u8; 2]; stream.recv.read_exact(&mut len).await?;
+                                    let n = u16::from_be_bytes(len) as usize;
+                                    if n > 8 + packet::MTU { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData,"network packet exceeds MTU")); }
+                                    let mut packet = vec![0; n]; stream.recv.read_exact(&mut packet).await?;
+                                    Ok::<_,std::io::Error>(packet)
+                                };
+                                let Ok(Ok(packet)) = tokio::time::timeout(FRAME_TIME,read).await else { break; };
+                                me.heard(&key, packet.into());
+                            }
+                        });
                     }
-                });
+                    _ = c.closed() => break,
+                    _ = tasks.join_next(), if !tasks.is_empty() => {}
+                }
             }
+            tasks.abort_all();
         });
         let me = self.clone();
         tokio::spawn(async move {
@@ -386,7 +453,12 @@ impl Router {
 
     /// Closes every connection: the node is leaving.
     pub fn shutdown(&self) {
-        let all: Vec<Arc<Link>> = self.peers.lock().unwrap_or_else(|e| e.into_inner()).links.drain().flat_map(|(_, l)| l).collect();
+        self.stopped.store(true, std::sync::atomic::Ordering::Release);
+        let all: Vec<Arc<Link>> = {
+            let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            peers.pending.clear();
+            peers.links.drain().flat_map(|(_, l)| l).collect()
+        };
         for l in all {
             l.conn.close("leaving");
         }
@@ -403,6 +475,115 @@ impl Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn connected_pair() -> (Arc<Router>, Arc<Router>, Conn, Conn) {
+        use crate::rules::{Entry, Kind, Role};
+        let hub = commonty_transport::mem::Hub::new();
+        let mut routers = Vec::new();
+        for k in 1..=2 {
+            let trust = NetTrust::new();
+            let t = hub.node(NodeKey([k;32]), trust.clone(), vec![ALPN.to_vec()]);
+            let r = Router::new(t);
+            trust.set(&r);
+            routers.push(r);
+        }
+        let net = Network::new(NetId::of("member", &[10;32]), Kind::Member, "alice", (1..=2).map(|k| Entry {
+            name: format!("node{k}"), owner: "alice".into(), carrier: NodeKey([k;32]), role: Role::Full, hosted: false,
+        }).collect());
+        for r in &routers { r.set(vec![net.clone()]); }
+        let conn = routers[0].transport.dial(&NodeAddr::new(routers[1].key()), ALPN).await.unwrap();
+        let remote = routers[1].transport.accept().await.unwrap();
+        (routers.remove(0), routers.remove(0), conn, remote)
+    }
+
+    async fn until(mut condition: impl FnMut() -> bool) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !condition() { tokio::task::yield_now().await; }
+        }).await.expect("bounded work completes");
+    }
+
+    #[tokio::test]
+    async fn stream_writer_is_fifo_and_queue_reservations_are_bounded() {
+        let (router, _peer, conn, remote) = connected_pair().await;
+        router.take(conn);
+        let key = remote.key();
+        assert_eq!(key, router.key());
+        let peer_key = NodeKey([2;32]);
+        // No yielding: the real writer cannot consume anything yet. Excess
+        // packets must be rejected synchronously, without creating tasks.
+        for i in 0..PENDING + 100 {
+            let mut f = vec![0; packet::MTU + 8];
+            f[..8].copy_from_slice(&(i as u64).to_be_bytes());
+            router.to_peer(peer_key, f.into());
+        }
+        assert_eq!(router.packets.available_permits(), QUEUE - PENDING);
+        assert_eq!(router.refused.load(std::sync::atomic::Ordering::Relaxed), 100);
+        let mut incoming = remote.accept().await.unwrap();
+        for i in 0..PENDING {
+            let n = incoming.recv.read_u16().await.unwrap() as usize;
+            let mut data = vec![0; n];
+            incoming.recv.read_exact(&mut data).await.unwrap();
+            assert_eq!(u64::from_be_bytes(data[..8].try_into().unwrap()), i as u64);
+        }
+        until(|| router.packets.available_permits() == QUEUE).await;
+        // Queue a fresh batch and cancel before the writer can consume it.
+        for _ in 0..PENDING { router.to_peer(peer_key, vec![0; packet::MTU + 8].into()); }
+        assert_eq!(router.packets.available_permits(), QUEUE - PENDING);
+        router.shutdown();
+        until(|| router.packets.available_permits() == QUEUE && router.connections.available_permits() == CONNECTIONS).await;
+    }
+
+    #[tokio::test]
+    async fn rejected_dial_releases_pending_packet_reservations() {
+        let (router, peer, conn, _remote) = connected_pair().await;
+        let _full = router.connections.clone().try_acquire_many_owned(CONNECTIONS as u32).unwrap();
+        router.to_peer(peer.key(), vec![0; 100].into());
+        assert_eq!(router.packets.available_permits(), QUEUE - 1);
+        assert_eq!(router.dials.available_permits(), CONNECTIONS - 1);
+        router.take(conn);
+        assert_eq!(router.packets.available_permits(), QUEUE);
+        assert!(router.peers.lock().unwrap().pending.is_empty());
+        assert_eq!(router.dials.available_permits(), CONNECTIONS - 1, "a rejected connection cannot release an unfinished dial task's admission");
+        router.shutdown();
+    }
+
+    #[tokio::test]
+    async fn repeated_peer_connections_cannot_multiply_connection_tasks() {
+        let (router, peer, conn, first_remote) = connected_pair().await;
+        router.take(conn);
+        let mut held = vec![first_remote];
+        for _ in 1..PER_PEER {
+            let local = router.transport.dial(&NodeAddr::new(peer.key()), ALPN).await.unwrap();
+            held.push(peer.transport.accept().await.unwrap());
+            router.take(local);
+        }
+        assert_eq!(router.connections.available_permits(), CONNECTIONS - PER_PEER);
+        let extra = router.transport.dial(&NodeAddr::new(peer.key()), ALPN).await.unwrap();
+        let extra_remote = peer.transport.accept().await.unwrap();
+        router.take(extra);
+        tokio::time::timeout(Duration::from_secs(5), extra_remote.closed()).await.unwrap();
+        assert_eq!(router.connections.available_permits(), CONNECTIONS - PER_PEER);
+        assert_eq!(router.refused.load(std::sync::atomic::Ordering::Relaxed), 1);
+        router.shutdown();
+        until(|| router.connections.available_permits() == CONNECTIONS).await;
+    }
+
+    #[tokio::test]
+    async fn unfinished_stream_readers_are_limited_and_cancel_with_connection() {
+        let (router, _peer, conn, remote) = connected_pair().await;
+        router.take(conn);
+        let mut held = Vec::new();
+        for _ in 0..READERS_PER_CONNECTION + 1 {
+            let mut stream = remote.open().await.unwrap();
+            stream.send.write_all(&[0]).await.unwrap();
+            held.push(stream);
+        }
+        until(|| router.refused.load(std::sync::atomic::Ordering::Relaxed) == 1).await;
+        assert_eq!(router.readers.available_permits(), READERS - READERS_PER_CONNECTION);
+        remote.close("test cancellation");
+        until(|| router.readers.available_permits() == READERS && router.connections.available_permits() == CONNECTIONS).await;
+        drop(held);
+    }
 
     #[test]
     fn a_network_only_peer_takes_no_other_protocol() {

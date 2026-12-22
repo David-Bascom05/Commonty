@@ -337,34 +337,68 @@ impl Engine {
                         }
                         let a: After = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
                         let id = node.id;
-                        engine.compute.outcomes(id, &a.done).map_err(|e| refuse(400, "bad-request", &e))?;
+                        if engine.compute.outcomes(id, &a.done).map_err(|e| refuse(400, "bad-request", &e))? {
+                            // a refused resize put an old size back: a game
+                            // server whose pool no longer covers it stops
+                            let policy = engine.compute_policy.clone();
+                            engine.compute.settle_games(&policy, now);
+                        }
                         let node = &engine.state.nodes[&id];
                         let orders = engine.compute.answer(node.id, a.after, &config.fleet, config.epoch, now, signer)?;
                         serde_json::to_string(&serde_json::json!({ "orders": orders })).map_err(|e| e.to_string())?
                     }
                     // a member's computers: made, started, stopped, deleted,
                     // listed (docs/design/compute.md, compute.rs)
-                    "computer-create" | "computer-change" | "computers" | "image-builds" => {
+                    "computer-create" | "computer-change" | "computers" | "image-builds" | "game-create" | "game-change" | "game-chip-in" | "games" => {
                         use crate::admin::refuse;
                         let (accounts, _) = accounts.ok_or_else(|| refuse(503, "names-log-unavailable", "the names log is not available; try again"))?;
                         let device = authority::key(&req.subject)?;
                         #[derive(Deserialize)]
-                        #[serde(deny_unknown_fields)]
+                        #[serde(deny_unknown_fields, rename_all = "camelCase")]
                         struct Change {
                             id: String,
                             #[serde(rename = "do")]
                             what: String,
+                            // a game server's resize
+                            #[serde(default)]
+                            cpu_millis: Option<u64>,
+                            #[serde(default)]
+                            memory: Option<u64>,
+                            #[serde(default)]
+                            disk: Option<u64>,
                         }
-                        let change: Option<Change> = if req.operation == "computer-change" {
-                            Some(serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the change does not read"))?)
+                        // a member gives a game server part of their
+                        // allowance, or takes it back (games.md, Chip in)
+                        #[derive(Deserialize)]
+                        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+                        struct ChipIn {
+                            server: String,
+                            cpu_millis: u64,
+                            memory: u64,
+                            #[serde(default)]
+                            invites: Option<crate::games::SignedInvites>,
+                        }
+                        let change: Option<Change> = if matches!(req.operation.as_str(), "computer-change" | "game-change") {
+                            let c: Change = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the change does not read"))?;
+                            if req.operation == "computer-change" && (c.cpu_millis.is_some() || c.memory.is_some() || c.disk.is_some()) {
+                                return Err(refuse(400, "bad-request", "the change does not read"));
+                            }
+                            Some(c)
+                        } else {
+                            None
+                        };
+                        let chip: Option<ChipIn> = if req.operation == "game-chip-in" {
+                            Some(serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the chip-in does not read"))?)
                         } else {
                             None
                         };
                         // running one takes what running code takes; stopping,
-                        // deleting and listing stay open to a member winding
-                        // down (export only), so nothing keeps running for them
+                        // deleting, taking back and listing stay open to a
+                        // member winding down (export only), so nothing keeps
+                        // running for them
                         let purpose = match (req.operation.as_str(), change.as_ref().map(|c| c.what.as_str())) {
-                            ("computer-create", _) | (_, Some("start" | "restart" | "rebuild")) => Purpose::JobSubmit,
+                            ("computer-create" | "game-create", _) | (_, Some("start" | "restart" | "rebuild" | "resize")) => Purpose::JobSubmit,
+                            ("game-chip-in", _) if chip.as_ref().is_some_and(|c| c.cpu_millis != 0 || c.memory != 0) => Purpose::JobSubmit,
                             _ => Purpose::ReadExisting,
                         };
                         let account = accounts.signin.accounts.iter()
@@ -372,6 +406,12 @@ impl Engine {
                             .map(|w| w.account)
                             .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"))?;
                         let owner = hex::encode(account);
+                        // chip-ins of givers no longer members go before any
+                        // admission (and with each renewal of the names log)
+                        if matches!(req.operation.as_str(), "game-create" | "game-change" | "game-chip-in") {
+                            let policy = engine.compute_policy.clone();
+                            engine.compute.drop_chips(|g| authority::key(g).is_ok_and(|k| accounts.access(&k, Purpose::JobSubmit, now)), &policy, now);
+                        }
                         let shown = |e: &Engine, id: &str, k: &crate::compute::Kept| serde_json::json!({
                             "id": id, "name": k.name, "os": k.os, "image": crate::compute::image_of(k), "cpuMillis": k.res.cpu_millis, "memory": k.res.memory,
                             "running": k.running, "trashed": k.trashed,
@@ -395,7 +435,108 @@ impl Engine {
                             kvm: n.observed.kvm,
                             images: n.observed.compute_images.clone(),
                         }).collect();
+                        // the member's name on the networks
+                        let member = || accounts.names.accounts.iter().find(|a| a.key == account)
+                            .map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned())
+                            .ok_or_else(|| refuse(403, "not-member", "only members' devices ask this"));
+                        let shown_game = |e: &Engine, id: &str, k: &crate::compute::Kept, me: &str| {
+                            let chipped = crate::games::chipped(k);
+                            serde_json::json!({
+                                "id": id, "name": k.name, "game": k.game, "cpuMillis": k.res.cpu_millis, "memory": k.res.memory,
+                                "disk": k.root_bytes + k.home_bytes, "rootBytes": k.root_bytes, "homeBytes": k.home_bytes,
+                                "where": if k.mine_only { "myHardwareOnly" } else { "any" },
+                                "running": k.running, "trashed": k.trashed,
+                                "box": e.state.nodes.get(&k.box_id).map(|n| n.name.clone()).unwrap_or_default(),
+                                "boxKey": k.box_key, "ours": k.ours, "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
+                                "pending": e.compute.pending(id, k),
+                                "address": format!("{}.{me}.internal", k.name),
+                                "thing": crate::network::game_thing(&k.owner, &k.name),
+                                // the owner sees each giver
+                                "chipIns": k.chips.iter().map(|(a, r)| serde_json::json!({ "account": a, "cpuMillis": r.cpu_millis, "memory": r.memory })).collect::<Vec<_>>(),
+                                "chipped": { "cpuMillis": chipped.cpu_millis, "memory": chipped.memory },
+                            })
+                        };
                         match req.operation.as_str() {
+                            "game-create" => {
+                                let ask: crate::games::GameAsk = serde_json::from_str(&req.payload).map_err(|e| refuse(400, "bad-request", &format!("the server does not read: {e}")))?;
+                                ask.check().map_err(|e| refuse(400, "bad-server", &e))?;
+                                let member = member()?;
+                                let on = engine.compute.choose_game(&owner, &ask, &boxes, &engine.compute_policy).map_err(|e| refuse(409, "no-box", &e))?.clone();
+                                engine.compute.create_game(&account, &member, &ask, &on, now).map_err(|e| refuse(409, "not-made", &e))?;
+                                engine.net.place(&owner, &ask.name, crate::compute::KIND_GAME, &on.key, now).map_err(|e| refuse(400, "bad-server", &e))?;
+                                let k = engine.compute.kept[&ask.id].clone();
+                                serde_json::to_string(&shown_game(engine, &ask.id, &k, &crate::compute::label(&member))).map_err(|e| e.to_string())?
+                            }
+                            "game-change" => {
+                                let c = change.ok_or("a change")?;
+                                let member = member()?;
+                                let size = match (c.cpu_millis, c.memory, c.disk) {
+                                    (Some(a), Some(b), Some(d)) => Some((a, b, d)),
+                                    (None, None, None) => None,
+                                    _ => return Err(refuse(400, "bad-request", "a resize names cores, memory and disk")),
+                                };
+                                let policy = engine.compute_policy.clone();
+                                let k = engine.compute.change_game(&account, &member, &c.id, &c.what, size, &boxes, &policy, now).map_err(|e| refuse(409, "not-changed", &e))?;
+                                // in Trash it is off the networks; back, on them again
+                                match c.what.as_str() {
+                                    "delete" => engine.net.remove(&owner, &k.name, now),
+                                    "restore" => {
+                                        engine.net.place(&owner, &k.name, crate::compute::KIND_GAME, &k.box_key, now).map_err(|e| refuse(400, "bad-server", &e))?;
+                                    }
+                                    _ => {}
+                                }
+                                serde_json::to_string(&shown_game(engine, &c.id, &k, &crate::compute::label(&member))).map_err(|e| e.to_string())?
+                            }
+                            "game-chip-in" => {
+                                let c = chip.ok_or("a chip-in")?;
+                                let amount = crate::compute::Res { cpu_millis: c.cpu_millis, memory: c.memory };
+                                // access: the giver on the server's invite list,
+                                // as a device of its owner signed it
+                                let access = |k: &crate::compute::Kept| -> Result<u64, String> {
+                                    let list = c.invites.as_ref().ok_or("chipping in needs the server's invite list, signed by its owner")?;
+                                    let mut owner_key = [0u8; 32];
+                                    hex::decode_to_slice(&k.owner, &mut owner_key).map_err(|_| "no such game server")?;
+                                    if !accounts.access(&owner_key, Purpose::ReadExisting, now) {
+                                        return Err("its owner is not a member".into());
+                                    }
+                                    crate::games::invited(list, &c.server, &owner, |d| {
+                                        accounts.signin.accounts.iter().any(|w| w.account == owner_key && commonty_accounts_core::signin::speaks(w, d))
+                                    })
+                                };
+                                let policy = engine.compute_policy.clone();
+                                let (_, k, stopped) = engine.compute.chip_in(&owner, &c.server, amount, access, &policy, now).map_err(|e| refuse(409, "not-chipped", &e))?;
+                                let total = crate::games::chipped(&k);
+                                // others see only the total
+                                serde_json::to_string(&serde_json::json!({
+                                    "server": c.server, "name": k.name, "running": k.running, "stopped": stopped,
+                                    "mine": { "cpuMillis": c.cpu_millis, "memory": c.memory },
+                                    "chipped": { "cpuMillis": total.cpu_millis, "memory": total.memory },
+                                })).map_err(|e| e.to_string())?
+                            }
+                            "games" => {
+                                let me = crate::compute::label(&member()?);
+                                let list: Vec<serde_json::Value> = engine.compute.games_of(&owner).map(|(id, k)| shown_game(engine, id, k, &me)).collect();
+                                let named = |hex_owner: &str| accounts.names.accounts.iter().find(|a| hex::encode(a.key) == hex_owner)
+                                    .map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned()).unwrap_or_default();
+                                let given: Vec<serde_json::Value> = engine.compute.chipped_in_by(&owner).map(|(_, k, mine)| {
+                                    let total = crate::games::chipped(k);
+                                    serde_json::json!({
+                                        "server": crate::network::game_thing(&k.owner, &k.name), "name": k.name, "owner": named(&k.owner), "running": k.running,
+                                        "mine": { "cpuMillis": mine.cpu_millis, "memory": mine.memory },
+                                        "chipped": { "cpuMillis": total.cpu_millis, "memory": total.memory },
+                                    })
+                                }).collect();
+                                let policy = &engine.compute_policy;
+                                let room = |mine_only| engine.compute.room(&owner, mine_only, crate::compute::GAMES_OS, &boxes, policy)
+                                    .map(|(r, b)| serde_json::json!({ "cpuMillis": r.cpu_millis, "memory": r.memory, "box": b.name }));
+                                let free = engine.compute.free_elsewhere(&owner, policy, None);
+                                serde_json::to_string(&serde_json::json!({
+                                    "games": list, "chippedIn": given,
+                                    "room": { "any": room(false), "mine": room(true) },
+                                    "elsewhere": { "running": engine.compute.games_elsewhere(&owner, None), "most": policy.games_elsewhere,
+                                        "free": { "cpuMillis": free.cpu_millis, "memory": free.memory } },
+                                })).map_err(|e| e.to_string())?
+                            }
                             "computer-create" => {
                                 let ask: crate::compute::Ask = serde_json::from_str(&req.payload).map_err(|e| refuse(400, "bad-request", &format!("the computer does not read: {e}")))?;
                                 ask.check().map_err(|e| refuse(400, "bad-computer", &e))?;
@@ -446,7 +587,7 @@ impl Engine {
                                 serde_json::to_string(&serde_json::json!({ "images": images })).map_err(|e| e.to_string())?
                             }
                             _ => {
-                                let list: Vec<serde_json::Value> = engine.compute.of(&owner).map(|(id, k)| shown(engine, id, k)).collect();
+                                let list: Vec<serde_json::Value> = engine.compute.of(&owner).filter(|(_, k)| k.kind == crate::compute::KIND_COMPUTER).map(|(id, k)| shown(engine, id, k)).collect();
                                 // the largest new computer each choice allows now, on one box
                                 let room = |mine_only| engine.compute.room(&owner, mine_only, "nixos", &boxes, &engine.compute_policy)
                                     .map(|(r, b)| serde_json::json!({ "cpuMillis": r.cpu_millis, "memory": r.memory, "box": b.name }));
@@ -1351,6 +1492,10 @@ impl Engine {
                     e.compute.purge_banned(&p.account, now);
                 }
             }
+            // what a member who is one no more chipped in to game servers
+            // goes; it cannot fail, so it never undoes the steps around it
+            let policy = e.compute_policy.clone();
+            e.compute.drop_chips(|g| authority::key(g).is_ok_and(|k| accounts.access(&k, Purpose::JobSubmit, now)), &policy, now);
             e.state.authority_until = e.state.authority_until.max(until);
             let canceled: Vec<_> = e.state.jobs.iter()
                 .filter(|(_, j)| !matches!(j.status, JobStatus::Accepted | JobStatus::Canceled))

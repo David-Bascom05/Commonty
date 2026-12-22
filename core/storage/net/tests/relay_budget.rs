@@ -1,12 +1,15 @@
 // A fleet in mid-update (2026-12-20, the 0.45 to 0.46 rollout): a new box
 // whose peers are still on the old version reaches them only through the
 // Cloudflare relay. However often its repair asks, the relay sees at most
-// the box's hourly budget, and none at all while the relay answers 5xx; and
-// a book handed by an old box (no rooms, no declines) still gives the new
-// box its peers' own addresses, so it does not need the relay at all.
+// the box's budget (relay_budget.rs, BOX's rule), none at all while the
+// relay answers 5xx, and a box the relay says is away is left alone without
+// holding up the others; and a book handed by an old box (no rooms, no
+// declines) still gives the new box its peers' own addresses, so it does
+// not need the relay at all.
 use commonty_storage::keys::KeySigner;
 use commonty_storage_net::reach::Book;
-use commonty_storage_net::remote::{RemoteStore, Route, RELAY};
+use commonty_storage_net::relay_budget::{Caps, RelayBudget};
+use commonty_storage_net::remote::{RemoteStore, Route};
 use commonty_storage_net::wire::Op;
 use ed25519_dalek::SigningKey;
 use std::io::{Read, Write};
@@ -16,12 +19,12 @@ use std::sync::Arc;
 // the storage Worker's relay as an old peer leaves it: every frame counted,
 // answered with `status`
 fn relay(status: u16) -> (String, Arc<AtomicUsize>) {
-    relay_for(move |_| (status, false))
+    relay_for(move |_| status)
 }
 
 // the same, each frame's answer chosen by the path it was sent to (which
-// names the box it is for): a status, and whether it says the box is away
-fn relay_for(answer: impl Fn(&str) -> (u16, bool) + Send + Sync + 'static) -> (String, Arc<AtomicUsize>) {
+// names the box it is for)
+fn relay_for(answer: impl Fn(&str) -> u16 + Send + Sync + 'static) -> (String, Arc<AtomicUsize>) {
     let answer = Arc::new(answer);
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
@@ -37,10 +40,9 @@ fn relay_for(answer: impl Fn(&str) -> (u16, bool) + Send + Sync + 'static) -> (S
                 let head = String::from_utf8_lossy(&buf[..n]).to_string();
                 let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
                 count.fetch_add(1, Ordering::SeqCst);
-                let (status, away) = answer(&path);
+                let status = answer(&path);
                 let body = b"not a box's answer";
-                let extra = if away { "x-commonty-away: 1\r\n" } else { "" };
-                let _ = write!(s, "HTTP/1.1 {status} X\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n", body.len());
+                let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
                 let _ = s.write_all(body);
             });
         }
@@ -48,48 +50,47 @@ fn relay_for(answer: impl Fn(&str) -> (u16, bool) + Send + Sync + 'static) -> (S
     (url, seen)
 }
 
-fn store(url: &str) -> RemoteStore {
-    store_to(url, [2; 32])
+fn store(url: &str, to: [u8; 32], budget: &Arc<RelayBudget>) -> RemoteStore {
+    let me: Arc<dyn KeySigner> = Arc::new(SigningKey::from_bytes(&[1; 32]));
+    RemoteStore::new(to, me, vec![Route::Relay(url.to_string())]).with_budget(budget.clone())
 }
 
-fn store_to(url: &str, to: [u8; 32]) -> RemoteStore {
-    let me: Arc<dyn KeySigner> = Arc::new(SigningKey::from_bytes(&[1; 32]));
-    RemoteStore::new(to, me, vec![Route::Relay(url.to_string())])
-}
+// the minute's cap here, well above what one test's frames need
+const CAPS: Caps = Caps { minute: 50, day: 60 };
 
 #[test]
 fn a_new_box_among_old_ones_keeps_the_cloudflare_relay_within_its_budget() {
-    RELAY.set_per_hour(50);
     // the relay failing: one frame, then it is left alone
-    RELAY.reset();
+    let budget = Arc::new(RelayBudget::new(CAPS));
     let (url, seen) = relay(503);
-    let s = store(&url);
+    let s = store(&url, [2; 32], &budget);
     for _ in 0..1000 {
         assert!(s.call(Op::Free, "", 0, 0, vec![]).is_err());
     }
     assert_eq!(seen.load(Ordering::SeqCst), 1, "a failing relay asked again");
     // the relay answering, but nothing a box signed (an old peer): at most
-    // the hour's budget, however hard repair tries
-    RELAY.reset();
+    // the minute's budget, however hard repair tries
+    let budget = Arc::new(RelayBudget::new(CAPS));
     let (url, seen) = relay(200);
-    let s = store(&url);
+    let s = store(&url, [2; 32], &budget);
     for _ in 0..1000 {
         assert!(s.call(Op::Get, "o/00/pieces/x", 0, 0, vec![]).is_err());
     }
-    assert!(seen.load(Ordering::SeqCst) <= 50, "{} frames through the relay", seen.load(Ordering::SeqCst));
-    let (sent, refused) = RELAY.used();
-    assert!(sent <= 50 && refused >= 900, "{sent} sent, {refused} refused");
-    // one box away (the relay says so): that box is left alone, and frames
-    // for the others still go
-    RELAY.reset();
+    let n = seen.load(Ordering::SeqCst);
+    assert!(n <= CAPS.minute as usize * 2, "{n} frames through the relay");
+    let (sent, refused) = budget.counts();
+    assert!(sent <= u64::from(CAPS.day) && refused >= 900, "{sent} sent, {refused} refused");
+    // one box away (the relay answers 502 for it): that box is left alone,
+    // and frames for the others still go
+    let budget = Arc::new(RelayBudget::new(CAPS));
     let away_box = hex::encode([2u8; 32]);
-    let (url, seen) = relay_for(move |path| if path.ends_with(&away_box) { (502, true) } else { (200, false) });
-    let gone = store_to(&url, [2; 32]);
+    let (url, seen) = relay_for(move |path| if path.ends_with(&away_box) { 502 } else { 200 });
+    let gone = store(&url, [2; 32], &budget);
     for _ in 0..100 {
         assert!(gone.call(Op::Free, "", 0, 0, vec![]).is_err());
     }
     assert_eq!(seen.load(Ordering::SeqCst), 1, "an away box asked again");
-    let there = store_to(&url, [4; 32]);
+    let there = store(&url, [4; 32], &budget);
     for _ in 0..10 {
         let _ = there.call(Op::Free, "", 0, 0, vec![]);
     }

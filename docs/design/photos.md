@@ -158,8 +158,8 @@ at the size it is shown. It is met by making loading and drawing fast:
   library's small records (the timeline's index, entries, albums) and, in
   one recent cache, the pictures viewed lately: least recently used out
   first, 200 MB by default, set in Settings, This device, Keep recently
-  viewed (Nothing keeps none). The map's tiles and Movies' pictures share
-  that budget. Everything else is fetched from the boxes when it is looked
+  viewed (Nothing keeps none). The map's tiles, Movies' pictures and
+  Games' covers share that budget. Everything else is fetched from the boxes when it is looked
   at, read with no client held while the boxes answer.
 - Reads never wait for the client (2026-12-11: Photos went blank while a
   sync held it). Where each picture is, and the key that opens it, is taken
@@ -214,7 +214,8 @@ at the size it is shown. It is met by making loading and drawing fast:
   fails silently.
 - H.264 and HEVC are covered by patents. On Linux, GStreamer decodes with
   the computer's hardware decoders first (VA-API, NVIDIA, which come with
-  the system's licensed drivers). FFmpeg's software decoders in gst-libav
+  the system's licensed drivers), VA-API before NVIDIA's NVDEC, whose start
+  alone (a CUDA context per video) cost HEVC its 300 ms. FFmpeg's software decoders in gst-libav
   are used only when none can. The .deb and .rpm packages depend on the
   system's GStreamer plugins; the AppImage carries its own, dynamically
   linked, with their LGPL and GPL notices (Settings, About, Licences, and
@@ -539,6 +540,7 @@ Movies      records                                               small
             downloads                                             the person's choice
             in memory: art 64 MB, openings 64 MB
 Map         tiles and glyphs                                      recent cache
+Games       covers fetched from Steam                             recent cache
 Storage     sealed bundles until they are Stored on the boxes     no other copy
             and checked there piece by piece, then gone
 WebKit      disk cache                                            cut past 100 MB
@@ -547,7 +549,7 @@ Git         mirrors of the person's own repositories opened here  not capped yet
 ```
 
 The recent cache is one budget, "Keep recently viewed" (200 MB by default,
-0 allowed), shared by Photos, Movies and the map. Storage's cache keeps a
+0 allowed), shared by Photos, Movies, the map and Games' covers. Storage's cache keeps a
 bundle only until every piece of it is on a box that holds it now
 (`Cached::stored_safely`); the uploader lets it go then, and a one-time
 pass does the same for bundles stored before (David's 21 GB). A bundle not

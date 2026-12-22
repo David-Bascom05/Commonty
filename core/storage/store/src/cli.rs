@@ -90,6 +90,30 @@ fn secret(arg: &str) -> Result<String, Error> {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Restore every retained plaintext version from surviving read-only disk copies
+    EmergencyRecover {
+        #[arg(long)]
+        recovery: String,
+        #[arg(long, required = true, num_args = 1..)]
+        disks: Vec<PathBuf>,
+        #[arg(long)]
+        out: PathBuf,
+        /// Explicit locally trusted time policy; never read from a recovery disk
+        #[arg(long)]
+        time_policy: Option<PathBuf>,
+    },
+    /// Pin a box's actual physical home for protection (not a server location claim)
+    ProtectHome { box_name: String, region: String, home: String },
+    /// Verify and commit data, recovery metadata and keys under the home-loss policy
+    Protect,
+    /// Restore a rotating sample without writing plaintext to boxes or operators
+    VerifyRecovery { #[arg(long, default_value_t = 16)] limit: usize },
+    /// Inspect/export retained encrypted blobs on a local disk, without a device account
+    Retained {
+        box_dir: PathBuf,
+        #[command(subcommand)]
+        command: RetainedCommand,
+    },
     /// Set up this device: a new owner key, or an existing one from its recovery key
     Init {
         #[arg(long, default_value = "this device")]
@@ -253,6 +277,14 @@ enum DeviceCommand {
 }
 
 #[derive(Subcommand)]
+enum RetainedCommand {
+    /// List original storage names, content digests and sizes as JSON
+    List,
+    /// Export one raw blob to a new file outside the source (not a plaintext file restore)
+    Export { name: String, digest: String, out: PathBuf },
+}
+
+#[derive(Subcommand)]
 enum BoxCommand {
     Add {
         dir: PathBuf,
@@ -363,6 +395,27 @@ pub fn run(
         writeln!(o, "{s}")?;
         Ok(())
     };
+    if let Command::Retained { box_dir, command } = &cli.command {
+        let store = DirStore::reading(box_dir)?;
+        match command {
+            RetainedCommand::List => {
+                let records = store.retained_versions()?;
+                w(&mut out, serde_json::to_string(&records).map_err(|e| Error::Refused(e.to_string()))?)?;
+            }
+            RetainedCommand::Export { name, digest, out } => store.export_retained(name, digest, out)?,
+        }
+        return Ok(());
+    }
+    if let Command::EmergencyRecover { recovery, disks, out: destination, time_policy } = &cli.command {
+        let keys=Keys::from_recovery(&secret(recovery)?)?;
+        let policy=match time_policy {
+            Some(path)=>serde_json::from_slice::<crate::time_evidence::Policy>(&std::fs::read(path)?).map_err(|_|Error::Corrupt("trusted recovery time policy"))?,
+            None=>crate::time_evidence::Policy::public_default(),
+        };
+        let n=crate::recovery::export_with_policy(disks,&keys,destination,&policy)?;
+        w(&mut out,format!("restored {n} retained versions"))?;
+        return Ok(());
+    }
     if let Command::Devices {
         command:
             Some(DeviceCommand::Request {
@@ -465,7 +518,16 @@ pub fn run(
         }
     }
     match cli.command {
-        Command::Init { .. } => {}
+        Command::Init { .. } | Command::Retained { .. } | Command::EmergencyRecover { .. } => {}
+        Command::ProtectHome { box_name, region, home } => c.pin_recovery_home(&box_name,&region,&home)?,
+        Command::Protect => {
+            let status=c.commit_recovery()?;
+            w(&mut out,serde_json::to_string(&status).map_err(|_|Error::Corrupt("protection status"))?)?;
+        },
+        Command::VerifyRecovery { limit } => {
+            let status=c.verify_recovery_sample(limit)?;
+            w(&mut out,serde_json::to_string(&status).map_err(|_|Error::Corrupt("verification status"))?)?;
+        },
         Command::Put {
             file,
             path,

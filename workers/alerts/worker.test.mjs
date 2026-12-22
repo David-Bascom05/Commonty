@@ -869,8 +869,8 @@ test('past half of a free limit is mailed once a day, each limit once', async ()
 
 // Every counter the free plan limits is read and warned of, not only
 // requests: rows written and read, KV writes, GB-s
-test('every daily limit is warned of past half, and past 70% puts the brake on', async () => {
-  const { FREE, usageTotals, overHalf, brake, overBrake, SLOW_KEY } = await import('./worker.js');
+test('every daily limit is warned of past half, and past 70% puts the brake on (60% of requests, and quiet)', async () => {
+  const { FREE, usageTotals, overHalf, brake, overBrake, SLOW_KEY, QUIET_KEY, QUIET_LIMITS, USAGE_QUIET } = await import('./worker.js');
   const day = (o) => ({ viewer: { accounts: [{
     w: [{ sum: { requests: o.workerRequests ?? 0 } }],
     o: [{ sum: { requests: o.objectRequests ?? 0 } }],
@@ -892,10 +892,51 @@ test('every daily limit is warned of past half, and past 70% puts the brake on',
   const b = await brake(env, usageTotals(day({ rowsWritten: 71_000 })), at);
   assert.deepEqual(b, { until: Date.parse('2026-12-11T00:00:00Z') / 1000, over: ['rowsWritten'] });
   assert.equal(kv.get(SLOW_KEY), String(b.until));
+  assert.equal(kv.get(QUIET_KEY), String(b.until), 'quiet with the brake');
   await brake(env, usageTotals(day({ rowsWritten: 80_000 })), new Date('2026-12-10T10:07:00Z'));
-  assert.equal(puts, 1, 'written once a day');
+  assert.equal(puts, 2, 'each key written once a day');
+  // the requests every Worker shares brake at 60%, and go quiet
+  for (const k of QUIET_LIMITS) {
+    assert.deepEqual(overBrake(usageTotals(day({ [k]: FREE[k] * 0.59 }))), [], k);
+    assert.deepEqual(overBrake(usageTotals(day({ [k]: FREE[k] * USAGE_QUIET }))), [k], k);
+  }
+  kv.clear();
+  const q = await brake(env, usageTotals(day({ objectRequests: 61_000 })), at);
+  assert.deepEqual(q.over, ['objectRequests']);
+  assert.equal(kv.get(QUIET_KEY), String(q.until));
+  assert.equal(kv.get(SLOW_KEY), String(q.until));
   // no binding: nothing to do
   assert.equal(await brake({}, usageTotals(day({ rowsWritten: 90_000 })), at), null);
+});
+
+// 2026-12-20: the relay ran the day's Durable Object requests out in an
+// hour. Past 60% of them the fleet goes quiet and the owners hear it once
+test('past 60% of the day\'s requests the fleet goes quiet and the owners are told once', async () => {
+  const { checkUsage, QUIET_KEY } = await import('./worker.js');
+  const { env, mail } = local({ OWNERS: '{"admin":"me@example.org"}', FROM: 'alerts@example.org', USAGE_TOKEN: 't', ACCOUNT_ID: 'acct' }, { timers: false });
+  const kv = new Map();
+  env.CONTROL = { get: async (k) => kv.get(k) ?? null, put: async (k, v) => void kv.set(k, v) };
+  const answer = { viewer: { accounts: [{
+    w: [{ sum: { requests: 40_000 } }],
+    o: [{ sum: { requests: 61_000 } }],
+    p: [{ sum: { duration: 10, rowsRead: 5, rowsWritten: 5, inboundWebsocketMsgCount: 0 } }],
+    k: [],
+  }] } };
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ data: answer }));
+  try {
+    const at = new Date('2026-12-20T14:07:00Z');
+    await checkUsage(env, at);
+    assert.equal(kv.get(QUIET_KEY), String(Date.parse('2026-12-21T00:00:00Z') / 1000));
+    assert.equal(mail.length, 1);
+    assert.match(mail[0].subject, /quiet mode on/);
+    assert.match(mail[0].text, /Quiet mode until 2026-12-21 00:00 UTC/);
+    assert.match(mail[0].text, /Unlock keeps the rest of the day/);
+    await checkUsage(env, new Date('2026-12-20T14:22:00Z'));
+    assert.equal(mail.length, 1, 'told once that day');
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 // ---- what is mailed (David, 2026-12-09): real problems only, once each
@@ -1110,4 +1151,20 @@ test("with nothing known, CI's release cannot set where counting starts", async 
   const w = JSON.stringify({ counter: 4, rev: 'r', created: 1, boxes: {}, order: [] });
   const [status] = await s.post('/v1/release', { release: w, signature: ci.sign(w, 'commonty-release'), oidc: 'x.y.z' });
   assert.notEqual(status, 200);
+});
+
+test("a day burning Cloudflare's free limits holds rollouts back until the next UTC day, urgent ones aside", async () => {
+  const [s, keys] = await fleet('a');
+  const w = (counter, urgent = false) => JSON.stringify({ counter, rev: 'r', created: 1, boxes: {}, order: ['a'], ...(urgent ? { urgent } : {}) });
+  const ask = async (words) => JSON.parse((await s.post('/api/rollout', question('a', keys.a, { release: words, releaseSig: admin.sign(words, 'commonty-release') })))[1]);
+  const date = new Date(now() * 1000).toISOString().slice(0, 10);
+  const fleetObject = s.env.FLEET.get('fleet');
+  await fleetObject.fetch('https://object/usage', { method: 'POST', body: JSON.stringify({ date, over: [['workerRequests', 0.977]], totals: { workerRequests: 97700 } }) });
+  const held = await ask(w(5));
+  assert.equal(held.go, false);
+  assert.match(held.why, /being burned/);
+  assert.equal(held.after % 86400, 0);
+  assert.equal((await ask(w(6, true))).go, true);
+  later(86400);
+  assert.equal((await ask(w(5))).go, true);
 });

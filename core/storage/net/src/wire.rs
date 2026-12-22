@@ -19,6 +19,10 @@ const ANSWER_CONTEXT: &[u8] = b"commonty storage answer v1\0";
 // the relay carries a frame as one WebSocket message; Cloudflare takes up to
 // 32 MiB in one, and a piece of a 16 MiB bundle fits
 pub const MOST_FRAME: usize = 30 << 20;
+/// What a box at its frame limit answers in place of a signed answer, after a
+/// bounded wait for a slot. Unsigned: it can only ever make a caller try
+/// again later, never stand for an answer or for a missing piece.
+pub const BUSY: &[u8] = b"commonty storage box busy v1";
 pub const MOST_NAME: usize = 512;
 
 pub type Key = [u8; 32];
@@ -43,14 +47,31 @@ pub enum Op {
     // the reach book (reach.rs): body the asker's one-time X25519 key, the
     // answer sealed to it, so a relay carrying it reads nothing
     Reach = 11,
+    RetentionCapability = 12,
+    RecoveryCommit = 13,
+    ProtectionState = 14,
+    ProtectionLatch = 15,
+    RetentionAuthority = 16,
+    RecoveryReceipt = 17,
+    RecoveryCertificate = 18,
+    ReserveCapacity = 19,
+    CapacityGrant = 20,
+    ChargedUsage = 21,
+    RetirementProof = 22,
+    SharedChallenge = 23,
+    SharedAuthorization = 24,
+    ProtectionReceipt = 25,
+    ListPage = 26,
+    // RecoveryCommit with its pins as chunks already stored on the box
+    RecoveryCommitListed = 27,
     // an owner's own name for a box's home (locate::Named), from one of its
     // devices: body its JSON; kept in the reach book (docs/design/addresses.md)
-    Home = 12,
+    Home = 28,
     // a member's device places a service (copies.rs): body the signed
     // placement and, for a box that is not the member's, allowance tokens.
     // Never taken through the Cloudflare relay: which boxes hold copies of
     // one thing is not Cloudflare's to see
-    Place = 13,
+    Place = 29,
 }
 
 impl Op {
@@ -67,8 +88,24 @@ impl Op {
             9 => Op::Binding,
             10 => Op::Disks,
             11 => Op::Reach,
-            12 => Op::Home,
-            13 => Op::Place,
+            12 => Op::RetentionCapability,
+            13 => Op::RecoveryCommit,
+            14 => Op::ProtectionState,
+            15 => Op::ProtectionLatch,
+            16 => Op::RetentionAuthority,
+            17 => Op::RecoveryReceipt,
+            18 => Op::RecoveryCertificate,
+            19 => Op::ReserveCapacity,
+            20 => Op::CapacityGrant,
+            21 => Op::ChargedUsage,
+            22 => Op::RetirementProof,
+            23 => Op::SharedChallenge,
+            24 => Op::SharedAuthorization,
+            25 => Op::ProtectionReceipt,
+            26 => Op::ListPage,
+            27 => Op::RecoveryCommitListed,
+            28 => Op::Home,
+            29 => Op::Place,
             _ => return None,
         })
     }

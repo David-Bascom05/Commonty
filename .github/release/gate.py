@@ -6,7 +6,9 @@ skipped where it must run, or missing all refuse.
 
 The checks required are main's branch protection's, read from the branch
 itself (`branches/main`), which any token may read, so GITHUB_TOKEN can; the
-floor below holds whatever the protection says.
+floor below holds whatever the protection says. The merge queue's own check,
+which protection requires on pull requests' heads, is never on main's commits
+and is left out: the floor's gate jobs stand for it.
 
   gate.py check <rev>          exit 0 when <rev> passed; says why not
   gate.py newest [--depth N]   the newest commit on main that passed, or nothing
@@ -25,7 +27,12 @@ import urllib.request
 REPO = "David-Bascom05/Commonty"
 API = "https://api.github.com"
 # workflows that must have passed on the push to main whatever the protection names
-FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workflows/proofs.yml", ".github/workflows/deps.yml"]
+FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workflows/proofs.yml", ".github/workflows/deps.yml",
+         ".github/workflows/storage.yml"]
+# their gate jobs, which must have passed in those runs whatever the protection
+# names: main's protection now requires only the merge queue's check
+QUEUE_CHECKS = {"queue-tested"}
+FLOOR_CHECKS = {"app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"}
 FULL = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -112,7 +119,10 @@ def judge(f, rev):
         return "a tag named main exists: main is ambiguous"
     if f["compared"].get("status") not in ("identical", "ahead"):
         return f"{rev} is not on main ({f['compared'].get('status')})"
-    names = required(f["branch"])
+    # queue-tested is set on a pull request's head before the queue merges
+    # it, never on main's own commits; what main's pushes ran is the floor's
+    # gate jobs (docs/design/ci.md, How a merge is allowed)
+    names = (required(f["branch"]) - QUEUE_CHECKS) | FLOOR_CHECKS
     suites, wrong = set(), []
     for path in FLOOR:
         runs = [r for r in f["runs"] if r.get("path") == path and of_main(r, rev)]

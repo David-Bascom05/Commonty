@@ -100,18 +100,16 @@ let
   '';
 in
 {
-  nodes.box =
+  # the box is a container on the test's host, so its computers run on the
+  # host's KVM beside it (tests/lib/box-container.nix)
+  containers.box =
     { config, ... }:
     {
       imports = [
         ../../os/services/storage
         ../../os/services/compute
+        ../lib/box-container.nix
       ];
-      virtualisation.memorySize = 5120;
-      virtualisation.cores = 2;
-      virtualisation.diskSize = 16384;
-      virtualisation.qemu.options = [ "-cpu host" ];
-      boot.kernelModules = [ "kvm-intel" "kvm-amd" ];
       networking.firewall.enable = false;
       commonty.storage = {
         enable = true;

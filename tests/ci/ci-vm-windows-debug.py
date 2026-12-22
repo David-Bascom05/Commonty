@@ -6,7 +6,7 @@ box.succeed("df -h / /tmp /nix/store; mount | grep -E ' / | /nix/store | /tmp '"
 box.succeed("mkdir -p /tmp/d/tpm && cd /tmp/d && cp " + image + " base.qcow2 && chmod u+w base.qcow2 && qemu-img create -q -f qcow2 -F qcow2 -b /tmp/d/base.qcow2 over.qcow2 && cp " + w["vars"] + " vars.fd && chmod u+w vars.fd")
 box.succeed("systemd-run --unit=dbgtpm " + w["swtpm"] + " socket --tpm2 --tpmstate dir=/tmp/d/tpm --ctrl type=unixio,path=/tmp/d/tpm/sock --flags startup-clear")
 box.succeed("sleep 1; systemd-run --unit=dbgvm sh -c '" + nix["qemu"] + " -nodefaults -display none -monitor unix:/tmp/d/mon,server,nowait -device VGA -no-reboot"
-            " -machine q35,smm=on,accel=kvm -cpu host -global driver=cfi.pflash01,property=secure,value=on -smp 2 -m 3584"
+            " -machine q35,smm=on,accel=kvm -cpu host,-vmx,-svm,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-time,hv-synic,hv-stimer,hv-frequencies,hv-tlbflush,hv-ipi -global driver=cfi.pflash01,property=secure,value=on -smp 2 -m 3584"
             " -drive if=pflash,format=raw,unit=0,readonly=on,file=" + w["code"] + " -drive if=pflash,format=raw,unit=1,file=/tmp/d/vars.fd"
             " -chardev socket,id=tpm,path=/tmp/d/tpm/sock -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0"
             " -device ahci,id=ahci -drive if=none,id=root,file=/tmp/d/over.qcow2,format=qcow2 -device ide-hd,bus=ahci.0,drive=root,bootindex=0"

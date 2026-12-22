@@ -122,6 +122,12 @@ fn put_get_list_delete_history_restore() {
     let h = w.c.history("docs/a.txt").unwrap();
     assert_eq!(h.len(), 3);
     assert!(h[0].deleted);
+    // an old version read as it was, the newest left as it is
+    let mut was = Vec::new();
+    std::io::Read::read_to_end(&mut w.c.reader_of("docs/a.txt", h[1].version).unwrap(), &mut was).unwrap();
+    assert_eq!(was, b"second");
+    assert!(w.c.reader_of("docs/a.txt", h[0].version).is_err(), "a deletion has nothing to read");
+    assert!(w.c.reader_of("movies/b.bin", h[1].version).is_err(), "another path's version");
     w.c.restore("docs/a.txt", h[2].version).unwrap();
     assert_eq!(w.c.get("docs/a.txt").unwrap(), small);
 }
@@ -267,6 +273,10 @@ fn the_recovery_key_alone_recovers_everything() {
 #[test]
 fn offline_devices_keep_both_edits_and_agree() {
     let mut w = world(3);
+    // Imported devices conservatively enforce protection; this fixture models
+    // three independent retention authorities rather than unprotected blobs.
+    w.boxes=(0..3).map(|_|Arc::new(MemStore::retaining(1<<40))).collect();
+    attach(&mut w.c,&w.boxes);
     w.c.put("notes.txt", b"v1").unwrap();
     w.c.sync().unwrap();
     let (_d, mut phone) = other_device(&w, "phone");
@@ -477,6 +487,8 @@ fn one_box_says_so_loudly() {
         "{:?}",
         s.warnings
     );
+    assert!(s.warnings.iter().any(|w| w.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert!(s.warnings.iter().any(|w| w.starts_with("BEST EFFORT:")));
     assert!(
         s.warnings
             .iter()
@@ -504,6 +516,60 @@ fn one_box_says_so_loudly() {
         .warnings
         .iter()
         .any(|w| w.starts_with("NO BOXES")));
+}
+
+#[test]
+fn home_loss_status_checks_holders_and_never_certifies_metadata_by_piece_count() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    let warnings = w.c.status().warnings;
+    assert!(!warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")), "{warnings:?}");
+    assert!(warnings.iter().any(|s| s.starts_with("BEST EFFORT:")), "{warnings:?}");
+
+    // A catalog claiming three holders of one piece is not three pieces.
+    for b in w.c.cat.bundles.values_mut() {
+        if let Some(st) = &mut b.stripe {
+            for h in &mut st.holders {
+                h.piece = 0;
+            }
+        }
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(w.c.status().worst.unwrap().home_failures, 0);
+}
+
+#[test]
+fn home_loss_status_includes_stored_bundles_with_missing_stripes() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    assert!(w.c.status().worst.unwrap().home_failures > 0);
+    let mut unknown = w.c.cat.bundles.values().next().unwrap().clone();
+    unknown.id[0] ^= 1;
+    unknown.stripe = None;
+    w.c.cat.bundles.insert(unknown.id, unknown);
+    let status = w.c.status();
+    assert!(status.warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(status.worst.unwrap().home_failures, 0);
+}
+
+#[test]
+fn home_loss_status_does_not_treat_three_boxes_or_unknown_homes_as_protection() {
+    let mut w = world(3);
+    w.c.put("kept", b"important").unwrap();
+    w.c.flush().unwrap();
+    for b in &mut w.c.cat.boxes {
+        b.region = "same-region".into();
+        b.home = "same-home".into();
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    for (i, b) in w.c.cat.boxes.iter_mut().enumerate() {
+        b.region = format!("region{i}");
+        b.home = "unknown".into();
+    }
+    assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
+    assert_eq!(w.c.status().worst.unwrap().home_failures, 0);
 }
 
 #[test]
@@ -565,7 +631,8 @@ fn large_files_keep_a_data_piece_at_home() {
         assert!(d.contains(&103), "no data piece at home: {d:?}");
     }
     let s = w.c.status();
-    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    assert!(s.warnings.iter().any(|w|w.starts_with("BEST EFFORT:")));
+    assert!(s.warnings.iter().all(|w|w.starts_with("BEST EFFORT:") || w.starts_with("RECOVERY VERIFICATION OVERDUE:")),"{:?}",s.warnings);
 
     let mut small = world(6);
     small.c.set_own_home(Some("box3")).unwrap();
@@ -957,3 +1024,435 @@ fn a_budgeted_flush_goes_a_bundle_at_a_time() {
     }
 }
 
+
+// A device that saved nothing new since its last recovery commit commits
+// none on a flush (a catch-up sync). Only a commit that left it protected
+// counts as done: a best-effort or failed one is tried again by such a flush
+// within the hour (storage-speed-net: each try took a minute), and its
+// warning is said every time meanwhile
+#[test]
+fn a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection() {
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("dev"), "dev").unwrap();
+    for b in ["b1", "b2"] {
+        c.add_box(&t.path().join(b), "r", b, b).unwrap();
+    }
+    c.put("notes/a", b"one").unwrap();
+    c.sync().unwrap();
+    let mark = t.path().join("dev/recovery-flush-seq");
+    let note = std::fs::read_to_string(&mark).unwrap();
+    let seq: u64 = note.split_whitespace().next().unwrap().parse().unwrap();
+    // "ok" only for a protected state; these two boxes in one region are not
+    assert!(!c.protection_status().current_protected);
+    assert!(note.contains(" best-effort ") || note.contains(" failed "), "{note}");
+    let warned = |r: &commonty_storage::client::FlushReport, what: &str| r.warnings.iter().any(|w| w.contains(what));
+    let now = c.now();
+    // protected and nothing new: no commit, nothing to say
+    std::fs::write(&mark, format!("{seq} ok")).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    // best effort a minute ago: not tried again yet, and still said
+    std::fs::write(&mark, format!("{seq} best-effort {}", now - 60)).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} best-effort {}", now - 60));
+    assert!(warned(&r, "BEST EFFORT"), "{:?}", r.warnings);
+    // failed a minute ago: the same, pending
+    std::fs::write(&mark, format!("{seq} failed {}", now - 60)).unwrap();
+    let r = c.flush().unwrap();
+    assert_eq!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} failed {}", now - 60));
+    assert!(warned(&r, "RECOVERY COMMIT PENDING"), "{:?}", r.warnings);
+    // an hour ago: tried again
+    std::fs::write(&mark, format!("{seq} failed {}", now - 3601)).unwrap();
+    c.flush().unwrap();
+    assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} failed {}", now - 3601));
+    // a version of its own: committed at once
+    std::fs::write(&mark, format!("{seq} ok")).unwrap();
+    c.put("notes/b", b"two").unwrap();
+    c.flush().unwrap();
+    assert_ne!(std::fs::read_to_string(&mark).unwrap(), format!("{seq} ok"));
+    // the note cannot be kept: said, and the commit's own result still is
+    std::fs::remove_file(&mark).unwrap();
+    std::fs::create_dir(&mark).unwrap();
+    c.put("notes/c", b"three").unwrap();
+    let r = c.flush().unwrap();
+    assert!(warned(&r, "was not noted"), "{:?}", r.warnings);
+    assert!(warned(&r, "BEST EFFORT") || warned(&r, "RECOVERY COMMIT PENDING"), "{:?}", r.warnings);
+}
+
+// A box's physical home is the owner's enrollment fact, pinned on one of
+// their devices (`protect-home`), never a Worker's claim. Another device of
+// the owner (a phone recovered from the key) takes those owner-signed pins
+// from the boxes; without them every recovery commit it made failed
+// ("needs a reachable pinned bootstrap authority"), so nothing it saved was
+// ever protected.
+#[test]
+fn another_device_takes_the_owners_pinned_homes_and_commits_recovery() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    let stores: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::retaining(256 << 20))).collect();
+    let attach = |c: &mut Client| {
+        for (i, s) in stores.iter().enumerate() {
+            c.attach(100 + i as u64, "eu", &format!("home{i}"), &format!("box{i}"), s.clone());
+        }
+    };
+    // a fleet: a Worker says where boxes are, which pins nothing
+    attach(&mut laptop);
+    laptop.set_worker_key([5; 32]).unwrap();
+    for i in 0..3 {
+        laptop.pin_recovery_home(&format!("box{i}"), "eu", &format!("home{i}")).unwrap();
+    }
+    laptop.put("notes/a", b"one").unwrap();
+    laptop.sync().unwrap();
+    laptop.commit_recovery().unwrap();
+
+    let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+    phone.set_worker_key([5; 32]).unwrap();
+    attach(&mut phone);
+    phone.sync().unwrap();
+    assert_eq!(phone.pinned_recovery_locations().unwrap(), laptop.pinned_recovery_locations().unwrap());
+    phone.put("notes/b", b"two").unwrap();
+    phone.sync().unwrap();
+    phone.commit_recovery().unwrap();
+
+    // pins a box made up, signed by no device of the account, are never
+    // taken: a third device sees only the owner's
+    let other = tempfile::TempDir::new().unwrap();
+    let (mut stranger, _) = Client::init(&other.path().join("s"), "s").unwrap();
+    stranger.attach(900, "eu", "elsewhere", "box9", Arc::new(MemStore::retaining(1 << 20)));
+    stranger.pin_recovery_home("box9", "eu", "elsewhere").unwrap();
+    let made_up = std::fs::read(other.path().join("s/recovery-homes")).unwrap();
+    // numbered past the owner's, put on every box
+    let mut v: serde_json::Value = serde_json::from_slice(&made_up).unwrap();
+    v["seq"] = serde_json::json!(99);
+    for s in &stores {
+        s.put("recovery/homes", &serde_json::to_vec(&v).unwrap()).unwrap();
+        s.put(&format!("o/{}/recovery/homes", hex::encode(laptop.owner())), &serde_json::to_vec(&v).unwrap()).unwrap();
+    }
+    let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+    tablet.set_worker_key([5; 32]).unwrap();
+    attach(&mut tablet);
+    tablet.sync().unwrap();
+    assert!(tablet.pinned_recovery_locations().unwrap().is_empty());
+}
+
+mod pins {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use commonty_storage::client::Client;
+    use std::sync::Arc;
+
+    fn stores() -> Vec<Arc<MemStore>> {
+        (0..3).map(|_| Arc::new(MemStore::retaining(256 << 20))).collect()
+    }
+    fn attach(c: &mut Client, stores: &[Arc<MemStore>]) {
+        for (i, s) in stores.iter().enumerate() {
+            c.attach(100 + i as u64, "eu", &format!("home{i}"), &format!("box{i}"), s.clone());
+        }
+        c.set_worker_key([5; 32]).unwrap();
+    }
+    fn pin_all(c: &mut Client) {
+        for i in 0..3 {
+            c.pin_recovery_home(&format!("box{i}"), "eu", &format!("home{i}")).unwrap();
+        }
+    }
+
+    // pins signed by `c`'s device key, numbered `seq`, as the device writes them
+    fn signed(c: &Client, homes: &std::collections::BTreeMap<u64, (String, String)>, seq: u64) -> Vec<u8> {
+        let key = c.device_key();
+        let signer = hex::encode(key.public());
+        let body = |sig: &str| format!(r#"{{"homes":{},"signer":"{signer}","signature":"{sig}","seq":{seq}}}"#, serde_json::to_string(homes).unwrap());
+        let mut message = b"commonty recovery home pins v1\0".to_vec();
+        message.extend(body("").into_bytes());
+        body(&hex::encode(key.sign(&message))).into_bytes()
+    }
+
+    // A revoked device's pins neither count nor set the bar: the device that
+    // revoked it signs the pins again and puts them on the boxes, so a new
+    // device takes them
+    #[test]
+    fn pins_outlive_the_device_that_made_them_being_revoked() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        pin_all(&mut laptop);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        let pinned = laptop.pinned_recovery_locations().unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap(), pinned);
+        phone.revoke("laptop").unwrap();
+        phone.sync().unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap(), pinned);
+        let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+        attach(&mut tablet, &s);
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap(), pinned);
+        // and the phone can pin again
+        phone.pin_recovery_home("box0", "eu", "home0").unwrap();
+    }
+
+    // A device pinning a box first takes the pins another device made, so
+    // none of theirs is lost
+    #[test]
+    fn pinning_keeps_the_other_devices_pins() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        laptop.pin_recovery_home("box0", "eu", "home0").unwrap();
+        phone.pin_recovery_home("box1", "eu", "home1").unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap().len(), 2);
+    }
+
+    // Once protected, newer pins that move or drop a pinned home are not
+    // taken, however they are numbered and whoever of the account signed them
+    #[test]
+    fn protected_homes_are_never_moved_or_dropped_by_newer_pins() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        pin_all(&mut laptop);
+        laptop.put("notes/a", b"one").unwrap();
+        laptop.flush().unwrap();
+        assert!(laptop.protection_status().established);
+        let before = laptop.pinned_recovery_locations().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        let homes = |n: usize, moved: bool| -> std::collections::BTreeMap<u64, (String, String)> {
+            (0..n).map(|i| (100 + i as u64, ("eu".to_string(), if moved && i == 0 { "elsewhere".into() } else { format!("home{i}") }))).collect()
+        };
+        for (bad, seq) in [(homes(2, false), 50), (homes(3, true), 60)] {
+            let bytes = signed(&phone, &bad, seq);
+            for st in &s {
+                st.put("recovery/homes", &bytes).unwrap();
+            }
+            laptop.sync().unwrap();
+            assert_eq!(laptop.pinned_recovery_locations().unwrap(), before);
+        }
+        // nor pinned by hand
+        assert!(laptop.pin_recovery_home("box0", "eu", "elsewhere").is_err());
+        // a jump past any plausible pinning is not taken either
+        let far = signed(&phone, &homes(3, false), u64::MAX - 1);
+        for st in &s {
+            st.put("recovery/homes", &far).unwrap();
+        }
+        laptop.sync().unwrap();
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+    }
+
+    // Pins below any this device ever took are a replay, never taken, even
+    // when the pins it holds were signed by a device revoked since
+    #[test]
+    fn older_pins_are_never_taken_back() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        phone.pin_recovery_home("box0", "eu", "home0").unwrap();
+        let old = s[0].get("recovery/homes").unwrap();
+        laptop.sync().unwrap();
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+        laptop.pin_recovery_home("box2", "eu", "home2").unwrap();
+        let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+        attach(&mut tablet, &s);
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
+        // the laptop is revoked elsewhere; the boxes hand the tablet the
+        // phone's first pins again (still signed by a device of the account)
+        phone.revoke("laptop").unwrap();
+        let resigned = s[0].get("recovery/homes").unwrap();
+        for st in &s {
+            st.put("recovery/homes", &old).unwrap();
+        }
+        tablet.sync().unwrap();
+        // not taken: the tablet keeps the three pins it had (signed by the
+        // revoked laptop, so they count for nothing until the owner's pins
+        // signed again reach it: it fails closed meanwhile)
+        let held: serde_json::Value = serde_json::from_slice(&std::fs::read(t.path().join("tablet/recovery-homes")).unwrap()).unwrap();
+        assert_eq!(held["homes"].as_object().unwrap().len(), 3);
+        assert!(tablet.pinned_recovery_locations().is_err());
+        for st in &s {
+            st.put("recovery/homes", &resigned).unwrap();
+        }
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
+    }
+
+    // A revoke first takes the newest pins the boxes hold, while their
+    // signer is still accepted, so a pin made meanwhile on the revoked
+    // device is not lost
+    #[test]
+    fn a_revoke_keeps_the_newest_pins() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        laptop.pin_recovery_home("box0", "eu", "home0").unwrap();
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+        phone.sync().unwrap();
+        laptop.pin_recovery_home("box2", "eu", "home2").unwrap();
+        phone.revoke("laptop").unwrap();
+        assert_eq!(phone.pinned_recovery_locations().unwrap().len(), 3);
+        let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+        attach(&mut tablet, &s);
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
+    }
+
+    // A box copy numbered far past any plausible pinning neither exhausts
+    // the numbers nor holds back new pins: it is out of range and replaced
+    #[test]
+    fn far_future_pins_are_out_of_range_and_replaced() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let far = signed(&laptop, &[(100u64, ("eu".to_string(), "home0".to_string()))].into_iter().collect(), u64::MAX);
+        for st in &s {
+            st.put("recovery/homes", &far).unwrap();
+        }
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+        let mine: serde_json::Value = serde_json::from_slice(&std::fs::read(t.path().join("laptop/recovery-homes")).unwrap()).unwrap();
+        assert!(mine["seq"].as_u64().unwrap() < 1 << 20, "{mine}");
+        for st in &s {
+            assert_eq!(st.get("recovery/homes").unwrap(), std::fs::read(t.path().join("laptop/recovery-homes")).unwrap());
+        }
+    }
+
+    // A device whose pins' signer was revoked elsewhere never puts them on
+    // a box, and takes the owner's pins signed again even when numbered at
+    // or below the highest it held, as long as they keep every home it held
+    #[test]
+    fn unaccepted_pins_are_never_shared_and_have_a_way_back() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, key) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+        attach(&mut phone, &s);
+        phone.sync().unwrap();
+        for i in 0..3 {
+            laptop.pin_recovery_home(&format!("box{i}"), "eu", &format!("home{i}")).unwrap();
+        }
+        let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+        attach(&mut tablet, &s);
+        tablet.sync().unwrap();
+        // the phone revokes the laptop while the boxes hold nothing: the
+        // tablet's laptop-signed pins are not put back
+        for st in &s {
+            let _ = st.delete("recovery/homes");
+        }
+        phone.revoke("laptop").unwrap();
+        for st in &s {
+            let _ = st.delete("recovery/homes");
+        }
+        tablet.sync().unwrap();
+        for st in &s {
+            assert!(st.get("recovery/homes").is_err());
+        }
+        // the owner's pins signed again, numbered low, keeping every home
+        let homes = (0..3).map(|i| (100 + i as u64, ("eu".to_string(), format!("home{i}")))).collect();
+        let back = signed(&phone, &homes, 1);
+        for st in &s {
+            st.put("recovery/homes", &back).unwrap();
+        }
+        tablet.sync().unwrap();
+        assert_eq!(tablet.pinned_recovery_locations().unwrap().len(), 3);
+    }
+}
+
+// Homes are fully automatic (docs/design/addresses.md, Homes): an owner
+// with the app only, who never pins a home, gets protected admission once
+// the boxes' observed homes put its boxes in three homes; and protection,
+// once established, never falls back to best effort when those homes fold.
+#[test]
+fn observed_homes_give_an_app_only_owner_protected_admission() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::locate::box_place;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("phone"), "phone").unwrap();
+    let keys: Vec<[u8; 32]> = (1..=3u8).map(|i| [i; 32]).collect();
+    for (i, k) in keys.iter().enumerate() {
+        // what the box was added with says nothing once a Worker is used
+        c.attach(box_place(k), "unknown", "unknown", &format!("box{i}"), Arc::new(MemStore::retaining(256 << 20)));
+    }
+    c.set_worker_key([5; 32]).unwrap();
+    let homes = |ids: [&str; 3]| -> BTreeMap<[u8; 32], String> { keys.iter().copied().zip(ids.iter().map(|s| s.to_string())).collect() };
+    // two observed homes: best effort, said so
+    c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:bb"])).unwrap();
+    c.put("notes/a", b"one").unwrap();
+    c.sync().unwrap();
+    c.commit_recovery().unwrap();
+    assert!(!c.account().protected());
+    // three: protected, from the observed homes alone
+    c.set_observed_homes(homes(["obs:aa", "obs:bb", "obs:cc"])).unwrap();
+    assert_eq!(c.pinned_recovery_locations().unwrap().len(), 3);
+    let s = c.commit_recovery().unwrap();
+    assert!(c.account().protected(), "three observed homes protect");
+    assert!(s.established && s.current_protected, "{s:?}");
+    // the homes fold into one: still protected, never best effort again
+    c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa"])).unwrap();
+    c.put("notes/b", b"two").unwrap();
+    c.sync().unwrap();
+    let _ = c.commit_recovery();
+    assert!(c.protection_established());
+    assert!(!c.protection_status().current_protected, "a protected save waits; it is not admitted as best effort");
+}
+
+// an account with a fixed allowance (a declared account): a save past it is
+// refused before anything is written, one within it and one already kept are not
+#[test]
+fn a_save_past_the_allowance_is_refused_and_writes_nothing() {
+    let mut w = world(3);
+    let first = data(2_000_000, 7);
+    w.c.put("a.bin", &first).unwrap();
+    let kept = w.c.kept_bytes();
+    w.c.limit = Some(kept + 1_000_000);
+    // the same bytes again cost nothing
+    w.c.put("again.bin", &first).unwrap();
+    assert!(w.c.put("b.bin", &data(3_000_000, 8)).is_err());
+    assert_eq!(w.c.kept_bytes(), kept);
+    assert!(w.c.get("b.bin").is_err());
+    w.c.put("c.bin", &data(200_000, 9)).unwrap();
+    w.c.limit = None;
+    w.c.put("b.bin", &data(3_000_000, 8)).unwrap();
+}
+
+// with retention, a deleted file's bytes are kept for their 90 days and still
+// count against a declared allowance: deleting does not make room to save past it
+#[test]
+fn deleted_files_still_count_against_the_allowance_while_retained() {
+    let mut w = world(3);
+    w.c.put("a.bin", &data(2_000_000, 21)).unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    let kept = w.c.kept_bytes();
+    w.c.limit = Some(kept + 500_000);
+    w.c.delete("a.bin").unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    assert_eq!(w.c.kept_bytes(), kept, "a deleted file's retained bytes left the count");
+    assert!(w.c.put("b.bin", &data(2_000_000, 22)).is_err(), "deleting made room past the allowance");
+}

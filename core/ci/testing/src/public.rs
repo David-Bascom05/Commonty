@@ -99,7 +99,7 @@ pub fn controller(state: &Path) {
     let big = ResourceRequest { cpu_millis: 4000, memory_bytes: 8 << 30, scratch_bytes: 64 << 30, named: vec![] };
     e.state.nodes.insert(1, Node {
         id: 1, epoch: 2, key: public(9), name: "box".into(), endpoint: None, origins: BTreeMap::new(),
-        home: "home".into(), architecture: "x86_64".into(), capabilities: vec!["ci-image:nixos".into()],
+        legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec!["ci-image:nixos".into()],
         capacity: big.clone(), headroom: ResourceRequest { cpu_millis: 0, memory_bytes: 0, scratch_bytes: 0, named: vec![] },
         installed: BTreeMap::from([(id, "44".repeat(32))]), release: RELEASE.into(), release_counter: 1,
         lifecycle: Lifecycle::Active, sequence: 0, seen: t, admission_backoff: 0, observed: Default::default(),

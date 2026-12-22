@@ -149,7 +149,7 @@ impl Controller {
             let id = i as u64 + 1;
             engine.state.nodes.insert(id, Node {
                 id, epoch: 1, key: hex::encode(public(&control_key(seed))), name: format!("box{seed}"), endpoint: None, origins: Default::default(),
-                home: format!("home{seed}"), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
+                legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
                 installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Lifecycle::Active, sequence: 0, seen: t,
                 admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
             });
@@ -620,5 +620,22 @@ mod tests {
         for n in ["Alice B.", "dana", "Ünïcode Name", "x--y"] {
             assert_eq!(commonty_control_worker::compute::label(n), commonty_network::addr::label(n));
         }
+    }
+
+    // a game server's network, and its owner's invite list as the network
+    // signs it, read by the controller (a chip-in's access)
+    #[test]
+    fn the_controller_names_game_networks_and_reads_invite_lists_as_the_network_does() {
+        use commonty_accounts_guests::game_thing;
+        use commonty_control_worker::games::{game_network, invited, SignedInvites};
+        let owner = [1u8; 32];
+        let thing = game_thing(&owner, "craft");
+        assert_eq!(game_network(&hex::encode(owner), "craft"), hex::encode(commonty_network::addr::NetId::of("game", thing.as_bytes()).0));
+        let dev = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        let b = hex::encode([2u8; 32]);
+        let list = commonty_network::kept::Invites { thing: thing.clone(), version: 5, managers: vec![], invited: vec![b.clone()] };
+        let commonty_network::kept::Rec::Invites { body, by, sig } = commonty_network::kept::sign_invites(&dev, &list) else { panic!("an invite list") };
+        let ours = dev.verifying_key().to_bytes();
+        assert_eq!(invited(&SignedInvites { body, by, sig }, &thing, &b, |k| *k == ours), Ok(5));
     }
 }

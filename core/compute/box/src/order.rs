@@ -291,4 +291,46 @@ pub mod tests {
         assert_eq!(taken[1], Order::Start { id: "0123456789abcdef".into() });
         assert_eq!(taken[2], Order::Delete { id: "0123456789abcdef".into(), closing: false });
     }
+
+    // and a game server's (games.rs there): the games image, on its owner's
+    // network and its own, then a resize of it running
+    #[test]
+    fn the_controllers_game_server_orders_are_taken() {
+        use commonty_control_worker::compute::{Candidate, Computers, Policy};
+        use commonty_control_worker::games::{game_network, GameAsk};
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let p = pins(&key);
+        let mut c = Computers::default();
+        let on = Candidate {
+            id: p.box_id, key: "07".repeat(32), name: "home7".into(), active: true, ours: true, genuine: false,
+            capabilities: vec![], kvm: true, images: vec!["games".into()],
+        };
+        let ask = GameAsk {
+            id: "0123456789abcdef".into(), name: "craft".into(), game: "minecraft-vanilla".into(), cpu_millis: 2000, memory: 4 * GIB,
+            disk: 40 * GIB, place: "myHardwareOnly".into(), ssh_keys: vec![SSH.into()],
+        };
+        c.create_game(&[1; 32], "Dana", &ask, &on, 1000).unwrap();
+        c.change_game(&[1; 32], "Dana", "0123456789abcdef", "resize", Some((3000, 6 * GIB, 48 * GIB)), std::slice::from_ref(&on), &Policy::default(), 1000).unwrap();
+        // four an answer: asked again past the last
+        let mut last = 0;
+        let mut taken = vec![];
+        loop {
+            let orders = c.answer(p.box_id, last, &p.fleet, p.controller_epoch, 1000, &key).unwrap();
+            if orders.is_empty() {
+                break;
+            }
+            for e in &orders {
+                taken.push(verify(&p, e, last, 1000).unwrap());
+                last = e.sequence;
+            }
+        }
+        let Order::Create { settings, user, .. } = &taken[0] else { panic!("{taken:?}") };
+        assert_eq!((settings.os, settings.place, user.as_str()), (Os::Games, Where::MyHardwareOnly, "owner"));
+        assert_eq!((settings.root_bytes, settings.home_bytes), (10 * GIB, 30 * GIB));
+        assert_eq!(settings.networks.iter().map(|n| n.node.as_str()).collect::<Vec<_>>(), ["craft.dana", "craft.dana"]);
+        assert_eq!(settings.networks[1].network, game_network(&hex::encode([1u8; 32]), "craft"));
+        let Order::Resize { settings: to } = &taken[2] else { panic!("{taken:?}") };
+        settings.resize(to).unwrap();
+        assert_eq!(&taken[3..], &[Order::Stop { id: "0123456789abcdef".into() }, Order::Start { id: "0123456789abcdef".into() }]);
+    }
 }

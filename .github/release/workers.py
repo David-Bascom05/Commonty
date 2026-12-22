@@ -156,6 +156,20 @@ class Cloudflare:
             raise Refused(f"{method} {path}: Cloudflare refused: {answer.get('errors')}")
         return answer.get("result")
 
+    def ask_graphql(self, text):
+        request = urllib.request.Request(f"{API}/graphql", data=json.dumps({"query": text}).encode(), method="POST")
+        request.add_header("Authorization", f"Bearer {self._token}")
+        request.add_header("User-Agent", "commonty-release-train")
+        request.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(request, timeout=60) as r:
+                answer = json.load(r)
+        except (urllib.error.URLError, ValueError) as e:
+            raise Refused(f"Cloudflare's usage could not be read ({e}): nothing deployed") from None
+        if answer.get("errors") or not answer.get("data"):
+            raise Refused(f"Cloudflare's usage could not be read: {str(answer.get('errors'))[:200]}: nothing deployed")
+        return answer["data"]
+
     def upload(self, script, metadata, files):
         boundary = uuid.uuid4().hex
         parts = [("metadata", json.dumps(metadata).encode(), "application/json", None)]
@@ -380,7 +394,12 @@ def one(cf, name, worker, fleet, repo, mode, rev, build):
         for w in check(cf, name, worker, fleet, repo, settings):
             print(f"  now: {w}")
         return []
-    # deploy
+    # deploy, while Cloudflare's free day has room (budget.py): a deploy's
+    # restarts and checks cost requests, and a burned day takes Workers down
+    over = budget_hold(cf, name, os.environ.get("BUDGET_OVERRIDE", ""))
+    if over:
+        print(f"::warning title=release train::{name} not deployed: Cloudflare's free day is being burned ({'; '.join(over)})")
+        return []
     migration = migrations(worker, listed.get("migration_tag"))
     if migration:
         metadata["migrations"] = migration
@@ -406,6 +425,29 @@ def one(cf, name, worker, fleet, repo, mode, rev, build):
         cf.ask("POST", f"workers/scripts/{script}/subdomain", json.dumps({"enabled": bool(worker.get("workers_dev"))}).encode())
     _, settings = live_state(cf, script)
     return wrong + check(cf, name, worker, fleet, repo, settings, expect=d, version=version)
+
+
+def budget_hold(cf, name, override):
+    """What holds this Worker's deploy back: nothing past the hold (an urgent
+    dispatch, or held days past holds.py's cap), else budget.py's verdict"""
+    if override in ("urgent", "cap"):
+        print(f"::warning title=release train::{name} deploys past the budget hold ({override})")
+        return []
+    return budget_burning(cf)
+
+
+def budget_burning(cf):
+    """budget.py's verdict on today, with this run's token"""
+    import datetime
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("budget", os.path.join(os.path.dirname(os.path.abspath(__file__)), "budget.py"))
+    budget = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(budget)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    body = cf.ask_graphql(budget.query(cf.account, now.strftime("%Y-%m-%d")))
+    day = (now - now.replace(hour=0, minute=0, second=0, microsecond=0)).total_seconds() / 86400
+    return budget.burning(budget.totals(body), day)
 
 
 def main():
@@ -436,6 +478,8 @@ def main():
     failed = {}
     if stray:
         failed["account"] = [f"Workers not in fleet/workers.json: {', '.join(stray)}"]
+    for w in failed.get("account", []):
+        print(f"account: FAILED\n  {w}")
     for name in names:
         try:
             wrong = one(cf, name, declared["workers"][name], fleet, args.repo, mode, args.rev, not args.no_build)
