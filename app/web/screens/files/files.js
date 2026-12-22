@@ -3,7 +3,11 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail, size, when } from "../../app.js";
+import { invoke, go, fail, size, when, status, toast } from "../../app.js";
+import { mineOn } from "../../apps.js";
+
+// audio and video Dictation can transcribe (docs/design/dictation.md, Recordings in Files)
+const MEDIA = /\.(mp3|m4a|aac|wav|flac|ogg|opus|wma|amr|3gp|mp4|m4v|mov|mkv|webm|avi)$/i;
 
 // the entries directly in `folder` ("" for the top): folders first, by name
 function inside(things, folder) {
@@ -98,7 +102,16 @@ export const file = {
       el("div", { className: "viewer-bar" },
         el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: folder ? folder.slice(folder.lastIndexOf("/") + 1) : "Files" })),
         el("span", { className: "vname", text: name.slice(cut + 1), title: name.slice(cut + 1) }),
-        el("span", { className: "fill" })),
+        el("span", { className: "fill" }),
+        // the transcript is written beside the recording, as `<name>.transcript.vtt`
+        status.apps?.includes("dictation") && mineOn("dictation") && MEDIA.test(name)
+          ? el("button", { type: "button", className: "back-link", text: "Transcribe", onclick: async (e) => {
+            const b = e.currentTarget;
+            b.disabled = true;
+            toast("Transcribing. This can take a while.");
+            try { const r = await invoke("dictation", { action: { do: "transcribe", path: name } }); toast(`Transcript saved as ${r.name.slice(r.name.lastIndexOf("/") + 1)}`); } catch (x) { fail(x); }
+            b.disabled = false;
+          } }) : null),
       main);
   },
   back() { this.up?.(); return true; },
