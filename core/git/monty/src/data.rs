@@ -25,6 +25,10 @@ pub struct Repo {
     pub updated: u64,
     /// `(branch, last commit's summary)`
     pub branches: Vec<(String, String)>,
+    /// open pull requests: `(number, title, the member wrote it)`
+    pub pulls: Vec<(u64, String, bool)>,
+    /// open issues: `(number, title, the member wrote it)`
+    pub issues: Vec<(u64, String, bool)>,
 }
 
 impl Repo {
@@ -94,6 +98,22 @@ pub fn items(repos: &[Repo], space: &str) -> Vec<IndexItem> {
                 origin: Origin::Foreign,
                 updated: r.updated,
             });
+        }
+        for (kind, place, list) in [
+            ("pull", "git.pull", &r.pulls),
+            ("issue", "git.repo-issues", &r.issues),
+        ] {
+            for (n, title, mine) in list {
+                out.push(IndexItem {
+                    id: format!("git:{path}/{kind}/{n}"),
+                    kind: kind.into(),
+                    title: clean(&cut(&format!("{path} #{n} {title}"), 200)),
+                    description: format!("Open {kind} of {path}"),
+                    place: place.into(),
+                    origin: if *mine { Origin::Member } else { Origin::Foreign },
+                    updated: r.updated,
+                });
+            }
         }
     }
     out

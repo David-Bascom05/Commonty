@@ -341,28 +341,37 @@ Three pull requests at most (monty.md, W5 to W9):
 
 ## Handoff
 
-BLOCKER: #378 (W2) is not merged (queue-failed), and this branch carries its commit; Projects and Pages crates are not on main. Not queued: #372 is a draft and would land W2 twice.
+Standing rule (David, 2026-12-22): never wait; stack, build against the design,
+fix mismatches when the other PR lands.
 
-Status, 2026-12-22:
+Status, 2026-12-22: all three manifests are built and tested.
 
-- Rebased onto main. The branch still carries W2's commit (`commonty-monty-api`,
-  PR 378, not merged); when 378 merges, rebase and that commit drops out.
-- Done: phrasings for every Git place, action and routine (40 cases, typed and
-  spoken, in `core/git/monty/tests/phrasings.rs`, held to the manifest, so none
-  names something unpublished and nothing is published without them), and a
-  test that no routine changes anything. `core/git/monty` (`commonty-git-monty`): Git's manifest (12 places, 7
-  controls, 6 actions over agent.md's git requests, 4 routines, state schema,
-  index of repositories and branches), the `MontyApp` implementation and 12
-  contract tests. `cargo test -p commonty-git-monty` passes. Wired into
-  `core/git/package.nix` (its tests are in the git check) and `Cargo.nix`
-  regenerated. gitleaks (repo config) over the branch: no leaks. The Nix git
-  check itself was not run here (heavy; left to CI).
-- Blocked, so this stays a draft and is not queued:
-  - PR 378 (W2) must merge first, or this PR would land W2's commit a second time.
-  - Projects and Pages manifests: their crates (357, 368, 364, 363) are not on
-    main, and agent.md has no `projects.*` or `pages.*` request names. They are
-    the next PRs here as those land.
-  - Git pull request and issue actions and index kinds need agent.md requests.
-  - Moving the phrasings into W3's set (PR 380) once it lands.
-- Next: after 378 merges, rebase, run CI, mark ready, add `queue`; then the
-  Projects and Pages manifests.
+- Stacked on W2: this branch carries W2's commit (PR 378, queued, not yet on
+  main). When 378 lands, rebase; that commit drops out. No W2 type is copied.
+- `core/git/monty` (`commonty-git-monty`): 13 places, 7 controls, 15 actions
+  (the collaboration ones over assumed requests, see below), 4 routines,
+  state schema, index of repositories, branches, pull requests and issues.
+- `core/projects/monty` (`commonty-projects-monty`): 22 places, 15 controls,
+  11 actions, 5 routines, state, index of teams, projects, issues.
+- `core/pages/monty` (`commonty-pages-monty`): 10 places, 9 controls, 9 actions,
+  5 routines, state (titles only, never page text), index of pages, databases
+  and sections.
+- Each crate: contract test (W2's kit), registry test with the fixture apps,
+  foreign-text, spaces, injection-shaped titles, schema cut, version pin, and
+  phrasings (typed and spoken) held to the manifest. `cargo test` passes for
+  all three, clippy clean. Wired into `tests/default.nix` and `Cargo.nix`.
+- gitleaks (repo config) clean on the earlier commits; rerun before ready.
+- Assumed requests, to add to agent.md in the owning PRs (each crate's
+  `requests()` lists them with their effect class; the tests add them with
+  `RequestSet::with` so a mismatch shows here): Git `git.pulls`,
+  `git.pullCreate`, `git.pullReview`, `git.pullMerge` (risky), `git.issues`,
+  `git.issueCreate`, `git.issueComment`, `git.issueClose`; Projects
+  `projects.search`, `.create`, `.update`, `.comment`, `.link`, `.triage`;
+  Pages `pages.search`, `.export`, `.create`, `.rename`, `.move`, `.trash`,
+  `.restore`, `.publish` (risky), `.unpublish`. Pages publishing waits for
+  public links (photos.md); the action is written and the app does not offer it
+  until they exist.
+- Not run here: the Nix checks (CI will).
+- Next: rebase when 378 lands; swap the assumed request names for agent.md's
+  if the owning PRs choose others; move the phrasings into W3's set (PR 380)
+  when it lands; fixes from the evaluation and the walk (W7 PR 3).

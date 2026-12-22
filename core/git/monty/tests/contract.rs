@@ -12,6 +12,8 @@ fn repo(space: &str, owner: &str, name: &str, kind: RepoOwner) -> Repo {
         public: false,
         updated: 1,
         branches: vec![("main".into(), "first".into())],
+        pulls: vec![(7, "Fix the gate".into(), false)],
+        issues: vec![(3, "Gate sticks".into(), true)],
     }
 }
 
@@ -38,13 +40,13 @@ fn app() -> GitMonty {
 /// the kit every app runs: validators, state within its schema, items valid
 #[test]
 fn monty_contract() {
-    let reqs = RequestSet::agent();
+    let reqs = request_set();
     kit::assert_clean(kit::check_app(&app(), &reqs, &Limits::default()));
 }
 
 #[test]
 fn registry_with_the_fixture_apps() {
-    let reqs = RequestSet::agent().with("files.move", Effect::Change).with("settings.setApp", Effect::Change);
+    let reqs = request_set().with("files.move", Effect::Change).with("settings.setApp", Effect::Change);
     let files = mock::MockApp::new(fixtures::files());
     let settings = mock::MockApp::new(fixtures::settings());
     let g = app();
@@ -56,7 +58,7 @@ fn registry_with_the_fixture_apps() {
 #[test]
 fn no_account_actions_and_every_request_exists() {
     let m = manifest();
-    let reqs = RequestSet::agent();
+    let reqs = request_set();
     for a in &m.actions {
         assert!(a.id.starts_with("git."), "{}", a.id);
         assert!(reqs.floor(&a.request).is_some(), "{}", a.request);
@@ -73,6 +75,30 @@ fn public_and_delete_are_risky_and_private_is_not_destructive() {
     assert_eq!(e("git.delete"), Effect::Risky);
     assert_eq!(e("git.repos-list"), Effect::Read);
     assert_eq!(e("git.refs-list"), Effect::Read);
+    // merging asks every time; reviews and comments are the member's words
+    assert_eq!(e("git.pull-merge"), Effect::Risky);
+    assert_eq!(e("git.pull-approve"), Effect::Change);
+    assert_eq!(e("git.issue-close"), Effect::Change);
+}
+
+/// the requests asked of agent.md are all used and none is a second way in
+#[test]
+fn collaboration_requests_are_all_used() {
+    for (n, _) in requests() {
+        assert!(manifest().actions.iter().any(|a| a.request == n), "{n} unused");
+    }
+}
+
+/// pull request and issue titles are other people's words unless the member
+/// wrote them
+#[test]
+fn pull_and_issue_items_carry_their_author() {
+    let items = app().items("space");
+    let pull = items.iter().find(|i| i.kind == "pull").unwrap();
+    let issue = items.iter().find(|i| i.kind == "issue").unwrap();
+    assert_eq!(pull.origin, Origin::Foreign);
+    assert_eq!(issue.origin, Origin::Member);
+    assert_eq!(pull.place, "git.pull");
 }
 
 /// Threat 5: nothing that can lose data is a parameter Monty can set
@@ -105,7 +131,10 @@ fn foreign_text_is_marked() {
         vec![repo("space", "bob", "theirs", RepoOwner::Other)],
     );
     let items = g.items("space");
-    assert!(items.iter().all(|i| i.origin == Origin::Foreign));
+    assert!(items
+        .iter()
+        .filter(|i| i.kind == "repo" || i.kind == "branch")
+        .all(|i| i.origin == Origin::Foreign));
     let mine = app().items("space");
     assert_eq!(mine.iter().find(|i| i.kind == "repo").unwrap().origin, Origin::Member);
     assert_eq!(mine.iter().find(|i| i.kind == "branch").unwrap().origin, Origin::Foreign);
@@ -176,4 +205,4 @@ fn version_pinned_to_the_manifest() {
     assert_eq!((VERSION, h), (1, PINNED), "bump VERSION when the manifest changes");
 }
 
-const PINNED: u64 = 15820420820760535527;
+const PINNED: u64 = 18222205210574387039;

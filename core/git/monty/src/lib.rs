@@ -13,6 +13,30 @@ pub use data::{GitScreen, Repo, RepoOwner};
 
 const SERVICE: &str = "git";
 
+/// The requests Git's collaboration adds to agent.md (git.md, Collaboration),
+/// with the lowest effect class each may claim. Merging happens on a device
+/// and always asks. Until agent.md lists them the tests add them with
+/// `RequestSet::with`.
+pub fn requests() -> Vec<(&'static str, Effect)> {
+    vec![
+        ("git.pulls", Effect::Read),
+        ("git.pullCreate", Effect::Change),
+        ("git.pullReview", Effect::Change),
+        ("git.pullMerge", Effect::Risky),
+        ("git.issues", Effect::Read),
+        ("git.issueCreate", Effect::Change),
+        ("git.issueComment", Effect::Change),
+        ("git.issueClose", Effect::Change),
+    ]
+}
+
+/// agent.md's list plus Git's collaboration requests.
+pub fn request_set() -> RequestSet {
+    requests()
+        .into_iter()
+        .fold(RequestSet::agent(), |r, (n, e)| r.with(n, e))
+}
+
 fn place(id: &str, title: &str, description: &str, screen: &str, say: &[&str]) -> Place {
     Place {
         id: id.into(),
@@ -176,6 +200,22 @@ pub fn manifest() -> Manifest {
                 "git/repo/pulls",
                 &["prs", "merge requests"],
             ),
+            {
+                let mut p = place(
+                    "git.pull",
+                    "Pull request",
+                    "One pull request: its changes, reviews and checks",
+                    "git/pull",
+                    &[],
+                );
+                p.params = vec![Param::new(
+                    "pull",
+                    ParamType::Item {
+                        kind: "pull".into(),
+                    },
+                )];
+                p
+            },
             repo_place(
                 "git.repo-checks",
                 "Checks",
@@ -266,6 +306,90 @@ pub fn manifest() -> Manifest {
                 "git.public",
             ),
             action(
+                "git.pulls-list",
+                "List pull requests",
+                "List the open pull requests of one repository",
+                vec![repo_param()],
+                Effect::Read,
+                "git.pulls",
+            ),
+            action(
+                "git.pull-create",
+                "Open a pull request",
+                "Open a pull request from one branch into another",
+                vec![
+                    repo_param(),
+                    Param::new("from", ParamType::Item { kind: "branch".into() }),
+                    Param::new("into", ParamType::Item { kind: "branch".into() }),
+                    Param::new("title", ParamType::Text { max: 200 }),
+                ],
+                Effect::Change,
+                "git.pullCreate",
+            ),
+            action(
+                "git.pull-approve",
+                "Approve a pull request",
+                "Approve a pull request as a reviewer",
+                vec![Param::new("pull", ParamType::Item { kind: "pull".into() })],
+                Effect::Change,
+                "git.pullReview",
+            ),
+            action(
+                "git.pull-merge",
+                "Merge a pull request",
+                "Merge a pull request into its branch",
+                vec![
+                    Param::new("pull", ParamType::Item { kind: "pull".into() }),
+                    Param::new(
+                        "how",
+                        ParamType::Enum {
+                            values: vec!["merge".into(), "squash".into(), "rebase".into()],
+                        },
+                    ),
+                ],
+                Effect::Risky,
+                "git.pullMerge",
+            ),
+            action(
+                "git.issues-list",
+                "List issues",
+                "List the open issues of one repository",
+                vec![repo_param()],
+                Effect::Read,
+                "git.issues",
+            ),
+            action(
+                "git.issue-create",
+                "Open an issue",
+                "Open an issue in a repository",
+                vec![
+                    repo_param(),
+                    Param::new("title", ParamType::Text { max: 200 }),
+                    Param::new("description", ParamType::Text { max: 2000 }),
+                ],
+                Effect::Change,
+                "git.issueCreate",
+            ),
+            action(
+                "git.issue-comment",
+                "Comment on an issue",
+                "Add a comment to an issue or pull request as the member",
+                vec![
+                    Param::new("on", ParamType::Item { kind: "issue".into() }),
+                    Param::new("comment", ParamType::Text { max: 2000 }),
+                ],
+                Effect::Change,
+                "git.issueComment",
+            ),
+            action(
+                "git.issue-close",
+                "Close an issue",
+                "Close an issue",
+                vec![Param::new("issue", ParamType::Item { kind: "issue".into() })],
+                Effect::Change,
+                "git.issueClose",
+            ),
+            action(
                 "git.delete",
                 "Delete a repository",
                 "Delete a repository for good",
@@ -318,7 +442,12 @@ pub fn manifest() -> Manifest {
             ),
         ],
         index: IndexSpec {
-            kinds: vec!["repo".into(), "branch".into()],
+            kinds: vec![
+                "repo".into(),
+                "branch".into(),
+                "pull".into(),
+                "issue".into(),
+            ],
             // David, 2026-12-21: on by default for Git
             default_on: true,
         },
