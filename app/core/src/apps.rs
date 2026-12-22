@@ -162,7 +162,7 @@ mod tests {
     fn home_s_order_is_the_later_one_and_every_app_has_a_place() {
         let mine = order_of(&["git".into(), "mail".into(), "git".into(), "../x".into()], 10);
         assert_eq!(mine.keys, vec!["git", "mail"]);
-        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "movies", "games", "computers", "sites"]);
+        assert_eq!(arranged(&mine), vec!["git", "mail", "files", "photos", "movies", "ai", "games", "computers", "sites"]);
         let later = order_of(&["photos".into()], 20);
         assert_eq!(merge_order(&mine, &later), later);
         assert_eq!(merge_order(&later, &mine), later, "either way round");
