@@ -12,7 +12,8 @@ import sys
 STATE = os.environ["FAKE_STATE"]
 ORIGIN = os.environ["FAKE_ORIGIN"]
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
-         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny"}
+         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
+         "storage.yml": "storage-required", "vm.yml": "vm-required"}
 
 
 def load():

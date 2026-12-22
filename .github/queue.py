@@ -34,7 +34,8 @@ LABEL, FAILED, CHECK, RUNS = "queue", "queue-failed", "queue-tested", "queue-run
 QUEUE_ACTORS = {"github-actions[bot]"}
 # each workflow that gates main, and its gate job
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
-         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny"}
+         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
+         "storage.yml": "storage-required", "vm.yml": "vm-required"}
 ACTIONS_APP = "github-actions"
 SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 

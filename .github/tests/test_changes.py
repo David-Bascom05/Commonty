@@ -144,6 +144,18 @@ class Plan(unittest.TestCase):
         out, _ = decide(["app/web/app.css", "core/photos/core/src/lib.rs"])
         self.assertFalse(out["cargo_nix"])
 
+    def test_the_vm_tests_run_for_all_but_notes_proofs_and_other_workflows(self):
+        for files in (["docs/design/ci.md", "README.md", "core/storage/NOTES.md"], ["proofs/code/Foo.lean"],
+                      [".github/workflows/app.yml", ".github/queue.py", ".github/storage/x.py"]):
+            out, _ = decide(files)
+            self.assertFalse(out["vm"], files)
+        for files in (["core/storage/store/src/lib.rs"], ["os/base/default.nix"], ["tests/ci/queue.sh"],
+                      ["app/web/app.css"], ["workers/site/index.js"], ["fleet/fleet.json"], ["flake.lock"],
+                      [".github/workflows/vm.yml"], [".github/changes.py"], [".github/tests/test_workflows.py"],
+                      ["docs/design/ci.md", "core/ci/executor/src/vm.rs"]):
+            out, _ = decide(files)
+            self.assertTrue(out["vm"], files)
+
     def test_android_and_packaging(self):
         out, _ = decide(["app/keystore/src/lib.rs"])
         self.assertTrue(out["android"])

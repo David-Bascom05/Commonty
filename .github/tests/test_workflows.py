@@ -46,7 +46,11 @@ class Workflows(unittest.TestCase):
     def test_vm_required_fails_for_anything_but_success(self):
         required = jobs((WORKFLOWS / "vm.yml").read_text())["vm-required"]
         self.assertIn("if: always()", required)
-        self.assertIn("needs: [list, vm]", required)
+        self.assertIn("needs: [changes, list, vm]", required)
+        self.assertIn('test "$CHANGES" = success', required)
+        # only a change no VM test reads passes without them, and never on main
+        self.assertIn('if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then', required)
+        self.assertIn("MAIN: ${{ github.ref == 'refs/heads/main' }}", required)
         self.assertIn('test "$VM" = success', required)
         self.assertIn('test "$LIST" = success', required)
 
@@ -61,19 +65,27 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
         # the same machine, KVM and steps as the gating job
-        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    # the Windows tests.*|\n        check: .*", "", j.split("\n", 1)[1])
+        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n        check: .*", "", j.split("\n", 1)[1])
+        # never on the queue's runs, which wait for the whole run
+        self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}", js["vm-windows"])
         self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
 
     def test_a_draft_runs_no_vm_test_and_never_passes_the_gate(self):
         text = (WORKFLOWS / "vm.yml").read_text()
         js = jobs(text)
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", text)
-        self.assertIn("if: github.event.pull_request.draft != true", js["list"])
+        self.assertIn("if: github.event.pull_request.draft != true", js["changes"])
+        self.assertIn("needs: changes", js["list"])
         self.assertIn('DRAFT: ${{ github.event.pull_request.draft == true }}', js["vm-required"])
 
     def test_a_vm_test_is_never_advisory_retried_or_skipped(self):
         for name in ["check.yml", "vm.yml"]:
-            text = (WORKFLOWS / name).read_text().lower()
+            text = (WORKFLOWS / name).read_text()
+            # the Windows guest tests alone may fail without failing the run
+            if name == "vm.yml":
+                self.assertIn("continue-on-error: true", jobs(text)["vm-windows"])
+                text = text.replace(jobs(text)["vm-windows"], "")
+            text = text.lower()
             for word in ["advisory", "inconclusive", "retry", "continue-on-error", "--keep-going", "skip"]:
                 self.assertNotIn(word, text, name)
 

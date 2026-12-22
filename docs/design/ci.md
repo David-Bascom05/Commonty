@@ -897,8 +897,14 @@ How it works:
   older one.
 - A combination passes when, for each workflow, the latest run the queue
   dispatched on that exact commit succeeded and that run's own gate check
-  (`app-required`, `os-required`, `proofs-required`, `cargo-deny`, from
-  GitHub Actions, in the run's check suite) is green. A run is the queue's
+  (`app-required`, `os-required`, `proofs-required`, `cargo-deny`,
+  `storage-required`, `vm-required`, from GitHub Actions, in the run's check
+  suite) is green. Main's protection names `queue-tested` alone, so the
+  storage and VM tests gate main through the queue (David, 2026-12-22); like
+  the others they pass at once when `changes.py` finds nothing of theirs in
+  the combination (for the VM tests: only notes, proofs or other workflows'
+  files), and the Windows guest tests do not hold it (vm.yml's
+  `vm-windows`, docs/design/repository-ci.md, VM tests). A run is the queue's
   only by its id as GitHub's dispatch answer names it
   (`return_run_details`); a dispatch answered without one stops the driver
   rather than guess which run on the branch is its own. The ids are kept by

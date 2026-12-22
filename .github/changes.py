@@ -104,6 +104,11 @@ JOBS = {
 
 # Notes, never read by the app's builds or tests: no app job for them
 DOCS = ["*.md"]
+# The VM tests (vm.yml) read the whole flake: every file but the notes, the
+# Lean proofs and the other workflows' own files; vm.yml and what every job
+# reads are theirs too
+VM_UNREAD = DOCS + ["docs", "proofs", ".github"]
+VM_READ = SHARED + [".github/workflows/vm.yml", ".github/tests/test_workflows.py"]
 APP_JOBS = ("app", "android", "packaging")
 
 # Windows and the Macs ("platforms") run the app's cargo tests only; the walk
@@ -298,6 +303,7 @@ def plan(files, reasons_of):
             read = [f for f in files if job not in APP_JOBS or not needs([f], DOCS)]
             out[job] = needs(read, prefixes)
     out["platforms"] = files is None or (out["app"] and bool(reasons_of(files)))
+    out["vm"] = files is None or any(needs([f], VM_READ) or not needs([f], VM_UNREAD) for f in files)
     return out
 
 

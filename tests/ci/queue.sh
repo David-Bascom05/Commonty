@@ -43,6 +43,9 @@ fake init owner/repo
 pass=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { pass=$((pass + 1)); echo "ok - $*"; }
+# the gates each combination is judged by (GATES in queue.py)
+g=$(python3 -c "import ast,sys; t=open(sys.argv[1]).read(); print(len(ast.literal_eval(t.split('GATES = ',1)[1].split('}',1)[0]+'}')))" "$driver")
+[ "$g" = 6 ] || fail "expected 6 gates in queue.py, got $g"
 q() { (cd "$tmp/driver" && python3 "$driver" once 2>>"$tmp/driver.log"); }
 get() { fake get "$1"; }
 ref() { git -C "$FAKE_ORIGIN" rev-parse -q --verify "$1" 2>/dev/null || true; }
@@ -79,12 +82,12 @@ q
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/2^1)" = "$base" ] || fail "queue/2 is not main+#2"
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/1^1)" = "$(ref queue/2)" ] || fail "queue/1 is not main+#2+#1"
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/3^1)" = "$(ref queue/1)" ] || fail "queue/3 is not main+#2+#1+#3"
-[ "$(dispatches)" = 12 ] || fail "expected the 4 gates on each of 3 combinations, got $(dispatches)"
+[ "$(dispatches)" = $((3 * g)) ] || fail "expected the $g gates on each of 3 combinations, got $(dispatches)"
 get runs | jq -e --arg b "$base" 'all(.[]; .inputs.base == $b)' >/dev/null || fail "a combination measured against another base"
 ok "three combinations built in label order and dispatched together"
 tested=$(for n in 2 1 3; do tree "queue/$n"; done)
 q  # nothing finished: nothing merges, nothing is dispatched again
-[ "$(merged)" = "" ] && [ "$(dispatches)" = 12 ] || fail "merged or dispatched before the gates finished"
+[ "$(merged)" = "" ] && [ "$(dispatches)" = $((3 * g)) ] || fail "merged or dispatched before the gates finished"
 fake ci
 q
 [ "$(merged)" = "2 1 3 " ] || fail "merged in order '$(merged)', not 2 1 3"
@@ -93,7 +96,7 @@ landed=$(for i in 3 2 1; do tree "main~$((i - 1))"; done)
 [ -z "$(git -C "$FAKE_ORIGIN" for-each-ref refs/heads/queue/)" ] || fail "queue branches left"
 get checks | jq -e '[.[] | select(.name == "queue-tested" and .conclusion == "success")] | length == 3' >/dev/null || fail "queue-tested not on the heads"
 get statuses | jq -e '[.[] | select(.context == "queue-tested" and .state == "success" and (.target_url | test("/actions/runs/")))] | length == 3' >/dev/null || fail "no queue-tested status, linking the run, on the heads"
-get runs | jq -e --arg b "$base" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == 4' >/dev/null || fail "main's runs not dispatched once, against the old main"
+get runs | jq -e --arg b "$base" --argjson g "$g" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == $g' >/dev/null || fail "main's runs not dispatched once, against the old main"
 [ "$(labels 1)" = "" ] || fail "#1 keeps its label"
 ok "merged 2, 1, 3 in order; each merge on main is the tree tested; main's runs asked for once"
 
@@ -153,7 +156,7 @@ q
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/11^1)" = "$(ref queue/9)" ] || fail "#11 not rebuilt on #9 alone"
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/10^1)" = "$(ref queue/11)" ] || fail "#10 not at the back"
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/10^2)" = "$(ref ten)" ] || fail "#10 not with its new head"
-get runs | jq -e --arg s "$old11" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length == 4' >/dev/null || fail "old #11 runs not cancelled"
+get runs | jq -e --arg s "$old11" --argjson g "$g" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length == $g' >/dev/null || fail "old #11 runs not cancelled"
 comments 10 | grep -q 'queued again, at the back' || fail "#10 not told"
 fake set hold '[]'
 fake ci
@@ -380,5 +383,21 @@ get statuses | jq -e --arg h "$h41" '[.[] | select(.sha == $h)] | last | .state 
 fake set checks_unseen false
 fake set statuses_unseen false
 ok "GitHub counting nothing: taken out once with what to do, the status turned red"
+
+# The storage and VM tests gate the queue as the others do (David,
+# 2026-12-22): main's protection names queue-tested only, so a combination
+# whose storage-required or vm-required failed is never merged
+m_before=$(merged)
+pr 51 fiftyone fail-storage
+pr 52 fiftytwo fail-vm
+for n in 51 52; do fake label $n queue; done
+for _ in 1 2 3 4 5 6; do q; fake ci; done
+q
+[ "$(state 51)" = open ] && [ "$(labels 51)" = queue-failed ] || fail "#51: $(state 51) $(labels 51)"
+comments 51 | grep -q 'storage.yml failure' || fail "#51's comment does not say storage failed"
+[ "$(state 52)" = open ] && [ "$(labels 52)" = queue-failed ] || fail "#52: $(state 52) $(labels 52)"
+comments 52 | grep -q 'vm.yml failure' || fail "#52's comment does not say the VM tests failed"
+[ "$(merged)" = "$m_before" ] || fail "merged past a failed storage or VM gate: $(merged)"
+ok "a failed storage-required or vm-required keeps a pull request out of main"
 
 echo "$pass passed"

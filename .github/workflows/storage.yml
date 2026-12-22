@@ -1,19 +1,30 @@
 # Storage checks on every pull request and push to main. One of the workflows
 # the release tools require to have passed (docs/design/repository-ci.md).
 name: storage
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured against (the merge queue's runs)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+# A newer push to a pull request, or a merge queue branch built again
+# (queue/<n>), replaces its older run. Merges to main and
+# dispatches each keep their own run to the end
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/')) && 'pr' || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
   # which jobs the change needs (.github/changes.py); "storage-required"
@@ -30,7 +41,10 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          # a pull request's own change, a merge queue run's against the main
+          # it is built on (its tree, .github/queue.py), or main's push
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'workflow_dispatch' && inputs.base || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: python3 .github/changes.py "$BASE" "$HEAD"
 
@@ -108,12 +122,14 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           COVERAGE: ${{ needs.coverage.result }}
           TESTS: ${{ needs.tests.result }}
-          PR: ${{ github.event_name == 'pull_request' }}
+          # a pull request's run or the merge queue's: main runs everything
+          PR: ${{ github.ref != 'refs/heads/main' }}
         run: |
           echo "changes: $CHANGES, coverage: $COVERAGE, tests: $TESTS"
           test "$CHANGES" = success
           test "$COVERAGE" = success
-          # a skip passes only a pull request's gate; anywhere else the tests ran
+          # a skip passes only a pull request's or the queue's gate (changes.py
+          # found nothing for the storage tests); on main the tests ran
           if [ "$PR" = true ]; then
             case $TESTS in success|skipped) ;; *) exit 1 ;; esac
           else

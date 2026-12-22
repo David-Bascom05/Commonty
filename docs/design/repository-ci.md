@@ -314,8 +314,14 @@ One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
 Windows guest often hangs in its UEFI firmware before Windows starts (one
 vCPU busy, the guest's memory never touched), in the image build as well as
 in the job; on AMD EPYC and other Intel runners they pass. A failure there
-is still shown on the pull request, and it moves back under `vm-required`
-once the hang is found and fixed.
+is still shown on the pull request (the job may fail without failing the
+run, `continue-on-error`; the merge queue's runs leave it out, as the queue
+waits for a whole run and a hung guest would hold it for hours), and it
+moves back under `vm-required` once the hang is found and fixed.
+
+`vm-required` also passes, on a pull request or a merge queue run, when the
+change reaches no VM test (`changes.py`, `vm`: only notes, the proofs or
+other workflows' files changed); on main every VM test runs.
 
 The jobs run on GitHub's machines, never one of ours, so a fork's pull
 request runs them like any other workflow; no workflow uses
