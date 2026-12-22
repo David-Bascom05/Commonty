@@ -1963,6 +1963,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-music-subsonic"
+version = "0.1.0"
+dependencies = [
+ "commonty-loopback",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-network"
 version = "0.1.0"
 dependencies = [

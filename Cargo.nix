@@ -453,6 +453,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-music-subsonic" = rec {
+      packageId = "commonty-music-subsonic";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-music-subsonic";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-network" = rec {
       packageId = "commonty-network";
       build = internal.buildRustCrateWithFeatures {
@@ -7151,6 +7161,24 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-music-subsonic" = rec {
+        crateName = "commonty-music-subsonic";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/music/subsonic; };
+        libName = "commonty_music_subsonic";
+        dependencies = [
+          {
+            name = "commonty-loopback";
+            packageId = "commonty-loopback";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 

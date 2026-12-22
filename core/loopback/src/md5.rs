@@ -1,6 +1,10 @@
-//! MD5 (RFC 1321), for one thing only: NSS's softoken refuses a trust object
-//! without the certificate's MD5 beside its SHA-1 (CKA_CERT_MD5_HASH). It is
-//! an index NSS keeps, never a check of anything; nothing else may use it
+//! MD5 (RFC 1321), for two things only. NSS's softoken refuses a trust object
+//! without the certificate's MD5 beside its SHA-1 (CKA_CERT_MD5_HASH): an
+//! index NSS keeps, never a check of anything. And the Subsonic API's token
+//! login (`t` = MD5 of the password and the client's salt), which Music's
+//! server answers (music.md, The in-app Subsonic server): its password is a
+//! random secret on loopback, so MD5's weakness does not matter. Nothing
+//! else may use it
 
 const S: [u32; 64] = [
     7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16,
@@ -19,7 +23,7 @@ const K: [u32; 64] = [
     0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
 ];
 
-pub(crate) fn md5(data: &[u8]) -> [u8; 16] {
+pub fn md5(data: &[u8]) -> [u8; 16] {
     let mut h: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
     let mut msg = data.to_vec();
     let bits = (data.len() as u64).wrapping_mul(8);

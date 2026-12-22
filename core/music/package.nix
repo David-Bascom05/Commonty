@@ -19,11 +19,12 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-music-core" "commonty-music-play" "commonty-music-store" ]
+    lib.getAttrs [ "commonty-music-core" "commonty-music-play" "commonty-music-store" "commonty-music-subsonic" ]
       (rust.workspace {
         commonty-music-core = crate ./core [ ./core/tests ];
         commonty-music-play = crate ./play [ ./play/tests ];
         commonty-music-store = crate ./store [ ./store/tests ];
+        commonty-music-subsonic = crate ./subsonic [ ./subsonic/tests ];
       }).workspaceMembers;
 in
 if runTests then
