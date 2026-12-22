@@ -80,6 +80,7 @@ mod walk_crash;
 mod computers;
 mod images;
 mod walk_movies;
+mod walk_music;
 
 use commonty_app_core::lock::Why;
 use device::Device;

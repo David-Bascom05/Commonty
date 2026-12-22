@@ -162,7 +162,7 @@ fn status_now() -> Value {
         "organisations": true,
         "developer": cfg!(desktop),
         // the walk's account has Games too, with a server running
-        "apps": ["mail", "files", "photos", "movies", "git", "games"],
+        "apps": ["mail", "files", "photos", "movies", "music", "git", "games"],
         "uploads": { "waiting": w.uploads.0, "error": w.uploads.1 },
     })
 }
@@ -346,6 +346,7 @@ fn from_device(command: &str, args: &Value) -> bool {
         "mail" => matches!(what, "list" | "read"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
+        "music" => what == "open",
         "git" => what == "repos",
         "agent" => what == "state",
         "apps" => what == "read",
@@ -406,6 +407,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             Err("type the device PIN".into()),
         "photos" => photos(&args["action"]),
         "movies" => crate::walk_movies::movies(&args["action"]),
+        "music" => crate::walk_music::music(&args["action"]),
         "org" => {
             let pin = world().needs_pin;
             crate::walk_org::org(args["action"].clone(), pin)
@@ -1094,6 +1096,19 @@ fn desktop() -> Vec<Step> {
         // at full quality, then a seek past them, to what the network brings
         s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms (${JSON.stringify(window.__videoPhases ?? {})}), ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight}, turned ${document.querySelector('.ph-stage video')?.dataset.turned ?? 'by the window'} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && ((v) => v.videoHeight > v.videoWidth || ['90', '270'].includes(v.dataset.turned))(document.querySelector('.ph-stage video'))"),
         s("VideoSeek", "(() => { window.__seeked = -1; window.__seekedAt = -1; const v = document.querySelector('.ph-stage video'); const t = performance.now(); v.addEventListener('seeked', () => { window.__seeked = performance.now() - t; window.__seekedAt = v.currentTime; }, { once: true }); v.currentTime = 6; })()", "=(window.__note = `seek ${Math.round(window.__seeked)} ms, landed at ${window.__seekedAt?.toFixed(2)}`) && window.__seeked >= 0 && Math.abs(window.__seekedAt - 6) < 1"),
+        // Music (music.md, The screens): the library drawn from this device
+        // in one call (first paint under 100 ms), an album, Play on a song
+        // (the player answers under 200 ms), pause, Queue and Lyrics, and
+        // Music in Settings with its way back
+        s("Music", "window.__music = { first: -1, play: -1 }; import('./app.js').then((m) => m.go('music'))", "=document.querySelectorAll('.mu-qt').length >= 2 && document.querySelectorAll('.mu-card').length >= 4 && window.__music.first >= 0"),
+        s("MusicFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__music.first)} ms`) && window.__music.first < 100"),
+        s("MusicAlbum", "[...document.querySelectorAll('.mu-qt')].find((b) => b.lastElementChild.textContent === 'Night Ferry').click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Night Ferry' && document.querySelectorAll('.mu-table tbody tr').length === 3 && !document.querySelector('.mu-table tr.now')"),
+        s("MusicPlay", "document.querySelector('.mu-table tbody tr').click()", "=(window.__note = `play starts ${Math.round(window.__music.play)} ms`) && window.__music.play >= 0 && window.__music.play < 200 && document.querySelector('.mu-table tr.now .n')?.textContent === '1' && document.querySelector('.mu-now > span:last-child b')?.textContent === 'Harbour Lights' && document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Pause'"),
+        s("MusicPause", "document.querySelector('.mu-ctl.big').click()", "=document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Play'"),
+        s("MusicQueue", "[...document.querySelectorAll('.mu-tab')].find((b) => b.textContent === 'Queue').click()", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 3 && document.querySelector('.mu-panel-over .mu-q.now b')?.textContent === 'Harbour Lights'"),
+        s("MusicLyrics", "[...document.querySelectorAll('.mu-tab')].find((b) => b.textContent === 'Lyrics').click()", "=[...document.querySelectorAll('.mu-panel-over p')].some((p) => p.textContent === 'We left at dusk')"),
+        s("MusicSettings", "document.querySelector('.mu-settings').click()", "=document.querySelector('.music-tab .link-back')?.textContent === '← Back to Music' && document.querySelector('.music-tab c-row')"),
+        s("MusicBack", "document.querySelector('.music-tab .link-back').click()", "=document.querySelector('.mu-page') && document.querySelector('.mu-now > span:last-child b')?.textContent === 'Harbour Lights'"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek
         s("Movies", "window.__movies = { first: -1, play: -1, seek: -1 }; import('./app.js').then((m) => m.go('movies'))", "=document.querySelector('.mv-hero') && document.querySelectorAll('.mv-card').length > 8 && window.__movies.first >= 0"),

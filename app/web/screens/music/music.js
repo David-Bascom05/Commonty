@@ -108,14 +108,15 @@ function load() {
     base = `${scheme}${l.token}/`;
     lib = l;
     status = l.player;
-    if (page?.isConnected) draw(whole(l));
+    // drawn even if the page is not on the document yet: an answer from this device can come first
+    draw(whole(l));
     if (l.import?.running) followImport();
     // what other devices added, behind the first screen
     ask({ do: "refresh" }).then(() => ask({ do: "open" })).then((n) => {
       if (JSON.stringify({ ...n, player: 0, import: 0 }) !== JSON.stringify({ ...lib, player: 0, import: 0 })) { lib = n; if (page?.isConnected) draw(whole(n)); }
     }, () => {});
   }, (e) => {
-    if (page?.isConnected) page.querySelector(".mu-main").replaceChildren(el("p", { className: "mu-empty", text: `The library did not open: ${e}` }));
+    page.querySelector(".mu-main").replaceChildren(el("p", { className: "mu-empty", text: `The library did not open: ${e}` }));
   });
 }
 
@@ -339,7 +340,7 @@ function drawBar() {
       el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => { panel = panel === "lyrics" ? null : "lyrics"; drawPanel(); } }),
       el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !s?.queue?.length, onclick: () => { panel = panel === "queue" ? null : "queue"; drawPanel(); } }),
       el("span", { className: "mu-out", title: "Where it plays", text: "This device" })),
-    s?.error ? el("p", { className: "mu-error", role: "alert", text: s.error }) : null);
+    ...(s?.error ? [el("p", { className: "mu-error", role: "alert", text: s.error })] : []));
   drawPanel();
 }
 
