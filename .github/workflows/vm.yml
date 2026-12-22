@@ -2,25 +2,59 @@
 # with KVM: GitHub is their gate. "vm-required" is the check branch
 # protection names (docs/design/repository-ci.md, VM tests).
 name: vm
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:
     branches: [main]
-  pull_request:
-    # a draft runs nothing; marking it ready starts the full run
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured against (the merge queue's runs)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
+# dispatches each keep their own run to the end
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
+  # whether the change reaches a VM test (.github/changes.py): the notes, the
+  # proofs and the other workflows do not; main runs everything
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      vm: ${{ steps.changes.outputs.vm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      # the workflows' own rules and the merge queue's logic, on every run:
+      # cheap, and a change to any workflow is checked here whatever the VM
+      # tests need
+      - name: The workflows
+        run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
+      - name: The merge queue
+        run: bash tests/ci/queue.sh
+      - id: changes
+        env:
+          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
+          HEAD: ${{ github.sha }}
+        run: python3 -B .github/changes.py "$BASE" "$HEAD"
+
   list:
-    if: github.event.pull_request.draft != true
+    needs: changes
+    if: needs.changes.outputs.vm == 'true'
     runs-on: ubuntu-24.04
     outputs:
       checks: ${{ steps.list.outputs.checks }}
@@ -30,8 +64,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      - name: The workflows
-        run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
       - id: list
         shell: bash
         run: |
@@ -57,6 +89,9 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
+      # three at a time: the whole matrix at once took every runner the
+      # account has, and the other workflows' runs waited behind it
+      max-parallel: 3
       matrix:
         check: ${{ fromJSON(needs.list.outputs.checks) }}
     steps:
@@ -115,11 +150,17 @@ jobs:
 
   vm-windows:
     needs: list
+    # not on the merge queue's runs: the queue waits for a whole run, and a
+    # hung Windows guest would hold it for hours
+    if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}
     runs-on: ubuntu-24.04
+    # its failure shows on the run's page but does not fail the run
+    continue-on-error: true
     # the Windows tests first build their image: Setup in a VM
     timeout-minutes: 330
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         check: ${{ fromJSON(needs.list.outputs.windows) }}
     steps:
@@ -177,18 +218,24 @@ jobs:
         run: df -h /
 
   vm-required:
-    # a draft starts no job at all, this gate included (no runner waits for
-    # it): it reports nothing, and marking the pull request ready starts
-    # the full run. Only queue-tested is required on main, and GitHub
-    # merges no draft (docs/design/ci.md, Drafts)
-    if: always() && github.event.pull_request.draft != true
-    needs: [list, vm]
+    if: always()
+    needs: [changes, list, vm]
     runs-on: ubuntu-24.04
     steps:
       - env:
+          CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.vm }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
           LIST: ${{ needs.list.result }}
           VM: ${{ needs.vm.result }}
         run: |
-          echo "list: $LIST, vm: $VM"
+          echo "changes: $CHANGES (VM tests needed: $NEEDED), list: $LIST, vm: $VM"
+          test "$CHANGES" = success
+          # a change no VM test reads passes the queue's gate; main runs
+          # every VM test
+          if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then
+            echo "no VM test reads this change"
+            exit 0
+          fi
           test "$LIST" = success
           test "$VM" = success

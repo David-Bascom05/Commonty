@@ -21,7 +21,9 @@ import urllib.request
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
 BASE = os.environ.get("QUEUE_BASE", "main")
-DEPTH = int(os.environ.get("QUEUE_DEPTH", "4"))
+# one pull request gets runs at a time (David, 2026-12-22): the next is
+# built and tested once the one in front merged or was taken out
+DEPTH = int(os.environ.get("QUEUE_DEPTH", "1"))
 POLL = int(os.environ.get("QUEUE_POLL", "90"))
 # a job lives six hours at most; the driver hands over to a new run before
 HOURS = float(os.environ.get("QUEUE_HOURS", "5.5"))
@@ -34,7 +36,8 @@ LABEL, FAILED, CHECK, RUNS = "queue", "queue-failed", "queue-tested", "queue-run
 QUEUE_ACTORS = {"github-actions[bot]"}
 # each workflow that gates main, and its gate job
 GATES = {"app.yml": "app-required", "os.yml": "os-required",
-         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny"}
+         "proofs.yml": "proofs-required", "deps.yml": "cargo-deny",
+         "storage.yml": "storage-required", "vm.yml": "vm-required"}
 ACTIONS_APP = "github-actions"
 SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 
@@ -228,17 +231,28 @@ class Queue:
         self.comment(pr, f"Taken out of the merge queue: {why}\n\nFix it and add the `{LABEL}` label again "
                          f"(docs/design/ci.md, Merge queue).")
 
-    # A push to a queued pull request: the commits behind it are rebuilt
-    # without its old head, and it goes to the back with its new one
-    def requeue(self, pr, old):
-        log(f"#{pr.number} changed while queued ({old[:12]} -> {pr.head[:12]}): to the back")
-        self.gone.add(pr.number)
-        if not self.write:
-            return
-        self.unlabel(pr, LABEL)
-        api(f"repos/{REPO}/issues/{pr.number}/labels", "POST", {"labels": [LABEL]})
-        self.comment(pr, f"The head moved while queued ({old[:12]} to {pr.head[:12]}): its tests so far "
-                         f"were of the old head, so it is queued again, at the back.")
+    # A queued pull request is finished: nothing is pushed to it while it
+    # waits or runs (David, 2026-12-22). A push takes it out; its queue
+    # branch goes (step: stale), which cancels its runs, and only a person
+    # queues it again
+    def moved(self, pr, old):
+        self.eject(pr, f"the head moved from {old[:12]} to {pr.head[:12]} while it was queued, so it was not "
+                       f"finished. Nothing is pushed to a queued pull request; nothing of {pr.head[:12]} was "
+                       f"tested or merged")
+
+    # The head when `queue` was last added: the last push to the branch at
+    # or before that moment, from the repository's activity (pushes and
+    # force pushes, with their times). None when GitHub has no push of the
+    # branch that old: then the head the first pass saw stands for it
+    def head_at_label(self, pr):
+        try:
+            acts = api(f"repos/{REPO}/activity?ref=refs/heads/{pr.ref}&direction=desc&per_page=100")
+        except ApiError as e:
+            log(f"#{pr.number}: activity not read ({e})")
+            return None
+        before = [a for a in acts or [] if a.get("timestamp", "") <= pr.queued_at and a.get("after")
+                  and a.get("activity_type") in ("push", "force_push", "branch_creation")]
+        return max(before, key=lambda a: a["timestamp"])["after"] if before else None
 
     # A run of this workflow the queue's identity dispatched on this ref and
     # commit, with this base, that has not finished. It is never adopted
@@ -394,7 +408,7 @@ class Queue:
             if p.number in have:
                 old = holds(have[p.number]).get("Queue-Head")
                 if old and old != p.head:
-                    self.requeue(p, old)
+                    self.moved(p, old)
                     moved = True
         prs = [p for p in prs if p.number not in self.gone]
 
@@ -415,6 +429,13 @@ class Queue:
                     parent = q
                     continue
             keep = False
+            # never a head other than the one labelled, even when the push
+            # came between the label and this pass
+            labelled = self.head_at_label(p)
+            if labelled and labelled != p.head:
+                self.moved(p, labelled)
+                moved = True
+                continue
             git("fetch", "-q", "origin", f"refs/pull/{p.number}/head")
             if git("rev-parse", "FETCH_HEAD") != p.head:
                 continue  # it moved since the listing: the next pass

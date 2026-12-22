@@ -1,6 +1,6 @@
 # The proofs on every change: the Lean models (proofs/model), the proofs on
 # the Rust code (proofs/code/lean), and that the extracted Lean is of the Rust in
-# this tree. Locally: docs/internal/proofs.md. On a pull request each job runs
+# this tree. Locally: docs/internal/proofs.md. In the merge queue's run each job runs
 # when its files changed (.github/changes.py); every push to main runs them
 # all. "proofs-required" reports for the whole run
 name: proofs
@@ -11,9 +11,6 @@ run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, input
 on:
   push:
     branches: [main]
-  pull_request:
-    # a draft runs nothing; marking it ready starts the full run
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       base:
@@ -24,13 +21,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request, or a merge queue branch built again
-# (queue/<n>), replaces its older run. Merges to main, tags
+# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main, tags
 # and dispatches each keep their own run to the end (cancelling main's left it
 # without a finished run for a day while merges landed one after another)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/')) && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/') }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 env:
   ELAN_URL: https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
@@ -41,7 +37,6 @@ env:
 
 jobs:
   changes:
-    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     outputs:
       current: ${{ steps.changes.outputs.proofs_current }}
@@ -55,28 +50,24 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
-          # a pull request's own changes, or a merge queue run's against the
+          # a merge queue run's changes against the
           # main it is built on; main, tags and other dispatches run everything
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
           # the queue's runs: what differs from main's tree (.github/queue.py)
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
-          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
 
   proofs-required:
-    # a draft starts no job at all, this gate included (no runner waits for
-    # it): it reports nothing, and marking the pull request ready starts
-    # the full run. Only queue-tested is required on main, and GitHub
-    # merges no draft (docs/design/ci.md, Drafts)
-    if: always() && github.event.pull_request.draft != true
+    if: always()
     needs: [changes, current, models, code]
     runs-on: ubuntu-24.04
     steps:
-      # a skipped job passes on a pull request (changes.py found nothing for
+      # a skipped job passes in the queue's run (changes.py found nothing for
       # it), never on main, which runs everything
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          MAIN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
           echo "changes, current, models, code: $RESULTS"
           for r in $RESULTS; do
