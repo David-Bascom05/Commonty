@@ -22,10 +22,14 @@ import re
 import subprocess
 import sys
 import urllib.error
+import time
 import urllib.request
 
 REPO = "David-Bascom05/Commonty"
-API = "https://api.github.com"
+# a test answers for GitHub on its own loopback address, never anywhere else
+API = os.environ.get("COMMONTY_GITHUB_API", "https://api.github.com")
+if not (API == "https://api.github.com" or re.fullmatch(r"http://127\.0\.0\.1:\d+", API)):
+    sys.exit("COMMONTY_GITHUB_API may only name http://127.0.0.1:<port>")
 # workflows that must have passed on the push to main whatever the protection names
 FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workflows/proofs.yml", ".github/workflows/deps.yml",
          ".github/workflows/storage.yml"]
@@ -33,11 +37,47 @@ FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workf
 # names: main's protection now requires only the merge queue's check
 QUEUE_CHECKS = {"queue-tested"}
 FLOOR_CHECKS = {"app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"}
+# each floor workflow's gate job, which reports its jobs' results
+GATE_OF = dict(zip(FLOOR, ["app-required", "os-required", "proofs-required", "cargo-deny", "storage-required"]))
 FULL = re.compile(r"^[0-9a-f]{40}$")
 
 
 class Refused(Exception):
     pass
+
+
+# What one attempt of a workflow run says, from GitHub's own job data: the
+# rule the merge queue (.github/queue.py imports it from here) and both
+# release gates (this file, core/cli/src/releases/checks.rs) share, on the
+# same cases (core/cli/src/releases/no_machine_cases.json). This file stays
+# one file: the nightly install runs it alone (app/nightly/install.sh).
+# - unread: no jobs, a job not finished, or no job named for the gate
+# - clean: no job failed, was cancelled or timed out
+# - no machine: the only failures are jobs GitHub never gave a machine (no
+#   runner name, no step started, cancelled or failed) and the gate job that
+#   reports them; not a result, and a later green attempt stands
+# - failed: anything else; a job that got a machine and failed, was cancelled
+#   or timed out is a result, and no later attempt makes it green
+GREEN = ("success", "skipped", "neutral")
+
+
+def unstarted(job):
+    return (not job.get("runner_name") and not any(s.get("started_at") for s in job.get("steps") or [])
+            and job.get("conclusion") in ("cancelled", "failure"))
+
+
+def classify(jobs, gate):
+    """("unread" | "clean" | "no machine" | "failed", the jobs given no machine)"""
+    if not jobs or any(j.get("conclusion") is None for j in jobs) or not any(j.get("name") == gate for j in jobs):
+        return "unread", []
+    bad = [j for j in jobs if j.get("conclusion") not in GREEN]
+    if not bad:
+        return "clean", []
+    lost = [j for j in bad if unstarted(j)]
+    rest = [j for j in bad if j not in lost and j.get("name") != gate]
+    if lost and not rest:
+        return "no machine", [j.get("name") for j in lost]
+    return "failed", []
 
 
 def token():
@@ -59,13 +99,24 @@ class GitHub:
         request.add_header("Accept", "application/vnd.github+json")
         request.add_header("X-GitHub-Api-Version", "2022-11-28")
         request.add_header("User-Agent", "commonty-release-train")
-        if self._token:
+        # the token goes to GitHub alone, never to a test's stand-in
+        if self._token and API == "https://api.github.com":
             request.add_header("Authorization", f"Bearer {self._token}")
-        try:
-            with urllib.request.urlopen(request, timeout=60) as r:
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            raise Refused(f"GitHub answered {e.code} for {path.split('?')[0]}") from None
+        # a 5xx or a dropped connection is asked again a few times (a night's
+        # release is not lost to one 502); any other answer decides
+        for wait in (5, 15, 45, None):
+            try:
+                with urllib.request.urlopen(request, timeout=60) as r:
+                    return json.load(r)
+            except urllib.error.HTTPError as e:
+                if e.code < 500 or wait is None:
+                    raise Refused(f"GitHub answered {e.code} for {path.split('?')[0]}") from None
+                print(f"GitHub answered {e.code} for {path.split('?')[0]}: asking again in {wait} s", file=sys.stderr)
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                if wait is None:
+                    raise Refused(f"GitHub not reached for {path.split('?')[0]}: {e}") from None
+                print(f"GitHub not reached for {path.split('?')[0]}: asking again in {wait} s", file=sys.stderr)
+            time.sleep(wait)
 
     def listed(self, path, key):
         out, page = [], 1
@@ -78,16 +129,35 @@ class GitHub:
             page += 1
 
 
+def newest_runs(runs, rev):
+    """Each floor workflow's newest run for the push of rev to main"""
+    out = {}
+    for path in FLOOR:
+        mine = [r for r in runs if r.get("path") == path and of_main(r, rev)]
+        if mine:
+            out[path] = max(mine, key=lambda r: (r.get("run_number", 0), r.get("run_attempt", 0)))
+    return out
+
+
 def facts(gh, rev):
     repo = f"repos/{REPO}"
     branch = gh.get(f"{repo}/branches/main")
     head = branch["commit"]["sha"]
+    runs = gh.listed(f"{repo}/actions/runs?head_sha={rev}&event=push&branch=main", "workflow_runs")
+    # every attempt's jobs of each newest run, as GitHub records them: an
+    # earlier attempt's failures count unless GitHub gave them no machine
+    jobs = {}
+    for r in newest_runs(runs, rev).values():
+        for a in range(1, (r.get("run_attempt") or 1) + 1):
+            jobs[(r["id"], a)] = gh.listed(f"{repo}/actions/runs/{r['id']}/attempts/{a}/jobs", "jobs")
     return {
         "branch": branch,
         "tags": gh.get(f"{repo}/git/matching-refs/tags/main"),
         "compared": gh.get(f"{repo}/compare/{rev}...{head}?per_page=1"),
-        "runs": gh.listed(f"{repo}/actions/runs?head_sha={rev}&event=push&branch=main", "workflow_runs"),
+        "runs": runs,
+        # every check run, every attempt's: never only the latest of a name
         "check_runs": gh.listed(f"{repo}/commits/{rev}/check-runs?filter=all", "check_runs"),
+        "jobs": jobs,
     }
 
 
@@ -123,21 +193,40 @@ def judge(f, rev):
     # it, never on main's own commits; what main's pushes ran is the floor's
     # gate jobs (docs/design/ci.md, How a merge is allowed)
     names = (required(f["branch"]) - QUEUE_CHECKS) | FLOOR_CHECKS
-    suites, wrong = set(), []
+    suites, wrong, set_aside = set(), [], set()
+    newest_of = newest_runs(f["runs"], rev)
     for path in FLOOR:
-        runs = [r for r in f["runs"] if r.get("path") == path and of_main(r, rev)]
         name = path.rsplit("/", 1)[-1]
-        if not runs:
+        newest = newest_of.get(path)
+        if newest is None:
             wrong.append(f"{name}: no run")
             continue
-        newest = max(runs, key=lambda r: (r.get("run_number", 0), r.get("run_attempt", 0)))
         if newest.get("status") != "completed":
             wrong.append(f"{name}: {newest.get('status')}")
         elif newest.get("conclusion") != "success":
             wrong.append(f"{name}: {newest.get('conclusion')}")
         suites.add(newest.get("check_suite_id"))
+        # every attempt of the run: the newest clean, an earlier one only
+        # clean or given no machine (classify); its jobs' own
+        # failed checks are then set aside, and nothing else is
+        last = newest.get("run_attempt") or 1
+        for a in range(1, last + 1):
+            jobs = (f.get("jobs") or {}).get((newest.get("id"), a))
+            if jobs is None:
+                wrong.append(f"{name}: attempt {a}'s jobs not read")
+                continue
+            said, _ = classify(jobs, GATE_OF[path])
+            if said == "unread":
+                wrong.append(f"{name}: attempt {a}'s jobs not read")
+            elif a == last and said != "clean":
+                wrong.append(f"{name}: attempt {a} is not green")
+            elif a < last and said == "failed":
+                wrong.append(f"{name}: attempt {a} failed, and not for want of a machine")
+            elif a < last and said == "no machine":
+                set_aside.update(j.get("id") for j in jobs)
     for name in sorted(names):
-        ran = [c for c in f["check_runs"] if c.get("name") == name and c.get("head_sha") == rev and (c.get("check_suite") or {}).get("id") in suites]
+        ran = [c for c in f["check_runs"] if c.get("name") == name and c.get("head_sha") == rev
+               and (c.get("check_suite") or {}).get("id") in suites and c.get("id") not in set_aside]
         if not ran:
             wrong.append(f"{name}: no run")
         for c in ran:

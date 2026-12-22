@@ -102,6 +102,7 @@ jobs:
           python3 -B .github/tests/test_macos.py
           python3 -B .github/tests/test_walk_shards.py
           python3 -B .github/tests/test_stop.py
+          python3 -B .github/tests/test_web.py
       # every crate's api.txt is its public API as the code has it
       # (docs/design/ci.md, Units and their promises)
       - name: Each unit's promised API
