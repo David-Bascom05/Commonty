@@ -101,6 +101,10 @@ pub struct Input {
     /// exact commit of a Commonty repository or Commonty's copy of GitHub's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actions: Option<commonty_ci_workflow::actions::Lock>,
+    /// What the device worked out for a job that `needs` others or is a
+    /// matrix leg (commonty_ci_workflow::graph): the guest fills it in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<commonty_ci_workflow::graph::Resolved>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -170,6 +174,9 @@ impl Input {
             || !commonty_ci_workflow::workflow::known(&self.event)
             || self.event == "workflow_call"
             || self.context.as_ref().is_some_and(|c| !c.valid())
+            || self.resolved.as_ref().is_some_and(|r| {
+                serde_json::to_vec(r).map_or(true, |b| b.len() > MAX_MANIFEST / 2)
+            })
             || self.branch.is_empty()
             || self.branch.len() > 1024
             || self.branch.contains(['\0', '\n', '\r'])

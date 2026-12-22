@@ -9,10 +9,14 @@ pub mod checks;
 pub mod context;
 pub mod cron;
 pub mod event;
+pub mod expr;
 pub mod glob;
+pub mod graph;
 pub mod images;
 pub mod library;
 pub mod release;
+pub mod report;
+pub mod resolve;
 pub mod secrets;
 pub mod workflow;
 

@@ -118,6 +118,7 @@ crate::engine: pub fn event_args(input: &Input) -> Vec<String>
 crate::engine: pub fn event_env(executable: &mut yaml_serde::Value, input: &Input) -> Result<(), String>
 crate::engine: pub fn inert(value: &str) -> bool
 crate::engine: pub fn oidc_env(executable: &mut yaml_serde::Value, job: &str, secrets: &BTreeMap<String, String>) -> Result<(), String>
+crate::engine: pub fn report_step(executable: &mut yaml_serde::Value, job: &str, helper: &str) -> Result<(), String>
 crate::engine: pub fn run(tools: &Tools, workspace: &Path, input: &Input, secrets: &BTreeMap<String, String>, log: &Path) -> Result<Verdict, String>
 crate::engine: pub fn write_git_config(workspace: &Path, redirects: &[(String, String)]) -> Result<(), String>
 crate::guest: #[cfg(windows)] pub mod windows
@@ -133,6 +134,7 @@ crate::guest: #[derive(Serialize, Deserialize)] pub struct Request :: pub source
 crate::guest: impl Drop for Request
 crate::guest: pub fn blob_scope(job: &str, purpose: &str) -> [u8; 32]
 crate::guest: pub fn collect_artifacts(tools: &Tools, workspace: &Path) -> Result<(), String>
+crate::guest: pub fn collect_report(artifacts: &Path) -> Result<(), String>
 crate::guest: pub fn execute(request: &Request, tools: &Tools, source: &Path, root: &Path, mut wire: impl Write) -> Result<(), String>
 crate::guest: pub fn homes(workspace: &Path) -> std::path::PathBuf
 crate::guest: pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String>

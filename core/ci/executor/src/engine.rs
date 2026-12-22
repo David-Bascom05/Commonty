@@ -178,6 +178,40 @@ pub fn event_env(executable: &mut yaml_serde::Value, input: &Input) -> Result<()
     Ok(())
 }
 
+/// The job's last step: its `outputs:` and step summary, read by the engine
+/// as the steps left them, written where the artifacts are (the engine
+/// reports neither). Output names go as data; only the job's own output
+/// expressions are evaluated.
+pub fn report_step(executable: &mut yaml_serde::Value, job: &str, helper: &str) -> Result<(), String> {
+    let job = executable
+        .get_mut("jobs")
+        .and_then(|j| j.get_mut(job))
+        .and_then(yaml_serde::Value::as_mapping_mut)
+        .ok_or("the job is not a mapping")?;
+    let mut env = serde_json::Map::new();
+    let mut names = Vec::new();
+    if let Some(outputs) = job.get("outputs").and_then(yaml_serde::Value::as_mapping) {
+        for (i, (name, value)) in outputs.iter().enumerate() {
+            let name = name.as_str().filter(|n| inert(n)).ok_or("output names are plain strings")?;
+            let value = value.as_str().ok_or("an output is a string")?;
+            env.insert(format!("COMMONTY_OUTPUT_{i}"), value.into());
+            names.push(name.to_string());
+        }
+    }
+    env.insert("COMMONTY_OUTPUT_NAMES".into(), serde_json::to_string(&names).map_err(|e| e.to_string())?.into());
+    let step = yaml_serde::to_value(serde_json::json!({
+        "name": "Commonty: report outputs", "if": "${{ always() }}", "shell": "bash",
+        "env": env,
+        "run": format!("'{helper}' collect-report"),
+    }))
+    .map_err(|e| e.to_string())?;
+    job.get_mut("steps")
+        .and_then(yaml_serde::Value::as_sequence_mut)
+        .ok_or("the job has no steps")?
+        .push(step);
+    Ok(())
+}
+
 pub const OIDC_TOKEN: &str = "ACTIONS_ID_TOKEN_REQUEST_TOKEN";
 pub const OIDC_URL: &str = "https://oidc.commonty.org/token?v=1";
 
@@ -337,10 +371,22 @@ pub fn run(
         write_git_config(workspace, &redirects)?;
     }
     check_actions(&document)?;
+    // this job alone, with what the engine cannot know filled in; the signed
+    // workflow is left as it is
+    let given: Vec<&str> = secrets.keys().map(String::as_str).collect();
+    commonty_ci_workflow::resolve::job_document(&mut document, &input.job_name, input.resolved.as_ref(), &given)?;
+    let derived = workspace
+        .parent()
+        .ok_or("guest workspace parent")?
+        .join("execution.yml");
+    let write = |document: &yaml_serde::Value| -> Result<(), String> {
+        fs::write(&derived, yaml_serde::to_string(document).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    };
+    write(&document)?;
     let mut plan = base(tools, workspace, secrets, input);
     plan.args(["plan", "--runtime", "emulation", "--job", &input.job_name])
         .args(event_args(input))
-        .arg(&workflow);
+        .arg(&derived);
     let result = plan.output().map_err(|e| e.to_string())?;
     if !result.status.success() || result.stdout.len() > MAX_MANIFEST {
         // kept in the job's own VM, which is thrown away with it: for a look
@@ -383,17 +429,10 @@ pub fn run(
         }))
         .map_err(|e| e.to_string())?,
     );
+    report_step(&mut executable, &input.job_name, &helper)?;
     event_env(&mut executable, input)?;
     oidc_env(&mut executable, &input.job_name, secrets)?;
-    let derived = workspace
-        .parent()
-        .ok_or("guest workspace parent")?
-        .join("execution.yml");
-    fs::write(
-        &derived,
-        yaml_serde::to_string(&executable).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    write(&executable)?;
     let file = fs::File::create(log).map_err(|e| e.to_string())?;
     let stderr_file = file.try_clone().map_err(|e| e.to_string())?;
     let mut command = base(tools, workspace, secrets, input);
@@ -570,6 +609,19 @@ mod tests {
         assert_eq!(env["RUSTUP_HOME"], "/rust");
         assert_eq!(env["CARGO_HOME"], "/homes/CARGO_HOME");
         assert_eq!(env["PATH"], "/bin");
+    }
+
+    #[test]
+    fn the_report_step_reads_the_jobs_outputs() {
+        let mut doc: yaml_serde::Value =
+            yaml_serde::from_str("jobs: {a: {outputs: {x: '${{ steps.s.outputs.x }}'}, steps: []}}").unwrap();
+        report_step(&mut doc, "a", "/bin/helper").unwrap();
+        let step = &doc["jobs"]["a"]["steps"][0];
+        assert_eq!(step["env"]["COMMONTY_OUTPUT_0"], yaml_serde::Value::String("${{ steps.s.outputs.x }}".into()));
+        assert_eq!(step["env"]["COMMONTY_OUTPUT_NAMES"], yaml_serde::Value::String(r#"["x"]"#.into()));
+        assert_eq!(step["run"], yaml_serde::Value::String("'/bin/helper' collect-report".into()));
+        let mut doc: yaml_serde::Value = yaml_serde::from_str("jobs: {a: {outputs: {'${{ x }}': y}, steps: []}}").unwrap();
+        assert!(report_step(&mut doc, "a", "h").is_err());
     }
 
     #[test]

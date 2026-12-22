@@ -203,8 +203,17 @@ fn run() -> Result<(), String> {
             let tools: engine::Tools = adapter::read_json(Path::new(config))?;
             guest::collect_artifacts(&tools, &std::env::current_dir().map_err(|e| e.to_string())?)
         }
+        [command] if command == "collect-report" => {
+            let config = if cfg!(windows) {
+                r"C:\ProgramData\Commonty\ci\guest.json"
+            } else {
+                "/etc/commonty-ci/guest.json"
+            };
+            let tools: engine::Tools = adapter::read_json(Path::new(config))?;
+            guest::collect_report(&tools.artifacts)
+        }
         _ => Err(
-            "usage: commonty-ci-executor reconcile | run-attempt ID | guest | collect-artifacts"
+            "usage: commonty-ci-executor reconcile | run-attempt ID | guest | collect-artifacts | collect-report"
                 .into(),
         ),
     }

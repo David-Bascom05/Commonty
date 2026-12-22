@@ -822,6 +822,7 @@ impl Device {
             secrets: vec![],
             context: None,
             actions: None,
+            resolved: None,
         };
         let pins = commonty_ci_client::start::Pins {
             fleet: control.fleet.clone(),
@@ -996,6 +997,7 @@ fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_cl
         secrets: vec![],
         context: Some(spec.context.clone()),
         actions: spec.actions.clone(),
+        resolved: None,
     })
 }
 

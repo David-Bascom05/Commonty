@@ -372,6 +372,45 @@ pub fn collect_artifacts(tools: &Tools, workspace: &Path) -> Result<(), String> 
     copy(&source, &tools.artifacts)
 }
 
+/// The job's last step (engine::report_step): its outputs, from the values
+/// the engine evaluated into this process's environment, and its summary,
+/// written into the job's artifacts. What an upload named the same is replaced.
+pub fn collect_report(artifacts: &Path) -> Result<(), String> {
+    use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_SUMMARY};
+    let names: Vec<String> = serde_json::from_str(&std::env::var("COMMONTY_OUTPUT_NAMES").unwrap_or_else(|_| "[]".into()))
+        .map_err(|e| e.to_string())?;
+    let mut report = Report::default();
+    for (i, name) in names.into_iter().enumerate() {
+        report.outputs.insert(name, std::env::var(format!("COMMONTY_OUTPUT_{i}")).unwrap_or_default());
+    }
+    if let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        if let Ok(file) = File::open(path) {
+            let mut bytes = Vec::new();
+            file.take(MOST_SUMMARY as u64).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            report.summary = String::from_utf8_lossy(&bytes).into_owned();
+            while report.summary.len() > MOST_SUMMARY {
+                report.summary.pop();
+            }
+        }
+    }
+    write_report(artifacts, FOLDER, FILE, &serde_json::to_vec(&report).map_err(|e| e.to_string())?)
+}
+
+/// Never through a link a step left in the folder's place
+fn write_report(artifacts: &Path, folder: &str, file: &str, bytes: &[u8]) -> Result<(), String> {
+    let folder = artifacts.join(folder);
+    if let Ok(found) = fs::symlink_metadata(&folder) {
+        if found.is_dir() {
+            fs::remove_dir_all(&folder)
+        } else {
+            fs::remove_file(&folder)
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    fs::write(folder.join(file), bytes).map_err(|e| e.to_string())
+}
+
 /// Receives ciphertext only, with bounded buffers and the admitted local spool
 /// capacity. It never extracts a guest archive on the execution host.
 pub fn receive(mut wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String> {
@@ -574,6 +613,20 @@ mod tests {
         fs::remove_file(home.join("toolchains/stable/big.dll")).unwrap();
         fs::write(home.join("toolchains/stable/big.dll"), "new").unwrap();
         assert_eq!(fs::read(image.join("toolchains/stable/big.dll")).unwrap().len(), 2 << 20);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_report_replaces_what_a_step_left_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let artifacts = dir.path().join("artifacts");
+        fs::create_dir(&artifacts).unwrap();
+        std::os::unix::fs::symlink(&outside, artifacts.join("r")).unwrap();
+        write_report(&artifacts, "r", "report.json", b"{}").unwrap();
+        assert!(!outside.join("report.json").exists());
+        assert_eq!(fs::read(artifacts.join("r/report.json")).unwrap(), b"{}");
     }
 
     #[cfg(unix)]

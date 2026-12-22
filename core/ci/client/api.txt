@@ -35,6 +35,7 @@ crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub network: Network
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub private: bool
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub requirements: ResourceRequest
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub resolved: Option<commonty_ci_workflow::graph::Resolved>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub revision: String
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub secrets: Vec<String>
 crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Input :: pub source: String

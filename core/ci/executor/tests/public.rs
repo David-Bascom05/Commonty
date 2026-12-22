@@ -33,6 +33,7 @@ fn input(source: &str, private: bool) -> Input {
         secrets: vec![],
         context: None,
         actions: None,
+        resolved: None,
     }
 }
 

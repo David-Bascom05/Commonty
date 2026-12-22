@@ -174,3 +174,27 @@ fn a_pull_request_cache_never_writes_the_default_branch_and_saves_never_replace(
     assert!(save(&mut entries, Entry { created: 2, ..entry.clone() }).is_err());
     assert!(save(&mut entries, Entry { key: "a,b".into(), ..entry }).is_err());
 }
+
+#[test]
+fn a_job_starts_only_once_every_job_it_needs_has_finished() {
+    let graph = commonty_ci_workflow::graph::Graph::parse(b"jobs: {a: {runs-on: x}, b: {needs: a, runs-on: x}}").unwrap();
+    let mut progress = graph.start().unwrap();
+    let mut context = commonty_ci_workflow::expr::Contexts::default();
+    context.set("github", serde_json::json!({}));
+    let first = graph.advance(&mut progress, &context).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].job, "a");
+    assert!(graph.advance(&mut progress, &context).unwrap().is_empty());
+    progress.report("a", 0, commonty_ci_workflow::graph::Conclusion::Success, Default::default()).unwrap();
+    assert_eq!(graph.advance(&mut progress, &context).unwrap()[0].job, "b");
+}
+
+#[test]
+fn a_value_filled_into_a_job_never_becomes_an_expression() {
+    let mut document: yaml_serde::Value = yaml_serde::from_str("jobs: {a: {needs: b, env: {V: '${{ needs.b.outputs.x }}'}}}").unwrap();
+    let resolved = commonty_ci_workflow::graph::Resolved {
+        needs: serde_json::json!({"b": {"outputs": {"x": "${{ secrets.KEY }}"}}}).as_object().unwrap().clone(),
+        ..Default::default()
+    };
+    assert!(commonty_ci_workflow::resolve::job_document(&mut document, "a", Some(&resolved), &["KEY"]).is_err());
+}

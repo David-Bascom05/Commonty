@@ -3,8 +3,8 @@
 For the checks and release gate of Commonty itself, see
 [Repository CI](repository-ci.md).
 
-Status: designed 2026-12-05 (David, in conversation), nothing built. Open
-questions are listed near the end.
+Status: designed 2026-12-05 (David, in conversation). Parts are built; Built
+and not yet, near the end, says which. Open questions are listed there too.
 
 This page covers running members' workflows for their repositories on
 Commonty Git (git.md): builds, tests, releases, packages and deploys, like
@@ -54,6 +54,35 @@ Walls hit so far:
   `env:`, which it evaluates, so only values that cannot hold an expression
   (no `${{` or `}}`) go there; every value is in its process environment.
   Upstream: an event-file option.
+
+## Jobs that depend on jobs
+
+The device that dispatches a run holds its job graph
+(`commonty_ci_workflow::graph`); no box does. A box is given one job and one
+matrix leg at a time.
+
+- The device evaluates what has to be known before a job is placed, with
+  GitHub's rules (`commonty_ci_workflow::expr`): `needs`, a job's `if:` (the
+  status functions included), `strategy.matrix` (lists, `include`, `exclude`,
+  or a list or whole matrix from a job's output through `fromJSON`),
+  `max-parallel`, `fail-fast`, `runs-on`, `environment`, `timeout-minutes`,
+  `continue-on-error`.
+- What a job cannot know travels in its signed input (`resolved`: `needs`,
+  `matrix`, `inputs`). The guest derives the workflow it runs from the signed
+  one (`commonty_ci_workflow::resolve`): that job alone, its one leg, those
+  contexts filled in, and every secret it was not given read as empty, as
+  GitHub reads it. A secret it was given is never written into the file.
+  A job with `needs` or a matrix and no `resolved` is refused.
+- A filled-in value is data. One holding `${{` or `}}` is refused, so a job's
+  output can never become an expression that reads the next job's secrets.
+- Outputs and the step summary: the guest adds a last step that writes them
+  into the job's sealed artifacts (`commonty_ci_workflow::report`), as the
+  engine reports neither. Annotations are read from the log.
+- A job can report a leg only once, and only a leg that was sent.
+
+`tests/ci/plan-repository.sh` works out every Linux, Windows and Android job
+of this repository's workflows (not `release.yml`) and has the pinned engine
+plan each one as written.
 
 ## Where jobs run
 
