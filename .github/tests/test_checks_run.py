@@ -96,6 +96,7 @@ CHECKED = {
     "core/mail/package.nix": "mail mail-box mail-core",
     "core/movies/package.nix": "movies-convert movies-core movies-store",
     "core/network/package.nix": "network network-testing",
+    "core/pages/package.nix": "pages-core pages-engine",
     "core/photos/package.nix": "photos-codecs photos-core photos-import photos-render photos-store",
     "core/updates/provenance/package.nix": "provenance",
     "tests/default.nix": "updates-core",

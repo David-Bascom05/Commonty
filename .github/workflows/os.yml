@@ -169,31 +169,43 @@ jobs:
     if: needs.changes.outputs.rust_checks == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: accounts, CI, compute
+            checks: >-
+              .#checks.x86_64-linux.accounts
+              .#checks.x86_64-linux.accounts-worker
+              .#checks.x86_64-linux.ci
+              .#checks.x86_64-linux.ci-engine
+              .#checks.x86_64-linux.ci-windows-lean-capability
+              .#checks.x86_64-linux.compute
+              .#checks.x86_64-linux.control
+              .#checks.x86_64-linux.control-worker
+          - name: files and services
+            checks: >-
+              .#checks.x86_64-linux.feed
+              .#checks.x86_64-linux.games
+              .#checks.x86_64-linux.git
+              .#checks.x86_64-linux.mail
+              .#checks.x86_64-linux.movies
+              .#checks.x86_64-linux.network
+              .#checks.x86_64-linux.pages
+              .#checks.x86_64-linux.provenance
+              .#checks.x86_64-linux.updates
+          - name: app and command
+            checks: >-
+              .#checks.x86_64-linux.app-audit
+              .#checks.x86_64-linux.app-mail-frame
+              .#checks.x86_64-linux.cli
+              .#checks.x86_64-linux.photos
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - name: Checks
-        run: >-
-          nix build -L --no-link --keep-going
-          .#checks.x86_64-linux.accounts
-          .#checks.x86_64-linux.accounts-worker
-          .#checks.x86_64-linux.app-audit
-          .#checks.x86_64-linux.app-mail-frame
-          .#checks.x86_64-linux.ci
-          .#checks.x86_64-linux.ci-engine
-          .#checks.x86_64-linux.ci-windows-lean-capability
-          .#checks.x86_64-linux.cli
-          .#checks.x86_64-linux.compute
-          .#checks.x86_64-linux.control
-          .#checks.x86_64-linux.control-worker
-          .#checks.x86_64-linux.feed
-          .#checks.x86_64-linux.games
-          .#checks.x86_64-linux.git
-          .#checks.x86_64-linux.mail
-          .#checks.x86_64-linux.movies
-          .#checks.x86_64-linux.network
-          .#checks.x86_64-linux.photos
-          .#checks.x86_64-linux.provenance
-          .#checks.x86_64-linux.updates
+        env:
+          CHECKS: ${{ matrix.checks }}
+        run: nix build -L --no-link --keep-going $CHECKS
