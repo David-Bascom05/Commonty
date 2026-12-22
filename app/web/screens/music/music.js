@@ -145,6 +145,16 @@ function draw(l) {
 
 // ---- Import
 
+// the menu opens under the button that asked for it, kept inside the window
+function openMenu(button) {
+  const pop = importMenu();
+  page.append(pop);
+  const r = button.getBoundingClientRect();
+  pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.top = `${Math.min(r.bottom + 4, window.innerHeight - pop.offsetHeight - 8)}px`;
+  return pop;
+}
+
 function importMenu() {
   const run = (folders) => ask({ do: "importPick", folders }).then((s) => { lib = { ...lib, import: s }; if (s.running) followImport(); else drawMain(); }, fail);
   const pop = el("div", { className: "mu-pop", role: "menu" },
@@ -219,7 +229,7 @@ function drawSide(l) {
       nav("sound", false, "Radio", () => {}, true)),
     el("div", { className: "mu-panel mu-lib" },
       el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
-        el("button", { type: "button", className: "mu-plus", ariaLabel: "Add music", text: "+", onclick: (e) => { const p = importMenu(); e.currentTarget.after(p); } })),
+        el("button", { type: "button", className: "mu-plus", ariaLabel: "Add music", text: "+", onclick: (e) => openMenu(e.currentTarget) })),
       el("div", { className: "mu-chips" }, ...chips),
       el("div", { className: "mu-items" }, ...items, items.length ? null : el("p", { className: "mu-empty small", text: "Nothing saved here yet." })),
       el("button", { type: "button", className: "mu-settings", onclick: () => go("settings", { tab: "music" }) }, icon("code"), "Music settings")));
@@ -237,11 +247,12 @@ function show(v) {
 function play(ids, start) {
   const t0 = performance.now();
   ask({ do: "play", tracks: ids, start }).then((s) => {
+    outputError = "";
     status = s;
     drawBar();
     drawMain();
     if (window.__music.play < 0) window.__music.play = performance.now() - t0;
-  }, fail);
+  }, (e) => { outputError = String(e); drawBar(); });
 }
 
 function tile(item, onclick, round) {
@@ -276,10 +287,10 @@ function homeView(l) {
     el("div", { className: "mu-homehead" },
       el("div", { className: "mu-chips" }, el("button", { type: "button", className: "mu-chip on", text: "Music", ariaPressed: "true" })),
       el("span", { className: "grow" }),
-      el("button", { type: "button", className: "mu-btn", text: "Add music", onclick: (e) => e.currentTarget.after(importMenu()) })),
+      el("button", { type: "button", className: "mu-btn", text: "Add music", onclick: (e) => openMenu(e.currentTarget) })),
     empty ? el("div", { className: "mu-start" }, el("h2", { text: l.pending ? "Opening your music…" : "Add your music" }),
       el("p", { text: l.pending ? "" : "Songs and folders from this computer are kept on your boxes, sealed, and play on every device." }),
-      l.pending ? null : el("button", { type: "button", className: "mu-play wide", onclick: (e) => e.currentTarget.after(importMenu()) }, icon("plus"), "Add songs")) : null,
+      l.pending ? null : el("button", { type: "button", className: "mu-play wide", onclick: (e) => openMenu(e.currentTarget) }, icon("plus"), "Add songs")) : null,
     quick.length ? el("div", { className: "mu-quick" }, ...quick.map((q) => el("button", { type: "button", className: "mu-qt", onclick: q.go }, cover(q.name, q.art), el("b", { text: q.name })))) : null,
     shelf("Recently added", recent.slice(0, 12).map((a) => tile(albumItem(a), () => show({ kind: "album", id: a.id }))), recent.length > 12 ? () => show({ kind: "songs" }) : null),
     shelf("Artists", l.artists.slice(0, 12).map((a) => tile({ name: a.name, sub: plural(a.tracks.length, "song") }, () => show({ kind: "artist", id: a.id }), true))),
@@ -301,7 +312,7 @@ function listing({ kind, title, byline, art_, ids, hueOf }) {
       el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(rows.map((r) => r.id), 0) }, icon("play"))),
     el("table", { className: "mu-table" },
       el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))),
-      el("tbody", {}, ...rows.map((s, i) => el("tr", { className: s.id === playing ? "now" : "", tabIndex: 0, onclick: () => play(rows.map((r) => r.id), i),
+      el("tbody", {}, ...rows.map((s, i) => el("tr", { className: s.id === playing ? "now" : "", dataset: { id: s.id }, tabIndex: 0, onclick: () => play(rows.map((r) => r.id), i),
         onkeydown: (e) => { if (e.key === "Enter") play(rows.map((r) => r.id), i); } },
         el("td", { className: "n", text: String(i + 1) }),
         el("td", {}, el("b", { text: s.title }), el("small", { text: s.artist || "Unknown artist" })),
@@ -318,7 +329,7 @@ function podcastView() {
       el("span", { className: "by" }, el("b", { text: s.author || "" }), ` · ${plural(s.episodes.length, "episode")}`)));
     head.style.setProperty("--h", hue(s.title));
     const playing = status?.podcast?.episode;
-    const rows = s.episodes.map((e) => el("tr", { className: e.id === playing ? "now" : "", tabIndex: 0, onclick: () => playEpisode(s.feed, e.id), onkeydown: (k) => { if (k.key === "Enter") playEpisode(s.feed, e.id); } },
+    const rows = s.episodes.map((e) => el("tr", { className: e.id === playing ? "now" : "", dataset: { id: e.id }, tabIndex: 0, onclick: () => playEpisode(s.feed, e.id), onkeydown: (k) => { if (k.key === "Enter") playEpisode(s.feed, e.id); } },
       el("td", { className: "n", text: e.done ? "✓" : "" }),
       el("td", {}, el("b", { text: e.title }), el("small", { text: [e.published ? new Date(e.published * 1000).toLocaleDateString() : "", e.seconds ? minutes(e.seconds * 1000) : "", !e.done && e.ms ? `at ${clock(e.ms)}` : ""].filter(Boolean).join(" · ") })),
       el("td", { className: "r", text: e.seconds ? clock(e.seconds * 1000) : "" })));
@@ -331,7 +342,7 @@ function podcastView() {
 }
 
 function playEpisode(feed, episode) {
-  ask({ do: "podcastPlay", url: feed, episode }).then((s) => { status = s; drawBar(); drawMain(); }, fail);
+  ask({ do: "podcastPlay", url: feed, episode }).then((s) => { outputError = ""; status = s; drawBar(); drawMain(); }, (e) => { outputError = String(e); drawBar(); });
 }
 
 // follow a podcast by its feed's address, or choose from an OPML list
@@ -393,9 +404,19 @@ function searchView(l) {
 
 // ---- the bar
 
+// the row of the song (or episode) playing is the one lit, whichever the list was drawn at
+function markNow() {
+  const id = status?.podcast ? status.podcast.episode : status?.track;
+  for (const row of page?.querySelectorAll(".mu-table tbody tr[data-id]") ?? []) row.classList.toggle("now", row.dataset.id === id);
+}
+
+// why nothing plays, when no sound output opened: shown on the player until a song plays
+let outputError = "";
+
 function drawBar() {
   const bar = page?.querySelector(".mu-bar");
   if (!bar) return;
+  markNow();
   const s = status;
   const cur = s?.podcast ? { title: s.podcast.title, artist: s.podcast.show, art: null, lyrics: false } : s?.track ? songs().get(s.track) : null;
   const playing = Boolean(s?.playing);
@@ -418,7 +439,7 @@ function drawBar() {
       el("button", { type: "button", className: `mu-tab${panel === "lyrics" ? " on" : ""}`, text: "Lyrics", disabled: !cur?.lyrics, onclick: () => { panel = panel === "lyrics" ? null : "lyrics"; drawPanel(); } }),
       el("button", { type: "button", className: `mu-tab${panel === "queue" ? " on" : ""}`, text: "Queue", disabled: !s?.queue?.length, onclick: () => { panel = panel === "queue" ? null : "queue"; drawPanel(); } }),
       el("span", { className: "mu-out", title: "Where it plays", text: "This device" })),
-    ...(s?.error ? [el("p", { className: "mu-error", role: "alert", text: s.error })] : []));
+    ...(s?.error || outputError ? [el("p", { className: "mu-error", role: "alert", text: s?.error || outputError })] : []));
   drawPanel();
 }
 

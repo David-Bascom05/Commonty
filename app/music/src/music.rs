@@ -148,11 +148,17 @@ fn player_slot() -> &'static Mutex<Option<Arc<Player>>> {
     P.get_or_init(Default::default)
 }
 
+/// Why nothing plays, in the words the player shows when no sound output opened.
+fn no_output(detail: &str) -> String {
+    let how = if cfg!(target_os = "linux") { " Music plays through ALSA: with PipeWire or PulseAudio the ALSA plug-in has to be installed (pipewire-alsa, or pulseaudio's ALSA plug-in) and a sound device present." } else { "" };
+    format!("Music could not open a sound output on this computer, so nothing can play.{how} ({detail})")
+}
+
 fn player() -> Result<Arc<Player>, String> {
     let mut slot = player_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(p) = slot.as_ref() { return Ok(p.clone()); }
-    let out = commonty_music_play::CpalOutput::open_default().map_err(|e| e.to_string())?;
-    let p = Arc::new(Player::new(Box::new(out), now()).map_err(|e| e.to_string())?);
+    let out = commonty_music_play::CpalOutput::open_default().map_err(|e| no_output(&e.to_string()))?;
+    let p = Arc::new(Player::new(Box::new(out), now()).map_err(|e| no_output(&e.to_string()))?);
     *slot = Some(p.clone());
     Ok(p)
 }
