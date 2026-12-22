@@ -975,6 +975,9 @@ fn a_box_that_gave_its_piece_up_may_keep_another_of_the_stripe() {
     w.c.flush().unwrap();
     let mut st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
     w.c.sign_keeps();
+    // another device of the owner, off while all of this happens: its catalog
+    // and all it ever read are from before
+    let (_dir, mut away) = fresh(&mut w);
     let at = |p: u64| (p - 100) as usize;
     let gave = *st.holders.iter().max_by_key(|h| h.place).unwrap();
     let low = *st.holders.iter().min_by_key(|h| h.place).unwrap();
@@ -1007,9 +1010,19 @@ fn a_box_that_gave_its_piece_up_may_keep_another_of_the_stripe() {
     w.c.sign_keeps();
     w.boxes[at(low.place)].offline.store(false, Ordering::SeqCst);
     w.c.sign_keeps();
-    let kp = Keep::decode(&w.boxes[at(gave.place)].get(&keep_name(&st.bundle, st.k, st.m)).unwrap()).unwrap();
-    let kept: Vec<u64> = kp.kept.iter().filter(|h| h.piece == low.piece).map(|h| h.place).collect();
-    assert_eq!(kept, vec![gave.place], "one copy, on the higher box: the lower may drop its own");
+    let kept = |w: &World| -> Vec<u64> {
+        let kp = Keep::decode(&w.boxes[at(gave.place)].get(&keep_name(&st.bundle, st.k, st.m)).unwrap()).unwrap();
+        kp.kept.iter().filter(|h| h.piece == low.piece).map(|h| h.place).collect()
+    };
+    assert_eq!(kept(&w), vec![gave.place], "one copy, on the higher box: the lower may drop its own");
+    // the device that was away judges by the newest record the boxes hold,
+    // not by what it last knew; the two in turn never swap the choice
+    for turn in 0..10 {
+        away.sign_keeps();
+        assert_eq!(kept(&w), vec![gave.place], "the device back from away, turn {turn}");
+        w.c.sign_keeps();
+        assert_eq!(kept(&w), vec![gave.place], "this one, turn {turn}");
+    }
 }
 
 // Every sync worked out every stripe's keep record, a dozen requests a
