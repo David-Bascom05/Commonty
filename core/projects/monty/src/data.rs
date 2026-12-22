@@ -28,19 +28,30 @@ pub struct Issue {
 }
 
 fn clean(s: &str, max: usize) -> String {
-    cut(&s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>(), max)
+    cut(
+        &s.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>(),
+        max,
+    )
 }
 
 /// Teams and projects of the space, and its issues: `ENG-42` is the title's
 /// first word so the shortlist matches it exactly.
 pub fn items(teams: &[Team], issues: &[Issue], space: &str) -> Vec<IndexItem> {
     let mut out = vec![];
-    for t in teams.iter().filter(|t| t.space == space || space == "space") {
+    for t in teams
+        .iter()
+        .filter(|t| t.space == space || space == "space")
+    {
         out.push(IndexItem {
             id: format!("projects:team/{}", t.key),
             kind: "team".into(),
             title: clean(&format!("{} {}", t.key, t.name), 200),
-            description: clean(&format!("Team {}, {} projects", t.name, t.projects.len()), 300),
+            description: clean(
+                &format!("Team {}, {} projects", t.name, t.projects.len()),
+                300,
+            ),
             place: "projects.team".into(),
             origin: Origin::Member,
             updated: 0,
@@ -57,7 +68,10 @@ pub fn items(teams: &[Team], issues: &[Issue], space: &str) -> Vec<IndexItem> {
             });
         }
     }
-    for i in issues.iter().filter(|i| i.space == space || space == "space") {
+    for i in issues
+        .iter()
+        .filter(|i| i.space == space || space == "space")
+    {
         let who = i.assignee.as_deref().unwrap_or("nobody");
         out.push(IndexItem {
             id: format!("projects:issue/{}", i.key),
@@ -65,7 +79,11 @@ pub fn items(teams: &[Team], issues: &[Issue], space: &str) -> Vec<IndexItem> {
             title: clean(&format!("{} {}", i.key, i.title), 200),
             description: clean(&format!("{}, assigned to {}", i.status, who), 300),
             place: "projects.issue".into(),
-            origin: if i.mine { Origin::Member } else { Origin::Foreign },
+            origin: if i.mine {
+                Origin::Member
+            } else {
+                Origin::Foreign
+            },
             updated: i.updated,
         });
     }
@@ -108,7 +126,12 @@ impl ProjectsScreen {
             add("filter", f, Origin::Member, Share::Decide);
         }
         if let Some(i) = &self.issue {
-            add("issue-title", &format!("{} {}", i.key, i.title), Origin::Foreign, Share::Decide);
+            add(
+                "issue-title",
+                &format!("{} {}", i.key, i.title),
+                Origin::Foreign,
+                Share::Decide,
+            );
             add("status", &i.status, Origin::App, Share::Decide);
             if let Some(a) = &i.assignee {
                 add("assignee", a, Origin::Foreign, Share::Decide);
@@ -121,15 +144,25 @@ impl ProjectsScreen {
             id: format!("projects:issue/{}", i.key),
             kind: "issue".into(),
             title: format!("{} {}", i.key, i.title),
-            origin: if i.mine { Origin::Member } else { Origin::Foreign },
+            origin: if i.mine {
+                Origin::Member
+            } else {
+                Origin::Foreign
+            },
         };
         let summary = format!(
             "Projects, {}{}, {} issues shown, {} selected{}",
             self.team.as_deref().unwrap_or("all teams"),
-            self.view.as_ref().map(|v| format!(", {v}")).unwrap_or_default(),
+            self.view
+                .as_ref()
+                .map(|v| format!(", {v}"))
+                .unwrap_or_default(),
             self.visible.len(),
             self.selected.len(),
-            self.filter.as_ref().map(|f| format!(", filtered by {f}")).unwrap_or_default()
+            self.filter
+                .as_ref()
+                .map(|f| format!(", filtered by {f}"))
+                .unwrap_or_default()
         );
         AppState {
             app: SERVICE_NAME.into(),

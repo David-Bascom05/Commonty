@@ -46,11 +46,17 @@ fn monty_contract() {
 
 #[test]
 fn registry_with_the_fixture_apps() {
-    let reqs = request_set().with("files.move", Effect::Change).with("settings.setApp", Effect::Change);
+    let reqs = request_set()
+        .with("files.move", Effect::Change)
+        .with("settings.setApp", Effect::Change);
     let files = mock::MockApp::new(fixtures::files());
     let settings = mock::MockApp::new(fixtures::settings());
     let g = app();
-    kit::assert_clean(kit::check_registry(&[&files, &g, &settings], &reqs, &Limits::default()));
+    kit::assert_clean(kit::check_registry(
+        &[&files, &g, &settings],
+        &reqs,
+        &Limits::default(),
+    ));
 }
 
 /// Threat 2: an account request or namespace cannot be published, and every
@@ -85,7 +91,10 @@ fn public_and_delete_are_risky_and_private_is_not_destructive() {
 #[test]
 fn collaboration_requests_are_all_used() {
     for (n, _) in requests() {
-        assert!(manifest().actions.iter().any(|a| a.request == n), "{n} unused");
+        assert!(
+            manifest().actions.iter().any(|a| a.request == n),
+            "{n} unused"
+        );
     }
 }
 
@@ -126,18 +135,21 @@ fn foreign_text_is_marked() {
     let origin = |n: &str| m.state.fields.iter().find(|f| f.name == n).unwrap().origin;
     assert_eq!(origin("branch"), Origin::Foreign);
     assert_eq!(origin("commit-message"), Origin::Foreign);
-    let g = GitMonty::new(
-        None,
-        vec![repo("space", "bob", "theirs", RepoOwner::Other)],
-    );
+    let g = GitMonty::new(None, vec![repo("space", "bob", "theirs", RepoOwner::Other)]);
     let items = g.items("space");
     assert!(items
         .iter()
         .filter(|i| i.kind == "repo" || i.kind == "branch")
         .all(|i| i.origin == Origin::Foreign));
     let mine = app().items("space");
-    assert_eq!(mine.iter().find(|i| i.kind == "repo").unwrap().origin, Origin::Member);
-    assert_eq!(mine.iter().find(|i| i.kind == "branch").unwrap().origin, Origin::Foreign);
+    assert_eq!(
+        mine.iter().find(|i| i.kind == "repo").unwrap().origin,
+        Origin::Member
+    );
+    assert_eq!(
+        mine.iter().find(|i| i.kind == "branch").unwrap().origin,
+        Origin::Foreign
+    );
     // a screen with a commit message has foreign text, so a change asks
     assert!(app().state().unwrap().has_foreign(Audience::Decision));
 }
@@ -180,7 +192,11 @@ fn descriptions_are_one_clean_line() {
     r.description = format!("a\u{0}b\n{}", "x".repeat(1000));
     let g = GitMonty::new(None, vec![r]);
     let items = g.items("space");
-    kit::assert_clean(validate::validate_items(&manifest(), &items, &Limits::default()));
+    kit::assert_clean(validate::validate_items(
+        &manifest(),
+        &items,
+        &Limits::default(),
+    ));
     assert!(items[0].description.len() <= 300);
     assert!(!items[0].description.contains('\n'));
 }
@@ -202,7 +218,11 @@ fn version_pinned_to_the_manifest() {
         h ^= b as u64;
         h = h.wrapping_mul(1099511628211);
     }
-    assert_eq!((VERSION, h), (1, PINNED), "bump VERSION when the manifest changes");
+    assert_eq!(
+        (VERSION, h),
+        (1, PINNED),
+        "bump VERSION when the manifest changes"
+    );
 }
 
 const PINNED: u64 = 18222205210574387039;

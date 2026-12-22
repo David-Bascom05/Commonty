@@ -72,7 +72,10 @@ fn clean(s: &str) -> String {
 /// (app.md): a query in one space never returns another's.
 pub fn items(repos: &[Repo], space: &str) -> Vec<IndexItem> {
     let mut out = vec![];
-    for r in repos.iter().filter(|r| r.space == space || space == "space") {
+    for r in repos
+        .iter()
+        .filter(|r| r.space == space || space == "space")
+    {
         let path = r.path();
         if path.is_empty() || r.name.is_empty() {
             continue;
@@ -110,7 +113,11 @@ pub fn items(repos: &[Repo], space: &str) -> Vec<IndexItem> {
                     title: clean(&cut(&format!("{path} #{n} {title}"), 200)),
                     description: format!("Open {kind} of {path}"),
                     place: place.into(),
-                    origin: if *mine { Origin::Member } else { Origin::Foreign },
+                    origin: if *mine {
+                        Origin::Member
+                    } else {
+                        Origin::Foreign
+                    },
                     updated: r.updated,
                 });
             }

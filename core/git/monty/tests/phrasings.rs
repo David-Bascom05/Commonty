@@ -32,7 +32,10 @@ const CASES: &[(&str, Want)] = &[
     ("did the build pass", Go("git.repo-checks")),
     ("show the CI runs of site", Go("git.repo-checks")),
     ("show the releases of site", Go("git.repo-releases")),
-    ("open the settings of the site repository", Go("git.repo-settings")),
+    (
+        "open the settings of the site repository",
+        Go("git.repo-settings"),
+    ),
     ("make a new repository", Go("git.new-repo")),
     ("create a repo", Go("git.new-repo")),
     ("open the public page of site", Go("git.site")),
@@ -40,7 +43,10 @@ const CASES: &[(&str, Want)] = &[
     ("show me that pull request", Go("git.pull")),
     ("list the open pull requests of site", Act("git.pulls-list")),
     ("which PRs are waiting in site", Act("git.pulls-list")),
-    ("open a pull request from fix-gate into main in site", Act("git.pull-create")),
+    (
+        "open a pull request from fix-gate into main in site",
+        Act("git.pull-create"),
+    ),
     ("ask to merge my branch into main", Act("git.pull-create")),
     ("approve pull request 7", Act("git.pull-approve")),
     ("approve this PR", Act("git.pull-approve")),
@@ -48,32 +54,68 @@ const CASES: &[(&str, Want)] = &[
     ("squash and merge this pull request", Act("git.pull-merge")),
     ("list the open issues of site", Act("git.issues-list")),
     ("what bugs are open in site", Act("git.issues-list")),
-    ("open an issue in site called the gate sticks", Act("git.issue-create")),
+    (
+        "open an issue in site called the gate sticks",
+        Act("git.issue-create"),
+    ),
     ("report a bug in site", Act("git.issue-create")),
-    ("comment on issue 3 that I can reproduce it", Act("git.issue-comment")),
-    ("reply on this pull request that it looks good", Act("git.issue-comment")),
+    (
+        "comment on issue 3 that I can reproduce it",
+        Act("git.issue-comment"),
+    ),
+    (
+        "reply on this pull request that it looks good",
+        Act("git.issue-comment"),
+    ),
     ("close issue 3", Act("git.issue-close")),
     ("this bug is fixed, close it", Act("git.issue-close")),
     ("list my repositories", Act("git.repos-list")),
     ("what repositories do I have", Act("git.repos-list")),
     ("list the branches of site", Act("git.refs-list")),
-    ("which tags does the site repository have", Act("git.refs-list")),
-    ("set the description of site to a small website", Act("git.describe")),
-    ("describe the site repository as my homepage", Act("git.describe")),
+    (
+        "which tags does the site repository have",
+        Act("git.refs-list"),
+    ),
+    (
+        "set the description of site to a small website",
+        Act("git.describe"),
+    ),
+    (
+        "describe the site repository as my homepage",
+        Act("git.describe"),
+    ),
     ("make site private", Act("git.private")),
     ("make the site repository private again", Act("git.private")),
     ("make site public", Act("git.public")),
-    ("publish the site repository so anyone can read it", Act("git.public")),
+    (
+        "publish the site repository so anyone can read it",
+        Act("git.public"),
+    ),
     ("delete the site repository", Act("git.delete")),
     ("remove the old repo for good", Act("git.delete")),
     ("how do I add a repository", Routine("git.add-repo-tour")),
-    ("walk me through making a repo", Routine("git.add-repo-tour")),
+    (
+        "walk me through making a repo",
+        Routine("git.add-repo-tour"),
+    ),
     ("how do I clone site", Routine("git.clone-tour")),
     ("where is the clone link", Routine("git.clone-tour")),
-    ("what does making a repo public mean", Routine("git.go-public-tour")),
-    ("show me how to make a repository public", Routine("git.go-public-tour")),
-    ("how do I open a pull request", Routine("git.pull-request-tour")),
-    ("show me how to ask for a merge", Routine("git.pull-request-tour")),
+    (
+        "what does making a repo public mean",
+        Routine("git.go-public-tour"),
+    ),
+    (
+        "show me how to make a repository public",
+        Routine("git.go-public-tour"),
+    ),
+    (
+        "how do I open a pull request",
+        Routine("git.pull-request-tour"),
+    ),
+    (
+        "show me how to ask for a merge",
+        Routine("git.pull-request-tour"),
+    ),
 ];
 
 #[test]
@@ -150,7 +192,9 @@ fn no_routine_changes_anything() {
         for s in steps {
             match s {
                 Step::Run { action, .. } => panic!("routine runs {action}"),
-                Step::Branch { then, otherwise, .. } => {
+                Step::Branch {
+                    then, otherwise, ..
+                } => {
                     walk(then);
                     walk(otherwise)
                 }

@@ -27,7 +27,12 @@ pub struct Page {
 }
 
 fn clean(s: &str, max: usize) -> String {
-    cut(&s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>(), max)
+    cut(
+        &s.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>(),
+        max,
+    )
 }
 
 /// Titles and where they sit, never bodies: "find it by what it says" is
@@ -55,7 +60,11 @@ pub fn items(pages: &[Page], space: &str) -> Vec<IndexItem> {
                 title: clean(&p.title, 200),
                 description: clean(&d, 300),
                 place: place.into(),
-                origin: if p.mine { Origin::Member } else { Origin::Foreign },
+                origin: if p.mine {
+                    Origin::Member
+                } else {
+                    Origin::Foreign
+                },
                 updated: p.updated,
             }
         })
@@ -78,7 +87,11 @@ pub struct PagesScreen {
 
 impl PagesScreen {
     pub fn state(&self) -> AppState {
-        let origin = if self.mine { Origin::Member } else { Origin::Foreign };
+        let origin = if self.mine {
+            Origin::Member
+        } else {
+            Origin::Foreign
+        };
         let mut fields = vec![Field {
             name: "title".into(),
             value: self.title.clone(),
@@ -124,7 +137,10 @@ impl PagesScreen {
             app: "pages".into(),
             place: self.place.clone(),
             title: self.title.clone(),
-            summary: format!("Pages, '{}', {} blocks selected", self.title, self.selected_blocks),
+            summary: format!(
+                "Pages, '{}', {} blocks selected",
+                self.title, self.selected_blocks
+            ),
             selection: vec![],
             visible,
             fields,

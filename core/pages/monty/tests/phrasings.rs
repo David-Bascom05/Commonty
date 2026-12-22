@@ -27,12 +27,24 @@ const CASES: &[(&str, Want)] = &[
     ("take me to import", Go("pages.import")),
     ("open the export screen", Go("pages.export")),
     ("open the settings of pages", Go("pages.settings")),
-    ("look for pages that mention the move", Act("pages.page-search")),
+    (
+        "look for pages that mention the move",
+        Act("pages.page-search"),
+    ),
     ("search the pages for passport", Act("pages.page-search")),
-    ("make a new page called packing list in trips", Act("pages.page-create")),
-    ("create a page for the meeting notes", Act("pages.page-create")),
+    (
+        "make a new page called packing list in trips",
+        Act("pages.page-create"),
+    ),
+    (
+        "create a page for the meeting notes",
+        Act("pages.page-create"),
+    ),
     ("rename this page to final plan", Act("pages.page-rename")),
-    ("change the title of trip notes to italy", Act("pages.page-rename")),
+    (
+        "change the title of trip notes to italy",
+        Act("pages.page-rename"),
+    ),
     ("move trip notes into the archive", Act("pages.page-move")),
     ("put this page under work", Act("pages.page-move")),
     ("delete the packing list page", Act("pages.page-trash")),
@@ -42,19 +54,37 @@ const CASES: &[(&str, Want)] = &[
     ("publish the trip notes", Act("pages.page-publish")),
     ("make this page public", Act("pages.page-publish")),
     ("take the trip notes link down", Act("pages.page-unpublish")),
-    ("stop sharing this page publicly", Act("pages.page-unpublish")),
+    (
+        "stop sharing this page publicly",
+        Act("pages.page-unpublish"),
+    ),
     ("save this page as a file", Act("pages.page-export")),
     ("export the trip notes", Act("pages.page-export")),
     ("how do I make a page", Routine("pages.new-page-tour")),
-    ("show me how to start a new note", Routine("pages.new-page-tour")),
+    (
+        "show me how to start a new note",
+        Routine("pages.new-page-tour"),
+    ),
     ("how do I share a page", Routine("pages.share-tour")),
-    ("let someone else edit this page", Routine("pages.share-tour")),
+    (
+        "let someone else edit this page",
+        Routine("pages.share-tour"),
+    ),
     ("what is a public link", Routine("pages.publish-tour")),
     ("how do I publish a page", Routine("pages.publish-tour")),
-    ("how do I add a view to a database", Routine("pages.database-tour")),
+    (
+        "how do I add a view to a database",
+        Routine("pages.database-tour"),
+    ),
     ("show me how databases work", Routine("pages.database-tour")),
-    ("how do I bring in pages from another app", Routine("pages.import-tour")),
-    ("show me where to import notes", Routine("pages.import-tour")),
+    (
+        "how do I bring in pages from another app",
+        Routine("pages.import-tour"),
+    ),
+    (
+        "show me where to import notes",
+        Routine("pages.import-tour"),
+    ),
 ];
 
 fn count(f: fn(&'static str) -> Want, id: &str) -> usize {

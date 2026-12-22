@@ -319,8 +319,18 @@ pub fn manifest() -> Manifest {
                 "Open a pull request from one branch into another",
                 vec![
                     repo_param(),
-                    Param::new("from", ParamType::Item { kind: "branch".into() }),
-                    Param::new("into", ParamType::Item { kind: "branch".into() }),
+                    Param::new(
+                        "from",
+                        ParamType::Item {
+                            kind: "branch".into(),
+                        },
+                    ),
+                    Param::new(
+                        "into",
+                        ParamType::Item {
+                            kind: "branch".into(),
+                        },
+                    ),
                     Param::new("title", ParamType::Text { max: 200 }),
                 ],
                 Effect::Change,
@@ -330,7 +340,12 @@ pub fn manifest() -> Manifest {
                 "git.pull-approve",
                 "Approve a pull request",
                 "Approve a pull request as a reviewer",
-                vec![Param::new("pull", ParamType::Item { kind: "pull".into() })],
+                vec![Param::new(
+                    "pull",
+                    ParamType::Item {
+                        kind: "pull".into(),
+                    },
+                )],
                 Effect::Change,
                 "git.pullReview",
             ),
@@ -339,7 +354,12 @@ pub fn manifest() -> Manifest {
                 "Merge a pull request",
                 "Merge a pull request into its branch",
                 vec![
-                    Param::new("pull", ParamType::Item { kind: "pull".into() }),
+                    Param::new(
+                        "pull",
+                        ParamType::Item {
+                            kind: "pull".into(),
+                        },
+                    ),
                     Param::new(
                         "how",
                         ParamType::Enum {
@@ -375,7 +395,12 @@ pub fn manifest() -> Manifest {
                 "Comment on an issue",
                 "Add a comment to an issue or pull request as the member",
                 vec![
-                    Param::new("on", ParamType::Item { kind: "issue".into() }),
+                    Param::new(
+                        "on",
+                        ParamType::Item {
+                            kind: "issue".into(),
+                        },
+                    ),
                     Param::new("comment", ParamType::Text { max: 2000 }),
                 ],
                 Effect::Change,
@@ -385,7 +410,12 @@ pub fn manifest() -> Manifest {
                 "git.issue-close",
                 "Close an issue",
                 "Close an issue",
-                vec![Param::new("issue", ParamType::Item { kind: "issue".into() })],
+                vec![Param::new(
+                    "issue",
+                    ParamType::Item {
+                        kind: "issue".into(),
+                    },
+                )],
                 Effect::Change,
                 "git.issueClose",
             ),
@@ -427,7 +457,10 @@ pub fn manifest() -> Manifest {
                 vec![
                     go("git.repo-settings"),
                     say("Public means anyone can read the code, with no sign-in."),
-                    point("git.visibility-toggle", "The switch is here. It asks first."),
+                    point(
+                        "git.visibility-toggle",
+                        "The switch is here. It asks first.",
+                    ),
                 ],
             ),
             routine(
