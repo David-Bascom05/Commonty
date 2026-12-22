@@ -1,0 +1,288 @@
+# commonty-network: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(any(target_os = "linux", target_os = "android"))] pub mod tun
+crate: #[cfg(target_os = "linux")] pub mod vm
+crate: #[cfg(unix)] pub mod boxside
+crate: pub const NODE_FILE: &str
+crate: pub mod addr
+crate: pub mod book
+crate: pub mod dns
+crate: pub mod kept
+crate: pub mod packet
+crate: pub mod records
+crate: pub mod router
+crate: pub mod rules
+crate: pub mod userspace
+crate: pub use router::
+crate::addr: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct NetId(pub[u8; 32])
+crate::addr: impl NetId
+crate::addr: impl NetId :: pub fn block4(&self) -> u8
+crate::addr: impl NetId :: pub fn contains(&self, ip: IpAddr) -> bool
+crate::addr: impl NetId :: pub fn dns4(&self) -> Ipv4Addr
+crate::addr: impl NetId :: pub fn dns6(&self) -> Ipv6Addr
+crate::addr: impl NetId :: pub fn of(kind: &str, id: &[u8]) -> NetId
+crate::addr: impl NetId :: pub fn prefix6(&self) -> [u8; 6]
+crate::addr: impl NetId :: pub fn tag(&self) -> Tag
+crate::addr: pub const ROUTER_MAC: [u8; 6]
+crate::addr: pub fn label(s: &str) -> String
+crate::addr: pub fn mac(net: &NetId, name: &str) -> [u8; 6]
+crate::addr: pub fn node4(net: &NetId, name: &str) -> Ipv4Addr
+crate::addr: pub fn node6(net: &NetId, name: &str) -> Ipv6Addr
+crate::addr: pub fn valid_name(s: &str) -> bool
+crate::addr: pub type Tag = [u8; 8]
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub carrier: String
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub gone: bool
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub kind: String
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub name: String
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub owner: String
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub seq: u64
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub thing: String
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Placement :: pub until: u64
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed :: pub placement: String
+crate::book: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Signed :: pub signature: String
+crate::book: pub const MOST_PLACEMENT: u64
+crate::book: pub fn check(controller: &VerifyingKey, s: &Signed, now: u64) -> Option<Hosted>
+crate::book: pub fn facts(r: &dyn Records, controller: &VerifyingKey, placements: &[Signed], now: u64) -> Facts
+crate::book: pub fn sign(controller: &SigningKey, p: &Placement) -> Signed
+crate::book: pub fn verify(controller: &VerifyingKey, s: &Signed, now: u64) -> Option<Placement>
+crate::book: pub trait Records
+crate::book: pub trait Records :: fn devices(&self, account: &Key) -> Vec<(String, NodeKey)>
+crate::book: pub trait Records :: fn guests(&self) -> Guests
+crate::book: pub trait Records :: fn orgs(&self) -> Vec<Org>
+crate::book: pub trait Records :: fn people(&self) -> Vec<(Key, String, bool)>
+crate::book: pub trait Records :: fn servers(&self) -> Vec<Server>
+crate::boxside: pub fn attach_socket(path: &std::path::Path, group: Option<u32>) -> std::io::Result<tokio::net::UnixListener>
+crate::boxside: pub fn group(name: &str) -> Option<u32>
+crate::boxside: pub use crate::router::
+crate::dns: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names
+crate::dns: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Names :: pub map: HashMap<String, (Vec<Ipv4Addr>, Vec<Ipv6Addr>)>
+crate::dns: impl Names
+crate::dns: impl Names :: pub fn for_node(nets: &[Network], net: &NetId, node: &str) -> Names
+crate::dns: impl Names :: pub fn lookup(&self, name: &str) -> Option<&(Vec<Ipv4Addr>, Vec<Ipv6Addr>)>
+crate::dns: pub const SUFFIX: &str
+crate::dns: pub fn answer(names: &Names, q: &[u8]) -> Option<Vec<u8>>
+crate::kept: #[derive(Clone, Debug)] pub struct Signers
+crate::kept: #[derive(Clone, Debug)] pub struct Signers :: pub admins: Vec<String>
+crate::kept: #[derive(Clone, Debug)] pub struct Signers :: pub controller: Key
+crate::kept: #[derive(Clone, Debug)] pub struct Signers :: pub names: Key
+crate::kept: #[derive(Clone, Debug)] pub struct Signers :: pub owner: Key
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Early
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Forged
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Malformed
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Refused :: Stale
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Access { id: String, from: u64, changes: Vec<Stored> }
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Chain { chain: String }
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Guests { body: String, sig: String }
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Head { head: SignedHead }
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Invites { body: String, by: String, sig: String }
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Log { from: u64, records: Vec<Record> }
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Rec :: Placement(Signed)
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invites
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invites :: pub invited: Vec<String>
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invites :: pub managers: Vec<String>
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invites :: pub thing: String
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Invites :: pub version: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger :: pub grants: Vec<LedgerGrant>
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger :: pub guests: Vec<LedgerGuest>
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger :: pub version: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGrant
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGrant :: pub at: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGrant :: pub by: String
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGrant :: pub guest: String
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGrant :: pub thing: String
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGuest
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGuest :: pub joined: u64
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGuest :: pub key: String
+crate::kept: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct LedgerGuest :: pub name: String
+crate::kept: impl Invites
+crate::kept: impl Keeper
+crate::kept: impl Keeper :: pub fn accounts_of(&self, device: &Key) -> Vec<Key>
+crate::kept: impl Keeper :: pub fn all(&self) -> Vec<Vec<u8>>
+crate::kept: impl Keeper :: pub fn counts(&self) -> (usize, usize, usize, bool, usize)
+crate::kept: impl Keeper :: pub fn facts(&self, now: u64) -> Facts
+crate::kept: impl Keeper :: pub fn for_device(&self, device: &Key, now: u64) -> Vec<Vec<u8>>
+crate::kept: impl Keeper :: pub fn forked(&self) -> Option<String>
+crate::kept: impl Keeper :: pub fn guest_reaches(&self, device: &Key, thing: &str) -> Option<bool>
+crate::kept: impl Keeper :: pub fn invite_lists(&self) -> usize
+crate::kept: impl Keeper :: pub fn log(&self) -> Vec<Record>
+crate::kept: impl Keeper :: pub fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)>
+crate::kept: impl Keeper :: pub fn networks(&self, now: u64) -> Vec<crate::rules::Network>
+crate::kept: impl Keeper :: pub fn new(signers: Signers, file: Option<PathBuf>) -> Keeper
+crate::kept: impl Keeper :: pub fn open(signers: Signers, file: Option<PathBuf>, at: u64) -> Keeper
+crate::kept: impl Keeper :: pub fn signed_head(&self) -> Option<SignedHead>
+crate::kept: impl Keeper :: pub fn take(&self, recs: &[Vec<u8>], now: u64) -> (Vec<Vec<u8>>, Vec<Refused>)
+crate::kept: impl Ledger
+crate::kept: impl Ledger :: pub fn of(version: u64, g: &Guests) -> Ledger
+crate::kept: impl Rec
+crate::kept: impl Rec :: pub fn decode(b: &[u8]) -> Option<Rec>
+crate::kept: impl Rec :: pub fn encode(&self) -> Vec<u8>
+crate::kept: impl Records for Keeper
+crate::kept: impl commonty_accounts_worker::service::LogCopy for Keeper
+crate::kept: impl commonty_feed::hub::Carry for Keeper
+crate::kept: pub const MOST: usize
+crate::kept: pub const MOST_INVITED: usize
+crate::kept: pub const MOST_LISTS_PER_OWNER: usize
+crate::kept: pub const PAGE: usize
+crate::kept: pub fn access_pages(id: &Key, changes: &[Stored]) -> Vec<Vec<u8>>
+crate::kept: pub fn chain_record(a: &Account) -> Vec<u8>
+crate::kept: pub fn log_pages(records: &[Record]) -> Vec<Vec<u8>>
+crate::kept: pub fn log_records(records: &[Record], head: Option<SignedHead>) -> Vec<Vec<u8>>
+crate::kept: pub fn sign_guests(names: &SigningKey, ledger: &Ledger) -> Rec
+crate::kept: pub fn sign_invites(device: &SigningKey, list: &Invites) -> Rec
+crate::kept: pub fn sign_invites_with(public: Key, sign: impl Fn(&[u8]) -> [u8; 64], list: &Invites) -> Rec
+crate::kept: pub struct Keeper
+crate::kept: pub struct Keeper :: pub changes: std::sync::atomic::AtomicU64
+crate::packet: pub const MTU: usize
+crate::packet: pub fn addrs(p: &[u8]) -> Option<(IpAddr, IpAddr)>
+crate::packet: pub fn icmp6_sum(src: &Ipv6Addr, dst: &Ipv6Addr, msg: &[u8]) -> u16
+crate::packet: pub fn make_udp(src: IpAddr, sport: u16, dst: IpAddr, dport: u16, payload: &[u8]) -> Option<Vec<u8>>
+crate::packet: pub fn udp(p: &[u8]) -> Option<(u16, u16, &[u8])>
+crate::records: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HostedKind
+crate::records: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HostedKind :: Computer
+crate::records: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HostedKind :: Database
+crate::records: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HostedKind :: GameServer
+crate::records: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum HostedKind :: Site
+crate::records: #[derive(Clone, Debug)] pub struct Hosted
+crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub carrier: NodeKey
+crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub kind: HostedKind
+crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub name: String
+crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub owner: Key
+crate::records: #[derive(Clone, Debug)] pub struct Hosted :: pub thing: String
+crate::records: #[derive(Clone, Debug)] pub struct Org
+crate::records: #[derive(Clone, Debug)] pub struct Org :: pub access: Access
+crate::records: #[derive(Clone, Debug)] pub struct Org :: pub key: Key
+crate::records: #[derive(Clone, Debug)] pub struct Org :: pub name: String
+crate::records: #[derive(Clone, Debug)] pub struct Person
+crate::records: #[derive(Clone, Debug)] pub struct Person :: pub account: Key
+crate::records: #[derive(Clone, Debug)] pub struct Person :: pub devices: Vec<(String, NodeKey)>
+crate::records: #[derive(Clone, Debug)] pub struct Person :: pub guest: bool
+crate::records: #[derive(Clone, Debug)] pub struct Person :: pub name: String
+crate::records: #[derive(Clone, Debug, Default)] pub struct Facts
+crate::records: #[derive(Clone, Debug, Default)] pub struct Facts :: pub guests: Guests
+crate::records: #[derive(Clone, Debug, Default)] pub struct Facts :: pub hosted: Vec<Hosted>
+crate::records: #[derive(Clone, Debug, Default)] pub struct Facts :: pub orgs: Vec<Org>
+crate::records: #[derive(Clone, Debug, Default)] pub struct Facts :: pub people: Vec<Person>
+crate::records: #[derive(Clone, Debug, Default)] pub struct Facts :: pub servers: Vec<Server>
+crate::records: #[derive(Clone, Debug, Default)] pub struct Server
+crate::records: #[derive(Clone, Debug, Default)] pub struct Server :: pub invited: Vec<Key>
+crate::records: #[derive(Clone, Debug, Default)] pub struct Server :: pub managers: Vec<Key>
+crate::records: #[derive(Clone, Debug, Default)] pub struct Server :: pub thing: String
+crate::records: pub const ORG_RUNG: Rung
+crate::records: pub fn game_place(f: &Facts, carrier: &NodeKey, node: &str, device: &NodeKey) -> Place
+crate::records: pub fn networks(f: &Facts) -> Vec<Network>
+crate::records: pub fn place_at(f: &Facts, h: &Hosted, p: &Person) -> Place
+crate::records: pub type Key = [u8; 32]
+crate::router: #[derive(Default)] pub struct NetTrust(std::sync::OnceLock<std::sync::Weak<Router>>)
+crate::router: impl NetTrust
+crate::router: impl NetTrust :: pub fn new() -> Arc<NetTrust>
+crate::router: impl NetTrust :: pub fn set(&self, r: &Arc<Router>)
+crate::router: impl Router
+crate::router: impl Router :: pub async fn serve(self: Arc<Self>)
+crate::router: impl Router :: pub fn attach(&self, net: &NetId, node: &str) -> Option<Port>
+crate::router: impl Router :: pub fn connected(&self, key: &NodeKey) -> bool
+crate::router: impl Router :: pub fn key(&self) -> NodeKey
+crate::router: impl Router :: pub fn knows(&self, key: &NodeKey) -> Option<Peer>
+crate::router: impl Router :: pub fn local_nodes(&self) -> Vec<(NetId, String)>
+crate::router: impl Router :: pub fn names(&self, net: &NetId, node: &str) -> Names
+crate::router: impl Router :: pub fn networks(&self) -> Vec<Network>
+crate::router: impl Router :: pub fn new(transport: Arc<dyn Transport>) -> Arc<Router>
+crate::router: impl Router :: pub fn send(self: &Arc<Self>, net: &NetId, node: &str, p: Bytes)
+crate::router: impl Router :: pub fn set(&self, nets: Vec<Network>)
+crate::router: impl Router :: pub fn set_hints(&self, hints: HashMap<NodeKey, NodeAddr>)
+crate::router: impl Router :: pub fn set_wake(&self, wake: Wake)
+crate::router: impl Router :: pub fn shutdown(&self)
+crate::router: impl Router :: pub fn take(self: &Arc<Self>, conn: Conn)
+crate::router: impl commonty_transport::Trust for Either
+crate::router: impl commonty_transport::Trust for NetTrust
+crate::router: pub async fn follow_records(keeper: Arc<crate::kept::Keeper>, router: Arc<Router>)
+crate::router: pub const ALPN: &[u8]
+crate::router: pub const NET_ONLY: &str
+crate::router: pub const WAKE_EVERY: Duration
+crate::router: pub fn only_network(peer: &Peer, alpn: &[u8]) -> bool
+crate::router: pub struct Either
+crate::router: pub struct Either :: pub first: Arc<dyn commonty_transport::Trust>
+crate::router: pub struct Either :: pub net: Arc<NetTrust>
+crate::router: pub struct Port
+crate::router: pub struct Port :: pub net: NetId
+crate::router: pub struct Port :: pub node: String
+crate::router: pub struct Port :: pub rx: mpsc::Receiver<Bytes>
+crate::router: pub struct Router
+crate::router: pub struct Router :: pub refused: std::sync::atomic::AtomicU64
+crate::router: pub type Wake = Arc<dyn Fn(&str) + Send + Sync>
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Game
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Member
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Kind :: Org
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role :: Full
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role :: Hub
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] pub enum Role :: Spoke
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub carrier: NodeKey
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub hosted: bool
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub name: String
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub owner: String
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Entry :: pub role: Role
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Network
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Network :: pub id: NetId
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Network :: pub kind: Kind
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Network :: pub label: String
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Network :: pub nodes: Vec<Node>
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Node
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Node :: pub carrier: NodeKey
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Node :: pub hosted: bool
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Node :: pub name: String
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Node :: pub owner: String
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Node :: pub role: Role
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Node :: pub v4: Option<Ipv4Addr>
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Node :: pub v6: Ipv6Addr
+crate::rules: impl Network
+crate::rules: impl Network :: pub fn by_addr(&self, ip: IpAddr) -> Option<usize>
+crate::rules: impl Network :: pub fn carries(&self, key: &NodeKey) -> bool
+crate::rules: impl Network :: pub fn new(id: NetId, kind: Kind, label: &str, mut entries: Vec<Entry>) -> Network
+crate::rules: impl Node
+crate::rules: impl Node :: pub fn has(&self, ip: IpAddr) -> bool
+crate::rules: impl Node :: pub fn key(&self) -> String
+crate::rules: pub fn admit(net: &Network, from: &NodeKey, src: IpAddr, dst: IpAddr) -> Option<(usize, usize)>
+crate::rules: pub fn may(net: &Network, a: usize, b: usize) -> bool
+crate::rules: pub fn peers(nets: &[Network], me: &NodeKey, key: &NodeKey) -> bool
+crate::rules: pub fn route(net: &Network, a: usize, src: IpAddr, dst: IpAddr) -> Option<usize>
+crate::tun: pub async fn run(router: Arc<Router>, mut port: Port, fd: OwnedFd) -> io::Result<()>
+crate::tun: pub async fn run_many(router: Arc<Router>, ports: Vec<Port>, fd: OwnedFd) -> io::Result<()>
+crate::tun: pub fn alias(id: &NetId) -> String
+crate::tun: pub fn create(name: &str, user: Option<&str>, net: &Network, node: &str) -> io::Result<()>
+crate::tun: pub fn create_for(name: &str, user: Option<&str>, id: &NetId, v6: Ipv6Addr, v4: Option<Ipv4Addr>) -> io::Result<()>
+crate::tun: pub fn has_addr(name: &str, a: Ipv6Addr) -> bool
+crate::tun: pub fn iface_name(id: &NetId) -> String
+crate::tun: pub fn open(name: &str) -> io::Result<OwnedFd>
+crate::tun: pub fn ours(name: &str, id: &NetId) -> Option<bool>
+crate::tun: pub fn remove(name: &str) -> io::Result<()>
+crate::userspace: impl Device for Wire
+crate::userspace: impl RxToken for Rx
+crate::userspace: impl Stack
+crate::userspace: impl Stack :: pub async fn carry(&self, mut local: TcpStream, to: SocketAddr)
+crate::userspace: impl Stack :: pub async fn forward(self: Arc<Self>, listener: TcpListener, to: SocketAddr)
+crate::userspace: impl Stack :: pub async fn open(&self, to: SocketAddr) -> Option<(mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>)>
+crate::userspace: impl Stack :: pub fn resolve(&self, name: &str) -> Option<IpAddr>
+crate::userspace: impl Stack :: pub fn start(router: Arc<Router>, mut port: Port) -> Option<Arc<Stack>>
+crate::userspace: impl TxToken for Tx<'_>
+crate::userspace: pub struct Stack
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub dns: Vec<String>
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub domain: String
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub mac: String
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub mtu: usize
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub v4: Option<String>
+crate::vm: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub v6: String
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask :: pub network: String
+crate::vm: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Ask :: pub node: String
+crate::vm: impl Link
+crate::vm: pub async fn run(router: Arc<Router>, mut port: Port, s: UnixStream)
+crate::vm: pub async fn serve_attach(router: Arc<Router>, listener: UnixListener)
+crate::vm: pub fn request(attach: &std::path::Path, net: &NetId, node: &str) -> std::io::Result<(Settings, OwnedFd)>
+crate::vm: pub fn settings(router: &Router, net: &NetId, node: &str) -> Option<Settings>
