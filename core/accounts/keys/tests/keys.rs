@@ -2421,9 +2421,9 @@ mod drive_space {
     struct Files<'a, 'b>(&'a mut Content<'b>);
 
     impl SharedFiles for Files<'_, '_> {
-        fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
+        fn head(&self, name: &str) -> Result<Option<([u8; 32], u64)>, String> {
             match self.0.range_file(name) {
-                Ok(f) => Ok(Some(f.version())),
+                Ok(f) => Ok(Some((f.version(), f.time()))),
                 Err(e) if e == NO_FILE => Ok(None),
                 Err(e) => Err(e),
             }
@@ -2464,7 +2464,8 @@ mod drive_space {
             let mut d = self.d.borrow_mut();
             let d = &mut *d;
             let c = Content::open(&d.users, d.t.as_ref(), self.account, &self.way, &mut d.ring, Self::ns(record, thing), self.boxes).unwrap();
-            version_id(c.range_file(name).unwrap().version())
+            let f = c.range_file(name).unwrap();
+            version_id(f.version(), f.time())
         }
         fn save(&self, record: &str, thing: &str, name: &str, bytes: &[u8]) {
             let mut d = self.d.borrow_mut();

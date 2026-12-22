@@ -544,7 +544,8 @@ impl<'a> Content<'a> {
     /// and their keys, and the boxes that hold them. A large file (a film)
     /// plays from it without the namespace opened for every read.
     pub fn range_file(&self, name: &str) -> Result<SharedFile, String> {
-        let size = self.manifest.logical.files.get(name).ok_or("no such shared file")?.size;
+        let file = self.manifest.logical.files.get(name).ok_or("no such shared file")?;
+        let (size, time) = (file.size, file.time);
         let mut at = 0u64;
         let chunks = self.file_chunks(name)?.into_iter().map(|(id, key, c)| {
             let start = at;
@@ -552,7 +553,7 @@ impl<'a> Content<'a> {
             (id, key, c, start)
         }).collect();
         if at != size { return Err("the shared file length does not match".into()); }
-        Ok(SharedFile { chunks, size, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt, cache:Default::default() })
+        Ok(SharedFile { chunks, size, time, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt, cache:Default::default() })
     }
     // a chunk sealed under a random key of its own
     fn write_chunk(&self, id: &Key, plain: &[u8]) -> Result<Chunk, String> {
@@ -815,12 +816,15 @@ pub struct SharedFile {
     cache: std::sync::Mutex<Option<(Key, Zeroizing<Vec<u8>>)>>,
     chunks: Vec<(Key, Zeroizing<Key>, Chunk, u64)>,
     size: u64,
+    time: u64,
     boxes: Vec<BoxStore>,
     prefix: String,
     salt: Key,
 }
 impl SharedFile {
     pub fn size(&self) -> u64 { self.size }
+    /// When it was saved
+    pub fn time(&self) -> u64 { self.time }
     /// The file's version: another member's save is another one
     pub fn version(&self) -> Key {
         file_version(self.size, &self.chunks.iter().map(|c| c.0).collect::<Vec<_>>())

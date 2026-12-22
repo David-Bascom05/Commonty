@@ -19,9 +19,9 @@ pub const NO_FILE: &str = "no such shared file";
 
 /// One shared namespace, opened
 pub trait SharedFiles {
-    /// A file's version (its length and chunks); None only when there is
-    /// no such file
-    fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String>;
+    /// A file's content (its length and chunks) and the time it was saved;
+    /// None only when there is no such file
+    fn head(&self, name: &str) -> Result<Option<([u8; 32], u64)>, String>;
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
     fn put(&mut self, name: &str, from: &mut dyn Read, time: u64) -> Result<(), String>;
     fn remove(&mut self, name: &str) -> Result<(), String>;
@@ -45,10 +45,15 @@ pub trait Spaces {
     fn now(&self) -> u64;
 }
 
-/// A shared file's version as the drive carries it
-pub fn version_id(v: [u8; 32]) -> VersionId {
+/// A shared file's version as the drive carries it: its content and when it
+/// was saved, so the same bytes put back later are another version
+pub fn version_id(content: [u8; 32], time: u64) -> VersionId {
+    let mut h = blake3::Hasher::new();
+    h.update(&content);
+    h.update(&time.to_le_bytes());
+    let v = h.finalize();
     let half = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
-    VersionId { device: half(&v[..8]), seq: half(&v[8..16]) }
+    VersionId { device: half(&v.as_bytes()[..8]), seq: half(&v.as_bytes()[8..16]) }
 }
 
 // "report.pdf" -> "report (conflict).pdf", then "report (conflict 2).pdf"
@@ -94,7 +99,7 @@ fn space_err(e: String) -> StoreError {
 }
 
 fn head_of(c: &dyn SharedFiles, name: &str) -> Result<Option<VersionId>, String> {
-    Ok(c.head(name)?.map(version_id))
+    Ok(c.head(name)?.map(|(content, time)| version_id(content, time)))
 }
 
 // a call on a file still at the version it was planned on, checked in the
@@ -170,10 +175,6 @@ impl SpaceStore<'_> {
             let to = save_target(&at.path, base, &|name| head_of(c, name))?;
             c.put(&to, from, now)?;
             let made = head_of(c, &to)?.ok_or("the save is not there")?;
-            // these very bytes are there already: a save whose answer was lost
-            if to != at.path && head_of(c, &at.path)? == Some(made) {
-                return Ok(made);
-            }
             *committing = Some(made.into());
             c.commit()?;
             Ok(made)

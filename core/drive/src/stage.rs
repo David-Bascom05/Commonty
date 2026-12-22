@@ -142,13 +142,20 @@ pub enum Outcome {
     Photos(photos::Change),
 }
 
+/// The stage's own number for a stored file, given when it first meets it.
+/// Names, conflict copies' too, and versions point to it; equal bytes and
+/// equal names never make two files one
+type FileNo = u64;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Local {
-    // its bytes (None: as stored) and the stored file whose identity and
-    // version it carries
-    File { stage: Option<StageId>, origin: Option<(Spot, Option<VersionId>)> },
+    // its bytes (None: as stored), the stored file whose identity it
+    // carries, the version of it the bytes were made on, and whether the
+    // person moved it here
+    File { stage: Option<StageId>, file: Option<FileNo>, base: Option<VersionId>, moved: bool },
     Folder { origin: Option<Spot> },
-    Gone { folder: bool },
+    // the file the person saw here and removed
+    Gone { folder: bool, file: Option<FileNo> },
 }
 
 #[derive(Clone, Debug)]
@@ -164,6 +171,9 @@ struct Pending {
     // the stored file the person saw here when this place first changed:
     // what lands here replaces that version and no other
     over: Option<VersionId>,
+    // while the bytes here are still being written: the last ones that were
+    // closed here, kept until these are
+    writing: Option<Option<(StageId, Option<VersionId>)>>,
 }
 
 /// What a place holds now with its staged changes, as the platform layer
@@ -400,13 +410,24 @@ pub struct Report {
     pub questions: Vec<Question>,
 }
 
-// The staged entries, and by each stored file the entries that carry it
+/// A stored file the stage has met: where storage has it, and at which version
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Stored {
+    at: Spot,
+    version: Option<VersionId>,
+}
+
+// The staged entries, the stored files they are about, and by each file the
+// entries that carry it
 #[derive(Default)]
 struct Overlay {
     at: BTreeMap<Spot, Pending>,
-    carry: BTreeMap<Spot, BTreeSet<Spot>>,
-    // and by its version, whatever name the listing gives it now
-    versions: HashMap<(u64, u64), BTreeSet<Spot>>,
+    files: HashMap<FileNo, Stored>,
+    // the number at each stored place, and of each version
+    spots: BTreeMap<Spot, FileNo>,
+    versions: HashMap<(u64, u64), FileNo>,
+    carry: HashMap<FileNo, BTreeSet<Spot>>,
+    next: FileNo,
 }
 
 fn key(v: VersionId) -> (u64, u64) {
@@ -423,52 +444,101 @@ impl std::ops::Deref for Overlay {
 impl Overlay {
     fn insert(&mut self, s: Spot, p: Pending) {
         self.remove(&s);
-        if let Local::File { origin: Some((o, v)), .. } = &p.local {
-            self.carry.entry(o.clone()).or_default().insert(s.clone());
-            if let Some(v) = v {
-                self.versions.entry(key(*v)).or_default().insert(s.clone());
-            }
+        if let Local::File { file: Some(n), .. } = &p.local {
+            self.carry.entry(*n).or_default().insert(s.clone());
         }
         self.at.insert(s, p);
     }
     fn remove(&mut self, s: &Spot) {
-        if let Some(Pending { local: Local::File { origin: Some((o, v)), .. }, .. }) = self.at.remove(s) {
-            if let Some(c) = v.and_then(|v| self.versions.get_mut(&key(v))) {
+        if let Some(Pending { local: Local::File { file: Some(n), .. }, .. }) = self.at.remove(s) {
+            if let Some(c) = self.carry.get_mut(&n) {
                 c.remove(s);
                 if c.is_empty() {
-                    v.map(|v| self.versions.remove(&key(v)));
-                }
-            }
-            if let Some(c) = self.carry.get_mut(&o) {
-                c.remove(s);
-                if c.is_empty() {
-                    self.carry.remove(&o);
+                    self.carry.remove(&n);
                 }
             }
         }
     }
-    // an entry's marks; its origin only through `carries`
+    // an entry's marks; what it is only through `set`
     fn get_mut(&mut self, s: &Spot) -> Option<&mut Pending> {
         self.at.get_mut(s)
     }
-    // whether a version is carried somewhere from a name other than `s`
+    fn set(&mut self, s: &Spot, f: impl FnOnce(&mut Local)) {
+        let Some(mut e) = self.at.get(s).cloned() else { return };
+        f(&mut e.local);
+        self.insert(s.clone(), e);
+    }
+
+    // the number of the file stored at `s` at version `v`, given one now if
+    // it has none
+    fn meet(&mut self, s: &Spot, v: Option<VersionId>) -> FileNo {
+        let known = match v {
+            Some(v) => self.versions.get(&key(v)).copied(),
+            None => self.spots.get(s).copied().filter(|n| self.files[n].version.is_none()),
+        };
+        if let Some(n) = known {
+            self.stored(n, s.clone(), v);
+            return n;
+        }
+        self.next += 1;
+        self.stored(self.next, s.clone(), v);
+        self.next
+    }
+    // where storage has file `n` now
+    fn stored(&mut self, n: FileNo, at: Spot, version: Option<VersionId>) {
+        self.unstored(n);
+        self.spots.insert(at.clone(), n);
+        if let Some(v) = version {
+            self.versions.insert(key(v), n);
+        }
+        self.files.insert(n, Stored { at, version });
+    }
+    fn unstored(&mut self, n: FileNo) {
+        let Some(f) = self.files.remove(&n) else { return };
+        if self.spots.get(&f.at) == Some(&n) {
+            self.spots.remove(&f.at);
+        }
+        if let Some(v) = f.version.filter(|v| self.versions.get(&key(*v)) == Some(&n)) {
+            self.versions.remove(&key(v));
+        }
+    }
+    // files nothing staged is about any more
+    fn let_go(&mut self) {
+        let used: HashSet<FileNo> = self.at.values().filter_map(|p| match p.local {
+            Local::File { file, .. } | Local::Gone { file, .. } => file,
+            Local::Folder { .. } => None,
+        }).collect();
+        let free: Vec<FileNo> = self.files.keys().copied().filter(|n| !used.contains(n)).collect();
+        for n in free {
+            self.unstored(n);
+        }
+    }
+
+    // the file stored at a place, or the one written there where it was
+    fn file_at(&self, s: &Spot) -> Option<FileNo> {
+        match self.at.get(s).map(|e| &e.local) {
+            Some(Local::File { file: Some(n), moved: false, .. }) => Some(*n),
+            _ => self.spots.get(s).copied(),
+        }
+    }
+    // whether a version is carried somewhere, and stored under another name
     fn carried_from(&self, s: &Spot, v: VersionId) -> bool {
-        let other = |x: &Spot| matches!(self.at.get(x).map(|e| &e.local), Some(Local::File { origin: Some((o, _)), .. }) if o != s);
-        self.versions.get(&key(v)).is_some_and(|c| c.iter().any(other))
+        self.versions.get(&key(v)).is_some_and(|n| self.files[n].at != *s && self.carry.contains_key(n))
     }
     // whether any entry carries a stored file inside a folder
     fn carried_inside(&self, dir: &Spot) -> bool {
         let from = Spot { root: dir.root.clone(), path: format!("{}/", dir.path) };
-        self.carry.range((Bound::Included(from), Bound::Unbounded)).next().is_some_and(|(k, _)| k.inside(dir))
+        self.spots.range((Bound::Included(from), Bound::Unbounded)).take_while(|(k, _)| k.inside(dir)).any(|(_, n)| self.carry.contains_key(n))
     }
+    // the entries that carry the file stored at `o`
     fn carriers(&self, o: &Spot) -> Vec<Spot> {
-        self.carry.get(o).into_iter().flatten().cloned().collect()
+        self.file_at(o).and_then(|n| self.carry.get(&n)).into_iter().flatten().cloned().collect()
     }
-    fn carries(&mut self, s: &Spot, to: Option<(Spot, Option<VersionId>)>) {
-        let Some(mut e) = self.at.get(s).cloned() else { return };
-        if let Local::File { origin, .. } = &mut e.local {
-            *origin = to;
-            self.insert(s.clone(), e);
+    // where an entry's file is stored, for one the person moved there
+    fn moved_from(&self, p: &Pending) -> Option<(FileNo, &Stored)> {
+        match p.local {
+            Local::File { file: Some(n), moved: true, .. } => self.files.get(&n).map(|f| (n, f)),
+            _ => None,
         }
     }
 }
@@ -482,12 +552,27 @@ pub struct Stage {
     // deleted files listed since under a name something else has here: each
     // goes by its version
     doomed: BTreeMap<VersionId, Pending>,
+    // what storage says became of a version that is not listed any more
+    became: HashMap<(u64, u64), VersionId>,
+    // each version a commit made here replaced, and with what: a file opened
+    // before its save landed still names the one before
+    mine: HashMap<(u64, u64), VersionId>,
+    // and every version whose bytes were saved from here
+    made: HashSet<(u64, u64)>,
     // a batch was taken and not finished
     out: bool,
     pub guard: Guard,
     // files open for writing now: never committed half written
     held: HashMap<Spot, u32>,
     seq: u64,
+}
+
+// a file the person puts somewhere else
+fn moved(mut l: Local) -> Local {
+    if let Local::File { moved, file: Some(_), .. } = &mut l {
+        *moved = true;
+    }
+    l
 }
 
 fn parent_path(s: &Spot) -> &str {
@@ -561,7 +646,6 @@ impl Stage {
     pub fn new() -> Stage {
         Stage::default()
     }
-
     /// Whether anything waits to commit
     pub fn is_empty(&self) -> bool {
         self.overlay.is_empty() && self.restores.is_empty() && self.unsure.is_empty() && self.doomed.is_empty()
@@ -574,7 +658,7 @@ impl Stage {
     }
     /// Deletions staged and not yet committed
     pub fn deletions(&self) -> usize {
-        self.overlay.values().filter(|p| matches!(p.local, Local::Gone { folder: false })).count()
+        self.overlay.values().filter(|p| matches!(p.local, Local::Gone { folder: false, .. })).count()
     }
     /// Every place a staged change waits on (a file being committed reads
     /// from its staging)
@@ -592,7 +676,8 @@ impl Stage {
         let files: HashSet<Spot> = files.into_keys().cloned().collect();
         let folders: HashSet<Spot> = folders.into_keys().cloned().collect();
         let keep = |s: &Spot, e: &Pending| match &e.local {
-            Local::File { stage: None, origin: Some((o, _)) } => o != s,
+            // as stored: nothing but a place it is kept at
+            Local::File { stage: None, .. } => self.overlay.moved_from(e).is_some_and(|(_, f)| f.at != *s),
             Local::Folder { .. } => {
                 let there = stored_as(tree, s, Kind::File);
                 self.live_inside(s) && stored_as(tree, s, Kind::Folder).is_none() || folders.contains(s) || files.contains(s) || there.is_some_and(|n| n.version == e.over) || there.is_none() && stored_as(tree, s, Kind::Folder).is_none()
@@ -604,62 +689,157 @@ impl Stage {
         for s in &done {
             self.overlay.remove(s);
         }
+        self.overlay.let_go();
     }
 
-    // The version a change is on may be listed under another name now: a
-    // conflict copy gets the plain name as the file beside it leaves, and a
-    // file becomes the copy as another device's save of its name arrives.
-    // What is staged on it follows it
-    fn follow_names(&mut self, tree: &Tree) {
-        let lost = |s: &Spot, v: Option<VersionId>| s.root == Root::Own && v.is_some() && stored_as(tree, s, Kind::File).and_then(|n| n.version) != v;
-        let mut want: BTreeSet<(VersionId, Spot)> = self.overlay.iter().filter(|(s, e)| matches!(e.local, Local::Gone { .. }) && lost(s, e.over)).filter_map(|(s, e)| Some((e.over?, s.clone()))).collect();
-        for e in self.overlay.values() {
-            if let Local::File { origin: Some((o, Some(v))), .. } = &e.local {
-                if lost(o, Some(*v)) {
-                    want.insert((*v, o.clone()));
+    /// The versions the stage holds. With each new listing the platform
+    /// layer asks storage what became of them (`tell`), before it is
+    /// handed in (`listed`)
+    pub fn versions(&self) -> Vec<VersionId> {
+        self.overlay.files.values().filter_map(|f| f.version).collect()
+    }
+
+    /// What became of a version: the one it is now, renamed or saved over
+    /// since. Not told (deleted, or storage cannot say): the file is gone,
+    /// and what is listed in its place is another
+    pub fn tell(&mut self, was: VersionId, now: VersionId) {
+        self.became.insert(key(was), now);
+    }
+
+    // Each file the stage holds, found in a new listing by its version, or
+    // by what became of it: never by its name or its bytes
+    fn find_files(&mut self, tree: &Tree) {
+        let lost: Vec<FileNo> = self
+            .overlay
+            .files
+            .iter()
+            .filter(|(_, f)| stored_as(tree, &f.at, Kind::File).and_then(|n| n.version) != f.version)
+            .map(|(n, _)| *n)
+            .collect();
+        if !lost.is_empty() {
+            let want: HashSet<(u64, u64)> = lost.iter().filter_map(|n| self.overlay.files[n].version).flat_map(|v| [Some(key(v)), self.became.get(&key(v)).map(|w| key(*w))]).flatten().collect();
+            let listed: HashMap<(u64, u64), Spot> = tree.nodes().filter_map(|n| Some((key(n.version.filter(|v| want.contains(&key(*v)))?), spot_of(n)?))).collect();
+            for n in lost {
+                let was = self.overlay.files[&n].clone();
+                let Some(v) = was.version else {
+                    // never had a version to go by: whatever is at the name
+                    if stored_as(tree, &was.at, Kind::File).is_none() {
+                        self.file_gone(n);
+                    }
+                    continue;
+                };
+                if let Some(at) = listed.get(&key(v)) {
+                    self.file_moved(n, &was, at.clone(), Some(v));
+                } else if let Some((w, at)) = self.became.get(&key(v)).and_then(|w| Some((*w, listed.get(&key(*w))?))) {
+                    self.file_moved(n, &was, at.clone(), Some(w));
+                } else {
+                    self.file_gone(n);
                 }
             }
         }
-        if want.is_empty() {
+        self.became.clear();
+        self.follow_deletions();
+        self.follow_replaced(tree);
+    }
+
+    // another device renamed a file held, or saved over it
+    fn file_moved(&mut self, n: FileNo, was: &Stored, at: Spot, version: Option<VersionId>) {
+        // the version the person saw stays what was seen: what replaces or
+        // deletes a file only ever names that one, so a newer save of it,
+        // moved along or not, is never removed unseen
+        // the name it left is another file's now, that nothing here replaces
+        if at != was.at {
+            let moving = self.overlay.carry.get(&n).into_iter().flatten().any(|s| *s != was.at);
+            let replaces = |l: &Local| match l {
+                // deleting it, or saved on it: still that file
+                Local::Gone { .. } | Local::File { file: Some(_), moved: false, .. } => true,
+                // written where it was: in its place only if it did not
+                // just move away from there
+                Local::File { file: None, .. } => !moving,
+                _ => false,
+            };
+            if let Some(e) = self.overlay.get_mut(&was.at).filter(|e| e.over == was.version && e.over.is_some() && !replaces(&e.local)) {
+                e.over = None;
+            }
+        }
+        self.overlay.stored(n, at, version);
+    }
+
+    // deleted by another device, or another file where it was: what only
+    // carried it goes, new bytes are a file of their own
+    fn file_gone(&mut self, n: FileNo) {
+        let about: Vec<Spot> = self.overlay.iter().filter(|(_, e)| matches!(e.local, Local::File { file: Some(x), .. } | Local::Gone { file: Some(x), .. } if x == n)).map(|(s, _)| s.clone()).collect();
+        for s in about {
+            match self.overlay.get(&s).map(|e| &e.local) {
+                Some(Local::File { stage: None, .. } | Local::Gone { .. }) => self.overlay.remove(&s),
+                // written where it was: saved on the version they were made on
+                Some(Local::File { moved: false, .. }) => self.overlay.set(&s, |l| {
+                    if let Local::File { file, .. } = l {
+                        *file = None;
+                    }
+                }),
+                _ => self.overlay.set(&s, |l| {
+                    if let Local::File { file, base, moved, .. } = l {
+                        (*file, *base, *moved) = (None, None, false);
+                    }
+                }),
+            }
+        }
+        self.overlay.unstored(n);
+    }
+
+    // a deletion goes with the file the person removed, under whatever name
+    // it is listed now
+    fn follow_deletions(&mut self) {
+        let away: Vec<(Spot, FileNo)> = self
+            .overlay
+            .iter()
+            .filter_map(|(s, e)| match e.local {
+                Local::Gone { folder: false, file: Some(n) } if self.overlay.files.get(&n).is_some_and(|f| f.at != *s && f.version == e.over) => Some((s.clone(), n)),
+                _ => None,
+            })
+            .collect();
+        for (was, n) in away {
+            let Some(e) = self.overlay.get(&was).cloned() else { continue };
+            let (to, v) = (self.overlay.files[&n].at.clone(), e.over);
+            self.overlay.remove(&was);
+            match (self.overlay.get_mut(&to), v) {
+                (None, _) => self.overlay.insert(to, e),
+                (Some(x), Some(v)) => {
+                    // what is there takes its place should it be deleted where it went
+                    x.over.get_or_insert(v);
+                    self.doomed.insert(v, e);
+                }
+                (Some(_), None) => {}
+            }
+        }
+    }
+
+    // a version the person deleted or replaced takes another name as the
+    // file beside it goes (a conflict copy becomes the plain one): it still
+    // goes, by its version
+    fn follow_replaced(&mut self, tree: &Tree) {
+        let away: Vec<(Spot, VersionId)> = self
+            .overlay
+            .iter()
+            .filter_map(|(s, e)| match e.local {
+                Local::Gone { folder: false, .. } => e.over.filter(|v| stored_as(tree, s, Kind::File).and_then(|n| n.version) != Some(*v)).map(|v| (s.clone(), v)),
+                _ => None,
+            })
+            // not one they moved: that goes where they put it
+            .filter(|(_, v)| !self.overlay.versions.get(&key(*v)).is_some_and(|n| self.overlay.carry.contains_key(n)))
+            .collect();
+        if away.is_empty() {
             return;
         }
-        let versions: BTreeSet<VersionId> = want.iter().map(|x| x.0).collect();
-        let now: BTreeMap<VersionId, Spot> = tree.nodes().filter(|n| matches!(n.home, Home::Own(_))).filter_map(|n| Some((n.version.filter(|v| versions.contains(v))?, spot_of(n)?))).collect();
-        for (v, was) in want {
-            let Some(to) = now.get(&v) else { continue };
-            // new bytes on the file itself stay: they are saved on the version
-            let moved: Vec<Spot> = self.overlay.carriers(&was).into_iter().filter(|s| *s != was).filter(|s| matches!(self.overlay.get(s).map(|e| &e.local), Some(Local::File { origin: Some((_, x)), .. }) if *x == Some(v))).collect();
-            let Some(e) = self.overlay.get(&was).filter(|e| e.over == Some(v)).cloned() else {
-                for s in &moved {
-                    self.overlay.carries(s, Some((to.clone(), Some(v))));
+        let want: BTreeSet<VersionId> = away.iter().map(|x| x.1).collect();
+        let listed: BTreeSet<VersionId> = tree.nodes().filter_map(|n| n.version.filter(|v| want.contains(v))).collect();
+        for (s, v) in away {
+            if listed.contains(&v) {
+                if let Some(e) = self.overlay.get(&s).cloned() {
+                    self.overlay.remove(&s);
+                    self.doomed.insert(v, e);
                 }
-                continue;
-            };
-            let gone = matches!(e.local, Local::Gone { .. });
-            if moved.is_empty() && !gone {
-                continue;
-            }
-            // something new is there already: it lands once this has left
-            let taken = self.overlay.contains_key(to);
-            if taken && moved.is_empty() {
-                self.overlay.remove(&was);
-                self.doomed.insert(v, e);
-                continue;
-            }
-            // it leaves the name it is listed under now; the old name is
-            // another file's, that nothing here replaces
-            for s in &moved {
-                self.overlay.carries(s, Some((to.clone(), Some(v))));
-            }
-            self.now_here(&was, None);
-            if gone {
-                self.overlay.remove(&was);
-            }
-            if !taken {
-                self.overlay.insert(to.clone(), Pending { local: Local::Gone { folder: false }, ..e });
-            } else if let Some(x) = self.overlay.get_mut(to).filter(|x| x.over.is_none()) {
-                // what is there takes its place should it be deleted where it went
-                x.over = Some(v);
             }
         }
     }
@@ -672,37 +852,15 @@ impl Stage {
         tree.nodes().filter(|n| matches!(n.home, Home::Own(_))).filter_map(|n| Some((n.version.filter(|v| self.doomed.contains_key(v))?, spot_of(n)?))).collect()
     }
 
-    // A file moved here with nothing written in it, that another device
-    // saved since: its new version moves, and shows from now on
-    fn take_newer(&mut self, tree: &Tree) {
-        let newer: Vec<(Spot, Spot, Option<VersionId>, VersionId)> = self
-            .overlay
-            .iter()
-            .filter_map(|(p, e)| match &e.local {
-                Local::File { stage: None, origin: Some((o, v)) } if o != p => {
-                    let now = stored_as(tree, o, Kind::File)?.version?;
-                    (*v != Some(now)).then(|| (p.clone(), o.clone(), *v, now))
-                }
-                _ => None,
-            })
-            .collect();
-        for (p, o, was, now) in newer {
-            self.overlay.carries(&p, Some((o.clone(), Some(now))));
-            if let Some(e) = self.overlay.get_mut(&o).filter(|e| e.over == was) {
-                e.over = Some(now);
-            }
-        }
-    }
-
     // Each stored file and folder that was renamed within its root, and
     // where to: it left its place, and one staged elsewhere carries it. New
     // bytes made on a version another device replaced since are no rename:
     // they are a file of their own, and that version stays where it is
-    fn claims(&self, tree: &Tree) -> (HashMap<&Spot, &Spot>, HashMap<&Spot, &Spot>) {
-        let vacated = |o: &Spot| match self.overlay.get(o).map(|p| &p.local) {
-            Some(Local::Gone { .. }) => true,
-            Some(Local::File { origin, .. }) => origin.as_ref().map(|x| &x.0) != Some(o),
-            Some(Local::Folder { origin }) => origin.as_ref() != Some(o),
+    fn claims<'a>(&'a self, tree: &Tree) -> (HashMap<&'a Spot, &'a Spot>, HashMap<&'a Spot, &'a Spot>) {
+        let vacated = |o: &Spot| match self.overlay.get(o) {
+            Some(Pending { local: Local::Gone { .. }, .. }) => true,
+            Some(e @ Pending { local: Local::File { .. }, .. }) => self.overlay.moved_from(e).map(|x| &x.1.at) != Some(o) && matches!(e.local, Local::File { moved: true, .. } | Local::File { file: None, .. }),
+            Some(Pending { local: Local::Folder { origin }, .. }) => origin.as_ref() != Some(o),
             None => false,
         };
         let mut files: HashMap<&Spot, &Spot> = HashMap::new();
@@ -712,10 +870,14 @@ impl Stage {
                 continue;
             }
             match &e.local {
-                Local::File { stage, origin: Some((o, v)) }
-                    if o != p && o.root == p.root && vacated(o) && stored_as(tree, o, Kind::File).is_some_and(|n| stage.is_none() || n.version == *v) =>
-                {
-                    files.entry(o).or_insert(p);
+                Local::File { stage, base, .. } => {
+                    let Some((_, f)) = self.overlay.moved_from(e) else { continue };
+                    let o = &f.at;
+                    // new bytes made on a version another device replaced
+                    // since are a file of their own: that one stays where it is
+                    if o != p && o.root == p.root && vacated(o) && stored_as(tree, o, Kind::File).is_some_and(|n| n.version == f.version && (stage.is_none() || n.version == *base)) {
+                        files.entry(o).or_insert(p);
+                    }
                 }
                 // until everything in it has moved
                 Local::Folder { origin: Some(o) }
@@ -754,11 +916,11 @@ impl Stage {
 
     // what is at a place once its file is gone: the folder of its name, if
     // there is one with something in it
-    fn after_file(&self, tree: &Tree, s: &Spot) -> Local {
+    fn after_file(&self, tree: &Tree, s: &Spot, file: Option<FileNo>) -> Local {
         if self.shows_inside(tree, s) {
             Local::Folder { origin: None }
         } else {
-            Local::Gone { folder: false }
+            Local::Gone { folder: false, file }
         }
     }
 
@@ -767,7 +929,7 @@ impl Stage {
         std::mem::take(&mut self.photos)
     }
 
-    fn current(&self, tree: &Tree, s: &Spot) -> Option<Local> {
+    fn current(&mut self, tree: &Tree, s: &Spot) -> Option<Local> {
         if let Some(p) = self.overlay.get(s) {
             return Some(p.local.clone());
         }
@@ -776,16 +938,16 @@ impl Stage {
             return self.live_inside(s).then_some(Local::Folder { origin: None });
         };
         Some(match n.kind {
-            Kind::File => Local::File { stage: None, origin: Some((s.clone(), n.version)) },
+            Kind::File => Local::File { stage: None, file: Some(self.overlay.meet(s, n.version)), base: n.version, moved: false },
             Kind::Folder => Local::Folder { origin: Some(s.clone()) },
         })
     }
 
-    // the stored file whose identity a place holds now: its own, or one
+    // whether a place holds a stored file's identity: its own, or one
     // renamed there
-    fn stored_file(&self, tree: &Tree, s: &Spot) -> Option<Spot> {
+    fn has_stored(&mut self, tree: &Tree, s: &Spot) -> Option<FileNo> {
         match self.current(tree, s)? {
-            Local::File { origin: Some((o, _)), .. } if stored(tree, &o).is_some_and(|n| n.kind == Kind::File) => Some(o),
+            Local::File { file: Some(n), .. } => Some(n),
             _ => None,
         }
     }
@@ -799,18 +961,35 @@ impl Stage {
             // nor is one that was moved from here under another name
             None => stored_as(tree, &s, Kind::File).and_then(|n| n.version).filter(|v| s.root != Root::Own || !self.overlay.carried_from(&s, *v)),
         };
-        // back on the name it left, that something else has taken since: new there
         let local = match local {
-            Local::File { stage: Some(id), origin: Some((o, v)) } if o == s && v != over => Local::File { stage: Some(id), origin: None },
+            // back where it is stored: not moved
+            Local::File { stage, file: Some(n), base, moved: true } if self.overlay.files.get(&n).is_some_and(|f| f.at == s && f.version == over) => Local::File { stage, file: Some(n), base, moved: false },
+            // back on the name it left, that something else has taken since: new there
+            Local::File { stage: Some(id), file: Some(n), base, moved: true } if self.overlay.files.get(&n).is_some_and(|f| f.at == s) && base != over => Local::File { stage: Some(id), file: None, base: None, moved: false },
+            // a deletion is of the version seen here: it goes with that file,
+            // not with one that was only moved through this place
+            Local::Gone { folder: false, .. } => Local::Gone { folder: false, file: over.and_then(|v| self.file_of(tree, &s, v)) },
             l => l,
         };
-        self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None, seq: self.seq, del: None, over });
+        self.overlay.insert(s, Pending { local, at: now, by: by.to_string(), refused: None, seq: self.seq, del: None, over, writing: None });
+    }
+
+    // the number of the file a version seen at `s` is, if it is one met or
+    // listed there still
+    fn file_of(&mut self, tree: &Tree, s: &Spot, v: VersionId) -> Option<FileNo> {
+        if let Some(n) = self.overlay.versions.get(&key(v)) {
+            return Some(*n);
+        }
+        stored_as(tree, s, Kind::File).is_some_and(|n| n.version == Some(v)).then(|| self.overlay.meet(s, Some(v)))
     }
 
     /// What a place holds with its staged changes; None: as the tree has it
     pub fn staged(&self, s: &Spot) -> Option<Staged> {
         self.overlay.get(s).map(|p| match &p.local {
-            Local::File { stage, origin } => Staged::File { stage: *stage, origin: origin.clone() },
+            Local::File { stage, file, base, moved } => {
+                let origin = file.and_then(|n| self.overlay.files.get(&n)).map(|f| if *moved { (f.at.clone(), f.version) } else { (s.clone(), *base) });
+                Staged::File { stage: *stage, origin }
+            }
             Local::Folder { .. } => Staged::Folder,
             Local::Gone { .. } => Staged::Gone,
         })
@@ -828,7 +1007,7 @@ impl Stage {
     /// Every staged file's bytes still waited on: the platform layer drops
     /// the rest
     pub fn stage_ids(&self) -> HashSet<StageId> {
-        self.staged_files().into_iter().map(|f| f.1).collect()
+        self.staged_files().into_iter().chain(self.closed_files()).map(|f| f.1).collect()
     }
 
     /// Each place with staged bytes, the bytes, and the version there they
@@ -836,17 +1015,38 @@ impl Stage {
     /// the file there was moved: with the move forgotten it is still there,
     /// and is kept beside
     pub fn staged_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)> {
-        self.overlay
-            .iter()
-            .filter_map(|(s, p)| match &p.local {
-                Local::File { stage: Some(id), origin: Some((o, v)) } if o == s => Some((s.clone(), *id, *v)),
-                Local::File { stage: Some(id), .. } => Some((s.clone(), *id, p.over.filter(|_| self.overlay.carriers(s).is_empty()))),
-                _ => None,
-            })
-            .collect()
+        self.overlay.iter().filter_map(|(s, p)| self.bytes_at(s, p).map(|(id, base)| (s.clone(), id, base))).collect()
     }
 
-    /// A file open for writing: never committed while it is
+    /// The same for the bytes that are complete: each place's last closed
+    /// ones, which a file open for writing may have written over since
+    pub fn closed_files(&self) -> Vec<(Spot, StageId, Option<VersionId>)> {
+        self.overlay.iter().filter_map(|(s, p)| self.closed(s, p).map(|(id, base)| (s.clone(), id, base))).collect()
+    }
+
+    fn bytes_at(&self, s: &Spot, p: &Pending) -> Option<(StageId, Option<VersionId>)> {
+        match &p.local {
+            Local::File { stage: Some(id), file: Some(_), base, moved: false } => Some((*id, *base)),
+            Local::File { stage: Some(id), .. } => Some((*id, p.over.filter(|_| self.overlay.carriers(s).is_empty()))),
+            _ => None,
+        }
+    }
+
+    fn writing(&mut self, s: &Spot, before: Option<Option<(StageId, Option<VersionId>)>>) {
+        if let Some(e) = self.overlay.get_mut(s) {
+            e.writing = before;
+        }
+    }
+
+    fn closed(&self, s: &Spot, p: &Pending) -> Option<(StageId, Option<VersionId>)> {
+        match p.writing {
+            Some(before) => before,
+            None => self.bytes_at(s, p),
+        }
+    }
+
+    /// A file open for writing: never committed while it is. Taken before
+    /// its new bytes are recorded
     pub fn hold(&mut self, s: &Spot) {
         *self.held.entry(s.clone()).or_default() += 1;
     }
@@ -863,8 +1063,12 @@ impl Stage {
                 self.held.remove(s);
             }
         }
+        let open = self.held.contains_key(s);
         if let Some(p) = self.overlay.get_mut(s) {
             p.at = p.at.max(now);
+            if !open {
+                p.writing = None;
+            }
         }
     }
 
@@ -913,15 +1117,18 @@ impl Stage {
             Event::Link { .. } => Err(Refused::Link),
             Event::Wrote { at: Target::Store(s), stage } => {
                 may_write(tree, &s)?;
-                let origin = match self.current(tree, &s) {
-                    Some(Local::File { origin, .. }) => origin,
-                    _ => None,
+                let (file, base, moved) = match self.current(tree, &s) {
+                    Some(Local::File { file, base, moved, .. }) => (file, base, moved),
+                    _ => (None, None, false),
                 };
-                if origin.as_ref().is_some_and(|(o, _)| *o == s) && !litter(s.name(), false) {
+                if file.is_some() && !moved && !litter(s.name(), false) {
                     self.guard.rewrote(program, now);
                 }
                 let out = if litter(s.name(), false) { Outcome::LocalOnly } else { Outcome::Staged };
-                self.put(tree, s, Local::File { stage: Some(stage), origin }, program, now);
+                // in a file open for writing they are not saved until it closes
+                let before = self.held.contains_key(&s).then(|| self.overlay.get(&s).and_then(|e| self.closed(&s, e)));
+                self.put(tree, s.clone(), Local::File { stage: Some(stage), file, base, moved }, program, now);
+                self.writing(&s, before);
                 Ok(out)
             }
             Event::Wrote { at: Target::Photo(entry), stage } => self.photos_change(Action::Rewrite { entry, stage }),
@@ -948,7 +1155,7 @@ impl Stage {
             }
             Event::Renamed { from: Target::Store(from), to: Target::Photo(_) | Target::NewPhoto(_) } => {
                 let version = match self.current(tree, &from) {
-                    Some(Local::File { origin, .. }) => origin.and_then(|o| o.1),
+                    Some(Local::File { file, .. }) => file.and_then(|n| self.overlay.files.get(&n)).and_then(|f| f.version),
                     _ => return Err(Refused::NotFound),
                 };
                 self.photos_change(Action::FromFiles { from, version })
@@ -965,17 +1172,34 @@ impl Stage {
     /// layer carries it in the open handle): if the file moved on since,
     /// the save becomes a conflict beside it, never an overwrite
     pub fn wrote_on(&mut self, tree: &Tree, s: Spot, stage: StageId, base: Option<VersionId>, program: &str, now: u64) -> Result<Outcome, Refused> {
-        let out = self.record(tree, Event::Wrote { at: Target::Store(s.clone()), stage }, program, now)?;
-        if let Some(Local::File { origin: Some((o, had)), .. }) = self.overlay.get(&s).map(|e| e.local.clone()) {
-            let here = o == s;
-            // a file moved here too: saved by another device since it was
-            // opened, that version stays where it was and this one is new
-            if here || self.overlay.get(&o).is_some_and(|e| e.over == had) {
-                self.now_here(&o, base);
-            }
-            // opened with no file there: a new one, whatever is there now
-            self.overlay.carries(&s, base.map(|b| (o, Some(b))));
+        // their own saves since they opened it are what they wrote on
+        let mut base = base;
+        for _ in 0..self.mine.len() {
+            let Some(next) = base.and_then(|b| self.mine.get(&key(b))) else { break };
+            base = Some(*next);
         }
+        // opened while it was only staged here, and saved from here since:
+        // what is there is what they saw, not another's
+        let base = base.or_else(|| stored_as(tree, &s, Kind::File).and_then(|n| n.version).filter(|v| self.made.contains(&key(*v))));
+        let out = self.record(tree, Event::Wrote { at: Target::Store(s.clone()), stage }, program, now)?;
+        let Some(Local::File { file: Some(n), base: had, moved, .. }) = self.overlay.get(&s).map(|e| e.local.clone()) else { return Ok(out) };
+        let at = self.overlay.files.get(&n).map(|f| f.at.clone());
+        // a file moved here too: saved by another device since it was
+        // opened, that version stays where it was and this one is new
+        if !moved {
+            self.now_here(&s, base);
+        } else if let Some(at) = at.filter(|at| self.overlay.get(at).is_some_and(|e| e.over == had)) {
+            self.now_here(&at, base);
+        }
+        // opened with no file there: a new one, whatever is there now
+        self.overlay.set(&s, |l| {
+            if let Local::File { file, base: b, moved, .. } = l {
+                *b = base;
+                if base.is_none() {
+                    (*file, *moved) = (None, false);
+                }
+            }
+        });
         Ok(out)
     }
 
@@ -1000,7 +1224,7 @@ impl Stage {
                 _ => vec![a.clone()],
             };
             for f in files {
-                if self.stored_file(tree, &f).is_some() {
+                if self.has_stored(tree, &f).is_some() {
                     let id = self.guard.deleted(program, now);
                     dels.push((f, id));
                 }
@@ -1010,36 +1234,52 @@ impl Stage {
             Local::Gone { .. } => return Err(Refused::NotFound),
             Local::Folder { origin } => {
                 // the deepest first, each while the folder it is in is there
-                let inside: Vec<(Spot, Local)> = self.inside(tree, &a).into_iter().rev().filter_map(|c| Some((c.clone(), self.current(tree, &c)?))).collect();
+                let all = self.inside(tree, &a);
+                let inside: Vec<(Spot, Local)> = all.into_iter().rev().filter_map(|c| Some((c.clone(), self.current(tree, &c)?))).collect();
                 let both: HashSet<Spot> = inside.iter().map(|x| &x.0).filter(|c| self.both(tree, c)).cloned().collect();
                 for (c, local) in inside {
                     if matches!(local, Local::Gone { .. }) {
                         continue;
                     }
                     let folder = matches!(local, Local::Folder { .. });
+                    let before = self.overlay.get(&c).and_then(|e| e.writing);
                     if both.contains(&c) {
                         let to = self.beside(tree, &c.moved(&a, &b), " (conflict");
-                        self.put(tree, to, local, program, now);
+                        self.put(tree, to.clone(), moved(local), program, now);
+                        self.writing(&to, before);
                         self.put(tree, c.moved(&a, &b), Local::Folder { origin: Some(c.clone()) }, program, now);
                         if !copy_only {
-                            self.put(tree, c, Local::Gone { folder: false }, program, now);
+                            let file = self.overlay.file_at(&c);
+                            self.put(tree, c, Local::Gone { folder: false, file }, program, now);
                         }
                         continue;
                     }
-                    self.put(tree, c.moved(&a, &b), local, program, now);
+                    let file = match &local {
+                        Local::File { file, .. } => *file,
+                        _ => None,
+                    };
+                    self.put(tree, c.moved(&a, &b), moved(local), program, now);
+                    self.writing(&c.moved(&a, &b), before);
                     if !copy_only {
-                        self.put(tree, c, Local::Gone { folder }, program, now);
+                        self.put(tree, c, Local::Gone { folder, file }, program, now);
                     }
                 }
                 self.put(tree, b, Local::Folder { origin }, program, now);
                 if !copy_only {
-                    self.put(tree, a, Local::Gone { folder: true }, program, now);
+                    self.put(tree, a, Local::Gone { folder: true, file: None }, program, now);
                 }
             }
             file => {
-                self.put(tree, b, file, program, now);
+                // bytes being written go on being so where the file goes
+                let before = self.overlay.get(&a).and_then(|e| e.writing);
+                let n = match &file {
+                    Local::File { file, .. } => *file,
+                    _ => None,
+                };
+                self.put(tree, b.clone(), moved(file), program, now);
+                self.writing(&b, before);
                 if !copy_only {
-                    let left = self.after_file(tree, &a);
+                    let left = self.after_file(tree, &a, n);
                     self.put(tree, a, left, program, now);
                 }
             }
@@ -1064,12 +1304,19 @@ impl Stage {
                 }
             }
         }
-        let left = if matches!(cur, Local::Folder { .. }) { Local::Gone { folder: true } } else { self.after_file(tree, &s) };
+        let left = match &cur {
+            Local::Folder { .. } => Local::Gone { folder: true, file: None },
+            _ => {
+                let file = self.has_stored(tree, &s);
+                self.after_file(tree, &s, file)
+            }
+        };
         gone.push((s.clone(), matches!(cur, Local::Folder { .. })));
         for (c, folder) in gone {
             let mut del = None;
             if !folder {
-                if let Some(o) = self.stored_file(tree, &c) {
+                if let Some(n) = self.has_stored(tree, &c) {
+                    let o = self.overlay.files[&n].at.clone();
                     let id = self.guard.deleted(program, now);
                     del = Some(id);
                     // a stored file renamed here and deleted: its deletion
@@ -1080,7 +1327,10 @@ impl Stage {
                     }
                 }
             }
-            let local = if c == s { left.clone() } else { Local::Gone { folder } };
+            let local = match c == s {
+                true => left.clone(),
+                false => Local::Gone { folder, file: if folder { None } else { self.has_stored(tree, &c) } },
+            };
             self.put(tree, c.clone(), local, program, now);
             if let Some(e) = self.overlay.get_mut(&c) {
                 e.del = del;
@@ -1173,9 +1423,9 @@ impl Stage {
         // carries (refused, or a name never uploaded): not deleted under it
         let mut kept: HashSet<&Spot> = HashSet::new();
         for (p, e) in self.overlay.iter() {
-            if let Local::File { stage: None, origin: Some((o, _)) } = &e.local {
-                if o != p && (litter(p.name(), false) || e.refused.is_some()) {
-                    kept.insert(o);
+            if let (Local::File { stage: None, .. }, Some((_, f))) = (&e.local, self.overlay.moved_from(e)) {
+                if f.at != *p && (litter(p.name(), false) || e.refused.is_some()) {
+                    kept.insert(&f.at);
                 }
             }
         }
@@ -1184,8 +1434,6 @@ impl Stage {
         let over = |p: &Spot, e: &Pending| if claims.contains_key(p) || kept.contains(p) { None } else { e.over };
         // the file the person saw there and deleted, or put something else for
         let file_goes = |p: &Spot, e: &Pending| !claims.contains_key(p) && !kept.contains(p) && stored_as(tree, p, Kind::File).is_some_and(|n| n.version == e.over);
-        // a call on a stored file holds for the version listed now
-        let now_at = |o: &Spot| stored_as(tree, o, Kind::File).and_then(|n| n.version);
         let mut out: Vec<Want> = Vec::new();
         for (p, e) in self.overlay.iter() {
             if litter(p.name(), false) || e.refused.is_some() {
@@ -1194,44 +1442,49 @@ impl Stage {
             let mut want = |op: Op, spots: Vec<Spot>, ready: bool, origin: Option<&Spot>| {
                 // a save that settles nothing is on the file a rename then moves here
                 let first = (matches!(op, Op::Put { .. }) && spots.is_empty()).then(|| p.clone());
-                let on_itself = first.is_some() || matches!((&op, &e.local), (Op::Put { .. }, Local::File { origin: Some((o, _)), .. }) if o == p);
+                let on_itself = first.is_some() || matches!((&op, &e.local), (Op::Put { .. }, Local::File { file: Some(_), moved: false, .. }));
                 out.push(Want { op, spots, by: e.by.clone(), ready, origin: origin.cloned(), first, on_itself });
             };
             let settled = ready(e) && !self.held.contains_key(p);
+            let from = self.overlay.moved_from(e).map(|x| x.1);
             match &e.local {
-                Local::File { stage, origin: Some((o, v)) } if o == p => {
+                Local::File { stage, file: Some(_), base, moved: false } => {
                     if let Some(stage) = stage {
-                        want(Op::Put { at: p.clone(), base: *v, stage: *stage }, vec![p.clone()], settled, None);
+                        want(Op::Put { at: p.clone(), base: *base, stage: *stage }, vec![p.clone()], settled, None);
                     }
                 }
-                Local::File { stage, origin: Some((o, v)) } if claims.get(o) == Some(&p) => {
+                Local::File { stage, base, .. } if from.is_some_and(|f| claims.get(&f.at) == Some(&p)) => {
+                    let f = from.expect("claimed");
+                    let o = &f.at;
                     // the place it left settles with it, unless something
                     // new is there: that commits on its own, after it
                     let mut spots = vec![p.clone()];
                     if matches!(self.overlay.get(o).map(|x| &x.local), Some(Local::Gone { .. })) {
                         spots.push(o.clone());
                     }
-                    let rename = Op::Rename { from: o.clone(), to: p.clone(), over: over(p, e), base: now_at(o) };
+                    let rename = Op::Rename { from: o.clone(), to: p.clone(), over: over(p, e), base: f.version };
                     want(rename, spots, settled, None);
                     if let Some(stage) = stage {
-                        let put = Op::Put { at: o.clone(), base: *v, stage: *stage };
+                        let put = Op::Put { at: o.clone(), base: *base, stage: *stage };
                         want(put, vec![], settled, None);
                     }
                 }
-                Local::File { stage, origin: Some((o, _)) } => {
+                Local::File { stage, .. } if from.is_some() => {
+                    let f = from.expect("moved");
+                    let o = &f.at;
                     // half of a move into another root waits as its deletion does
                     let moving = self.overlay.get(o).is_some_and(|x| matches!(x.local, Local::Gone { .. }));
                     let settled = settled && (!moving || gone_ready(e));
                     let op = match stage {
                         Some(stage) => Op::Put { at: p.clone(), base: over(p, e), stage: *stage },
-                        None => Op::Copy { from: o.clone(), to: p.clone(), over: over(p, e), base: now_at(o) },
+                        None => Op::Copy { from: o.clone(), to: p.clone(), over: over(p, e), base: f.version },
                     };
                     want(op, vec![p.clone()], settled, Some(o));
                 }
-                Local::File { stage: Some(stage), origin: None } => {
+                Local::File { stage: Some(stage), .. } => {
                     want(Op::Put { at: p.clone(), base: over(p, e), stage: *stage }, vec![p.clone()], settled, None);
                 }
-                Local::File { stage: None, origin: None } => {}
+                Local::File { stage: None, .. } => {}
                 Local::Folder { .. } => {
                     // another device's file has the name: the folder shows by
                     // what is in it
@@ -1330,7 +1583,7 @@ impl Stage {
             let mut settled = ready(e);
             spots.extend(self.staged_inside(p).filter_map(|(k, x)| match &x.local {
                 // moved with it: not one written here, or gone from it meanwhile
-                Local::File { stage: None, origin: Some((f, _)) } if f.inside(o) && *k == f.moved(o, p) && stored_as(tree, f, Kind::File).is_some() => Some(k.clone()),
+                Local::File { stage: None, .. } if self.overlay.moved_from(x).is_some_and(|(_, f)| f.at.inside(o) && *k == f.at.moved(o, p) && stored_as(tree, &f.at, Kind::File).is_some()) => Some(k.clone()),
                 Local::Folder { origin: Some(f) } if f.inside(o) && *k == f.moved(o, p) => Some(k.clone()),
                 _ => None,
             }));
@@ -1385,9 +1638,8 @@ impl Stage {
     }
 
     fn settle_on(&mut self, tree: &Tree) {
-        self.follow_names(tree);
+        self.find_files(tree);
         self.drop_settled(tree);
-        self.take_newer(tree);
     }
 
     /// The settled changes' calls taken to make, so the platform layer can
@@ -1414,10 +1666,7 @@ impl Stage {
                 Op::Delete { at, .. } => Some(at),
                 Op::Copy { from, .. } => Some(from),
                 // new bytes for one moved out of another root
-                Op::Put { at, .. } => match self.overlay.get(at).map(|e| &e.local) {
-                    Some(Local::File { origin: Some((o, _)), .. }) if o.root != at.root => Some(o),
-                    _ => None,
-                },
+                Op::Put { at, .. } => self.overlay.get(at).and_then(|e| self.overlay.moved_from(e)).map(|(_, f)| &f.at).filter(|o| o.root != at.root),
                 Op::Rename { from, .. } if p.aside => Some(from),
                 _ => None,
             };
@@ -1484,6 +1733,21 @@ impl Stage {
                 continue;
             }
             let t = &batch.todo[i];
+            // a file saved before its rename: the bytes are stored under the
+            // new name once the rename is not found to have failed. Where
+            // the file was gone by then they stay staged, a file of their own
+            if let (Op::Rename { from, .. }, Some(j)) = (&op, t.call.saved) {
+                let saved = &batch.todo[j];
+                if let (Op::Put { stage, .. }, Some(Ok(_)), false) = (&saved.call.op, &saved.done, matches!(t.done, Some(Err(StoreError::Missing(_))))) {
+                    self.stored_bytes(from, *stage);
+                }
+            }
+            // (with no such rename in the batch, at once)
+            if let (Op::Put { at, stage, .. }, Some(Ok(_))) = (&op, &t.done) {
+                if t.call.spots.is_empty() && !batch.todo.iter().any(|x| x.call.saved == Some(i)) {
+                    self.stored_bytes(at, *stage);
+                }
+            }
             match t.done.as_ref().expect("answered") {
                 Ok(made) => self.landed(t, &op, made, now),
                 Err(StoreError::Later(_) | StoreError::Changed(_) | StoreError::Unsure(..)) => {}
@@ -1500,6 +1764,18 @@ impl Stage {
                 }
                 Err(StoreError::Missing(_)) => self.missing(t, &op),
             }
+        }
+    }
+
+    // the entries carrying the file at `at` need not save these bytes again
+    fn stored_bytes(&mut self, at: &Spot, stage: StageId) {
+        let carried: Vec<Spot> = self.overlay.iter().filter(|(s, e)| *s != at && matches!(e.local, Local::File { stage: Some(x), .. } if x == stage)).map(|(s, _)| s.clone()).collect();
+        for s in carried {
+            self.overlay.set(&s, |l| {
+                if let Local::File { stage, .. } = l {
+                    *stage = None;
+                }
+            });
         }
     }
 
@@ -1541,15 +1817,14 @@ impl Stage {
     }
 
     fn landed(&mut self, t: &Todo, op: &Op, made: &Made, now: u64) {
+        // a rename's version may carry another device's bytes: only a save's
+        if let (Op::Put { .. }, Some(v)) = (op, made.version) {
+            self.made.insert(key(v));
+        }
         match (op, made.version) {
-            (Op::Put { at, base, stage }, Some(v)) => {
-                // saved on the file it renames next: those bytes are stored
-                for s in self.overlay.carriers(at) {
-                    if let Some(Pending { local: Local::File { stage: x, .. }, .. }) = self.overlay.get_mut(&s) {
-                        if s != *at && *x == Some(*stage) {
-                            *x = None;
-                        }
-                    }
+            (Op::Put { at, base, .. }, Some(v)) => {
+                if let Some(b) = base {
+                    self.mine.insert(key(*b), v);
                 }
                 if t.call.on_itself {
                     self.follow(at, *base, at, v);
@@ -1563,7 +1838,8 @@ impl Stage {
                     let carried = self.overlay.carriers(to).first().and_then(|c| self.overlay.get(c));
                     let (at, by) = carried.map_or((now, t.call.by.clone()), |e| (e.at, e.by.clone()));
                     self.seq += 1;
-                    self.overlay.insert(to.clone(), Pending { local: Local::Gone { folder: false }, at, by, refused: None, seq: self.seq, del: None, over: Some(v) });
+                    let file = self.overlay.file_at(to);
+                    self.overlay.insert(to.clone(), Pending { local: Local::Gone { folder: false, file }, at, by, refused: None, seq: self.seq, del: None, over: Some(v), writing: None });
                 } else {
                     self.now_here(to, Some(v));
                 }
@@ -1613,7 +1889,11 @@ impl Stage {
             Op::Rename { from, .. } | Op::Copy { from, .. } => {
                 for s in self.overlay.carriers(from) {
                     match self.overlay.get(&s).map(|e| &e.local) {
-                        Some(Local::File { stage: Some(_), .. }) => self.overlay.carries(&s, None),
+                        Some(Local::File { stage: Some(_), .. }) => self.overlay.set(&s, |l| {
+                            if let Local::File { file, base, moved, .. } = l {
+                                (*file, *base, *moved) = (None, None, false);
+                            }
+                        }),
                         _ => self.overlay.remove(&s),
                     }
                 }
@@ -1641,25 +1921,40 @@ impl Stage {
         }
     }
 
-    // what carries the stored file `from` carries it at `to` now: on version
-    // `now` if it was on `was`, else still on the older one it has
+    // the stored file `from` is at `to` now, at version `now`: what was made
+    // on version `was` of it goes on from that one
     fn follow(&mut self, from: &Spot, was: Option<VersionId>, to: &Spot, now: VersionId) {
-        for s in self.overlay.carriers(from) {
-            let v = match self.overlay.get(&s).map(|e| &e.local) {
-                // only its place is carried: whatever version was moved
-                Some(Local::File { stage: None, .. }) => Some(now),
-                Some(Local::File { origin: Some((_, v)), .. }) if *v == was && was.is_some() => Some(now),
-                Some(Local::File { origin: Some((_, v)), .. }) => *v,
-                _ => continue,
-            };
-            self.overlay.carries(&s, Some((to.clone(), v)));
+        if let Some(b) = was {
+            self.mine.insert(key(b), now);
+        }
+        let Some(n) = self.overlay.file_at(from) else { return };
+        let mut about = self.overlay.carriers(from);
+        about.push(from.clone());
+        self.overlay.stored(n, to.clone(), Some(now));
+        for s in about {
+            let away = s != *to;
+            self.overlay.set(&s, |l| {
+                if let Local::File { file: Some(f), base, moved, .. } = l {
+                    if *f == n {
+                        // put back while it was on its way: it has to come back
+                        *moved = away;
+                        if *base == was && was.is_some() {
+                            *base = Some(now);
+                        }
+                    }
+                }
+            });
         }
     }
 
     // what storage holds at a place after a call made here
     fn now_here(&mut self, s: &Spot, v: Option<VersionId>) {
-        if let Some(e) = self.overlay.get_mut(s) {
-            e.over = v;
+        let Some(e) = self.overlay.get_mut(s) else { return };
+        e.over = v;
+        // a deletion is of the file that version is
+        if matches!(e.local, Local::Gone { folder: false, .. }) {
+            let n = v.map(|v| self.overlay.meet(s, Some(v)));
+            self.overlay.set(s, |l| *l = Local::Gone { folder: false, file: n });
         }
     }
 
@@ -1694,7 +1989,7 @@ impl Stage {
         let moved: Vec<Spot> = self
             .overlay
             .iter()
-            .filter(|(_, p)| p.by == program && matches!(&p.local, Local::File { origin: Some((o, _)), .. } if back.contains(o)))
+            .filter(|(_, p)| p.by == program && self.overlay.moved_from(p).is_some_and(|(_, f)| back.contains(&f.at)))
             .map(|(s, _)| s.clone())
             .collect();
         for s in moved {

@@ -780,8 +780,8 @@ fn threat_a_save_in_a_space_survives_a_quit() {
     struct Mem(Mutex<(Names, Option<&'static str>)>);
     struct Files<'a>(&'a mut Names);
     impl SharedFiles for Files<'_> {
-        fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
-            Ok(self.0.get(name).map(|b| *blake3::hash(b).as_bytes()))
+        fn head(&self, name: &str) -> Result<Option<([u8; 32], u64)>, String> {
+            Ok(self.0.get(name).map(|b| (*blake3::hash(b).as_bytes(), 0)))
         }
         fn get(&self, name: &str) -> Result<Vec<u8>, String> {
             self.0.get(name).cloned().ok_or_else(|| "none".into())
@@ -1090,7 +1090,7 @@ impl World {
             }
             spaces.spaces.push(Space { record: ACME.into(), name: "Acme".into(), rung, files_hidden: false, files: l.files, folders: l.folders });
         }
-        let old = self.fs.swap(snapshot_with(&self.c, true, &spaces));
+        let old = self.fs.swap(snapshot_with(&self.c, true, &spaces, &[]));
         invalidations(&self.fs, &old.tree, &self.fs.snap().tree)
     }
 }

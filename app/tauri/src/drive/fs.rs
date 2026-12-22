@@ -43,6 +43,8 @@ pub(crate) struct Snap {
     pub unlocked: bool,
     /// each space file's reader, while unlocked (its keys go at the lock)
     pub shared: HashMap<Spot, Arc<dyn Chunked>>,
+    /// what became of versions the stage held when this was read
+    pub became: Vec<(VersionId, VersionId)>,
 }
 
 /// What the app is told (the page shows it when it is ready to)
@@ -373,7 +375,11 @@ impl Fs {
         // a new listing: what is staged follows it (not at the lock, which
         // keeps the one there was)
         if !Arc::ptr_eq(&old.tree, &tree) {
-            lock(&self.stage).listed(&tree, self.backend.now());
+            let mut stage = lock(&self.stage);
+            for (was, now) in &self.snap().became {
+                stage.tell(*was, *now);
+            }
+            stage.listed(&tree, self.backend.now());
         }
         self.unlocked.notify_all();
         old
@@ -687,12 +693,16 @@ impl Fs {
         {
             let mut stage = lock(&self.stage);
             let now = self.backend.now();
-            match base {
+            // held first: what was closed here before stays kept meanwhile
+            stage.hold(&spot);
+            let wrote = match base {
                 Some(base) => stage.wrote_on(&snap.tree, spot.clone(), s.id, base, &h.program, now),
                 None => stage.record(&snap.tree, Event::Wrote { at: Target::Store(spot.clone()), stage: s.id }, &h.program, now),
+            };
+            if let Err(e) = wrote {
+                stage.unhold(&spot, now);
+                return Err(errno(e));
             }
-            .map_err(errno)?;
-            stage.hold(&spot);
         }
         s.writing(true);
         h.wrote.store(true, Ordering::SeqCst);
