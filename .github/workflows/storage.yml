@@ -63,8 +63,9 @@ jobs:
       # Feedback can be reviewed while final implementation checks are pending.
       # A manually requested readiness check must expose that incompleteness
       # as failure, not turn a green feedback run into a protection claim.
+      # The merge queue's dispatches (with a base) are not that request.
       - name: Require complete coverage for requested readiness validation
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.base == ''
         run: python3 .github/storage/coverage.py --require-complete
 
   # skipped only in a queue run that does not touch storage: a push to
