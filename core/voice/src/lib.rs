@@ -8,6 +8,7 @@ pub mod audio;
 pub mod claims;
 pub mod cleanup;
 pub mod commands;
+pub mod dictate;
 pub mod history;
 pub mod library;
 pub mod meeting;
