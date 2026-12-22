@@ -2,7 +2,7 @@
 // one program, never on a box:
 //   privnet relay <listen> <url> <cert.der>              a relay that serves anyone
 //   privnet issue <feed.sock> <dir>                      the records' sources, told to a box
-//   privnet tell-early <feed.sock>                       a chain no log will count, told every 2 s
+//   privnet tell-early <feed.sock>                       a log page past any log, told every 2 s
 //   privnet box <seed> <attach.sock> <feed.sock> <relay-url> <cert.der>
 //   privnet device <seed> <relay-url> <cert.der> <out> [claim]
 //   privnet forward <seed> <relay-url> <cert.der> <listen> <name> <port>
@@ -187,15 +187,20 @@ impl Controller {
 
 // The records' sources: the users Worker's logic, members' devices, the
 // controller. Tells box1's feed socket everything, then each change.
-// An account chain valid by its own keys for an account no log will ever
-// count, told to a box again and again: early for good
+// A page of a users log far past any log a box holds, told to a box again
+// and again: early for good, and too early to check, so not held (the box
+// asks for everything again)
 fn run_tell_early(sock: &str) {
-    let keys = Keys::from_master([201; 32]);
-    let mut chain = Account::new(keys.owner());
-    let device = Member { id: 1, name: "laptop".into(), sign: public(&seed_key("99")), seal: [5; 32] };
-    chain.append(keys.signer(), 1, keys.recovery_public(), vec![device], &GenKeys::from_secret([201; 32], &[2; 32]), None, &[]).expect("a chain");
-    let rec = kept::chain_record(&chain);
-    println!("telling an early chain");
+    let fleet = public(&SigningKey::from_bytes(&FLEET));
+    let admins = signers().admins;
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = now();
+    let u = Users::new(Box::new(local.clone()), fleet, admins);
+    let act = names_act(&u, fleet, Action::Invite(public(&people()[0].account())));
+    let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act)).unwrap();
+    u.submit(vec![u.admin_signed(&act, sig.to_pem(ssh_key::LineEnding::LF).unwrap())], json!({})).unwrap();
+    let rec = Rec::Log { from: 1_000_000, records: u.records() }.encode();
+    println!("telling an early log page");
     loop {
         commonty_feed::local::tell_records(std::path::Path::new(sock), std::slice::from_ref(&rec));
         std::thread::sleep(Duration::from_secs(2));
