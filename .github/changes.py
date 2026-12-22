@@ -104,11 +104,11 @@ JOBS = {
 
 # Notes, never read by the app's builds or tests: no app job for them
 DOCS = ["*.md"]
-# The VM tests (vm.yml) read the whole flake: every file but the notes, the
-# Lean proofs and the other workflows' own files; vm.yml and what every job
-# reads are theirs too
-VM_UNREAD = DOCS + ["docs", "proofs", ".github"]
-VM_READ = SHARED + [".github/workflows/vm.yml", ".github/tests/test_workflows.py"]
+# The VM tests (vm.yml) read the whole flake: every file but the notes and the
+# Lean proofs. A change to anything under .github runs every one of them: the
+# workflows and scripts decide what runs (.github/vm-plan.py)
+VM_UNREAD = DOCS + ["docs", "proofs"]
+VM_READ = SHARED + [".github"]
 APP_JOBS = ("app", "android", "packaging")
 
 # Windows and the Macs ("platforms") run the app's cargo tests only; the walk

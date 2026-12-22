@@ -723,8 +723,8 @@ runner for nothing.
   pull request that changes the packaging does. Tags and dispatches run
   everything too.
 - Proven trees are per job: each passing job of a run on main or on a queue
-  branch leaves a `proven-app-<tree>-<job>` artifact (`linux`, `walk`,
-  `platforms`, `android`; `.github/proven.py` checks the run behind it).
+  branch runs a step `proven <job>` in `app-required` (`linux`, `walk`,
+  `platforms`, `android`; `.github/proven.py` reads it from GitHub).
   Main's run of a tree proven for a job builds that job's tests without
   running them (cache mode), except the Macs, which main skips on a tree
   proven for `platforms` (Macs are the scarce machines, below); other runs
@@ -1070,24 +1070,19 @@ How it works:
   caught.
 - Main moved by anything but the queue: every combination is built again on
   it.
-- A tree already proven is not tested again (`.github/proven.py`): a
-  `proven-app-<tree>-<job>` artifact counts only from a successful run of
-  `app.yml` on main, or on a queue branch dispatched by the queue (GitHub
-  Actions' own token), whose commit is that very tree. An artifact of that
-  name from any other workflow, branch, dispatcher, failed run or tree
-  proves nothing. A pull request's own runs prove nothing either: they test
-  a merge GitHub made, not a commit, and can change `app.yml`.
-- The VM tests the same way (`proven-vm-<tree>-vm`, from `vm.yml`'s own
-  successful run on main or the queue's dispatch of that very tree, written
-  by `vm-required` when every VM test passed). Main's push run of a tree the
-  queue proved runs the list and the Windows tests but not the VM matrix,
-  and its `vm-required` passes on the proof, which is what the release gate
-  reads. Only main passes on a proof (`.github/tests/test_vm_proof.py`); a
-  merge the queue did not test has none, and main runs every VM test. A
-  queue run whose change no VM test reads (`changes.py`, `vm`) proves its
-  tree only when the main it was built on was proven: its VM tests are
-  those of that main. Storage is not proven this way yet: its one job takes
-  about 20 minutes and keeps main's Rust cache current.
+- A tree already proven is not tested again (`.github/proven.py`), on
+  GitHub's own record alone, never an artifact (any job can upload one of
+  any name): the tree is one main had (first-parent history), a successful
+  run of that workflow of that tree was main's own (head on the same history)
+  or the queue's dispatch, and its gate job ran the step `proven <job>`. A
+  pull request's own runs prove nothing: they test a merge GitHub made.
+- The VM tests the same way (`proven vm`, written by `vm-required`). Main's
+  push run of a tree the queue proved runs the list and the Windows tests but
+  no VM test, and its `vm-required` passes on the proof, which is what the
+  release gate reads. A queue run whose change no VM test reads proves its
+  tree only when the main it was built on was proven. Storage is not proven
+  this way yet: its one job takes about 20 minutes and keeps main's Rust
+  cache current.
 - After merging, main's runs: merges by GitHub's own token start no push
   runs, so the driver dispatches the gated workflows on main once, measured
   from the main before. Their trees are proven, so app only builds its tests
@@ -1183,9 +1178,13 @@ What the queue checks, so that nothing but its own runs passes a tree:
   repository) before it counts, and the gate check bound to that run's
   suite. Forged `queue-runs` records, runs dispatched by hand or by another
   workflow with another base, and runs found on the branch are ignored.
-- Proofs (`.github/proven.py`): only from a successful `app.yml` run on main
-  or on a queue branch dispatched by GitHub Actions' own token, whose commit
-  is that tree. An artifact of the name from any other run proves nothing.
+- A failed gate run of a combination decides, named in `queue-runs` or not,
+  and so does a failed job of an earlier attempt. Otherwise another pull
+  request's workflow (same repository, write permissions) could start the
+  gates again on the combination in front, rewrite the record and have a
+  later pass hide the failure.
+- Proofs (`.github/proven.py`): as above; a run of a commit main never was,
+  by a tag named `main` or in a merged branch, proves nothing.
 - The merge: main with the head, and then main itself, must be the tested
   tree; otherwise nothing merges, or the queue stops at `queue/stop`.
 
@@ -1222,6 +1221,15 @@ runners, one job a test, and pass or fail like any check
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
 
+A queue run leaves a test out only when main's nightly run (22:23 UTC, every
+test, list signed) passed that very derivation in the last 36 hours, box
+containers too: the runner's kernel, KVM and ZFS are GitHub's, printed, and
+the next nightly's to test (`.github/vm-plan.py`). Any doubt or error runs.
+Who could have a test left out, and what stops each: another branch, event or
+workflow (GitHub's run data, the signature's signer, ref and trigger); a
+merged branch's commit (first parents); a forged list (signed where no code of
+ours runs); a re-run until green (attempt 1); a change to `.github` (all run);
+a change faking its `drvPath` (as editing its test: review).
 ## Units and their promises
 
 Decided by David 2026-12-20: "Things get split properly and only evaluated
@@ -1260,8 +1268,8 @@ when PRs merge to main so that they always build against most recent."
     `Cargo.lock`, or CI's own rules.
 - Main runs everything on every push, and the release gate keeps requiring
   every system green on the released commit. A pull request that ran less
-  than everything proves nothing for the merge: only a full run leaves a
-  `proven-app-<tree>-<job>` artifact.
+  than everything proves nothing for the merge: only a full run's
+  `proven <job>` step runs (`.github/proven.py`).
 - An internal change that breaks a dependent anyway is a promise that was
   never written down: main catches it, and the fix is a contract test.
 
