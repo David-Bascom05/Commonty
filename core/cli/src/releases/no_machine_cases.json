@@ -1,31 +1,338 @@
 [
-  {"case": "every job green", "gate": "app-required", "want": "clean",
-   "jobs": [{"name": "linux", "conclusion": "success", "runner_name": "GitHub Actions 1", "steps": [{"started_at": "t"}]},
-            {"name": "bundle", "conclusion": "skipped", "runner_name": "", "steps": []},
-            {"name": "app-required", "conclusion": "success", "runner_name": "GitHub Actions 2", "steps": [{"started_at": "t"}]}]},
-  {"case": "a Mac never given a machine, and the gate that reports it", "gate": "app-required", "want": "no machine",
-   "jobs": [{"name": "linux", "conclusion": "success", "runner_name": "GitHub Actions 1", "steps": [{"started_at": "t"}]},
-            {"name": "platforms (macos-latest)", "conclusion": "cancelled", "runner_name": "", "steps": []},
-            {"name": "app-required", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"started_at": "t"}]}]},
-  {"case": "no machine, failed rather than cancelled, steps listed but none started", "gate": "app-required", "want": "no machine",
-   "jobs": [{"name": "platforms (macos-latest)", "conclusion": "failure", "runner_name": null, "steps": [{"started_at": null}]},
-            {"name": "app-required", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"started_at": "t"}]}]},
-  {"case": "a test that ran and failed", "gate": "app-required", "want": "failed",
-   "jobs": [{"name": "linux", "conclusion": "failure", "runner_name": "GitHub Actions 1", "steps": [{"started_at": "t"}]},
-            {"name": "app-required", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"started_at": "t"}]}]},
-  {"case": "a job that had a machine and was cancelled", "gate": "app-required", "want": "failed",
-   "jobs": [{"name": "platforms (macos-latest)", "conclusion": "cancelled", "runner_name": "GitHub Actions 7", "steps": [{"started_at": "t"}]},
-            {"name": "app-required", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"started_at": "t"}]}]},
-  {"case": "a job that timed out", "gate": "app-required", "want": "failed",
-   "jobs": [{"name": "walk", "conclusion": "timed_out", "runner_name": "GitHub Actions 3", "steps": [{"started_at": "t"}]}]},
-  {"case": "no machine beside a real failure", "gate": "app-required", "want": "failed",
-   "jobs": [{"name": "platforms (macos-latest)", "conclusion": "cancelled", "runner_name": "", "steps": []},
-            {"name": "android", "conclusion": "failure", "runner_name": "GitHub Actions 4", "steps": [{"started_at": "t"}]},
-            {"name": "app-required", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"started_at": "t"}]}]},
-  {"case": "the gate alone failed", "gate": "app-required", "want": "failed",
-   "jobs": [{"name": "linux", "conclusion": "success", "runner_name": "GitHub Actions 1", "steps": [{"started_at": "t"}]},
-            {"name": "app-required", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"started_at": "t"}]}]},
-  {"case": "another workflow's gate name is no excuse", "gate": "os-required", "want": "failed",
-   "jobs": [{"name": "platforms (macos-latest)", "conclusion": "cancelled", "runner_name": "", "steps": []},
-            {"name": "app-required", "conclusion": "failure", "runner_name": "GitHub Actions 2", "steps": [{"started_at": "t"}]}]}
+ {
+  "case": "every job green",
+  "gate": "app-required",
+  "want": "clean",
+  "jobs": [
+   {
+    "name": "linux",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   },
+   {
+    "name": "bundle",
+    "conclusion": "skipped",
+    "runner_name": "",
+    "steps": []
+   },
+   {
+    "name": "app-required",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "a Mac never given a machine, and the gate that reports it",
+  "gate": "app-required",
+  "want": "no machine",
+  "jobs": [
+   {
+    "name": "linux",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   },
+   {
+    "name": "platforms (macos-latest)",
+    "conclusion": "cancelled",
+    "runner_name": "",
+    "steps": []
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "no machine, failed rather than cancelled, steps listed but none started",
+  "gate": "app-required",
+  "want": "no machine",
+  "jobs": [
+   {
+    "name": "platforms (macos-latest)",
+    "conclusion": "failure",
+    "runner_name": null,
+    "steps": [
+     {
+      "started_at": null
+     }
+    ]
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "a test that ran and failed",
+  "gate": "app-required",
+  "want": "failed",
+  "jobs": [
+   {
+    "name": "linux",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 1",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "a job that had a machine and was cancelled",
+  "gate": "app-required",
+  "want": "failed",
+  "jobs": [
+   {
+    "name": "platforms (macos-latest)",
+    "conclusion": "cancelled",
+    "runner_name": "GitHub Actions 7",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "a job that timed out",
+  "gate": "app-required",
+  "want": "failed",
+  "jobs": [
+   {
+    "name": "walk",
+    "conclusion": "timed_out",
+    "runner_name": "GitHub Actions 3",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "no machine beside a real failure",
+  "gate": "app-required",
+  "want": "failed",
+  "jobs": [
+   {
+    "name": "platforms (macos-latest)",
+    "conclusion": "cancelled",
+    "runner_name": "",
+    "steps": []
+   },
+   {
+    "name": "android",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 4",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "the gate alone failed",
+  "gate": "app-required",
+  "want": "failed",
+  "jobs": [
+   {
+    "name": "linux",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "another workflow's gate name is no excuse",
+  "gate": "os-required",
+  "want": "failed",
+  "jobs": [
+   {
+    "name": "platforms (macos-latest)",
+    "conclusion": "cancelled",
+    "runner_name": "",
+    "steps": []
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   },
+   {
+    "name": "os-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 5",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "no jobs at all",
+  "gate": "app-required",
+  "want": "unread",
+  "jobs": []
+ },
+ {
+  "case": "no job named for the gate",
+  "gate": "app-required",
+  "want": "unread",
+  "jobs": [
+   {
+    "name": "linux",
+    "conclusion": "success",
+    "runner_name": "GitHub Actions 1",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "a job not finished",
+  "gate": "app-required",
+  "want": "unread",
+  "jobs": [
+   {
+    "name": "platforms (macos-latest)",
+    "conclusion": null,
+    "runner_name": "",
+    "steps": []
+   },
+   {
+    "name": "app-required",
+    "conclusion": "failure",
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "case": "the gate not finished",
+  "gate": "app-required",
+  "want": "unread",
+  "jobs": [
+   {
+    "name": "platforms (macos-latest)",
+    "conclusion": "cancelled",
+    "runner_name": "",
+    "steps": []
+   },
+   {
+    "name": "app-required",
+    "conclusion": null,
+    "runner_name": "GitHub Actions 2",
+    "steps": [
+     {
+      "started_at": "t"
+     }
+    ]
+   }
+  ]
+ }
 ]

@@ -18,8 +18,9 @@ import time
 import urllib.error
 import urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from no_machine import classify  # noqa: E402
+# the rule the release gates use too, kept in gate.py: it runs alone elsewhere
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "release"))
+from gate import classify  # noqa: E402
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
@@ -355,7 +356,7 @@ class Queue:
     def no_machine(self, r, wf):
         attempt = r.get("run_attempt") or 1
         jobs = api(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{attempt}/jobs?per_page=100")["jobs"]
-        # the rule the release gates use too (.github/no_machine.py)
+        # the rule the release gates use too (.github/release/gate.py)
         said, lost = classify(jobs, GATES[wf])
         return lost if said == "no machine" else None
 

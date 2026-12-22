@@ -73,18 +73,26 @@ pub struct Facts {
 }
 
 /// What one attempt of a run says, from GitHub's job data: the rule the
-/// merge queue shares (.github/no_machine.py, tested on the same cases,
+/// merge queue shares (classify in .github/release/gate.py, tested on the same cases,
 /// no_machine_cases.json). NoMachine: its only failures are jobs GitHub never
 /// gave a machine (no runner name, no step started, cancelled or failed) and
 /// the gate job that reports them. Failed: anything else that is not green
 #[derive(Debug, PartialEq, Eq)]
 pub enum Attempt {
+    /// no jobs, a job not finished, or none named for the gate
+    Unread,
     Clean,
     NoMachine,
     Failed,
 }
 
 pub fn classify(jobs: &[Value], gate: &str) -> Attempt {
+    if jobs.is_empty()
+        || jobs.iter().any(|j| j["conclusion"].is_null())
+        || !jobs.iter().any(|j| j["name"].as_str() == Some(gate))
+    {
+        return Attempt::Unread;
+    }
     let green = |j: &&Value| matches!(j["conclusion"].as_str(), Some("success" | "skipped" | "neutral"));
     let bad: Vec<&Value> = jobs.iter().filter(|j| !green(j)).collect();
     if bad.is_empty() {
@@ -275,6 +283,7 @@ pub fn attempts(facts: &Facts, rev: &str) -> Result<BTreeSet<u64>> {
                 continue;
             };
             match (classify(jobs, gate), a == last) {
+                (Attempt::Unread, _) => wrong.push(format!("{name}: attempt {a}'s jobs not read")),
                 (Attempt::Clean, _) => {}
                 (_, true) => wrong.push(format!("{name}: attempt {a} is not green")),
                 (Attempt::Failed, false) => wrong.push(format!("{name}: attempt {a} failed, and not for want of a machine")),
@@ -513,6 +522,19 @@ mod tests {
     }
 
     #[test]
+    fn an_attempt_with_no_jobs_or_one_unfinished_refuses() {
+        let mut f = attempts_of(&["no machine", "green"]);
+        f.jobs.insert((1, 1), vec![]);
+        assert!(judge(&f, REV).unwrap_err().to_string().contains("attempt 1's jobs not read"));
+        let mut f = attempts_of(&["no machine", "green"]);
+        f.jobs.get_mut(&(1, 1)).unwrap()[0]["conclusion"] = Value::Null;
+        assert!(judge(&f, REV).unwrap_err().to_string().contains("attempt 1's jobs not read"));
+        let mut f = facts();
+        f.jobs.insert((1, 1), vec![attempt_job("linux", "success", true, 1)]);
+        assert!(judge(&f, REV).unwrap_err().to_string().contains("attempt 1's jobs not read"));
+    }
+
+    #[test]
     fn green_then_red_refuses() {
         assert!(judge(&attempts_of(&["green", "red"]), REV).is_err());
     }
@@ -533,6 +555,7 @@ mod tests {
         for c in &cases {
             let jobs: Vec<Value> = c["jobs"].as_array().unwrap().clone();
             let want = match c["want"].as_str().unwrap() {
+                "unread" => Attempt::Unread,
                 "clean" => Attempt::Clean,
                 "no machine" => Attempt::NoMachine,
                 _ => Attempt::Failed,

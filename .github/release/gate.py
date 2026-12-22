@@ -22,13 +22,14 @@ import re
 import subprocess
 import sys
 import urllib.error
+import time
 import urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from no_machine import classify  # noqa: E402
-
 REPO = "David-Bascom05/Commonty"
-API = "https://api.github.com"
+# a test answers for GitHub on its own loopback address, never anywhere else
+API = os.environ.get("COMMONTY_GITHUB_API", "https://api.github.com")
+if not (API == "https://api.github.com" or re.fullmatch(r"http://127\.0\.0\.1:\d+", API)):
+    sys.exit("COMMONTY_GITHUB_API may only name http://127.0.0.1:<port>")
 # workflows that must have passed on the push to main whatever the protection names
 FLOOR = [".github/workflows/app.yml", ".github/workflows/os.yml", ".github/workflows/proofs.yml", ".github/workflows/deps.yml",
          ".github/workflows/storage.yml"]
@@ -43,6 +44,40 @@ FULL = re.compile(r"^[0-9a-f]{40}$")
 
 class Refused(Exception):
     pass
+
+
+# What one attempt of a workflow run says, from GitHub's own job data: the
+# rule the merge queue (.github/queue.py imports it from here) and both
+# release gates (this file, core/cli/src/releases/checks.rs) share, on the
+# same cases (core/cli/src/releases/no_machine_cases.json). This file stays
+# one file: the nightly install runs it alone (app/nightly/install.sh).
+# - unread: no jobs, a job not finished, or no job named for the gate
+# - clean: no job failed, was cancelled or timed out
+# - no machine: the only failures are jobs GitHub never gave a machine (no
+#   runner name, no step started, cancelled or failed) and the gate job that
+#   reports them; not a result, and a later green attempt stands
+# - failed: anything else; a job that got a machine and failed, was cancelled
+#   or timed out is a result, and no later attempt makes it green
+GREEN = ("success", "skipped", "neutral")
+
+
+def unstarted(job):
+    return (not job.get("runner_name") and not any(s.get("started_at") for s in job.get("steps") or [])
+            and job.get("conclusion") in ("cancelled", "failure"))
+
+
+def classify(jobs, gate):
+    """("unread" | "clean" | "no machine" | "failed", the jobs given no machine)"""
+    if not jobs or any(j.get("conclusion") is None for j in jobs) or not any(j.get("name") == gate for j in jobs):
+        return "unread", []
+    bad = [j for j in jobs if j.get("conclusion") not in GREEN]
+    if not bad:
+        return "clean", []
+    lost = [j for j in bad if unstarted(j)]
+    rest = [j for j in bad if j not in lost and j.get("name") != gate]
+    if lost and not rest:
+        return "no machine", [j.get("name") for j in lost]
+    return "failed", []
 
 
 def token():
@@ -64,13 +99,24 @@ class GitHub:
         request.add_header("Accept", "application/vnd.github+json")
         request.add_header("X-GitHub-Api-Version", "2022-11-28")
         request.add_header("User-Agent", "commonty-release-train")
-        if self._token:
+        # the token goes to GitHub alone, never to a test's stand-in
+        if self._token and API == "https://api.github.com":
             request.add_header("Authorization", f"Bearer {self._token}")
-        try:
-            with urllib.request.urlopen(request, timeout=60) as r:
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            raise Refused(f"GitHub answered {e.code} for {path.split('?')[0]}") from None
+        # a 5xx or a dropped connection is asked again a few times (a night's
+        # release is not lost to one 502); any other answer decides
+        for wait in (5, 15, 45, None):
+            try:
+                with urllib.request.urlopen(request, timeout=60) as r:
+                    return json.load(r)
+            except urllib.error.HTTPError as e:
+                if e.code < 500 or wait is None:
+                    raise Refused(f"GitHub answered {e.code} for {path.split('?')[0]}") from None
+                print(f"GitHub answered {e.code} for {path.split('?')[0]}: asking again in {wait} s", file=sys.stderr)
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                if wait is None:
+                    raise Refused(f"GitHub not reached for {path.split('?')[0]}: {e}") from None
+                print(f"GitHub not reached for {path.split('?')[0]}: asking again in {wait} s", file=sys.stderr)
+            time.sleep(wait)
 
     def listed(self, path, key):
         out, page = [], 1
@@ -161,7 +207,7 @@ def judge(f, rev):
             wrong.append(f"{name}: {newest.get('conclusion')}")
         suites.add(newest.get("check_suite_id"))
         # every attempt of the run: the newest clean, an earlier one only
-        # clean or given no machine (.github/no_machine.py); its jobs' own
+        # clean or given no machine (classify); its jobs' own
         # failed checks are then set aside, and nothing else is
         last = newest.get("run_attempt") or 1
         for a in range(1, last + 1):
@@ -170,7 +216,9 @@ def judge(f, rev):
                 wrong.append(f"{name}: attempt {a}'s jobs not read")
                 continue
             said, _ = classify(jobs, GATE_OF[path])
-            if a == last and said != "clean":
+            if said == "unread":
+                wrong.append(f"{name}: attempt {a}'s jobs not read")
+            elif a == last and said != "clean":
                 wrong.append(f"{name}: attempt {a} is not green")
             elif a < last and said == "failed":
                 wrong.append(f"{name}: attempt {a} failed, and not for want of a machine")

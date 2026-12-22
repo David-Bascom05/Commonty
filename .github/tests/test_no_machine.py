@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# .github/no_machine.py, the rule the merge queue and both release gates share,
+# The no-machine rule in .github/release/gate.py, which the merge queue and both release gates share,
 # on the cases the Rust gate is tested on too. Run: python3 -B .github/tests/test_no_machine.py
 import json
 import os
@@ -7,8 +7,8 @@ import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
-from no_machine import classify  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "release"))
+from gate import classify  # noqa: E402
 
 CASES = os.path.join(os.path.dirname(os.path.dirname(HERE)), "core/cli/src/releases/no_machine_cases.json")
 

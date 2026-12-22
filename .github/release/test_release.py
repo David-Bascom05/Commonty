@@ -104,10 +104,80 @@ class Gate(unittest.TestCase):
         f["check_runs"].append(check_run("app-required", 10, "completed", "failure", id=999_999))
         self.assertIsNotNone(gate.judge(f, REV))
 
+    def test_an_attempt_with_no_jobs_or_one_unfinished_refuses(self):
+        f = attempts(facts(), "no machine", "green")
+        f["jobs"][(1, 1)] = []
+        self.assertIn("attempt 1's jobs not read", gate.judge(f, REV))
+        f = attempts(facts(), "no machine", "green")
+        f["jobs"][(1, 1)][0]["conclusion"] = None
+        self.assertIn("attempt 1's jobs not read", gate.judge(f, REV))
+        f = facts()
+        f["jobs"][(1, 1)] = [job("linux")]
+        self.assertIn("attempt 1's jobs not read", gate.judge(f, REV))
+
+    def test_a_5xx_is_asked_again_and_any_other_answer_decides(self):
+        import io
+        import urllib.error
+        from unittest import mock
+        answers = [urllib.error.HTTPError("u", 502, "bad gateway", {}, None),
+                   urllib.error.URLError("reset"), io.BytesIO(b'{"ok": true}')]
+
+        def urlopen(request, timeout):
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        with mock.patch.object(gate.urllib.request, "urlopen", urlopen), mock.patch.object(gate.time, "sleep"):
+            self.assertEqual(gate.GitHub("t").get("repos/x"), {"ok": True})
+        answers = [urllib.error.HTTPError("u", 404, "not found", {}, None)]
+        with mock.patch.object(gate.urllib.request, "urlopen", urlopen), mock.patch.object(gate.time, "sleep"):
+            with self.assertRaises(gate.Refused):
+                gate.GitHub("t").get("repos/x")
+        answers = [urllib.error.HTTPError("u", 502, "bad gateway", {}, None) for _ in range(4)]
+        with mock.patch.object(gate.urllib.request, "urlopen", urlopen), mock.patch.object(gate.time, "sleep"):
+            with self.assertRaises(gate.Refused):
+                gate.GitHub("t").get("repos/x")
+
+    def test_gate_py_runs_alone_as_the_nightly_install_runs_it(self):
+        # app/nightly/install.sh takes gate.py alone out of origin/main and runs it
+        import shutil
+        import socket
+        import subprocess
+        import time as clock
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(os.path.join(REPO, ".github/release/gate.py"), d)
+            fake = subprocess.Popen([sys.executable, os.path.join(REPO, "tests/updates/github.py")],
+                                    env={**os.environ, "PORT": str(port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(50):
+                    try:
+                        socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                        break
+                    except OSError:
+                        clock.sleep(0.1)
+                env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+                env.update(COMMONTY_GITHUB_API=f"http://127.0.0.1:{port}", GH_TOKEN="never-sent", PYTHONPATH="")
+                results = {}
+                for outcome in ("success", "failure"):
+                    with open("/tmp/github-checks", "w") as fh:
+                        fh.write(outcome)
+                    results[outcome] = subprocess.run([sys.executable, "-I", os.path.join(d, "gate.py"), "check", REV],
+                                                      cwd=d, env=env, capture_output=True, text=True)
+            finally:
+                fake.kill()
+                fake.wait()
+                with open("/tmp/github-checks", "w") as fh:
+                    fh.write("success")
+        self.assertEqual(results["success"].returncode, 0, results["success"].stdout + results["success"].stderr)
+        self.assertNotEqual(results["failure"].returncode, 0)
+        self.assertIn("proofs.yml", results["failure"].stdout + results["failure"].stderr)
+
     def test_the_rule_is_the_queues(self):
         import json
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from no_machine import classify
+        classify = gate.classify
         with open(os.path.join(REPO, "core/cli/src/releases/no_machine_cases.json")) as fh:
             cases = json.load(fh)
         for c in cases:
