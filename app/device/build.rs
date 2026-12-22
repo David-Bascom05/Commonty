@@ -6,7 +6,10 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(mobile)");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     println!("cargo:rustc-cfg={}", if os == "android" || os == "ios" { "mobile" } else { "desktop" });
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tauri/Cargo.toml");
+    // the directory as cargo runs this script, not as it was built: a build
+    // script built for another checkout of the repository is run here too
+    let here = std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let manifest = std::path::Path::new(&here).join("../tauri/Cargo.toml");
     println!("cargo:rerun-if-changed={}", manifest.display());
     let text = std::fs::read_to_string(&manifest).expect("app/tauri/Cargo.toml");
     let version = text
