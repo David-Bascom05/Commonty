@@ -17,6 +17,8 @@
 //! each document loaded; and a control click beside the frame reached the
 //! page (so the clicks were real). Run under Xvfb (app/package.nix, the app
 //! check).
+#[allow(unused_imports)]
+use crate::services::prelude::*;
 use std::io::Read;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -1,0 +1,351 @@
+# commonty-voice: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod api
+crate: pub mod audio
+crate: pub mod claims
+crate: pub mod cleanup
+crate: pub mod commands
+crate: pub mod dictate
+crate: pub mod helper
+crate: pub mod history
+crate: pub mod library
+crate: pub mod meeting
+crate: pub mod pipeline
+crate: pub mod recording
+crate: pub mod session
+crate: pub mod settings
+crate: pub mod spoken
+crate: pub mod text
+crate: pub mod transcript
+crate: pub mod vocab
+crate::api: impl Api<'_>
+crate::api: impl Api<'_> :: pub fn run(&self, action: &Value) -> Result<Value, String>
+crate::api: pub const HISTORY: &str
+crate::api: pub const LIBRARY: &str
+crate::api: pub struct Api<'a>
+crate::api: pub struct Api<'a> :: pub device: &'a str
+crate::api: pub struct Api<'a> :: pub files: &'a dyn Files
+crate::api: pub struct Api<'a> :: pub mac: bool
+crate::api: pub struct Api<'a> :: pub now: u64
+crate::api: pub struct Api<'a> :: pub phone: bool
+crate::api: pub trait Files
+crate::api: pub trait Files :: fn get(&self, path: &str) -> Option<Vec<u8>>
+crate::api: pub trait Files :: fn list(&self, prefix: &str) -> Vec<String>
+crate::api: pub trait Files :: fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::api: pub trait Files :: fn remove(&self, path: &str) -> Result<(), String>
+crate::audio: impl AudioBuffer
+crate::audio: impl AudioBuffer :: pub fn clear(&mut self)
+crate::audio: impl AudioBuffer :: pub fn new(max_seconds: usize) -> Self
+crate::audio: impl AudioBuffer :: pub fn push(&mut self, pcm: &[f32]) -> usize
+crate::audio: impl AudioBuffer :: pub fn raw(&self) -> &[f32]
+crate::audio: impl AudioBuffer :: pub fn samples(&self) -> &[f32]
+crate::audio: impl AudioBuffer :: pub fn seconds(&self) -> f32
+crate::audio: impl Drop for AudioBuffer
+crate::audio: impl Resampler
+crate::audio: impl Resampler :: pub fn new(from: u32, channels: usize) -> Self
+crate::audio: impl Resampler :: pub fn process(&mut self, interleaved: &[f32], out: &mut Vec<f32>)
+crate::audio: pub const MAX_SECONDS: usize
+crate::audio: pub const RATE: u32
+crate::audio: pub struct AudioBuffer
+crate::audio: pub struct Resampler
+crate::claims: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Auto
+crate::claims: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Auto :: Everything
+crate::claims: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Auto :: Folders(Vec<String>)
+crate::claims: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Auto :: Off
+crate::claims: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim
+crate::claims: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub at: u64
+crate::claims: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub device: String
+crate::claims: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Claim :: pub file: String
+crate::claims: #[derive(Debug, PartialEq, Eq)] pub enum Decision
+crate::claims: #[derive(Debug, PartialEq, Eq)] pub enum Decision :: Leave
+crate::claims: #[derive(Debug, PartialEq, Eq)] pub enum Decision :: Mine
+crate::claims: #[derive(Debug, PartialEq, Eq)] pub enum Decision :: Take
+crate::claims: impl Auto
+crate::claims: impl Auto :: pub fn wants(&self, path: &str) -> bool
+crate::claims: pub const STALE: u64
+crate::claims: pub fn claim_path(file_id: &str) -> String
+crate::claims: pub fn decide(existing: Option<&Claim>, me: &str, now: u64) -> Decision
+crate::claims: pub fn is_media(path: &str) -> bool
+crate::cleanup: #[derive(Debug, PartialEq, Eq)] pub enum Rejected
+crate::cleanup: #[derive(Debug, PartialEq, Eq)] pub enum Rejected :: Added(usize)
+crate::cleanup: #[derive(Debug, PartialEq, Eq)] pub enum Rejected :: Empty
+crate::cleanup: #[derive(Debug, PartialEq, Eq)] pub enum Rejected :: LostName(String)
+crate::cleanup: #[derive(Debug, PartialEq, Eq)] pub enum Rejected :: LostWords
+crate::cleanup: #[derive(Debug, PartialEq, Eq)] pub enum Rejected :: NewLines
+crate::cleanup: #[derive(Debug, PartialEq, Eq)] pub enum Rejected :: TooLong
+crate::cleanup: pub fn escape(s: &str) -> String
+crate::cleanup: pub fn guard(dictated: &str, answer: &str, command: Option<Command>, vocabulary: &[String]) -> Result<String, Rejected>
+crate::cleanup: pub fn messages(text: &str, command: Option<Command>, vocabulary: &[String]) -> Vec<Message>
+crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command
+crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command :: Email
+crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command :: Grammar
+crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command :: List
+crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command :: Shorter
+crate::commands: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Command :: Translate
+crate::commands: impl Command
+crate::commands: impl Command :: pub fn instruction(self) -> Option<&'static str>
+crate::commands: pub fn leading(text: &str) -> Option<(Command, String)>
+crate::commands: pub fn whole(text: &str) -> Option<Command>
+crate::dictate: #[derive(Debug, PartialEq)] pub enum Refused
+crate::dictate: #[derive(Debug, PartialEq)] pub enum Refused :: Engine(String)
+crate::dictate: #[derive(Debug, PartialEq)] pub enum Refused :: NeverHere
+crate::dictate: #[derive(Debug, PartialEq)] pub enum Refused :: NothingHeard
+crate::dictate: impl std::fmt::Display for Refused
+crate::dictate: pub const RATE: usize
+crate::dictate: pub fn dictate(ears: &dyn Backend, brain: Option<&dyn Backend>, pcm: &[f32], app: Option<&str>, account: &Account, device: &Device, vocab: &Vocabulary, device_name: &str, id: &str, now: u64) -> Result<Dictated, Refused>
+crate::dictate: pub fn meeting(ears: &dyn Backend, pcm: &[f32], speech: &[Speech], notes: &[(f32, String)], title: &str, id: &str, now: u64, device: &Device, vocab: &Vocabulary) -> Result<Meeting, Refused>
+crate::dictate: pub fn recognise(ears: &dyn Backend, pcm: &[f32], device: &Device, vocab: &Vocabulary) -> Result<Vec<Segment>, Refused>
+crate::dictate: pub struct Dictated
+crate::dictate: pub struct Dictated :: pub lang: Option<String>
+crate::dictate: pub struct Dictated :: pub outcome: Outcome
+crate::dictate: pub struct Dictated :: pub record: Option<Record>
+crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper
+crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub at: u64
+crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub device: String
+crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub models: Vec<String>
+crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub reach: String
+crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub speed: f32
+crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame
+crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Ask { languages: Vec<String>, vocabulary: Vec<String>, model: String, clean_up: bool }
+crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Audio { pcm: String }
+crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: End
+crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Final { text: String, lang: Option<String> }
+crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Partial { text: String }
+crate::helper: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Frame :: Refused { why: String }
+crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal
+crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Battery
+crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Busy
+crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: NotMine
+crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: TooMuch
+crate::helper: #[derive(Default)] pub struct Intake
+crate::helper: impl Drop for Intake
+crate::helper: impl Helper
+crate::helper: impl Helper :: pub fn path(&self) -> Option<String>
+crate::helper: impl Intake
+crate::helper: impl Intake :: pub fn push(&mut self, bytes: &[u8]) -> Result<(), Refusal>
+crate::helper: impl Intake :: pub fn take(&mut self) -> Vec<f32>
+crate::helper: pub const ALPN: &str
+crate::helper: pub const DIR: &str
+crate::helper: pub const FRESH: u64
+crate::helper: pub const LOW_BATTERY: u8
+crate::helper: pub const MOST_FRAME: usize
+crate::helper: pub const MOST_SECONDS: usize
+crate::helper: pub fn admit(peer: &str, account_devices: &[String], battery: Option<u8>, charging: bool, own_dictation: bool) -> Result<(), Refusal>
+crate::helper: pub fn decode_pcm(bytes: &[u8]) -> Vec<f32>
+crate::helper: pub fn encode_pcm(samples: &[f32]) -> Vec<u8>
+crate::helper: pub fn helped<T, E>(helper: impl FnOnce() -> Result<T, E>, local: impl FnOnce() -> Result<T, E>) -> (Result<T, E>, bool)
+crate::helper: pub fn pick<'a>(helpers: &'a[Helper], me: &str, model: &str, now: u64) -> Option<&'a Helper>
+crate::helper: pub fn read_frame(bytes: &[u8]) -> Option<Frame>
+crate::helper: pub fn should_ask(have_model: bool, local_speed: Option<f32>, member_chose: bool) -> bool
+crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention
+crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Day
+crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Forever
+crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Month
+crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Off
+crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Week
+crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Year
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub app: Option<String>
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub at: u64
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub device: String
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub id: String
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub lang: Option<String>
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub mode: Mode
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub raw: String
+crate::history: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Record :: pub text: String
+crate::history: impl Record
+crate::history: impl Record :: pub fn expired(&self, now: u64, keep: Retention) -> bool
+crate::history: impl Record :: pub fn path(&self) -> String
+crate::history: impl Retention
+crate::history: impl Retention :: pub fn seconds(self) -> Option<u64>
+crate::history: pub const SKEW: u64
+crate::history: pub fn due(all: &[Record], now: u64, keep: Retention) -> Vec<&Record>
+crate::history: pub fn keep(keep: Retention, field_forbids_learning: bool) -> bool
+crate::history: pub fn search<'a>(all: &'a[Record], query: &str) -> Vec<&'a Record>
+crate::history: pub fn year_month(secs: u64) -> (i64, u32)
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Edited
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Newest
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Oldest
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Title
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Kind
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Kind :: Dictation
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Kind :: Meeting
+crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)] pub enum Kind :: Transcript
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub created: u64
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub edited: u64
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub folder: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub id: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub kind: Kind
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub text: String
+crate::library: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Entry :: pub title: String
+crate::library: #[derive(Default)] pub struct Library
+crate::library: impl Library
+crate::library: impl Library :: pub fn folders(&self, folder: &str) -> Vec<String>
+crate::library: impl Library :: pub fn get(&self, id: &str) -> Option<&Entry>
+crate::library: impl Library :: pub fn is_empty(&self) -> bool
+crate::library: impl Library :: pub fn len(&self) -> usize
+crate::library: impl Library :: pub fn list(&self, folder: &str, sort: Sort) -> Vec<&Entry>
+crate::library: impl Library :: pub fn new() -> Self
+crate::library: impl Library :: pub fn put(&mut self, e: Entry)
+crate::library: impl Library :: pub fn remove(&mut self, id: &str) -> Option<Entry>
+crate::library: impl Library :: pub fn search(&self, query: &str, kinds: &[Kind], sort: Sort) -> Vec<&Entry>
+crate::library: pub fn keys(text: &str) -> BTreeSet<String>
+crate::meeting: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Speech
+crate::meeting: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Speech :: pub end: f32
+crate::meeting: #[derive(Clone, Copy, Debug, PartialEq)] pub struct Speech :: pub start: f32
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Line
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Line :: pub end: f32
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Line :: pub lang: Option<String>
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Line :: pub speaker: Option<u32>
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Line :: pub start: f32
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Line :: pub text: String
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Meeting
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Meeting :: pub id: String
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Meeting :: pub lines: Vec<Line>
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Meeting :: pub notes: Vec<Note>
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Meeting :: pub started: u64
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Meeting :: pub summary: Option<String>
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Meeting :: pub title: String
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Note
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Note :: pub at: f32
+crate::meeting: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Note :: pub text: String
+crate::meeting: impl Meeting
+crate::meeting: impl Meeting :: pub fn document(&self) -> String
+crate::meeting: impl Meeting :: pub fn heard(&mut self, seg: Segment)
+crate::meeting: impl Meeting :: pub fn note(&mut self, at: f32, text: &str)
+crate::meeting: impl Meeting :: pub fn transcript(&self) -> String
+crate::meeting: pub const PAUSE: f32
+crate::meeting: pub const WINDOW: f32
+crate::meeting: pub fn accept_summary(m: &Meeting, answer: &str) -> Option<String>
+crate::meeting: pub fn clock(t: f32) -> String
+crate::meeting: pub fn part_jobs(m: &Meeting, max_chars: usize) -> Vec<Vec<Message>>
+crate::meeting: pub fn parts(m: &Meeting, max_chars: usize) -> Vec<String>
+crate::meeting: pub fn settled(speech: &[Speech], heard_to: f32) -> Vec<Speech>
+crate::meeting: pub fn whole_job(m: &Meeting, part_notes: &[String]) -> Vec<Message>
+crate::meeting: pub fn windows(speech: &[Speech]) -> Vec<Speech>
+crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode
+crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode :: Clean
+crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode :: Code
+crate::pipeline: #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub enum Mode :: Raw
+crate::pipeline: #[derive(Debug, PartialEq)] pub enum Note
+crate::pipeline: #[derive(Debug, PartialEq)] pub enum Note :: CleanedLookedWrong(Rejected)
+crate::pipeline: #[derive(Debug, PartialEq)] pub enum Note :: NoModel
+crate::pipeline: #[derive(Debug, PartialEq)] pub enum Note :: NoTranslation
+crate::pipeline: #[derive(Debug, PartialEq)] pub struct Outcome
+crate::pipeline: #[derive(Debug, PartialEq)] pub struct Outcome :: pub command: Option<Command>
+crate::pipeline: #[derive(Debug, PartialEq)] pub struct Outcome :: pub note: Option<Note>
+crate::pipeline: #[derive(Debug, PartialEq)] pub struct Outcome :: pub raw: String
+crate::pipeline: #[derive(Debug, PartialEq)] pub struct Outcome :: pub text: String
+crate::pipeline: pub fn process(raw: &str, mode: Mode, vocab: &Vocabulary, cleaner: Option<Cleaner>) -> Outcome
+crate::pipeline: pub type Cleaner<'a> = &'a mut dyn FnMut(&[Message]) -> Option<String>
+crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media
+crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub added: u64
+crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub id: String
+crate::recording: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Media :: pub path: String
+crate::recording: pub fn entry(path: &str, id: &str, t: &Transcribed, now: u64) -> Entry
+crate::recording: pub fn plan<'a>(auto: &Auto, files: &'a[Media], existing: &HashSet<String>, claim_of: &dyn Fn(&str) -> Option<Claim>, me: &str, now: u64, phone: bool) -> Vec<&'a Media>
+crate::recording: pub fn subtitles(video: &str, embedded_text_tracks: usize, sidecars: usize, asked_anyway: bool, t: &Transcribed) -> Option<Subtitles>
+crate::recording: pub fn transcribe(ears: &dyn Backend, pcm: &[f32], speech: &[Speech], device: &Device, vocab: &Vocabulary) -> Result<Transcribed, Refused>
+crate::recording: pub struct Subtitles
+crate::recording: pub struct Subtitles :: pub name: String
+crate::recording: pub struct Subtitles :: pub vtt: String
+crate::recording: pub struct Transcribed
+crate::recording: pub struct Transcribed :: pub language: Option<String>
+crate::recording: pub struct Transcribed :: pub segments: Vec<Segment>
+crate::recording: pub struct Transcribed :: pub text: String
+crate::recording: pub struct Transcribed :: pub vtt: String
+crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State
+crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State :: Finishing
+crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State :: Idle
+crate::session: #[derive(Clone, Debug, PartialEq, Eq)] pub enum State :: Listening { toggled: bool }
+crate::session: #[derive(Debug, PartialEq, Eq)] pub enum Action
+crate::session: #[derive(Debug, PartialEq, Eq)] pub enum Action :: Cancel
+crate::session: #[derive(Debug, PartialEq, Eq)] pub enum Action :: Finish
+crate::session: #[derive(Debug, PartialEq, Eq)] pub enum Action :: Partial
+crate::session: #[derive(Debug, PartialEq, Eq)] pub enum Action :: Start
+crate::session: #[derive(Debug, PartialEq, Eq)] pub enum Delivery
+crate::session: #[derive(Debug, PartialEq, Eq)] pub enum Delivery :: Show
+crate::session: #[derive(Debug, PartialEq, Eq)] pub enum Delivery :: Type
+crate::session: impl<W: PartialEq> Session<W>
+crate::session: impl<W: PartialEq> Session<W> :: pub fn cancel(&mut self) -> Option<Action>
+crate::session: impl<W: PartialEq> Session<W> :: pub fn done(&mut self, focus: &W) -> Delivery
+crate::session: impl<W: PartialEq> Session<W> :: pub fn new(max_seconds: usize) -> Self
+crate::session: impl<W: PartialEq> Session<W> :: pub fn press(&mut self, now: Duration, focus: W) -> Option<Action>
+crate::session: impl<W: PartialEq> Session<W> :: pub fn release(&mut self, now: Duration) -> Option<Action>
+crate::session: impl<W: PartialEq> Session<W> :: pub fn state(&self) -> &State
+crate::session: impl<W: PartialEq> Session<W> :: pub fn tick(&mut self, now: Duration) -> Option<Action>
+crate::session: pub const PARTIAL_EVERY: Duration
+crate::session: pub const TAP: Duration
+crate::session: pub struct Session<W>
+crate::session: pub struct Session<W> :: pub audio: AudioBuffer
+crate::settings: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Script
+crate::settings: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Script :: Simplified
+crate::settings: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Script :: Traditional
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub clean_up: bool
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub edited: u64
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub history: Retention
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub modes: Vec<AppMode>
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub recordings: Auto
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Account :: pub subtitles_for_movies: bool
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppMode
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppMode :: pub app: String
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppMode :: pub mode: Mode
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct AppMode :: pub never: bool
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub chinese: Script
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub command_hotkey: String
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub helper: bool
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub hotkey: String
+crate::settings: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Device :: pub languages: Vec<String>
+crate::settings: impl Account
+crate::settings: impl Account :: pub fn merge(self, other: Account) -> Account
+crate::settings: impl Account :: pub fn mode_for(&self, app: Option<&str>) -> Option<Mode>
+crate::settings: impl Default for Account
+crate::settings: impl Default for Device
+crate::settings: impl Device
+crate::settings: impl Device :: pub fn defaults(phone: bool, mac: bool) -> Device
+crate::settings: pub const DIR: &str
+crate::spoken: pub fn apply(s: &str) -> String
+crate::text: pub fn is_cjk(c: char) -> bool
+crate::text: pub fn is_cjk_punct(c: char) -> bool
+crate::text: pub fn lcs(a: &[String], b: &[String]) -> usize
+crate::text: pub fn levenshtein(a: &str, b: &str) -> usize
+crate::text: pub fn soundex(s: &str) -> Option<String>
+crate::text: pub fn tokens(s: &str) -> Vec<String>
+crate::transcript: #[derive(Clone, Debug, PartialEq)] pub struct Segment
+crate::transcript: #[derive(Clone, Debug, PartialEq)] pub struct Segment :: pub end: f32
+crate::transcript: #[derive(Clone, Debug, PartialEq)] pub struct Segment :: pub lang: Option<String>
+crate::transcript: #[derive(Clone, Debug, PartialEq)] pub struct Segment :: pub start: f32
+crate::transcript: #[derive(Clone, Debug, PartialEq)] pub struct Segment :: pub text: String
+crate::transcript: pub const LINE: usize
+crate::transcript: pub fn cues(segments: &[Segment]) -> Vec<(f32, f32, Vec<String>)>
+crate::transcript: pub fn is_transcript(file: &str) -> bool
+crate::transcript: pub fn needs_subtitles(embedded_text_tracks: usize, sidecars: usize, asked_anyway: bool) -> bool
+crate::transcript: pub fn subtitle_name(video: &str, lang: &str) -> String
+crate::transcript: pub fn text_of(vtt: &str) -> String
+crate::transcript: pub fn transcript_name(file: &str) -> String
+crate::transcript: pub fn vtt(cues: &[Segment]) -> String
+crate::transcript: pub fn vtt_lines(cues: &[(f32, f32, Vec<String>)]) -> String
+crate::transcript: pub fn width(s: &str) -> usize
+crate::vocab: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Vocabulary
+crate::vocab: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Vocabulary :: pub corrections: Vec<Correction>
+crate::vocab: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Vocabulary :: pub words: Vec<Word>
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub deleted: bool
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub edited: u64
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub heard: String
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Correction :: pub written: String
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub deleted: bool
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub edited: u64
+crate::vocab: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Word :: pub text: String
+crate::vocab: impl Vocabulary
+crate::vocab: impl Vocabulary :: pub fn apply(&self, text: &str) -> String
+crate::vocab: impl Vocabulary :: pub fn context(&self, max_chars: usize) -> Vec<String>
+crate::vocab: impl Vocabulary :: pub fn live_corrections(&self) -> impl Iterator<Item = &Correction>
+crate::vocab: impl Vocabulary :: pub fn live_words(&self) -> impl Iterator<Item = &str>
+crate::vocab: impl Vocabulary :: pub fn merge(&self, other: &Vocabulary) -> Vocabulary
+crate::vocab: pub fn near(heard: &str, word: &str, split: bool) -> bool
+crate::vocab: pub fn replace_phrase(text: &str, heard: &str, written: &str) -> String

@@ -1,0 +1,257 @@
+# commonty-ai-runtime: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub fn sha256_hex(bytes: &[u8]) -> String
+crate: pub mod backend
+crate: pub mod fetch
+crate: pub mod list
+crate: pub mod sched
+crate: pub mod store
+crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage
+crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage :: pub output: u32
+crate::backend: #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Usage :: pub prompt: u32
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Flow
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Flow :: Go
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Flow :: Stop
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Finish
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Finish :: Length
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Finish :: Stop
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Finish :: Stopped
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Finish :: ToolCalls
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Role
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Assistant
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: System
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: Tool
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)] pub enum Role :: User
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub max_output: u32
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub seed: Option<u64>
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub temperature: Option<f32>
+crate::backend: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Limits :: pub top_p: Option<f32>
+crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error
+crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Engine(String)
+crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: NotLoaded
+crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: TooLong
+crate::backend: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Unsupported(&'static str)
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Audio { rate: u32, samples: Vec<i16> }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Embedding { index: usize, vector: Vec<f32> }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Segment { start: f32, end: f32, text: String, lang: Option<String>}
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: Text { text: String }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Event :: ToolCall { call: ToolCall }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Embed { texts: Vec<String> }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Generate { messages: Vec<Message>, tools: Vec<Tool>, limits: Limits, slot: Option<u32>}
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Speak { text: String, voice: String }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Job :: Transcribe { pcm: Vec<f32>, languages: Vec<String>, context: Vec<String>}
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part :: Image { mime: String, data: String }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub enum Part :: Text { text: String }
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Described
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Described :: pub context: u32
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Described :: pub engine: String
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Described :: pub model: Option<String>
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Described :: pub slots: u32
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Described :: pub version: String
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Done
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Done :: pub finish: Finish
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Done :: pub usage: Usage
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LoadSpec
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LoadSpec :: pub context: u32
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LoadSpec :: pub cpu_moe: u32
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LoadSpec :: pub gpu_layers: Option<u32>
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LoadSpec :: pub sha256: String
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LoadSpec :: pub slots: u32
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct LoadSpec :: pub threads: u32
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Message
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Message :: pub parts: Vec<Part>
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Message :: pub role: Role
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Message :: pub tool_call_id: Option<String>
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Message :: pub tool_calls: Vec<ToolCall>
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Tool
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub description: String
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub name: String
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Tool :: pub parameters: serde_json::Value
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ToolCall
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ToolCall :: pub arguments: String
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ToolCall :: pub id: String
+crate::backend: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ToolCall :: pub name: String
+crate::backend: #[derive(Default)] pub struct Scripted
+crate::backend: #[derive(Default)] pub struct Scripted :: pub answers: std::sync::Mutex<Vec<Vec<Event>>>
+crate::backend: #[derive(Default)] pub struct Scripted :: pub asked: std::sync::Mutex<Vec<Job>>
+crate::backend: #[derive(Default)] pub struct Scripted :: pub cleared: std::sync::Mutex<Vec<u32>>
+crate::backend: #[derive(Default)] pub struct Scripted :: pub loaded: std::sync::Mutex<Option<String>>
+crate::backend: impl Backend for Scripted
+crate::backend: impl Default for Limits
+crate::backend: impl Message
+crate::backend: impl Message :: pub fn has_images(&self) -> bool
+crate::backend: impl Message :: pub fn joined(&self) -> String
+crate::backend: impl Message :: pub fn text(role: Role, text: impl Into<String>) -> Message
+crate::backend: impl Scripted
+crate::backend: impl Scripted :: pub fn answering(answers: Vec<Vec<Event>>) -> Scripted
+crate::backend: impl Scripted :: pub fn text(texts: &[&str]) -> Scripted
+crate::backend: impl std::error::Error for Error
+crate::backend: impl std::fmt::Display for Error
+crate::backend: pub trait Backend: Send + Sync
+crate::backend: pub trait Backend: Send + Sync :: fn clear(&self, slot: u32) -> Result<(), Error>
+crate::backend: pub trait Backend: Send + Sync :: fn describe(&self) -> Described
+crate::backend: pub trait Backend: Send + Sync :: fn load(&self, spec: &LoadSpec, path: &Path, projector: Option<&Path>) -> Result<(), Error>
+crate::backend: pub trait Backend: Send + Sync :: fn run(&self, job: &Job, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error>
+crate::backend: pub trait Backend: Send + Sync :: fn unload(&self)
+crate::fetch: impl Default for Https
+crate::fetch: impl Fetch for Https
+crate::fetch: impl<F> Fetch for FromFn<F> where F: Fn(&str) -> std::io::Result<Vec<u8>> + Send + Sync,
+crate::fetch: pub struct FromFn<F>(pub F)
+crate::fetch: pub struct Https
+crate::fetch: pub trait Fetch: Send + Sync
+crate::fetch: pub trait Fetch: Send + Sync :: fn open(&self, url: &str, from: u64) -> std::io::Result<Box<dyn Read + Send>>
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task :: Coding
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task :: Embedding
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task :: General
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task :: Small
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task :: Speech
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task :: Vad
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Task :: Vision
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Cost
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Cost :: pub output: f64
+crate::list: #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)] pub struct Cost :: pub prompt: f64
+crate::list: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Kept
+crate::list: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Kept :: pub counter: u64
+crate::list: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Kept :: pub hash: Option<String>
+crate::list: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Kept :: pub seq: Option<u64>
+crate::list: #[derive(Debug, Clone, PartialEq)] pub struct Line
+crate::list: #[derive(Debug, Clone, PartialEq)] pub struct Line :: pub entry: Entry
+crate::list: #[derive(Debug, Clone, PartialEq)] pub struct Line :: pub signature: String
+crate::list: #[derive(Debug, Clone, PartialEq)] pub struct Line :: pub text: String
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Format(String)
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Log(String)
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: NotInLog
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: NotSigned
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Old { held: u64, offered: u64 }
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Rewritten(u64)
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Shorter(u64)
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: TooLarge
+crate::list: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Unchanged
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Entry
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Entry :: pub counter: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Entry :: pub created: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Entry :: pub list: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Entry :: pub prev: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Entry :: pub seq: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub compute_bytes: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub context_max: u32
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub cost: Cost
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub files: Vec<ModelFile>
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub good: bool
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub id: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub kv_bytes_per_token: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub layers: u32
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub licence: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub name: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub params_active: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub params_experts: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub params_total: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub probe: Option<Probe>
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub rank: u32
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub sliding_layers: u32
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub task: Task
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Model :: pub window: u32
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelFile
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelFile :: pub projector: Option<Box<ModelFile>>
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelFile :: pub quant: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelFile :: pub sha256: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelFile :: pub size: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelFile :: pub url: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelList
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelList :: pub counter: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelList :: pub created: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct ModelList :: pub models: Vec<Model>
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Probe
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Probe :: pub fingerprint: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Probe :: pub prompt: String
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Probe :: pub seed: u64
+crate::list: #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)] pub struct Probe :: pub tokens: u32
+crate::list: #[derive(Debug, Clone, Serialize, Deserialize)] pub struct Signed
+crate::list: #[derive(Debug, Clone, Serialize, Deserialize)] pub struct Signed :: pub list: String
+crate::list: #[derive(Debug, Clone, Serialize, Deserialize)] pub struct Signed :: pub signature: String
+crate::list: impl Line
+crate::list: impl Line :: pub fn hash(&self) -> String
+crate::list: impl Model
+crate::list: impl Model :: pub fn is_moe(&self) -> bool
+crate::list: impl ModelList
+crate::list: impl ModelList :: pub fn check(&self) -> Result<(), Error>
+crate::list: impl ModelList :: pub fn file(&self, sha256: &str) -> Option<(&Model, &ModelFile)>
+crate::list: impl ModelList :: pub fn for_task(&self, task: Task) -> Vec<&Model>
+crate::list: impl ModelList :: pub fn model(&self, id: &str) -> Option<&Model>
+crate::list: impl ModelList :: pub fn parse(bytes: &[u8]) -> Result<ModelList, Error>
+crate::list: impl Task
+crate::list: impl Task :: pub const ALL: [Task; 7]
+crate::list: impl Task :: pub fn is_llm(self) -> bool
+crate::list: impl Task :: pub fn name(self) -> &'static str
+crate::list: impl Task :: pub fn parse(s: &str) -> Option<Task>
+crate::list: impl fmt::Display for Error
+crate::list: impl std::error::Error for Error
+crate::list: pub const LIST_NAMESPACE: &str
+crate::list: pub const LOG_FILE: &str
+crate::list: pub const LOG_NAMESPACE: &str
+crate::list: pub const MOST_LIST: usize
+crate::list: pub const MOST_LOG: usize
+crate::list: pub const MOST_MODELS: usize
+crate::list: pub const SIGNED_FILE: &str
+crate::list: pub fn accept(kept: &Kept, signed: &[u8], log: &str, keys: &[String]) -> Result<(ModelList, Kept), Error>
+crate::list: pub fn log_line(entry: &str, armour: &str) -> String
+crate::list: pub fn next_entry(lines: &[Line], list: &[u8], counter: u64, created: u64) -> Result<String, Error>
+crate::list: pub fn parse_log(text: &str, keys: &[String]) -> Result<Vec<Line>, Error>
+crate::list: pub fn signed_by(keys: &[String], namespace: &str, message: &[u8], armour: &str) -> bool
+crate::list: pub fn url_ok(url: &str) -> bool
+crate::sched: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub enum Class
+crate::sched: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub enum Class :: Background = 0
+crate::sched: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub enum Class :: Foreground = 1
+crate::sched: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)] pub enum Class :: Interactive = 2
+crate::sched: #[derive(Debug, Clone, PartialEq)] pub struct Resident
+crate::sched: #[derive(Debug, Clone, PartialEq)] pub struct Resident :: pub bytes: u64
+crate::sched: #[derive(Debug, Clone, PartialEq)] pub struct Resident :: pub in_use: bool
+crate::sched: #[derive(Debug, Clone, PartialEq)] pub struct Resident :: pub last_used: u64
+crate::sched: #[derive(Debug, Clone, PartialEq)] pub struct Resident :: pub sha256: String
+crate::sched: #[derive(Debug, Default)] pub struct ResidentSet
+crate::sched: #[derive(Debug, Default)] pub struct ResidentSet :: pub budget: u64
+crate::sched: #[derive(Debug, Default)] pub struct ResidentSet :: pub loaded: Vec<Resident>
+crate::sched: impl Drop for Permit
+crate::sched: impl ResidentSet
+crate::sched: impl ResidentSet :: pub fn loaded_now(&mut self, sha256: &str, bytes: u64, now: u64)
+crate::sched: impl ResidentSet :: pub fn make_room(&self, sha256: &str, bytes: u64) -> Option<Vec<String>>
+crate::sched: impl ResidentSet :: pub fn new(budget: u64) -> ResidentSet
+crate::sched: impl ResidentSet :: pub fn to_unload(&self, now: u64, pressure: bool) -> Vec<String>
+crate::sched: impl ResidentSet :: pub fn unloaded(&mut self, sha256: &str)
+crate::sched: impl ResidentSet :: pub fn using(&mut self, sha256: &str, in_use: bool, now: u64)
+crate::sched: impl Scheduler
+crate::sched: impl Scheduler :: pub fn acquire(self: &Arc<Self>, class: Class, wait: Duration) -> Option<Permit>
+crate::sched: impl Scheduler :: pub fn load(&self) -> (u32, u32, Vec<(Class, u32)>)
+crate::sched: impl Scheduler :: pub fn new(slots: u32) -> Arc<Scheduler>
+crate::sched: impl Scheduler :: pub fn try_acquire(self: &Arc<Self>, class: Class) -> Option<Permit>
+crate::sched: pub const IDLE_SECONDS: u64
+crate::sched: pub struct Permit
+crate::sched: pub struct Scheduler
+crate::store: #[derive(Debug)] pub enum Error
+crate::store: #[derive(Debug)] pub enum Error :: Io(io::Error)
+crate::store: #[derive(Debug)] pub enum Error :: Mismatch { want: String, got: String }
+crate::store: #[derive(Debug)] pub enum Error :: NotHex
+crate::store: #[derive(Debug)] pub enum Error :: TooLong
+crate::store: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Held
+crate::store: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Held :: pub sha256: String
+crate::store: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Held :: pub size: u64
+crate::store: impl From<io::Error> for Error
+crate::store: impl Store
+crate::store: impl Store :: pub fn checked(&self, file: &ModelFile) -> Result<PathBuf, Error>
+crate::store: impl Store :: pub fn fetch(&self, file: &ModelFile, source: &dyn crate::fetch::Fetch, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
+crate::store: impl Store :: pub fn held(&self) -> Vec<Held>
+crate::store: impl Store :: pub fn new(dir: &Path) -> io::Result<Store>
+crate::store: impl Store :: pub fn partial_len(&self, file: &ModelFile) -> u64
+crate::store: impl Store :: pub fn path(&self, file: &ModelFile) -> Option<PathBuf>
+crate::store: impl Store :: pub fn receive(&self, file: &ModelFile, src: &mut dyn Read, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, Error>
+crate::store: impl Store :: pub fn remove(&self, sha256: &str) -> Result<(), Error>
+crate::store: impl Store :: pub fn verify(&self, file: &ModelFile) -> Result<bool, Error>
+crate::store: impl std::error::Error for Error
+crate::store: impl std::fmt::Display for Error
+crate::store: pub struct Store

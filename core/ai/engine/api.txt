@@ -1,0 +1,52 @@
+# commonty-ai-engine: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Speech
+crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Speech :: pub end: f32
+crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct Speech :: pub start: f32
+crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct VadParams
+crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct VadParams :: pub min_silence_ms: u32
+crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct VadParams :: pub min_speech_ms: u32
+crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct VadParams :: pub pad_ms: u32
+crate: #[derive(Debug, Clone, Copy, PartialEq)] pub struct VadParams :: pub threshold: f32
+crate: #[derive(Debug, Clone, PartialEq)] pub struct Recognised
+crate: #[derive(Debug, Clone, PartialEq)] pub struct Recognised :: pub language: String
+crate: #[derive(Debug, Clone, PartialEq)] pub struct Recognised :: pub segments: Vec<Segment>
+crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment
+crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment :: pub end_ms: u64
+crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment :: pub no_speech: f32
+crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment :: pub start_ms: u64
+crate: #[derive(Debug, Clone, PartialEq)] pub struct Segment :: pub text: String
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Audio
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Engine
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Language
+crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Model
+crate: impl Default for VadParams
+crate: impl Drop for Llama
+crate: impl Drop for Vad
+crate: impl Drop for Whisper
+crate: impl Llama
+crate: impl Llama :: pub fn chat(&mut self, system: &str, user: &str, max_new: usize) -> Result<String, Error>
+crate: impl Llama :: pub fn open(path: &Path, n_ctx: usize, gpu_layers: usize, threads: usize) -> Result<Llama, Error>
+crate: impl Vad
+crate: impl Vad :: pub fn open(path: &Path, threads: usize) -> Result<Vad, Error>
+crate: impl Vad :: pub fn speech(&mut self, pcm: &[f32], params: VadParams) -> Result<Vec<Speech>, Error>
+crate: impl Whisper
+crate: impl Whisper :: pub fn open(path: &Path, use_gpu: bool) -> Result<Whisper, Error>
+crate: impl Whisper :: pub fn transcribe(&mut self, pcm: &[f32], language: Option<&str>, threads: usize) -> Result<Recognised, Error>
+crate: impl std::error::Error for Error
+crate: impl std::fmt::Display for Error
+crate: pub const MAX_SAMPLES: usize
+crate: pub const MAX_SPEECH: usize
+crate: pub const SAMPLE_RATE: usize
+crate: pub mod backend
+crate: pub struct Llama
+crate: pub struct Vad
+crate: pub struct Whisper
+crate: pub use backend::Ggml
+crate: unsafe impl Send for Llama
+crate: unsafe impl Send for Vad
+crate: unsafe impl Send for Whisper
+crate::backend: #[derive(Default)] pub struct Ggml
+crate::backend: impl Backend for Ggml
+crate::backend: impl Ggml
+crate::backend: impl Ggml :: pub fn new() -> Ggml

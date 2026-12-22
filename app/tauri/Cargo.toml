@@ -24,6 +24,18 @@ commonty-app-core = { path = "../core" }
 commonty-app-keystore = { path = "../keystore" }
 # security keys and passkeys, talked to by the app itself
 commonty-app-authn = { path = "../authn" }
+# the device, and each service of the app on it (src/services.rs)
+commonty-app-device = { path = "../device" }
+commonty-app-org = { path = "../org" }
+commonty-app-photos = { path = "../photos" }
+commonty-app-movies = { path = "../movies" }
+commonty-app-mail = { path = "../mail" }
+commonty-app-git = { path = "../git" }
+commonty-app-computers = { path = "../computers" }
+commonty-app-games = { path = "../games" }
+# Dictation: settings, history, the library (docs/design/dictation.md)
+commonty-app-dictation = { path = "../dictation" }
+commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
@@ -54,8 +66,6 @@ commonty-photos-core = { path = "../../core/photos/core" }
 commonty-photos-store = { path = "../../core/photos/store" }
 commonty-photos-render = { path = "../../core/photos/render" }
 commonty-photos-import = { path = "../../core/photos/import" }
-# Dictation: settings, history, the library (docs/design/dictation.md)
-commonty-voice = { path = "../../core/voice" }
 commonty-movies-core = { path = "../../core/movies/core" }
 commonty-movies-store = { path = "../../core/movies/store" }
 commonty-movies-convert = { path = "../../core/movies/convert" }
@@ -73,9 +83,8 @@ commonty-feed = { path = "../../core/feed" }
 # the private networks (docs/design/compute.md, Networking)
 commonty-network = { path = "../../core/network" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
-# game servers: the catalogue and its rules, and mods from their sources (docs/design/games.md)
+# the walk's game servers stand in for the real ones (walk_games.rs)
 commonty-games-core = { path = "../../core/games/core" }
-commonty-games-mods = { path = "../../core/games/mods" }
 # its fallback socket at the storage Worker, when no box answers
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -103,16 +112,6 @@ tauri-plugin-updater = "2.14"
 # the release list, through the same TLS the updater uses
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
-
-[target.'cfg(unix)'.dependencies]
-# crash reports' signal handlers (crash.rs); already the workspace's (app/agent,
-# core/movies/convert), no new library
-libc = "0.2"
-
-[target.'cfg(target_os = "android")'.dependencies]
-# the phone's screens and services, through app/android's Kotlin (android.rs)
-jni = "0.21"
-ndk-context = "0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # logind: the session locking, the computer going to sleep

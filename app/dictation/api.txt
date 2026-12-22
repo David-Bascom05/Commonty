@@ -1,0 +1,7 @@
+# commonty-app-dictation: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl DictationExt for Device
+crate: impl Files for Own<'_>
+crate: pub mod prelude
+crate: pub trait DictationExt
+crate: pub trait DictationExt :: fn dictation(&self, action: &Value) -> Result<Value, String>
+crate::prelude: pub use crate::DictationExt
