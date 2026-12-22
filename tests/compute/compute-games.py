@@ -14,11 +14,14 @@ def order(o):
 
 start_all()
 box.wait_for_unit("commonty-compute.service")
+# an order names its owner's keys, even for a server nobody logs in to
+box.succeed("ssh-keygen -q -t ed25519 -N '' -C dana@laptop -f /root/k")
+key = box.succeed("cat /root/k.pub").strip()
 
 with subtest("a game server is made and started on Cloud Hypervisor"):
     made = order(dict(do="create", settings=dict(id=ID, name="craft", os="games", cpuMillis=1000, memory=GIB,
                        rootBytes=8 * GIB, homeBytes=GIB, where="any", nested=False, networks=[]),
-                       user="dana", ssh_keys=[]))
+                       user="dana", ssh_keys=[key]))
     assert made["engine"] == "cloud-hypervisor", made
     order(dict(do="start", id=ID))
     box.succeed("ps -eo uid,comm | grep -E '^ *62500 cloud-hyperviso'")

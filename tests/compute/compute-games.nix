@@ -45,7 +45,7 @@ in
       capacity = { cpuMillis = 2000; memory = 1610612736; };
     };
     networking.firewall.enable = false;
-    environment.systemPackages = [ sign config.boot.zfs.package ];
+    environment.systemPackages = [ sign config.boot.zfs.package pkgs.openssh ];
     # the computers' state on ZFS, as on a box: a sparse file the host's
     # ZFS module opens (tests/ci/zfs-spool.nix)
     boot.supportedFilesystems = [ "zfs" ];
