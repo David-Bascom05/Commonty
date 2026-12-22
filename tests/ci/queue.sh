@@ -43,6 +43,9 @@ fake init owner/repo
 pass=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { pass=$((pass + 1)); echo "ok - $*"; }
+# the gates each combination is judged by (GATES in queue.py)
+g=$(python3 -c "import ast,sys; t=open(sys.argv[1]).read(); print(len(ast.literal_eval(t.split('GATES = ',1)[1].split('}',1)[0]+'}')))" "$driver")
+[ "$g" = 6 ] || fail "expected 6 gates in queue.py, got $g"
 q() { (cd "$tmp/driver" && python3 "$driver" once 2>>"$tmp/driver.log"); }
 get() { fake get "$1"; }
 ref() { git -C "$FAKE_ORIGIN" rev-parse -q --verify "$1" 2>/dev/null || true; }
@@ -79,12 +82,12 @@ q
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/2^1)" = "$base" ] || fail "queue/2 is not main+#2"
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/1^1)" = "$(ref queue/2)" ] || fail "queue/1 is not main+#2+#1"
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/3^1)" = "$(ref queue/1)" ] || fail "queue/3 is not main+#2+#1+#3"
-[ "$(dispatches)" = 12 ] || fail "expected the 4 gates on each of 3 combinations, got $(dispatches)"
+[ "$(dispatches)" = $((3 * g)) ] || fail "expected the $g gates on each of 3 combinations, got $(dispatches)"
 get runs | jq -e --arg b "$base" 'all(.[]; .inputs.base == $b)' >/dev/null || fail "a combination measured against another base"
 ok "three combinations built in label order and dispatched together"
 tested=$(for n in 2 1 3; do tree "queue/$n"; done)
 q  # nothing finished: nothing merges, nothing is dispatched again
-[ "$(merged)" = "" ] && [ "$(dispatches)" = 12 ] || fail "merged or dispatched before the gates finished"
+[ "$(merged)" = "" ] && [ "$(dispatches)" = $((3 * g)) ] || fail "merged or dispatched before the gates finished"
 fake ci
 q
 [ "$(merged)" = "2 1 3 " ] || fail "merged in order '$(merged)', not 2 1 3"
@@ -93,7 +96,7 @@ landed=$(for i in 3 2 1; do tree "main~$((i - 1))"; done)
 [ -z "$(git -C "$FAKE_ORIGIN" for-each-ref refs/heads/queue/)" ] || fail "queue branches left"
 get checks | jq -e '[.[] | select(.name == "queue-tested" and .conclusion == "success")] | length == 3' >/dev/null || fail "queue-tested not on the heads"
 get statuses | jq -e '[.[] | select(.context == "queue-tested" and .state == "success" and (.target_url | test("/actions/runs/")))] | length == 3' >/dev/null || fail "no queue-tested status, linking the run, on the heads"
-get runs | jq -e --arg b "$base" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == 4' >/dev/null || fail "main's runs not dispatched once, against the old main"
+get runs | jq -e --arg b "$base" --argjson g "$g" '[.[] | select(.head_branch == "main" and .inputs.base == $b)] | length == $g' >/dev/null || fail "main's runs not dispatched once, against the old main"
 [ "$(labels 1)" = "" ] || fail "#1 keeps its label"
 ok "merged 2, 1, 3 in order; each merge on main is the tree tested; main's runs asked for once"
 
@@ -134,15 +137,18 @@ q
 [ "$(labels 8)" = queue-failed ] && [ "$(state 7)" = merged ] || fail "#7 $(state 7), #8 $(labels 8)"
 ok "a failure is blamed only once everything before it passed"
 
-# 4. A push to a queued pull request: out of its place, the ones behind it
-# rebuilt without its old head, and queued again at the back
+# 4. A queued pull request is finished: a push to it takes it out, its runs
+# stopped, the ones behind built again without it; only a person queues it
+# again, and nothing of the new head was tested or merged
 pr 9 nine h.txt
 pr 10 ten i.txt
 pr 11 eleven j.txt
 fake set hold '["h.txt"]'
 for n in 9 10 11; do fake label $n queue; done
 q
+old10=$(ref queue/10)
 old11=$(ref queue/11)
+h10=$(ref ten)
 git checkout -q ten
 echo more > i2.txt
 git add i2.txt
@@ -150,17 +156,43 @@ git commit -qm more
 git push -q origin ten
 fake sync 10
 q
+[ "$(labels 10)" = queue-failed ] || fail "#10 still queued after a push: $(labels 10)"
+comments 10 | grep -q "head moved from ${h10:0:12} to $(ref ten | cut -c1-12)" || fail "#10 not told which heads"
+comments 10 | grep -q 'while it was queued, so it was not finished' || fail "#10's comment does not say why"
+[ -z "$(ref queue/10)" ] || fail "#10's queue branch kept"
+get runs | jq -e --arg s "$old10" --argjson g "$g" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length == $g' >/dev/null || fail "#10's runs not stopped"
+get runs | jq -e --arg s "$old11" --argjson g "$g" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length == $g' >/dev/null || fail "old #11 runs not cancelled"
 [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/11^1)" = "$(ref queue/9)" ] || fail "#11 not rebuilt on #9 alone"
-[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/10^1)" = "$(ref queue/11)" ] || fail "#10 not at the back"
-[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/10^2)" = "$(ref ten)" ] || fail "#10 not with its new head"
-get runs | jq -e --arg s "$old11" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length == 4' >/dev/null || fail "old #11 runs not cancelled"
-comments 10 | grep -q 'queued again, at the back' || fail "#10 not told"
 fake set hold '[]'
 fake ci
 q
-[ "$(merged)" = "2 1 3 5 6 7 9 11 10 " ] || fail "after the push: $(merged)"
+[ "$(merged)" = "2 1 3 5 6 7 9 11 " ] || fail "after the push: $(merged)"
+[ "$(state 10)" = open ] || fail "#10 merged after a push while queued"
+fake label 10 queue
+q
+fake ci
+q
+[ "$(state 10)" = merged ] || fail "#10 not merged once queued again by hand: $(state 10) $(labels 10)"
 git -C "$FAKE_ORIGIN" cat-file -e main:i2.txt || fail "#10's new head not merged"
-ok "#10 updated while queued: dropped, #11 tested without it, #10 queued again behind and merged with its new head"
+ok "#10 pushed to while queued: taken out, its runs stopped, #11 tested without it; queued again by hand, merged"
+
+# 4b. A push between the label and the driver's first pass: the head GitHub
+# had when the label was added is the one that counts, so the new head is
+# never tested; the pull request is taken out
+pr 20 twenty u20.txt
+fake label 20 queue
+git checkout -q twenty
+echo late > u20b.txt
+git add u20b.txt
+git commit -qm late
+git push -q origin twenty
+fake sync 20
+d=$(dispatches)
+q
+[ "$(labels 20)" = queue-failed ] || fail "#20 tested with a head pushed after its label: $(labels 20)"
+comments 20 | grep -q 'while it was queued, so it was not finished' || fail "#20 not told"
+[ -z "$(ref queue/20)" ] && [ "$(dispatches)" = "$d" ] || fail "#20's new head was built or dispatched"
+ok "a push after the label and before the first pass: taken out, the new head never tested"
 
 # 5. The tree guard: what merges must be the tree tested. A queue branch
 # whose tree is not the merge it claims (pushed by hand) is tested, but never
@@ -248,9 +280,14 @@ q
 [ "$(dispatches)" -gt "$n_before" ] || fail "nothing dispatched again"
 fake set hold '[]'
 fake ci
+main_runs() { get runs | jq '[.[] | select(.head_branch == "main")] | length'; }
+m_runs=$(main_runs)
 q
 [ "$(state 17)" = merged ] && [ "$(state 19)" = merged ] || fail "#17 $(state 17), #19 $(state 19)"
-ok "main moved by someone else: combinations rebuilt on it, then merged"
+# merged with QUEUE_TOKEN, a real push: main's push runs start by themselves,
+# so the queue asks for none (the VM tests would run twice)
+[ "$(main_runs)" = "$m_runs" ] || fail "main's runs dispatched after a merge with a token: $m_runs then $(main_runs)"
+ok "main moved by someone else: combinations rebuilt on it, then merged; with a token no main runs asked for"
 
 # 9. A relabel after a fix takes the pull request back, queue-failed goes
 git checkout -q four
@@ -380,5 +417,97 @@ get statuses | jq -e --arg h "$h41" '[.[] | select(.sha == $h)] | last | .state 
 fake set checks_unseen false
 fake set statuses_unseen false
 ok "GitHub counting nothing: taken out once with what to do, the status turned red"
+
+# The storage and VM tests gate the queue as the others do (David,
+# 2026-12-22): main's protection names queue-tested only, so a combination
+# whose storage-required or vm-required failed is never merged
+m_before=$(merged)
+pr 51 fiftyone fail-storage
+pr 52 fiftytwo fail-vm
+for n in 51 52; do fake label $n queue; done
+for _ in 1 2 3 4 5 6; do q; fake ci; done
+q
+[ "$(state 51)" = open ] && [ "$(labels 51)" = queue-failed ] || fail "#51: $(state 51) $(labels 51)"
+comments 51 | grep -q 'storage.yml failure' || fail "#51's comment does not say storage failed"
+[ "$(state 52)" = open ] && [ "$(labels 52)" = queue-failed ] || fail "#52: $(state 52) $(labels 52)"
+comments 52 | grep -q 'vm.yml failure' || fail "#52's comment does not say the VM tests failed"
+[ "$(merged)" = "$m_before" ] || fail "merged past a failed storage or VM gate: $(merged)"
+ok "a failed storage-required or vm-required keeps a pull request out of main"
+
+# 14. Labelling another pull request appends a combination behind the ones
+# being tested: they keep their branches and their runs, nothing is
+# cancelled or built again, and only the new combination is dispatched
+fake set hold '["t60.txt"]'
+pr 60 sixty t60.txt
+pr 61 sixtyone t61.txt
+fake label 60 queue
+fake label 61 queue
+q
+fake ci
+q60=$(ref queue/60)
+q61=$(ref queue/61)
+d=$(dispatches)
+cancelled() { get runs | jq '[.[] | select(.conclusion == "cancelled")] | length'; }
+c=$(cancelled)
+going() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and .status == "in_progress")] | length'; }
+[ "$(going "$q60")" = 6 ] && [ "$(going "$q61")" = 6 ] || fail "the combinations are not running"
+pr 62 sixtytwo t62.txt
+fake label 62 queue
+q
+[ "$(ref queue/60)" = "$q60" ] && [ "$(ref queue/61)" = "$q61" ] || fail "labelling #62 rebuilt a combination being tested"
+[ "$(cancelled)" = "$c" ] || fail "labelling #62 cancelled $(( $(cancelled) - c )) runs"
+[ "$(going "$q60")" = 6 ] && [ "$(going "$q61")" = 6 ] || fail "the running combinations lost runs"
+[ "$(dispatches)" = $((d + 6)) ] || fail "labelling #62 dispatched $(( $(dispatches) - d )), not its own 6"
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/62^1)" = "$q61" ] || fail "#62 not built behind #61"
+ok "labelling a new pull request leaves the running combinations alone and dispatches only its own"
+
+# 15. No double dispatch: further passes ask for nothing while the runs go,
+# and a driver that lost the record of the runs (its queue-runs check gone)
+# does not dispatch over the ones still running; it asks again only once
+# they are over, since a run it cannot name is never adopted
+d=$(dispatches)
+q
+q
+[ "$(dispatches)" = "$d" ] || fail "passes while the runs go dispatched $(( $(dispatches) - d )) more"
+fake set checks "$(get checks | jq --arg s "$q60" 'map(if .head_sha == $s and .name == "queue-runs" then .name = "lost" else . end)')"
+q
+[ "$(dispatches)" = "$d" ] || fail "a driver without the record dispatched over running runs"
+[ "$(going "$q60")" = 6 ] || fail "the runs on #60 were cancelled"
+grep -q 'already queued or running; not dispatched again' "$tmp/driver.log" || fail "no word of the runs still going"
+fake set hold '[]'
+fake ci
+q
+[ "$(dispatches)" = $((d + 6)) ] || fail "the unnamed finished runs were not asked for again: $(( $(dispatches) - d ))"
+[ "$(state 60)" = open ] || fail "#60 merged on runs the driver cannot name"
+fake ci
+q
+[ "$(state 60)$(state 61)$(state 62)" = mergedmergedmerged ] || fail "#60 $(state 60) #61 $(state 61) #62 $(state 62)"
+ok "no dispatch twice for one workflow and commit while a run of it is queued or running"
+
+# 16. One pull request gets runs (David, 2026-12-22): with the default depth,
+# three labelled, only the first is built and dispatched; the second starts
+# once the first merged
+(
+  export -n QUEUE_DEPTH
+  unset QUEUE_DEPTH
+  pr 70 seventy t70.txt
+  pr 71 seventyone t71.txt
+  pr 72 seventytwo t72.txt
+  for n in 70 71 72; do fake label $n queue; done
+  d=$(dispatches)
+  q
+  [ -n "$(ref queue/70)" ] && [ -z "$(ref queue/71)$(ref queue/72)" ] || fail "more than the front pull request built"
+  [ "$(dispatches)" = $((d + g)) ] || fail "dispatched $(( $(dispatches) - d )), not the front's $g"
+  get runs | jq -e --arg s "$(ref queue/70)" '[.[] | select(.status != "completed")] | all(.head_sha == $s)' >/dev/null || fail "a run for anything but the front"
+  fake ci
+  q
+  [ "$(state 70)" = merged ] || fail "#70 not merged: $(state 70)"
+  q  # the driver's next pass
+  [ -n "$(ref queue/71)" ] && [ -z "$(ref queue/72)" ] || fail "#71 not next alone"
+  [ "$(git -C "$FAKE_ORIGIN" rev-parse queue/71^1)" = "$(ref main)" ] || fail "#71 not built on the new main"
+  for _ in 1 2 3 4; do fake ci; q; done
+  [ "$(state 71)$(state 72)" = mergedmerged ] || fail "#71 $(state 71) #72 $(state 72)"
+)
+ok "with the default depth only the front pull request is built and tested; the next after it merged"
 
 echo "$pass passed"
