@@ -581,7 +581,7 @@ jobs:
         env:
           APP_UNITS: ${{ needs.changes.outputs.app_units }}
         run: |
-          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback"
+          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-pages commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback"
           echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
       - timeout-minutes: 60
         shell: bash
@@ -657,7 +657,7 @@ jobs:
           export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
           cargo clippy --no-deps --target aarch64-linux-android --lib \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
-            -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-mail \
+            -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
             -p commonty-app-git -p commonty-app-computers -p commonty-app-games -p commonty-app-updater -- -D warnings
       - uses: ./.github/actions/cargo-cache
         with:

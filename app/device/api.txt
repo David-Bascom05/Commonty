@@ -297,6 +297,7 @@ crate::gitlocal: pub fn site() -> String
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
+crate::hooks: pub fn after_sync(client: &mut Client)
 crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
 crate::hooks: pub fn forget(device: &Device)
@@ -311,6 +312,7 @@ crate::hooks: pub fn stopping() -> bool
 crate::hooks: pub fn update_ready() -> Option<String>
 crate::hooks: pub fn users_ready(device: &Device)
 crate::hooks: pub trait Service: Sync + Send
+crate::hooks: pub trait Service: Sync + Send :: fn after_sync(&self, _client: &mut Client)
 crate::hooks: pub trait Service: Sync + Send :: fn after_unlock(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, _device: &Device)

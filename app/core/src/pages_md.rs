@@ -1,0 +1,371 @@
+//! Pages and Markdown (docs/design/pages.md, Export and import): a page's
+//! blocks written as Markdown or HTML, and Markdown read back into blocks.
+//! Ours, with no Markdown library: Pages' blocks are one short run of text
+//! each, so a line at a time is enough. Imported text is only ever text: a
+//! block's text is never HTML, and the HTML written escapes every character
+//! that could start markup
+use serde_json::{json, Value};
+
+/// The most lines and the longest line an import takes
+pub const MAX_LINES: usize = 50_000;
+pub const MAX_LINE: usize = 20_000;
+
+fn s<'a>(b: &'a Value, k: &str) -> &'a str {
+    b[k].as_str().unwrap_or_default()
+}
+
+/// A page as Markdown: the title, then its blocks
+pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
+    let mut out = format!("# {}\n\n", one_line(title));
+    let mut number = 0;
+    let mut last = "";
+    for b in blocks {
+        let (kind, text) = (s(b, "type"), s(b, "text"));
+        number = if kind == "number" { number + 1 } else { 0 };
+        let line = match kind {
+            "h1" => format!("# {text}"),
+            "h2" => format!("## {text}"),
+            "h3" => format!("### {text}"),
+            "bullet" => format!("- {text}"),
+            "number" => format!("{number}. {text}"),
+            "todo" => format!("- [{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " }),
+            "quote" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
+            "code" => format!("```\n{}\n```", text.replace("```", "``\u{200b}`")),
+            "divider" => "---".to_string(),
+            _ => text.to_string(),
+        };
+        // list items stay together; everything else has a blank line between
+        let together = matches!(kind, "bullet" | "number" | "todo") && last == kind;
+        out.push_str(if together { "" } else if last.is_empty() { "" } else { "\n" });
+        out.push_str(&line);
+        out.push('\n');
+        last = kind;
+    }
+    out
+}
+
+fn one_line(t: &str) -> String {
+    t.replace(['\n', '\r'], " ")
+}
+
+/// The characters that could start markup in HTML, as text
+pub fn escape(t: &str) -> String {
+    let mut o = String::with_capacity(t.len());
+    for c in t.chars() {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            '"' => o.push_str("&quot;"),
+            '\'' => o.push_str("&#39;"),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+/// A page as a whole HTML document, with no script and nothing loaded
+pub fn export_html(title: &str, blocks: &[Value]) -> String {
+    let mut body = String::new();
+    let mut open = "";
+    for b in blocks {
+        let (kind, text) = (s(b, "type"), escape(s(b, "text")));
+        let list = match kind { "bullet" | "todo" => "ul", "number" => "ol", _ => "" };
+        if list != open {
+            if !open.is_empty() { body.push_str(&format!("</{open}>\n")); }
+            if !list.is_empty() { body.push_str(&format!("<{list}>\n")); }
+            open = list;
+        }
+        body.push_str(&match kind {
+            "h1" => format!("<h2>{text}</h2>\n"),
+            "h2" => format!("<h3>{text}</h3>\n"),
+            "h3" => format!("<h4>{text}</h4>\n"),
+            "bullet" | "number" => format!("<li>{text}</li>\n"),
+            "todo" => format!("<li>{} {text}</li>\n", if b["checked"].as_bool().unwrap_or(false) { "&#9745;" } else { "&#9744;" }),
+            "quote" => format!("<blockquote>{text}</blockquote>\n"),
+            "code" => format!("<pre>{text}</pre>\n"),
+            "divider" => "<hr>\n".to_string(),
+            _ => format!("<p>{text}</p>\n"),
+        });
+    }
+    if !open.is_empty() { body.push_str(&format!("</{open}>\n")); }
+    format!("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>{t}</title></head>\n<body>\n<h1>{t}</h1>\n{body}</body></html>\n", t = escape(title))
+}
+
+/// Markdown read into a title and blocks `{type, text, checked?}`. The first
+/// `# ` line before any other text is the title. Anything not understood is
+/// plain text, and nothing is lost
+pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String> {
+    let mut title = String::new();
+    let mut blocks: Vec<Value> = vec![];
+    let mut para = String::new();
+    let mut fence: Option<String> = None;
+    let mut count = 0;
+    let flush = |para: &mut String, blocks: &mut Vec<Value>| {
+        if !para.is_empty() {
+            blocks.push(json!({ "type": "text", "text": std::mem::take(para) }));
+        }
+    };
+    for line in text.lines() {
+        count += 1;
+        if count > MAX_LINES || line.len() > MAX_LINE {
+            return Err("that file is too large for a page".into());
+        }
+        let line = line.trim_end_matches('\r');
+        if let Some(code) = fence.as_mut() {
+            if line.trim_start().starts_with("```") {
+                blocks.push(json!({ "type": "code", "text": std::mem::take(code).trim_end_matches('\n') }));
+                fence = None;
+            } else {
+                code.push_str(line);
+                code.push('\n');
+            }
+            continue;
+        }
+        let t = line.trim_start();
+        if t.starts_with("```") {
+            flush(&mut para, &mut blocks);
+            fence = Some(String::new());
+            continue;
+        }
+        if t.is_empty() {
+            flush(&mut para, &mut blocks);
+            continue;
+        }
+        let one = |kind: &str, rest: &str| json!({ "type": kind, "text": rest.trim() });
+        let block = if let Some(r) = t.strip_prefix("### ") { Some(one("h3", r)) }
+            else if let Some(r) = t.strip_prefix("## ") { Some(one("h2", r)) }
+            else if let Some(r) = t.strip_prefix("# ") {
+                if title.is_empty() && blocks.is_empty() && para.is_empty() { title = r.trim().to_string(); continue; }
+                Some(one("h1", r))
+            }
+            else if t == "---" || t == "***" || t == "___" { Some(json!({ "type": "divider", "text": "" })) }
+            else if let Some(r) = t.strip_prefix("- [ ] ").or_else(|| t.strip_prefix("* [ ] ")) { Some(json!({ "type": "todo", "text": r.trim(), "checked": false })) }
+            else if let Some(r) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")).or_else(|| t.strip_prefix("* [x] ")) { Some(json!({ "type": "todo", "text": r.trim(), "checked": true })) }
+            else if let Some(r) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")).or_else(|| t.strip_prefix("+ ")) { Some(one("bullet", r)) }
+            else if let Some(r) = t.strip_prefix("> ") { Some(one("quote", r)) }
+            else if let Some((n, r)) = t.split_once(". ").filter(|(n, _)| !n.is_empty() && n.len() < 10 && n.bytes().all(|b| b.is_ascii_digit())) { let _ = n; Some(one("number", r)) }
+            else { None };
+        match block {
+            Some(b) => {
+                flush(&mut para, &mut blocks);
+                blocks.push(b);
+            }
+            None => {
+                if !para.is_empty() { para.push('\n'); }
+                para.push_str(t);
+            }
+        }
+    }
+    if let Some(code) = fence {
+        blocks.push(json!({ "type": "code", "text": code.trim_end_matches('\n') }));
+    }
+    flush(&mut para, &mut blocks);
+    Ok((title, blocks))
+}
+
+/// The most notes one Evernote export may hold
+pub const MAX_NOTES: usize = 5_000;
+
+fn unescape(t: &str) -> String {
+    let mut o = String::with_capacity(t.len());
+    let mut rest = t;
+    while let Some(i) = rest.find('&') {
+        o.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest.find(';').filter(|e| *e <= 10) else { o.push('&'); rest = &rest[1..]; continue };
+        match &rest[1..end] {
+            "amp" => o.push('&'),
+            "lt" => o.push('<'),
+            "gt" => o.push('>'),
+            "quot" => o.push('"'),
+            "apos" => o.push('\''),
+            "nbsp" => o.push(' '),
+            e if e.starts_with("#x") => match u32::from_str_radix(&e[2..], 16).ok().and_then(char::from_u32) { Some(c) => o.push(c), None => o.push_str(&rest[..=end]) },
+            e if e.starts_with('#') => match e[1..].parse::<u32>().ok().and_then(char::from_u32) { Some(c) => o.push(c), None => o.push_str(&rest[..=end]) },
+            _ => o.push_str(&rest[..=end]),
+        }
+        rest = &rest[end + 1..];
+    }
+    o.push_str(rest);
+    o
+}
+
+// the text between the first `<tag ...>` and its `</tag>`
+fn between<'a>(s: &'a str, tag: &str) -> Option<&'a str> {
+    let open = s.find(&format!("<{tag}>")).or_else(|| s.find(&format!("<{tag} ")))?;
+    let from = s[open..].find('>')? + open + 1;
+    let to = s[from..].find(&format!("</{tag}>"))? + from;
+    Some(&s[from..to])
+}
+
+/// An Evernote note's ENML (XHTML with `en-todo`) read into blocks. Tags are
+/// read, never kept: what comes out is plain text in blocks
+pub fn enml_blocks(enml: &str) -> Vec<Value> {
+    let mut blocks: Vec<Value> = vec![];
+    let mut cur = String::new();
+    let mut kind = "text";
+    let mut checked: Option<bool> = None;
+    let flush = |cur: &mut String, kind: &mut &str, checked: &mut Option<bool>, blocks: &mut Vec<Value>| {
+        let t = unescape(cur).trim().to_string();
+        if !t.is_empty() || *checked == Some(true) {
+            let mut b = json!({ "type": if checked.is_some() { "todo" } else { *kind }, "text": t });
+            if let Some(c) = *checked { b["checked"] = json!(c); }
+            blocks.push(b);
+        }
+        cur.clear();
+        *kind = "text";
+        *checked = None;
+    };
+    let mut rest = enml;
+    while let Some(i) = rest.find('<') {
+        cur.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest.find('>') else { break };
+        let tag = rest[1..end].trim();
+        let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("").to_lowercase();
+        let closing = tag.starts_with('/');
+        match (name.as_str(), closing) {
+            ("div" | "p" | "br" | "ul" | "ol" | "en-note" | "blockquote" | "pre" | "table" | "tr", _) | ("li" | "h1" | "h2" | "h3", true) => flush(&mut cur, &mut kind, &mut checked, &mut blocks),
+            ("li", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); kind = "bullet"; }
+            ("h1", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); kind = "h1"; }
+            ("h2", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); kind = "h2"; }
+            ("h3", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); kind = "h3"; }
+            ("en-todo", false) => { flush(&mut cur, &mut kind, &mut checked, &mut blocks); checked = Some(tag.contains("checked=\"true\"")); }
+            _ => {}
+        }
+        rest = &rest[end + 1..];
+    }
+    cur.push_str(rest);
+    flush(&mut cur, &mut kind, &mut checked, &mut blocks);
+    blocks
+}
+
+/// An HTML page (a note exported from Apple Notes or OneNote) as a title and
+/// blocks: the text of its body, tags read and dropped, scripts and styles
+/// left out whole
+pub fn import_html(html: &str) -> (String, Vec<Value>) {
+    let lower = html.to_lowercase();
+    // what is not content: whole elements removed before anything is read
+    let mut clean = String::with_capacity(html.len());
+    let mut at = 0;
+    while at < html.len() {
+        let hit = ["<script", "<style", "<!--"].iter().filter_map(|t| lower[at..].find(t).map(|i| (i + at, *t))).min();
+        let Some((i, tag)) = hit else { clean.push_str(&html[at..]); break };
+        clean.push_str(&html[at..i]);
+        let end = match tag { "<script" => "</script>", "<style" => "</style>", _ => "-->" };
+        at = lower[i..].find(end).map_or(html.len(), |e| i + e + end.len());
+    }
+    let title = between(&clean, "title").map(unescape).unwrap_or_default().trim().to_string();
+    let body = between(&clean, "body").unwrap_or(&clean);
+    let mut blocks = enml_blocks(body);
+    let title = if title.is_empty() && blocks.first().is_some_and(|b| b["type"] == "h1") { blocks.remove(0)["text"].as_str().unwrap_or_default().to_string() } else { title };
+    (title, blocks)
+}
+
+/// An Evernote export (.enex) read into (title, blocks) for each note
+pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
+    let mut out = vec![];
+    let mut rest = xml;
+    while let Some(i) = rest.find("<note>") {
+        let after = &rest[i + 6..];
+        let Some(j) = after.find("</note>") else { break };
+        let note = &after[..j];
+        rest = &after[j + 7..];
+        if out.len() >= MAX_NOTES { return Err("that export has too many notes".into()); }
+        let title = between(note, "title").map(unescape).unwrap_or_default();
+        let content = between(note, "content").unwrap_or_default().trim();
+        let enml = match content.strip_prefix("<![CDATA[") { Some(c) => c.strip_suffix("]]>").unwrap_or(c).to_string(), None => unescape(content) };
+        out.push((if title.trim().is_empty() { "Untitled".to_string() } else { title.trim().to_string() }, enml_blocks(&enml)));
+    }
+    if out.is_empty() { return Err("no notes in that file".into()); }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn b(kind: &str, text: &str) -> Value { json!({ "type": kind, "text": text }) }
+
+    #[test]
+    fn markdown_round_trips() {
+        let blocks = vec![b("h2", "Plan"), b("text", "Some words."), b("bullet", "one"), b("bullet", "two"),
+            json!({ "type": "todo", "text": "done", "checked": true }), b("number", "first"), b("quote", "wise"), b("code", "let x = 1;"), b("divider", "")];
+        let md = export_markdown("Reno", &blocks);
+        let (title, back) = import_markdown(&md).unwrap();
+        assert_eq!(title, "Reno");
+        let kinds: Vec<&str> = back.iter().map(|x| x["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["h2", "text", "bullet", "bullet", "todo", "number", "quote", "code", "divider"]);
+        assert_eq!(back[4]["checked"], true);
+        assert_eq!(back[7]["text"], "let x = 1;");
+    }
+
+    #[test]
+    fn a_fence_in_code_cannot_end_the_fence() {
+        let md = export_markdown("t", &[b("code", "a\n```\nb"), b("text", "after")]);
+        let (_, back) = import_markdown(&md).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[1]["text"], "after");
+    }
+
+    #[test]
+    fn html_is_escaped_and_loads_nothing() {
+        let bad = "<script>alert(1)</script> & \"x\" 'y'";
+        let html = export_html("<img src=x onerror=alert(1)>", &[b("text", bad), b("bullet", bad), b("code", bad)]);
+        assert!(!html.contains("<script>") && !html.contains("<img"));
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("default-src 'none'"));
+        assert_eq!(html.matches("<ul>").count(), 1);
+    }
+
+    #[test]
+    fn imported_html_stays_text() {
+        let (_, back) = import_markdown("<b onclick=x>hi</b>\n\n[a](javascript:alert(1))").unwrap();
+        assert_eq!(back[0]["text"], "<b onclick=x>hi</b>");
+        assert_eq!(back[0]["type"], "text");
+    }
+
+    const ENEX: &str = r#"<?xml version="1.0"?><en-export><note><title>Shopping &amp; more</title><content><![CDATA[<?xml version="1.0"?><en-note><div>Buy:</div><ul><li>milk</li><li>eggs &amp; ham</li></ul><div><en-todo checked="true"/>done</div><div><en-todo/>not yet</div><h2>Later</h2><div>x&nbsp;y<br/>z</div><en-media hash="abc"/></en-note>]]></content></note><note><title></title><content>&lt;en-note&gt;&lt;div&gt;plain&lt;/div&gt;&lt;/en-note&gt;</content></note></en-export>"#;
+
+    #[test]
+    fn an_evernote_export_is_read_into_notes() {
+        let notes = import_enex(ENEX).unwrap();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0].0, "Shopping & more");
+        let kinds: Vec<(&str, &str)> = notes[0].1.iter().map(|b| (b["type"].as_str().unwrap(), b["text"].as_str().unwrap())).collect();
+        assert_eq!(kinds, [("text", "Buy:"), ("bullet", "milk"), ("bullet", "eggs & ham"), ("todo", "done"), ("todo", "not yet"), ("h2", "Later"), ("text", "x y"), ("text", "z")]);
+        assert_eq!(notes[0].1[3]["checked"], true);
+        assert_eq!(notes[0].1[4]["checked"], false);
+        assert_eq!((notes[1].0.as_str(), notes[1].1[0]["text"].as_str()), ("Untitled", Some("plain")));
+    }
+
+    #[test]
+    fn an_evernote_note_never_keeps_markup() {
+        let n = import_enex("<note><title>t</title><content><![CDATA[<en-note><div>&lt;script&gt;alert(1)&lt;/script&gt;<script>bad()</script></div></en-note>]]></content></note>").unwrap();
+        // the escaped text is text; the tags are read and dropped
+        assert_eq!(n[0].1[0]["text"], "<script>alert(1)</script>bad()");
+        assert!(import_enex("not an export").is_err());
+        assert!(import_enex(&"<note><title>a</title><content>x</content></note>".repeat(MAX_NOTES + 1)).is_err());
+    }
+
+    #[test]
+    fn exported_notes_html_is_read_as_text() {
+        let (t, b) = import_html("<html><head><title>Trip</title><style>p{color:red}</style><script>alert(1)</script></head><body><!-- hidden --><h1>Heading</h1><div>pack &amp; go</div><ul><li>tent</li></ul></body></html>");
+        assert_eq!(t, "Trip");
+        let flat: Vec<(&str, &str)> = b.iter().map(|x| (x["type"].as_str().unwrap(), x["text"].as_str().unwrap())).collect();
+        assert_eq!(flat, [("h1", "Heading"), ("text", "pack & go"), ("bullet", "tent")]);
+        let (t2, b2) = import_html("<body><h1>Only a heading first</h1><div>x</div></body>");
+        assert_eq!((t2.as_str(), b2.len()), ("Only a heading first", 1));
+        assert!(!format!("{b:?}").contains("alert") && !format!("{b:?}").contains("hidden") && !format!("{b:?}").contains("color"));
+    }
+
+    #[test]
+    fn limits_hold() {
+        assert!(import_markdown(&"x".repeat(MAX_LINE + 1)).is_err());
+        assert!(import_markdown(&"a\n".repeat(MAX_LINES + 1)).is_err());
+        assert!(import_markdown("").unwrap().1.is_empty());
+        // an unclosed fence keeps what it has
+        assert_eq!(import_markdown("```\nabc").unwrap().1[0]["text"], "abc");
+    }
+}

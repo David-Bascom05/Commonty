@@ -7,6 +7,9 @@ license.workspace = true
 rust-version = "1.90"
 
 [dependencies]
+# Pages: the engine behind our types, and what the window's `pages` command does with it (pages.rs)
+commonty-pages-engine = { path = "../../core/pages/engine" }
+commonty-pages-core = { path = "../../core/pages/core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # app.json's signature, as Tauri's updater checks its packages
@@ -29,6 +32,8 @@ sha2 = "0.10"
 # the message size the mail Worker and the sealed format take
 commonty-mail-core = { path = "../../core/mail/core" }
 proptest = "1"
+# the test devices' own keys
+ed25519-dalek = "2"
 # the vendored scripts' pins (tests/config.rs)
 hex = "0.4"
 # test update keys, made in each test: the real key stays offline

@@ -8,6 +8,9 @@ crate: pub mod git
 crate: pub mod lock
 crate: pub mod message
 crate: pub mod org
+crate: pub mod pages
+crate: pub mod pages_md
+crate: pub mod pages_pdf
 crate: pub mod recovery_schedule
 crate: pub mod release
 crate: pub mod settings
@@ -507,6 +510,40 @@ crate::org: pub fn role_ok(s: &str) -> bool
 crate::org: pub fn rung_ok(s: &str) -> bool
 crate::org: pub fn service_ok(s: &str) -> bool
 crate::org: pub fn team_name_ok(s: &str) -> bool
+crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs
+crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub resume: Option<bool>
+crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub shortcuts: Option<bool>
+crate::pages: impl Pages
+crate::pages: impl Pages :: pub fn handle(&mut self, action: &Value) -> Result<Value, String>
+crate::pages: impl Pages :: pub fn new(device: DeviceKey) -> Pages
+crate::pages: impl Pages :: pub fn set_spaces(&mut self, spaces: Vec<(String, String)>)
+crate::pages: pub const KINDS: &[&str]
+crate::pages: pub const MARKS: &[&str]
+crate::pages: pub const MAX_IMPORT_BYTES: usize
+crate::pages: pub const MAX_IMPORT_FILES: usize
+crate::pages: pub const MAX_TEXT: usize
+crate::pages: pub const PRIVATE: &str
+crate::pages: pub const ROOT: &str
+crate::pages: pub fn clean_name(name: &str) -> String
+crate::pages: pub fn diff(old: &str, new: &str) -> (usize, usize, String)
+crate::pages: pub fn hex(id: &DocId) -> String
+crate::pages: pub fn sidebar_id(section: &str) -> DocId
+crate::pages: pub fn unhex(s: &str) -> Option<DocId>
+crate::pages: pub struct Pages
+crate::pages: pub struct Pages :: pub prefs: Prefs
+crate::pages: pub use sync_::
+crate::pages_md: pub const MAX_LINE: usize
+crate::pages_md: pub const MAX_LINES: usize
+crate::pages_md: pub const MAX_NOTES: usize
+crate::pages_md: pub fn enml_blocks(enml: &str) -> Vec<Value>
+crate::pages_md: pub fn escape(t: &str) -> String
+crate::pages_md: pub fn export_html(title: &str, blocks: &[Value]) -> String
+crate::pages_md: pub fn export_markdown(title: &str, blocks: &[Value]) -> String
+crate::pages_md: pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String>
+crate::pages_md: pub fn import_html(html: &str) -> (String, Vec<Value>)
+crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String>
+crate::pages_pdf: pub const MAX_PAGES: usize
+crate::pages_pdf: pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8>
 crate::recovery_schedule: #[derive(Default, Serialize, Deserialize)] pub struct RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle :: pub fn due(&self, now:u64) -> bool

@@ -18,6 +18,8 @@ export const catalog = [
     about: "Your photos and videos, backed up and in albums" },
   { key: "movies", name: "Movies", icon: "film", tile: "movies", screen: "movies", service: "Movies",
     about: "Your films and shows, on every device and your TV" },
+  { key: "pages", name: "Pages", icon: "file", tile: "pages", screen: "pages", service: "Pages",
+    about: "Notes, documents and databases, in pages that nest" },
   { key: "git", name: "Git", icon: "branch", tile: "git", screen: "git", service: "Git",
     about: "Code, repositories and pull requests" },
   { key: "games", name: "Games", icon: "game", tile: "games", screen: "games", service: "Games",
