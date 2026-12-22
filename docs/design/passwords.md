@@ -538,10 +538,22 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   ordinary storage file under `files/<item>/<attachment>` in the item's
   namespace, where storage seals, chunks and dedups it as any file. The
   record lists its id, name and size.
-- A download encrypts it again under a fresh attachment key for the asking
-  app. Files are fetched to a device when first opened (phones do not keep
-  every attachment), the same as other storage files.
-- Limit: 500 MB a file, Bitwarden's own.
+- The keys are derived, not fresh (found building it): an app announces an
+  attachment (`attachment/v2`) with its name and key under the item's key,
+  and the server must open them without having kept the item key it sent
+  earlier. So an item's key is HKDF of the user key and the item's id, and an
+  attachment's key HKDF of the user key, the item and the attachment; the
+  same item always shows the same key, and nothing key-like is kept. An
+  upload is opened with the key the app announced (once, within ten
+  minutes, for that item only); a download is sealed under the derived key
+  the item's list shows, at an address given out for it once for a minute.
+- Files are fetched to a device when first opened (phones do not keep every
+  attachment), the same as other storage files; the record lists the id,
+  name and size under `commontyAttachments`, which an app cannot set.
+- Limit: 50 MB a file for now (Bitwarden's is 500 MB). A file is held whole
+  in memory (the request, the file, its storage copy); 500 MB waits for
+  streaming through the storage client. The loopback servers' 8 MB request
+  limit is raised for Passwords alone, by the handler.
 
 ### Push and live changes
 
@@ -576,8 +588,15 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
   after every redirect (at most three). Answers over 100 KB, or not an
   image by their first bytes (PNG, ICO, JPEG, GIF, WebP), are refused;
   SVG is not served.
+- The lookup is made by the app itself and every address it gives is
+  checked; a name with even one private address among its answers is refused
+  whole, and the connection goes to the addresses that passed (no second
+  lookup, so no rebinding). No proxy, no cookies; redirects are followed by
+  the server's own logic, each target checked as a name again. Only `https`
+  on port 443.
 - Cached in the app's data folder on this device for 30 days, never in
-  storage. A failure is cached a day.
+  storage. A failure is cached a day. Turning the setting off removes what
+  was kept.
 - Settings, Passwords has "Show website icons", on by default; off, the
   server answers 404 and fetches nothing.
 

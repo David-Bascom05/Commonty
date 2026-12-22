@@ -118,8 +118,8 @@ fn connect(d: &Device) -> rustls::StreamOwned<rustls::ClientConnection, TcpStrea
     rustls::StreamOwned::new(conn, tcp)
 }
 
-/// One request: the status and the body as JSON (or a string)
-fn call(d: &Device, method: &str, path: &str, token: Option<&str>, body: Option<(&str, Vec<u8>)>) -> (u16, Value) {
+/// One request: the status and the body's bytes
+fn raw(d: &Device, method: &str, path: &str, token: Option<&str>, body: Option<(&str, Vec<u8>)>) -> (u16, Vec<u8>) {
     let mut s = connect(d);
     let mut head = format!("{method} {}{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n", d.base, d.port);
     if let Some(t) = token {
@@ -131,13 +131,21 @@ fn call(d: &Device, method: &str, path: &str, token: Option<&str>, body: Option<
     }
     head.push_str("\r\n");
     s.write_all(head.as_bytes()).unwrap();
-    s.write_all(&bytes).unwrap();
+    // a server that refuses a body too large closes while it is still being sent
+    let _ = s.write_all(&bytes);
     let mut out = Vec::new();
     let _ = s.read_to_end(&mut out);
-    let text = String::from_utf8_lossy(&out).to_string();
-    let (h, b) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-    let status = h.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
-    (status, serde_json::from_str(b).unwrap_or(Value::String(b.to_string())))
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(out.len().saturating_sub(4));
+    let head = String::from_utf8_lossy(&out[..at]).to_string();
+    let status = head.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    (status, out.get(at + 4..).unwrap_or_default().to_vec())
+}
+
+/// One request: the status and the body as JSON (or a string)
+fn call(d: &Device, method: &str, path: &str, token: Option<&str>, body: Option<(&str, Vec<u8>)>) -> (u16, Value) {
+    let (status, b) = raw(d, method, path, token, body);
+    let b = String::from_utf8_lossy(&b).to_string();
+    (status, serde_json::from_str(&b).unwrap_or(Value::String(b)))
 }
 
 fn post_json(d: &Device, path: &str, token: Option<&str>, v: &Value) -> (u16, Value) {
@@ -531,4 +539,191 @@ fn website_icons() {
     assert_eq!(get("/icons/new.example.com/icon.png").0, 404);
     assert_eq!(d.host.icons.asked.lock().unwrap().len(), before);
     assert!(!d._dir.path().join("passwords-icons").exists(), "turned off, nothing stays kept");
+}
+
+fn multipart(name: &str, data: &[u8]) -> (String, Vec<u8>) {
+    let mut b = format!("--XyZ\r\nContent-Disposition: form-data; name=\"data\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+    b.extend_from_slice(data);
+    b.extend_from_slice(b"\r\n--XyZ--\r\n");
+    ("multipart/form-data; boundary=XyZ".to_string(), b)
+}
+
+// Attachments (passwords.md, Attachments; threats: a file that is not what
+// its announcement said, an upload used twice or for another item, a
+// download address kept, a file left behind): the apps' encryption opened
+// here, the plain file stored beside the record, sealed again for the app
+#[test]
+fn attachments() {
+    use commonty_passwords::crypto::EncString;
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let make = |name: &str| {
+        let sent = cipher::seal(&json!({ "type": 1, "name": name, "login": { "password": "p" } }), &user).unwrap();
+        post_json(&d, "/api/ciphers", Some(&token), &sent).1
+    };
+    let made = make("Bank");
+    let id = made["id"].as_str().unwrap().to_string();
+    let other = make("Other")["id"].as_str().unwrap().to_string();
+    // the item's key is the one the server derives, so an app's request that names
+    // an attachment under it can be opened
+    let item = user.decrypt_key(made["key"].as_str().unwrap()).unwrap();
+    assert!(item == cipher::item_key(&user, &id));
+
+    // announced as the apps do: the name and the attachment's key under the item key
+    let plain = b"the file's own bytes \x00\x01\x02".repeat(100);
+    let app_key = SymKey::new();
+    let announce = |item_id: &str, size: u64, name: String, key: String| {
+        post_json(&d, &format!("/api/ciphers/{item_id}/attachment/v2"), Some(&token), &json!({ "fileName": name, "key": key, "fileSize": size }))
+    };
+    let (s, a) = announce(&id, plain.len() as u64, item.encrypt_text("report.pdf"), item.encrypt_key(&app_key));
+    assert_eq!(s, 200, "{a}");
+    assert_eq!(a["fileUploadType"], 0);
+    let att = a["attachmentId"].as_str().unwrap().to_string();
+    let (ct, form) = multipart("blob", &app_key.encrypt(&plain).to_buffer().unwrap());
+    let upload = |item_id: &str, att: &str, ct: &str, body: Vec<u8>| call(&d, "POST", &format!("/api/ciphers/{item_id}/attachment/{att}"), Some(&token), Some((ct, body))).0;
+    // an upload for another item is refused, and spends the announcement
+    assert_eq!(upload(&other, &att, &ct, form.clone()), 404);
+    assert_eq!(upload(&id, &att, &ct, form.clone()), 404, "spent");
+    // each of these is an announcement of its own
+    let fresh = |key: &SymKey| {
+        let (_, a) = announce(&id, plain.len() as u64, item.encrypt_text("report.pdf"), item.encrypt_key(key));
+        a["attachmentId"].as_str().unwrap().to_string()
+    };
+    // sealed under a key other than the announced one
+    let t = fresh(&SymKey::new());
+    assert_eq!(upload(&id, &t, &ct, form.clone()), 400);
+    assert_eq!(upload(&id, &t, &ct, form.clone()), 404, "an announcement is spent by its first upload");
+    // not a form, a form with no file, a form cut short, a body that is not sealed
+    let t = fresh(&app_key);
+    assert_eq!(upload(&id, &t, "application/octet-stream", form[..20].to_vec()), 400, "not a form");
+    let t = fresh(&app_key);
+    assert_eq!(upload(&id, &t, &ct, b"--XyZ\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nx\r\n--XyZ--\r\n".to_vec()), 400, "no file");
+    let t = fresh(&app_key);
+    assert_eq!(upload(&id, &t, &ct, form[..form.len() - 30].to_vec()), 400, "cut short");
+    let t = fresh(&app_key);
+    assert_eq!(upload(&id, &t, &ct, multipart("blob", b"plain bytes").1), 400, "not sealed");
+    // the real upload
+    let att = fresh(&app_key);
+    let path = format!("/api/ciphers/{id}/attachment/{att}");
+    assert_eq!(upload(&id, &att, &ct, form.clone()), 200);
+    assert_eq!(upload(&id, &att, &ct, form.clone()), 404, "once");
+
+    // stored plain, beside the record, and listed there by name and size
+    assert_eq!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).cloned().unwrap(), plain);
+    let rec = String::from_utf8(d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).cloned().unwrap()).unwrap();
+    assert!(rec.contains("report.pdf") && rec.contains(&att), "{rec}");
+    // nothing the loader reads is a file
+    assert!(d.host.store.load().unwrap().iter().all(|f| !f.name.starts_with("files/")));
+
+    // the app's list: name and key under the item key
+    let (_, got) = get(&d, &format!("/api/ciphers/{id}"), Some(&token));
+    let listed = &got["attachments"][0];
+    assert_eq!(item.decrypt_text(listed["fileName"].as_str().unwrap()).unwrap().as_str(), "report.pdf");
+    assert_eq!(listed["size"], plain.len().to_string());
+    let key = item.decrypt_key(listed["key"].as_str().unwrap()).unwrap();
+    // an app that edits the item (and sends the list back, or not) leaves the files
+    let mut changed = cipher::seal(&json!({ "type": 1, "name": "Bank 2", "login": { "password": "q" } }), &user).unwrap();
+    changed["attachments"] = json!([{ "id": "ffffffffffffffffffffffffffffffff", "fileName": "forged" }]);
+    changed["commontyAttachments"] = json!([{ "id": "ffffffffffffffffffffffffffffffff", "fileName": "forged", "size": 1 }]);
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}"), &token, &changed).0, 200);
+    let (_, got) = get(&d, &format!("/api/ciphers/{id}"), Some(&token));
+    assert_eq!((got["attachments"].as_array().unwrap().len(), got["attachments"][0]["id"].as_str()), (1, Some(att.as_str())));
+
+    // a download: an address for one use, the file sealed under the listed key
+    let (s, meta) = get(&d, &path, Some(&token));
+    assert_eq!(s, 200, "{meta}");
+    let url = meta["url"].as_str().unwrap().to_string();
+    let tail = url.strip_prefix(&format!("https://127.0.0.1:{}{}", d.port, d.base)).unwrap_or_else(|| panic!("{url}")).to_string();
+    let (s, bytes) = raw(&d, "GET", &tail, None, None);
+    assert_eq!(s, 200);
+    let opened = key.decrypt(&EncString::from_buffer(&bytes).unwrap()).unwrap();
+    assert_eq!(opened.as_slice(), plain.as_slice());
+    assert_eq!(raw(&d, "GET", &tail, None, None).0, 404, "once");
+    assert_eq!(raw(&d, "GET", &format!("/attachments/{id}/{att}?t=00000000000000000000000000000000"), None, None).0, 404);
+    assert_eq!(raw(&d, "GET", &format!("/attachments/{id}/{att}"), None, None).0, 404, "no address, no file");
+    // an address is for the file it was given for
+    let (_, m2) = get(&d, &path, Some(&token));
+    let t2 = m2["url"].as_str().unwrap().rsplit("t=").next().unwrap().to_string();
+    assert_eq!(raw(&d, "GET", &format!("/attachments/{other}/{att}?t={t2}"), None, None).0, 404);
+
+    // too big is refused when announced
+    let (s, _) = announce(&id, commonty_passwords::vault::MOST_ATTACHMENT + 1, item.encrypt_text("big"), item.encrypt_key(&SymKey::new()));
+    assert_eq!(s, 400);
+    // a name or key that is not under the item's key is refused
+    assert_eq!(announce(&id, 1, user.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 400);
+    assert_eq!(announce("22222222-2222-4222-8222-222222222222", 1, item.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 404);
+
+    // taken off: the file goes, the list empties; and with the item
+    let (s, after) = call(&d, "DELETE", &path, Some(&token), None);
+    assert_eq!(s, 200, "{after}");
+    assert!(after["cipher"]["attachments"].is_null());
+    assert!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
+    // purged with the item
+    let (_, a) = announce(&id, 3, item.encrypt_text("again"), item.encrypt_key(&app_key));
+    let att2 = a["attachmentId"].as_str().unwrap().to_string();
+    let (ct, form) = multipart("blob", &app_key.encrypt(b"abc").to_buffer().unwrap());
+    assert_eq!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att2}"), Some(&token), Some((&ct, form))).0, 200);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att2}")));
+    assert_eq!(call(&d, "DELETE", &format!("/api/ciphers/{id}"), Some(&token), None).0, 200);
+    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")), "no file left behind");
+}
+
+// a file over the loopback servers' usual body limit still goes up, and one
+// over the attachment limit does not
+#[test]
+fn big_attachment() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let made = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 2, "name": "Note", "secureNote": { "type": 0 } }), &user).unwrap()).1;
+    let id = made["id"].as_str().unwrap().to_string();
+    let item = user.decrypt_key(made["key"].as_str().unwrap()).unwrap();
+    let key = SymKey::new();
+    let plain = vec![7u8; 9 * 1024 * 1024];
+    let (_, a) = post_json(&d, &format!("/api/ciphers/{id}/attachment/v2"), Some(&token), &json!({ "fileName": item.encrypt_text("big.bin"), "key": item.encrypt_key(&key), "fileSize": plain.len() }));
+    let att = a["attachmentId"].as_str().unwrap();
+    let (ct, form) = multipart("blob", &key.encrypt(&plain).to_buffer().unwrap());
+    assert_eq!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token), Some((&ct, form))).0, 200);
+    assert_eq!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).map(Vec::len), Some(plain.len()));
+    // a body past the limit is refused before it is read
+    let (_, a) = post_json(&d, &format!("/api/ciphers/{id}/attachment/v2"), Some(&token), &json!({ "fileName": item.encrypt_text("huge"), "key": item.encrypt_key(&key), "fileSize": 1 }));
+    let att = a["attachmentId"].as_str().unwrap();
+    let huge = vec![0u8; commonty_passwords::vault::MOST_ATTACHMENT as usize + 200 * 1024];
+    let (ct, form) = multipart("blob", &huge);
+    // (the refusal may be cut off by the close that follows it, so what is
+    // certain is that nothing was taken)
+    assert_ne!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token), Some((&ct, form))).0, 200);
+    assert!(!d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
+}
+
+// Passkeys (passwords.md, Passkeys): the apps make them as fields of a login,
+// the server keeps them as plain fields of the record and never lets a
+// counter go back
+#[test]
+fn passkeys() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let pk = |n: &str| json!({ "credentialId": "Y3JlZA", "keyType": "public-key", "keyAlgorithm": "ECDSA", "keyCurve": "P-256", "keyValue": "MIGHAgEAMBMG", "rpId": "bank.example", "rpName": "Bank", "userHandle": "dXNlcg", "userName": "ana", "userDisplayName": "Ana", "counter": n, "discoverable": "true", "creationDate": "2026-12-20T00:00:00.000Z" });
+    let item = |n: &str| json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "fido2Credentials": [pk(n)] } });
+    let (s, made) = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&item("4"), &user).unwrap());
+    assert_eq!(s, 200, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    // stored plain, as fields; sent to apps sealed
+    let text = String::from_utf8(d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).cloned().unwrap()).unwrap();
+    assert!(text.contains("bank.example") && text.contains("MIGHAgEAMBMG"));
+    assert!(!made.to_string().contains("MIGHAgEAMBMG"), "the key is not sent in the clear");
+    let back = cipher::open(&made, &user).unwrap();
+    assert_eq!(back["login"]["fido2Credentials"][0]["rpId"], "bank.example");
+    // an app that was behind
+    let (s, saved) = put_json(&d, &format!("/api/ciphers/{id}"), &token, &cipher::seal(&item("2"), &user).unwrap());
+    assert_eq!(s, 200, "{saved}");
+    assert_eq!(cipher::open(&saved, &user).unwrap()["login"]["fido2Credentials"][0]["counter"], "4");
+    // one that is ahead
+    let (_, saved) = put_json(&d, &format!("/api/ciphers/{id}"), &token, &cipher::seal(&item("7"), &user).unwrap());
+    assert_eq!(cipher::open(&saved, &user).unwrap()["login"]["fido2Credentials"][0]["counter"], "7");
 }

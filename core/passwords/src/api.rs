@@ -59,7 +59,24 @@ struct Open {
     /// the user key's id, as an app reports it (the SDK's key id backfill);
     /// sync tells it back so the apps stop asking
     user_key_id: Option<String>,
+    /// attachments announced and not yet uploaded, by attachment id
+    pending: std::collections::HashMap<String, Pending>,
+    /// one-use download addresses given out, by token
+    downloads: std::collections::HashMap<String, (String, String, Instant)>,
 }
+
+/// An attachment an app announced (`attachment/v2`): what its upload is
+/// opened with, for ten minutes, once
+struct Pending {
+    item: String,
+    name: String,
+    key: SymKey,
+    at: Instant,
+}
+
+const PENDING_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+const DOWNLOAD_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+const MOST_OUT: usize = 64;
 
 #[derive(Default)]
 struct Inner {
@@ -147,7 +164,7 @@ impl Api {
         let org_key = org_key(&keys);
         let opening = {
             let mut i = self.inner();
-            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None });
+            i.open = Some(Open { keys, vault, store, until, org_key, code: None, user_key_id: None, pending: Default::default(), downloads: Default::default() });
             self.opening.fetch_add(1, Ordering::SeqCst) + 1
         };
         if let Some(t) = until {
@@ -642,6 +659,61 @@ impl Api {
                     o.vault.purge(store.as_ref(), &id).map_err(vault_error)?;
                     Ok(Response::bare(200))
                 }
+                ("POST", ["ciphers", id, "attachment", "v2"]) => {
+                    let id = own_item(&o.vault, id)?;
+                    let item = cipher::item_key(&o.keys.user_key, &id);
+                    let field = |k: &str| body.get(k).and_then(Value::as_str).ok_or_else(|| error(400, "a name and a key"));
+                    let name = item.decrypt_text(field("fileName")?).map_err(|e| error(400, &e.to_string()))?.to_string();
+                    let key = item.decrypt_key(field("key")?).map_err(|e| error(400, &e.to_string()))?;
+                    let size = body.get("fileSize").and_then(Value::as_u64).ok_or_else(|| error(400, "a size"))?;
+                    if size > crate::vault::MOST_ATTACHMENT {
+                        return Err(error(400, &format!("An attachment is at most {} MB.", crate::vault::MOST_ATTACHMENT / 1_048_576)));
+                    }
+                    o.pending.retain(|_, p| p.at.elapsed() < PENDING_FOR);
+                    if o.pending.len() >= MOST_OUT {
+                        return Err(error(429, "Too many uploads at once."));
+                    }
+                    let att: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                    o.pending.insert(att.clone(), Pending { item: id.clone(), name, key, at: Instant::now() });
+                    let (r, e) = o.vault.item(&id).ok_or_else(|| error(404, "Resource not found."))?;
+                    let c = self.sealed(o, &r, e)?;
+                    ok(json!({ "object": "attachment-fileUpload", "attachmentId": att, "url": format!("{}/api/ciphers/{id}/attachment/{att}", self.base()), "fileUploadType": 0, "cipherResponse": c, "cipherMiniResponse": c }))
+                }
+                ("POST", ["ciphers", id, "attachment", att]) => {
+                    let id = own_item(&o.vault, id)?;
+                    // once: a second try, or another item's, finds nothing
+                    let p = o.pending.remove(*att).filter(|p| p.item == id && p.at.elapsed() < PENDING_FOR).ok_or_else(|| error(404, "No upload was asked for."))?;
+                    let data = multipart_data(req.header("content-type").unwrap_or(""), &req.body).ok_or_else(|| error(400, "A file was expected."))?;
+                    let sealed = crate::crypto::EncString::from_buffer(data).map_err(|e| error(400, &e.to_string()))?;
+                    let plain = p.key.decrypt(&sealed).map_err(|e| error(400, &e.to_string()))?;
+                    o.vault.add_attachment(store.as_ref(), &id, att, &p.name, &plain).map_err(vault_error)?;
+                    self.hub.sync_vault(&o.keys.user);
+                    Ok(Response::bare(200))
+                }
+                ("GET", ["ciphers", id, "attachment", att]) => {
+                    let id = own_item(&o.vault, id)?;
+                    let (r, _) = o.vault.item(&id).ok_or_else(|| error(404, "Resource not found."))?;
+                    if !crate::vault::attachments(&r).iter().any(|a| a["id"] == *att) {
+                        return Err(error(404, "Resource not found."));
+                    }
+                    let c = self.sealed(o, &r, true)?;
+                    let view = c["attachments"].as_array().and_then(|l| l.iter().find(|a| a["id"] == *att)).cloned().ok_or_else(|| error(404, "Resource not found."))?;
+                    o.downloads.retain(|_, (_, _, at)| at.elapsed() < DOWNLOAD_FOR);
+                    if o.downloads.len() >= MOST_OUT {
+                        return Err(error(429, "Too many downloads at once."));
+                    }
+                    let token: String = crate::crypto::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+                    o.downloads.insert(token.clone(), (id.clone(), att.to_string(), Instant::now()));
+                    let mut view = view;
+                    view["url"] = format!("{}/attachments/{id}/{att}?t={token}", self.base()).into();
+                    ok(view)
+                }
+                ("DELETE", ["ciphers", id, "attachment", att]) | ("POST", ["ciphers", id, "attachment", att, "delete"]) => {
+                    let id = own_item(&o.vault, id)?;
+                    let saved = o.vault.remove_attachment(store.as_ref(), &id, att).map_err(vault_error)?;
+                    self.hub.sync_vault(&o.keys.user);
+                    ok(json!({ "cipher": self.sealed(o, &saved, true)? }))
+                }
                 ("GET", ["folders"]) => ok(list(o.vault.folders.values().map(|f| Self::folder_view(o, f)).collect())),
                 ("POST", ["folders"]) | ("PUT" | "POST", ["folders", _]) => {
                     let id = parts.get(1).copied();
@@ -668,6 +740,41 @@ impl Api {
             }
         })();
         r.unwrap_or_else(|e| e)
+    }
+}
+
+// an item of its own (not a conflict copy, which is not edited), by the id in a path
+fn own_item(v: &Vault, id: &str) -> Result<String, Response> {
+    if v.items.contains_key(id) {
+        Ok(id.to_string())
+    } else {
+        Err(error(404, "Resource not found."))
+    }
+}
+
+/// The `data` part of a multipart form: the file's bytes
+pub fn multipart_data<'a>(content_type: &str, body: &'a [u8]) -> Option<&'a [u8]> {
+    let boundary = content_type.split(';').skip(1).find_map(|p| p.trim().strip_prefix("boundary="))?.trim_matches('"');
+    if boundary.is_empty() || boundary.len() > 200 {
+        return None;
+    }
+    let open = format!("--{boundary}");
+    let find = |hay: &[u8], needle: &[u8], from: usize| hay[from..].windows(needle.len()).position(|w| w == needle).map(|i| i + from);
+    let mut at = find(body, open.as_bytes(), 0)?;
+    loop {
+        let head_start = at + open.len();
+        // the closing boundary has "--" after it
+        if body.get(head_start..head_start + 2) == Some(b"--") {
+            return None;
+        }
+        let head_end = find(body, b"\r\n\r\n", head_start)?;
+        let head = String::from_utf8_lossy(&body[head_start..head_end]).to_ascii_lowercase();
+        let data_start = head_end + 4;
+        let next = find(body, format!("\r\n{open}").as_bytes(), data_start)?;
+        if head.contains("name=\"data\"") {
+            return Some(&body[data_start..next]);
+        }
+        at = next + 2;
     }
 }
 
@@ -722,6 +829,11 @@ fn config(base: &str) -> Value {
 }
 
 impl Handler for Api {
+    fn most_body(&self) -> usize {
+        // an attachment, sealed, with its form around it
+        crate::vault::MOST_ATTACHMENT as usize + 64 * 1024
+    }
+
     fn handle(&self, req: &Request, ctx: &Ctx) -> Response {
         if let Ok(mut b) = self.base.lock() {
             if *b != ctx.base {
@@ -761,6 +873,10 @@ impl Handler for Api {
         if let ("GET", Some(rest)) = (m, path.strip_prefix("/icons/")) {
             return self.icon(rest);
         }
+        // an attachment's one-use address, opened by the apps' own fetch
+        if let ("GET", Some(rest)) = (m, path.strip_prefix("/attachments/")) {
+            return self.download(rest, req);
+        }
         let Some(session) = self.authed(req) else { return error(401, "Unauthorized") };
         match (m, path) {
             ("GET", "/key-connector/user-keys") => {
@@ -781,6 +897,26 @@ impl Handler for Api {
 }
 
 impl Api {
+    /// An attachment, encrypted under its key for the app that asked: at an
+    /// address given out for it once, for a minute
+    fn download(&self, rest: &str, req: &Request) -> Response {
+        let none = || error(404, "Resource not found.");
+        let Some((item, att)) = rest.split_once('/') else { return none() };
+        let Some(token) = req.param("t") else { return none() };
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else { return error(401, "Passwords is closed") };
+        let Some((i2, a2, at)) = o.downloads.remove(&token) else { return none() };
+        if i2 != item || a2 != att || at.elapsed() >= DOWNLOAD_FOR {
+            return none();
+        }
+        let Ok((_, plain)) = o.vault.attachment(o.store.as_ref(), item, att) else { return none() };
+        let key = cipher::attachment_key(&o.keys.user_key, item, att);
+        match key.encrypt(&plain).to_buffer() {
+            Ok(b) => Response::text(200, "application/octet-stream", b).with("cache-control", "no-store").with("x-content-type-options", "nosniff"),
+            Err(_) => error(500, "The file could not be sealed."),
+        }
+    }
+
     /// `<domain>/icon.png`: the cached icon, or the site's own, fetched once
     /// by the device; 404 when icons are off, the name is not a public name,
     /// or the site has none

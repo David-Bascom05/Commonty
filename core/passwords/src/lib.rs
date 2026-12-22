@@ -66,6 +66,10 @@ impl Handler for Shared {
     fn handle(&self, req: &Request, ctx: &Ctx) -> Response {
         self.0.handle(req, ctx)
     }
+
+    fn most_body(&self) -> usize {
+        self.0.most_body()
+    }
 }
 
 /// Passwords on this device: its address, its running server, its API

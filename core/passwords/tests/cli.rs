@@ -211,6 +211,21 @@ fn command_line_client() {
     cli.run(&["edit", "item", &id, &B64.encode(changed.to_string())], session);
     let stored = host.store.0.lock().unwrap().get(&format!("items/{id}.json")).cloned().unwrap();
     assert!(String::from_utf8(stored).unwrap().contains("correct horse"), "the record holds the change, plain");
+    // an attachment, made and read back by the real client: it seals the file under its own key
+    let file = dir.path().join("report.txt");
+    std::fs::write(&file, b"attachment through the real client").unwrap();
+    cli.run(&["create", "attachment", "--file", file.to_str().unwrap(), "--itemid", &id], session);
+    cli.run(&["sync"], session);
+    let with: Value = serde_json::from_str(&cli.run(&["get", "item", &id], session)).unwrap();
+    assert_eq!(with["attachments"][0]["fileName"], "report.txt");
+    let att = with["attachments"][0]["id"].as_str().unwrap().to_string();
+    let kept = host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).cloned().unwrap();
+    assert_eq!(kept, b"attachment through the real client", "stored plain");
+    let out = dir.path().join("back.txt");
+    cli.run(&["get", "attachment", &att, "--itemid", &id, "--output", out.to_str().unwrap()], session);
+    assert_eq!(std::fs::read(&out).unwrap(), b"attachment through the real client");
+    cli.run(&["delete", "attachment", &att, "--itemid", &id], session);
+    assert!(host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
     cli.run(&["delete", "item", &id], session);
     let trashed: Value = serde_json::from_str(&cli.run(&["list", "items", "--trash"], session)).unwrap();
     assert_eq!(trashed.as_array().unwrap().len(), 1);

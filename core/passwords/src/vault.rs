@@ -23,7 +23,14 @@ pub trait Store: Send + Sync {
     fn load(&self) -> Result<Vec<Stored>, String>;
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn delete(&self, name: &str) -> Result<(), String>;
+    /// One file's bytes (an attachment: `load` leaves `files/` out)
+    fn get(&self, name: &str) -> Result<Vec<u8>, String>;
 }
+
+/// The most an attachment may be, in bytes. Bitwarden's own is 500 MB; a
+/// file is held whole in memory here (the request, the file, its storage
+/// copy), so this stays lower until it can be streamed
+pub const MOST_ATTACHMENT: u64 = 50 * 1024 * 1024;
 
 /// Milliseconds since 1970
 pub fn now_ms() -> i64 {
@@ -76,6 +83,40 @@ pub fn parse_iso(s: &str) -> Option<i64> {
     }
     let ms: i64 = format!("{frac:0<3}")[..3].parse().ok()?;
     Some(((days_from_civil(y, mo, da) * 24 + h) * 60 + mi) * 60_000 + se * 1000 + ms)
+}
+
+/// Passkeys' signature counters only go up (passwords.md, Passkeys): a change
+/// that brings a passkey's counter below what the record has (an app that
+/// was behind) keeps the record's
+fn keep_highest_counters(old: &Value, new: &mut Value) {
+    let seen: std::collections::HashMap<String, u64> = old
+        .pointer("/login/fido2Credentials")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(|c| Some((c["credentialId"].as_str()?.to_string(), c["counter"].as_str()?.parse().ok()?))).collect())
+        .unwrap_or_default();
+    let Some(list) = new.pointer_mut("/login/fido2Credentials").and_then(Value::as_array_mut) else { return };
+    for c in list {
+        let (Some(id), Some(now)) = (c["credentialId"].as_str().map(str::to_string), c["counter"].as_str().and_then(|n| n.parse::<u64>().ok())) else { continue };
+        if let Some(&had) = seen.get(&id) {
+            if had > now {
+                c["counter"] = had.to_string().into();
+            }
+        }
+    }
+}
+
+/// An item's attachments as its record lists them
+pub fn attachments(r: &Value) -> Vec<Value> {
+    r.get(crate::cipher::ATTACHMENTS).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn file_name(item: &str, att: &str) -> String {
+    format!("files/{item}/{att}")
+}
+
+/// 32 lowercase hex characters, as this server makes them
+pub fn valid_attachment_id(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
 fn valid_id(s: &str) -> bool {
@@ -180,6 +221,8 @@ impl Vault {
                 },
                 // a folder conflict keeps the newer name; the other stays in storage's history
                 ("folders", Some(_)) => {}
+                // attachments are read when asked for, never indexed
+                ("files", _) => {}
                 _ => v.skipped.push(s.name.clone()),
             }
         }
@@ -250,7 +293,8 @@ impl Vault {
             }
         }
         record["id"] = id.into();
-        for keep in ["creationDate", "deletedDate"] {
+        keep_highest_counters(&old, &mut record);
+        for keep in ["creationDate", "deletedDate", crate::cipher::ATTACHMENTS] {
             record[keep] = old.get(keep).cloned().unwrap_or(Value::Null);
         }
         self.save_item(store, record)
@@ -282,12 +326,70 @@ impl Vault {
             self.touch();
             return Ok(());
         }
-        if self.items.remove(id).is_none() {
-            return Err(VaultError::NotFound);
-        }
+        let Some(gone) = self.items.get(id).cloned() else { return Err(VaultError::NotFound) };
         store.delete(&format!("items/{id}.json")).map_err(VaultError::Storage)?;
+        self.items.remove(id);
+        // its files with it (storage keeps its history under its retention)
+        for a in attachments(&gone) {
+            if let Some(att) = a["id"].as_str() {
+                let _ = store.delete(&file_name(id, att));
+            }
+        }
         self.touch();
         Ok(())
+    }
+
+    /// An attachment added: the plain file first, then the record that lists
+    /// it, so a record never lists a file that is not there
+    pub fn add_attachment(&mut self, store: &dyn Store, item: &str, att: &str, name: &str, plain: &[u8]) -> Result<Value, VaultError> {
+        if self.copies.contains_key(item) {
+            return Err(VaultError::Conflict);
+        }
+        let mut r = self.items.get(item).ok_or(VaultError::NotFound)?.clone();
+        if !valid_attachment_id(att) {
+            return Err(VaultError::Bad("a bad attachment id".into()));
+        }
+        if plain.len() as u64 > MOST_ATTACHMENT {
+            return Err(VaultError::Bad(format!("an attachment is at most {} MB", MOST_ATTACHMENT / 1_048_576)));
+        }
+        if name.is_empty() || name.len() > 1000 {
+            return Err(VaultError::Bad("an attachment has a name".into()));
+        }
+        let mut list = attachments(&r);
+        if list.len() >= 100 || list.iter().any(|a| a["id"] == att) {
+            return Err(VaultError::Bad("too many attachments, or this one is there".into()));
+        }
+        store.put(&file_name(item, att), plain).map_err(VaultError::Storage)?;
+        list.push(json!({ "id": att, "fileName": name, "size": plain.len() }));
+        r[crate::cipher::ATTACHMENTS] = Value::Array(list);
+        self.save_item(store, r).inspect_err(|_| {
+            let _ = store.delete(&file_name(item, att));
+        })
+    }
+
+    /// An attachment taken off: the record first, then the file
+    pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError> {
+        if self.copies.contains_key(item) {
+            return Err(VaultError::Conflict);
+        }
+        let mut r = self.items.get(item).ok_or(VaultError::NotFound)?.clone();
+        let list = attachments(&r);
+        if !list.iter().any(|a| a["id"] == att) {
+            return Err(VaultError::NotFound);
+        }
+        let rest: Vec<Value> = list.into_iter().filter(|a| a["id"] != att).collect();
+        r[crate::cipher::ATTACHMENTS] = if rest.is_empty() { Value::Null } else { Value::Array(rest) };
+        let saved = self.save_item(store, r)?;
+        let _ = store.delete(&file_name(item, att));
+        Ok(saved)
+    }
+
+    /// An attachment's name and its plain bytes
+    pub fn attachment(&self, store: &dyn Store, item: &str, att: &str) -> Result<(String, Vec<u8>), VaultError> {
+        let (r, _) = self.item(item).ok_or(VaultError::NotFound)?;
+        let a = attachments(&r).into_iter().find(|a| a["id"] == att).ok_or(VaultError::NotFound)?;
+        let bytes = store.get(&file_name(item, att)).map_err(VaultError::Storage)?;
+        Ok((a["fileName"].as_str().unwrap_or("attachment").to_string(), bytes))
     }
 
     /// Items in the trash for longer than 30 days are purged
@@ -357,13 +459,16 @@ pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std:
 
 impl Store for MemoryStore {
     fn load(&self) -> Result<Vec<Stored>, String> {
-        let mut v: Vec<Stored> = self.0.lock().unwrap().iter().map(|(n, b)| Stored { name: n.clone(), bytes: b.clone(), conflict: None }).collect();
+        let mut v: Vec<Stored> = self.0.lock().unwrap().iter().filter(|(n, _)| !n.starts_with("files/")).map(|(n, b)| Stored { name: n.clone(), bytes: b.clone(), conflict: None }).collect();
         v.extend(self.1.lock().unwrap().iter().cloned());
         Ok(v)
     }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.0.lock().unwrap().insert(name.to_string(), bytes.to_vec());
         Ok(())
+    }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        self.0.lock().unwrap().get(name).cloned().ok_or_else(|| "no such file".to_string())
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         if let Some((of, device)) = name.split_once("#conflict:") {
@@ -381,6 +486,31 @@ mod tests {
 
     fn login(name: &str) -> Value {
         json!({ "type": 1, "name": name, "login": { "username": "ana", "password": "p" } })
+    }
+
+    #[test]
+    fn passkey_counters_only_go_up() {
+        let store = MemoryStore::default();
+        let mut v = Vault::load(&store).unwrap();
+        let pk = |id: &str, n: &str| json!({ "credentialId": id, "rpId": "x.example", "counter": n, "keyValue": "k" });
+        let mut r = login("Site");
+        r["login"]["fido2Credentials"] = json!([pk("a", "5"), pk("b", "1")]);
+        let made = v.create(&store, r).unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        // an app that was behind (a: 3), one that is ahead (b: 9), one that adds another
+        let mut r2 = login("Site");
+        r2["login"]["fido2Credentials"] = json!([pk("a", "3"), pk("b", "9"), pk("c", "0")]);
+        let saved = v.update(&store, &id, r2, None).unwrap();
+        let counters: Vec<(String, String)> = saved["login"]["fido2Credentials"].as_array().unwrap().iter().map(|c| (c["credentialId"].as_str().unwrap().into(), c["counter"].as_str().unwrap().into())).collect();
+        assert_eq!(counters, [("a".into(), "5".into()), ("b".into(), "9".into()), ("c".into(), "0".into())]);
+        // a passkey taken off stays off, and its counter does not come back
+        let mut r3 = login("Site");
+        r3["login"]["fido2Credentials"] = json!([pk("b", "9")]);
+        let saved = v.update(&store, &id, r3, None).unwrap();
+        assert_eq!(saved["login"]["fido2Credentials"].as_array().unwrap().len(), 1);
+        // the stored record is what an app that loads again sees
+        let again = Vault::load(&store).unwrap();
+        assert_eq!(again.item(&id).unwrap().0["login"]["fido2Credentials"][0]["counter"], "9");
     }
 
     #[test]

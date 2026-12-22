@@ -87,6 +87,10 @@ impl Store for DeviceStore {
             let mut out = Vec::new();
             for l in c.list() {
                 let Some(rest) = l.path.strip_prefix(FOLDER) else { continue };
+                // attachments are fetched when one is asked for
+                if rest.starts_with("files/") {
+                    continue;
+                }
                 let bytes = c.get(&l.name).map_err(|e| e.to_string())?;
                 // a conflict copy is listed under its own name beside the path
                 let conflict = l.conflict.then(|| l.name.rsplit('/').next().unwrap_or(&l.name).to_string());
@@ -101,6 +105,14 @@ impl Store for DeviceStore {
         self.0.state::<Device>().with_client_lent(|c| {
             c.put(&p, bytes).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())
+        })
+    }
+
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        let p = path(name)?;
+        self.0.state::<Device>().with_client(|c| {
+            let l = c.list().into_iter().find(|l| l.path == p && !l.conflict).ok_or("no such file")?;
+            c.get(&l.name).map_err(|e| e.to_string())
         })
     }
 

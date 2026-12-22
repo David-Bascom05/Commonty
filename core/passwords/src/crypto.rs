@@ -101,6 +101,18 @@ impl SymKey {
         k
     }
 
+    /// A key of its own for `what`, derived from this one: HKDF-SHA256 over
+    /// the key's 64 bytes, `what` as the info. The same key and `what` give
+    /// the same key, so a Bitwarden app and this server agree on it without
+    /// either keeping it
+    pub fn derive(&self, what: &[u8]) -> SymKey {
+        let ikm = self.to_bytes();
+        let hk = hkdf::Hkdf::<Sha256>::new(Some(b"commonty-passwords"), &ikm);
+        let mut out = Zeroizing::new([0u8; 64]);
+        hk.expand(what, out.as_mut()).expect("64 bytes");
+        SymKey::from_bytes(out.as_ref()).expect("64 bytes")
+    }
+
     /// A Send's key from the 16-byte secret in its link: HMAC-SHA256 keyed
     /// "bitwarden-send" over the secret, then HKDF-Expand "send" to 64 bytes
     pub fn send(secret: &[u8; 16]) -> SymKey {
