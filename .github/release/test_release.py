@@ -265,6 +265,22 @@ class Declaration(unittest.TestCase):
                 self.assertEqual(sent["name"], spec["name"])
                 self.assertNotIn("destination_address", decided)
 
+    def test_every_worker_deployed_by_its_own_script_is_named_unmanaged(self):
+        # the train fails on any Worker in the account it does not know
+        # (commonty-crash and commonty-site held it back, 2026-12-22)
+        import re
+        declared, _ = workers.load(REPO)
+        known = {w["script"] for w in declared["workers"].values()} | set(declared.get("unmanaged", {}))
+        folder = os.path.join(REPO, "workers")
+        for d in sorted(os.listdir(folder)):
+            script = os.path.join(folder, d, "deploy.sh")
+            if not os.path.exists(script):
+                continue
+            with open(script) as f:
+                m = re.search(r"^name=(\S+)$", f.read(), re.M)
+            self.assertIsNotNone(m, f"{d}/deploy.sh names no Worker (name=...)")
+            self.assertIn(m.group(1), known, f"{m.group(1)} ({d}/deploy.sh) is not in fleet/workers.json")
+
     def test_kept_values_never_come_from_nowhere(self):
         spec = {"type": "send_email", "name": "MAIL", "keep": ["destination_address"]}
         with self.assertRaises(workers.Refused):
