@@ -940,6 +940,9 @@ pub fn lan_addrs(listen: &str) -> Vec<String> {
             out.push(format!("http://[{ip}]:{port}"));
         }
     }
+    // never one the arbiter refuses (a machine numbered from a documentation
+    // range names none)
+    out.retain(|a| crate::arbiter::addr_ok(a));
     out
 }
 
