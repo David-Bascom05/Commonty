@@ -89,7 +89,12 @@ let
     ./git/build.rs
     ./computers/build.rs
     ./games/build.rs
+    ./dictation/build.rs
     ./updater/build.rs
+    # the ggml engine: its build script, C layers and vendored whisper.cpp and llama.cpp
+    ../core/ai/engine/build.rs
+    ../core/ai/engine/native
+    ../core/ai/engine/vendor
     ./tauri/tauri.conf.json
     ./tauri/capabilities
     ./tauri/icons
