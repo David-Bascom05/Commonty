@@ -19,6 +19,14 @@ on:
 permissions:
   contents: read
 
+# one run per check and commit at a time: the same dispatch sent again while
+# one runs waits for it, and GitHub cancels all but the newest waiting, so
+# five identical dispatches cost one run and one waiting (ghbuild also
+# follows a run already going instead of sending another)
+concurrency:
+  group: check-${{ inputs.check }}-${{ inputs.rev }}
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-24.04
