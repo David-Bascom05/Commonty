@@ -172,6 +172,8 @@ pub struct Vault {
     pub items: BTreeMap<String, Value>,
     pub folders: BTreeMap<String, Value>,
     pub copies: BTreeMap<String, Copy>,
+    /// Sends made here or in an app (`sends/<id>.json`, plain)
+    pub sends: BTreeMap<String, Value>,
     /// the account's revision date: moved on every change, local or synced
     pub revision: i64,
     /// files that were not records (reported, never shown)
@@ -221,6 +223,13 @@ impl Vault {
                 },
                 // a folder conflict keeps the newer name; the other stays in storage's history
                 ("folders", Some(_)) => {}
+                ("sends", None) => match parse_record(&s, "sends") {
+                    Some(r) => {
+                        v.sends.insert(r["id"].as_str().unwrap_or_default().to_string(), r);
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                ("sends", Some(_)) => {}
                 // attachments are read when asked for, never indexed
                 ("files", _) => {}
                 _ => v.skipped.push(s.name.clone()),
@@ -435,6 +444,27 @@ impl Vault {
         self.folders.remove(id);
         self.touch();
         Ok(())
+    }
+
+    /// A Send kept (new or changed); its revision date moves
+    pub fn save_send(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError> {
+        let id = record["id"].as_str().filter(|i| valid_id(i)).ok_or_else(|| VaultError::Bad("a Send has an id".into()))?.to_string();
+        let now = self.touch();
+        record["revisionDate"] = iso(now).into();
+        store.put(&format!("sends/{id}.json"), &serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?).map_err(VaultError::Storage)?;
+        self.sends.insert(id, record.clone());
+        Ok(record)
+    }
+
+    /// A Send gone, with its sealed file
+    pub fn delete_send(&mut self, store: &dyn Store, id: &str) -> Result<Value, VaultError> {
+        let gone = self.sends.get(id).cloned().ok_or(VaultError::NotFound)?;
+        store.delete(&format!("sends/{id}.json")).map_err(VaultError::Storage)?;
+        let _ = store.delete(&format!("files/sends/{id}"));
+        let _ = store.delete(&format!("files/sends/{id}.pub"));
+        self.sends.remove(id);
+        self.touch();
+        Ok(gone)
     }
 
     /// Every item, conflict copies included (marked not editable)

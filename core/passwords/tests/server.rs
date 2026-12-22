@@ -25,6 +25,7 @@ struct FakeHost {
     codes: Mutex<Vec<String>>,
     closed: Mutex<usize>,
     icons: IconHost,
+    links: Arc<FakeLinks>,
     me: std::sync::OnceLock<std::sync::Weak<FakeHost>>,
 }
 
@@ -34,6 +35,27 @@ struct IconHost {
     off: std::sync::atomic::AtomicBool,
     asked: Mutex<Vec<String>>,
     dir: Mutex<Option<std::path::PathBuf>>,
+}
+
+/// The link service's side: what is published under which link, and its limits
+#[derive(Default)]
+struct FakeLinks(Mutex<std::collections::BTreeMap<String, Published>>);
+
+/// (the file, its end, its most opens)
+type Published = (Vec<u8>, Option<i64>, Option<u32>);
+
+impl commonty_passwords::sends::Links for FakeLinks {
+    fn publish(&self, id: &str, blob: &[u8], e: Option<i64>, m: Option<u32>) -> Result<(), String> {
+        self.0.lock().unwrap().insert(id.into(), (blob.to_vec(), e, m));
+        Ok(())
+    }
+    fn withdraw(&self, id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(id);
+        Ok(())
+    }
+    fn link(&self, id: &str, secret: &str) -> String {
+        format!("https://commonty.example/s/{id}#{secret}")
+    }
 }
 
 struct FakeFetch(Arc<FakeHost>);
@@ -78,6 +100,9 @@ impl Host for FakeHost {
     }
     fn data_dir(&self) -> Option<std::path::PathBuf> {
         self.icons.dir.lock().unwrap().clone()
+    }
+    fn links(&self) -> Option<Arc<dyn commonty_passwords::sends::Links>> {
+        Some(self.links.clone())
     }
 }
 
@@ -842,4 +867,144 @@ fn export_zip_with_attachments_round_trips() {
     // trash is left out
     api.screen(&json!({ "do": "trash", "id": id, "on": true })).unwrap();
     assert_eq!(api.screen(&json!({ "do": "exportZip" })).unwrap()["files"], 0);
+}
+
+// Sends (passwords.md, Sends; threats: a protected Send's content changed without its
+// password, a deleted Send's link left up, a key that does not belong, a Send of a
+// kind the link page cannot open): made in an app, kept here, served by the link service
+#[test]
+fn sends() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let secret = [9u8; 16];
+    let k = SymKey::send(&secret);
+    let body = |text: &str, extra: Value| {
+        let mut b = json!({ "type": 0, "key": user.encrypt(&secret).to_string(), "name": k.encrypt_text("Wifi"), "notes": null,
+            "text": { "text": k.encrypt_text(text), "hidden": false }, "maxAccessCount": 2, "deletionDate": "2030-01-01T00:00:00.000Z", "disabled": false, "hideEmail": false });
+        for (kk, v) in extra.as_object().cloned().unwrap_or_default() {
+            b[kk] = v;
+        }
+        b
+    };
+    let (s, made) = post_json(&d, "/api/sends", Some(&token), &body("hunter2", json!({})));
+    assert_eq!(s, 200, "{made}");
+    let (id, access) = (made["id"].as_str().unwrap().to_string(), made["accessId"].as_str().unwrap().to_string());
+    // the app's own key opens what we answer
+    assert_eq!(k.decrypt_text(made["text"]["text"].as_str().unwrap()).unwrap().as_str(), "hunter2");
+    // published to the link service, with its limits, and the key never goes there
+    let (blob, expires, max) = d.host.links.0.lock().unwrap().get(&access).cloned().unwrap();
+    assert_eq!((expires.is_some(), max), (true, Some(2)));
+    assert!(!String::from_utf8_lossy(&blob).contains(&B64URL.encode(secret)) && !String::from_utf8_lossy(&blob).contains("hunter2"));
+    // kept as a record: the content plain, the key as the link needs it
+    let rec = String::from_utf8(d.host.store.0.lock().unwrap().get(&format!("sends/{id}.json")).cloned().unwrap()).unwrap();
+    assert!(rec.contains("hunter2") && rec.contains(&B64URL.encode(secret)));
+    // in sync and in the list
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(sync["sends"].as_array().unwrap().len(), 1);
+    assert_eq!(get(&d, "/api/sends", Some(&token)).1["data"].as_array().unwrap().len(), 1);
+    // an edit: new text, same link
+    let (s, edited) = put_json(&d, &format!("/api/sends/{id}"), &token, &body("new words", json!({})));
+    assert_eq!(s, 200, "{edited}");
+    assert_eq!(edited["accessId"], made["accessId"]);
+    assert_ne!(d.host.links.0.lock().unwrap().get(&access).unwrap().0, blob);
+    // a Send with a key from another account, one without a deletion date, one of a kind that is not one
+    let mut bad = body("x", json!({}));
+    bad["key"] = SymKey::new().encrypt(&secret).to_string().into();
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &bad).0, 400);
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "deletionDate": null }))).0, 400);
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "type": 7 }))).0, 400);
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "type": 1 }))).0, 400, "a file Send is made by its own request");
+
+    // protected: the link's file is sealed again under the password, and its content
+    // does not change without it
+    let (s, prot) = post_json(&d, "/api/sends", Some(&token), &body("secret words", json!({ "password": "open sesame" })));
+    assert_eq!(s, 200);
+    assert!(prot["password"].is_string());
+    let (pid, paccess) = (prot["id"].as_str().unwrap().to_string(), prot["accessId"].as_str().unwrap().to_string());
+    let pblob = d.host.links.0.lock().unwrap().get(&paccess).cloned().unwrap().0;
+    assert!(String::from_utf8_lossy(&pblob).contains("passwordProtected") && !String::from_utf8_lossy(&pblob).contains("secret words"));
+    // the dates change without the password; what it holds does not
+    let mut dates = body("secret words", json!({ "maxAccessCount": 5 }));
+    dates["name"] = k.encrypt_text("Wifi").into();
+    let (s, _) = put_json(&d, &format!("/api/sends/{pid}"), &token, &dates);
+    assert_eq!(s, 200);
+    assert_eq!(d.host.links.0.lock().unwrap().get(&paccess).unwrap().2, Some(5));
+    assert_eq!(d.host.links.0.lock().unwrap().get(&paccess).unwrap().0, pblob, "the sealed file is as it was");
+    let (s, e) = put_json(&d, &format!("/api/sends/{pid}"), &token, &body("changed", json!({})));
+    assert_eq!(s, 400, "{e}");
+    // removing the password publishes it in the open
+    let (s, _) = put_json(&d, &format!("/api/sends/{pid}/remove-password"), &token, &json!({}));
+    assert_eq!(s, 200);
+    assert!(!String::from_utf8_lossy(&d.host.links.0.lock().unwrap().get(&paccess).unwrap().0).contains("passwordProtected"));
+
+    // deleting takes the link down and the record and its files away
+    assert_eq!(call(&d, "DELETE", &format!("/api/sends/{id}"), Some(&token), None).0, 200);
+    assert!(d.host.links.0.lock().unwrap().get(&access).is_none());
+    assert!(d.host.store.0.lock().unwrap().keys().all(|n| !n.contains(&id)));
+    assert_eq!(get(&d, &format!("/api/sends/{id}"), Some(&token)).0, 404);
+}
+
+#[test]
+fn file_sends() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let secret = [5u8; 16];
+    let k = SymKey::send(&secret);
+    let req = json!({ "type": 1, "key": user.encrypt(&secret).to_string(), "name": k.encrypt_text("Map"), "file": { "fileName": k.encrypt_text("map.pdf") },
+        "fileLength": 20, "deletionDate": "2030-01-01T00:00:00.000Z", "disabled": false });
+    let (s, made) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
+    assert_eq!(s, 200, "{made}");
+    let (id, fid, access) = (made["sendResponse"]["id"].as_str().unwrap().to_string(), made["sendResponse"]["file"]["id"].as_str().unwrap().to_string(), made["sendResponse"]["accessId"].as_str().unwrap().to_string());
+    assert!(d.host.links.0.lock().unwrap().get(&access).is_none(), "nothing is published before the file is there");
+    let (ct, form) = multipart("blob", &k.encrypt(b"%PDF twenty bytes!!").to_buffer().unwrap());
+    // not another Send's file id, once
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id}/file/not-the-file"), Some(&token), Some((&ct, form.clone()))).0, 404);
+    let (s, req2) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
+    assert_eq!(s, 200);
+    let (id2, fid2) = (req2["sendResponse"]["id"].as_str().unwrap().to_string(), req2["sendResponse"]["file"]["id"].as_str().unwrap().to_string());
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id}/file/{fid2}"), Some(&token), Some((&ct, form.clone()))).0, 404, "another Send's file id");
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id}/file/{fid}"), Some(&token), Some((&ct, form.clone()))).0, 404, "the first wrong try spent it");
+    let _ = (id2, fid2);
+    // the real one
+    let (s, again) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
+    assert_eq!(s, 200);
+    let (id3, fid3, acc3) = (again["sendResponse"]["id"].as_str().unwrap().to_string(), again["sendResponse"]["file"]["id"].as_str().unwrap().to_string(), again["sendResponse"]["accessId"].as_str().unwrap().to_string());
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id3}/file/{fid3}"), Some(&token), Some((&ct, form.clone()))).0, 200);
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id3}/file/{fid3}"), Some(&token), Some((&ct, form))).0, 404, "once");
+    let blob = d.host.links.0.lock().unwrap().get(&acc3).cloned().unwrap().0;
+    assert!(String::from_utf8_lossy(&blob).contains("\"data\""), "the sealed file is served with it");
+    // too big is refused when announced
+    let mut big = req.clone();
+    big["fileLength"] = (commonty_passwords::sends::MOST_FILE as u64 + 1).into();
+    assert_eq!(post_json(&d, "/api/sends/file/v2", Some(&token), &big).0, 400);
+}
+
+#[test]
+fn sends_from_the_screen() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let s = api.screen(&json!({ "do": "sendSave", "name": "Door code", "text": "4711", "deleteInDays": 7, "maxAccessCount": 1 })).unwrap();
+    let id = s["id"].as_str().unwrap().to_string();
+    let list = api.screen(&json!({ "do": "sends" })).unwrap();
+    assert_eq!(list["available"], true);
+    let link = list["sends"][0]["link"].as_str().unwrap();
+    assert!(link.starts_with("https://commonty.example/s/") && link.contains('#'), "{link}");
+    assert_eq!(list["sends"][0]["text"], "4711");
+    // one to 31 days, and nothing without a name
+    assert!(api.screen(&json!({ "do": "sendSave", "name": "x", "text": "y", "deleteInDays": 90 })).is_err());
+    assert!(api.screen(&json!({ "do": "sendSave", "name": "", "text": "y", "deleteInDays": 1 })).is_err());
+    // an edit keeps the link and its key
+    let e = api.screen(&json!({ "do": "sendSave", "id": id, "name": "Door code", "text": "4712", "deleteInDays": 7 })).unwrap();
+    assert_eq!(e["accessId"], s["accessId"]);
+    assert_eq!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"][0]["link"], list["sends"][0]["link"]);
+    // an app sees it too
+    api.screen(&json!({ "do": "sendDelete", "id": id })).unwrap();
+    assert!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"].as_array().unwrap().is_empty());
+    assert!(d.host.links.0.lock().unwrap().is_empty());
 }
