@@ -305,6 +305,8 @@ let
         mkdir -p $out
         find app/build/outputs/apk -name '*.apk' -exec cp {} $out/commonty.apk \;
         test -f $out/commonty.apk
+        # Tauri's default icon nowhere in it
+        ${pkgs.python3}/bin/python3 -B ${./logo}/scan.py --built $out
       '';
       meta.sourceProvenance = with lib.sourceTypes; [
         fromSource

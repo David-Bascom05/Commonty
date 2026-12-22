@@ -95,8 +95,11 @@ JOBS = {
     # lock files and the few files the os modules read while evaluating
     # Cargo.nix is what crate2nix makes from the manifests and the lock: a
     # dependency added without regenerating it breaks every Nix build
+    # the same job checks the icons (tests/default.nix, logo): the logo, its
+    # script and every folder that holds what the script makes
     "cargo_nix": SHARED + ["*Cargo.toml", "Cargo.lock", "Cargo.nix", "flake.lock", "tests/default.nix",
-                           ".github/workflows/os.yml"],
+                           ".github/workflows/os.yml", "app/logo", "app/tauri/icons", "app/android/app/src/main/res",
+                           "app/web/kit", "os/installer", "workers/site", "workers/status"],
     "boxes": SHARED + ["*.nix", "*Cargo.toml", "fleet", "os", "flake.lock", "Cargo.lock",
                        "core/ci/images/pin.json", "core/ci/executor/src/lib.rs", ".github/workflows/os.yml"],
 }

@@ -88,6 +88,9 @@ jobs:
           python3 -B .github/tests/test_units.py
           python3 -B .github/tests/test_api.py
           python3 -B .github/tests/test_build_scripts.py
+      # no icon but the ones app/logo makes, and Tauri's default nowhere
+      - name: The icons
+        run: python3 -B app/logo/scan.py
       # every crate's api.txt is its public API as the code has it
       # (docs/design/ci.md, Units and their promises)
       - name: Each unit's promised API

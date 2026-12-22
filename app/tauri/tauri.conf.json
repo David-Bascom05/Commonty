@@ -57,11 +57,24 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "headerImage": "icons/nsis-header.bmp",
+        "sidebarImage": "icons/nsis-sidebar.bmp",
+        "installerHooks": "nsis-hooks.nsh"
+      },
+      "wix": {
+        "bannerPath": "icons/wix-banner.bmp",
+        "dialogImagePath": "icons/wix-dialog.bmp"
+      }
+    },
     "macOS": {
       "signingIdentity": "-"
     },
     "linux": {
       "deb": {
+        "desktopTemplate": "linux.desktop",
         "depends": [
           "gstreamer1.0-plugins-base",
           "gstreamer1.0-plugins-good",
@@ -90,10 +103,21 @@
           "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
           "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
-          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt"
+          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt",
+          "/usr/share/icons/hicolor/16x16/apps/org.commonty.app.png": "icons/linux/hicolor/16x16/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/20x20/apps/org.commonty.app.png": "icons/linux/hicolor/20x20/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/24x24/apps/org.commonty.app.png": "icons/linux/hicolor/24x24/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/32x32/apps/org.commonty.app.png": "icons/linux/hicolor/32x32/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/48x48/apps/org.commonty.app.png": "icons/linux/hicolor/48x48/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/64x64/apps/org.commonty.app.png": "icons/linux/hicolor/64x64/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/128x128/apps/org.commonty.app.png": "icons/linux/hicolor/128x128/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/256x256/apps/org.commonty.app.png": "icons/linux/hicolor/256x256/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/512x512/apps/org.commonty.app.png": "icons/linux/hicolor/512x512/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/scalable/apps/org.commonty.app.svg": "icons/linux/hicolor/scalable/apps/org.commonty.app.svg"
         }
       },
       "rpm": {
+        "desktopTemplate": "linux.desktop",
         "depends": [
           "gstreamer1-plugins-base",
           "gstreamer1-plugins-good",
@@ -111,7 +135,17 @@
           "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
           "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
-          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt"
+          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt",
+          "/usr/share/icons/hicolor/16x16/apps/org.commonty.app.png": "icons/linux/hicolor/16x16/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/20x20/apps/org.commonty.app.png": "icons/linux/hicolor/20x20/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/24x24/apps/org.commonty.app.png": "icons/linux/hicolor/24x24/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/32x32/apps/org.commonty.app.png": "icons/linux/hicolor/32x32/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/48x48/apps/org.commonty.app.png": "icons/linux/hicolor/48x48/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/64x64/apps/org.commonty.app.png": "icons/linux/hicolor/64x64/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/128x128/apps/org.commonty.app.png": "icons/linux/hicolor/128x128/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/256x256/apps/org.commonty.app.png": "icons/linux/hicolor/256x256/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/512x512/apps/org.commonty.app.png": "icons/linux/hicolor/512x512/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/scalable/apps/org.commonty.app.svg": "icons/linux/hicolor/scalable/apps/org.commonty.app.svg"
         }
       },
       "appimage": {
@@ -122,7 +156,17 @@
           "/usr/share/doc/commonty/GPL-2.0.txt": "../web/licences/GPL-2.0.txt",
           "/usr/share/doc/commonty/AGPL-3.0.txt": "../web/licences/AGPL-3.0.txt",
           "/usr/share/doc/commonty/mp4box-BSD-3-Clause.txt": "../web/licences/mp4box-BSD-3-Clause.txt",
-          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt"
+          "/usr/share/doc/commonty/OFL-1.1.txt": "../web/licences/OFL-1.1.txt",
+          "/usr/share/icons/hicolor/16x16/apps/org.commonty.app.png": "icons/linux/hicolor/16x16/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/20x20/apps/org.commonty.app.png": "icons/linux/hicolor/20x20/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/24x24/apps/org.commonty.app.png": "icons/linux/hicolor/24x24/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/32x32/apps/org.commonty.app.png": "icons/linux/hicolor/32x32/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/48x48/apps/org.commonty.app.png": "icons/linux/hicolor/48x48/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/64x64/apps/org.commonty.app.png": "icons/linux/hicolor/64x64/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/128x128/apps/org.commonty.app.png": "icons/linux/hicolor/128x128/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/256x256/apps/org.commonty.app.png": "icons/linux/hicolor/256x256/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/512x512/apps/org.commonty.app.png": "icons/linux/hicolor/512x512/apps/org.commonty.app.png",
+          "/usr/share/icons/hicolor/scalable/apps/org.commonty.app.svg": "icons/linux/hicolor/scalable/apps/org.commonty.app.svg"
         }
       }
     }

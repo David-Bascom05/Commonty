@@ -78,6 +78,11 @@ pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
+    // the macOS menu bar takes black on clear and tints it itself
+    #[cfg(target_os = "macos")]
+    {
+        tray = tray.icon(tauri::include_image!("icons/tray-template.png")).icon_as_template(true);
+    }
     tray.build(app)?;
     Ok(())
 }
