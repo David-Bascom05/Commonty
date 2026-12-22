@@ -3,7 +3,7 @@
 //! would report.
 
 use commonty_monty_api::fixtures::{self, requests};
-use commonty_monty_api::kit::{assert_clean, check_app, check_registry, leaks_never};
+use commonty_monty_api::kit::{self, assert_clean, check_app, check_registry, leaks_never};
 use commonty_monty_api::mock::MockApp;
 use commonty_monty_api::*;
 
@@ -680,4 +680,34 @@ fn the_debug_text_lists_what_is_on_offer() {
     let t = debug::registry(&r, &SpaceView::new(&["files", "git"]));
     assert!(t.contains("files.trash") && t.contains("git.public") && t.contains("Risky"));
     assert!(t.lines().last().unwrap().contains("places"));
+}
+
+#[test]
+fn every_published_id_needs_its_phrasings() {
+    let m = fixtures::files();
+    let mut counts = std::collections::HashMap::new();
+    let all = kit::check_phrasings(&m, &counts, 3);
+    assert_eq!(
+        all.len(),
+        m.places.len() + m.routines.len() + m.actions.len()
+    );
+    for p in &m.places {
+        counts.insert(p.id.clone(), 3);
+    }
+    for r in &m.routines {
+        counts.insert(r.id.clone(), 3);
+    }
+    for a in &m.actions {
+        counts.insert(a.id.clone(), 3);
+    }
+    assert!(kit::check_phrasings(&m, &counts, 3).is_empty());
+    counts.insert("files.trash".into(), 2);
+    let short = kit::check_phrasings(&m, &counts, 3);
+    assert_eq!(short.len(), 1);
+    assert_eq!(short[0].at, "files.trash");
+    // controls and the index have none to give
+    assert!(m
+        .controls
+        .iter()
+        .all(|c| !short.iter().any(|p| p.at == c.id)));
 }
