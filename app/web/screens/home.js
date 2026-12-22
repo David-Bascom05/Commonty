@@ -5,7 +5,7 @@
 import { el, icon } from "../kit/dom.js";
 import { invoke, status, go, when, fail, hasScreen } from "../app.js";
 import { inOrg, hasService, spaceList, pickSpace } from "../space.js";
-import { built, appOn, catalog, inHomeOrder, setHomeOrder } from "../apps.js";
+import { built, appOn, catalog, inHomeOrder, setHomeOrder, SPACE_APPS } from "../apps.js";
 import { arrange } from "./arrange.js";
 
 function greeting() {
@@ -31,11 +31,12 @@ export const home = {
       b.dataset.name = label;
       return b;
     };
-    // the apps turned on (Settings, Apps) that this space has: Mail and
-    // Photos, Games and Computers are the person's own; Files, Git and Movies a space's services
+    // the apps turned on (Settings, Apps) that this space has: Files, Git and
+    // Movies are a space's services, where the person has them; every other
+    // app is the person's own and has nothing in an organisation's space
     const own = ["mail", "photos", "games", "computers"];
     const shown = inHomeOrder(built().filter((a) => hasScreen(a.screen) && appOn(a.key)
-      && (own.includes(a.key) ? status.account && !org : !["files", "git", "movies"].includes(a.key) || hasService(a.key))));
+      && (SPACE_APPS.includes(a.key) ? hasService(a.key) : !org && (status.account || !own.includes(a.key)))));
     const apps = el("div", { className: "apps" },
       ...shown.map((a) => app(a.key, a.icon, a.name, a.tile, a.screen, ...(a.key === "mail" ? [count] : []))));
     // arranged by hand: the apps not shown here keep their places
