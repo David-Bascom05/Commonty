@@ -1,13 +1,13 @@
 //! Ordered shared-content receipts. Boxes hold opaque ciphertext; the names
 //! Worker orders the small head after checking the live way and access record.
 //! Head storage is lazy and bounded, independently of the number of files.
-use crate::{held, orgs, service::{Failure, Reply, State}, wire::{hex32, Malformed}};
+use crate::{held, orgs, service::{Failure, Reply, State, Writes}, wire::{hex32, Malformed}};
 use commonty_accounts_core::{access::{self, Rung, Service, Where}, content::{self, Head, Operation}, log::Key, signin};
 use commonty_accounts_core::policy::Purpose;
 use ed25519_dalek::{Signature, Signer, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const STORED: &str = "~c:";
 pub const INDEX: &str = "~ci:";
@@ -22,8 +22,24 @@ pub const TICKET_FOR: u64 = 600;
 pub const ASKS_AN_HOUR: u32 = 1200;
 pub const INDEX_PAGE: u64 = 128;
 const MAX_REQUEST: usize = 8192;
-#[cfg(target_arch = "wasm32")]
-const CACHE: usize = 256;
+/// Rows kept in the object's memory between requests, the least lately asked
+/// for going first. A request's own rows are never thrown out while it is
+/// being answered (`Store::handle`).
+pub const CACHE: usize = 256;
+// Reader and reference rows of things not saved yet, listed per account that
+// wrote them: what one member may cause, and what runs out (`sweep`)
+pub const UNSAVED: &str = "~cu:";
+// when the object last swept
+pub const SWEPT: &str = "~cs";
+/// The most rows of unsaved things one account holds. Saving a thing frees
+/// its place.
+pub const MOST_UNSAVED: usize = 32;
+/// An unsaved row is not pushed out by its own account's next one before this.
+pub const UNSAVED_HELD: u64 = 3600;
+/// An unsaved row goes this long after it was made. A writer that still wants
+/// it names it again when it next opens the thing.
+pub const UNSAVED_FOR: u64 = 7 * 86_400;
+pub const SWEEP_EVERY: u64 = 86_400;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -570,13 +586,29 @@ fn speaker(st: &State, holds: &[held::Held], account: &str, by: &str, at: u64, n
     Ok(account)
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Store {
+    /// Rows are read as requests ask for them and only CACHE are kept: the
+    /// Cloudflare build. Natively everything is restored into memory, unless
+    /// a test turns this on to run as the object does.
+    pub lazy: bool,
     // None means an authoritative storage read found no head. Malformed
     // stored values remain errors, never absence (which would reset CAS).
-    cold: BTreeMap<String, Option<String>>,
+    // Beside each, the clock at which it was last asked for or written.
+    cold: BTreeMap<String, (u64, Option<String>)>,
+    clock: u64,
     // (account) -> (hour, asks): tickets and reader namings, in memory only
     rate: BTreeMap<Key, (u64, u32)>,
+    // the seconds a refusal of this request asks its asker to wait
+    wait: Option<u64>,
+    // when this object last looked whether a sweep is due
+    looked: Option<u64>,
+}
+#[allow(clippy::derivable_impls)] // `lazy` is false only off Cloudflare
+impl Default for Store {
+    fn default() -> Store {
+        Store { lazy: cfg!(target_arch = "wasm32"), cold: BTreeMap::new(), clock: 0, rate: BTreeMap::new(), wait: None, looked: None }
+    }
 }
 
 /// The ways that are members of the thing's key set now: every listed way of
@@ -616,28 +648,47 @@ fn writers_digest(book: &orgs::Book, writers: &[Key], deleters: &[Key]) -> Resul
 }
 impl Store {
     pub fn supply(&mut self, key: &str, value: Option<String>) {
-        if key.starts_with(STORED) || key.starts_with(INDEX) || key.starts_with(READERS) || key.starts_with(REFS) { self.remember(key.to_owned(), value); }
+        if [STORED, INDEX, READERS, REFS, UNSAVED].iter().any(|p| key.starts_with(p)) { self.remember(key.to_owned(), value); }
     }
     fn remember(&mut self, key: String, value: Option<String>) {
-        #[cfg(target_arch = "wasm32")]
-        while self.cold.len() >= CACHE {
-            let Some(first) = self.cold.keys().next().cloned() else { break };
-            self.cold.remove(&first);
-        }
-        self.cold.insert(key, value);
+        self.clock += 1;
+        self.cold.insert(key, (self.clock, value));
+    }
+    // back to CACHE rows, the least lately asked for first; only once a
+    // request is answered, so it never loses a row it is still to use
+    fn trim(&mut self) {
+        let over = self.cold.len().saturating_sub(CACHE);
+        if !self.lazy || over == 0 { return; }
+        let mut used: Vec<u64> = self.cold.values().map(|(used, _)| *used).collect();
+        let (_, last, _) = used.select_nth_unstable(over - 1);
+        let last = *last;
+        self.cold.retain(|_, (used, _)| *used > last);
+    }
+    fn value(&self, key: &str) -> Option<&String> {
+        self.cold.get(key).and_then(|(_, v)| v.as_ref())
     }
     fn current(&self, key: &str) -> Result<Option<Receipt>, Failure> {
-        self.cold.get(key).and_then(|x| x.as_ref()).map(|s| serde_json::from_str(s).map_err(|_| Failure::Access("CorruptContentHead".into()))).transpose()
+        self.value(key).map(|s| serde_json::from_str(s).map_err(|_| Failure::Access("CorruptContentHead".into()))).transpose()
     }
     fn count(&self, key: &str) -> Result<u64, Failure> {
-        self.cold.get(key).and_then(|s| s.as_ref()).map_or(Ok(0), |s| serde_json::from_str(s).map_err(|_| bad()))
+        self.value(key).map_or(Ok(0), |s| serde_json::from_str(s).map_err(|_| bad()))
     }
     fn index_page(&self, key: &str) -> Result<Vec<String>, Failure> {
-        self.cold.get(key).and_then(|s| s.as_ref()).map_or(Ok(Vec::new()), |s| serde_json::from_str(s).map_err(|_| bad()))
+        self.value(key).map_or(Ok(Vec::new()), |s| serde_json::from_str(s).map_err(|_| bad()))
     }
-    fn need(&self, keys: &[String]) -> Option<Reply> {
-        if !cfg!(target_arch = "wasm32") { return None; }
-        let need: Vec<_> = keys.iter().filter(|k| !self.cold.contains_key(*k)).cloned().collect();
+    fn need(&mut self, keys: &[String]) -> Option<Reply> {
+        if !self.lazy { return None; }
+        if keys.len() > CACHE {
+            return Some(Reply::error(500, "this request needs more stored rows than the service holds at once"));
+        }
+        let mut need = Vec::new();
+        for key in keys {
+            self.clock += 1;
+            match self.cold.get_mut(key) {
+                Some(row) => row.0 = self.clock,
+                None => need.push(key.clone()),
+            }
+        }
         if need.is_empty() { return None; }
         let mut reply = Reply::json(serde_json::Value::Null);
         reply.need = need;
@@ -652,7 +703,13 @@ impl Store {
             "refs" => self.refs(owner, st, holds, book, body, now),
             _ => self.handle_checked(owner, st, holds, book, names, rest, body, now),
         };
-        got.unwrap_or_else(|f| Reply::error(f.status(), &f.message()))
+        let wait = self.wait.take();
+        let reply = got.unwrap_or_else(|f| match wait {
+            Some(wait) => Reply::wait(f.status(), &f.message(), wait),
+            None => Reply::error(f.status(), &f.message()),
+        });
+        if reply.need.is_empty() { self.trim(); }
+        reply
     }
     // tickets and reader namings an account may ask for: ASKS_AN_HOUR
     fn ask(&mut self, account: &Key, now: u64) -> Result<(), Failure> {
@@ -660,9 +717,64 @@ impl Store {
         if self.rate.len() > 65_536 { self.rate.retain(|_, (h, _)| *h == hour); }
         let e = self.rate.entry(*account).or_insert((hour, 0));
         if e.0 != hour { *e = (hour, 0); }
-        if e.1 >= ASKS_AN_HOUR { return Err(Failure::Access("ContentAsksAnHour".into())); }
+        if e.1 >= ASKS_AN_HOUR { self.wait = Some(3600 - now % 3600); return Err(Failure::Access("ContentAsksAnHour".into())); }
         e.1 += 1;
         Ok(())
+    }
+    // Writing `row` (a reader or reference row) of a thing with no head: the
+    // account's list of such rows with it on. At MOST_UNSAVED, saved things
+    // leave the list first; then the oldest, with its row, once it has been
+    // held UNSAVED_HELD. Changes nothing: `write_unsaved` does, with the row.
+    // The caller has asked for the list and the row's head.
+    fn unsaved(&mut self, account: &Key, row: &str, now: u64) -> Result<Unsaving, Box<Reply>> {
+        let key = unsaved_key(account);
+        if self.value(&head_of(row)).is_some() { return Ok(Unsaving::default()); }
+        // a list that does not read starts again: the sweep takes its rows
+        let mut list: Vec<Unsaved> = self.value(&key).and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+        if list.iter().any(|u| u.row == row) { return Ok(Unsaving::default()); }
+        let mut out = None;
+        if list.len() >= MOST_UNSAVED {
+            let heads: Vec<String> = list.iter().map(|u| head_of(&u.row)).collect();
+            // the list stays asked for too
+            if let Some(reply) = self.need(&heads) { return Err(Box::new(reply)); }
+            list.retain(|u| self.value(&head_of(&u.row)).is_none());
+            if list.len() >= MOST_UNSAVED {
+                let oldest = (0..list.len()).min_by_key(|i| list[*i].at).unwrap_or(0);
+                let until = list[oldest].at.saturating_add(UNSAVED_HELD);
+                if now < until {
+                    return Err(Box::new(Reply::wait(429, "too many shared items opened and never saved; try again later", until - now)));
+                }
+                out = Some(list.remove(oldest).row);
+            }
+        }
+        list.push(Unsaved { row: row.to_owned(), at: now });
+        Ok(Unsaving { list: serde_json::to_string(&list).ok().map(|v| (key, v)), out })
+    }
+    fn write_unsaved(&mut self, unsaving: Unsaving, writes: &mut Writes) {
+        if let Some((key, value)) = unsaving.list {
+            writes.put.insert(key.clone(), value.clone());
+            self.remember(key, Some(value));
+        }
+        if let Some(row) = unsaving.out {
+            writes.delete.push(row.clone());
+            self.remember(row, None);
+        }
+    }
+    /// Whether the object should look when it last swept: at most once an
+    /// hour of its life.
+    pub fn look(&mut self, now: u64) -> bool {
+        if self.looked.is_some_and(|at| now < at.saturating_add(3600)) { return false; }
+        self.looked = Some(now);
+        true
+    }
+    /// A sweep's writes are stored: what memory holds of those rows is old.
+    pub fn swept(&mut self, writes: &Writes) {
+        for key in &writes.delete {
+            if self.lazy { self.cold.remove(key); } else { self.remember(key.clone(), None); }
+        }
+        for (key, value) in &writes.put {
+            if self.lazy { self.cold.remove(key); } else { self.supply(key, Some(value.clone())); }
+        }
     }
     fn writers_now(st: &State, book: &orgs::Book, ch: &orgs::Held, service: Service, thing: &Key, now: u64) -> Result<String, Failure> {
         let writers = holders(st, ch, service, thing, Rung::Write, Purpose::ContentWrite, now);
@@ -670,7 +782,7 @@ impl Store {
         writers_digest(book, &writers, &deleters)
     }
     fn reader_record(&self, key: &str) -> Result<Option<ReaderRecord>, Failure> {
-        self.cold.get(key).and_then(|x| x.as_ref()).map(|s| serde_json::from_str(s).map_err(|_| Failure::Access("CorruptContentReader".into()))).transpose()
+        self.value(key).map(|s| serde_json::from_str(s).map_err(|_| Failure::Access("CorruptContentReader".into()))).transpose()
     }
     // A box's question. Unauthenticated: thing IDs are random and the answer
     // holds only public keys and positions.
@@ -749,7 +861,7 @@ impl Store {
         if r.keyset != keyset || r.epoch != set.epoch { return Err(Failure::Access("ContentKeyset".into())); }
         if r.generation > mls.log_end(&crate::mls::group_id(&record, &set.at)) { return Err(Failure::Access("ContentKeyset".into())); }
         let key = r.namespace.reader_key()?;
-        if let Some(reply) = self.need(std::slice::from_ref(&key)) { return Ok(reply); }
+        if let Some(reply) = self.need(&[key.clone(), unsaved_key(&account), head_of(&key)]) { return Ok(reply); }
         // Everyone holding this generation's key must be a member now: a way
         // removed since still holds it, so only a later generation, started
         // by the commit that removed it, is named.
@@ -770,11 +882,13 @@ impl Store {
                 return Err(Failure::Access("ContentReaderHeld".into())),
             _ => {}
         }
+        let unsaving = match self.unsaved(&account, &key, now) { Ok(u) => u, Err(reply) => return Ok(*reply) };
         self.ask(&account, now)?;
         let value = serde_json::to_string(&next).map_err(|_| bad())?;
         let mut reply = Reply::json(json!({"ok": true}));
         reply.writes.put.insert(key.clone(), value.clone());
         self.remember(key, Some(value));
+        self.write_unsaved(unsaving, &mut reply.writes);
         Ok(reply)
     }
     // A writer's references into its own personal space: Write at the
@@ -794,7 +908,7 @@ impl Store {
         objects.sort();
         objects.dedup();
         let key = r.namespace.refs_key(&storage)?;
-        if let Some(reply) = self.need(std::slice::from_ref(&key)) { return Ok(reply); }
+        if let Some(reply) = self.need(&[key.clone(), unsaved_key(&account), head_of(&key)]) { return Ok(reply); }
         // adding needs Write now; taking references back (a smaller set, or
         // none) is the space's own account's at any time
         let held = self.index_page(&key)?;
@@ -803,11 +917,23 @@ impl Store {
             if !st.access(&account, Purpose::ContentWrite, now) { return Err(Failure::Access("ContentPolicy".into())); }
             if !access::allows(&ch.access, &account, &Where::Thing(service, thing), Rung::Write) { return Err(Failure::Access("ContentPermission".into())); }
         }
+        let unsaving = if objects.is_empty() {
+            Unsaving::default()
+        } else {
+            match self.unsaved(&account, &key, now) { Ok(u) => u, Err(reply) => return Ok(*reply) }
+        };
         self.ask(&account, now)?;
-        let value = serde_json::to_string(&objects).map_err(|_| bad())?;
         let mut reply = Reply::json(json!({"ok": true, "storage": hex::encode(storage)}));
-        reply.writes.put.insert(key.clone(), value.clone());
-        self.remember(key, Some(value));
+        if objects.is_empty() {
+            // no references is no row
+            reply.writes.delete.push(key.clone());
+            self.remember(key, None);
+        } else {
+            let value = serde_json::to_string(&objects).map_err(|_| bad())?;
+            reply.writes.put.insert(key.clone(), value.clone());
+            self.remember(key, Some(value));
+        }
+        self.write_unsaved(unsaving, &mut reply.writes);
         Ok(reply)
     }
     // A write ticket: the rung is checked here, against the newest access
@@ -947,6 +1073,73 @@ impl Store {
         Ok(reply)
     }
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Unsaved {
+    row: String,
+    at: u64,
+}
+#[derive(Default)]
+struct Unsaving {
+    list: Option<(String, String)>,
+    out: Option<String>,
+}
+fn unsaved_key(account: &Key) -> String { format!("{UNSAVED}{}", hex::encode(account)) }
+// the head of the thing a reader or reference row is about
+fn head_of(row: &str) -> String {
+    let rest = row.strip_prefix(READERS).or_else(|| row.strip_prefix(REFS)).unwrap_or(row);
+    // record:service:thing, and a reference row's space after them
+    format!("{STORED}{}", rest.split(':').take(3).collect::<Vec<_>>().join(":"))
+}
+
+pub fn sweep_due(last: Option<&str>, now: u64) -> bool {
+    last.and_then(|s| s.parse::<u64>().ok()).is_none_or(|at| now >= at.saturating_add(SWEEP_EVERY))
+}
+
+/// What a sweep did, in counts alone: for the object's log.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Sweep {
+    pub saved: usize,
+    pub readers_removed: usize,
+    pub refs_removed: usize,
+    pub unsaved_kept: usize,
+}
+
+/// Removes every reader and reference row of a thing with no head, unless an
+/// account's list made it within UNSAVED_FOR, and trims the lists to match.
+/// `rows` holds every stored key under STORED, READERS, REFS and UNSAVED,
+/// with the values of the last (the others' are not looked at). A saved
+/// thing's rows are never touched.
+pub fn sweep(rows: &BTreeMap<String, String>, now: u64) -> (Writes, Sweep) {
+    let under = |prefix: &'static str| rows.range(prefix.to_string()..).take_while(move |(k, _)| k.starts_with(prefix));
+    let saved = |row: &str| rows.contains_key(&head_of(row));
+    let mut writes = Writes::default();
+    let mut done = Sweep { saved: under(STORED).count(), ..Sweep::default() };
+    let mut young = BTreeSet::new();
+    for (key, value) in under(UNSAVED) {
+        let list: Vec<Unsaved> = serde_json::from_str(value).unwrap_or_default();
+        let kept: Vec<&Unsaved> = list.iter()
+            .filter(|u| now < u.at.saturating_add(UNSAVED_FOR) && !saved(&u.row) && rows.contains_key(&u.row))
+            .collect();
+        young.extend(kept.iter().map(|u| u.row.clone()));
+        if kept.is_empty() {
+            writes.delete.push(key.clone());
+        } else if kept.len() != list.len() {
+            if let Ok(value) = serde_json::to_string(&kept) { writes.put.insert(key.clone(), value); }
+        }
+    }
+    done.unsaved_kept = young.len();
+    for (prefix, removed) in [(READERS, &mut done.readers_removed), (REFS, &mut done.refs_removed)] {
+        for (key, _) in under(prefix) {
+            if !saved(key) && !young.contains(key) {
+                writes.delete.push(key.clone());
+                *removed += 1;
+            }
+        }
+    }
+    writes.put.insert(SWEPT.into(), now.to_string());
+    (writes, done)
+}
+
 fn index_key(namespace: &Namespace) -> String { format!("{INDEX}{}:{}", namespace.record, namespace.service) }
 
 /// A receipt plus an exact immutable blob witness. The caller still checks
@@ -959,5 +1152,44 @@ pub struct Admission { pub receipt: Receipt, pub proof: crate::blobs::Proof }
 impl Admission {
     pub fn verify_blob(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.proof.verify(&self.receipt.request.version.blobs(), path, bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(n: usize) -> Vec<String> { (0..n).map(|i| format!("{STORED}{i:05}")).collect() }
+
+    #[test]
+    fn a_requests_rows_stay_and_the_least_lately_asked_go() {
+        let mut store = Store { lazy: true, ..Store::default() };
+        let rows = keys(CACHE + 2);
+        for key in &rows[..CACHE] { store.supply(key, None); }
+        // the first by name, asked for again, is now the newest
+        assert!(store.need(&rows[..1]).is_none());
+        for key in &rows[CACHE..] { store.supply(key, None); }
+        assert!(store.need(&[rows[0].clone(), rows[CACHE + 1].clone()]).is_none(), "nothing is lost before the request is answered");
+        store.trim();
+        assert_eq!(store.cold.len(), CACHE);
+        assert!(store.cold.contains_key(&rows[0]) && !store.cold.contains_key(&rows[1]) && !store.cold.contains_key(&rows[2]));
+    }
+
+    #[test]
+    fn more_rows_than_fit_is_said_so_never_busy() {
+        let mut store = Store { lazy: true, ..Store::default() };
+        let reply = store.need(&keys(CACHE + 1)).unwrap();
+        assert!(reply.need.is_empty() && reply.status == 500, "{}", reply.body);
+        for reply in [reply, Reply::asked_too_much()] {
+            assert!(reply.body.contains("more stored rows") && !reply.body.contains("busy"), "{}", reply.body);
+        }
+    }
+
+    #[test]
+    fn the_asks_an_hour_refusal_says_how_long() {
+        let mut store = Store::default();
+        for _ in 0..ASKS_AN_HOUR { store.ask(&[1; 32], 7200).unwrap(); }
+        assert!(store.ask(&[1; 32], 7260).is_err());
+        assert_eq!(store.wait, Some(3540));
     }
 }

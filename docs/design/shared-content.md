@@ -174,6 +174,29 @@ rules, reviewed as a whole on 2026-12-07:
    namespaces, dropping the least recently used. A dropped nonce lets nobody
    else use its ticket (rule 6 binds it to its key and box); one account's
    tickets push out only tickets of namespaces it writes to.
+10. Rows of things never saved: a reader or reference row written for a
+   thing with no head is listed for the account that wrote it. An account
+   holds at most 32 such rows; saving a thing frees its place. At 32 the
+   oldest gives way to the next once it has been held an hour, and before
+   that the request is refused with the wait. A row goes 7 days after it was
+   made if the thing still has no head (a writer names it again when it next
+   opens the thing); a daily sweep removes these, and any such row no list
+   holds. A saved thing's rows are never removed by either.
+
+What could go wrong at the users Worker's own rows, and the test for each
+(`core/accounts/worker/tests/service.rs`, `content_rows`, and
+`src/content.rs`):
+
+| Threat | Test |
+| --- | --- |
+| Rows kept in memory throw out the rows the request being answered needs, so every save is refused until a restart | `a_memory_full_of_reader_rows_blocks_no_ones_save`, `a_requests_rows_stay_and_the_least_lately_asked_go` |
+| A request that cannot be served is told to try again for ever | `more_rows_than_fit_is_said_so_never_busy` |
+| One member or device stores rows without end for things never saved | `one_member_holds_only_so_many_rows_of_things_never_saved` |
+| Those rows stay for ever, or clearing them takes a saved thing's rows | `rows_of_things_never_saved_run_out_and_saved_things_keep_theirs` |
+| A client asks again at once | `the_asks_an_hour_refusal_says_how_long`, `a_full_mailbox_says_how_long_to_wait` |
+
+The object keeps 256 rows in memory between requests, the least lately asked
+for going first, and throws none out while a request is being answered.
 
 What it does not hide or prevent:
 
