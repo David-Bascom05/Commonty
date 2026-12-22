@@ -111,8 +111,8 @@ let
     ./web
     ./isolation
     ../fleet/fleet.json
-    # the world the Map draws with no planet on the fleet (tauri/map/VENDOR)
-    ./tauri/map
+    # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
+    ./photos/map
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
   ];
