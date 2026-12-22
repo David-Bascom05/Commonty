@@ -21,7 +21,8 @@ ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=Tr
 
 # what every job reads besides its own files
 SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/units.py", ".github/tests/test_units.py",
-          ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py"]
+          ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py",
+          ".github/macos", ".github/tests/test_macos.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
@@ -261,10 +262,10 @@ def changed(base, head):
 
 
 def main_push(env):
-    """A run for main itself: a push, or a dispatch on main (the merge
+    """A run for main itself: a push, the daily run, or a dispatch on main (the merge
     queue's after it merged gives a base, and main still runs everything).
     Never a queue branch's run"""
-    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch") and env.get("GITHUB_REF") == "refs/heads/main"
+    return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch", "schedule") and env.get("GITHUB_REF") == "refs/heads/main"
 
 
 def plan(files, reasons_of):
