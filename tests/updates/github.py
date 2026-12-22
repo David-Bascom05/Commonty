@@ -37,11 +37,18 @@ def runs(sha, state):
             "path": f".github/workflows/{name}.yml", "head_sha": sha, "event": "push",
             "head_branch": "storage-retention" if state == "branch" else "main",
             "head_repository": {"full_name": "someone/Commonty" if state == "foreign" else REPO},
-            "check_suite_id": number * 10, "run_number": number, "run_attempt": 1,
+            "id": number, "check_suite_id": number * 10, "run_number": number, "run_attempt": 1,
             "status": "completed" if done else "in_progress",
             "conclusion": ("failure" if state == "failure" and name == "proofs" else "success") if done else None,
         })
     return out
+
+
+def checks(sha, state):
+    return [{"id": r["check_suite_id"] * 100 + i, "name": job, "head_sha": sha, "check_suite": {"id": r["check_suite_id"]},
+             "status": r["status"], "conclusion": "skipped" if state == "skipped" and job == "tests" else r["conclusion"]}
+            for r in runs(sha, state)
+            for i, job in enumerate(["required", *WORKFLOWS[r["path"].split("/")[-1].removesuffix(".yml")]])]
 
 
 class GitHub(BaseHTTPRequestHandler):
@@ -74,12 +81,19 @@ class GitHub(BaseHTTPRequestHandler):
             return self.answer({"total_count": len(listed), "workflow_runs": listed})
         found = re.fullmatch(r"/commits/([0-9a-f]+)/check-runs", path)
         if found:
-            sha = found.group(1)
-            listed = [{"name": job, "head_sha": sha, "check_suite": {"id": r["check_suite_id"]}, "status": r["status"],
-                       "conclusion": "skipped" if state == "skipped" and job == "tests" else r["conclusion"]}
-                      for r in runs(sha, state)
-                      for job in ["required", *WORKFLOWS[r["path"].split("/")[-1].removesuffix(".yml")]]]
+            # the gates ask for every attempt's (filter=all); there is one here
+            listed = checks(found.group(1), state)
             return self.answer({"total_count": len(listed), "check_runs": listed})
+        found = re.fullmatch(r"/actions/runs/(\d+)/attempts/(\d+)/jobs", path)
+        if found:
+            # each run's one attempt: its jobs are its check runs
+            run_id, attempt = int(found.group(1)), int(found.group(2))
+            if attempt != 1:
+                return self.send_error(404)
+            listed = [{"id": c["id"], "name": c["name"], "conclusion": c["conclusion"], "status": c["status"],
+                       "runner_name": "GitHub Actions 1", "steps": [{"started_at": "2026-12-22T00:00:00Z"}]}
+                      for c in checks(MAIN, state) if c["check_suite"]["id"] == run_id * 10]
+            return self.answer({"total_count": len(listed), "jobs": listed})
         self.send_error(404)
 
     def answer(self, value, status=200):
