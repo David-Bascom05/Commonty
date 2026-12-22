@@ -8,6 +8,7 @@ rust-version = "1.91"
 build = "build.rs"
 
 [dependencies]
+commonty-ai-runtime = { path = "../runtime" }
 
 [dev-dependencies]
 sha2 = "0.10"

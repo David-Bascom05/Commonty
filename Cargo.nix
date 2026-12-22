@@ -4851,6 +4851,12 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/engine; };
         libName = "commonty_ai_engine";
+        dependencies = [
+          {
+            name = "commonty-ai-runtime";
+            packageId = "commonty-ai-runtime";
+          }
+        ];
         devDependencies = [
           {
             name = "sha2";

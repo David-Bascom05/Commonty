@@ -3,6 +3,8 @@
 //! (`native/shim.cpp`). This crate is the only place with `unsafe` for it.
 //! Nothing here reaches the network or the disk beyond opening the model
 //! file it is given, and it never translates.
+pub mod backend;
+pub use backend::Ggml;
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_longlong};
 use std::path::Path;
 

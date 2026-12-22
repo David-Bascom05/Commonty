@@ -1,0 +1,58 @@
+//! Shared by the engine's tests: the pinned test models, fetched once into the
+//! build directory and checked against their hashes (a changed file is
+//! refused, never used), or handed in by the Nix check, whose sandbox has no
+//! network.
+#![allow(dead_code)]
+use sha2::{Digest, Sha256};
+use std::io::Read;
+use std::path::PathBuf;
+
+pub const WHISPER_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin";
+pub const WHISPER_SHA: &str = "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f";
+pub const CHAT_URL: &str = "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf";
+pub const CHAT_SHA: &str = "5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83";
+
+pub fn sha_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn pinned(env: &str, file: &str, url: &str, sha: &str) -> PathBuf {
+    if let Ok(given) = std::env::var(env) {
+        let path = PathBuf::from(given);
+        assert_eq!(sha_hex(&std::fs::read(&path).unwrap()), sha, "the given model is not the pinned file");
+        return path;
+    }
+    let dir = option_env!("CARGO_TARGET_TMPDIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let path = dir.join(file);
+    if let Ok(b) = std::fs::read(&path) {
+        if sha_hex(&b) == sha {
+            return path;
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+    let mut body = Vec::new();
+    ureq::get(url).call().expect("model download").into_body().into_reader().read_to_end(&mut body).unwrap();
+    assert_eq!(sha_hex(&body), sha, "the downloaded model is not the pinned file");
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, &body).unwrap();
+    std::fs::rename(&tmp, &path).unwrap();
+    path
+}
+
+pub fn whisper_model() -> PathBuf {
+    pinned("COMMONTY_TEST_WHISPER_MODEL", "ggml-tiny.en.bin", WHISPER_URL, WHISPER_SHA)
+}
+
+pub fn chat_model() -> PathBuf {
+    pinned("COMMONTY_TEST_CHAT_MODEL", "smollm2-135m-q8.gguf", CHAT_URL, CHAT_SHA)
+}
+
+/// the public-domain sample: 16 kHz mono, 11 s
+pub fn jfk() -> Vec<f32> {
+    let wav = include_bytes!("../data/jfk.wav");
+    wav[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()
+}
+
+pub fn words(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect()
+}
