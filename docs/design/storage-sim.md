@@ -271,21 +271,27 @@ and app-v0.12; `core/storage/store/tests/conflict_names.rs`). Only one opened
 by it. The oldest now keeps the name and later ones are numbered; released
 programs beside a new one still list them alike.
 
-## Uploads get slower with history (main, not released)
+## Uploads slowed down with history (main; mostly fixed here)
 
 The same saves of 1,000-byte files to directory boxes, one flush each, on
 tmpfs:
 
-| saves | main | v0.46 | app-v0.12 |
-| ----- | ---- | ----- | --------- |
-| 100 | 22 ms | 1.1 ms | 1.0 ms |
-| 400 | 65 ms | 2.2 ms | 1.5 ms |
-| 800 | 122 ms | 3.9 ms | 2.2 ms |
+| saves | main | fixed | v0.46 | app-v0.12 |
+| ----- | ---- | ----- | ----- | --------- |
+| 100 | 22 ms | 10 ms | 1.1 ms | 1.0 ms |
+| 400 | 65 ms | 18 ms | 2.2 ms | 1.5 ms |
+| 800 | 122 ms | 30 ms | 3.9 ms | 2.2 ms |
 
-About 0.15 ms more for each version there already is, so 1.5 s an upload at
-10,000 versions if it stays linear (not measured). 95% of a flush is
-`commit_recovery`, half of all time checking signatures
-(`tests/years.rs` keeps the growth).
+`check_recovery` asks for every bundle's keep record on each upload, and each
+box's copy had its signature checked again. A signature that held is now
+remembered for those very bytes, and whether its signer counts is still asked
+each time (`threat_a_remembered_signature_vouches_for_nothing_else`;
+`tests/years.rs` keeps the growth). The memory lasts as long as the client is
+open.
+
+What still grows, about 0.03 ms a version: listing what a box holds
+(`usage_index::reconcile` walks it), encoding and hashing the whole catalog,
+and one pass over the bundles.
 
 ## The client itself in the fast mode
 

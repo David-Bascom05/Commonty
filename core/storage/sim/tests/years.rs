@@ -31,12 +31,12 @@ fn the_catalog_grows_by_a_steady_amount_for_each_save_and_never_levels_off() {
     assert!(per_save[2] <= per_save[0] + 20, "a save costs more the longer the history: {per_save:?}");
 }
 
-// In main, not in v0.46 or app-v0.12: every upload takes longer than the one
-// before. On the same saves to directory boxes, a flush at 800 versions took
-// 122 ms in main, 3.9 ms in v0.46 and 2.2 ms in app-v0.12. A ratio, so the
-// machine does not matter
+// Was in main, not in v0.46 or app-v0.12: each upload checked the signature of
+// every earlier bundle's keep records again, so a flush at 400 versions took
+// five times one at 30 (65 ms and 12.5 ms); it takes about twice that now. A
+// ratio, so the machine does not matter
 #[test]
-fn a_flush_costs_more_the_longer_the_history() {
+fn a_flush_does_not_check_the_whole_history_over_again() {
     let t = if std::path::Path::new("/dev/shm").is_dir() { tempfile::tempdir_in("/dev/shm") } else { tempfile::tempdir() }.unwrap();
     let (mut c, _) = Client::init(&t.path().join("c"), "d").unwrap();
     for i in 0..3 {
@@ -44,7 +44,7 @@ fn a_flush_costs_more_the_longer_the_history() {
     }
     let mut rng = Rng(1);
     let mut times = Vec::new();
-    for i in 0..200u64 {
+    for i in 0..400u64 {
         let data: Vec<u8> = (0..1000).map(|_| rng.next_u64() as u8).collect();
         c.put(&format!("f{}", i % 5), &data).unwrap();
         let start = std::time::Instant::now();
@@ -56,7 +56,7 @@ fn a_flush_costs_more_the_longer_the_history() {
         v.sort();
         v[v.len() / 2]
     };
-    let (early, late) = (median(&times[20..40]), median(&times[180..]));
-    println!("flush at 30 saves {early:?}, at 190 saves {late:?}");
-    assert!(late > early * 2, "no longer as found: a flush should not grow with history ({early:?} then {late:?})");
+    let (early, late) = (median(&times[20..40]), median(&times[380..]));
+    println!("flush at 30 saves {early:?}, at 390 saves {late:?}");
+    assert!(late < early * 7 / 2, "a flush grows with history too fast again: {early:?} then {late:?}");
 }
