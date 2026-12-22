@@ -185,6 +185,33 @@ class App(unittest.TestCase):
         self.assertEqual(writers, ["caches", "caches-android", "caches-linux", "stop"])
 
 
+class Advisory(unittest.TestCase):
+    """Jobs with continue-on-error fail without failing their run; GitHub's
+    job data does not say which, so queue.py lists them (ADVISORY) and the
+    merge queue never takes a pull request out for one"""
+
+    def constant(self, path, name):
+        import ast
+        for node in ast.parse((GITHUB / path).read_text()).body:
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == name:
+                return ast.literal_eval(node.value)
+        raise AssertionError(f"{path} has no {name}")
+
+    def test_the_queue_knows_every_job_level_continue_on_error(self):
+        found = {}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for job, lines in jobs(path.read_text()).items():
+                if re.search(r"^    continue-on-error:\s*(true|\$\{\{)", lines, re.M):
+                    found.setdefault(path.name, []).append(job)
+        listed = self.constant("queue.py", "ADVISORY")
+        self.assertEqual({k: sorted(v) for k, v in found.items()}, {k: sorted(v) for k, v in listed.items()})
+
+    def test_no_advisory_job_is_in_a_release_floor_workflow(self):
+        floor = {p.rsplit("/", 1)[-1] for p in self.constant("release/gate.py", "FLOOR")}
+        self.assertFalse(floor & set(self.constant("queue.py", "ADVISORY")),
+                         "the release gates count every failed job of the floor's runs")
+
+
 class Macs(unittest.TestCase):
     """The Macs are scarce (docs/design/ci.md): main asks for none on a tree
     the queue proved, and the daily run refreshes them"""
