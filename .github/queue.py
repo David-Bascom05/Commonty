@@ -25,6 +25,15 @@ BASE = os.environ.get("QUEUE_BASE", "main")
 # built and tested once the one in front merged or was taken out
 DEPTH = int(os.environ.get("QUEUE_DEPTH", "1"))
 POLL = int(os.environ.get("QUEUE_POLL", "90"))
+# a job GitHub never gave a machine (no runner, no step run: "not acquired by
+# Runner ... capacity constraints") is no result: its run's failed jobs are
+# asked for again, the n-th time NO_MACHINE_WAIT * n seconds after the last
+# attempt ended, at most NO_MACHINE_TRIES attempts in all. At once: GitHub
+# itself waits 15 minutes before it gives up on a job, and a gap only loses
+# our place in line (2026-12-22: of 20 jobs asked for again, 5 of 5 asked
+# within 2.3 minutes got a machine, 10 of 15 asked 4 to 33 minutes later)
+NO_MACHINE_WAIT = int(os.environ.get("QUEUE_NO_MACHINE_WAIT", "0"))
+NO_MACHINE_TRIES = int(os.environ.get("QUEUE_NO_MACHINE_TRIES", "6"))
 # a job lives six hours at most; the driver hands over to a new run before
 HOURS = float(os.environ.get("QUEUE_HOURS", "5.5"))
 # pushes and merges: a token that may change workflow files, when there is
@@ -199,6 +208,11 @@ def branches():
     return res
 
 
+def parse_time(s):
+    from datetime import datetime
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
 def run_url(run):
     return run.get("html_url") or f"{SERVER}/{REPO}/actions/runs/{run['id']}"
 
@@ -334,7 +348,21 @@ class Queue:
                 and (r.get("display_title") or "").endswith(f"queue/base {base}")
                 and (r.get("repository") or {}).get("id") == (r.get("head_repository") or {}).get("id"))
 
-    # pass, fail (with the run that failed) or pending, for one combination
+    # The jobs of a run's latest attempt that GitHub never gave a machine,
+    # when they are its only failures (with the gate job, which only reports
+    # them); None when any job that got a runner failed, was cancelled or
+    # timed out: that is a result, never asked for again
+    def no_machine(self, r, wf):
+        attempt = r.get("run_attempt") or 1
+        jobs = api(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{attempt}/jobs?per_page=100")["jobs"]
+        bad = [j for j in jobs if j.get("conclusion") not in ("success", "skipped", "neutral")]
+        unstarted = [j for j in bad if not j.get("runner_name") and not any(s.get("started_at") for s in j.get("steps") or [])
+                     and j.get("conclusion") in ("cancelled", "failure")]
+        rest = [j for j in bad if j not in unstarted and j.get("name") != GATES[wf]]
+        return [j["name"] for j in unstarted] if unstarted and not rest else None
+
+    # pass, fail (with the run that failed), nomachine or pending, for one
+    # combination
     def result(self, sha, n):
         if sha in self.final:
             return self.final[sha]
@@ -349,17 +377,44 @@ class Queue:
             ok = [by_id[i] for i in ids.get(wf, ()) if i in by_id and self.genuine(by_id[i], wf, sha, n, base)]
             if ok:
                 latest[wf] = max(ok, key=lambda r: r["id"])
+        # a failure that ran decides; a job GitHub never gave a machine is
+        # asked for again, at once, and after NO_MACHINE_TRIES attempts the
+        # pull request goes out saying so
+        lost = {}
         for wf, r in latest.items():
             if r["status"] == "completed" and r["conclusion"] not in ("success", "cancelled"):
-                self.final[sha] = ("fail", f"{wf} {r['conclusion']}: {run_url(r)}")
+                jobs = self.no_machine(r, wf)
+                if jobs is None:
+                    self.final[sha] = ("fail", f"{wf} {r['conclusion']}: {run_url(r)}")
+                    return self.final[sha]
+                lost[wf] = jobs
+        for wf, jobs in lost.items():
+            r = latest[wf]
+            attempt = r.get("run_attempt") or 1
+            if attempt >= NO_MACHINE_TRIES:
+                self.final[sha] = ("nomachine", f"{wf}: GitHub gave no machine to {', '.join(jobs)} in "
+                                                f"{attempt} attempts: {run_url(r)}")
                 return self.final[sha]
+        for wf, jobs in lost.items():
+            r = latest[wf]
+            attempt = r.get("run_attempt") or 1
+            due = NO_MACHINE_WAIT * attempt
+            ended = r.get("updated_at") or ""
+            if self.write and ended and time.time() - parse_time(ended) >= due:
+                log(f"{wf} {run_url(r)} attempt {attempt}: GitHub gave no machine to {', '.join(jobs)}; "
+                    f"its failed jobs asked for again (attempt {attempt + 1} of at most {NO_MACHINE_TRIES})")
+                api(f"repos/{REPO}/actions/runs/{r['id']}/rerun-failed-jobs", "POST")
+            else:
+                log(f"{wf} {run_url(r)} attempt {attempt}: GitHub gave no machine to {', '.join(jobs)}; "
+                    f"asked for again {due} s after it ended")
+        waiting = bool(lost)
         # never asked for, gone, or cancelled (a newer dispatch by someone
         # else on the branch): asked for again; a cancel is not a result
         missing = [wf for wf in GATES if wf not in latest or latest[wf]["conclusion"] == "cancelled"]
         lost = [wf for wf in missing if time.time() - self.dispatched.get((sha, wf), 0) > 600]
         if lost and self.write:
             self.record(sha, n, lost)
-        if missing or any(r["status"] != "completed" for r in latest.values()):
+        if waiting or missing or any(r["status"] != "completed" for r in latest.values()):
             return ("pending", None)
         for wf, gate in GATES.items():
             r = latest[wf]
@@ -477,6 +532,12 @@ class Queue:
             state, detail = self.result(q, p.number)
             log(f"#{p.number} queue/{p.number} {q[:12]}: {state} {detail or ''}")
             if state == "pending":
+                break
+            if state == "nomachine":
+                self.eject(p, f"GitHub had no machine for some of its jobs, so it was not tested in full: {detail}\n\n"
+                              f"This is GitHub's capacity, not a failure of this pull request: no job that got a machine has "
+                              f"failed so far. Queue it again (tested commit {q}).")
+                failed = True
                 break
             if state == "fail":
                 # every combination before it passed: this pull request broke it

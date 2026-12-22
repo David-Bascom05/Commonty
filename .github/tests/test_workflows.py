@@ -35,8 +35,9 @@ class Workflows(unittest.TestCase):
         vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
         self.assertIn("runs-on: ubuntu-24.04", vm)
         self.assertIn("fail-fast: false", vm)
-        # a bounded share of the account's runners, so other runs are not starved
-        self.assertIn("max-parallel: 3", vm)
+        # a bounded share of the account's twenty jobs, so the queue's other
+        # workflows and main's are not starved
+        self.assertIn("max-parallel: 10", vm)
         self.assertIn("max-parallel: 1", jobs((WORKFLOWS / "vm.yml").read_text())["vm-windows"])
         self.assertRegex(vm, r"\n    timeout-minutes: (\d+|\$\{\{ .* \d+ \|\| \d+ \}\})\n")
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.checks) }}", vm)
@@ -67,7 +68,7 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
         # the same machine, KVM and steps as the gating job
-        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n      # .*|\n      max-parallel: .*|\n        check: .*", "", j.split("\n", 1)[1])
+        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    needs: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n      # .*|\n      max-parallel: .*|\n        check: .*", "", "\n" + j.split("\n", 1)[1])
         # never on the queue's runs, which wait for the whole run
         self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}", js["vm-windows"])
         self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
@@ -117,6 +118,15 @@ class Workflows(unittest.TestCase):
             if name == "vm.yml":
                 self.assertIn("continue-on-error: true", jobs(text)["vm-windows"])
                 text = text.replace(jobs(text)["vm-windows"], "")
+                # main alone, on a tree the queue's own run passed, does not
+                # run the matrix again (.github/proven.py): the one place a
+                # VM test result is not this run's own
+                proven = '          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$VM" = skipped ]; then\n'
+                self.assertEqual(text.count(proven), 1)
+                self.assertIn("    if: needs.changes.outputs.proven != 'true'\n", jobs(text)["vm"])
+                self.assertIn("            proven=$(python3 .github/proven.py \"$tree\" vm vm)\n", jobs(text)["changes"])
+                self.assertIn('          if [ "$MAIN" = true ]; then\n', jobs(text)["changes"])
+                text = text.replace(proven, "")
             text = text.lower()
             for word in ["advisory", "inconclusive", "retry", "continue-on-error", "--keep-going", "skip"]:
                 self.assertNotIn(word, text, name)
@@ -127,6 +137,74 @@ class Workflows(unittest.TestCase):
             for match in re.finditer(r"\n( *)- (?:if: (.*)\n\1  )?uses: actions/cache/save@", text):
                 self.assertIn("github.ref == 'refs/heads/main'", match.group(2) or "", path.name)
             self.assertNotRegex(text, r"uses: actions/cache@", f"{path.name}: restore and save apart")
+
+
+class Macs(unittest.TestCase):
+    """The Macs are scarce (docs/design/ci.md): main asks for none on a tree
+    the queue proved, and the daily run refreshes them"""
+
+    def setUp(self):
+        self.text = (WORKFLOWS / "app.yml").read_text()
+        self.jobs = jobs(self.text)
+
+    def systems(self, **env):
+        import os
+        import subprocess
+        import tempfile
+        step = self.jobs["changes"]
+        body = step[step.index("      - id: bundles"):]
+        body = body[body.index("        run: |\n") + len("        run: |\n"):]
+        body = body[:body.index("\n      #")]
+        script = "\n".join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "output")
+            open(out, "w").close()
+            subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": out, **env},
+                           check=True, capture_output=True)
+            with open(out) as f:
+                return dict(line.split("=", 1) for line in f.read().split())
+
+    def test_a_proven_tree_on_main_asks_for_no_mac(self):
+        got = self.systems(ALL="true", MAIN_PROVEN="true")
+        self.assertNotIn("macos", got["bundles"] + got["platform_os"])
+        self.assertIn("windows-latest", got["platform_os"])
+        self.assertIn("linux-x86_64", got["bundles"])
+
+    def test_a_push_to_main_of_an_unproven_tree_keeps_both_macs(self):
+        # a merge the queue did not test (by hand, past it) runs its Macs on main
+        got = self.systems(ALL="true", MAIN_PROVEN="false")
+        self.assertIn('"os":"macos-latest","platform":"darwin-aarch64"', got["bundles"])
+        self.assertIn('"os":"macos-15-intel","platform":"darwin-x86_64"', got["bundles"])
+        self.assertEqual(got["platform_os"], '["windows-latest","macos-latest","macos-15-intel"]')
+
+    def test_everything_else_keeps_every_mac(self):
+        got = self.systems(ALL="true", MAIN_PROVEN="false")
+        for mac in ("macos-latest", "macos-15-intel"):
+            self.assertIn(mac, got["bundles"])
+            self.assertIn(mac, got["platform_os"])
+        got = self.systems(ALL="false", MAIN_PROVEN="false")
+        self.assertEqual(got["bundles"], '[{"os":"ubuntu-24.04","platform":"linux-x86_64"}]')
+        self.assertIn("macos-latest", got["platform_os"])
+
+    def test_only_a_push_to_main_of_a_proven_tree_skips_them(self):
+        self.assertIn("MAIN_PROVEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                      "steps.proven.outputs.platforms_proven == 'true' }}", self.text)
+
+    def test_the_daily_refresh_is_outside_the_release_window_and_waits_for_the_queue(self):
+        cron = re.search(r'schedule:\n\s+- cron: "(\d+) (\d+) \* \* \*"', self.text)
+        minute = int(cron.group(2)) * 60 + int(cron.group(1))
+        self.assertFalse(4 * 60 + 15 <= minute <= 7 * 60 + 15, "inside the 04:15 to 07:15 release window")
+        for job in ("platforms", "bundle"):
+            self.assertRegex(self.jobs[job], r"needs: \[[^\]]*mac-window")
+            self.assertIn("needs.mac-window.result != 'failure'", self.jobs[job])
+        self.assertIn('startswith("queue/")', self.jobs["mac-window"])
+
+    def test_a_failed_daily_refresh_says_so_at_once(self):
+        job = self.jobs["refresh-failed"]
+        self.assertIn("github.event_name == 'schedule'", job)
+        self.assertIn("needs.app-required.result != 'success'", job)
+        self.assertIn("issues: write", job)
+        self.assertIn("gh issue create", job)
 
 
 if __name__ == "__main__":

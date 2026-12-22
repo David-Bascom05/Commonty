@@ -390,6 +390,34 @@ fake artifact "proven-app-$(tree "$u")-test" "$id"
 [ "$(isproven "$(tree "$u")")" = true ] || fail "app.yml's own run on main does not prove its tree"
 ok "proofs from another workflow, branch, dispatcher, failed run or tree are refused"
 
+# 11b. The VM tests' and storage's proofs are as strict: only their own
+# workflow's successful run on main or the queue's own dispatch, of that tree
+for w in vm storage; do
+  git checkout -q -B "untested-$w" origin/main
+  echo "$w" > "u-$w.txt"
+  git add "u-$w.txt"
+  git commit -qm "untested $w"
+  git push -q origin "untested-$w"
+  v=$(ref "untested-$w")
+  wproven() { (cd "$tmp/driver" && python3 "$proven" "$1" "$w" "$w"); }
+  wforge() {
+    local id
+    id=$(fake run "$@")
+    fake artifact "proven-$w-$(tree "$v")-$w" "$id"
+    [ "$(wproven "$(tree "$v")")" = false ] || fail "$w proven by a forged artifact: $*"
+  }
+  wforge app.yml main push owner success "$v"
+  wforge "$w.yml" queue/98 workflow_dispatch owner success "$v"
+  wforge "$w.yml" queue/98 push github-actions[bot] success "$v"
+  wforge "$w.yml" main push owner failure "$v"
+  wforge "$w.yml" main push owner success "$(ref main)"
+  id=$(fake run "$w.yml" queue/98 workflow_dispatch github-actions[bot] success "$v")
+  fake artifact "proven-$w-$(tree "$v")-$w" "$id"
+  [ "$(wproven "$(tree "$v")")" = true ] || fail "the queue's own $w run does not prove its tree"
+done
+(cd "$tmp/driver" && python3 "$proven" "$(tree main)" x os) 2>/dev/null && fail "proven.py answered for a workflow it keeps no proofs of"
+ok "VM and storage proofs: only their own workflow's run on main or the queue's dispatch, of that tree"
+
 # 12. Main's protection reads the status: a check run GitHub files where it
 # is not seen (a superseded run's suite, #392) does not hold a merge up. If
 # GitHub counts neither, the pull request is taken out once, with what to do,
@@ -512,5 +540,101 @@ ok "no dispatch twice for one workflow and commit while a run of it is queued or
   [ "$(state 71)$(state 72)" = mergedmerged ] || fail "#71 $(state 71) #72 $(state 72)"
 )
 ok "with the default depth only the front pull request is built and tested; the next after it merged"
+
+# 17. A job GitHub never gave a machine (cancelled with no runner and no step
+# run, as "not acquired by Runner ... capacity constraints") is no result:
+# that run's failed jobs are asked for again, the same run, its other
+# workflows' runs kept; once it passes the pull request merges
+export QUEUE_NO_MACHINE_WAIT=0 QUEUE_NO_MACHINE_TRIES=3
+reruns() { get log | jq -r '[.[] | select(startswith("rerun"))] | length'; }
+pr 80 eighty t80.txt
+fake set no_machine '{"app.yml": 1}'
+fake label 80 queue
+q
+d=$(dispatches)
+r0=$(reruns)
+fake ci
+q
+[ "$(labels 80)" = queue ] || fail "#80 taken out for a job GitHub gave no machine: $(labels 80)"
+[ "$(reruns)" = $((r0 + 1)) ] || fail "the app run's failed jobs not asked for again: $(( $(reruns) - r0 ))"
+[ "$(dispatches)" = "$d" ] || fail "a workflow dispatched again instead of the run's failed jobs"
+grep -q 'GitHub gave no machine to platforms (macos-latest); its failed jobs asked for again (attempt 2 of at most 3)' "$tmp/driver.log" || fail "the retry not logged"
+fake ci
+q
+[ "$(state 80)" = merged ] || fail "#80 not merged after its run's second attempt passed: $(state 80) $(labels 80)"
+ok "a job GitHub gave no machine: the same run's failed jobs asked for again, then merged"
+
+# 18. No machine attempt after attempt: after QUEUE_NO_MACHINE_TRIES the pull
+# request goes out, saying GitHub had no machine, not that it failed
+pr 81 eightyone t81.txt
+fake set no_machine '{"os.yml": 9}'
+fake label 81 queue
+q
+for _ in 1 2 3 4; do fake ci; q; done
+[ "$(labels 81)" = queue-failed ] && [ "$(state 81)" = open ] || fail "#81: $(state 81) $(labels 81)"
+comments 81 | grep -q 'GitHub had no machine for some of its jobs' || fail "#81's comment does not say GitHub had no machine"
+comments 81 | grep -q 'not a failure of this pull request' || fail "#81 told it failed"
+comments 81 | grep -q 'in 3 attempts' || fail "#81's comment does not say how many attempts"
+fake set no_machine '{}'
+ok "no machine three attempts running: taken out, told it was GitHub's capacity"
+
+# 19. A job that got a machine and was cancelled or failed is a result, even
+# beside one GitHub gave no machine: never asked for again
+pr 82 eightytwo t82.txt
+fake set no_machine '{"proofs.yml": 1}'
+fake set cut_short '["proofs.yml"]'
+fake label 82 queue
+q
+r0=$(reruns)
+fake ci
+q
+[ "$(reruns)" = "$r0" ] || fail "a run with a job cut short asked for again"
+[ "$(labels 82)" = queue-failed ] || fail "#82 not taken out for a job that ran and was cancelled: $(labels 82)"
+comments 82 | grep -q 'proofs.yml failure' || fail "#82's comment does not name the failure"
+fake set cut_short '[]'
+fake set no_machine '{}'
+ok "a job that ran and was cut short fails the pull request, never retried"
+
+# 20. The attempt that counts is the queue's own: a run someone else asked
+# for again counts for nothing, and the gate read is the newest attempt's
+pr 83 eightythree t83.txt
+fake set no_machine '{"deps.yml": 1}'
+fake label 83 queue
+q
+fake ci
+deps_run=$(get runs | jq --arg s "$(ref queue/83)" '[.[] | select(.head_sha == $s and (.path | endswith("deps.yml")))] | max_by(.id) | .id')
+fake set token_actor '"David"'
+gh api -X POST "repos/owner/repo/actions/runs/$deps_run/rerun-failed-jobs" >/dev/null
+fake set token_actor '"github-actions[bot]"'
+fake ci
+d=$(dispatches)
+q
+[ "$(state 83)" = open ] || fail "#83 merged on an attempt someone else asked for"
+[ "$(dispatches)" -gt "$d" ] || fail "deps.yml not asked for again after a rerun by someone else"
+fake ci
+q
+[ "$(state 83)" = merged ] || fail "#83 not merged on the queue's own run: $(state 83) $(labels 83)"
+ok "a rerun by someone else counts for nothing; the queue's own attempt decides"
+
+# 21. By default a job GitHub gave no machine is asked for again on the very
+# next pass, no gap, and the pull request goes out only after six attempts
+unset QUEUE_NO_MACHINE_WAIT QUEUE_NO_MACHINE_TRIES
+pr 84 eightyfour t84.txt
+fake set no_machine '{"deps.yml": 9}'
+fake label 84 queue
+q
+r0=$(reruns)
+fake ci
+q
+[ "$(reruns)" = $((r0 + 1)) ] || fail "the failed jobs not asked for again on the next pass: $(( $(reruns) - r0 ))"
+for _ in 1 2 3 4; do fake ci; q; done
+[ "$(labels 84)" = queue ] || fail "#84 taken out before its sixth attempt: $(labels 84)"
+fake ci
+q
+[ "$(labels 84)" = queue-failed ] || fail "#84 not taken out after six attempts: $(labels 84)"
+comments 84 | grep -q 'in 6 attempts' || fail "#84's comment does not say six attempts"
+comments 84 | grep -q "GitHub's capacity" || fail "#84's comment does not say it was GitHub's capacity"
+fake set no_machine '{}'
+ok "no machine: asked for again at once, out after six attempts, told it was GitHub's capacity"
 
 echo "$pass passed"
