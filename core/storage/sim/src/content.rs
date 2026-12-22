@@ -1,7 +1,7 @@
 //! A file's content is an id and a length. In fast mode its "bytes" are the
 //! sixteen bytes that say so; in real mode they are that many bytes made
 //! from the id.
-use crate::rng::Rng;
+use commonty_sim::Rng;
 use commonty_storage_core::order::Hash;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

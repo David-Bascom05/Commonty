@@ -2397,6 +2397,7 @@ dependencies = [
  "blake3",
  "commonty-accounts-core",
  "commonty-drive",
+ "commonty-sim",
  "commonty-storage",
  "commonty-storage-core",
  "tempfile",

@@ -1,15 +1,13 @@
 # commonty-storage-sim: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub const OPS_PER_YEAR: u64
-crate: pub fn run_many(seeds: std::ops::Range<u64>, cfg: &Config, each: impl Fn(u64, Outcome) + Sync)
 crate: pub fn run_seed(seed: u64, cfg: &Config) -> Outcome
 crate: pub mod content
 crate: pub mod real
 crate: pub mod remote
-crate: pub mod rng
 crate: pub mod script
 crate: pub mod shared
-crate: pub mod shrink
 crate: pub mod world
+crate: pub type Outcome = commonty_sim::Outcome<Kind>
 crate: pub use script::
 crate: pub use world::
 crate::content: #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)] pub struct Content
@@ -60,11 +58,6 @@ crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
 crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>
 crate::remote: pub trait Files :: fn set_time(&mut self, now: u64)
 crate::remote: pub trait Files :: fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore))
-crate::rng: #[derive(Clone, Debug)] pub struct Rng(pub u64)
-crate::rng: impl Rng
-crate::rng: impl Rng :: pub fn below(&mut self, n: u64) -> u64
-crate::rng: impl Rng :: pub fn chance(&mut self, per_thousand: u64) -> bool
-crate::rng: impl Rng :: pub fn next_u64(&mut self) -> u64
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub boxes: bool
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults :: pub clocks: bool
@@ -128,26 +121,10 @@ crate::shared: pub struct Call<'a> :: pub own: RefCell<&'a mut dyn Files>
 crate::shared: pub struct Call<'a> :: pub removed: RefCell<Vec<(String, Content)>>
 crate::shared: pub struct Call<'a> :: pub space: RefCell<&'a mut SpaceFiles>
 crate::shared: pub struct Call<'a> :: pub trouble: RefCell<&'a mut Trouble>
-crate::shrink: pub fn shrink(script: &Script, cfg: &Config) -> Option<(Script, Outcome)>
-crate::shrink: pub fn story(script: &Script, outcome: &Outcome) -> String
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub box_wipes: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub calls: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub conflicts: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub crashes_mid_commit: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub cross_root: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub deleted_unseen: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub editor_saves: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub exact_checks: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub folder_renames: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub forgotten: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub lost_answers: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub midway_syncs: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub renames: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub saves_taken_after_crash: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub space_saves_dropped_by_crash: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub syncs: u64
-crate::world: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Coverage :: pub user_ops: u64
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub cfg: Config
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub real: bool
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub shape: Option<Shape>
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Differs
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Disagree
@@ -156,20 +133,11 @@ crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Refu
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Retention
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Stuck
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Unseen
-crate::world: #[derive(Clone, Debug)] pub struct Outcome
-crate::world: #[derive(Clone, Debug)] pub struct Outcome :: pub coverage: Coverage
-crate::world: #[derive(Clone, Debug)] pub struct Outcome :: pub failure: Option<Failure>
-crate::world: #[derive(Clone, Debug)] pub struct Outcome :: pub files: Vec<(Spot, u64)>
-crate::world: #[derive(Clone, Debug)] pub struct Outcome :: pub seconds: u64
-crate::world: #[derive(Clone, Debug)] pub struct Outcome :: pub story: Vec<String>
-crate::world: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Failure
-crate::world: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Failure :: pub at: usize
-crate::world: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Failure :: pub detail: String
-crate::world: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Failure :: pub kind: Kind
-crate::world: impl Coverage
-crate::world: impl Coverage :: pub fn add(&mut self, o: &Coverage)
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub devices: u8
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub dirs: u32
+crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub names: u32
 crate::world: impl Kind
 crate::world: impl Kind :: pub fn is_loss(self) -> bool
-crate::world: impl World
-crate::world: pub fn run(script: &Script, cfg: &Config, tell: bool) -> Outcome
-crate::world: pub fn run_on(script: &Script, cfg: &Config, make: impl FnMut(u64) -> Box<dyn Files>, tell: bool) -> Outcome
+crate::world: impl Model for Storage
+crate::world: impl<'r> World<'r>

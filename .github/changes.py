@@ -75,7 +75,7 @@ APP = closure(["commonty-app-core", "commonty-app-keystore", "commonty-app-authn
 ANDROID = closure(["commonty-app-keystore", "commonty-app-core", "commonty-app-authn", "commonty-app"])
 # the crates storage.yml tests
 STORAGE = closure(["commonty-storage-core", "commonty-storage", "commonty-storage-net", "commonty-network", "commonty-transport",
-                   "commonty-storage-sim"])
+                   "commonty-storage-sim", "commonty-sim"])
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
 EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control",
              "core/updates/core", "core/ci/core"]

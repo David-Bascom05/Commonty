@@ -1,7 +1,7 @@
 //! A run is a script of steps made from a seed. Each step names what it acts
 //! on by a number taken modulo what is there when it runs, so a script with
 //! steps cut out still runs: that is what shrinking relies on.
-use crate::rng::Rng;
+use commonty_sim::Rng;
 
 /// Which faults a run may have. Each seed turns on its own mix (swarm)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

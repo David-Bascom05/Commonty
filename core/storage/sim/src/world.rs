@@ -5,8 +5,10 @@
 //! The model is each device's folder as its person sees it, and the set of
 //! contents saved and not yet replaced or removed by someone who saw them.
 use crate::content::Content;
+use commonty_sim::{Fail, Model, Run};
 use crate::remote::{Faulty, Files, Replica, Trouble};
-use crate::script::{Config, Script, Step, Trouble as T};
+use crate::real::Real;
+use crate::script::{self, Config, Step, Trouble as T};
 use crate::shared::{Call, SpaceFiles, RECORD, THING};
 use commonty_accounts_core::access::Rung;
 use commonty_drive::names::System;
@@ -49,55 +51,50 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failure {
-    pub kind: Kind,
-    pub at: usize,
-    pub detail: String,
+/// The device, box and folder counts a run has
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape {
+    pub devices: u8,
+    pub names: u32,
+    pub dirs: u32,
 }
 
-/// How often rare things really happened
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Coverage {
-    pub user_ops: u64,
-    pub calls: u64,
-    pub renames: u64,
-    pub folder_renames: u64,
-    pub cross_root: u64,
-    pub editor_saves: u64,
-    pub conflicts: u64,
-    pub lost_answers: u64,
-    pub crashes_mid_commit: u64,
-    pub saves_taken_after_crash: u64,
-    /// the app keeps no staged save of a space over a crash
-    pub space_saves_dropped_by_crash: u64,
-    /// a space's deletion that removed a content its program had not seen
-    pub deleted_unseen: u64,
-    pub syncs: u64,
-    pub midway_syncs: u64,
-    pub box_wipes: u64,
-    pub forgotten: u64,
-    pub exact_checks: u64,
+/// The file-storage rules as a simulator of commonty-sim: scripts from
+/// seeds under `cfg`, each device's own files in the index alone or, with
+/// `real`, in the real client
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Storage {
+    pub cfg: Config,
+    /// for a script written by hand: else the seed's own
+    pub shape: Option<Shape>,
+    pub real: bool,
 }
 
-impl Coverage {
-    pub fn add(&mut self, o: &Coverage) {
-        macro_rules! sum {
-            ($($f:ident)*) => { $(self.$f += o.$f;)* };
-        }
-        sum!(user_ops calls renames folder_renames cross_root editor_saves conflicts lost_answers crashes_mid_commit saves_taken_after_crash space_saves_dropped_by_crash deleted_unseen syncs midway_syncs box_wipes forgotten exact_checks);
+impl Model for Storage {
+    type Step = Step;
+    type Kind = Kind;
+
+    fn script(&self, seed: u64) -> Vec<Step> {
+        script::generate(seed, &self.cfg).steps
     }
-}
 
-#[derive(Clone, Debug)]
-pub struct Outcome {
-    pub failure: Option<Failure>,
-    pub coverage: Coverage,
-    pub story: Vec<String>,
-    /// simulated seconds the run spanned
-    pub seconds: u64,
-    /// the files at the end, for comparing runs
-    pub files: Vec<(Spot, u64)>,
+    fn run(&self, seed: u64, steps: &[Step], run: &mut Run) -> Result<(), Fail<Kind>> {
+        let shape = self.shape.unwrap_or_else(|| {
+            let s = script::generate(seed, &Config { steps: 0, ..self.cfg });
+            Shape { devices: s.devices, names: s.names, dirs: s.dirs }
+        });
+        let real = self.real;
+        let make = |d| -> Box<dyn Files> { if real { Box::new(Real::new()) } else { Box::new(Replica::new(d)) } };
+        let mut w = World::new(shape, make, run);
+        let result = w.all(steps);
+        let spanned = (w.now - T0) * 1000;
+        w.run.spanned(spanned);
+        match result {
+            // looking for lost files only: the rest is passed over
+            Err(f) if self.cfg.only_loss && !f.kind.is_loss() => Ok(()),
+            r => r,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -130,7 +127,8 @@ struct Boxed {
     deaf: u32,
 }
 
-struct World {
+struct World<'r> {
+    run: &'r mut Run,
     now: u64,
     devices: Vec<Device>,
     space: SpaceFiles,
@@ -140,10 +138,6 @@ struct World {
     stage_seq: u64,
     content_seq: u64,
     live: BTreeSet<Content>,
-    cov: Coverage,
-    story: Vec<String>,
-    tell: bool,
-    at: usize,
     names: u32,
     dirs: u32,
 }
@@ -184,9 +178,9 @@ fn pick<T: Clone>(all: impl Iterator<Item = T> + Clone, n: u32) -> Option<T> {
     (len > 0).then(|| all.clone().nth(n as usize % len)).flatten()
 }
 
-impl World {
-    fn new(script: &Script, mut make: impl FnMut(u64) -> Box<dyn Files>, tell: bool) -> World {
-        let devices = (0..script.devices)
+impl<'r> World<'r> {
+    fn new(shape: Shape, mut make: impl FnMut(u64) -> Box<dyn Files>, run: &'r mut Run) -> World<'r> {
+        let devices = (0..shape.devices)
             .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new() })
             .collect();
         let mut w = World {
@@ -199,24 +193,14 @@ impl World {
             stage_seq: 0,
             content_seq: 0,
             live: BTreeSet::new(),
-            cov: Coverage::default(),
-            story: Vec::new(),
-            tell,
-            at: 0,
-            names: script.names,
-            dirs: script.dirs,
+            run,
+            names: shape.names,
+            dirs: shape.dirs,
         };
         for d in 0..w.devices.len() {
             w.read(d);
         }
         w
-    }
-
-    fn say(&mut self, f: impl FnOnce() -> String) {
-        if self.tell {
-            let s = f();
-            self.story.push(s);
-        }
     }
 
     // the tree rebuilt from what the device holds
@@ -277,21 +261,21 @@ impl World {
     }
 
     fn sync(&mut self, d: usize) {
-        self.cov.syncs += 1;
+        self.run.count("syncs");
         let midway = !self.devices[d].stage.is_empty();
-        let from = (self.at + d) % BOXES;
+        let from = (self.run.at() + d) % BOXES;
         if let Some(replica) = self.devices[d].own.replica() {
             replica.take_in(&self.boxes[from].index);
         }
         self.read_space(d);
         self.retree(d);
         if midway {
-            self.cov.midway_syncs += 1;
+            self.run.count("midway_syncs");
             self.devices[d].mixed = true;
         } else {
             self.look(d);
         }
-        self.publish(d, self.at as u64);
+        self.publish(d, self.run.at() as u64);
     }
 
     fn next_content(&mut self, pick: u32) -> Content {
@@ -323,7 +307,7 @@ impl World {
         stored == dev.view.files.get(s).map(|f| f.0)
     }
 
-    fn record(&mut self, d: usize, ev: Event) -> Result<bool, Failure> {
+    fn record(&mut self, d: usize, ev: Event) -> Result<bool, Fail<Kind>> {
         let now = self.now;
         let dev = &mut self.devices[d];
         match dev.stage.record(&dev.tree, ev.clone(), PROGRAM, now) {
@@ -334,8 +318,8 @@ impl World {
         }
     }
 
-    fn failure(&self, kind: Kind, detail: String) -> Failure {
-        Failure { kind, at: self.at, detail }
+    fn failure(&self, kind: Kind, detail: String) -> Fail<Kind> {
+        Fail { kind, detail }
     }
 
     fn stage_content(&mut self, c: Content) -> StageId {
@@ -345,7 +329,7 @@ impl World {
     }
 
     // the person's program writes `c` at `s`
-    fn write(&mut self, d: usize, s: &Spot, c: Content) -> Result<bool, Failure> {
+    fn write(&mut self, d: usize, s: &Spot, c: Content) -> Result<bool, Fail<Kind>> {
         let stage = self.stage_content(c);
         let seen = self.devices[d].view.files.get(s).copied();
         let ok = if self.current(d, s) {
@@ -373,7 +357,7 @@ impl World {
         for s in std::mem::take(&mut self.devices[d].open) {
             let now = self.now;
             self.devices[d].stage.unhold(&s, now);
-            self.say(|| format!("device {d} closes {}", show(&s)));
+            self.run.say(|| format!("device {d} closes {}", show(&s)));
         }
     }
 
@@ -426,7 +410,7 @@ impl World {
         }
     }
 
-    fn step(&mut self, step: Step) -> Result<(), Failure> {
+    fn step(&mut self, step: Step) -> Result<(), Fail<Kind>> {
         let n = self.devices.len();
         match step {
             Step::Save { dev, name, space } => {
@@ -434,8 +418,8 @@ impl World {
                 let s = self.place(d, name, space);
                 let c = self.next_content(name >> 4);
                 if self.write(d, &s, c)? {
-                    self.cov.user_ops += 1;
-                    self.say(|| format!("device {d} saves {} (content {})", show(&s), c.id));
+                    self.run.op();
+                    self.run.say(|| format!("device {d} saves {} (content {})", show(&s), c.id));
                 }
             }
             Step::EditorSave { dev, file } => {
@@ -448,9 +432,9 @@ impl World {
                 let c = self.next_content(file >> 4);
                 if self.write(d, &tmp, c)? && self.record(d, Event::Renamed { from: Target::Store(tmp.clone()), to: Target::Store(s.clone()) })? {
                     self.moved(d, &tmp, &s);
-                    self.cov.user_ops += 1;
-                    self.cov.editor_saves += 1;
-                    self.say(|| format!("device {d} saves {} through a temporary file (content {})", show(&s), c.id));
+                    self.run.op();
+                    self.run.count("editor_saves");
+                    self.run.say(|| format!("device {d} saves {} through a temporary file (content {})", show(&s), c.id));
                 }
             }
             Step::Rename { dev, file, name, space } => {
@@ -463,10 +447,10 @@ impl World {
                 if self.record(d, Event::Renamed { from: Target::Store(from.clone()), to: Target::Store(to.clone()) })? {
                     let over = self.devices[d].view.files.contains_key(&to);
                     self.moved(d, &from, &to);
-                    self.cov.user_ops += 1;
-                    self.cov.renames += 1;
-                    self.cov.cross_root += (from.root != to.root) as u64;
-                    self.say(|| format!("device {d} renames {} to {}{}", show(&from), show(&to), if over { ", over the file there" } else { "" }));
+                    self.run.op();
+                    self.run.count("renames");
+                    self.run.add("cross_root", (from.root != to.root) as u64);
+                    self.run.say(|| format!("device {d} renames {} to {}{}", show(&from), show(&to), if over { ", over the file there" } else { "" }));
                 }
             }
             Step::RenameDir { dev, dir, to } => {
@@ -484,9 +468,9 @@ impl World {
                     let view = &mut self.devices[d].view;
                     view.dirs.remove(&from);
                     view.dirs.insert(to.clone());
-                    self.cov.user_ops += 1;
-                    self.cov.folder_renames += 1;
-                    self.say(|| format!("device {d} renames the folder {} to {}", show(&from), show(&to)));
+                    self.run.op();
+                    self.run.count("folder_renames");
+                    self.run.say(|| format!("device {d} renames the folder {} to {}", show(&from), show(&to)));
                 }
             }
             Step::Delete { dev, file } => {
@@ -497,8 +481,8 @@ impl World {
                 }
                 if self.record(d, Event::Deleted { at: Target::Store(s.clone()) })? {
                     self.removed(d, &s);
-                    self.cov.user_ops += 1;
-                    self.say(|| format!("device {d} deletes {}", show(&s)));
+                    self.run.op();
+                    self.run.say(|| format!("device {d} deletes {}", show(&s)));
                 }
             }
             Step::DeleteDir { dev, dir } => {
@@ -513,8 +497,8 @@ impl World {
                         self.removed(d, &f);
                     }
                     self.devices[d].view.dirs.remove(&s);
-                    self.cov.user_ops += 1;
-                    self.say(|| format!("device {d} deletes the folder {}", show(&s)));
+                    self.run.op();
+                    self.run.say(|| format!("device {d} deletes the folder {}", show(&s)));
                 }
             }
             Step::MakeDir { dev, dir, space } => {
@@ -525,8 +509,8 @@ impl World {
                 }
                 if self.record(d, Event::Made { at: Target::Store(s.clone()) })? {
                     self.devices[d].view.dirs.insert(s.clone());
-                    self.cov.user_ops += 1;
-                    self.say(|| format!("device {d} makes the folder {}", show(&s)));
+                    self.run.op();
+                    self.run.say(|| format!("device {d} makes the folder {}", show(&s)));
                 }
             }
             Step::Settle { dev, secs } => {
@@ -538,7 +522,7 @@ impl World {
             Step::Sync { dev } => {
                 let d = dev as usize % n;
                 self.now += 1;
-                self.say(|| format!("device {d} syncs"));
+                self.run.say(|| format!("device {d} syncs"));
                 self.sync(d);
             }
             Step::Trouble { dev, what } => {
@@ -547,7 +531,7 @@ impl World {
                     T::Down(c) => Trouble::Down(c as u32),
                     T::Lost(c) => Trouble::Lost(c as u32),
                 };
-                self.say(|| match what {
+                self.run.say(|| match what {
                     T::Down(c) => format!("device {d} loses the connection after {c} more calls"),
                     T::Lost(c) => format!("device {d} will lose the answer of a call that lands ({c} calls from now)"),
                 });
@@ -560,26 +544,26 @@ impl World {
                 let b = &mut self.boxes[which as usize % BOXES];
                 if what == 0 {
                     b.index = Index::default();
-                    self.cov.box_wipes += 1;
+                    self.run.count("box_wipes");
                 } else {
                     b.deaf = what as u32 * 2;
                 }
                 for (i, index) in std::mem::take(&mut self.delayed).into_iter().rev() {
                     self.boxes[i].index = commonty_storage_core::index::merge(&self.boxes[i].index, &index);
                 }
-                self.say(|| format!("box {which} {}", if what == 0 { "is wiped" } else { "stops listening for a while" }));
+                self.run.say(|| format!("box {which} {}", if what == 0 { "is wiped" } else { "stops listening for a while" }));
             }
             Step::Skew { dev, by } => {
                 let d = dev as usize % n;
                 self.devices[d].skew = by as i64 * 10;
-                self.say(|| format!("device {d}'s clock is now off by {} seconds", by as i64 * 10));
+                self.run.say(|| format!("device {d}'s clock is now off by {} seconds", by as i64 * 10));
             }
             Step::Open { dev, file } => {
                 let d = dev as usize % n;
                 let Some(s) = self.file(d, file) else { return Ok(()) };
                 self.devices[d].stage.hold(&s);
                 self.devices[d].open.push(s.clone());
-                self.say(|| format!("device {d} opens {} for writing", show(&s)));
+                self.run.say(|| format!("device {d} opens {} for writing", show(&s)));
             }
             Step::Close { dev } => {
                 let d = dev as usize % n;
@@ -596,15 +580,17 @@ impl World {
     // one turn of the drive's worker, as the app runs it (app/tauri
     // drive/linux.rs commit): the own files' calls, then the spaces'
     fn run_batch(&mut self, d: usize, batch: &mut Batch) {
-        let World { devices, space, staged, cov, now, .. } = self;
+        let World { devices, space, staged, run, now, .. } = self;
         let dev = &mut devices[d];
         dev.own.set_time((*now as i64 + dev.skew).max(0) as u64);
         let trouble = &mut dev.trouble;
-        let lost = &mut cov.lost_answers;
+        let mut lost_answers = 0;
+        let lost = &mut lost_answers;
         dev.own.with_store(staged, &mut |s| {
             batch.run_where(&mut Faulty { inner: s, trouble, lost }, &own_only);
         });
         if batch.ops().all(own_only) {
+            run.add("lost_answers", lost_answers);
             return;
         }
         let listing = [Space {
@@ -626,7 +612,7 @@ impl World {
             space: RefCell::new(space),
             own: RefCell::new(&mut *dev.own),
             trouble: RefCell::new(&mut dev.trouble),
-            lost: RefCell::new(&mut cov.lost_answers),
+            lost: RefCell::new(&mut lost_answers),
             removed: RefCell::new(Vec::new()),
             now: *now,
         };
@@ -637,21 +623,22 @@ impl World {
         }
         for (_, c) in removed {
             if !dev.known.contains(&c) && !space.files.values().any(|x| *x == c) {
-                cov.deleted_unseen += 1;
+                run.count("deleted_unseen");
                 self.live.remove(&c);
             }
         }
+        run.add("lost_answers", lost_answers);
     }
 
-    fn commit(&mut self, d: usize) -> Result<(), Failure> {
+    fn commit(&mut self, d: usize) -> Result<(), Fail<Kind>> {
         let now = self.now;
         let dev = &mut self.devices[d];
         let mut batch = dev.stage.take(&dev.tree, now);
         if !batch.is_empty() {
-            self.cov.calls += batch.ops().count() as u64;
-            if self.tell {
+            self.run.add("calls", batch.ops().count() as u64);
+            if self.run.telling() {
                 let calls: Vec<String> = batch.ops().map(describe).collect();
-                self.say(|| format!("device {d} commits: {}", calls.join("; ")));
+                self.run.say(|| format!("device {d} commits: {}", calls.join("; ")));
             }
             self.run_batch(d, &mut batch);
         }
@@ -661,7 +648,7 @@ impl World {
             dev.stage.answer(&dev.tree, &q.program, true, now);
         }
         if let Some(why) = &report.later {
-            self.say(|| format!("device {d}: put off ({why})"));
+            self.run.say(|| format!("device {d}: put off ({why})"));
         }
         self.read_space(d);
         self.retree(d);
@@ -671,8 +658,8 @@ impl World {
             self.devices[d].view.dirs.remove(&s);
         }
         // the boxes are told now and then, as a device's flushes go
-        if self.at % 4 == 0 {
-            self.publish(d, self.at as u64);
+        if self.run.at() % 4 == 0 {
+            self.publish(d, self.run.at() as u64);
         }
         if let Some((s, why)) = report.refused.first() {
             if !self.mixed(d) {
@@ -683,7 +670,7 @@ impl World {
     }
 
     // with nothing waiting: the store against what the person did
-    fn check(&mut self, d: usize) -> Result<(), Failure> {
+    fn check(&mut self, d: usize) -> Result<(), Fail<Kind>> {
         if !self.devices[d].stage.is_empty() {
             return Ok(());
         }
@@ -718,7 +705,7 @@ impl World {
             let extra = rows.iter().find(|(s, r)| !dev.view.files.contains_key(s) && r.iter().any(|x| !x.1 && !was_conflict(s, x.0)));
             wrong = extra.map(|(s, r)| format!("the store has {} (content {}), which the folder no longer showed", show(s), r[0].0.id));
         }
-        self.cov.exact_checks += (!self.mixed(d)) as u64;
+        self.run.add("exact_checks", (!self.mixed(d)) as u64);
         match wrong {
             // a space's file another member changed is not ours to compare
             Some(w) => Err(self.failure(Kind::Differs, w)),
@@ -731,15 +718,15 @@ impl World {
 
     // the program ends partway through a commit; what it had sealed as
     // staged saves (the own files' only) is taken in at the next start
-    fn crash(&mut self, d: usize, calls: u32) -> Result<(), Failure> {
+    fn crash(&mut self, d: usize, calls: u32) -> Result<(), Fail<Kind>> {
         let keep: Vec<(Spot, StageId, Option<VersionId>)> = self.devices[d].stage.staged_files().into_iter().filter(|(s, _, _)| !litter(s.name(), false)).collect();
         let now = self.now;
         let dev = &mut self.devices[d];
         let mut batch = dev.stage.take(&dev.tree, now);
-        self.cov.crashes_mid_commit += (!batch.is_empty()) as u64;
+        self.run.add("crashes_mid_commit", (!batch.is_empty()) as u64);
         self.devices[d].trouble = Trouble::Down(calls);
         self.run_batch(d, &mut batch);
-        self.say(|| format!("device {d} stops {calls} calls into a commit, and starts again"));
+        self.run.say(|| format!("device {d} stops {calls} calls into a commit, and starts again"));
         self.devices[d].trouble = Trouble::None;
         self.devices[d].stage = Stage::new();
         self.devices[d].open.clear();
@@ -748,7 +735,7 @@ impl World {
             let World { devices, staged, .. } = self;
             match s.root {
                 Root::Own => {
-                    self.cov.saves_taken_after_crash += 1;
+                    self.run.count("saves_taken_after_crash");
                     devices[d].own.with_store(staged, &mut |store| {
                         // a name the store takes no save under keeps its staged file
                         let _ = store.put_on(&s, id, base);
@@ -756,18 +743,18 @@ impl World {
                 }
                 Root::Space(_) => {
                     if !self.space.files.values().any(|x| *x == c) {
-                        self.cov.space_saves_dropped_by_crash += 1;
+                        self.run.count("space_saves_dropped_by_crash");
                         self.live.remove(&c);
                     }
                 }
             }
         }
-        self.publish(d, self.at as u64);
+        self.publish(d, self.run.at() as u64);
         self.read(d);
         Ok(())
     }
 
-    fn thin(&mut self, d: usize) -> Result<(), Failure> {
+    fn thin(&mut self, d: usize) -> Result<(), Fail<Kind>> {
         let now = self.now;
         let Some(replica) = self.devices[d].own.replica() else { return Ok(()) };
         let listed = |r: &Replica| r.rows().map(|(n, v, _)| (n, v.id)).collect::<Vec<_>>();
@@ -786,7 +773,7 @@ impl World {
         if gone.is_empty() {
             return Ok(());
         }
-        self.cov.forgotten += gone.len() as u64;
+        self.run.add("forgotten", gone.len() as u64);
         replica.forget(&gone);
         let after = listed(replica);
         if before != after {
@@ -795,12 +782,24 @@ impl World {
         Ok(())
     }
 
+    fn all(&mut self, steps: &[Step]) -> Result<(), Fail<Kind>> {
+        for (i, step) in steps.iter().enumerate() {
+            self.run.step(i);
+            self.step(*step)?;
+        }
+        self.run.step(steps.len());
+        let files = self.finish()?;
+        self.run.add("conflict_copies", files.iter().filter(|x| x.0.path.contains(" (conflict")).count() as u64);
+        self.run.say(|| format!("at the end: {}", files.iter().map(|(s, c)| format!("{}={c}", show(s))).collect::<Vec<_>>().join(", ")));
+        Ok(())
+    }
+
     // faults stop: everything waiting commits, everyone syncs, and all must hold
-    fn finish(&mut self) -> Result<Vec<(Spot, u64)>, Failure> {
+    fn finish(&mut self) -> Result<Vec<(Spot, u64)>, Fail<Kind>> {
         for b in &mut self.boxes {
             b.deaf = 0;
         }
-        self.say(|| "the faults stop".into());
+        self.run.say(|| "the faults stop".into());
         for d in 0..self.devices.len() {
             self.devices[d].trouble = Trouble::None;
             self.close(d);
@@ -896,44 +895,4 @@ fn describe(op: &Op) -> String {
         Op::Delete { at, folder, .. } => format!("delete {}{}", if *folder { "folder " } else { "" }, show(at)),
         Op::Restore { at, .. } => format!("restore {}", show(at)),
     }
-}
-
-/// `script` run over indexes alone (fast)
-pub fn run(script: &Script, cfg: &Config, tell: bool) -> Outcome {
-    run_on(script, cfg, |d| Box::new(Replica::new(d)), tell)
-}
-
-/// `script` run with each device's own files kept by `make`
-pub fn run_on(script: &Script, cfg: &Config, make: impl FnMut(u64) -> Box<dyn Files>, tell: bool) -> Outcome {
-    let mut w = World::new(script, make, tell);
-    let mut result = Ok(Vec::new());
-    for (i, step) in script.steps.iter().enumerate() {
-        w.at = i;
-        match w.step(*step) {
-            Ok(()) => {}
-            // looking for lost files only: the run goes on past the rest
-            Err(f) if cfg.only_loss && !f.kind.is_loss() => break,
-            Err(f) => {
-                result = Err(f);
-                break;
-            }
-        }
-    }
-    if result.is_ok() {
-        w.at = script.steps.len();
-        result = w.finish();
-        if cfg.only_loss && result.as_ref().is_err_and(|f| !f.kind.is_loss()) {
-            result = Ok(Vec::new());
-        }
-    }
-    w.cov.conflicts += result.as_ref().map_or(0, |f| f.iter().filter(|x| x.0.path.contains(" (conflict")).count() as u64);
-    let (failure, files) = match result {
-        Ok(files) => (None, files),
-        Err(f) => (Some(f), Vec::new()),
-    };
-    if let Some(f) = &failure {
-        let s = format!("FAILS ({:?}): {}", f.kind, f.detail);
-        w.say(|| s);
-    }
-    Outcome { failure, coverage: w.cov, story: w.story, seconds: w.now - T0, files }
 }

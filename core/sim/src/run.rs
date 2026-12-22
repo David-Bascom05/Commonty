@@ -127,9 +127,12 @@ pub fn shrink_steps<S: Clone>(mut steps: Vec<S>, fails: impl Fn(&[S]) -> bool) -
     steps
 }
 
+/// A shrunk script and its run, told
+pub type Shrunk<M> = (Vec<<M as Model>::Step>, Outcome<<M as Model>::Kind>);
+
 /// The shortest script found that still fails the same way, told; None if the
 /// seed passes
-pub fn shrink<M: Model>(m: &M, seed: u64) -> Option<(Vec<M::Step>, Outcome<M::Kind>)> {
+pub fn shrink<M: Model>(m: &M, seed: u64) -> Option<Shrunk<M>> {
     let steps = m.script(seed);
     let kind = run_script(m, seed, &steps, false).kind()?;
     let steps = shrink_steps(steps, |s| run_script(m, seed, s, false).kind() == Some(kind));

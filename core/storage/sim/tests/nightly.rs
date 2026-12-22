@@ -1,7 +1,8 @@
 //! The long run: new seeds for SIM_MINUTES, all cores. Counts every kind of
 //! failure; fails, with the smallest story and its seed, on one that must
 //! not happen (the gate's list, docs/design/storage-sim.md).
-use commonty_storage_sim::{run_many, script, shrink, Config, Faults, Kind, OPS_PER_YEAR};
+use commonty_sim::{run_many, shrink, story};
+use commonty_storage_sim::{Config, Faults, Kind, Storage, OPS_PER_YEAR};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -25,13 +26,14 @@ fn nightly() {
     let mut seen = BTreeMap::new();
     while std::time::Instant::now() < end {
         for (name, cfg, never) in cases {
+            let model = Storage { cfg, ..Default::default() };
             let tally = Mutex::new((0u64, BTreeMap::new(), None::<u64>));
-            run_many(next..next + 5000, &cfg, |seed, o| {
+            run_many(&model, next..next + 5000, |seed, o| {
                 let mut t = tally.lock().unwrap_or_else(|e| e.into_inner());
-                t.0 += o.coverage.user_ops;
-                if let Some(f) = o.failure {
-                    *t.1.entry(format!("{name}: {:?}", f.kind)).or_insert(0u64) += 1;
-                    if never(f.kind) && t.2.is_none_or(|s| seed < s) {
+                t.0 += o.ops;
+                if let Some(kind) = o.kind() {
+                    *t.1.entry(format!("{name}: {kind:?}")).or_insert(0u64) += 1;
+                    if never(kind) && t.2.is_none_or(|s| seed < s) {
                         t.2 = Some(seed);
                     }
                 }
@@ -42,8 +44,8 @@ fn nightly() {
                 *seen.entry(k).or_insert(0) += v;
             }
             if let Some(seed) = bad {
-                let (s, o) = shrink::shrink(&script::generate(seed, &cfg), &cfg).expect("it failed once");
-                panic!("{name}: SIM_SEED={seed}\n{}", shrink::story(&s, &o));
+                let (steps, o) = shrink(&model, seed).expect("it failed once");
+                panic!("{name}: SIM_SEED={seed}\n{}", story(seed, &steps, &o));
             }
         }
         next += 5000;

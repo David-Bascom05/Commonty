@@ -9054,6 +9054,10 @@ rec {
             packageId = "commonty-drive";
           }
           {
+            name = "commonty-sim";
+            packageId = "commonty-sim";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }

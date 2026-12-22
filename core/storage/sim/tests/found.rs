@@ -4,8 +4,9 @@
 //! a release has. Each test says the failure still shows; when a fix lands
 //! it fails, and becomes the test that the story passes.
 use commonty_storage_sim::script::Trouble::{Down, Lost};
-use commonty_storage_sim::script::{Script, Step, Step::*};
-use commonty_storage_sim::{run, Config, Kind};
+use commonty_sim::run_script;
+use commonty_storage_sim::script::{Step, Step::*};
+use commonty_storage_sim::{Kind, Shape, Storage};
 
 const DOWN: bool = false;
 const SPACE: bool = true;
@@ -21,9 +22,9 @@ fn settle(secs: u8) -> Step {
 }
 
 fn still(kind: Kind, seed: u64, devices: u8, names: u32, dirs: u32, steps: Vec<Step>) {
-    let o = run(&Script { seed, devices, names, dirs, steps }, &Config::default(), true);
-    let got = o.failure.as_ref().map(|f| f.kind);
-    assert_eq!(got, Some(kind), "no longer as found: make this a passing test\n{}", o.story.join("\n"));
+    let model = Storage { shape: Some(Shape { devices, names, dirs }), ..Default::default() };
+    let o = run_script(&model, seed, &steps, true);
+    assert_eq!(o.kind(), Some(kind), "no longer as found: make this a passing test\n{}", o.story.join("\n"));
 }
 
 #[test]

@@ -8,7 +8,7 @@ mod time;
 
 pub use disk::{Disk, Full};
 pub use net::{Net, Replica};
-pub use run::{gate_seeds, measure, run_many, run_script, run_seed, shrink, shrink_steps, story, Coverage, Fail, Model, Outcome, Run, Speed};
+pub use run::{gate_seeds, measure, run_many, run_script, run_seed, shrink, shrink_steps, story, Coverage, Fail, Model, Outcome, Run, Shrunk, Speed};
 pub use time::{Clock, Schedule, Time};
 
 /// splitmix64: the same stream on every machine

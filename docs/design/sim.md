@@ -61,7 +61,8 @@ pub fn run_script<M: Model>(m: &M, seed: u64, steps: &[M::Step], tell: bool) -> 
 /// Steps taken out while `fails` still holds, for a script of any shape
 pub fn shrink_steps<S: Clone>(steps: Vec<S>, fails: impl Fn(&[S]) -> bool) -> Vec<S>;
 /// The shortest script found that still fails the same way, or None if the seed passes
-pub fn shrink<M: Model>(m: &M, seed: u64) -> Option<(Vec<M::Step>, Outcome<M::Kind>)>;
+pub type Shrunk<M> = (Vec<<M as Model>::Step>, Outcome<<M as Model>::Kind>);
+pub fn shrink<M: Model>(m: &M, seed: u64) -> Option<Shrunk<M>>;
 pub fn story<S, K>(seed: u64, steps: &[S], outcome: &Outcome<K>) -> String;
 /// One thread a core
 pub fn run_many<M: Model>(m: &M, seeds: Range<u64>, each: impl Fn(u64, Outcome<M::Kind>) + Sync);

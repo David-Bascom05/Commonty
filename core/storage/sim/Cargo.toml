@@ -11,6 +11,7 @@ publish = false
 commonty-storage-core = { path = "../core" }
 commonty-storage = { path = "../store" }
 commonty-drive = { path = "../../drive" }
+commonty-sim = { path = "../../sim" }
 commonty-accounts-core = { path = "../../accounts/core" }
 blake3 = "1"
 tempfile = "3"

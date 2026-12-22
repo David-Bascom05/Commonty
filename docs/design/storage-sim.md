@@ -5,6 +5,11 @@ TigerBeetle's VOPR. One seed makes one script of steps; a script runs the same
 way every time on every machine; a failing script is cut down to a short one and
 told as a story with its seed. It lives in `core/storage/sim`.
 
+Randomness, shrinking, run reports, seeds on every core and speed come from
+`core/sim` (`sim.md`), which knows nothing of files; this crate is its
+`Storage` model. Its boxes and faults are still its own, not yet `core/sim`'s
+`Disk` and `Net`: they act on storage calls, not on bytes.
+
 ## Threats it is for
 
 A change that loses, hides, misplaces or silently replaces a person's file:

@@ -77,7 +77,7 @@ crate::run: pub fn measure<M: Model>(m: &M, seeds: Range<u64>) -> Speed
 crate::run: pub fn run_many<M: Model>(m: &M, seeds: Range<u64>, each: impl Fn(u64, Outcome<M::Kind>) + Sync)
 crate::run: pub fn run_script<M: Model>(m: &M, seed: u64, steps: &[M::Step], tell: bool) -> Outcome<M::Kind>
 crate::run: pub fn run_seed<M: Model>(m: &M, seed: u64, tell: bool) -> Outcome<M::Kind>
-crate::run: pub fn shrink<M: Model>(m: &M, seed: u64) -> Option<(Vec<M::Step>, Outcome<M::Kind>)>
+crate::run: pub fn shrink<M: Model>(m: &M, seed: u64) -> Option<Shrunk<M>>
 crate::run: pub fn shrink_steps<S: Clone>(mut steps: Vec<S>, fails: impl Fn(&[S]) -> bool) -> Vec<S>
 crate::run: pub fn story<S, K>(seed: u64, steps: &[S], outcome: &Outcome<K>) -> String
 crate::run: pub trait Model: Sync
@@ -86,6 +86,7 @@ crate::run: pub trait Model: Sync :: fn script(&self, seed: u64) -> Vec<Self::St
 crate::run: pub trait Model: Sync :: type Kind: Copy + Eq + Debug + Send
 crate::run: pub trait Model: Sync :: type Step: Clone + Debug + Send
 crate::run: pub type Coverage = BTreeMap<&'static str, u64>
+crate::run: pub type Shrunk<M> = (Vec<<M as Model>::Step>, Outcome<<M as Model>::Kind>)
 crate::time: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Clock
 crate::time: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Clock :: pub drift_ppm: i32
 crate::time: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Clock :: pub offset_ms: i64
