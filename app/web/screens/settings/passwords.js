@@ -9,7 +9,7 @@ import { el, icon } from "../../kit/dom.js";
 import "../../kit/codebox.js";
 import "../../kit/pin.js";
 import { popup } from "../../kit/popup.js";
-import { invoke, fail, toast } from "../../app.js";
+import { invoke, fail, toast, take } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
 
 const ask = (action) => invoke("passwords", { action });
@@ -96,6 +96,9 @@ export function passwordsTab() {
       const apps = el("c-row", { icon: "laptop", title: "Bitwarden apps", meta: s.running ? (n ? `${n} signed in` : "None signed in") : s.problem ?? "Stopped", action: "Open" });
       apps.onaction = () => { page = "apps"; draw(last); };
       list.push(apps);
+      const imp = el("c-row", { icon: "upload", title: "Import and export", meta: "From Chrome, Firefox, Bitwarden, 1Password, KeePass and others", action: "Open" });
+      imp.onaction = () => { page = "import"; draw(last); };
+      list.push(imp);
       if (s.open) {
         const close = el("c-row", { icon: "lock", title: "Open now", action: "Close" });
         close.onaction = () => act({ do: "close" }, "Closed");
@@ -136,14 +139,95 @@ export function passwordsTab() {
     parts.push(section("This device", rows(remove)));
     return parts;
   };
+  // Import and export (passwords.md, Import): the file is read here, shown as what
+  // it would add, and written only on the member's go-ahead
+  const base64 = (buf) => {
+    const b = new Uint8Array(buf);
+    let out = "";
+    for (let i = 0; i < b.length; i += 0x8000) out += String.fromCharCode(...b.subarray(i, i + 0x8000));
+    return btoa(out);
+  };
+  const importPage = (s) => {
+    const back = el("button", { type: "button", className: "back-link", onclick: () => { page = "main"; draw(last); } }, icon("back"), "Passwords");
+    if (!s.open) {
+      return [back, section("Import and export", el("div", { className: "empty", text: "Open Passwords first: its page asks for your PIN." }))];
+    }
+    const file = el("input", { type: "file", id: "import-file", accept: ".csv,.json,.zip,.1pux,.kdbx,.txt" });
+    const pass = el("c-field", { id: "import-password", label: "Password of the file (KeePass or a protected export)", type: "password" });
+    const into = el("c-field", { id: "import-folder", label: "Put everything in this folder (optional)", placeholder: "From Chrome" });
+    const result = el("div", { className: "import-result" });
+    const columns = el("div", { className: "import-columns", hidden: true });
+    let bytes = null;
+    const run = async (mapping) => {
+      result.replaceChildren();
+      const f = file.files?.[0];
+      if (!f) { fail("Choose a file first"); return; }
+      bytes = base64(await f.arrayBuffer());
+      try {
+        show(await ask({ do: "importPreview", file: bytes, password: take("import-password") || null, mapping: mapping ?? null }));
+      } catch (e) {
+        if (String(e).includes("choose the columns") && /\.(csv|txt)$/i.test(f.name)) chooseColumns(await f.text());
+        else fail(e);
+      }
+    };
+    const chooseColumns = (text) => {
+      const header = text.split(/\r?\n/, 1)[0].split(",").map((h) => h.replace(/^"|"$/g, ""));
+      const kinds = [["name", "Name"], ["url", "Website"], ["username", "Username"], ["password", "Password"], ["notes", "Notes"], ["totp", "One-time code"], ["folder", "Folder"]];
+      const picks = kinds.map(([k, label]) => {
+        const sel = el("select", { ariaLabel: label }, el("option", { value: "", text: "—" }), ...header.map((h, i) => el("option", { value: String(i), text: h || `Column ${i + 1}` })));
+        return [k, sel, el("label", { className: "pick" }, el("span", { text: label }), sel)];
+      });
+      columns.hidden = false;
+      columns.replaceChildren(el("p", { className: "meta", text: "No column looked like a password. Say which is which:" }), ...picks.map((p) => p[2]),
+        el("c-button", { label: "Show what would be added", onclick: () => {
+          const mapping = {};
+          for (const [k, sel] of picks) if (sel.value !== "") mapping[k] = Number(sel.value);
+          run(mapping);
+        } }));
+    };
+    const show = (p) => {
+      columns.hidden = true;
+      const bits = [`${p.count} to add`, p.duplicates ? `${p.duplicates} already here` : null, p.logins ? `${p.logins} logins` : null, p.notes ? `${p.notes} notes` : null, p.cards ? `${p.cards} cards` : null, p.identities ? `${p.identities} identities` : null, p.passkeys ? `${p.passkeys} passkeys` : null, p.files ? `${p.files} attachments` : null].filter(Boolean);
+      const parts = [el("c-row", { icon: "check", title: p.format, meta: bits.join(" · ") })];
+      if (p.names.length) parts.push(el("p", { className: "meta", text: p.names.join(", ") + (p.count > p.names.length ? ", …" : "") }));
+      if (p.folders.length) parts.push(el("p", { className: "meta", text: `Folders: ${p.folders.join(", ")}` }));
+      if (p.skippedCount) parts.push(el("details", {}, el("summary", { text: `${p.skippedCount} could not be read` }), el("ul", {}, ...p.skipped.map((t) => el("li", { text: t })))));
+      parts.push(el("c-button", { label: p.count ? `Add ${p.count} items` : "Nothing to add", disabled: !p.count, onclick: async () => {
+        try {
+          const r = await ask({ do: "importRun", token: p.token, into: into.value || null });
+          result.replaceChildren(el("c-row", { icon: "check", title: `Added ${r.added} items`, meta: r.failedCount ? `${r.failedCount} could not be added` : r.files ? `${r.files} attachments` : "" }));
+          toast(`Added ${r.added} items`);
+        } catch (e) { fail(e); }
+      } }));
+      result.replaceChildren(...parts);
+    };
+    const exportPass = el("c-field", { id: "export-password", label: "Protect the file with a password (8 or more characters, optional)", type: "password" });
+    const download = (r) => {
+      const url = URL.createObjectURL(new Blob([r.text], { type: "application/json" }));
+      const a = el("a", { href: url, download: "commonty-passwords.json" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    };
+    const save = async () => {
+      try { await ask({ do: "export", password: take("export-password") || null }).then(download); }
+      catch (e) { fail(e); }
+    };
+    return [back,
+      section("Import", el("div", { className: "rows-form" }, file, pass, into, el("c-button", { label: "Show what would be added", onclick: () => run(null) }), columns, result),
+        el("p", { className: "meta", text: "Nothing is written until you say so. Items already here are skipped. Files up to 50 MB." })),
+      section("Export", el("div", { className: "rows-form" }, exportPass, el("c-button", { label: "Export as JSON", variant: "secondary", onclick: save })),
+        el("p", { className: "meta", text: "Bitwarden's format. Without a password the file holds your passwords in the clear: keep it somewhere safe and delete it after." }))];
+  };
   const draw = (s) => {
     last = s;
     if (!s.supported) {
       body.replaceChildren(el("div", { className: "empty", text: "Not on this system yet" }));
       return;
     }
-    if (page === "apps" && !(s.on && s.setUp)) page = "main";
-    body.replaceChildren(...(page === "apps" ? apps(s) : main(s)));
+    if (page !== "main" && !(s.on && s.setUp)) page = "main";
+    body.replaceChildren(...(page === "apps" ? apps(s) : page === "import" ? importPage(s) : main(s)));
   };
   ask({ do: "status" }).then(draw).catch((e) => {
     body.replaceChildren(el("div", { className: "empty", text: "Passwords could not be read" }));

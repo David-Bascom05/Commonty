@@ -613,8 +613,13 @@ Two ways in, both writing ordinary records:
   AES-256 and ChaCha20, the inner stream, attachments, and passkeys in
   KeePassXC's `KPEX_PASSKEY_*` fields), generic CSV with column mapping.
   The `.kdbx` crypto uses the crates already in the tree (argon2, aes,
-  chacha20, hmac, sha2, flate2); its XML is read by a small reader of our
-  own, or a library David approves first. The old Commonty system's
+  chacha20, hmac, sha2, flate2); its XML is read with quick-xml (approved
+  for Pages; no entity beyond the five built in is ever resolved, and a
+  document type is refused). Salsa20 (KDBX 3.1's inner stream) and the zip
+  reader are written here, over flate2, to add no library: the first is
+  tested against ECRYPT's vector, the second refuses a zip whose entries are
+  not the size it declares. Read against files KeePassXC 2.7.6 (KDBX 3.1) and
+  pykeepass (KDBX 4, with passkeys, attachments and a recycle bin) wrote. The old Commonty system's
   Vaultwarden: export from any Bitwarden app there as JSON and import it
   here, organisations' items included, each going to a folder the member
   picks.

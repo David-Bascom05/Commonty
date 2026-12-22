@@ -3678,7 +3678,7 @@ rec {
           "xchacha" = [ "cipher" ];
           "zeroize" = [ "dep:zeroize" ];
         };
-        resolvedDefaultFeatures = [ "cipher" "legacy" "rng" "zeroize" ];
+        resolvedDefaultFeatures = [ "cipher" "default" "legacy" "rng" "zeroize" ];
       };
       "chacha20 0.9.1" = rec {
         crateName = "chacha20";
@@ -7165,8 +7165,16 @@ rec {
             features = [ "alloc" "block-padding" ];
           }
           {
+            name = "chacha20";
+            packageId = "chacha20 0.10.2";
+          }
+          {
             name = "commonty-loopback";
             packageId = "commonty-loopback";
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
           }
           {
             name = "getrandom";
@@ -7185,6 +7193,10 @@ rec {
           {
             name = "hmac";
             packageId = "hmac 0.13.0";
+          }
+          {
+            name = "quick-xml";
+            packageId = "quick-xml";
           }
           {
             name = "rsa";
