@@ -911,8 +911,7 @@ impl<'r> World<'r> {
             return Err(self.failure(Kind::Disagree, format!("device 0 lists {:?}, device {d} {:?}", all[0], all[d])));
         }
         if let Some(c) = self.live.iter().copied().find(|c| !listed.contains(c)) {
-            let hash = c.hash();
-            let kept = self.devices.iter_mut().any(|d| d.own.replica().is_some_and(|r| r.index.versions.iter().any(|v| v.content == hash)));
+            let kept = self.devices.iter().any(|d| d.own.holds(c));
             return Err(if kept {
                 self.failure(Kind::Unseen, format!("content {} is in history only: it was replaced by someone who never saw it", c.id))
             } else {

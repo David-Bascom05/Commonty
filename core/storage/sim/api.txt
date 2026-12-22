@@ -23,6 +23,7 @@ crate::real: impl Default for Real
 crate::real: impl Files for Real
 crate::real: impl Real
 crate::real: impl Real :: pub fn new() -> Real
+crate::real: impl<S: DriveStore> DriveStore for Kept<'_, S>
 crate::real: pub struct Real
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: Down(u32)
@@ -54,6 +55,7 @@ crate::remote: pub trait Files
 crate::remote: pub trait Files :: fn content(&self, version: VersionId) -> Option<Content>
 crate::remote: pub trait Files :: fn files(&self) -> Vec<(String, Content, bool)>
 crate::remote: pub trait Files :: fn generation(&self) -> u64
+crate::remote: pub trait Files :: fn holds(&self, content: Content) -> bool
 crate::remote: pub trait Files :: fn listing(&self) -> Listing
 crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
 crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>

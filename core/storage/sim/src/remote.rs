@@ -185,6 +185,8 @@ pub trait Files {
     fn files(&self) -> Vec<(String, Content, bool)>;
     fn read(&self, path: &str) -> Option<Content>;
     fn set_time(&mut self, now: u64);
+    /// Whether any version, current or past, holds this content
+    fn holds(&self, content: Content) -> bool;
     /// Raised whenever what is stored may have changed: what was read at
     /// the same number still holds
     fn generation(&self) -> u64;
@@ -210,6 +212,10 @@ impl Files for Replica {
     }
     fn set_time(&mut self, now: u64) {
         self.now = now;
+    }
+    fn holds(&self, content: Content) -> bool {
+        let hash = content.hash();
+        self.index.versions.iter().any(|v| v.content == hash)
     }
     fn generation(&self) -> u64 {
         self.gen
