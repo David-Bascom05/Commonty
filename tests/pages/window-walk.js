@@ -59,6 +59,8 @@ srv.listen(0, async () => {
   await pg.click('.dbmodes >> text=Calendar'); await pg.waitForSelector('.calgrid');
   if (!(await pg.locator('.calrow:has-text("Tiles")').count())) { console.log('FAIL calendar'); process.exitCode = 1; }
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages-calendar.png' });
+  await pg.click('.dbmodes >> text=Timeline'); await pg.waitForSelector('.tlbar');
+  if (!(await pg.locator('.tlbar:has-text("Tiles")').count())) { console.log('FAIL timeline'); process.exitCode = 1; }
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'a' }); }); await pg.waitForSelector('.blk');
   await pg.click('text=Comments'); await pg.waitForSelector('.cthread');
   if (!(await pg.locator('.cthread:has-text("Looks good")').count())) { console.log('FAIL comments'); process.exitCode = 1; }

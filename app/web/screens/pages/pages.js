@@ -125,13 +125,14 @@ async function databaseView(page, spaces) {
     const board = state.mode === "board" ? boardView(page, d, state, draw)
       : state.mode === "list" ? listView(page, d, draw)
         : state.mode === "gallery" ? galleryView(page, d, draw)
-          : state.mode === "calendar" ? calendarView(page, d, state, draw) : null;
+          : state.mode === "calendar" ? calendarView(page, d, state, draw)
+            : state.mode === "timeline" ? timelineView(page, d, draw) : null;
     holder.replaceChildren(
       el("div", { className: "dbbar" },
         el("span", { className: "dbmodes", role: "group", ariaLabel: "View" },
-          ...[["table", "Table"], ["board", "Board"], ["list", "List"], ["gallery", "Gallery"], ["calendar", "Calendar"]].map(([m, t]) => el("button", { type: "button", className: "plain-btn", ariaPressed: String(state.mode === m),
-            title: m === "board" && !selects.length ? "Add a Select column to group a board by" : m === "calendar" && !d.columns.some((c) => c.type === "date") ? "Add a Date column to place rows on a calendar" : t,
-            disabled: (m === "board" && !selects.length) || (m === "calendar" && !d.columns.some((c) => c.type === "date")),
+          ...[["table", "Table"], ["board", "Board"], ["list", "List"], ["gallery", "Gallery"], ["calendar", "Calendar"], ["timeline", "Timeline"]].map(([m, t]) => el("button", { type: "button", className: "plain-btn", ariaPressed: String(state.mode === m),
+            title: m === "board" && !selects.length ? "Add a Select column to group a board by" : (m === "calendar" || m === "timeline") && !d.columns.some((c) => c.type === "date") ? "Add a Date column to place rows in time" : t,
+            disabled: (m === "board" && !selects.length) || ((m === "calendar" || m === "timeline") && !d.columns.some((c) => c.type === "date")),
             onclick: () => { state.mode = m; draw(); } }, t))),
         el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows", value: state.find,
           oninput: (e) => { state.find = e.target.value; clearTimeout(state.t); state.t = setTimeout(draw, 200); } }),
@@ -199,6 +200,32 @@ function calendarView(page, d, state, redraw) {
             redraw();
           } }),
         ...on(day).map((r) => el("button", { type: "button", className: "calrow", text: r.cells.name || "Untitled", onclick: () => openRow(page, d, r, redraw) }))))));
+}
+
+// the timeline: a bar a row, from its first Date column to its second (or a day)
+function timelineView(page, d, redraw) {
+  const dates = d.columns.filter((c) => c.type === "date");
+  const [from, to] = [dates[0], dates[1] ?? dates[0]];
+  const DAY = 86_400_000, PX = 32;
+  const spans = d.rows.map((r) => {
+    const a = r.cells[from.id]?.date;
+    const b = r.cells[to.id]?.date ?? a;
+    return a == null ? { r, none: true } : { r, a: Math.min(a, b ?? a), b: Math.max(a, b ?? a) };
+  });
+  const dated = spans.filter((s) => !s.none);
+  if (!dated.length) return el("div", { className: "empty", text: `Give a row a ${from.name} date to place it` });
+  const lo = Math.min(...dated.map((s) => s.a)) - 2 * DAY;
+  const hi = Math.max(...dated.map((s) => s.b)) + 3 * DAY;
+  const days = Math.min(Math.round((hi - lo) / DAY), 2000);
+  const ticks = Array.from({ length: days }, (_, i) => new Date(lo + i * DAY)).filter((t) => t.getUTCDate() === 1 || t.getTime() === lo);
+  return el("div", { className: "tl" },
+    el("div", { className: "tlhead", style: `width:${days * PX}px` },
+      ...ticks.map((t) => el("span", { className: "tltick", style: `left:${Math.round((t.getTime() - lo) / DAY) * PX}px`, text: t.toLocaleDateString(undefined, { month: "short", year: "numeric", timeZone: "UTC" }) }))),
+    ...dated.map(({ r, a, b }) => el("div", { className: "tlrow", style: `width:${days * PX}px` },
+      el("button", { type: "button", className: "tlbar", title: `${dayOf({ date: a })} to ${dayOf({ date: b })}`,
+        style: `left:${Math.round((a - lo) / DAY) * PX}px;width:${(Math.round((b - a) / DAY) + 1) * PX}px`, onclick: () => openRow(page, d, r, redraw) },
+      el("span", { text: r.cells.name || "Untitled" })))),
+    ...(spans.some((s) => s.none) ? [el("p", { className: "tlnone", text: `${spans.filter((s) => s.none).length} row(s) have no ${from.name} date and are not shown` })] : []));
 }
 
 // the board: a column for each value of the Select column, a card for each row; a card moves by its own menu
