@@ -967,6 +967,17 @@ How it works:
   name from any other workflow, branch, dispatcher, failed run or tree
   proves nothing. A pull request's own runs prove nothing either: they test
   a merge GitHub made, not a commit, and can change `app.yml`.
+- The VM tests the same way (`proven-vm-<tree>-vm`, from `vm.yml`'s own
+  successful run on main or the queue's dispatch of that very tree, written
+  by `vm-required` when every VM test passed). Main's push run of a tree the
+  queue proved runs the list and the Windows tests but not the VM matrix,
+  and its `vm-required` passes on the proof, which is what the release gate
+  reads. Only main passes on a proof (`.github/tests/test_vm_proof.py`); a
+  merge the queue did not test has none, and main runs every VM test. A
+  queue run whose change no VM test reads (`changes.py`, `vm`) proves its
+  tree only when the main it was built on was proven: its VM tests are
+  those of that main. Storage is not proven this way yet: its one job takes
+  about 20 minutes and keeps main's Rust cache current.
 - After merging, main's runs: merges by GitHub's own token start no push
   runs, so the driver dispatches the gated workflows on main once, measured
   from the main before. Their trees are proven, so app only builds its tests

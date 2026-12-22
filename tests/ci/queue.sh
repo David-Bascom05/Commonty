@@ -390,6 +390,34 @@ fake artifact "proven-app-$(tree "$u")-test" "$id"
 [ "$(isproven "$(tree "$u")")" = true ] || fail "app.yml's own run on main does not prove its tree"
 ok "proofs from another workflow, branch, dispatcher, failed run or tree are refused"
 
+# 11b. The VM tests' and storage's proofs are as strict: only their own
+# workflow's successful run on main or the queue's own dispatch, of that tree
+for w in vm storage; do
+  git checkout -q -B "untested-$w" origin/main
+  echo "$w" > "u-$w.txt"
+  git add "u-$w.txt"
+  git commit -qm "untested $w"
+  git push -q origin "untested-$w"
+  v=$(ref "untested-$w")
+  wproven() { (cd "$tmp/driver" && python3 "$proven" "$1" "$w" "$w"); }
+  wforge() {
+    local id
+    id=$(fake run "$@")
+    fake artifact "proven-$w-$(tree "$v")-$w" "$id"
+    [ "$(wproven "$(tree "$v")")" = false ] || fail "$w proven by a forged artifact: $*"
+  }
+  wforge app.yml main push owner success "$v"
+  wforge "$w.yml" queue/98 workflow_dispatch owner success "$v"
+  wforge "$w.yml" queue/98 push github-actions[bot] success "$v"
+  wforge "$w.yml" main push owner failure "$v"
+  wforge "$w.yml" main push owner success "$(ref main)"
+  id=$(fake run "$w.yml" queue/98 workflow_dispatch github-actions[bot] success "$v")
+  fake artifact "proven-$w-$(tree "$v")-$w" "$id"
+  [ "$(wproven "$(tree "$v")")" = true ] || fail "the queue's own $w run does not prove its tree"
+done
+(cd "$tmp/driver" && python3 "$proven" "$(tree main)" x os) 2>/dev/null && fail "proven.py answered for a workflow it keeps no proofs of"
+ok "VM and storage proofs: only their own workflow's run on main or the queue's dispatch, of that tree"
+
 # 12. Main's protection reads the status: a check run GitHub files where it
 # is not seen (a superseded run's suite, #392) does not hold a merge up. If
 # GitHub counts neither, the pull request is taken out once, with what to do,
