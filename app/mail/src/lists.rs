@@ -97,23 +97,27 @@ pub(crate) fn settle(c: &mut Client) -> Result<(), String> {
 /// The repair, once after the update, and again whenever the list holds
 /// fewer messages than it did (an older release wrote over one it could not
 /// read). `marker` keeps how many it held. Not on every look: a message's
-/// file can arrive before the list naming it does, and that one is new mail
-pub(crate) fn repair_when_due(c: &mut Client, marker: &Path, me: &str) {
+/// file can arrive before the list naming it does, and that one is new mail.
+/// `listed`: how many the list holds now. Whether it wrote the list
+pub(crate) fn repair_when_due(c: &mut Client, marker: &Path, me: &str, listed: usize) -> bool {
     let held: Option<usize> = std::fs::read_to_string(marker).ok().and_then(|s| s.trim().parse().ok());
-    let Ok((index, _)) = read_index(c) else { return };
-    let mut now = index.entries.len();
+    let (mut now, mut wrote) = (listed, false);
     if held.is_none_or(|held| now < held) {
         match repair(c, me) {
             Ok(done) => {
-                if done.restored > 0 {
+                wrote = done.restored > 0;
+                if wrote {
                     eprintln!("mail: {} messages put back in the list", done.restored);
                 }
                 if !done.complete {
-                    return;
+                    return wrote;
                 }
                 now += done.restored;
             }
-            Err(e) => return eprintln!("mail: the list's repair waits: {e}"),
+            Err(e) => {
+                eprintln!("mail: the list's repair waits: {e}");
+                return false;
+            }
         }
     }
     if held != Some(now) {
@@ -121,6 +125,7 @@ pub(crate) fn repair_when_due(c: &mut Client, marker: &Path, me: &str) {
             eprintln!("mail: the list's repair not noted: {e}");
         }
     }
+    wrote
 }
 
 pub(crate) struct Repair {

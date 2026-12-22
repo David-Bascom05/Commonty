@@ -222,7 +222,7 @@ fn what_cannot_be_read_is_an_error_and_is_left_as_it_is() {
     assert!(none.value.is_none(), "never saved");
     w.devices[0].put(PATH, b"half a fi").unwrap();
     assert!(merged::read::<Marks>(&w.devices[0], PATH).is_err());
-    assert!(merged::settle::<Marks>(&mut w.devices[0], PATH).is_err());
+    assert!(!merged::settle::<Marks>(&mut w.devices[0], PATH).unwrap(), "nothing to fold in, nothing written");
     assert_eq!(w.devices[0].get(PATH).unwrap(), b"half a fi");
 
     // a conflict copy that does not read stays, the readable one is used

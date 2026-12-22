@@ -100,6 +100,10 @@ pub fn write<T: Mergeable>(c: &mut Client, path: &str, read: &Merged<T>, value: 
 
 /// Conflict copies folded in, if there are any; whether it wrote
 pub fn settle<T: Mergeable>(c: &mut Client, path: &str) -> Result<bool, Error> {
+    // one version: nothing to fold in, and nothing read
+    if c.heads_of(path).len() < 2 {
+        return Ok(false);
+    }
     let r: Merged<T> = read(c, path)?;
     match &r.value {
         Some(v) if r.conflicted() => write(c, path, &r, v).map(|_| true),

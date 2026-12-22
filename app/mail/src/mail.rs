@@ -261,8 +261,10 @@ impl MailExt for Device {
         let domain = self.cfg.domain.clone();
         self.with_client_mut(|c| {
             lists::settle(c)?;
-            lists::repair_when_due(c, &marker, &format!("{me}@{domain}"));
-            let (mut index, read) = lists::read_index(c)?;
+            let (mut index, mut read) = lists::read_index(c)?;
+            if lists::repair_when_due(c, &marker, &format!("{me}@{domain}"), index.entries.len()) {
+                (index, read) = lists::read_index(c)?;
+            }
             // an unreadable filter is left alone; mail comes in unfiltered
             let filter = filter_of(c).unwrap_or_default();
             let mut taken = Vec::new();

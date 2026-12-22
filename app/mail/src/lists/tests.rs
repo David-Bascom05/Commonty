@@ -148,7 +148,7 @@ fn a_list_that_cannot_be_read_is_an_error_and_is_kept() {
     d[0].put(INDEX, b"{\"entries\":[{").unwrap();
     assert!(index_of(&d[0]).is_err());
     assert!(read_index(&d[0]).is_err());
-    assert!(settle(&mut d[0]).is_err());
+    assert!(settle(&mut d[0]).is_ok(), "one version: nothing to fold in");
     assert!(repair(&mut d[0], "ann@commonty.org").is_err());
     assert_eq!(d[0].get(INDEX).unwrap(), b"{\"entries\":[{");
     d[0].put(FILTER, b"junk").unwrap();
@@ -239,17 +239,21 @@ fn the_repair_runs_once_and_again_only_if_the_list_shrinks() {
     let (dir, mut d) = devices(1);
     let marker = dir.path().join("repaired");
     let held = |d: &[Client]| index_of(&d[0]).unwrap().entries.len();
+    let run = |d: &mut [Client]| {
+        let listed = read_index(&d[0]).unwrap().0.entries.len();
+        repair_when_due(&mut d[0], &marker, "ann@commonty.org", listed)
+    };
     take(&mut d[0], 1);
     old_release(&mut d[0], |i| i.entries.clear());
-    repair_when_due(&mut d[0], &marker, "ann@commonty.org");
+    assert!(run(&mut d));
     assert_eq!(held(&d), 1);
     // a file ahead of the list that names it is new mail, not lost mail
     let body = raw(2);
     d[0].put(&format!("mail/{:032x}.{}.eml", 2, blake3::hash(&body).to_hex()), &body).unwrap();
-    repair_when_due(&mut d[0], &marker, "ann@commonty.org");
+    assert!(!run(&mut d));
     assert_eq!(held(&d), 1);
     old_release(&mut d[0], |i| i.entries.clear());
-    repair_when_due(&mut d[0], &marker, "ann@commonty.org");
+    assert!(run(&mut d));
     assert_eq!(held(&d), 2);
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "2");
 }
