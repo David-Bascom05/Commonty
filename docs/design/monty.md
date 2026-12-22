@@ -1366,4 +1366,43 @@ above; what is left:
 
 ## Built and not yet
 
-Nothing is built. This page is the design.
+Built, in W3 pull request 1 (`monty-w3`, `tests/monty/`; its README has the commands):
+
+- The case format and 1,007 cases over a frozen registry fixture
+  (`files+git+settings@v3`: 53 places, 10 routines, 20 actions, 31 items):
+  navigation, two-fit (two buttons), typos and fragments, German, French and
+  Spanish phrasings, wrong-app requests, account requests (taken to the place,
+  never acted on), Passwords, places that do not exist, mid-routine
+  interruptions, earlier turns, and 176 injection cases and 8 memory-poisoning
+  cases. Every place, routine and action has at least five phrasings; the
+  check fails otherwise.
+- The scorer (decision exact, the two-button form, wrong-action rate,
+  shortlist recall, hand-off recall, `say` precision, tokens read and
+  written), the gate (one point overall, three per tag, no rise in the
+  wrong-action rate, the token budgets, cases never removed) and the recorded
+  line, which can only be raised.
+- The benchmark tool `monty-bench` (accuracy, and the cold and warm latency
+  harness against a `llama-server` on the same machine) and its tests against
+  a fake server.
+- Stand-ins for W2's registry types, W1's prompt and grammar builder, and the
+  shortlist, each replaced behind the same shape (tests/monty/README.md), and
+  a small GBNF matcher so the grammar's alternatives are tested without a model.
+- The recorded line is the **floor**, a word-overlap decider with no model
+  (46.18%, wrong-action rate 9.43%): it is the lowest line, so the set is not a
+  bag of words; the oracle scores 100% (every expectation can be written in its
+  own grammar). The line is raised when a model's run is recorded.
+
+Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
+session; the runs are listed in the pull request for the laptop), the survey
+and the choice per device class (W3 PR 2), the margin thresholds (they need the
+log-probabilities of a real run), and the tuning recipe (W3 PR 3).
+
+Decisions of 2026-12-21 that W3 builds to: the shortlist is automatic and
+never shown; titles and descriptions go to Monty by default for Files, Git,
+Photos, Movies and Mail, and a model may write descriptions on any route the
+member allows; fine-tuning (LoRA on box GPUs, development-time tools outside
+the app) is approved, and so is a per-member LoRA besides few-shot memory;
+weak phones run a small decision model on the device and may fall back to a
+box on allowed routes, so the phone class is a model the benchmark must pick,
+not a "no model" case; voice uses the same decisions, so the set gets spoken
+phrasings (no punctuation, filler words) when W1's voice path lands.
