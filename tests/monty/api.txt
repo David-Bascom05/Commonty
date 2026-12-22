@@ -1,8 +1,10 @@
 # commonty-decision-eval: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod api_bridge
 crate: pub mod backend
 crate: pub mod case
 crate: pub mod codes
 crate: pub mod decision
+crate: pub mod entry
 crate: pub mod floor
 crate: pub mod gate
 crate: pub mod gen
@@ -13,6 +15,8 @@ crate: pub mod registry
 crate: pub mod run
 crate: pub mod score
 crate: pub mod shortlist
+crate::api_bridge: pub fn registry(name: &str, reg: &api::Registry, space: &api::SpaceView, items: &[api::IndexItem], screens: &[(&str, api::AppState)]) -> Registry
+crate::api_bridge: pub fn state(s: &api::AppState) -> State
 crate::backend: #[derive(Clone, Debug, Default)] pub struct Reply
 crate::backend: #[derive(Clone, Debug, Default)] pub struct Reply :: pub output_tokens: usize
 crate::backend: #[derive(Clone, Debug, Default)] pub struct Reply :: pub prompt_tokens: usize
@@ -121,11 +125,44 @@ crate::decision: impl Kind
 crate::decision: impl Kind :: pub fn name(self) -> &'static str
 crate::decision: impl Kind :: pub fn parse(s: &str) -> Option<Kind>
 crate::decision: impl<'de> Deserialize<'de> for Kind
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry :: pub device_class: String
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry :: pub evaluated: Evaluated
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry :: pub id: String
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry :: pub licence: String
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry :: pub quant: String
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry :: pub source: Source
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry :: pub task: &'static str
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Entry :: pub thresholds: Thresholds
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Evaluated
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Evaluated :: pub accuracy: f64
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Evaluated :: pub cases: usize
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Evaluated :: pub recall: f64
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Evaluated :: pub wrong_action_rate: f64
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Source
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Source :: pub commit: String
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Source :: pub file: String
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Source :: pub repository: String
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Source :: pub sha256: String
+crate::entry: #[derive(Clone, Debug, Serialize, PartialEq)] pub struct Source :: pub size: u64
+crate::entry: pub const ALLOWED_LICENCES: [&str; 2]
+crate::entry: pub fn entry(i: &Inputs, th: Thresholds, line: &Line) -> Result<Entry, String>
+crate::entry: pub struct Inputs<'a>
+crate::entry: pub struct Inputs<'a> :: pub commit: &'a str
+crate::entry: pub struct Inputs<'a> :: pub device_class: &'a str
+crate::entry: pub struct Inputs<'a> :: pub file: &'a str
+crate::entry: pub struct Inputs<'a> :: pub id: &'a str
+crate::entry: pub struct Inputs<'a> :: pub licence: &'a str
+crate::entry: pub struct Inputs<'a> :: pub quant: &'a str
+crate::entry: pub struct Inputs<'a> :: pub repository: &'a str
+crate::entry: pub struct Inputs<'a> :: pub sha256: &'a str
+crate::entry: pub struct Inputs<'a> :: pub size: u64
 crate::floor: impl Decider for Floor
 crate::floor: impl Floor
 crate::floor: pub struct Floor
 crate::gate: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Limits
 crate::gate: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Limits :: pub max_dynamic_tokens: usize
+crate::gate: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Limits :: pub max_grammar_bytes: usize
 crate::gate: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Limits :: pub max_grammar_rules: usize
 crate::gate: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Limits :: pub max_output_tokens: usize
 crate::gate: #[derive(Clone, Debug, Deserialize, Serialize)] pub struct Limits :: pub min_cases: usize
