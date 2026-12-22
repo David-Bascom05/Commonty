@@ -5,7 +5,7 @@
 # deliveries to the box with the controller's permits and puts them in its
 # own space in the box's store; the box's agent takes the notice, bundles the
 # repository at the commit from the signed tips, the installed executor runs
-# it in a nested VM, and the results and the box's signed check go back
+# it in a VM beside the box, and the results and the box's signed check go back
 # through the store for the device to open.
 { inputs, self }:
 { pkgs, lib, ... }:
@@ -19,6 +19,6 @@ in
 {
   imports = [ (import ./ci-vm.nix { inherit inputs self; }) ];
   name = lib.mkForce "public-ci-vm";
-  nodes.box.environment.systemPackages = [ agent device gitBox storage ];
-  nodes.box.environment.variables.COMMONTY_GIT_BOX = lib.getExe gitBox;
+  containers.box.environment.systemPackages = [ agent device gitBox storage ];
+  containers.box.environment.variables.COMMONTY_GIT_BOX = lib.getExe gitBox;
 }

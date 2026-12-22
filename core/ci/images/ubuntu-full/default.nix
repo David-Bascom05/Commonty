@@ -9,6 +9,8 @@
 # template (plan.sh); the last one, ours, makes it a runner guest.
 { pkgs, lib, ... }:
 let
+  # Ubuntu's packages from the snapshot, or the same file from Launchpad
+  ubuntuFetch = pkgs.callPackage ../ubuntu-fetch.nix { };
   source = lib.importJSON ./source.json;
   lock = if builtins.pathExists ./lock.json then lib.importJSON ./lock.json else null;
   runnerImages = pkgs.fetchFromGitHub {
@@ -115,7 +117,7 @@ let
   fetched = f:
     let sha = builtins.elemAt f 0; url = builtins.elemAt f 2; in
     if builtins.elemAt f 3 == "oci" then ociBlob sha url
-    else pkgs.fetchurl { inherit url; sha256 = sha; name = "ubuntu-full-${builtins.substring 0 12 sha}"; };
+    else ubuntuFetch { inherit url; sha256 = sha; name = "ubuntu-full-${builtins.substring 0 12 sha}"; };
   downloads = pkgs.runCommand "ubuntu-full-downloads" {
     passAsFile = [ "links" ];
     links = lib.concatMapStrings (f: "${builtins.elemAt f 0} ${fetched f}\n") lock.fetch;
@@ -167,7 +169,7 @@ let
   # the guest reads its job through fw_cfg; Ubuntu ships that driver in
   # linux-modules-extra, for the kernel GitHub's build left in the image
   fwCfg = pkgs.runCommand "ubuntu-full-qemu-fw-cfg" { nativeBuildInputs = [ pkgs.dpkg ]; } ''
-    dpkg-deb --fsys-tarfile ${pkgs.fetchurl {
+    dpkg-deb --fsys-tarfile ${ubuntuFetch {
       url = "https://snapshot.ubuntu.com/ubuntu/20261208T000000Z/pool/main/l/linux/linux-modules-extra-${source.kernel}_6.8.0-147.147_amd64.deb";
       hash = "sha256-s/FtFrVHlkl4hLJ4ELCUIkO9xu8m2hzoIelI7OOalJI=";
     }} | tar -x --wildcards '*/qemu_fw_cfg.ko*'

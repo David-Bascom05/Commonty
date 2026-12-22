@@ -35,6 +35,10 @@ let
         override = o: args: (p.buildRustCrate.override o) (extra args);
       };
     defaultCrateOverrides = cross.defaultCrateOverrides // lib.mapAttrs (_: src: _: { inherit src; }) sources // {
+      # rusqlite builds its own SQLite (feature `bundled`, core/storage/store):
+      # nixpkgs' override would link the system one, whose mingw build
+      # (with Tcl) does not build
+      libsqlite3-sys = _: { };
       # buildRustCrate renames a dashed binary without its .exe: named
       # as rustc writes it, renamed below
       commonty-ci-executor = _: {
