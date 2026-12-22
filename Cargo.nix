@@ -5534,6 +5534,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-mail";
+            packageId = "commonty-mail";
+          }
+          {
             name = "commonty-mail-core";
             packageId = "commonty-mail-core";
           }
