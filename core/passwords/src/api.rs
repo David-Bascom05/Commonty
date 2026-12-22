@@ -231,7 +231,9 @@ impl Api {
                 if record.as_object().is_none_or(Vault::key_fields) {
                     return Err("an item never carries keys".into());
                 }
-                record.as_object_mut().map(|m| { m.remove("editable"); });
+                if let Some(m) = record.as_object_mut() {
+                    m.remove("editable");
+                }
                 match record.get("id").and_then(Value::as_str).map(str::to_string) {
                     Some(id) => changed(o.vault.update(store.as_ref(), &id, record, action["revisionDate"].as_str()))?,
                     None => changed(o.vault.create(store.as_ref(), record))?,

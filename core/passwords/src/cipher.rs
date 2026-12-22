@@ -98,9 +98,7 @@ pub fn seal(record: &Value, user: &SymKey) -> Result<Value, Error> {
     for d in ["revisionDate", "creationDate", "deletedDate"] {
         m.insert(d.into(), record.get(d).cloned().unwrap_or(Value::Null));
     }
-    for d in ["favorite"] {
-        m.entry(d).or_insert(false.into());
-    }
+    m.entry("favorite").or_insert(false.into());
     m.entry("reprompt").or_insert(0.into());
     m.entry("folderId").or_insert(Value::Null);
     m.entry("fields").or_insert(Value::Null);
