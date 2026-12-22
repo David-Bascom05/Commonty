@@ -73,6 +73,8 @@ let
       // fleet;
       facts = {
         system = "x86_64-linux";
+        # a box with the memory to store (os/services/storage/capability.nix)
+        memory = 8 * 1024 * 1024 * 1024;
         hostId = "8425e349";
         disks = {
           system = [ "/dev/disk/by-id/a" ];
@@ -92,9 +94,12 @@ let
   };
   fromEnrolled =
     area: name: more:
+    fromEnrolledFor 1200 area name more;
+  fromEnrolledFor =
+    timeout: area: name: more:
     vm area name {
       # several restarts each
-      timeout = 1200;
+      inherit timeout;
       helpers = [
         ./lib/installed.py
         ./lib/restore.py
@@ -124,6 +129,7 @@ let
   publicFiles = [
     "fleet/fleet.json"
   ]
+  ++ pkgs.lib.optional (builtins.pathExists ../fleet/accounts.json) "fleet/accounts.json"
   ++ map (f: "fleet/boxes/${f}") (builtins.attrNames (builtins.readDir ../fleet/boxes));
 in
 {
@@ -170,6 +176,21 @@ in
     else
       pkgs.writeText "public-facts" (builtins.concatStringsSep "\n" publicFiles);
 
+  # every admin key is a release key: readers of the users log check a
+  # declared account (fleet/accounts.json) against adminKeys, and only a
+  # release key may declare one (docs/design/accounts.md, Declared accounts)
+  fleet-keys =
+    let
+      fleet = builtins.fromJSON (builtins.readFile ../fleet/fleet.json);
+      id = k: builtins.concatStringsSep " " (pkgs.lib.take 2 (pkgs.lib.splitString " " k));
+      releases = map id fleet.releaseKeys;
+      stray = builtins.filter (k: !(builtins.elem (id k) releases)) fleet.adminKeys;
+    in
+    if stray != [ ] then
+      throw "fleet.json: admin keys that are no release key: ${toString stray}"
+    else
+      pkgs.writeText "fleet-keys" (builtins.concatStringsSep "\n" releases);
+
   # the box report's "only box storing": the storage Worker's signed list
   # decides (commonty-storage-box peers checks each entry); anything that
   # cannot be checked keeps the alert
@@ -199,6 +220,23 @@ in
   no-addresses = pkgs.runCommand "no-addresses" { nativeBuildInputs = [ pkgs.gnugrep pkgs.gawk pkgs.findutils ]; } ''
     bash ${./no-addresses.sh} ${self} > $out
   '';
+
+  # the merge queue's logic against a stand-in GitHub (docs/design/ci.md,
+  # Merge queue)
+  merge-queue =
+    pkgs.runCommand "merge-queue"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.git
+          pkgs.jq
+        ];
+      }
+      ''
+        bash ${./ci/queue.sh} ${../.github/queue.py} ${./ci/queue-github.py} ${../.github/proven.py} > log
+        cat log
+        mv log $out
+      '';
 
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
@@ -246,8 +284,12 @@ in
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
+    shellcheck --shell=bash ${./test-account/live.sh} ${./fixtures/test-library/make.sh}
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
+    shellcheck --shell=bash ${../workers/site/deploy.sh}
+    shellcheck --shell=bash ${../app/sign-sums.sh}
+    shellcheck --shell=bash ${./ci/queue.sh}
     touch $out
   '';
   # a box keeps members' files only once the fleet and its facts say so, and
@@ -272,6 +314,8 @@ in
     in
     assert !(storageOf { } place sealed).commonty.storage.enable;
     assert !(storageOf service { } sealed).commonty.storage.enable;
+    # a box below the storage memory floor keeps nothing (capability.nix)
+    assert !(storageOf service (place // { memory = 1024 * 1024 * 1024; }) sealed).commonty.storage.enable;
     assert !(storageOf service place null).commonty.storage.enable;
     assert !(storageOf service place other).commonty.storage.enable;
     assert on.enable && on.ownersFile == box.sops.secrets.storage-owner.path;
@@ -281,6 +325,11 @@ in
     assert on.worker == service.storageUrl && on.relay == service.storageUrl;
     assert on.workerKey == service.storageWorkerKey && on.checkers == [ service.storageWorkerKey ];
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
+    # every storage unit gives up on a thread stuck on a dead disk within
+    # seconds, so the box still shuts down (tests/storage/disks.py)
+    assert builtins.all (
+      u: builtins.elem (box.systemd.services.${u}.serviceConfig.TimeoutStopSec or "") [ "10s" "20s" ]
+    ) [ "commonty-storage" "commonty-retention" "commonty-retention-custodian" "commonty-retention-snapshots" ];
     # members an admin removed: read from the users log once the fleet names
     # its key, checked with the admin keys; nothing without it
     assert settings.users == null && settings.users_owner == null;
@@ -483,6 +532,9 @@ in
         nativeBuildInputs = [
           pkgs.openssh
           pkgs.nodejs
+          # commonty.org's app/sign-sums.sh, run for real
+          pkgs.minisign
+          pkgs.python3
         ];
       }
       ''
@@ -507,7 +559,8 @@ in
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/tauri/src repo/app/core/src repo/workers/storage
+          repo/app/tauri/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
         cp ${../workers/budget/budget.test.mjs} budget/budget.test.mjs
@@ -517,6 +570,7 @@ in
         cp ${../core/accounts/worker/src/guestbook.rs} repo/core/accounts/worker/src/guestbook.rs
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
+        cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs
         cp ${../core/accounts/worker/src/answers.rs} repo/core/accounts/worker/src/answers.rs
         cp ${../core/accounts/worker/src/mailside.rs} repo/core/accounts/worker/src/mailside.rs
         cp ${../os/base/disks/unlock/default.nix} repo/os/base/disks/unlock/default.nix
@@ -527,6 +581,10 @@ in
         cp ${../app/tauri/src/net.rs} repo/app/tauri/src/net.rs
         cp ${../app/core/src/sync.rs} repo/app/core/src/sync.rs
         cp ${../workers/storage/worker.js} repo/workers/storage/worker.js
+        cp ${../workers/alerts/worker.js} repo/workers/alerts/worker.js
+        cp ${../workers/unlock/worker.js} repo/workers/unlock/worker.js
+        cp ${../fleet/workers.json} repo/fleet/workers.json
+        cp ${../docs/internal/cloudflare-budget.md} repo/docs/internal/cloudflare-budget.md
         HOME=$TMPDIR REPO=$PWD/repo node --test budget/budget.test.mjs
         # the app's asset links, beside the file the Worker must match
         mkdir -p links/workers/assetlinks links/app/android links/app/authn/src
@@ -536,6 +594,27 @@ in
         cp ${../app/authn/src/lib.rs} links/app/authn/src/lib.rs
         cp ${../app/android/assetlinks.json} links/app/android/assetlinks.json
         HOME=$TMPDIR node --test links/workers/assetlinks/worker.test.mjs
+        # commonty.org: built from its pages, the docs and the app's fonts
+        mkdir -p site/workers/site site/docs site/app/web
+        cp -r ${../workers/site}/. site/workers/site/
+        cp -r ${../docs/guide} site/docs/guide
+        cp -r ${../docs/policies} site/docs/policies
+        cp -r ${../app/web/fonts} site/app/web/fonts
+        mkdir -p site/app/tauri
+        cp ${../app/sign-sums.sh} site/app/sign-sums.sh
+        cp ${../app/tauri/tauri.conf.json} site/app/tauri/tauri.conf.json
+        chmod -R u+w site
+        HOME=$TMPDIR REQUIRE_MINISIGN=1 node --test site/workers/site/worker.test.mjs
+        # crash reports (docs/design/app.md, Crash reports): the shape the app
+        # holds them to, never an IP address kept, gone before 90 days
+        mkdir -p crash/workers/crash crash/workers/unlock crash/app/core/src
+        cp ${../workers/crash/worker.js} crash/workers/crash/worker.js
+        cp ${../workers/crash/local.mjs} crash/workers/crash/local.mjs
+        cp ${../workers/crash/worker.test.mjs} crash/workers/crash/worker.test.mjs
+        cp ${../workers/crash/deploy.sh} crash/workers/crash/deploy.sh
+        cp ${../workers/unlock/worker.js} crash/workers/unlock/worker.js
+        cp ${../app/core/src/crash_fixture.json} crash/app/core/src/crash_fixture.json
+        HOME=$TMPDIR node --test crash/workers/crash/worker.test.mjs
         touch $out
       '';
 
@@ -721,9 +800,15 @@ in
     '';
 
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
-  storage-boxes = vm "storage" "storage" { timeout = 1200; };
+  # every subtest runs now (the liar and box removal pass): about 25 minutes on the laptop
+  storage-boxes = vm "storage" "storage" { timeout = 1800; };
+  storage-retention = vm "storage" "retention" { timeout = 900; };
   # one box with four data disks beside one with one; a disk pulled out
   storage-disks = vm "storage" "disks" { timeout = 1200; };
+  # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
+  storage-protected = vm "storage" "protected" { timeout = 1200; };
+  # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
+  storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
   transport-nat = vm "transport" "nat" { timeout = 900; };
   # a member's private network across two homes: VMs, a database standby,
@@ -799,7 +884,8 @@ in
     in if lean.build == null then pkgs.runCommand "ci-windows-lean-no-lock-yet" { } "touch $out" else lean.build;
   # GitHub's whole Windows tool set, a later option built on no box: its
   # recorder (core/ci/images/windows-full)
-  ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { }).record;
+  # lean given: callPackage would otherwise fill it with pkgs.lean, a derivation
+  ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { lean = false; }).record;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;
@@ -861,7 +947,9 @@ in
   watchdog-vm = fromEnrolled "memory" "watchdog-vm" [ ./alerts/reporting.py ];
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
-  releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];
+  # six restarts through the watchdog and the early boot: about 1,100 s on an
+  # idle laptop, so 1,200 s left no room for a loaded one
+  releases-restart = fromEnrolledFor 1800 "updates" "releases-restart" [ ./updates/releases.py ];
   # the admin's `commonty update`: outside the window, and still going back
   releases-now = fromEnrolled "updates" "releases-now" [ ./updates/releases.py ];
   # boxes taking a release in order, through the alerts service's own code

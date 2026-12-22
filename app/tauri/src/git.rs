@@ -38,13 +38,14 @@ pub(crate) fn held(device: &Device) -> u64 {
 }
 
 /// The copies brought within what is left of the recently viewed budget
-/// (Settings, cacheMb) after Photos', Movies' and the map's, least recently
+/// (Settings, cacheMb) after Photos', Movies', the map's and Games' covers, least recently
 /// used first (commonty_git::mirrors)
 pub(crate) fn trim(device: &Device) {
     let cap = device.settings().cache_mb.saturating_mul(1 << 20)
         .saturating_sub(crate::photos::recent_held(device))
         .saturating_sub(crate::movies::recent_held(device))
-        .saturating_sub(crate::map::held(device));
+        .saturating_sub(crate::map::held(device))
+        .saturating_sub(crate::games_covers::held(device));
     commonty_git::mirrors::trim(&git_dirs(device), cap);
 }
 

@@ -37,6 +37,7 @@
   "recoveryRecipient": "age1y6fydvz3g4gs8d3k5c3nms94vejpvkfzeyg2k3lxmppnr0y75s5s59rj5l",
   "sshDomain": "commonty.org",
   "alertsUrl": "https://alerts.commonty.org",
+  "crashUrl": "https://crash.commonty.org",
   "unlockUrl": "https://unlock.commonty.org",
   "releaseSources": ["https://github.com/David-Bascom05/Commonty/releases"],
   "releaseCaches": ["https://github.com/David-Bascom05/Commonty/releases", "https://cache.nixos.org"],
@@ -56,6 +57,7 @@
   "compute": {
     "pinPercent": 60,
     "alwaysOn": { "cpuMillis": 2000, "memory": 4294967296 },
+    "gamesElsewhere": 1,
     "metered": { "cpuMinutes": 172800, "memoryMibMinutes": 176947200, "atOnce": { "cpuMillis": 8000, "memory": 17179869184 } },
     "uploadCapPercent": 20,
     "sitesDomain": "commonty.org",

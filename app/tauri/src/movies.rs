@@ -81,8 +81,11 @@ impl<R: std::io::Read> std::io::Read for Counted<R> {
     }
 }
 
-// files dropped on the window, and when (lib.rs, window_event)
+// files dropped on the window, and when (lib.rs, window_event; a phone's
+// window has none)
+#[cfg(not(target_os = "android"))]
 static DROPPED: Mutex<Option<(Vec<PathBuf>, std::time::Instant)>> = Mutex::new(None);
+#[cfg(not(target_os = "android"))]
 pub(crate) fn dropped(paths: Vec<PathBuf>) {
     *DROPPED.lock().unwrap_or_else(|e| e.into_inner()) = Some((paths, std::time::Instant::now()));
 }
@@ -126,9 +129,15 @@ pub(crate) struct Store<'a>(pub(crate) &'a Device);
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, 0, u64::MAX) }
+    // a small file by Device::save_file (plain screen state into the inbox
+    // while a sync runs, anything else into the client), larger ones as the
+    // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         crate::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+        if bytes.len() <= crate::reads::SAVE_FILE_MAX {
+            return self.0.save_file(name, bytes);
+        }
+        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         crate::plans::changed(&self.0.dir, name);
@@ -140,7 +149,7 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         crate::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { crate::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
@@ -296,7 +305,7 @@ impl Device {
 
 // Movies' share of "Keep recently viewed" (one budget with Photos and the map)
 fn recent_cap(device: &Device) -> u64 {
-    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::map::held(device)).saturating_sub(crate::git::held(device))
+    device.settings().cache_mb.saturating_mul(1 << 20).saturating_sub(crate::photos::recent_held(device)).saturating_sub(crate::map::held(device)).saturating_sub(crate::git::held(device)).saturating_sub(crate::games_covers::held(device))
 }
 
 /// What Movies' recent caches hold now, every library open here.
@@ -807,6 +816,7 @@ impl Device {
 
     /// What was last dropped on the window, for Add to Movies: only paths
     /// the system's own drop gave, never ones the page names, and only once.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn movies_import_dropped(&self) -> Result<Value, String> {
         self.movies_unlocked()?;
         let paths = DROPPED.lock().unwrap_or_else(|e| e.into_inner()).take()

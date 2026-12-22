@@ -1,203 +1,370 @@
-// The walk's game servers, made up: david's Valheim running, sam's Minecraft
-// he is invited to, and a new server that comes up a moment after Start
+// The walk's game servers: the screen's own code (games.rs) on a stand-in
+// source with no network. David's Valheim server, Midgard, runs; sam's
+// Minecraft server, craft, is one he is invited to; a new one is placed at
+// once and runs once its box has its settings. Work behind the screen runs
+// at once, so every step sees the same thing.
+use crate::games::{Games, Invited, Source};
+use commonty_games_core::access::Place;
 use serde_json::{json, Value};
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+const ME: [u8; 32] = [1; 32];
+const SAM: [u8; 32] = [2; 32];
+const ANA: [u8; 32] = [3; 32];
+const HOME: [u8; 32] = [9; 32];
 
 struct Server {
-    id: String,
-    name: String,
     game: String,
-    owner: Option<String>,
-    state: &'static str,
-    started: Option<std::time::Instant>,
     settings: Value,
-    invited: Vec<Value>,
-    chips: Vec<(String, u64)>,
-    mods: Vec<Value>,
-    worlds: Vec<Value>,
+    vm: bool,
+    asleep: bool,
     console: Vec<String>,
-    auto_stop: bool,
-    memory_mib: u64,
+    mods: Vec<Value>,
+    players: Vec<String>,
 }
 
-static WORLD: Mutex<Vec<Server>> = Mutex::new(Vec::new());
-static INVITES: Mutex<u32> = Mutex::new(0);
+#[derive(Default)]
+struct World {
+    games: Vec<Value>,
+    boxes: BTreeMap<String, Server>,
+    seeded: bool,
+    invites: u32,
+    chips: Vec<Value>,
+    // the account's storage: each path's versions, oldest first
+    store: BTreeMap<String, Vec<(String, Vec<u8>)>>,
+    seq: u64,
+}
 
-fn server(id: &str, name: &str, game: &str, owner: Option<&str>, memory_mib: u64) -> Server {
+fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
     Server {
-        id: id.into(),
-        name: name.into(),
         game: game.into(),
-        owner: owner.map(String::from),
-        state: "running",
-        started: None,
-        settings: json!({ "SERVER_NAME": name, "WORLD": "Midgard" }),
-        invited: vec![json!({ "id": "g-sam", "name": "Sam", "guest": true }), json!({ "id": "ana", "name": "ana", "guest": false })],
-        chips: vec![("ana".into(), 2048)],
-        mods: vec![json!({ "name": "Jotunn", "on": true, "version": "2.20.1" })],
-        worlds: vec![json!({ "id": 3, "label": "Save 3", "when": "today 18:05" }), json!({ "id": 2, "label": "Save 2", "when": "today 17:50" })],
+        settings: json!({ "SERVER_NAME": "Midgard", "WORLD": "Midgard" }),
+        vm: true,
+        asleep: false,
         console: vec!["Game server connected".into(), "Got connection SteamID 7656".into()],
-        auto_stop: true,
-        memory_mib,
+        mods,
+        players: players.iter().map(|p| p.to_string()).collect(),
     }
 }
 
-fn seeded() -> std::sync::MutexGuard<'static, Vec<Server>> {
-    let mut w = WORLD.lock().unwrap_or_else(|e| e.into_inner());
-    if w.is_empty() {
-        w.push(server("valheim1", "Midgard", "valheim-bepinex", None, 4096));
-        w.push(server("mc-sam", "Sam's world", "minecraft", Some("sam"), 3072));
+fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
+    json!({
+        "id": id, "name": name, "game": game, "cpuMillis": 2000, "memory": memory_mib << 20, "running": true, "trashed": 0,
+        "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
+        "address": format!("{name}.david.internal"), "thing": commonty_accounts_guests::game_thing(&ME, name),
+        "chipIns": [{ "account": hex::encode(ANA), "cpuMillis": 0, "memory": 2048u64 << 20 }],
+        "chipped": { "cpuMillis": 0, "memory": 2048u64 << 20 },
+    })
+}
+
+fn world() -> std::sync::MutexGuard<'static, World> {
+    static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, chips: vec![], store: BTreeMap::new(), seq: 0 });
+    let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
+    if !w.seeded {
+        w.seeded = true;
+        w.games.push(entry("00000000000000a1", "midgard", "valheim-bepinex", 4096));
+        w.boxes.insert("midgard.david".into(), server("valheim-bepinex", &["ana"], vec![json!({ "name": "Jotunn.dll", "on": true })]));
+        let mut craft = server("minecraft", &[], vec![]);
+        craft.settings = json!({});
+        w.boxes.insert("craft.sam".into(), craft);
+        // two backups of Midgard kept in storage, and a world of a Valheim
+        // server deleted since
+        let t = crate::device::now();
+        for (id, name, at) in [("00000000000000a1", "midgard", t - 7200), ("00000000000000a1", "midgard", t - 3600), ("00000000000000b2", "oldworld", t - 86400 * 9)] {
+            let v = put(&mut w, &crate::games_worlds::world_path(id), b"PK\x05\x06walk world".to_vec());
+            let path = crate::games_worlds::index_path(id);
+            let mut i: crate::games_worlds::Index = w.store.get(&path).and_then(|l| l.last()).and_then(|(_, b)| serde_json::from_slice(b).ok()).unwrap_or_default();
+            i.name = name.into();
+            i.game = "valheim-bepinex".into();
+            let save = i.worlds.len() as u64 + 1;
+            i.worlds.push(crate::games_worlds::World { version: v, save, at, bytes: 18 });
+            let b = serde_json::to_vec(&i).unwrap_or_default();
+            put(&mut w, &path, b);
+        }
     }
     w
 }
 
-fn state(s: &Server) -> Value {
-    let st = match (s.state, s.started) {
-        ("starting", Some(t)) if t.elapsed().as_millis() > 1500 => "running",
-        (st, _) => st,
-    };
-    let (label, tone) = match st {
-        "running" => ("running", "ok"),
-        "starting" => ("starting", "working"),
-        "failed" => ("failed", "broken"),
-        "asleep" => ("asleep", "off"),
-        _ => ("stopped", "off"),
-    };
-    json!({ "state": st, "label": label, "tone": tone })
+fn put(w: &mut World, path: &str, bytes: Vec<u8>) -> String {
+    w.seq += 1;
+    let v = format!("1:{}", w.seq);
+    w.store.entry(path.to_string()).or_default().push((v.clone(), bytes));
+    v
 }
 
-fn short(s: &Server) -> Value {
-    json!({ "id": s.id, "name": s.name, "game": s.game, "owner": s.owner, "state": state(s) })
+pub struct Stand;
+
+fn shown(s: &Server) -> Value {
+    json!({ "game": { "catalogue": s.game }, "settings": s.settings, "secrets": [{ "label": "Server password", "value": "walk-only-not-a-secret" }],
+        "update_on_start": false, "auto_stop": { "enabled": true, "after_secs": 900 }, "backup_every_secs": 900 })
 }
 
-fn full(s: &Server) -> Value {
-    let mine = s.owner.is_none();
-    let total: u64 = s.chips.iter().map(|c| c.1).sum();
-    json!({
-        "id": s.id, "name": s.name, "game": s.game, "owner": s.owner, "state": state(s),
-        "address": format!("{}.{}.internal", s.id, s.owner.as_deref().unwrap_or("david")),
-        "port": if s.game == "minecraft" { 25565 } else { 2456 },
-        "settings": s.settings, "autoStop": s.auto_stop,
-        "online": if state(s)["state"] == "running" { json!(["ana"]) } else { json!([]) },
-        "invited": s.invited, "worlds": s.worlds, "mods": s.mods,
-        "needs": { "memory_mib": s.memory_mib }, "fits": total + 4096 >= s.memory_mib,
-        "chips": { "total": { "memory_mib": total }, "list": if mine { json!(s.chips.iter().map(|c| json!({ "name": c.0, "memory_mib": c.1 })).collect::<Vec<_>>()) } else { Value::Null },
-                   "mine": s.chips.iter().any(|c| c.0 == "david") },
-        "can": { "startStop": mine, "settings": mine, "console": mine, "kick": mine, "invite": mine, "mods": mine, "worlds": mine, "chipIn": true },
-    })
+impl Source for Stand {
+    fn me(&self) -> Result<(String, [u8; 32]), String> {
+        Ok(("david".into(), ME))
+    }
+
+    fn controller(&self, op: &str, p: &Value) -> Result<Value, String> {
+        let mut w = world();
+        match op {
+            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            "game-create" => {
+                let id = p["id"].as_str().unwrap_or_default();
+                let name = p["name"].as_str().unwrap_or_default();
+                let game = p["game"].as_str().unwrap_or_default();
+                let mut e = entry(id, name, game, p["memory"].as_u64().unwrap_or(0) >> 20);
+                e["chipIns"] = json!([]);
+                e["chipped"] = json!({ "cpuMillis": 0, "memory": 0 });
+                w.games.push(e.clone());
+                let mut s = server(game, &[], vec![]);
+                s.settings = json!({});
+                s.console.clear();
+                w.boxes.insert(format!("{name}.david"), s);
+                Ok(e)
+            }
+            "game-change" => {
+                let id = p["id"].as_str().unwrap_or_default();
+                let what = p["do"].as_str().unwrap_or_default();
+                let e = w.games.iter_mut().find(|g| g["id"] == id).ok_or("no game server of yours by that id")?;
+                match what {
+                    "start" | "restart" | "restore" => {
+                        e["running"] = json!(true);
+                        e["trashed"] = json!(0);
+                    }
+                    "stop" => e["running"] = json!(false),
+                    "delete" => {
+                        e["running"] = json!(false);
+                        e["trashed"] = json!(1);
+                    }
+                    _ => {}
+                }
+                let e = e.clone();
+                let node = format!("{}.david", e["name"].as_str().unwrap_or_default());
+                if let Some(s) = w.boxes.get_mut(&node) {
+                    s.vm = e["running"] == true;
+                    s.asleep = false;
+                }
+                Ok(e)
+            }
+            "game-chip-in" => {
+                let mine = json!({ "cpuMillis": p["cpuMillis"], "memory": p["memory"] });
+                w.chips.retain(|c| c["server"] != p["server"]);
+                if p["memory"].as_u64().unwrap_or(0) > 0 {
+                    w.chips.push(json!({ "server": p["server"], "name": "craft", "owner": "sam", "running": true, "mine": mine, "chipped": mine }));
+                }
+                Ok(json!({ "server": p["server"], "running": true, "stopped": false, "mine": mine, "chipped": mine }))
+            }
+            _ => Err(format!("{op}: not the walk's")),
+        }
+    }
+
+    fn ask(&self, carrier: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
+        if *carrier != HOME {
+            return Err("not the walk's box".into());
+        }
+        let mut w = world();
+        let node = ask["node"].as_str().unwrap_or_default().to_string();
+        let s = w.boxes.get_mut(&node).ok_or("no game server by that node on this box")?;
+        if let Some(v) = ask.get("box") {
+            return match v["do"].as_str() {
+                Some("configure") => {
+                    if let Some(m) = v["settings"]["settings"].as_object() {
+                        for (k, x) in m {
+                            s.settings[k] = x.clone();
+                        }
+                    }
+                    Ok(shown(s))
+                }
+                Some("settings") => Ok(shown(s)),
+                Some("backups") => Ok(json!({ "backups": [{ "save": 3, "at": 1_797_000_000, "bytes": 14, "files": 1 }] })),
+                Some("backup-get") => Ok(json!({ "save": v["save"], "offset": 0, "total": 14, "end": true, "bytes_b64": "UEsFBndhbGsgd29ybGQ=" })),
+                Some("backup-put") => Ok(json!({ "save": 9, "files": 1 })),
+                _ => Err("not something a server is asked".into()),
+            };
+        }
+        let req = &ask["req"];
+        Ok(match req["do"].as_str().unwrap_or_default() {
+            "status" if !s.vm => json!({ "vm": false, "spec": false, "status": null, "want_running": !s.asleep, "asleep": s.asleep, "game": s.game }),
+            "status" => json!({ "vm": true, "spec": true, "status": { "status": "running" }, "want_running": true, "asleep": false, "game": s.game }),
+            "players" => json!({ "players": s.players }),
+            "mods" => json!({ "mods": s.mods }),
+            "console" => {
+                let after = req["after"].as_u64().unwrap_or(0) as usize;
+                json!({ "lines": s.console.iter().enumerate().skip(after).map(|(n, l)| json!([n, l])).collect::<Vec<_>>(), "next": s.console.len() })
+            }
+            "command" => {
+                s.console.push(format!("> {}", req["line"].as_str().unwrap_or_default()));
+                json!({ "answer": "" })
+            }
+            "kick" | "ban" => {
+                let name = req["name"].as_str().unwrap_or_default();
+                s.players.retain(|p| p != name);
+                json!({ "answer": "" })
+            }
+            "mod-install" => {
+                s.mods.push(json!({ "name": req["name"], "on": true }));
+                json!({ "installed": true, "restart": true })
+            }
+            "mod-switch" => {
+                for m in s.mods.iter_mut().filter(|m| m["name"] == req["name"]) {
+                    m["on"] = req["on"].clone();
+                }
+                json!({ "restart": true })
+            }
+            "save" => json!({ "save": 4, "files": 1 }),
+            "rollback" => json!({ "before": 5, "files": 1 }),
+            "mod-remove" => {
+                s.mods.retain(|m| m["name"] != req["name"]);
+                json!({ "restart": true })
+            }
+            _ => return Err("not something a server is asked".into()),
+        })
+    }
+
+    fn invited(&self) -> Vec<Invited> {
+        vec![Invited { node: "craft.sam".into(), name: "craft".into(), owner: "sam".into(), owner_key: SAM, carrier: HOME, thing: commonty_accounts_guests::game_thing(&SAM, "craft"), place: Place::Player }]
+    }
+
+    fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
+        if thing.ends_with(":midgard") {
+            vec![("g-sam".into(), "Sam".into(), true), (hex::encode(ANA), "ana".into(), false)]
+        } else {
+            vec![(hex::encode(ME), "david".into(), false)]
+        }
+    }
+
+    fn names(&self) -> BTreeMap<String, String> {
+        [(hex::encode(ANA), "ana".to_string()), (hex::encode(SAM), "sam".to_string())].into()
+    }
+
+    fn invites(&self, _: &str) -> Option<Value> {
+        Some(json!({ "body": "{}", "by": hex::encode(SAM), "sig": "00" }))
+    }
+
+    fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn poke(&self, address: &str, _: u16) -> Result<(), String> {
+        let mut w = world();
+        let s = w.boxes.get_mut(address.trim_end_matches(".internal")).ok_or("that server is not on a network this device is on")?;
+        if s.asleep {
+            s.asleep = false;
+            s.vm = true;
+        }
+        Ok(())
+    }
+
+    fn ssh_key(&self) -> Result<String, String> {
+        Ok("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri".into())
+    }
+
+    fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
+        if url.contains("/api/cyberstorm/listing/") {
+            return Ok(json!({ "results": [
+                { "namespace": "denikson", "name": "BepInExPack_Valheim", "description": "BepInEx pack", "download_count": 9 },
+                { "namespace": "ValheimModding", "name": "Jotunn", "description": "The Valheim library", "download_count": 8 },
+            ] }).to_string().into_bytes());
+        }
+        if url.contains("/api/experimental/package/") {
+            let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+            return Ok(json!({ "namespace": "walk", "name": name, "full_name": format!("walk-{name}"), "latest": {
+                "version_number": "1.0.0", "download_url": format!("https://thunderstore.io/package/download/walk/{name}/1.0.0/"), "dependencies": [] } })
+                .to_string().into_bytes());
+        }
+        if url.starts_with("https://thunderstore.io/package/download/") {
+            return Ok(b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0".to_vec());
+        }
+        Err("the walk reaches no mod source".into())
+    }
+
+    fn dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(world().store.get(path).and_then(|l| l.last()).map(|(_, b)| b.clone()))
+    }
+
+    fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        put(&mut world(), path, bytes.to_vec());
+        Ok(())
+    }
+
+    fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String> {
+        let b = std::fs::read(file).map_err(|e| e.to_string())?;
+        Ok(put(&mut world(), path, b))
+    }
+
+    fn store_versions(&self, path: &str) -> Result<Vec<String>, String> {
+        Ok(world().store.get(path).map(|l| l.iter().rev().map(|(v, _)| v.clone()).collect()).unwrap_or_default())
+    }
+
+    fn store_piece(&self, path: &str, version: &str, offset: u64, len: usize) -> Result<(Vec<u8>, u64), String> {
+        let w = world();
+        let b = w.store.get(path).and_then(|l| l.iter().find(|(v, _)| v == version)).map(|(_, b)| b).ok_or("no such version")?;
+        let from = (offset as usize).min(b.len());
+        Ok((b[from..(from + len).min(b.len())].to_vec(), b.len() as u64))
+    }
+
+    fn store_list(&self, prefix: &str) -> Vec<String> {
+        world().store.keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+    }
+
+    fn scratch(&self) -> Result<PathBuf, String> {
+        let d = std::env::temp_dir().join(format!("commonty-walk-games-{}", std::process::id()));
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        Ok(d)
+    }
+
+    fn now(&self) -> u64 {
+        crate::device::now()
+    }
+
+    fn later(&self, f: Box<dyn FnOnce() + Send>) {
+        f();
+    }
+
+    fn sleep(&self, _: Duration) {}
+}
+
+/// The walk's covers, made here so the walk never reaches Steam: a picture
+/// for every store id, so the covers fade in over the games' name tiles.
+pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
+    let id = crate::games_covers::store_id(path).ok_or("no such cover")?;
+    let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='600' height='900'><rect width='600' height='900' fill='#{:06x}'/><text x='40' y='860' font-size='60' fill='#fff'>{id}</text></svg>", id.wrapping_mul(2654435761) & 0x7f7f7f);
+    Ok((svg.into_bytes(), "image/svg+xml", true))
+}
+
+fn games_of_walk() -> &'static Games {
+    static G: OnceLock<Games> = OnceLock::new();
+    G.get_or_init(Games::default)
+}
+
+/// The guests command as the walk's member sees it: one guest, Sam's friend
+/// Gus, on Midgard, and a made-up link for each invite
+pub fn guests(action: &Value) -> Result<Value, String> {
+    let gus = || json!([{ "id": "6775730000000000000000000000000000000000000000000000000000000000", "name": "Gus", "username": "gus", "guest": true }]);
+    match action["do"].as_str() {
+        Some("invite") => {
+            let mut w = world();
+            w.invites += 1;
+            Ok(json!({ "link": format!("https://commonty.org/guest#WALK0-{:05}", w.invites) }))
+        }
+        Some("list") | Some("revoke") => Ok(json!({ "guests": gus() })),
+        _ => Err("not a guest step".into()),
+    }
 }
 
 pub fn games(action: &Value) -> Result<Value, String> {
-    let mut w = seeded();
-    let id = action["id"].as_str().unwrap_or_default().to_string();
-    let find = |w: &mut Vec<Server>| -> Result<usize, String> { w.iter().position(|s| s.id == id).ok_or_else(|| "no such server".to_string()) };
-    match action["do"].as_str().unwrap_or_default() {
-        "servers" => Ok(json!({
-            "mine": w.iter().filter(|s| s.owner.is_none()).map(short).collect::<Vec<_>>(),
-            "invited": w.iter().filter(|s| s.owner.is_some()).map(short).collect::<Vec<_>>(),
-        })),
-        "server" => {
-            let i = find(&mut w)?;
-            Ok(full(&w[i]))
-        }
-        "create" => {
-            let game = action["game"].as_str().unwrap_or_default();
-            let name = action["settings"]["SERVER_NAME"].as_str().filter(|n| !n.is_empty()).unwrap_or(game).to_string();
-            let mut s = server(&format!("{game}{}", w.len() + 1), &name, game, None, 2048);
-            s.state = "starting";
-            s.started = Some(std::time::Instant::now());
-            s.invited.clear();
-            s.chips.clear();
-            s.mods.clear();
-            s.worlds.clear();
-            let out = short(&s);
-            w.push(s);
-            Ok(out)
-        }
-        "start" | "stop" => {
-            let i = find(&mut w)?;
-            let start = action["do"] == "start";
-            w[i].state = if start { "starting" } else { "stopped" };
-            w[i].started = start.then(std::time::Instant::now);
-            Ok(json!({}))
-        }
-        "configure" => {
-            let i = find(&mut w)?;
-            if let Some(m) = action["settings"].as_object() {
-                for (k, v) in m {
-                    w[i].settings[k] = v.clone();
-                }
-            }
-            w[i].auto_stop = action["autoStop"].as_bool().unwrap_or(true);
-            Ok(json!({}))
-        }
-        "invite" => {
-            let mut n = INVITES.lock().unwrap_or_else(|e| e.into_inner());
-            *n += 1;
-            Ok(json!({ "link": format!("https://commonty.org/join#guest-{id}-{:04}", *n) }))
-        }
-        "revoke" => {
-            let i = find(&mut w)?;
-            let who = action["who"].as_str().unwrap_or_default().to_string();
-            w[i].invited.retain(|p| p["id"] != who.as_str());
-            Ok(json!({}))
-        }
-        "chipIn" => {
-            let i = find(&mut w)?;
-            w[i].chips.push(("david".into(), action["memoryMib"].as_u64().unwrap_or(1024)));
-            Ok(json!({}))
-        }
-        "takeBack" => {
-            let i = find(&mut w)?;
-            w[i].chips.retain(|c| c.0 != "david");
-            Ok(json!({}))
-        }
-        "save" => {
-            let i = find(&mut w)?;
-            let n = w[i].worlds.len() + 1;
-            w[i].worlds.insert(0, json!({ "id": n, "label": format!("Save {n}"), "when": "just now" }));
-            Ok(json!({}))
-        }
-        "rollBack" => Ok(json!({})),
-        "console" => {
-            let i = find(&mut w)?;
-            let after = action["after"].as_u64().unwrap_or(0) as usize;
-            let lines: Vec<Value> = w[i].console.iter().enumerate().skip(after).map(|(n, l)| json!([n, l])).collect();
-            Ok(json!({ "lines": lines, "next": w[i].console.len() }))
-        }
-        "command" => {
-            let i = find(&mut w)?;
-            let line = action["line"].as_str().unwrap_or_default().to_string();
-            w[i].console.push(format!("> {line}"));
-            Ok(json!({ "answer": "" }))
-        }
-        "kick" | "ban" => Ok(json!({ "answer": "" })),
-        "modSearch" => Ok(json!([
-            { "name": "BepInExPack Valheim", "version": "5.4.2202", "project": "denikson/BepInExPack_Valheim" },
-            { "name": "ValheimPlus", "version": "0.9.13", "project": "valheimPlus/ValheimPlus" },
-        ])),
-        "modInstall" => {
-            let i = find(&mut w)?;
-            let m = &action["mod"];
-            w[i].mods.push(json!({ "name": m["name"], "on": true, "version": m["version"] }));
-            Ok(json!({ "restart": true }))
-        }
-        "modSwitch" => {
-            let i = find(&mut w)?;
-            let name = action["name"].clone();
-            for m in w[i].mods.iter_mut().filter(|m| m["name"] == name) {
-                m["on"] = action["on"].clone();
-            }
-            Ok(json!({ "restart": true }))
-        }
-        "modRemove" => {
-            let i = find(&mut w)?;
-            let name = action["name"].clone();
-            w[i].mods.retain(|m| m["name"] != name);
-            Ok(json!({}))
-        }
-        other => Err(format!("no games action {other}")),
+    let mut v = games_of_walk().handle(Arc::new(Stand), action)?;
+    if action["do"] == "server" && v["owner"].is_null() {
+        v["can"]["invite"] = json!(true);
     }
+    Ok(v)
 }
 
 #[cfg(test)]
@@ -206,13 +373,39 @@ mod tests {
 
     #[test]
     fn the_walks_servers_answer() {
+        // an invited server's game is its box's word, heard behind the first list
+        games(&json!({ "do": "servers" })).unwrap();
         let l = games(&json!({ "do": "servers" })).unwrap();
-        assert_eq!(l["mine"].as_array().unwrap().len(), 1);
-        assert_eq!(l["invited"].as_array().unwrap().len(), 1);
+        assert_eq!(l["mine"][0]["name"], "midgard");
+        assert_eq!(l["mine"][0]["state"]["state"], "running");
+        assert_eq!(l["invited"][0]["id"], "craft.sam");
+        assert_eq!(l["invited"][0]["game"], "minecraft");
+        let p = games(&json!({ "do": "server", "id": "00000000000000a1" })).unwrap();
+        assert_eq!((p["address"].as_str().unwrap(), p["port"].as_u64().unwrap()), ("midgard.david.internal", 2456));
+        assert_eq!(p["online"], json!(["ana"]));
+        assert_eq!(p["chips"]["list"][0]["name"], "ana");
+        assert!(p["secrets"].is_array(), "the owner sees the server's passwords");
+        let craft = games(&json!({ "do": "server", "id": "craft.sam" })).unwrap();
+        assert!(craft["secrets"].is_null() && craft["can"]["console"] == false && craft["can"]["chipIn"] == true);
+        // Midgard's kept worlds, and the deleted server's beside them
+        assert_eq!(p["worlds"]["kept"].as_array().unwrap().len(), 2, "{}", p["worlds"]);
+        assert_eq!(p["worlds"]["others"][0]["name"], "oldworld");
+        assert_eq!(p["backups"][0]["save"], 3);
+        // Back up now: the box's newest taken in once
+        games(&json!({ "do": "backupNow", "id": "00000000000000a1" })).unwrap();
+        let p = games(&json!({ "do": "server", "id": "00000000000000a1" })).unwrap();
+        assert_eq!(p["worlds"]["kept"].as_array().unwrap().len(), 3, "{}", p["worlds"]);
+        games(&json!({ "do": "backupNow", "id": "00000000000000a1" })).unwrap();
+        assert_eq!(games(&json!({ "do": "server", "id": "00000000000000a1" })).unwrap()["worlds"]["kept"].as_array().unwrap().len(), 3);
+        let v = p["worlds"]["others"][0]["worlds"][0]["version"].clone();
+        games(&json!({ "do": "rollBack", "id": "00000000000000a1", "version": v, "from": "00000000000000b2" })).unwrap();
+        assert_eq!(games(&json!({ "do": "server", "id": "00000000000000a1" })).unwrap()["rollFailed"], Value::Null);
         let s = games(&json!({ "do": "create", "game": "terraria", "settings": {} })).unwrap();
-        assert_eq!(s["id"], "terraria3");
-        let full = games(&json!({ "do": "server", "id": "terraria3" })).unwrap();
-        assert_eq!(full["address"], "terraria3.david.internal");
-        assert!(games(&json!({ "do": "console", "id": "valheim1", "after": 0 })).unwrap()["lines"].as_array().unwrap().len() == 2);
+        assert_eq!(s["name"], "terraria");
+        let full = games(&json!({ "do": "server", "id": s["id"] })).unwrap();
+        assert_eq!(full["state"]["state"], "running", "{full}");
+        assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), ("terraria.david.internal", 7777));
+        let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
+        assert_eq!(c["lines"].as_array().unwrap().len(), 2);
     }
 }

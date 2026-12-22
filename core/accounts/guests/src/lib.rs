@@ -24,8 +24,6 @@ pub type Key = [u8; 32];
 
 /// Seconds an invite link stays open.
 pub const INVITE_LIFE: u64 = 7 * 24 * 60 * 60;
-/// Invite links one member may have open at once.
-pub const MAX_OPEN_INVITES: usize = 20;
 pub const MAX_THING: usize = 128;
 
 /// What the rules ask of the rest of the system.
@@ -111,7 +109,6 @@ pub enum Refused {
     Expired,
     BadName,
     BadThing,
-    TooManyInvites,
     TokenInUse,
     NotInvited,
     /// the proof was not made with the link's secret for this signer
@@ -232,10 +229,6 @@ pub fn apply(s: &mut Guests, f: &dyn Facts, e: &Step) -> Result<(), Refused> {
             }
             if s.invites.iter().any(|i| &i.token == token) {
                 return Err(Refused::TokenInUse);
-            }
-            let open = s.invites.iter().filter(|i| i.by == e.signer && i.expires > e.at).count();
-            if open >= MAX_OPEN_INVITES {
-                return Err(Refused::TooManyInvites);
             }
             s.invites.push(Invite { token: *token, thing: thing.clone(), by: e.signer, expires: e.at + INVITE_LIFE });
         }

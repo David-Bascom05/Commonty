@@ -74,8 +74,8 @@ pub struct Kept {
 }
 
 /// A game's own auto-stop and backup interval, when its server sets neither.
-pub fn defaults(_game: &Game) -> (AutoStop, u64) {
-    (AutoStop::default(), BACKUP_EVERY)
+pub fn defaults(game: &Game) -> (AutoStop, u64) {
+    (game.auto_stop, game.backup_secs)
 }
 
 fn game_of<'a>(catalogue: &'a Catalogue, choice: &'a Choice) -> Result<&'a Game, String> {
@@ -218,6 +218,17 @@ mod tests {
         v.as_object_mut().unwrap().remove("backup_every_secs");
         let old: Spec = serde_json::from_value(v).unwrap();
         assert_eq!((old.auto_stop, old.backup_every_secs), (AutoStop::default(), BACKUP_EVERY));
+    }
+
+    #[test]
+    fn a_server_left_alone_takes_its_games_defaults() {
+        let c = bundled();
+        let ark = Settings { game: Choice::Catalogue("ark-survival-evolved".into()), ..mc(&[]) };
+        let k = configure(&c, None, ark, &mut rng()).unwrap();
+        assert_eq!(spec(&c, &k, 16384).unwrap().auto_stop, AutoStop { enabled: true, after_secs: 1800 });
+        assert_eq!(shown(&c, &k).unwrap()["auto_stop"]["after_secs"], 1800);
+        let k = configure(&c, None, Settings { auto_stop_after_secs: Some(600), ..k.settings }, &mut rng()).unwrap();
+        assert_eq!(spec(&c, &k, 16384).unwrap().auto_stop.after_secs, 600);
     }
 
     #[test]

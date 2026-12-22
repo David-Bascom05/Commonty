@@ -44,9 +44,14 @@ impl Trust for BoxTrust {
             if let Some(p) = self.boxes.get(key) {
                 return Some(p);
             }
+            static TRUST: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+            let permit = TRUST.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(8))).clone().try_acquire_owned().ok()?;
             let (servers, k) = (self.servers.clone(), key.0);
             // the accounts are read from the box's disks
-            let kind = tokio::task::spawn_blocking(move || servers.iter().find_map(|s| s.knows(&k)))
+            let kind = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                servers.iter().find_map(|s| s.knows(&k))
+            })
                 .await
                 .ok()
                 .flatten()?;
@@ -77,6 +82,8 @@ pub fn roster_of(boxes: &[(String, Key)]) -> HashMap<NodeKey, Peer> {
         .collect()
 }
 
+// grown as the frame comes: a buffer of the largest frame for every stream
+// held 30 MB for a request of a few bytes
 async fn read_frame(recv: &mut commonty_transport::RecvHalf) -> io::Result<Vec<u8>> {
     let mut frame = Vec::new();
     let n = (&mut *recv).take(MOST as u64 + 1).read_to_end(&mut frame).await?;
@@ -117,6 +124,21 @@ pub async fn serve_all(
     network: Option<Arc<commonty_network::Router>>,
     compute_now: Option<Other>,
     game: Option<Other>,
+) {
+    serve_all_budget(transport, server, role, feed, convert, network, compute_now, game, crate::resource::network().clone()).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn serve_all_budget(
+    transport: Arc<dyn Transport>,
+    server: Arc<dyn crate::disks::Handle>,
+    role: Option<Arc<crate::relay_check::RelayRole>>,
+    feed: Option<Arc<commonty_feed::Hub>>,
+    convert: Option<Other>,
+    network: Option<Arc<commonty_network::Router>>,
+    compute_now: Option<Other>,
+    game: Option<Other>,
+    budget: crate::resource::Budget,
 ) {
     while let Some(conn) = transport.accept().await {
         // a key let in only because a private network carries it takes that
@@ -183,21 +205,50 @@ pub async fn serve_all(
             conn.close("no such protocol");
             continue;
         }
+        let Ok(connection_permit) = budget.connections.clone().try_acquire_owned() else {
+            conn.close("storage connection budget exhausted");
+            continue;
+        };
         let server = server.clone();
+        let budget = budget.clone();
         tokio::spawn(async move {
-            while let Ok(mut s) = conn.accept().await {
-                let server = server.clone();
-                tokio::spawn(async move {
-                    let Ok(frame) = read_frame(&mut s.recv).await else {
-                        return;
-                    };
-                    let answer = tokio::task::spawn_blocking(move || server.handle(&frame))
-                        .await
-                        .unwrap_or_default();
-                    let _ = s.send.write_all(&answer).await;
-                    let _ = s.send.shutdown().await;
-                });
+            let _connection_permit = connection_permit;
+            let per_connection = Arc::new(tokio::sync::Semaphore::new(crate::resource::PER_CONNECTION));
+            let mut tasks = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    stream = conn.accept() => {
+                        let Ok(mut s) = stream else { break; };
+                        let Ok(local) = per_connection.clone().try_acquire_owned() else { continue; };
+                        let server = server.clone();
+                        let (frames, busy_wait) = (budget.frames.clone(), budget.busy_wait);
+                        tasks.spawn(async move {
+                            // Wait for a slot before reading: the request stays in
+                            // QUIC's flow-control window. Past the wait, say busy.
+                            let Ok(Ok(budget)) = tokio::time::timeout(busy_wait, frames.acquire_owned()).await else {
+                                let _ = tokio::time::timeout(crate::resource::FRAME_TIME, async {
+                                    s.send.write_all(crate::wire::BUSY).await?;
+                                    s.send.shutdown().await
+                                }).await;
+                                return;
+                            };
+                            let Ok(Ok(frame)) = tokio::time::timeout(crate::resource::FRAME_TIME, read_frame(&mut s.recv)).await else { return; };
+                            // The blocking task owns permits: cancellation cannot free
+                            // admission while disk work is still running.
+                            let Ok((answer, _budget, _local)) = tokio::task::spawn_blocking(move || {
+                                (server.handle(&frame), budget, local)
+                            }).await else { return; };
+                            if answer.len() > MOST { return; }
+                            let _ = tokio::time::timeout(crate::resource::FRAME_TIME, async {
+                                s.send.write_all(&answer).await?;
+                                s.send.shutdown().await
+                            }).await;
+                        });
+                    }
+                    _ = tasks.join_next(), if !tasks.is_empty() => {}
+                }
             }
+            tasks.abort_all();
         });
     }
 }
@@ -230,7 +281,9 @@ impl Link {
     // the transport and every connection let go; Net routes fail at once
     pub fn clear(&self) {
         self.transport.write().unwrap_or_else(|e| e.into_inner()).take();
-        self.conns.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
+        for conn in conns.values() { conn.close("storage link cleared"); }
+        conns.clear();
     }
 
     pub fn transport(&self) -> Option<Arc<dyn Transport>> {
@@ -253,10 +306,13 @@ impl Link {
         let c = tokio::time::timeout(DIAL, t.dial(to, ALPN))
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no connection"))??;
-        self.conns
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(to.key, c.clone());
+        let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
+        if conns.len() >= crate::resource::CONNECTIONS {
+            if let Some(key) = conns.keys().next().copied() {
+                if let Some(old) = conns.remove(&key) { old.close("storage connection cache evicted"); }
+            }
+        }
+        conns.insert(to.key, c.clone());
         Ok(c)
     }
 
@@ -297,6 +353,9 @@ impl Link {
             })
         };
         if tokio::runtime::Handle::try_current().is_ok() {
+            static BRIDGES: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+            let _permit = BRIDGES.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(16))).clone()
+                .try_acquire_owned().map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, "storage bridge busy"))?;
             std::thread::scope(|s| s.spawn(wait).join().map_err(|_| io::Error::other("the transport's thread"))?)
         } else {
             wait()
@@ -311,4 +370,75 @@ impl Link {
             .get(key)
             .map(|c| c.path())
     }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Sink(AtomicUsize);
+    impl crate::disks::Handle for Sink {
+        fn handle(&self, _: &[u8]) -> Vec<u8> { self.0.fetch_add(1, Ordering::SeqCst); vec![] }
+    }
+    #[tokio::test(start_paused = true)]
+    async fn partial_frames_are_admitted_before_read_and_expire_without_disk_work() {
+        let roster = Roster::new();
+        let a = NodeKey([31; 32]); let b = NodeKey([32; 32]);
+        for key in [a, b] { roster.set(key, Peer { kind: Kind::Box, name: String::new(), owner: String::new() }); }
+        let hub = commonty_transport::mem::Hub::new();
+        let server = hub.node(b, roster.clone(), vec![ALPN.to_vec()]);
+        let client = hub.node(a, roster, vec![]);
+        let sink = Arc::new(Sink(AtomicUsize::new(0)));
+        let budget = crate::resource::Budget::new(1, 1);
+        let task = tokio::spawn(serve_all_budget(server, sink.clone(), None, None, None, None, None, None, budget.clone()));
+        let conn = client.dial(&NodeAddr::new(b), ALPN).await.unwrap();
+        let mut first = conn.open().await.unwrap();
+        // Larger than MemTransport's pipe, so completion proves the reader is active.
+        first.send.write_all(&vec![1; 1 << 20]).await.unwrap();
+        assert_eq!(budget.frames.available_permits(), 0);
+        // A second request waits for a slot without being read, then hears
+        // busy (paused time runs the bounded wait): never a dropped stream.
+        let mut refused = conn.open().await.unwrap();
+        refused.send.write_all(b"second request").await.unwrap();
+        let mut said = Vec::new();
+        refused.recv.read_to_end(&mut said).await.unwrap();
+        assert_eq!(said, crate::wire::BUSY);
+        // Paused time advances deterministically to the incomplete-frame deadline.
+        let permit = budget.frames.acquire().await.unwrap();
+        assert_eq!(sink.0.load(Ordering::SeqCst), 0);
+        drop(permit); drop(first);
+        conn.close("test complete"); task.abort();
+    }
+    #[tokio::test]
+    async fn cancelling_a_connection_does_not_release_running_disk_work_budget() {
+        struct Blocking {
+            started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+            finish: Mutex<std::sync::mpsc::Receiver<()>>,
+        }
+        impl crate::disks::Handle for Blocking {
+            fn handle(&self, _: &[u8]) -> Vec<u8> {
+                self.started.lock().unwrap().take().unwrap().send(()).unwrap();
+                self.finish.lock().unwrap().recv().unwrap(); vec![]
+            }
+        }
+        let roster = Roster::new(); let a = NodeKey([41;32]); let b = NodeKey([42;32]);
+        for key in [a,b] { roster.set(key, Peer { kind: Kind::Box, name:String::new(), owner:String::new() }); }
+        let hub = commonty_transport::mem::Hub::new();
+        let server = hub.node(b, roster.clone(), vec![ALPN.to_vec()]);
+        let client = hub.node(a, roster, vec![]);
+        let (started, wait_started) = tokio::sync::oneshot::channel();
+        let (finish, wait_finish) = std::sync::mpsc::channel();
+        let budget = crate::resource::Budget::new(1, 1);
+        let task = tokio::spawn(serve_all_budget(server, Arc::new(Blocking { started:Mutex::new(Some(started)), finish:Mutex::new(wait_finish) }), None,None,None,None,None,None,budget.clone()));
+        let conn = client.dial(&NodeAddr::new(b), ALPN).await.unwrap();
+        let mut stream = conn.open().await.unwrap();
+        stream.send.write_all(b"signed request placeholder").await.unwrap(); stream.send.shutdown().await.unwrap();
+        wait_started.await.unwrap();
+        conn.close("cancel while disk work is running");
+        assert!(budget.frame().is_none());
+        finish.send(()).unwrap();
+        let _returned = budget.frames.acquire().await.unwrap();
+        task.abort();
+    }
+
 }

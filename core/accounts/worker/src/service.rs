@@ -39,6 +39,8 @@ pub enum Failure {
     Corrupt(u64),
     // an access record's rules refused the change (orgs.rs)
     Access(String),
+    // paced: too many of something in a while (limits.rs)
+    TooMany(String),
 }
 
 impl Failure {
@@ -48,6 +50,7 @@ impl Failure {
             Failure::BadSignature => 403,
             Failure::Refused(_) | Failure::SignIn(_) | Failure::Hold(_) | Failure::Held | Failure::Access(_) => 409,
             Failure::Corrupt(_) => 500,
+            Failure::TooMany(_) => 429,
         }
     }
 
@@ -61,6 +64,7 @@ impl Failure {
             Failure::Held => "refused: Held".into(),
             Failure::Corrupt(i) => format!("stored log does not replay at {i}"),
             Failure::Access(r) => format!("refused: {r}"),
+            Failure::TooMany(r) => r.clone(),
         }
     }
 }
@@ -76,6 +80,10 @@ pub struct State {
     pub policy_positions: BTreeMap<Key, u64>,
     pub names: Names,
     pub signin: SignIn,
+    // the accounts the fleet's signed config declares (declared.rs)
+    pub declared: crate::declared::Book,
+    // the fleet's key, which names.owner stops being at the first claim
+    pub fleet: Key,
 }
 
 impl State {
@@ -86,7 +94,72 @@ impl State {
             policy_positions: BTreeMap::new(),
             names: new_names(owner),
             signin: new_sign_in(),
+            declared: crate::declared::Book::default(),
+            fleet: owner,
         }
+    }
+
+    // a declared account's kind ("test"), for every reader of the log
+    pub fn declared_kind(&self, account: &Key) -> Option<&'static str> {
+        self.declared.kind_of(account).map(|k| k.word())
+    }
+
+    // What a declared account may not do, and what nobody may do to one
+    // (accounts.md, Declared accounts): checked on every reader's replay
+    fn declared_refuses(&self, e: &log::Entry) -> Result<(), Failure> {
+        let no = |why: &str| Err(Failure::Access(why.into()));
+        let declared = self.declared.declared_ever(&e.signer);
+        match &e.action {
+            Action::Claim(n) => {
+                if let Some(k) = self.declared.name_for(n.bytes()) {
+                    if k != e.signer {
+                        return no("DeclaredName");
+                    }
+                }
+                if declared && self.declared.of(&e.signer).is_none_or(|d| d.name.bytes() != n.bytes()) {
+                    return no("DeclaredName");
+                }
+                Ok(())
+            }
+            Action::Rename(n) | Action::Found(n, _) => {
+                if declared {
+                    return no("DeclaredAccount");
+                }
+                if self.declared.name_for(n.bytes()).is_some() {
+                    return no("DeclaredName");
+                }
+                Ok(())
+            }
+            Action::Heartbeat => Ok(()),
+            Action::ProposeAdmin(k) | Action::ApproveAdmin(k) if self.declared.declared_ever(k) => no("DeclaredAccount"),
+            // inviting, asking for invites, guests, admin steps: none by a declared account
+            _ if declared => no("DeclaredAccount"),
+            _ => Ok(()),
+        }
+    }
+
+    fn declare(&mut self, d: &crate::wire::Declaration) -> Result<(), Failure> {
+        let signin = &self.signin;
+        let change = crate::declared::plan(&self.declared, &self.names, &self.fleet, &d.file, |k| signin::taken(signin, k))
+            .map_err(Failure::Access)?;
+        for k in &change.added {
+            if !log::contains_key(&self.names.invited, k) && log::account_of(&self.names.accounts, k).is_none() {
+                self.names.invited.push(*k);
+            }
+        }
+        for k in &change.ended {
+            if log::account_of(&self.names.accounts, k).is_some() {
+                // as an admin's removal: the name stays held, the account acts no more
+                if !log::is_removed(&self.names, k) {
+                    self.names.removed.push(*k);
+                }
+                signin::drop_ways(&mut self.signin, k);
+            } else {
+                self.names.invited.retain(|i| i != k);
+            }
+        }
+        self.declared.take(&d.file, &change);
+        Ok(())
     }
 
     // One record's rules: who signed speaks for the account, then the names
@@ -104,10 +177,12 @@ impl State {
                 policy::apply(&mut self.policies, e, admin).map_err(|r| Failure::Access(format!("policy: {r:?}")))
             }
             Act::Closing(e) => self.apply_closing(e, by, u64::MAX),
+            Act::Declare(d) => self.declare(d),
             Act::Names(e) => {
                 if !matches!(e.action, Action::Heartbeat) && !self.access(&e.signer, Purpose::ContentWrite, e.at) && log::is_member(&self.names, &e.signer) {
                     return Err(Failure::Access("account is export-only".into()));
                 }
+                self.declared_refuses(e)?;
                 signin::check_entry(&self.signin, &self.names, e, by).map_err(Failure::SignIn)?;
                 log::apply(&mut self.names, e).map_err(Failure::Refused)?;
                 // a removed or closed account's ways go with it, never to speak again
@@ -204,6 +279,7 @@ impl State {
             Act::SignIn(st) => {
                 signin::apply_at(&mut self.signin, &self.names, st, index).map_err(Failure::SignIn)
             }
+            Act::Declare(_) => self.apply(act, by),
             Act::Names(e) => {
                 self.apply(act, by)?;
                 log::fresh_at(e, index).map_err(Failure::Refused)
@@ -587,6 +663,9 @@ pub struct Service {
     // closed accounts whose expiry the rules refused (never expected): not
     // asked again until a restart, so the alarm does not ring for them
     stuck: std::collections::BTreeSet<Key>,
+    // the source of the request in hand (handle_from), for those counts;
+    // never stored
+    source: Option<String>,
 }
 
 fn b64(s: &str) -> Result<Vec<u8>, Failure> {
@@ -645,6 +724,7 @@ impl Service {
             guestbook: crate::guestbook::Book::default(),
             limits: Default::default(),
             stuck: Default::default(),
+            source: None,
         }
     }
 
@@ -766,6 +846,11 @@ impl Service {
         self.visibility.supply(key, value.clone());
         self.guestbook.supply(key, value.clone());
         self.access.supply(key, value);
+    }
+
+    // the guests' rows, keys and values, from one listing (guestbook.rs)
+    pub fn guestbook_rows(&mut self, rows: Vec<(String, String)>) {
+        self.guestbook.supply_rows(rows);
     }
 
     // the keys under a prefix an answer asked to list
@@ -961,6 +1046,8 @@ impl Service {
         let mut head = self.head;
         let mut made = Vec::new();
         let mut acts = Vec::new();
+        // the inviters of the guests this batch signs up
+        let mut signed_up: Vec<Key> = Vec::new();
         for signed in &b.entries {
             let raw = serde_json::to_vec(signed).map_err(|_| Failure::Malformed(Malformed::Json))?;
             let (_, p) = parse(&self.owner, &raw, at).map_err(Failure::Malformed)?;
@@ -990,19 +1077,36 @@ impl Service {
             if matches!(&p.act, Act::Closing(e) if e.change == crate::closing::Change::Expire) {
                 return Err(Failure::Malformed(Malformed::Action));
             }
+            // a declaration is the fleet config's word, alone in its batch,
+            // and takes no name someone holds for 30 minutes
+            if let Act::Declare(d) = &p.act {
+                if b.entries.len() != 1 || b.email.is_some() || b.password.is_some() {
+                    return Err(Failure::Malformed(Malformed::Action));
+                }
+                if !d.file.fresh() {
+                    return Err(Failure::Malformed(Malformed::Name));
+                }
+                if d.file.accounts.iter().any(|a| holds.iter().any(|h| h.name.bytes() == a.name.bytes() && h.invite != a.key && h.until > at)) {
+                    return Err(Failure::Hold(HoldRefused::HeldByOther));
+                }
+            }
             let account = match &p.act {
                 Act::Policy(e) => e.signer,
                 Act::Closing(e) => e.account,
                 Act::Names(e) => e.signer,
                 Act::SignIn(st) => st.account,
+                Act::Declare(d) => d.signer,
             };
             let power = match &p.act {
-                Act::Policy(_) => signin::Power::Grant,
-                Act::Closing(_) => signin::Power::Grant,
-                Act::Names(e) => signin::entry_power(&e.action),
-                Act::SignIn(st) => signin::step_power(&state.signin, st),
+                Act::Policy(_) => Some(signin::Power::Grant),
+                Act::Closing(_) => Some(signin::Power::Grant),
+                Act::Names(e) => Some(signin::entry_power(&e.action)),
+                Act::SignIn(st) => Some(signin::step_power(&state.signin, st)),
+                Act::Declare(_) => None,
             };
-            self.permits(&state, &account, &p.by, power)?;
+            if let Some(power) = power {
+                self.permits(&state, &account, &p.by, power)?;
+            }
             // a rotation's witness grants too, holds included
             if let Act::SignIn(st) = &p.act {
                 if let Change::Root(_, witness) = st.change {
@@ -1023,6 +1127,21 @@ impl Service {
                         if signed_at > now || now - signed_at > 60 { return Err(Failure::Access("policy timestamp is not current".into())); }
                     }
                     policy::Change::Extend { .. } => {}
+                }
+            }
+            // a guest's sign-up (a claim through an open guest invite, as the
+            // batch has left the state so far): each one paced per inviter
+            // and per source; one over refuses the whole batch
+            if let Act::Names(e) = &p.act {
+                if matches!(e.action, Action::Claim(_)) {
+                    if let Some(i) = log::guest_invite_of(&state.names.guest_invites, &e.signer) {
+                        let inviter = state.names.guest_invites[i].by;
+                        let pending = signed_up.iter().filter(|k| **k == inviter).count() as u32;
+                        if !self.limits.guest_sign_up(&inviter, &e.signer, self.source.as_deref(), pending, now) {
+                            return Err(Failure::TooMany("too many guest sign-ups: wait a while and try again".into()));
+                        }
+                        signed_up.push(inviter);
+                    }
                 }
             }
             state.apply_at(&p.act, &p.by, self.len() + made.len() as u64)?;
@@ -1160,7 +1279,7 @@ impl Service {
         }
         for (r, act) in made.iter().zip(&acts) {
             match act {
-                Act::Policy(_) => {}
+                Act::Policy(_) | Act::Declare(_) => {}
                 // closed: told to every address that would hear of a removal
                 // (the current one, those left this week, the sign-up one),
                 // and reminded a week before the deadline
@@ -1408,22 +1527,33 @@ impl Service {
                 }
             }
         }
-        // a removed or closed account's mail key and password go with it
-        for a in &acts {
-            if let Act::Names(e) = a {
-                let gone = match e.action {
+        // a removed or closed account's mail key and password go with it, and
+        // so do those of a declared account a newer declaration ended
+        let ended: Vec<Key> = self
+            .state
+            .declared
+            .current
+            .iter()
+            .map(|d| d.key)
+            .filter(|k| state.declared.of(k).is_none())
+            .collect();
+        let gone_keys = acts
+            .iter()
+            .filter_map(|a| match a {
+                Act::Names(e) => match e.action {
                     Action::Remove(k) => Some(k),
                     Action::Close => Some(e.signer),
                     _ => None,
-                };
-                if let Some(k) = gone {
-                    if self.mail_keys.remove(&k).is_some() {
-                        w.delete.push(format!("x:{}", hex::encode(k)));
-                    }
-                    if self.passwords.remove(&k).is_some() {
-                        w.delete.push(format!("p:{}", hex::encode(k)));
-                    }
-                }
+                },
+                _ => None,
+            })
+            .chain(ended);
+        for k in gone_keys {
+            if self.mail_keys.remove(&k).is_some() {
+                w.delete.push(format!("x:{}", hex::encode(k)));
+            }
+            if self.passwords.remove(&k).is_some() {
+                w.delete.push(format!("p:{}", hex::encode(k)));
             }
         }
         // a mail key goes with the way that published it: the next unlock of
@@ -1468,12 +1598,15 @@ impl Service {
         // the mail Worker's names table follows names, ways, mail keys and removals
         if acts.iter().any(|a| match a {
             Act::Names(e) => matches!(e.action, Action::Claim(_) | Action::Rename(_) | Action::Remove(_) | Action::Found(..) | Action::Close),
-            Act::SignIn(_) | Act::Policy(_) | Act::Closing(_) => true,
+            Act::SignIn(_) | Act::Policy(_) | Act::Closing(_) | Act::Declare(_) => true,
         }) {
             self.dir_dirty = true;
             w.put.insert("s:dir".into(), "1".into());
         }
         let holds_changed = holds.len() != self.holds.len();
+        for inviter in &signed_up {
+            self.limits.guest_signed_up(inviter, now);
+        }
         self.state = state;
         self.holds = holds;
         self.head = head;
@@ -1516,6 +1649,13 @@ impl Service {
         hex::decode_to_slice(&r.signature, &mut sig).map_err(|_| Failure::Malformed(Malformed::Signature))?;
         if !crate::wire::ed_ok(&invite, &hold_bytes(&self.owner, &invite, name.bytes()), &sig) {
             return Err(Failure::BadSignature);
+        }
+        // a declared name only for its key, and a declared key only its name
+        let declared_for = self.state.declared.name_for(name.bytes());
+        if declared_for.is_some_and(|k| k != invite)
+            || self.state.declared.declared_ever(&invite) && declared_for != Some(invite)
+        {
+            return Err(Failure::Hold(HoldRefused::HeldByOther));
         }
         // never before the latest access change, so every change keeps its place
         let at = now.max(self.state.names.now).max(self.access.latest_at);
@@ -2201,7 +2341,11 @@ impl Service {
                 return Reply::error(429, "too many sign-in tries: wait a while and try again");
             }
         }
-        self.handle(method, path, query, body, now, rng)
+        // guest sign-ups are paced in batch(), by this source (limits.rs)
+        self.source = source.map(str::to_string);
+        let r = self.handle(method, path, query, body, now, rng);
+        self.source = None;
+        r
     }
 
     // The answer to one request. Closed accounts whose time is up are not

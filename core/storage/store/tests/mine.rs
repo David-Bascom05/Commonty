@@ -514,7 +514,9 @@ fn removing_a_box_that_is_away_waits_and_loses_nothing() {
     second.sync().unwrap();
     my_boxes(&mut second, &board).unwrap();
     second.put("from the second", &data(900_000, 90)).unwrap();
+    // the account never reached protection: the new device is best effort too
     second.flush().unwrap();
+    assert!(!second.protection_status().established);
     assert_eq!(pieces(&w.boxes[x]), 0);
     // and it can be added back
     add_box(&w.c, &board, &id, "back").unwrap();
@@ -842,4 +844,169 @@ fn draining_moves_a_rebuild_the_catalog_missed() {
     w.c.drain(place).unwrap();
     assert_eq!(pieces(&w.boxes[x]), 0);
     reads_all(&mut w, &fs);
+}
+
+// Moving a piece off a removed box never puts it on a box that may hold a
+// piece of the same stripe: one an old record names, whose copy is there but
+// damaged, or which does not answer, counts as holding it (fail closed). With
+// no other box, the piece waits on the removed box ("no room elsewhere")
+#[test]
+fn a_box_that_may_hold_a_piece_of_the_stripe_never_takes_another() {
+    use commonty_storage::stripe::{piece_name, stripe_name};
+    use commonty_storage_core::durable::Holder;
+    for damaged in [true, false] {
+        let mut w = world(4);
+        w.c.set_ratio("/", 2, 1).unwrap();
+        w.c.put("f", &data(600_000, 61)).unwrap();
+        w.c.flush().unwrap();
+        let st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+        let free = (0..4).find(|i| !st.holders.iter().any(|h| h.place == 100 + *i as u64)).unwrap();
+        let other = st.holders[0];
+        let gone = st.holders.iter().find(|h| h.place != other.place).unwrap().place;
+        // a copy of another piece on the free box, and a record naming it there
+        let pname = piece_name(&st.bundle, st.k, st.m, other.piece as u32);
+        let mut copy = w.boxes[(other.place - 100) as usize].get(&pname).unwrap();
+        if damaged {
+            let at = copy.len() / 2;
+            copy[at] ^= 0xff;
+        }
+        w.boxes[free].put(&pname, &copy).unwrap();
+        let mut old = st.clone();
+        old.holders.push(Holder { piece: other.piece, place: 100 + free as u64, gen: 0 });
+        old.sign(w.c.device_key().as_ref());
+        w.boxes[free].put(&stripe_name(&st.bundle, st.k, st.m), &old.encode()).unwrap();
+        let before = w.boxes[free].list("pieces/").unwrap().len();
+        // the whole copy's box does not answer
+        if !damaged {
+            w.boxes[free].offline.store(true, Ordering::SeqCst);
+        }
+        w.c.set_drained(BTreeMap::from([(gone, 0)])).unwrap();
+        let d = w.c.drain(gone).unwrap();
+        assert_eq!((d.moved, d.no_room), (0, 1), "damaged {damaged}: {d:?}");
+        w.boxes[free].offline.store(false, Ordering::SeqCst);
+        assert_eq!(w.boxes[free].list("pieces/").unwrap().len(), before, "a second piece of the stripe on one box");
+        assert!(w.c.held_at(gone) > 0);
+    }
+}
+
+// The owner's keep record keeps a piece on a box of its own when one has a
+// whole copy, not on a higher box already keeping another piece of the
+// stripe: two pieces there is no spread, and the recovery commit put the
+// piece back on its own box round after round (storage-expiry)
+#[test]
+fn a_keep_record_keeps_each_piece_on_a_box_of_its_own() {
+    use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep};
+    use commonty_storage_core::durable::Holder;
+    let mut w = world(4);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 62)).unwrap();
+    w.c.flush().unwrap();
+    let mut st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    // a copy of a lower box's piece goes on the highest holder too
+    let hi = *st.holders.iter().max_by_key(|h| h.place).unwrap();
+    let lo = *st.holders.iter().filter(|h| h.place < hi.place).min_by_key(|h| h.place).unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, lo.piece as u32);
+    let copy = w.boxes[(lo.place - 100) as usize].get(&pname).unwrap();
+    w.boxes[(hi.place - 100) as usize].put(&pname, &copy).unwrap();
+    st.holders.push(Holder { piece: lo.piece, place: hi.place, gen: 0 });
+    st.rev += 1;
+    st.sign(w.c.device_key().as_ref());
+    for b in &w.boxes {
+        let _ = b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode());
+    }
+    // the lower box away: the record keeps both copies of its piece
+    w.boxes[(lo.place - 100) as usize].offline.store(true, Ordering::SeqCst);
+    w.c.sign_keeps();
+    w.boxes[(lo.place - 100) as usize].offline.store(false, Ordering::SeqCst);
+    // back: one copy is kept, on the box holding no other piece
+    w.c.sign_keeps();
+    let kp = Keep::decode(&w.boxes[(lo.place - 100) as usize].get(&keep_name(&st.bundle, st.k, st.m)).unwrap()).unwrap();
+    let at: Vec<u64> = kp.kept.iter().filter(|h| h.piece == lo.piece).map(|h| h.place).collect();
+    assert_eq!(at, vec![lo.place], "piece {} kept at {at:?}", lo.piece);
+}
+
+// A box that counts the keep records asked of it
+struct Counting {
+    inner: MemStore,
+    keeps: std::sync::atomic::AtomicUsize,
+}
+
+impl PieceStore for Counting {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        if name.starts_with("keep/") {
+            self.keeps.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        if self.inner.offline.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("away"));
+        }
+        self.inner.free()
+    }
+}
+
+// Every sync worked out every stripe's keep record, a dozen requests a
+// stripe: a device back after a week spent its catch-up on them
+// (storage-speed-net). A sync works out only stripes new or changed since,
+// and all of them again when a box goes away or comes back, or an hour on
+#[test]
+fn a_sync_works_out_keep_records_only_for_what_changed() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let boxes: Vec<Arc<Counting>> =
+        (0..4).map(|_| Arc::new(Counting { inner: MemStore::new(1 << 40), keeps: Default::default() })).collect();
+    for (i, b) in boxes.iter().enumerate() {
+        c.attach(100 + i as u64, &format!("region{}", i % 3), &format!("home{i}"), &format!("box{i}"), b.clone());
+    }
+    c.set_ratio("/", 2, 1).unwrap();
+    for i in 0..6 {
+        c.put(&format!("f{i}"), &data(200_000, 200 + i)).unwrap();
+        c.flush().unwrap();
+    }
+    c.sync().unwrap();
+    let asked = |boxes: &[Arc<Counting>]| -> usize { boxes.iter().map(|b| b.keeps.swap(0, Ordering::SeqCst)).sum() };
+    asked(&boxes);
+    c.clock = Some(1_000_060);
+    c.sync().unwrap();
+    assert_eq!(asked(&boxes), 0, "nothing changed: no keep record asked");
+    // a new stripe: at most its record
+    c.put("new", &data(200_000, 299)).unwrap();
+    c.flush().unwrap();
+    asked(&boxes);
+    c.clock = Some(1_000_120);
+    c.sync().unwrap();
+    let one = asked(&boxes);
+    assert!(one <= 2 * 4, "{one} keep records asked for one new stripe");
+    let all = 7 * 2 * 3;
+    // a box away: every stripe again
+    boxes[0].inner.offline.store(true, Ordering::SeqCst);
+    c.clock = Some(1_000_180);
+    c.sync().unwrap();
+    assert!(asked(&boxes) >= 7 * 2, "a box away: every stripe's record worked out again");
+    boxes[0].inner.offline.store(false, Ordering::SeqCst);
+    c.clock = Some(1_000_240);
+    c.sync().unwrap();
+    asked(&boxes);
+    // an hour on: every stripe again
+    c.clock = Some(1_000_240 + 3600);
+    c.sync().unwrap();
+    let again = asked(&boxes);
+    assert!(again >= 7 * 2 && again <= all * 2, "an hour on: every stripe's record worked out again ({again})");
 }

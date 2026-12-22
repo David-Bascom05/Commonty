@@ -1072,7 +1072,7 @@ def directory.well_kept (d : directory.Directory) : Result Bool := do
   else ok false
 
 /-- [commonty_mail_core::hold::acks_needed]:
-    Source: 'core/mail/core/src/hold.rs', lines 6:0-12:1
+    Source: 'core/mail/core/src/hold.rs', lines 5:0-11:1
     Visibility: public -/
 def hold.acks_needed (fetchers : Std.U64) : Result Std.U64 := do
   if fetchers >= 2#u64
@@ -1080,16 +1080,13 @@ def hold.acks_needed (fetchers : Std.U64) : Result Std.U64 := do
   else ok 1#u64
 
 /-- [commonty_mail_core::hold::may_drop]:
-    Source: 'core/mail/core/src/hold.rs', lines 14:0-16:1
+    Source: 'core/mail/core/src/hold.rs', lines 13:0-15:1
     Visibility: public -/
 def hold.may_drop
-  (box_acks : Std.U64) (fetchers : Std.U64) (device_took : Bool) :
+  (_box_acks : Std.U64) (_fetchers : Std.U64) (device_took : Bool) :
   Result Bool
   := do
-  if device_took
-  then ok true
-  else let i ← hold.acks_needed fetchers
-       ok (box_acks >= i)
+  ok device_took
 
 /-- [commonty_mail_core::stream::PIECE]
     Source: 'core/mail/core/src/stream.rs', lines 7:0-7:35

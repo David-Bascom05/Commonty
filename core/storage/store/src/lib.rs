@@ -2,6 +2,11 @@
 //! bundles, split into pieces and spread over boxes that cannot read them
 //! (docs/design/storage.md). The rules come from `commonty-storage-core`.
 
+// The retention authority, its RPC and the pin audits run on boxes, which
+// are Linux; a device elsewhere (the app on Windows and macOS) builds the
+// same crate without them reachable, and they are dead code there.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut, unreachable_code))]
+
 pub mod account;
 pub mod boxes;
 pub mod catalog;
@@ -11,6 +16,7 @@ pub mod codec;
 pub mod crypto;
 pub mod erasure;
 pub mod health;
+pub mod homes;
 pub mod inbox;
 pub mod keys;
 pub mod locate;
@@ -20,6 +26,15 @@ pub mod pipeline;
 pub mod public;
 pub mod reader;
 pub mod repair;
+pub mod recovery;
+pub mod recovery_list;
+pub mod recovery_certificate;
+pub mod nofollow;
+pub mod paged;
+pub mod paged_set;
+pub mod pin_ledger;
+pub mod retention;
+pub mod retention_rpc;
 pub mod shared;
 pub mod spot;
 pub mod stripe;
@@ -37,6 +52,8 @@ pub enum Error {
     BadRatio,
     NotEnoughPieces { have: usize, need: usize },
     NoRoom { pieces: u64 },
+    /// no box said how much room it has: away, or not reached yet
+    BoxesAway { asked: usize },
     NotFound(String),
     NotUploaded(String),
     Refused(String),
@@ -55,6 +72,8 @@ impl std::fmt::Display for Error {
                 write!(f, "only {have} pieces could be read, {need} are needed")
             }
             Error::NoRoom { pieces } => write!(f, "no room on the boxes for {pieces} pieces"),
+            Error::BoxesAway { asked: 0 } => write!(f, "no boxes known yet to upload to"),
+            Error::BoxesAway { asked } => write!(f, "none of the {asked} boxes answered: the upload waits for them"),
             Error::NotFound(p) => write!(f, "no such file: {p}"),
             Error::NotUploaded(p) => {
                 write!(f, "{p} is saved on another device and not uploaded yet")
@@ -71,3 +90,26 @@ impl From<std::io::Error> for Error {
         Error::Io(e)
     }
 }
+
+pub mod retention_lifecycle;
+pub mod purge;
+
+pub mod shared_recovery;
+
+mod shared_authority;
+
+pub mod coverage;
+
+#[cfg(target_os="linux")]
+mod usage_index;
+/// The store changed `path`: its accounting cache re-examines it on the next
+/// slice. Every writer of a store's disk calls this after it writes, renames
+/// or removes; a slow background walk catches anything missed.
+pub fn note_change(path: &std::path::Path) {
+    #[cfg(target_os="linux")] usage_index::note(path);
+    #[cfg(not(target_os="linux"))] let _ = path;
+}
+
+pub mod reference_index;
+
+pub mod outbox;

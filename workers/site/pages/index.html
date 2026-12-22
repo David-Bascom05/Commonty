@@ -1,0 +1,137 @@
+{{> head}}
+<body class="dark">
+<a class="skip" href="#main">Skip to content</a>
+<header class="sky-home hero-head">
+  <svg class="grid-bg" aria-hidden="true"><defs><pattern id="g" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0v44" fill="none" stroke="#9CC3EA" stroke-opacity=".07"/></pattern></defs><rect width="100%" height="100%" fill="url(#g)"/></svg>
+  <div class="wrap">
+    <nav class="topnav" aria-label="Site">
+      <a class="brand" href="/" aria-current="page">{{> mark}}Commonty</a>
+      <div class="navlinks"><a href="#how">How it works</a><a href="#apps">What's inside</a><a href="/box/">Run a box</a><a href="/docs/">Docs</a><a class="pill" href="/download/">Download</a></div>
+    </nav>
+
+    <section class="hero" aria-labelledby="top">
+      <div class="hero-text">
+        <div class="chip"><span class="dot blink" aria-hidden="true"></span>Your own cloud · Locked on your devices</div>
+        <h1 id="top" class="h1home">Keep it<br><span class="goldtext">yours.</span></h1>
+        <p class="lead">Files, photos, films, mail and code. Locked on your own devices, kept on boxes in your friends' homes. Nobody else can read a byte of it. Not even us.</p>
+        <div class="actions">
+          <a class="cta" href="/download/" data-os-cta>Download Commonty</a>
+          <a class="ghost" href="#how">See how it works →</a>
+        </div>
+        <p class="small" data-os-also>For Windows, macOS, Linux and Android · Free and open source</p>
+      </div>
+
+      <div class="hero-art" aria-hidden="true">
+        <svg viewBox="0 0 600 560">
+          <defs>
+            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+            <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E5C8C"/><stop offset="1" stop-color="#16304F"/></linearGradient>
+            <linearGradient id="wall" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1D4470"/><stop offset="1" stop-color="#0F1F33"/></linearGradient>
+            <g id="house"><ellipse cx="40" cy="78" rx="60" ry="10" fill="#000" opacity=".35"/><path d="M0 32 40 2l40 30Z" fill="url(#roof)" stroke="#9CC3EA" stroke-width="1.2"/><rect x="6" y="32" width="68" height="44" fill="url(#wall)" stroke="#9CC3EA" stroke-width="1.2"/><rect x="16" y="44" width="16" height="14" fill="#F6C26B" opacity=".9"/><rect x="44" y="46" width="22" height="30" fill="#1D5C42"/></g>
+          </defs>
+          <path d="M300 250 C 210 330, 120 360, 90 450" stroke="#E0A21B" stroke-width="7" fill="none" opacity=".35" filter="url(#glow)"/>
+          <path d="M300 250 C 300 340, 300 380, 300 470" stroke="#E0A21B" stroke-width="7" fill="none" opacity=".35" filter="url(#glow)"/>
+          <path d="M300 250 C 390 330, 480 360, 510 450" stroke="#E0A21B" stroke-width="7" fill="none" opacity=".35" filter="url(#glow)"/>
+          <path class="trail" d="M300 250 C 210 330, 120 360, 90 450" stroke="#F6C26B" stroke-width="2.4" fill="none"/>
+          <path class="trail" d="M300 250 C 300 340, 300 380, 300 470" stroke="#F6C26B" stroke-width="2.4" fill="none"/>
+          <path class="trail" d="M300 250 C 390 330, 480 360, 510 450" stroke="#F6C26B" stroke-width="2.4" fill="none"/>
+          <g transform="translate(50 440)"><use href="#house"/><circle class="blink" cx="60" cy="52" r="2.4" fill="#7CCBA2"/></g>
+          <g transform="translate(260 462)"><use href="#house"/><circle class="blink" cx="60" cy="52" r="2.4" fill="#7CCBA2"/></g>
+          <g transform="translate(470 440)"><use href="#house"/><circle class="blink" cx="60" cy="52" r="2.4" fill="#7CCBA2"/></g>
+        </svg>
+
+        <div class="float"><div class="win tilt">
+          <div class="winbar"><i></i><i></i><i></i><b>Photos</b><em>● all safe</em></div>
+          <div class="album">
+            <div class="album-t">Summer in Maine</div>
+            <div class="thumbs"><i class="big t1"></i><i class="t2"></i><i class="t3"></i><i class="t4"></i><i class="t5"></i><i class="t6"></i><i class="t7"></i><i class="t8"></i><i class="t9"></i><i class="t10"></i></div>
+          </div>
+        </div></div>
+
+        <div class="phone float2">
+          <div class="phone-in">
+            <div class="phone-bar">Mail</div>
+            <div class="phone-list">
+              <div class="msg"><i class="w50"></i><i class="w80"></i></div>
+              <div class="msg"><i class="w40"></i><i class="w70"></i></div>
+              <div class="msg"><i class="w60"></i><i class="w55"></i></div>
+              <div class="lockrow"><div class="lockkey"><svg width="16" height="12" viewBox="0 0 24 16" fill="none" stroke="#FFFFFF" stroke-width="2.6"><circle cx="7" cy="8" r="4.5"/><path d="M11.5 8H22M19 8v4"/></svg></div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="badge float2"><svg width="12" height="14" viewBox="0 0 20 24" fill="none" stroke="#F6C26B" stroke-width="2.6"><rect x="2" y="10" width="16" height="12" rx="2"/><path d="M6 10V7a4 4 0 0 1 8 0v3"/></svg>locked · 3 pieces</div>
+      </div>
+    </section>
+  </div>
+</header>
+
+<main id="main">
+<section id="how" class="how" aria-labelledby="how-h">
+  <div class="wrap sec">
+    <div class="eyebrow e-mint">How it works</div>
+    <h2 id="how-h" class="h2big h2how">Locked before it leaves your hands. Spread across homes you trust.</h2>
+    <div class="cards3">
+      <div class="gcard g-gold"><div>
+        <svg aria-hidden="true" width="64" height="64" viewBox="0 0 64 64" fill="none"><rect x="16" y="6" width="32" height="52" rx="7" stroke="#9CC3EA" stroke-width="2"/><rect x="23" y="30" width="18" height="14" rx="2" fill="#E0A21B"/><path d="M26 30v-4a6 6 0 0 1 12 0v4" stroke="#E0A21B" stroke-width="2.6"/></svg>
+        <h3>Your device locks it</h3>
+        <p>Every file is encrypted on your phone or computer, with keys that never leave it. What goes out is noise to anyone else.</p>
+      </div></div>
+      <div class="gcard g-sky"><div>
+        <svg aria-hidden="true" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M4 30 16 20l12 10v20H4Z" stroke="#9CC3EA" stroke-width="2"/><path d="M26 22 38 12l12 10v20H26Z" stroke="#9CC3EA" stroke-width="2"/><path d="M40 36 50 28l10 8v18H40Z" stroke="#9CC3EA" stroke-width="2"/><circle cx="16" cy="40" r="3" fill="#E0A21B"/><circle cx="38" cy="32" r="3" fill="#E0A21B"/><circle cx="50" cy="44" r="3" fill="#E0A21B"/></svg>
+        <h3>Boxes keep the pieces</h3>
+        <p>Locked pieces are spread over boxes in different homes. With boxes in three homes, any one home can be lost and the rest rebuild it.</p>
+      </div></div>
+      <div class="gcard g-mint"><div>
+        <svg aria-hidden="true" width="64" height="64" viewBox="0 0 64 64" fill="none"><path d="M32 6 54 14v16c0 14-10 23-22 28C20 53 10 44 10 30V14Z" stroke="#9CC3EA" stroke-width="2"/><path d="m22 32 7 7 14-15" stroke="#7CCBA2" stroke-width="3"/></svg>
+        <h3>Nobody has to be trusted</h3>
+        <p>Not the box owners, not the network, not us. Every piece is signed and checked, so a bad box can delay you, never fool you.</p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<section id="apps" class="apps" aria-labelledby="apps-h">
+  <div class="apps-glow" aria-hidden="true"></div>
+  <div class="wrap sec">
+    <h2 id="apps-h" class="h2big h2apps center">One app instead of ten subscriptions.</h2>
+    <div class="tiles">
+      <div class="tile"><i class="i-photos" aria-hidden="true"></i><h3>Photos</h3><p>Every shot, RAW too, with a map of where you were.</p></div>
+      <div class="tile"><i class="i-movies" aria-hidden="true"></i><h3>Movies</h3><p>Your films and shows, on every device and your TV.</p></div>
+      <div class="tile"><i class="i-files" aria-hidden="true"></i><h3>Files</h3><p>Your files on your boxes, open from any device.</p></div>
+      <div class="tile"><i class="i-mail" aria-hidden="true"></i><h3>Mail</h3><p>Your own address, locked the moment it arrives.</p></div>
+      <div class="tile"><i class="i-git" aria-hidden="true"></i><h3>Git</h3><p>Repos and pull requests on your own hardware.</p></div>
+    </div>
+    <p class="next">Coming next: computers on your boxes, and game servers for you and your friends.</p>
+  </div>
+</section>
+
+<section id="box" class="wrap boxband-wrap" aria-labelledby="box-h">
+  <div class="boxband">
+    <div>
+      <div class="eyebrow">Run a box</div>
+      <h2 id="box-h">That old PC in the closet is a data centre now.</h2>
+      <p>Turn a spare computer into a box for your Commonty. It joins in and holds locked pieces for everyone. No port forwarding.</p>
+    </div>
+    <a class="inkbtn" href="/box/">Run a box</a>
+  </div>
+</section>
+
+<section id="download" class="sky-home final" aria-labelledby="dl-h">
+  <div class="wrap">
+    <h2 id="dl-h" class="h2final">Take it back.</h2>
+    <p class="lead">Free on every platform. Join with a friend's invite.</p>
+    <div class="row-c">
+      <a class="cta" href="/download/" data-os-cta>Download Commonty</a>
+      <a class="outline" href="/download/#windows" data-os="windows">Windows</a>
+      <a class="outline" href="/download/#macos" data-os="macos">macOS</a>
+      <a class="outline" href="/download/#linux" data-os="linux">Linux</a>
+      <a class="outline" href="/download/#android" data-os="android">Android</a>
+    </div>
+    <p class="verline">Version <span data-r="version">{{version}}</span> · signed · checked on every update</p>
+  </div>
+</section>
+</main>
+{{> foot-dark}}
+</body>
+</html>

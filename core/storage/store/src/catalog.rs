@@ -119,6 +119,42 @@ pub struct Catalog {
     pub repair_rate: u64,
 }
 
+/// The client's catalog, shared with its read copies (`Client::read_copy`):
+/// a copy costs a pointer, and the catalog is copied only when the client
+/// first changes it while a read copy still holds the old one
+#[derive(Clone, Debug, Default)]
+pub struct Shared(std::sync::Arc<Catalog>);
+
+impl Shared {
+    pub fn new(c: Catalog) -> Shared {
+        Shared(std::sync::Arc::new(c))
+    }
+
+    /// Whether another holder (a read copy) shares this catalog now
+    pub fn is_shared(&self) -> bool {
+        std::sync::Arc::strong_count(&self.0) > 1
+    }
+}
+
+impl From<Catalog> for Shared {
+    fn from(c: Catalog) -> Shared {
+        Shared::new(c)
+    }
+}
+
+impl std::ops::Deref for Shared {
+    type Target = Catalog;
+    fn deref(&self) -> &Catalog {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Shared {
+    fn deref_mut(&mut self) -> &mut Catalog {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
 const MAGIC: &[u8; 12] = b"CTYCATALOG05";
 // before chunks had keys of their own
 const MAGIC_04: &[u8; 12] = b"CTYCATALOG04";
@@ -146,7 +182,16 @@ impl Catalog {
     }
 
     pub fn encode(&self, shared: bool) -> Vec<u8> {
-        let mut w = Writer::default();
+        self.encode_writer(shared,Writer::default(),false).buf
+    }
+
+    pub fn encode_bounded(&self,shared:bool,limit:usize)->Result<Vec<u8>,Error> {
+        self.encode_writer(shared,Writer::bounded(limit),false).finish()
+    }
+
+    pub fn check_encoded_budget(&self,limit:usize)->Result<(),Error> {self.encode_writer(false,Writer::hashing_bounded(limit),false).finish().map(|_|())}
+    pub fn quiet_digest(&self,shared:bool)->[u8;32] {self.encode_writer(shared,Writer::hashing(),true).digest()}
+    fn encode_writer(&self,shared:bool,mut w:Writer,quiet:bool)->Writer {
         w.raw(MAGIC);
         w.u64(self.device);
         w.str(&self.device_name);
@@ -184,7 +229,7 @@ impl Catalog {
         let mut chunks: Vec<(&Hash, &ChunkLoc)> = self
             .chunks
             .iter()
-            .filter(|(_, l)| !shared || bundles.iter().any(|b| b.id == l.bundle))
+            .filter(|(_, l)| !shared || self.bundles.get(&l.bundle).is_some_and(|b| b.state == BundleState::Stored))
             .collect();
         chunks.sort_by_key(|(h, _)| **h);
         w.u64(chunks.len() as u64);
@@ -228,8 +273,8 @@ impl Catalog {
         for b in &self.gone {
             w.raw(b);
         }
-        w.u64(self.seen.len() as u64);
-        for (p, t) in &self.seen {
+        w.u64(if quiet{0}else{self.seen.len() as u64});
+        for (p, t) in self.seen.iter().filter(|_|!quiet) {
             w.u64(*p);
             w.u64(*t);
         }
@@ -238,7 +283,7 @@ impl Catalog {
             w.raw(c);
             w.u64(*t);
         }
-        w.u64(self.snapshot);
+        w.u64(if quiet{0}else{self.snapshot});
         w.u64(self.device_keys.len() as u64);
         for (d, k) in &self.device_keys {
             w.u64(*d);
@@ -259,7 +304,7 @@ impl Catalog {
             w.u64(x.place);
         }
         w.u64(self.repair_rate);
-        w.buf
+        w
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Catalog, Error> {
@@ -869,6 +914,15 @@ impl Catalog {
                 self.manifests.insert(h, refs);
             }
             Entry::Chunk(id, l) => {
+                // A chunk appended at the end of a still-open bundle extends
+                // it here: the log need not repeat the bundle's whole chunk list
+                // for every small file (see Client::append_chunks).
+                if let Some(rec) = self.bundles.get_mut(&l.bundle) {
+                    if rec.state == BundleState::Open && l.offset == rec.len && !self.chunks.contains_key(&id) {
+                        rec.chunks.push(ChunkRef { id, len: l.sealed as u64 });
+                        rec.len += l.sealed as u64;
+                    }
+                }
                 self.chunks.insert(id, l);
             }
             Entry::Bundle(b) => {

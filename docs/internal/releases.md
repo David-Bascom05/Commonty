@@ -22,7 +22,8 @@ Since 2026-12-20 releases run by themselves on GitHub
 [repository-ci.md](../design/repository-ci.md)): Workers after each commit's
 checks pass, the box OS nightly, a nightly Linux AppImage for David's laptop.
 Published app versions and the download page stay manual (App releases,
-below). A dispatch of the workflow is a dry run.
+below). A dispatch of the workflow is a dry run, unless `urgent` is ticked: then the
+Workers deploy for real, past a budget hold.
 
 What David sets once, in the repository's settings (Environments → `release`,
 deployment branches: `main` only), never an agent:
@@ -39,6 +40,16 @@ reads the day's free limits (`.github/release/budget.py`): no Worker is
 deployed, and no box OS release goes out, while any limit is past half or on
 pace to run out before midnight UTC; the alerts Worker holds rollouts back
 for the rest of such a day (urgent releases aside).
+
+Anyone who can burn the budget could hold releases for ever, security fixes
+included, so a hold is never silent and never lasts: each one is said in an
+open issue (`Release train: workers|os held by Cloudflare's budget`), which
+mails the admins, and after two held UTC days in a row the train goes ahead
+anyway and says so there (`.github/release/holds.py`). A day with room closes
+the issue. To deploy the Workers now, past a hold, dispatch the release
+workflow with `urgent` ticked (Actions → release → Run workflow; only people
+who may write to the repository can). A box OS fix that cannot wait is
+released from the laptop with the spare key (`commonty release --urgent`).
 
 Before the first nightly release, boxes must trust the CD key: one release
 signed with the spare key from a commit whose fleet.json names it
@@ -76,6 +87,45 @@ test account's check on it (`tests/test-account/live.sh check`,
 check installs nothing. Logs in `/home/david-bascom/data/release-train/`;
 one desktop notification for an install or a failure. `commonty-nightly
 --dry-run` stops before installing.
+
+## GitHub is the gate
+
+Nothing is signed for a commit GitHub has not passed. Before signing,
+`commonty release`, `commonty approve` and `app/sign-update.sh` ask GitHub
+about the exact commit being released:
+
+- main is protected, and its protection requires at least one status check
+  (`branches/main`'s `protection`, which any token reads; GitHub Actions'
+  token cannot read `branches/main/protection`). No protection, enforcement
+  off, or none required, refuses.
+- No tag is named main, and the commit is on the branch main: the branches
+  API names main's commit, and GitHub's compare of the two says main is the
+  commit or comes after it.
+- The newest run of each workflow of the floor (`app`, `os`, `proofs`,
+  `storage`; `REQUIRED` in `core/cli/src/releases/checks.rs`) for the push of
+  that commit to main, in this repository, finished with success; and each
+  check the protection requires ran in those runs and passed every time.
+
+Pending, failed, cancelled, skipped or missing refuse. Runs on other branches,
+forks, pull requests and manual dispatches do not count: they ran workflow
+files the commit's author could pick. Only a commit that was the head of a
+push to main has those runs. `commonty checks <commit>`
+asks the same question on its own.
+
+The release stays bound to that commit and its artifacts: `release.json`
+carries the commit and every box's exact closure, and an app package's
+signature names its version and commit. `commonty approve` signs only when
+two builders' manifests name the same commit, agree on every closure, and
+that commit is the one the gate passed. Only `commonty release` takes one
+builder's word (there is no flag for it), because it builds every closure
+itself from the commit it just checked. It uses `GH_TOKEN`, else
+`gh auth token`, and sends it only to api.github.com. `COMMONTY_GITHUB_API`
+(the VM tests' stand-in) may only name `http://127.0.0.1:<port>`, and no token
+is read for it. Agents may release with the spare key
+(`--key` the spare's file); the gate is the same for them.
+
+A rollback (below) re-signs systems an earlier release already carried, so
+it does not ask again.
 
 ## OS releases
 
@@ -316,22 +366,48 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    which Tauri's code generation draws at random in every build (61
    bytes); everything else is the same. A bit-for-bit match needs a patch
    to Tauri that draws them from the sources instead.
-3. Offline, sign each updater package so that its trusted comment names the
-   version: the app refuses a package whose signature does not
+   Linux's bundle (`app-linux-x86_64`) holds only our three packages,
+   `appimage/Commonty_0.N.0_amd64.AppImage`, `deb/Commonty_0.N.0_amd64.deb`
+   and `rpm/Commonty-0.N.0-1.x86_64.rpm` (never linuxdeploy's own AppImages
+   in `appimage/tools`); `linux-clean` fails a bundle with anything else.
+   No bundle carries signatures: CI's, made with a key for that run only,
+   are deleted.
+3. Offline, sign each updater package, and from 0.13 the two Mac disk
+   images (`.dmg`, taken from CI's artifacts) too, so that its trusted
+   comment names the file and the version: the app refuses a package whose signature does not
    (`requireSignedVersion`). Tauri's key file is a minisign secret key in
    base64:
 
+2. Once the commit is on main and `commonty checks <commit>` passes, push
+   the tag `app-v0.N` at it. The app workflow's run for that tag push builds
+   the installers and updater packages (each carries the commands Developer
+   settings puts on PATH, `commonty-cli`, `git-remote-commonty` and
+   `git-lfs-commonty`, beside the app) as the artifacts `app-<platform>`.
+3. Offline, sign each updater package:
+
    ```
-   base64 -d update.key > update.minisign
-   minisign -S -s update.minisign -m <package> \
-     -t "timestamp:$(date +%s)	file:<package>	version:0.N.0"
-   base64 -w0 <package>.minisig > <package>.sig
+   app/sign-update.sh 0.N <commit> <platform> <file in the artifact>
    ```
 
-   The APK is signed twice, offline: with the APK key, which Android holds
-   every update to (an APK signed with another key does not install over
-   the app), then with the update key like the packages above.
-   `app/android/sign-release.sh result/commonty.apk 0.N` does both and
+   It signs only GitHub's own bundle: `commonty checks <commit>` must pass;
+   the tag `app-v0.N` must name the commit; the app workflow's newest run for
+   that tag push, in this repository, must have finished with success; and
+   the artifact `app-<platform>` it downloads from that run must match the
+   SHA-256 digest GitHub recorded at upload. Then it takes the one file named
+   out of it and signs that. Nothing on the laptop is signed. The trusted
+   comment names the version, which the app requires
+   (`requireSignedVersion`), and the commit. Tauri's key file is a minisign
+   secret key in base64.
+
+   The APK is not built by the app workflow, so
+   `app/android/sign-release.sh 0.N <commit>` builds it itself with Nix from
+   exactly that commit (`git+file://<checkout>?rev=<commit>#android-apk`),
+   after the same `commonty checks`, then signs it twice, offline: with the
+   APK key, which Android holds every update to (an APK signed with another
+   key does not install over the app), then with the update key. Two builds
+   of the same commit differ only in the Rust library's two isolation
+   identifiers, which Tauri's code generation draws at random in every build
+   (61 bytes), so the APK is not compared with another build. It
    prints the APK's entry for `update.json`. The APK key is
    `~/.config/commonty-os/keys/apk-release.pk8` (RSA 4096, made on the
    admin's laptop 2026-12-05 for the new system; the old system's key is
@@ -346,8 +422,10 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
 
 4. Write `update.json` with the version, and each platform's package address
    and `.sig` contents; Android's is `android-aarch64`, the signed
-   `commonty-0.N.apk`. Publish `app-v0.N` with all of it, never as latest:
-   `gh release create app-v0.N --latest=false ...`.
+   `commonty-0.N.apk`. Make `app-v0.N` with all of it as a DRAFT, never as
+   latest: `gh release create app-v0.N --draft --latest=false ...`. It is
+   published at step 6, once `SHA256SUMS` is on it too: a published release
+   can never be added to (Immutable releases, below).
 5. Write `app.json` and sign it the same way (any trusted comment):
 
    ```
@@ -358,6 +436,25 @@ half is in `app/tauri/tauri.conf.json`, `plugins.updater.pubkey`.
    Upload it, the file first and its signature second:
    `gh release upload index app.json --clobber`, then the same for
    `app.json.sig`.
+6. Sign the release's `SHA256SUMS` offline with the same key:
+   `app/sign-sums.sh <folder of the files> 0.N <update.key>` writes it for
+   every file commonty.org offers (installers, packages, the Mac disk
+   images, the APK) and `SHA256SUMS.sig` with `file:SHA256SUMS
+   version:0.N.0` in the trusted comment; upload both to the `app-v0.N`
+   draft, check its files, then publish it:
+   `gh release edit app-v0.N --draft=false --latest=false`. It
+   signs nothing blind: every file, the disk images included, must carry
+   its own signature from step 3 that verifies with the update key for its
+   own name and version, and it shows the files, sizes and hashes and
+   signs only on "y".
+   From 0.13 (`SUMS_SINCE` in `workers/site/release.mjs`) the site's deploy
+   refuses a release without it, or with a file it does not name. Releases
+   before had none: for them the site checks each file's own updater
+   signature, and offers a Mac the signed `.app.tar.gz` instead of the disk
+   image, which nothing signed.
+7. Deploy commonty.org (`workers/site/deploy.sh <account id> <zone id>
+   <workers token file>`): the download page is built from the release
+   `app.json` names, checked as the app checks it, at deploy time.
 
 The app accepts `app.json` only if it names exactly that tag and address for a
 version newer than its own. It builds `update.json`'s address itself.
@@ -382,3 +479,20 @@ The new agent also falls back to `latest/download` when it cannot download
 (`release::latest` in `core/cli/src/shared/release.rs`, its use in `locate`, and in
 `previous` in `core/cli/src/releases/publish.rs`). After that, OS releases no longer
 need to be marked latest.
+
+## Immutable releases
+
+The repository has GitHub's immutable releases on (2026-12-21): once a
+release is published its files can never be changed, removed or added to.
+So every release is made whole as a draft and published last: the OS
+release train's `v0.N` stays a draft until every file is there and checked
+(`core/cli/src/releases/github.rs`, which refuses to touch a published
+release whose files differ), and an app release is published only after
+its `SHA256SUMS` (App releases, steps 4 and 6). Assets of published
+releases cannot be swapped later, which the download page relies on.
+
+The rolling releases, `index` and `map`, are changed in place with each
+release. They were published before immutability was turned on, so they
+stay mutable. Never delete or remake them: a new one would be immutable,
+and the publisher refuses an immutable one before uploading anything. If one
+is lost, immutable releases have to be turned off while it is made again.

@@ -1,0 +1,29 @@
+{
+  "about": "The test account's library (docs/internal/test-account.md): make.sh builds it, the app's --live-check seed and reset put it on the account. Nothing here is anyone's own: the film and the raw files are freely licensed, the rest is made.",
+  "film": {
+    "name": "Sintel.2010.1080p.mkv",
+    "sha256": "97f1dbc66231df42ad49bd8c29aa174b8f48933058e47e7157d4ba63d93a8efa",
+    "url": "https://download.blender.org/durian/movies/Sintel.2010.1080p.mkv.zip",
+    "licence": "CC BY 3.0, (c) Blender Foundation, durian.blender.org"
+  },
+  "raw": [
+    { "name": "DSC_0202.NEF", "sha256": "eced190786231f0081261b6c6b425fe23e42a53ade21dec3def5ae8551be71a5", "url": "https://raw.pixls.us/data/Nikon/D3400/DSC_0202.NEF" },
+    { "name": "DSC_0441.NEF", "sha256": "b25081cf9adcd51fec020b6d227ff094bc0327cbd26d76bad7e1dee3fb4c034a", "url": "https://raw.pixls.us/data/Nikon/Z%2050/DSC_0441.NEF" },
+    { "name": "R6_CRAW.CR3", "sha256": "74abb0a113d075ad9887a058082f40dd2a938c4813a08474d82356f11a027778", "url": "https://raw.pixls.us/data/Canon/EOS%20R6/Canon_EOS_R6_CRAW_ISO_100_crop_nodual.CR3" },
+    { "name": "M50_CRAW.CR3", "sha256": "27a88fdae82516ba136e12c2cc9b934f25dbaaac24d64ab4e5517f8524463594", "url": "https://raw.pixls.us/data/Canon/EOS%20M50/Canon_EOS_M50_CRAW_ISO_100_nocrop_nodual.CR3" }
+  ],
+  "rawLicence": "CC0, raw.pixls.us",
+  "rawCopies": 3,
+  "photos": { "jpeg": 270, "heic": 30, "located": 0.4 },
+  "dates": ["2019-06-14", "2021-08-02", "2023-03-19", "2024-12-24", "2025-07-04", "2026-05-11"],
+  "places": [
+    { "name": "Paris", "lat": 48.8584, "lon": 2.2945 },
+    { "name": "Tokyo", "lat": 35.6586, "lon": 139.7454 },
+    { "name": "New York", "lat": 40.6892, "lon": -74.0445 },
+    { "name": "Sydney", "lat": -33.8568, "lon": 151.2153 },
+    { "name": "Cape Town", "lat": -33.9628, "lon": 18.4098 },
+    { "name": "Reykjavik", "lat": 64.1417, "lon": -21.9266 }
+  ],
+  "git": { "repo": "test-library", "commits": 3 },
+  "computer": { "name": "test-box", "cores": 1, "memoryGb": 2, "diskGb": 16 }
+}

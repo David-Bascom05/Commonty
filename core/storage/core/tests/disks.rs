@@ -47,7 +47,7 @@ proptest! {
         let before = taken.clone();
         for d in said {
             if let Some(id) = admit_disk(&taken, base, d) {
-                prop_assert!(d >= 1 && d < MAX_DISKS);
+                prop_assert!((1..MAX_DISKS).contains(&d));
                 prop_assert_eq!(id, disk_place(base, d));
                 prop_assert!(!taken.contains(&id));
                 taken.push(id);

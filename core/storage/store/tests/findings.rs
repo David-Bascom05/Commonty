@@ -167,6 +167,10 @@ fn a_lying_box_makes_no_honest_box_delete_anything() {
         c.put(n, d).unwrap();
     }
     c.sync().unwrap();
+    // Initial sync runs the scheduled generated-piece recovery probe and
+    // cleans up its own files. Count only deletions after the attack begins.
+    for store in &honest {store.piece_deletes.store(0,Ordering::SeqCst);}
+
     // now the liar joins and forges every record it can find
     c.attach(liar_place, "r9", "h9", "b9", liar.clone());
     stores.push(liar.clone());
@@ -227,6 +231,10 @@ fn forged_holder_lists_and_revisions_get_no_honest_box_to_delete() {
         c.put(n, d).unwrap();
     }
     c.sync().unwrap();
+    // Initial sync runs the scheduled generated-piece recovery probe and
+    // cleans up its own files. Count only deletions after the attack begins.
+    for store in &honest {store.piece_deletes.store(0,Ordering::SeqCst);}
+
     c.attach(liar_place, "r9", "h9", "b9", liar.clone());
     stores.push(liar.clone());
     // the liar copies every piece (boxes may read each other's) and writes a
@@ -601,6 +609,7 @@ fn a_lying_worker_gets_no_piece_deleted_from_every_box() {
                     throttle: &Throttle::new(0),
                     now: 2_000_000,
                     full: commonty_storage::repair::FullCheck::ALWAYS,
+                    quiet: &commonty_storage::repair::Quiet::default(),
                 },
             );
         })
@@ -759,6 +768,7 @@ fn diverging_views_never_commit_two_rebuilds() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
+                quiet: &commonty_storage::repair::Quiet::default(),
             },
         );
         b_store.put(&rec_name, &b_record).unwrap();
@@ -772,6 +782,7 @@ fn diverging_views_never_commit_two_rebuilds() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
+                quiet: &commonty_storage::repair::Quiet::default(),
             },
         );
         assert_eq!(ra.rebuilt + rb.rebuilt, expect, "{ra:?} {rb:?}");
@@ -1136,6 +1147,7 @@ fn an_old_keep_record_put_back_deletes_nothing() {
                 throttle: &Throttle::new(0),
                 now: 2_000_000,
                 full: commonty_storage::repair::FullCheck::ALWAYS,
+                quiet: &commonty_storage::repair::Quiet::default(),
             },
         )
     };
@@ -1164,6 +1176,88 @@ fn an_old_keep_record_put_back_deletes_nothing() {
     let newest = keep(7, &[h]);
     for b in &honest {
         b.put(&kname, &newest).unwrap();
+    }
+    assert_eq!(round().removed, 1);
+    assert!(at(h).exists(&pname).unwrap());
+}
+
+// A piece rebuilt twice onto the same box (storage-boxes, 2026-12-14): the
+// owner's record that lets the copy go was signed having seen only the first
+// rebuild. The box keeps the second rebuild until a record that saw it says
+// so, as the Worker excuses a dropped rebuild only on such a record.
+#[test]
+fn a_record_signed_before_a_second_rebuild_does_not_drop_it() {
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(5);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 83)).unwrap();
+    c.sync().unwrap();
+    let mut st = c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let owner = c.signers();
+    // a higher place H keeps the piece; A, below it, holds a rebuild of it
+    let h = (1..=5u64).filter(|p| !st.holders.iter().any(|x| x.place == *p)).max().unwrap();
+    let a = *st.holders.iter().filter(|x| x.place < h).max_by_key(|x| x.place).unwrap();
+    let pname = piece_name(&st.bundle, st.k, st.m, a.piece as u32);
+    let at = |p: u64| &honest[p as usize - 1];
+    at(h).put(&pname, &at(a.place).get(&pname).unwrap()).unwrap();
+    st.holders.push(Holder { piece: a.piece, place: h, gen: 0 });
+    st.rev += 1;
+    for b in &honest {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode()).unwrap();
+    }
+    // two rebuilds of the piece onto A, committed: the receipt beside the copy says 2
+    let lease = Lease { owner: c.owner(), bundle: st.bundle, k: st.k, m: st.m, piece: a.piece };
+    let mut receipt = None;
+    for gen in 0..2 {
+        assert!(c.arbiter.claim(&lease, h, a.place, gen, 1_000_000));
+        receipt = c.arbiter.commit(&lease, h, 1_000_000);
+    }
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.gen, 2);
+    at(a.place).put(&receipt_name(&st.bundle, st.k, st.m, a.piece), &receipt.encode()).unwrap();
+    let keep = |rev: u64, seen: u64| {
+        let mut kp = Keep {
+            bundle: st.bundle,
+            k: st.k,
+            m: st.m,
+            rev,
+            seen: (0..st.n() as u64).map(|i| if i == a.piece { seen } else { 0 }).collect(),
+            kept: st
+                .holders
+                .iter()
+                .filter(|x| x.piece != a.piece)
+                .map(|x| Holder { gen: 0, ..*x })
+                .chain([Holder { piece: a.piece, place: h, gen: 0 }])
+                .collect(),
+            signer: [0; 32],
+            signature: [0; 64],
+        };
+        kp.sign(c.device_key().as_ref());
+        kp.encode()
+    };
+    let kname = keep_name(&st.bundle, st.k, st.m);
+    let fleet = c.fleet();
+    let me = fleet.places.iter().position(|x| x.id == a.place).unwrap();
+    let round = || {
+        run_box(&fleet, me, &owner, &|_| 0, &Helpers {
+            arbiter: c.arbiter.as_ref(),
+            throttle: &Throttle::new(0),
+            now: 2_000_000,
+            full: commonty_storage::repair::FullCheck::ALWAYS,
+            quiet: &commonty_storage::repair::Quiet::default(),
+        })
+    };
+    // signed having seen the first rebuild only: the second stays
+    for b in &honest {
+        b.put(&kname, &keep(5, 1)).unwrap();
+    }
+    assert_eq!(round().removed, 0, "dropped a rebuild the record had not seen");
+    assert!(at(a.place).exists(&pname).unwrap());
+    // signed having seen it: the copy goes
+    for b in &honest {
+        b.put(&kname, &keep(6, 2)).unwrap();
     }
     assert_eq!(round().removed, 1);
     assert!(at(h).exists(&pname).unwrap());
@@ -1210,7 +1304,10 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         piece,
     };
     let rname = receipt_name(&st.bundle, st.k, st.m, piece);
+    // a sync works receipts into keep records at its hourly full pass (a
+    // late one only keeps a copy longer)
     let seen = |c: &mut Client| {
+        c.clock = Some(c.now() + 3600);
         c.sync().unwrap();
         let kp = Keep::decode(
             &honest[x as usize - 1]
@@ -1240,4 +1337,97 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         .put(&rname, &worker.receipt(&lease, x, 1).encode())
         .unwrap();
     assert_eq!(seen(&mut c), 1, "the Worker's receipt did not count");
+}
+
+// A box that is up and answers for everything but one piece, refusing it with
+// an answer that only claims it is gone (a NotFound no store of ours gave). It
+// never goes silent as a box, so the piece has its own clock: the forged
+// answer keeps it silent, not lost, until that clock passes the deadline, and
+// then it is rebuilt. The clock is on disk, so a restart does not reset it.
+struct Refuses {
+    inner: Arc<MemStore>,
+    piece: String,
+}
+
+impl PieceStore for Refuses {
+    fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        if name == self.piece {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such address"));
+        }
+        self.inner.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        if name == self.piece {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such address"));
+        }
+        self.inner.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> io::Result<()> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn free(&self) -> io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+#[test]
+fn a_live_box_refusing_one_piece_has_it_rebuilt_after_the_deadline() {
+    use commonty_storage::repair::Quiet;
+    use commonty_storage_core::repair::RELAXED_AFTER;
+    let dir = TempDir::new().unwrap();
+    let (honest, stores) = mem(4);
+    let mut c = client(&dir, "laptop", None);
+    attach(&mut c, &stores);
+    c.set_ratio("/", 2, 1).unwrap();
+    c.put("f", &data(300_000, 84)).unwrap();
+    c.sync().unwrap();
+    let st = c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let owner = c.signers();
+    let x = st.holders[0];
+    let pname = piece_name(&st.bundle, st.k, st.m, x.piece as u32);
+    let mut fleet = c.fleet();
+    let xi = fleet.places.iter().position(|p| p.id == x.place).unwrap();
+    fleet.stores[xi] = Some(Arc::new(Refuses { inner: honest[x.place as usize - 1].clone(), piece: pname.clone() }));
+    let held = || honest.iter().filter(|b| b.exists(&pname).unwrap()).count();
+    assert_eq!(held(), 1);
+    let clocks = TempDir::new().unwrap();
+    // every other box's round at `now`, the box itself always live (silence 0)
+    let rounds = |now: u64, quiet: &Quiet| -> usize {
+        let mut rebuilt = 0;
+        for (i, p) in fleet.places.iter().enumerate() {
+            if p.id == x.place {
+                continue;
+            }
+            rebuilt += run_box(&fleet, i, &owner, &|_| 0, &Helpers {
+                arbiter: c.arbiter.as_ref(),
+                throttle: &Throttle::new(0),
+                now,
+                full: commonty_storage::repair::FullCheck::ALWAYS,
+                quiet,
+            })
+            .rebuilt;
+        }
+        quiet.save(now).unwrap();
+        rebuilt
+    };
+    let t0 = 2_000_000;
+    let quiet = Quiet::open(clocks.path(), "quiet", 1);
+    assert_eq!(rounds(t0, &quiet), 0, "a single forged answer made the piece lost");
+    assert_eq!(rounds(t0 + 60, &quiet), 0, "rebuilt while only briefly refused");
+    drop(quiet);
+    // a fresh clock at the late time has seen nothing: still silent
+    assert_eq!(rounds(t0 + RELAXED_AFTER + 1, &Quiet::default()), 0);
+    // restarted: the clock read back from disk is past the deadline
+    let quiet = Quiet::open(clocks.path(), "quiet", 1);
+    assert!(rounds(t0 + RELAXED_AFTER + 1, &quiet) > 0, "a piece a live box never serves is never rebuilt");
+    assert_eq!(held(), 2, "the refused piece is held again by another box");
 }

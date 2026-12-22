@@ -56,6 +56,61 @@ pub struct Agent {
     switched: Switched,
     // one switch change at a time: each reads the list, changes one, keeps it
     setting: Mutex<()>,
+    // what Developer settings shows of the kept Allows and the switches
+    shown: Shown,
+}
+
+/// What Developer settings shows of the kept Allows and the switches, read
+/// off the window's thread once a sitting and again after each change: the
+/// page never waits on the device's client (2026-12-20: Programs stayed on
+/// Loading while a sync held the client, as the kept list's generation is
+/// read from the account's storage on every look)
+#[derive(Default)]
+struct Shown {
+    held: Mutex<ShownHeld>,
+}
+
+#[derive(Default)]
+struct ShownHeld {
+    // the sitting and the kept list's changes it was read at, and what came
+    view: Option<(u64, u64, Result<ShownView, String>)>,
+    // the read under way: its sitting and changes
+    reading: Option<(u64, u64)>,
+}
+
+// the kept programs' rows and the switches in force
+type ShownView = (Vec<commonty_agent::gate::Row>, Vec<String>);
+
+impl Shown {
+    /// What was read in this sitting, older than the last change maybe;
+    /// whether it is as of `changes`; and whether a read should begin now
+    fn look(&self, epoch: u64, changes: u64) -> (Option<Result<ShownView, String>>, bool, bool) {
+        let mut h = guard(&self.held);
+        let view = h.view.as_ref().filter(|(e, _, _)| *e == epoch);
+        let fresh = view.is_some_and(|(_, c, _)| *c == changes);
+        let shown = view.map(|(_, _, v)| v.clone());
+        let begin = !fresh && h.reading != Some((epoch, changes));
+        if begin {
+            h.reading = Some((epoch, changes));
+        }
+        (shown, fresh, begin)
+    }
+
+    /// A read's answer; never one read before what is held
+    fn done(&self, epoch: u64, changes: u64, v: Result<ShownView, String>) {
+        let mut h = guard(&self.held);
+        if h.reading == Some((epoch, changes)) {
+            h.reading = None;
+        }
+        if h.view.as_ref().is_some_and(|(e, c, _)| *e == epoch && *c > changes) {
+            return;
+        }
+        h.view = Some((epoch, changes, v));
+    }
+
+    fn clear(&self) {
+        *guard(&self.held) = ShownHeld::default();
+    }
 }
 
 /// The switches in force for a sitting (epoch). Read through the client
@@ -367,19 +422,22 @@ impl agent_kept::Keep for AppKeep<'_> {
     // does not lower it; only a definite not-found is none
     fn stored(&self) -> Result<Option<u64>, String> {
         let name = self.name()?;
-        self.0.state::<Device>().with_client(|c| match c.resolve(&name) {
-            Ok(_) => {
-                let b = c.get(&name).map_err(|e| e.to_string())?;
-                String::from_utf8_lossy(&b).trim().parse().map(Some).map_err(|_| "a damaged generation".to_string())
-            }
-            Err(commonty_storage::Error::NotFound(_)) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        })
+        // from this device (a kept small file), never waiting on a sync
+        let device = self.0.state::<Device>();
+        if !device.file_exists(&name)? {
+            return Ok(None);
+        }
+        let b = device.get_file(&name)?;
+        String::from_utf8_lossy(&b).trim().parse().map(Some).map_err(|_| "a damaged generation".to_string())
     }
 
     fn raise(&self) -> Result<u64, String> {
         let name = self.name()?;
         let next = self.stored()?.unwrap_or(0).checked_add(1).ok_or("no generation left")?;
+        // a security counter: into the catalog on the disk before it is
+        // used (the caller rotates the key only after this returns), never
+        // the inbox a save during a sync goes to; while a sync has the
+        // client, waited for one step at most, else refused
         self.0.state::<Device>().with_client_mut(|c| {
             c.put(&name, next.to_string().as_bytes()).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())
@@ -439,7 +497,7 @@ fn mail(device: &Device, req: Request) -> Result<Reply, String> {
             if let (Some(n), Some(list)) = (limit, v["entries"].as_array_mut()) {
                 list.truncate(n as usize);
             }
-            Ok(Reply::Json(json!({ "entries": v["entries"].take(), "unread": v["unread"].take() })))
+            Ok(Reply::Json(json!({ "entries": v["entries"].take(), "unread": v["unread"].take(), "protectionWarning": v["protectionWarning"].take() })))
         }
         Request::MailRead { id } => {
             let v = device.mail(&Mail::Open { id })?;
@@ -490,12 +548,38 @@ impl Agent {
     }
 
     /// What Developer settings shows
+    /// What Developer settings shows, at once: the kept Allows and the
+    /// switches as last read, read again behind when a change made them
+    /// older (the window is told when that read is done)
     pub fn state(&self, app: &AppHandle) -> Value {
         let device = app.state::<Device>();
         let mut rows = guard(&self.server).as_ref().map(|s| s.rows()).unwrap_or_default();
+        let developer = device.settings().developer;
+        let (shown, fresh) = match device.session() {
+            Some(epoch) if developer => {
+                let changes = self.kept.changes();
+                let (shown, fresh, begin) = self.shown.look(epoch, changes);
+                if begin {
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        let agent = app.state::<Agent>();
+                        let v = agent.read_shown(&app);
+                        agent.shown.done(epoch, changes, v);
+                        tell(&app);
+                    });
+                }
+                (shown, fresh)
+            }
+            _ => (None, true),
+        };
+        let (kept, on, error) = match shown {
+            Some(Ok((kept, on))) => (kept, on, None),
+            Some(Err(e)) => (Vec::new(), Vec::new(), Some(e)),
+            None => (Vec::new(), Vec::new(), None),
+        };
         // kept Allows show while the app can read them (unlocked, the setting on)
-        if device.settings().developer {
-            for k in self.kept.rows(&AppKeep(app)) {
+        if developer {
+            for k in kept {
                 match rows.iter_mut().find(|r| r.key == k.key) {
                     Some(r) => r.remembered = true,
                     None => rows.push(k),
@@ -513,16 +597,38 @@ impl Agent {
                     "level": matches!(q, Question::Use { program, service } if program.process.is_none()
                         && (*service == Service::Photos || self.kept.level(&AppKeep(app), program, *service) != commonty_agent::proto::Level::Ask)) })
         });
-        let on = if device.settings().developer && device.session().is_some() { self.switches(app) } else { Vec::new() };
         let services: Vec<Value> = commonty_app_core::settings::AGENT_SERVICES.iter()
             .map(|n| json!({ "name": n, "label": service_of(n).map(|s| s.name()), "on": on.iter().any(|x| x == n), "app": device.app_on(n) })).collect();
         json!({
-            "on": device.settings().developer,
+            "on": developer,
             "services": services,
             "programs": rows,
             "question": question,
             "left": *guard(&self.left),
+            // the remembered programs being read: shown when they come
+            "reading": !fresh,
+            "error": error,
         })
+    }
+
+    /// The same once the kept Allows and the switches are read again, for
+    /// a change the person just made (it waited on the client already)
+    pub fn state_now(&self, app: &AppHandle) -> Value {
+        let device = app.state::<Device>();
+        if let (Some(epoch), true) = (device.session(), device.settings().developer) {
+            let changes = self.kept.changes();
+            let v = self.read_shown(app);
+            self.shown.done(epoch, changes, v);
+        } else {
+            self.shown.clear();
+        }
+        self.state(app)
+    }
+
+    // the kept programs' rows and the switches, through the client
+    fn read_shown(&self, app: &AppHandle) -> Result<ShownView, String> {
+        let rows = self.kept.try_rows(&AppKeep(app)).map_err(|e| format!("The remembered programs could not be read: {e}"))?;
+        Ok((rows, self.switches(app)))
     }
 
     /// Every question put since the app started
@@ -661,7 +767,7 @@ pub fn turn_on(app: &AppHandle, pin: Option<&str>) -> Result<Value, String> {
     device.set_services(Some(Vec::new()))?;
     drop(one);
     device.set_developer(true)?;
-    Ok(agent.state(app))
+    Ok(agent.state_now(app))
 }
 
 /// Turned off: the door closed, every program cut off, the commands and the
@@ -678,12 +784,58 @@ pub fn turn_off(app: &AppHandle) -> Result<Value, String> {
     let to = install::bin_dir().map_err(|e| e.to_string())?;
     let home = install::home().map_err(|e| e.to_string())?;
     install::uninstall(&to, &home).map_err(|e| e.to_string())?;
+    agent.shown.clear();
     Ok(agent.state(app))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Developer settings drawn at once (2026-12-20: Programs on Loading
+    // while a sync held the client): a look never waits for a read, one
+    // read at a time, read again after a change, never an older read over
+    // a newer one, nothing from another sitting
+    #[test]
+    fn developer_settings_never_wait_for_the_kept_list() {
+        let s = std::sync::Arc::new(Shown::default());
+        let (shown, fresh, begin) = s.look(1, 0);
+        assert!(shown.is_none() && !fresh && begin, "the first look begins a read");
+        // the read hangs (the client out on a sync): looks answer at once
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let reader = {
+            let s = s.clone();
+            std::thread::spawn(move || {
+                rx.recv().unwrap();
+                s.done(1, 0, Ok((Vec::new(), vec!["git".into()])));
+            })
+        };
+        let t = std::time::Instant::now();
+        for _ in 0..100 {
+            let (shown, fresh, begin) = s.look(1, 0);
+            assert!(shown.is_none() && !fresh && !begin, "one read at a time");
+        }
+        assert!(t.elapsed() < std::time::Duration::from_millis(100));
+        tx.send(()).unwrap();
+        reader.join().unwrap();
+        let (shown, fresh, begin) = s.look(1, 0);
+        assert_eq!(shown.unwrap().unwrap().1, vec!["git".to_string()]);
+        assert!(fresh && !begin);
+        // a change: the last read shown while the next is under way
+        let (shown, fresh, begin) = s.look(1, 1);
+        assert!(shown.is_some() && !fresh && begin);
+        s.done(1, 1, Ok((Vec::new(), Vec::new())));
+        s.done(1, 0, Ok((Vec::new(), vec!["git".into()])));
+        assert!(s.look(1, 1).0.unwrap().unwrap().1.is_empty(), "an older read never over a newer");
+        // a failed read is said
+        let (_, _, begin) = s.look(1, 2);
+        assert!(begin);
+        s.done(1, 2, Err("no box answered".into()));
+        assert_eq!(s.look(1, 2).0.unwrap().unwrap_err(), "no box answered");
+        // another sitting: nothing from this one
+        let (shown, fresh, begin) = s.look(2, 2);
+        assert!(shown.is_none() && !fresh && begin);
+    }
 
     // security review: a reader that read the switches before a change
     // never puts the old list back in force after it

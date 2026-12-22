@@ -146,7 +146,9 @@ fn status_now() -> Value {
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
-        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order() },
+        "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
+            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1 },
+        "crashWaiting": crate::walk_crash::waiting(),
         "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
         "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": crate::signin::qr(CODE) })),
@@ -330,12 +332,33 @@ pub(crate) fn signed_in() {
 }
 
 /// A command answered from the made-up account
+/// The commands the real app answers from the device alone, never waiting
+/// on a box, a service or a sync (docs/design/storage.md, Reading on the
+/// device): its own state, and storage read from the read copy and the
+/// kept small files (device.rs `with_client`, `get_file`). The walk slows
+/// every other command with `netSlow`, so a screen that waits on the
+/// network before drawing is caught (DrawsFrom* steps)
+fn from_device(command: &str, args: &Value) -> bool {
+    let what = args["action"]["do"].as_str().unwrap_or_default();
+    match command {
+        "status" | "unlock" | "lock" | "activity" | "set_setting" => true,
+        "list_things" | "open_thing" => true,
+        "mail" => matches!(what, "list" | "read"),
+        "photos" => matches!(what, "open" | "month"),
+        "movies" => what == "open",
+        "git" => what == "repos",
+        "agent" => what == "state",
+        "apps" => what == "read",
+        "control" => what == "adminBoxesKept",
+        _ => false,
+    }
+}
+
 pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
     let text = |k: &str| args[k].as_str().unwrap_or_default().to_string();
     let slow = world().net_slow_ms;
     // what the app answers from the device alone is not slowed
-    let local = command == "control" && args["action"]["do"] == "adminBoxesKept";
-    if slow > 0 && !local && !matches!(command, "status" | "unlock" | "lock" | "activity" | "set_setting") {
+    if slow > 0 && !from_device(command, args) {
         std::thread::sleep(Duration::from_millis(slow));
     }
     match command {
@@ -388,9 +411,17 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             crate::walk_org::org(args["action"].clone(), pin)
         }
         "games" => crate::walk_games::games(&args["action"]),
+        "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        "crash" => crate::walk_crash::crash(&args["action"]),
         "scan_code" => Ok(json!(CODE)),
-        "agent" => Ok(agent(&args["action"])),
+        "agent" => {
+            let began = std::time::Instant::now();
+            while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Ok(agent(&args["action"]))
+        }
         "apps" => apps(&args["action"]),
         "try_now" => {
             world().offline = false;
@@ -404,6 +435,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
 }
 
 // Developer settings, made up: on, two programs, a question when asked for
+static AGENT_HANGS: AtomicBool = AtomicBool::new(false);
 static AGENT: Mutex<(bool, bool, bool)> = Mutex::new((true, false, true));
 // darktable asking for Photos, and what the person allowed it there
 static AGENT_PHOTOS: Mutex<(bool, Option<commonty_agent::proto::Grant>)> = Mutex::new((false, None));
@@ -796,6 +828,9 @@ fn rename_box(id: &str, name: &str) -> Result<Value, String> {
 }
 
 fn set_setting(name: String, value: Value) -> Result<Value, String> {
+    if let Some(done) = crate::walk_crash::set(&name, &value) {
+        return done;
+    }
     if name == "space" {
         world().space = value.as_str().map(String::from);
         return Ok(json!({"space": value}));
@@ -823,6 +858,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_import(on);
         }
         crate::walk_movies::set(&value);
+        crate::walk_crash::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
         }
@@ -872,6 +908,17 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         if let Some(on) = value["photosNoTiles"].as_bool() {
             PHOTOS_NO_TILES.store(on, Ordering::SeqCst);
+        }
+        // the controller's computer list not answering, or failing
+        if let Some(on) = value["computersHang"].as_bool() {
+            crate::walk_computers::LIST_HANGS.store(on, Ordering::SeqCst);
+        }
+        if let Some(e) = value.get("computersFail") {
+            *crate::walk_computers::LIST_FAILS.lock().unwrap_or_else(|e| e.into_inner()) = e.as_str().map(String::from);
+        }
+        // Developer settings' programs list not answering
+        if let Some(on) = value["agentHang"].as_bool() {
+            AGENT_HANGS.store(on, Ordering::SeqCst);
         }
         // the next change to a computer refused by the controller
         if let Some(on) = value["computerRefuses"].as_bool() {
@@ -971,13 +1018,15 @@ const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.
     const imgs = [...sc.querySelectorAll('.ph-tile img')].length;\
     return { n, end: sc.scrollTop - from, gaps, read, imgs, ...d, cpu: c0 && c1 ? (c1.main - c0.main) / 1e6 / N : null }; },\
 };";
-// a short scroll far down with the grid made to decode on the page's
+// a few frames far down with the grid made to decode on the page's
 // thread (the old way), which must show in the counts: the step proves
-// each time that it would catch that. Then the long scroll from the top,
-// which leaves the grid as the steps after it expect (PhotoOpen timed 58
-// ms, not 23, with the old way's tiles on screen)
+// each time that it would catch that. Kept to one screen's tiles and let
+// settle: with 60 frames of them (120 to 230 tiles the page decoded),
+// PhotoOpen after took 34 and 61 ms on CI, not 12 to 28. Then the long
+// scroll from the top, which leaves the grid as the steps after it expect
 const SCROLL_LOAD: &str = "(async () => { window.__sl = null; window.__walkTilesByWindow = true;\
-  let back; try { back = await window.__scroll.run(40000, 60); } finally { window.__walkTilesByWindow = false; } const r = await window.__scroll.run(0, 300); window.__sl = { r, back }; })()";
+  let back; try { back = await window.__scroll.run(40000, 4); } finally { window.__walkTilesByWindow = false; } await new Promise((r) => setTimeout(r, 1500));\
+  const r = await window.__scroll.run(0, 300); window.__sl = { r, back }; })()";
 // Judged on counts, which are the same on every machine: no tile decoded on
 // the page's thread (the worker does them all), no <img> in the grid, at
 // most one draw a frame, the page asked where its elements are no more
@@ -1033,8 +1082,14 @@ fn desktop() -> Vec<Step> {
         // grid did, the same on every machine (SCROLL_LOAD_OK)
         s("PhotosScrollLoad", SCROLL_LOAD, SCROLL_LOAD_OK),
         // a plain click on the photo on screen farthest from its middle, the
-        // last the grid gets ready: no hover, as on a phone
-        s("PhotoOpen", "(() => { const sc = document.querySelector('.ph-scroll').getBoundingClientRect(); const mx = (sc.left + sc.right) / 2, my = (sc.top + sc.bottom) / 2; const seen = [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.top >= sc.top && r.bottom <= sc.bottom; }); const far = (t) => { const r = t.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - mx, (r.top + r.bottom) / 2 - my); }; seen.sort((a, b) => far(b) - far(a))[0].click(); })()", "=(window.__note = `open ${Math.round(window.__photoShown)} ms`) && window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
+        // last the grid gets ready: no hover, as on a phone. Its picture was
+        // decoded before the tap (`had`), and the tap comes once the grid has
+        // made ready what it shows (asked since it last moved or changed
+        // size, nothing left to decode). The layout checks between steps
+        // resize the window, and the grid readied nothing after a resize:
+        // every open was cold, 11-49 ms by what the device had fitted (58
+        // once on CI, 2026-12-20)
+        s("PhotoOpen", "(async () => { window.__gridReady = false; for (let i = 0; i < 2000; i++) { const p = window.__photos; if (p.aheadAt > p.scrolledAt && p.aheadAt > p.resizedAt && p.readying() === 0) { window.__gridReady = true; break; } await new Promise((done) => setTimeout(done, 10)); } const sc = document.querySelector('.ph-scroll').getBoundingClientRect(); const mx = (sc.left + sc.right) / 2, my = (sc.top + sc.bottom) / 2; const seen = [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.top >= sc.top && r.bottom <= sc.bottom; }); const far = (t) => { const r = t.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - mx, (r.top + r.bottom) / 2 - my); }; seen.sort((a, b) => far(b) - far(a))[0].click(); })()", "=(window.__note = `open ${Math.round(window.__photoShown)} ms (${JSON.stringify(window.__photoPhases ?? {})})${window.__gridReady ? '' : ', the grid never got ready'}`) && window.__gridReady && window.__photoPhases?.had === 'decoded' && window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
         // a video from the grid: playing from this device's opening seconds
         // at full quality, then a seek past them, to what the network brings
         s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms (${JSON.stringify(window.__videoPhases ?? {})}), ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight}, turned ${document.querySelector('.ph-stage video')?.dataset.turned ?? 'by the window'} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && ((v) => v.videoHeight > v.videoWidth || ['90', '270'].includes(v.dataset.turned))(document.querySelector('.ph-stage video'))"),
@@ -1107,9 +1162,9 @@ fn desktop() -> Vec<Step> {
         // go, and the page keeps answering (seeks on the heels of seeks hung
         // the window's player now and then, GStreamer 1.24, 2026-12-17)
         s("PlayerScrub", r#"(async () => { const v = __mv.v(), bar = document.querySelector('.mv-player .mv-seek'), pause = (ms) => new Promise((r) => setTimeout(r, ms)); window.__mvBack = v.currentTime; window.__scrub = { moves: 0, overlaps: 0, open: false, seeks: 0, at: [] }; const sk = () => { if (window.__scrub.open) window.__scrub.overlaps++; window.__scrub.open = true; window.__scrub.seeks++; window.__scrub.at.push(Math.round(v.currentTime)); }, sd = () => { window.__scrub.open = false; window.__scrub.landed = performance.now(); }; v.addEventListener('seeking', sk); v.addEventListener('seeked', sd); for (let i = 0; i < 60; i++) { const f = i < 30 ? i / 30 : (60 - i) / 30; bar.value = String(Math.round(20 + f * (v.duration - 40))); bar.dispatchEvent(new Event('input', { bubbles: true })); window.__scrub.moves = i + 1; await pause(15 + (i * 7) % 30); } bar.value = String(Math.round(window.__mvBack)); bar.dispatchEvent(new Event('input', { bubbles: true })); await pause(3000); v.removeEventListener('seeking', sk); v.removeEventListener('seeked', sd); window.__scrub.done = true; })()"#,
-            r#"=(window.__note = `${window.__scrub?.moves} moves, ${window.__scrub?.overlaps} seeks on seeks (${window.__scrub?.seeks} made: ${window.__scrub?.at?.slice(-4).join(' ')}; still seeking ${__mv.v().seeking}, ready ${__mv.v().readyState}), at ${__mv.v().currentTime.toFixed(1)} of ${window.__mvBack?.toFixed(1)}`) && window.__scrub?.done && window.__scrub.overlaps === 0 && Math.abs(__mv.v().currentTime - window.__mvBack) < 6 && !__mv.v().paused"#),
+            r#"=(window.__note = `${window.__scrub?.moves} moves, ${window.__scrub?.overlaps} seeks on seeks (${window.__scrub?.seeks} made: ${window.__scrub?.at?.slice(-4).join(' ')}; still seeking ${__mv.v().seeking}, ready ${__mv.v().readyState}), at ${__mv.v().currentTime.toFixed(1)} of ${window.__mvBack?.toFixed(1)}; ${(window.__movies.trace ?? []).slice(-30).join(' | ')}`) && window.__scrub?.done && window.__scrub.overlaps === 0 && Math.abs(__mv.v().currentTime - window.__mvBack) < 6 && !__mv.v().paused"#),
         s("PlayerSeekPause", r#"(() => { const v = __mv.v(); window.__movies.seek = -1; window.__mvLen = v.duration; window.__mvTo = Math.min(v.duration - 30, v.currentTime + 70); v.currentTime = window.__mvTo; setTimeout(() => v.click(), 30); window.__mvAt = performance.now(); })()"#,
-            r#"=(window.__note = `seek past what is here ${Math.round(window.__movies.seek)} ms, landed at ${__mv.v().currentTime.toFixed(1)} of ${__mv.v().duration.toFixed(1)}`) && performance.now() - window.__mvAt > 4000 && Math.abs(__mv.v().currentTime - window.__mvTo) < 1 && Math.abs(__mv.v().duration - window.__mvLen) < 1 && window.__movies.seek >= 0 && window.__movies.seek < 5000 && __mv.v().paused && !__mv.v().seeking && __mv.v().readyState >= 2"#),
+            r#"=(window.__note = `seek past what is here ${Math.round(window.__movies.seek)} ms, landed at ${__mv.v().currentTime.toFixed(1)} of ${__mv.v().duration.toFixed(1)}; ${(window.__movies.trace ?? []).slice(-20).join(' | ')}`) && performance.now() - window.__mvAt > 4000 && Math.abs(__mv.v().currentTime - window.__mvTo) < 1 && Math.abs(__mv.v().duration - window.__mvLen) < 1 && window.__movies.seek >= 0 && window.__movies.seek < 5000 && __mv.v().paused && !__mv.v().seeking && __mv.v().readyState >= 2"#),
         s("PlayerSeekPlay", "document.querySelector('.mv-big').click()", "=!__mv.v().paused && __mv.v().readyState >= 3"),
         // played on for eight seconds with the next pieces here: it never
         // waits for data, and the picture keeps its clock
@@ -1121,9 +1176,16 @@ fn desktop() -> Vec<Step> {
         // second and a half on are the film's own frames (PSNR against
         // ffmpeg's whole decode of them). Each stage is timed and said, and
         // the note never throws: a target that could not be found and a
-        // check that threw once read as a bare "did not hold" (#319)
-        s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), c = window.__mvClean = { stage: 'start', from: v.currentTime, t0: performance.now(), ms: {} }; const mark = (stage) => { c.stage = stage; c.ms[stage] = Math.round(performance.now() - c.t0); }; try { const len = v.duration; let spans = [[10, len - 30]]; for (let i = 0; i < v.buffered.length; i++) { const [a, b] = [v.buffered.start(i) - 5, v.buffered.end(i) + 5]; spans = spans.flatMap(([x, y]) => [[x, Math.min(y, a)], [Math.max(x, b), y]]).filter(([x, y]) => y - x > 1); } const span = spans.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!span) { const r = []; for (let i = 0; i < v.buffered.length; i++) r.push(`${v.buffered.start(i).toFixed(1)}-${v.buffered.end(i).toFixed(1)}`); throw new Error(`no place past what is here (length ${len}, here ${r.join(',')}, ready ${v.readyState}, network ${v.networkState}, players ${document.querySelectorAll('video').length})`); } c.to = (span[0] + span[1]) / 2; const grab = async (k) => { const w = v.videoWidth, h = v.videoHeight, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); mark(`${k} drawing`); g.drawImage(v, 0, 0, w, h); mark(`${k} drawn`); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); mark(`${k} read`); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; mark(`${k} asking`); return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); mark('seek'); c.ev = []; const evs = ['seeking', 'seeked', 'timeupdate', 'waiting', 'playing', 'pause', 'play', 'canplay']; const on = (e) => { if (c.ev.length < 40) c.ev.push(`${Math.round(performance.now() - c.t0)}${e.type[0]}${e.type[1]}${v.currentTime.toFixed(2)}`); }; evs.forEach((e) => v.addEventListener(e, on)); setTimeout(() => evs.forEach((e) => v.removeEventListener(e, on)), 6000); const bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(c.to)); bar.dispatchEvent(new Event('input', { bubbles: true })); while (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - c.to) > 15) await pause(50); mark('landed'); c.land = { now: v.currentTime }; await pause(300); c.first = await grab('first'); mark('first'); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); c.later = await grab('later'); mark('later'); await __w.world({ boxLink: false }); __mv.b('Play').click(); mark('done'); } catch (e) { c.stage = `threw at ${c.stage}: ${e}`; __w.world({ boxLink: false }); } })()"#,
-            r#"=(() => { const c = window.__mvClean, f = (r) => r ? `${r.psnr.toFixed(1)} dB at ${r.at.toFixed(2)} (${r.tried})` : 'none'; window.__note = c && `${c.stage} (${Object.entries(c.ms).map(([k, x]) => k + ' ' + x).join(', ')}): from ${c.from?.toFixed(1)} to ${c.to?.toFixed(1)}, landed at ${c.land?.now?.toFixed(2)}, events ${(c.ev ?? []).join(' ')}, first picture ${f(c.first)}, 1.5 s on ${f(c.later)}`; return c?.stage === 'done' && c.first.psnr >= 30 && c.later.psnr >= 30 && !__mv.v().paused; })()"#),
+        // check that threw once read as a bare "did not hold" (#319). A
+        // fast runner may have the whole film here by then (CI: 56 of 60
+        // scrub seeks landed at once, then 0.0-180.0 here): a stretch is
+        // let go, as a window short of memory does, and the seek goes there.
+        // The note says which frame matched best: the window shows the
+        // frame two before the one at the time it reports (83 ms; the
+        // rewrap's fragments are timed from their first picture, not their
+        // first decoding), so the best of the frames around it is judged
+        s("PlayerSeekClean", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), c = window.__mvClean = { stage: 'start', from: v.currentTime, t0: performance.now(), ms: {} }; const mark = (stage) => { c.stage = stage; c.ms[stage] = Math.round(performance.now() - c.t0); }; try { const len = v.duration; let spans = [[10, len - 30]]; for (let i = 0; i < v.buffered.length; i++) { const [a, b] = [v.buffered.start(i) - 5, v.buffered.end(i) + 5]; spans = spans.flatMap(([x, y]) => [[x, Math.min(y, a)], [Math.max(x, b), y]]).filter(([x, y]) => y - x > 1); } let span = spans.sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0]; if (!span && window.__sb && !window.__sb.updating) { const cut = c.from < len / 2 ? [len / 2, len - 10] : [10, len / 2]; c.evicted = cut.map((x) => x.toFixed(1)).join('-'); window.__sb.remove(cut[0], cut[1]); await new Promise((r) => window.__sb.addEventListener('updateend', r, { once: true })); span = [cut[0] + 5, cut[1] - 5]; } if (!span) { const r = []; for (let i = 0; i < v.buffered.length; i++) r.push(`${v.buffered.start(i).toFixed(1)}-${v.buffered.end(i).toFixed(1)}`); throw new Error(`no place past what is here (length ${len}, here ${r.join(',')}, ready ${v.readyState}, network ${v.networkState}, players ${document.querySelectorAll('video').length})`); } c.to = (span[0] + span[1]) / 2; const grab = async (k) => { const w = v.videoWidth, h = v.videoHeight, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); mark(`${k} drawing`); g.drawImage(v, 0, 0, w, h); mark(`${k} drawn`); const d = g.getImageData(0, 0, w, h).data, y = new Uint8Array(w * h); mark(`${k} read`); for (let i = 0; i < w * h; i++) y[i] = Math.round(0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]); let s = ''; for (let i = 0; i < y.length; i += 8192) s += String.fromCharCode(...y.subarray(i, i + 8192)); const at = v.currentTime; mark(`${k} asking`); return { at, ...(await window.__TAURI__.core.invoke('movies', { action: { space: null, do: 'walkFrame', gray: btoa(s), width: w, height: h, at } })) }; }; await __w.world({ boxLink: true }); mark('seek'); c.ev = []; const evs = ['seeking', 'seeked', 'timeupdate', 'waiting', 'playing', 'pause', 'play', 'canplay']; const on = (e) => { if (c.ev.length < 40) c.ev.push(`${Math.round(performance.now() - c.t0)}${e.type[0]}${e.type[1]}${v.currentTime.toFixed(2)}`); }; evs.forEach((e) => v.addEventListener(e, on)); setTimeout(() => evs.forEach((e) => v.removeEventListener(e, on)), 6000); const bar = document.querySelector('.mv-player .mv-seek'); __mv.b('Pause').click(); bar.value = String(Math.round(c.to)); bar.dispatchEvent(new Event('input', { bubbles: true })); while (v.seeking || v.readyState < 2 || Math.abs(v.currentTime - c.to) > 15) await pause(50); mark('landed'); c.land = { now: v.currentTime }; await pause(300); c.first = await grab('first'); mark('first'); __mv.b('Play').click(); await pause(1500); __mv.b('Pause').click(); await pause(300); c.later = await grab('later'); mark('later'); await __w.world({ boxLink: false }); __mv.b('Play').click(); mark('done'); } catch (e) { c.stage = `threw at ${c.stage}: ${e}`; __w.world({ boxLink: false }); } })()"#,
+            r#"=(() => { const c = window.__mvClean, f = (r) => r ? `${r.psnr.toFixed(1)} dB at ${r.at.toFixed(2)}, best ${r.frame} frames off (${r.tried})` : 'none'; window.__note = c && `${c.evicted ? `all of it here, ${c.evicted} let go; ` : ''}${c.stage} (${Object.entries(c.ms).map(([k, x]) => k + ' ' + x).join(', ')}): from ${c.from?.toFixed(1)} to ${c.to?.toFixed(1)}, landed at ${c.land?.now?.toFixed(2)}, events ${(c.ev ?? []).join(' ')}, first picture ${f(c.first)}, 1.5 s on ${f(c.later)}`; return c?.stage === 'done' && c.first.psnr >= 30 && c.later.psnr >= 30 && !__mv.v().paused; })()"#),
         s("PlayerDoubleClick", r#"(() => { const p = __mv.p(), v = __mv.v(); window.__fs = 0; p.requestFullscreen = () => { window.__fs++; return Promise.resolve(); }; window.__mvWas = v.paused; v.click(); v.click(); v.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); })()"#,
             "=window.__fs === 1 && __mv.v().paused === window.__mvWas"),
         s("PlayerMute", "__mv.b('Mute').click()", "=__mv.v().muted && document.querySelector('.mv-sound .i-mute') && __mv.b('Sound on')"),
@@ -1142,9 +1204,18 @@ fn desktop() -> Vec<Step> {
         // being appended (a 1080p film's pieces append slowly): it lands and
         // plays. The stream's start is held until a long append is under
         // way; its abort's end was taken for the end of its removal, and the
-        // offset set mid-removal threw, so the seek never landed (2026-12-17)
-        s("PlayerSeekWhileAppending", r#"(async () => { const v = __mv.v(), sb = window.__sb, pause = (ms) => new Promise((r) => setTimeout(r, ms)); window.__mvTo = null; await __w.world({ convertHold: true }); window.__mvTo = Math.min(v.duration - 20, v.currentTime + 70); v.currentTime = window.__mvTo; while (sb.updating) await pause(5); await pause(300); const times = Math.max(2, Math.min(60, Math.floor(24e6 / window.__piece.byteLength))), big = new Uint8Array(window.__piece.byteLength * times); for (let i = 0; i < times; i++) big.set(new Uint8Array(window.__piece), i * window.__piece.byteLength); window.__append.call(sb, big); window.__mvLong = sb.updating; await __w.world({ convertHold: false }); window.__mvAt = performance.now(); })().catch((e) => { __w.world({ convertHold: false }); window.__errors.push('walk: ' + e); })"#,
+        // offset set mid-removal threw, so the seek never landed (2026-12-17).
+        // The stream playing goes on appending until the new one answers, so
+        // the long append is made the moment the buffer is free
+        s("PlayerSeekWhileAppending", r#"(async () => { const v = __mv.v(), sb = window.__sb, pause = (ms) => new Promise((r) => setTimeout(r, ms)); window.__mvTo = null; await __w.world({ convertHold: true }); window.__mvTo = Math.min(v.duration - 20, v.currentTime + 70); v.currentTime = window.__mvTo; await pause(300); while (sb.updating) await pause(1); const times = Math.max(2, Math.min(60, Math.floor(24e6 / window.__piece.byteLength))), big = new Uint8Array(window.__piece.byteLength * times); for (let i = 0; i < times; i++) big.set(new Uint8Array(window.__piece), i * window.__piece.byteLength); window.__append.call(sb, big); window.__mvLong = sb.updating; await __w.world({ convertHold: false }); window.__mvAt = performance.now(); })().catch((e) => { __w.world({ convertHold: false }); window.__errors.push('walk: ' + e); })"#,
             r#"=(window.__note = `long append ${window.__mvLong}, at ${__mv.v().currentTime.toFixed(1)} of ${window.__mvTo?.toFixed(1)}, ready ${__mv.v().readyState}`) && window.__mvLong && performance.now() - window.__mvAt > 1500 && __mv.v().currentTime > window.__mvTo && __mv.v().currentTime < window.__mvTo + 10 && !__mv.v().paused && __mv.v().readyState >= 3"#),
+        // a seek to where nothing is here, then back into what is here before its
+        // stream has begun (the bar dragged on and back): the stream asked
+        // for first never takes away the place the player went back to, and
+        // it plays on without waiting. It cleared it, and a seek there
+        // waited for good (PlayerScrub, "still seeking", 2026-12-21)
+        s("PlayerSeekBackWhileStarting", r#"(async () => { const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)); window.__mvAt = 0; window.__mvBack = v.currentTime; await __w.world({ convertHold: true }); const b = v.buffered, gaps = []; let from = 0; for (let i = 0; i < b.length; i++) { gaps.push([from, b.start(i)]); from = b.end(i); } gaps.push([from, v.duration]); const g = gaps.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]))[0]; window.__mvAway = (g[0] + g[1]) / 2; v.currentTime = window.__mvAway; await pause(300); v.currentTime = window.__mvBack; await pause(700); window.__mvWaits = window.__mvStats.waiting; await __w.world({ convertHold: false }); window.__mvAt = performance.now(); })().catch((e) => { __w.world({ convertHold: false }); window.__errors.push('walk: ' + e); })"#,
+            r#"=(window.__note = `away to ${window.__mvAway?.toFixed(1)} and back: at ${__mv.v().currentTime.toFixed(1)} of ${window.__mvBack?.toFixed(1)}, seeking ${__mv.v().seeking}, ready ${__mv.v().readyState}, ${window.__mvStats.waiting - window.__mvWaits} waits; ${(window.__movies.trace ?? []).slice(-12).join(' | ')}`) && window.__mvAt && window.__mvStats.waiting === window.__mvWaits && performance.now() - window.__mvAt > 3000 && !__mv.v().seeking && __mv.v().currentTime > window.__mvBack && __mv.v().currentTime < window.__mvBack + 10 && !__mv.v().paused && __mv.v().readyState >= 3"#),
         // forty seconds in, then closed: the title behind says where it
         // stopped, and Continue watching has it at once, without leaving
         s("PlayerStop", r#"(() => { document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); __mv.v().currentTime = 40; window.__mvAt = performance.now(); })()"#,
@@ -1390,6 +1461,10 @@ fn desktop() -> Vec<Step> {
         s("BoxAdded", "__w.type('#box-name input', 'box-9b1c'); __w.click('.flow c-button button', 'Add box')", "=[...document.querySelectorAll('c-row .title .text')].some((t) => t.textContent === 'box-9b1c') && document.querySelectorAll('.joined-boxes c-row').length === 2"),
         s("HardwareRemove", "__w.click('c-row .act', 'Remove')", "c-row .act.danger"),
         s("SettingsDeveloper", "__w.click('c-row .act', 'Keep'); __w.click('c-sidenav button', 'Developer settings')", "=document.querySelectorAll('.tab.developer c-row.program').length === 2 && [...document.querySelectorAll('.tab.developer c-row.program .act')].map((b) => b.textContent).join() === 'Stop'"),
+        // drawn again from what was read, at once, while the app is slow
+        // to answer (its client out on a long sync): never Loading
+        s("DeveloperFromKept", "__w.world({ agentHang: true }).then(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => { window.__dev = -1; const t = performance.now(); __w.click('c-sidenav button', 'Developer settings'); if (document.querySelectorAll('.tab.developer c-row.program').length === 2) window.__dev = performance.now() - t; }, 300); })", "=window.__dev >= 0 && window.__dev < 100 && !document.querySelector('.tab.developer')?.textContent.includes('Loading')"),
+        s("DeveloperAnswersAgain", "__w.world({ agentHang: false })", "=document.querySelectorAll('.tab.developer c-row.program').length === 2"),
         s("DeveloperAsk", "__w.world({ agentAsk: true })", "=document.querySelector('#agent-ask .words')?.textContent === 'kitty wants to use Git' && document.querySelector('#agent-ask .path')?.textContent === '/usr/bin/kitty'"),
         s("DeveloperAnswered", "setTimeout(() => [...document.querySelectorAll('#agent-ask button')].find((b) => b.textContent.trim() === 'Allow').click(), 1200); setTimeout(() => window.dispatchEvent(new CustomEvent('commonty-agent')), 1500)", "=!document.querySelector('#agent-ask')"),
         s("DeveloperStop", "__w.click('.tab.developer c-row.program .act', 'Stop')", "=!document.querySelector('.tab.developer c-row.program .act')"),
@@ -1399,6 +1474,12 @@ fn desktop() -> Vec<Step> {
         // nothing viewed need be kept on this device (photos.md, Browsing)
         s("SettingsKeepNothing", "__w.click('c-sidenav button', 'Storage')", "=[...document.querySelectorAll('select')].find((x) => x.ariaLabel === 'Keep recently viewed')?.querySelector('option')?.textContent === 'Nothing'"),
         s("SettingsDevice", "__w.click('c-sidenav button', 'This device')", "c-toggle"),
+        // crash reports (app.md, Crash reports): off to start with, one
+        // sentence of what goes; a report waiting is shown whole, then not sent
+        s("CrashReportsOff", "", "=(() => { const r = [...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports'); return r && r.querySelector('c-toggle button')?.ariaChecked === 'false' && r.querySelector('.meta')?.textContent.startsWith('After a crash, sends') && !document.querySelector('.crash-ask'); })()"),
+        s("CrashReportsOn", "[...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports').querySelector('c-toggle button').click()", "=[...document.querySelectorAll('.tab c-row')].find((x) => x.querySelector('.title')?.textContent === 'Send crash reports')?.querySelector('c-toggle button')?.ariaChecked === 'true' && !document.querySelector('.crash-ask')"),
+        s("CrashAsked", "__w.world({ crashWaiting: 1 }).then(() => import('./app.js')).then((a) => a.refresh())", "=(() => { const p = document.querySelector('.crash-ask'); const t = p?.querySelector('pre.crash-report')?.textContent ?? ''; return p && JSON.parse(t).kind === 'panic' && JSON.parse(t).at === 'app/tauri/src/movies.rs:120:9' && [...p.querySelectorAll('.c-popup-foot button')].map((b) => b.textContent).join() === \"Don't send,Always send,Send\"; })()"),
+        s("CrashNotSent", "__w.click('.crash-ask .c-popup-foot button', \"Don't send\")", "=!document.querySelector('.crash-ask')"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
         s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),
@@ -1448,27 +1529,40 @@ fn desktop() -> Vec<Step> {
         s("HomeDragKept", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('c-header .home'), 400)", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos,Movies,Games'"),
         s("HomeKeys", "(() => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); })()", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Photos,Git,Movies,Games' && document.activeElement?.dataset.name === 'Git' && document.querySelector('.home-page .said')?.textContent === 'Git, 4 of 6'"),
         // Games (docs/design/games.md, The Games screen): David's targets, failing in the walk.
-        // The library painted within 100 ms of the tap, from what the app carries
-        s("GamesLibrary", "(() => { window.__g = -1; __w.click('c-header .home'); setTimeout(() => { const t = performance.now(); __w.click('.home-page .app', 'Games'); if (document.querySelectorAll('.ggrid .tile').length > 100) window.__g = performance.now() - t; }, 300); })()", "=window.__g >= 0 && window.__g < 100 && document.querySelectorAll('.games-page .servers .server').length === 2 && document.querySelector('.ggrid img.cover')"),
+        // The library painted within 100 ms of the tap, from what the app carries: every
+        // game its name on a coloured tile, never a blank grid
+        s("GamesLibrary", "(() => { window.__g = -1; __w.click('c-header .home'); setTimeout(() => { const t = performance.now(); __w.click('.home-page .app', 'Games'); const d = performance.now() - t; const c = [...document.querySelectorAll('.ggrid .tile .cover')]; if (c.length > 100 && c.every((x) => x.dataset.name && getComputedStyle(x).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(x, '::before').content.length > 2)) window.__g = d; }, 300); })()", "=window.__g >= 0 && window.__g < 100 && document.querySelectorAll('.games-page .servers .server').length === 2"),
+        // covers come from the app (the walk's own, never Steam) and fade in over the
+        // tiles; a game with no Steam id keeps its tile
+        s("GamesCovers", "", "=document.querySelectorAll('.ggrid .cover img.in').length >= 5 && [...document.querySelectorAll('.ggrid li')].find((l) => l.dataset.n === 'minecraft')?.querySelector('.cover')?.dataset.name === 'Minecraft' && ![...document.querySelectorAll('.ggrid li')].find((l) => l.dataset.n === 'minecraft').querySelector('img')"),
         // a keystroke filters the grid within a frame
         s("GamesSearch", "(() => { const t = performance.now(); __w.type('.games-page .gsearch', 'valh'); window.__s = performance.now() - t; })()", "=window.__s < 16 && [...document.querySelectorAll('.ggrid li')].filter((l) => !l.hidden).length === 3"),
         // a game's ribbon opens within 50 ms
-        s("GamesRibbon", "(() => { const t = performance.now(); __w.click('.ggrid li:not([hidden]) .tile', 'Valheim'); window.__r = document.querySelector('.ribbon .open h2')?.textContent.startsWith('Valheim') ? performance.now() - t : -1; })()", "=window.__r >= 0 && window.__r < 50 && document.querySelector('.ribbon .fields input') && document.querySelector('.ribbon img.cover.big') && document.querySelector('.ribbon .start') && document.querySelector('.games-page.veiled') && Math.abs(document.querySelector('.games-page .veil').getBoundingClientRect().top - document.querySelector('c-header').getBoundingClientRect().bottom) < 2 && getComputedStyle(document.querySelector('.games-page > .ggrid') ?? document.querySelector('.games-page > :not(.veil):not(.ribbon)')).filter.includes('blur')"),
+        s("GamesRibbon", "(() => { const t = performance.now(); __w.click('.ggrid li:not([hidden]) .tile', 'Valheim'); window.__r = document.querySelector('.ribbon .open h2')?.textContent.startsWith('Valheim') ? performance.now() - t : -1; })()", "=window.__r >= 0 && window.__r < 50 && document.querySelector('.ribbon .fields input') && document.querySelector('.ribbon .cover.big')?.dataset.name.startsWith('Valheim') && document.querySelector('.ribbon .cover.big img') && document.querySelector('.ribbon .start') && document.querySelector('.games-page.veiled') && Math.abs(document.querySelector('.games-page .veil').getBoundingClientRect().top - document.querySelector('c-header').getBoundingClientRect().bottom) < 2 && getComputedStyle(document.querySelector('.games-page > .ggrid') ?? document.querySelector('.games-page > :not(.veil):not(.ribbon)')).filter.includes('blur')"),
         s("GamesRibbonClosed", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))", "=!document.querySelector('.ribbon') && !document.querySelector('.veil')"),
-        s("GamesStart", "__w.type('.games-page .gsearch', 'terraria'); __w.click('.ggrid li:not([hidden]) .tile', 'Terraria'); setTimeout(() => __w.click('.ribbon .start'), 100)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'terraria' && document.querySelector('.server-page .copy input').value === 'terraria3.david.internal:2456'"),
+        s("GamesStart", "__w.type('.games-page .gsearch', 'terraria'); __w.click('.ggrid li:not([hidden]) .tile', 'Terraria'); setTimeout(() => __w.click('.ribbon .start'), 100)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'terraria' && document.querySelector('.server-page .copy input').value === 'terraria.david.internal:7777'"),
         s("GamesRunning", "setTimeout(() => __w.click('.server-page .back'), 1800)", "=[...document.querySelectorAll('.games-page .server')].some((c) => c.textContent.includes('terraria') && c.textContent.includes('running'))"),
         // a server's page from My servers within 100 ms, from what was read before
-        s("GameServerPage", "(() => { window.__p = -1; const t = performance.now(); __w.click('.games-page .server', 'Midgard'); if (document.querySelector('.server-page .spanel h2')?.textContent === 'Midgard') window.__p = performance.now() - t; })()", "=window.__p >= 0 && window.__p < 100 && document.querySelector('.server-page c-tabs')"),
-        s("GameInvite", "__w.click('.server-page .gsection button', 'Invite someone')", "=document.querySelector('.invite-link .copy input')?.value.startsWith('https://commonty.org/join#guest-') && [...document.querySelectorAll('.gsection .plist .kind')].some((k) => k.textContent === 'guest')"),
+        s("GameServerPage", "(() => { window.__p = -1; const t = performance.now(); __w.click('.games-page .server', 'midgard'); if (document.querySelector('.server-page .spanel h2')?.textContent === 'midgard') window.__p = performance.now() - t; })()", "=window.__p >= 0 && window.__p < 100 && document.querySelector('.server-page c-tabs')"),
+        s("GameInvite", "__w.click('.server-page .gsection button', 'Invite a guest')", "=document.querySelector('.invite-link .copy input')?.value.startsWith('https://commonty.org/guest#') && [...document.querySelectorAll('.gsection .plist .kind')].some((k) => k.textContent === 'guest')"),
         s("GameConsole", "__w.click('.server-page c-tabs button', 'Console'); setTimeout(() => { __w.type('.cmdline input', 'save'); document.querySelector('.cmdline input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)", "=document.querySelector('.gsection pre.log')?.textContent.includes('Game server connected') && document.querySelector('.gsection pre.log').textContent.includes('> save')"),
-        s("GameMods", "__w.click('.server-page c-tabs button', 'Mods'); setTimeout(() => { __w.type('.gsection input[type=search]', 'bepinex'); document.querySelector('.gsection input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); setTimeout(() => __w.click('.gsection .plist button', 'Add'), 400); }, 300)", "=[...document.querySelectorAll('.gsection .plist li span:first-child')].filter((n) => n.textContent === 'BepInExPack Valheim').length >= 1 && [...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Turn off')"),
+        s("GameMods", "__w.click('.server-page c-tabs button', 'Mods'); setTimeout(() => { __w.type('.gsection input[type=search]', 'bepinex'); document.querySelector('.gsection input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); setTimeout(() => __w.click('.gsection .plist button', 'Add'), 400); }, 300)", "=[...document.querySelectorAll('.gsection .plist li span:first-child')].some((n) => n.textContent.includes('BepInExPack_Valheim')) && [...document.querySelectorAll('.gsection button')].filter((b) => b.textContent === 'Turn off').length === 2"),
+        // the kept worlds, newest first, and a deleted server's beside them
+        s("GameWorlds", "__w.click('.server-page c-tabs button', 'Worlds')", "=document.querySelectorAll('.gsection ul.plist')[0]?.children.length === 2 && [...document.querySelectorAll('.gsection h3')].some((h) => h.textContent === 'From oldworld, deleted') && [...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Back up now')"),
+        s("GameInvited", "__w.click('.server-page .back'); setTimeout(() => __w.click('.games-page .server', 'craft'), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'craft' && document.querySelector('.server-page .spanel .desc')?.textContent.includes(\"sam's\") && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console' || b.textContent === 'Worlds') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
+        // a member invited chips in, and takes it back
         s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),
-        s("GameInvited", "__w.click('.server-page .back'); setTimeout(() => __w.click('.games-page .server', \"Sam's world\"), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === \"Sam's world\" && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         // Computers (docs/design/compute.md): the cards with what each is
         // doing now and Trash, never a game server; New computer in a popup
         // over the blurred page with the header still working, the room of
         // each choice; a new one with its Connect, Now and Activity, up a
         // moment after; reset, stopped, to Trash, purged
+        // the app just started, the controller not answering: the cards
+        // from the list kept on this device, at once; then its failure said
+        // on the page with the cards kept
+        s("ComputersFromKept", "__w.world({ computersHang: true }).then(async () => { const m = await import('./app.js'); window.__cpAt = -1; const t = performance.now(); m.go('computers'); const look = () => { if (document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2) window.__cpAt = performance.now() - t; else if (performance.now() - t < 3000) requestAnimationFrame(look); }; look(); })", "=window.__cpAt >= 0 && window.__cpAt < 300"),
+        s("ComputersFailed", "__w.world({ computersFail: 'the controller did not answer', computersHang: false })", "=document.querySelector('.cp-page .cp-error')?.textContent.includes('the controller did not answer') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
+        s("ComputersAnswered", "__w.world({ computersFail: null }).then(() => import('./app.js')).then((m) => m.go('computers'))", "=!document.querySelector('.cp-page .cp-error:not([hidden])') && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("Computers", "import('./app.js').then((m) => m.go('computers'))", "=document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2 && ![...document.querySelectorAll('.cp-name')].some((n) => n.textContent === 'mc') && document.querySelectorAll('.cp-trash c-row').length === 1 && document.querySelector('.cp-sum')?.textContent === '1 running · 4 cores · 8 GB in use' && Number(document.querySelector('.cp-card[data-id=\"0123456789abcdef\"] .cp-track')?.ariaValueNow) > 0 && document.querySelector('.cp-card .cp-ssh code')?.textContent === 'commonty computer ssh dev'"),
         s("ComputerNewPopup", "__w.click('.cp-page .cp-new-btn')", "=(() => { const h = document.querySelector('c-header').getBoundingClientRect(); const top = document.elementFromPoint(h.left + h.width / 2, h.top + h.height / 2); return document.querySelector('.c-veil .c-popup h2')?.textContent === 'New computer' && document.querySelector('.cp-limit')?.textContent === 'up to 28 cores · 120 GB on home2' && !document.querySelector('.cp-new .cp-warn').hidden && document.querySelector('c-header').contains(top) && getComputedStyle(document.querySelector('.c-veil')).backdropFilter.includes('blur'); })()"),
         s("ComputerNewMine", "__w.click('.cp-seg button', 'My hardware only')", "=document.querySelector('.cp-limit')?.textContent === 'up to 6 cores · 24 GB on home3' && document.querySelector('.cp-new .cp-warn').hidden && document.querySelector('.cp-foot-sum')?.textContent === 'NixOS · 2 cores · 4 GB · 32 GB disk'"),
@@ -1494,6 +1588,16 @@ fn desktop() -> Vec<Step> {
         s("UnlockSlowNetwork", "__w.world({ netSlow: 800 })", ".locked c-pin#pin"),
         s("UnlockToHome", "(() => { window.__home = -1; const t = performance.now(); __w.type('#pin input', '123456'); __w.click('.locked c-button button'); const look = () => { if (document.querySelector('.home-page .apps')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; requestAnimationFrame(look); })()", "=window.__home >= 0 && window.__home < 300"),
         s("UnlockFastNetwork", "__w.world({ netSlow: 0 })", ".home-page .apps"),
+        // storage.md, Reading on the device: with every box and service slow,
+        // each screen that reads storage draws its content within 300 ms from
+        // what the device holds (`from_device`), never waiting on the network
+        s("DrawsFromDeviceSlow", "__w.world({ netSlow: 3000 })", ".home-page .apps"),
+        s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.files-page .fhead, .files-page .no-files')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceMail", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDevicePhotos", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('photos'); const look = () => { if (document.querySelector('.ph-sizer .ph-row .ph-tile, .ph-sizer .empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceMovies", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('movies'); const look = () => { if (document.querySelector('.mv-main .mv-hero, .mv-main .mv-shelf, .mv-main .mv-empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceGit", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('git'); const look = () => { if (document.querySelector('.git-home .main-col') && !document.querySelector('.git-home .main-col').textContent.includes('Loading')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceFast", "__w.world({ netSlow: 0 })", ".git-home"),
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),

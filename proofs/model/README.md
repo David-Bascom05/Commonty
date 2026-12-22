@@ -326,6 +326,39 @@ by finite counting, no probability axioms. Assumption: a box passes a check only
 what was asked for, which requires a check that needs the piece's bytes (finding 5;
 `digest_only_box_passes`).
 
+## Reading on the device (`Storage/LocalRead.lean`, `Storage/OneBox.lean`; storage.md, Reading on the device)
+
+`Storage.LocalRead`: the client, its sync, the uploader, saves and the window's reads as
+concurrent actors over device states in a lattice (the catalog, grow-only under
+`Index.merge`). The client goes out for a sync step leaving a read copy (`leave`), the sync
+takes in (`syncWork`), saves while it is out go to the inbox (`inboxWrite`), it comes back and
+takes the inbox in (`back`), changes at home move the copy too (`change`). A read returns the
+copy joined with the inbox. `inv_step`: the copy is never newer than the client and the last
+confirmed state is never newer than a read; `read_not_older`: no read rolls back what the device
+confirmed; `read_mono_reach`: reads only move forward along any run; `refresh_converges`: after
+one whole sync with the boxes' signed state, every read from then on holds it. `read_finishes`:
+a reader finishes, with the answer or the deadline's error, within `T + 1` of its own steps
+against any run of the device (its step does not read the device's state); `read_progress`,
+`never_stuck`: each reader step brings the end nearer. `old_read_starves`: the design before,
+where a read waited while the sync had the client, never finishes against a sync that keeps
+it. Assumption: taking the copy is one atomic step (the code's `Views::take`: one short lock,
+never held across a wait); the network deadline `T ≥ 1`.
+
+`Storage.OneBox`: each piece is asked of its holders one at a time, nearest first, taking the
+first answer that matches the signed fingerprint. `read_verified`: whatever the boxes send, a
+one-box read returns only the stripe's data (by `Integrity.read_correct`);
+`read_available`: it reads the stripe whenever `k` pieces each have one honest holder anywhere
+in their list; `asks_only_until_good`, `nearest_good_is_alone`: no box after the first good
+answer is asked. Assumption: collision resistance for every piece sent (`NoCollision`).
+
+Code side (core/storage/store/tests/reads.rs, app/tauri/src/device.rs tests):
+`read_copy_is_the_client_as_it_was_and_writes_nothing` (`leave`, `view_monotone`),
+`reads_stay_instant_during_a_sync` and `_during_an_upload` (`read_finishes`, under 50 ms),
+`reads_and_saves_during_a_sync` (`inboxWrite`, `back`), `no_rollback_across_syncs`
+(`read_mono_reach`), `kept_chunk_tampered_is_refused` (`Integrity.read_correct` on kept
+bytes), `one_box_read_asks_one_box` (`nearest_good_is_alone`), `one_box_falls_back_to_the_next`
+(`read_available`), `one_box_bad_piece_falls_back` (`read_verified`).
+
 ## Spec rules and their theorems
 
 Every rule that came from a finding, with the theorem proving the corrected mechanism safe.
@@ -607,12 +640,11 @@ every message carrying an honest key was signed by it.
   new link (`revoke_is_immediate`, `revoked_stays_out`); every grant was made by a member to a
   non-member (`granted_kept`). Guests take usernames from the members' namespace: no two
   holders of a name, a name held stays held, so a member never takes a guest's name after
-  (`names_unique_kept`, `name_kept`, `name_stays_its_holders`, `claim_of_held_refused`); every
+  (`names_unique_kept`, `name_kept`, `name_stays_its_holders`, `claim_of_held_refused`), and an
+  invite holds no name, only the guest's accept takes one (`invite_takes_no_name`); every
   guest holds one (`guests_named_kept`); the member's invite is enough, no admin
   (`accept_needs_no_admin`); and no step closes a guest but its own close or an admin's remove
-  (`guest_stays`). A member brings in at most `cap` live guests (`guests_capped_kept`), and a
-  member makes at most `cap` guests in a `window`, and a guest's close or removal frees no
-  place in it (`accept_rate_limited`, `close_frees_no_slot`, `remove_frees_no_slot`); a
+  (`guest_stays`). There is no cap on a member's guests (decided 2026-12-19, David); a
   removed member's open links go with them and grant nothing (`removed_members_invites_gone`,
   `accept_by_members_invite`). `commonty-accounts-guests`'s property test holds the same on the code, and
   `commonty-accounts-core`'s log tests the names.

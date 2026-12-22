@@ -24,14 +24,17 @@ fn owner_with_box(tmp: &TempDir, b: &Arc<MemStore>) -> Client {
 #[test]
 fn a_device_that_knows_no_box_joins_through_the_mailbox() {
     let tmp = TempDir::new().unwrap();
-    let b = Arc::new(MemStore::new(1 << 30));
+    let b = Arc::new(MemStore::retaining(1 << 30));
     let mut laptop = owner_with_box(&tmp, &b);
+    let stores=[b.clone(),Arc::new(MemStore::retaining(1<<30)),Arc::new(MemStore::retaining(1<<30))];
+    for (i,store) in stores.iter().enumerate().skip(1) {laptop.attach(i as u64+1,"r",&format!("home{i}"),&format!("box{i}"),store.clone());}
+    laptop.sync().unwrap();
     let mailbox = MemStore::new(1 << 20);
     let mailbox: Arc<dyn PieceStore> = Arc::new(mailbox);
     let dir = tmp.path().join("phone");
     let key = held(9);
     let code = request_join_in(&dir, "phone", key.as_ref(), mailbox.as_ref()).unwrap();
-    let connect = |_: &commonty_storage::catalog::BoxRec, _| Some(b.clone() as Arc<dyn PieceStore>);
+    let connect = |box_rec: &commonty_storage::catalog::BoxRec, _| stores.get(box_rec.place as usize-1).map(|s|s.clone() as Arc<dyn PieceStore>);
     let early = finish_join_in(&dir, key.clone(), mailbox.as_ref(), &connect);
     assert!(early.is_err(), "not approved yet");
     assert!(dir.join("joining").exists());

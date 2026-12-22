@@ -48,6 +48,7 @@ members = [
     "core/git/box",
     "core/git/testing",
     "core/cli",
+    "core/loopback",
     "core/updates/core",
     "core/updates/provenance",
     "app/core",
@@ -79,12 +80,26 @@ opt-level = 3
 [profile.dev.package.commonty-photos-render]
 opt-level = 3
 
-# the app as it ships: cargo build --profile app
+# the app as it ships to other people, a public release (app-v* tags):
+# cargo build --profile app. Whole-program optimisation, one codegen unit:
+# the slowest build there is, never cached
 [profile.app]
 inherits = "release"
 debug = 0
 lto = true
 codegen-units = 1
+strip = true
+
+# the app for everything else: pull requests' and main's packages, and
+# builds on our own computers (nix build .#commonty-app). Optimised as
+# release, without whole-program optimisation, in parallel codegen units,
+# so a change rebuilds its crates and links (docs/design/ci.md, Caches
+# from main)
+[profile.quick]
+inherits = "release"
+debug = 0
+lto = false
+codegen-units = 16
 strip = true
 
 # the names Worker's wasm: worker-build --profile worker
@@ -94,3 +109,4 @@ debug = 0
 opt-level = "s"
 lto = true
 codegen-units = 1
+

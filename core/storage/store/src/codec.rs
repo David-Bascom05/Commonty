@@ -5,22 +5,39 @@ use crate::Error;
 #[derive(Default)]
 pub struct Writer {
     pub buf: Vec<u8>,
+    limit: Option<usize>,
+    exceeded: bool,
+    hash:Option<blake3::Hasher>,
+    written:usize,
 }
 
 impl Writer {
+    pub fn hashing()->Self {Self{hash:Some(blake3::Hasher::new()),..Default::default()}}
+    pub fn hashing_bounded(limit:usize)->Self {Self{limit:Some(limit),..Self::hashing()}}
+    pub fn digest(self)->[u8;32] {*self.hash.expect("hash writer").finalize().as_bytes()}
+
+    pub fn bounded(limit:usize)->Self {Self{buf:Vec::new(),limit:Some(limit),exceeded:false,hash:None,written:0}}
+    pub fn finish(self)->Result<Vec<u8>,Error> {
+        if self.exceeded {Err(Error::Refused("metadata exceeds operation byte budget".into()))} else {Ok(self.buf)}
+    }
     pub fn u8(&mut self, v: u8) {
-        self.buf.push(v);
+        self.raw(&[v]);
     }
     pub fn u32(&mut self, v: u32) {
-        self.buf.extend_from_slice(&v.to_le_bytes());
+        self.raw(&v.to_le_bytes());
     }
     pub fn u64(&mut self, v: u64) {
-        self.buf.extend_from_slice(&v.to_le_bytes());
+        self.raw(&v.to_le_bytes());
     }
     pub fn bool(&mut self, v: bool) {
         self.u8(v as u8);
     }
     pub fn raw(&mut self, v: &[u8]) {
+        if self.exceeded || self.limit.is_some_and(|n|v.len()>n.saturating_sub(self.written)) {
+            self.exceeded=true;return;
+        }
+        self.written=self.written.saturating_add(v.len());
+        if let Some(hash)=self.hash.as_mut(){hash.update(v);return;}
         self.buf.extend_from_slice(v);
     }
     pub fn bytes(&mut self, v: &[u8]) {

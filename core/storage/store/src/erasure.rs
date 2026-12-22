@@ -1,6 +1,16 @@
 use crate::Error;
 use commonty_storage_core::ratio::{piece_len, valid_ratio};
 
+/// Maximum encoded payload held by one erasure job. Ratios are valid core
+/// configurations independently of whether this worker can allocate them.
+pub const MAX_ENCODED_BYTES:usize=128*1024*1024;
+fn work_budget(k:usize,m:usize,len:usize)->Result<(),Error>{
+    if k.checked_add(m).and_then(|n|n.checked_mul(len)).is_none_or(|bytes|bytes>MAX_ENCODED_BYTES){
+        return Err(Error::Refused("erasure job exceeds 128 MiB encoded working-set budget".into()));
+    }
+    Ok(())
+}
+
 // Splits a bundle into k data pieces (the bundle itself, padded) and m parity
 // pieces, any k of which rebuild it. Returns the piece length and the pieces.
 pub fn split(bundle: &[u8], k: usize, m: usize) -> Result<(usize, Vec<Vec<u8>>), Error> {
@@ -8,6 +18,7 @@ pub fn split(bundle: &[u8], k: usize, m: usize) -> Result<(usize, Vec<Vec<u8>>),
         return Err(Error::BadRatio);
     }
     let len = piece_len(bundle.len() as u64, k as u64).ok_or(Error::BadRatio)? as usize;
+    work_budget(k,m,len)?;
     let mut pieces: Vec<Vec<u8>> = (0..k)
         .map(|i| {
             let start = (i * len).min(bundle.len());
@@ -32,13 +43,14 @@ pub fn restore(
     m: usize,
     len: usize,
 ) -> Result<Vec<Vec<u8>>, Error> {
-    let data = restore_data(pieces, k, m, len)?;
-    let mut all = data.clone();
+    work_budget(k,m,len)?;
+    let mut all = restore_data(pieces, k, m, len)?;
     if m > 0 {
         if pieces[k..].iter().all(|p| p.is_some()) {
             all.extend(pieces[k..].iter().map(|p| p.clone().unwrap_or_default()));
         } else {
-            all.extend(reed_solomon_simd::encode(k, m, &data).map_err(|_| Error::BadRatio)?);
+            let parity = reed_solomon_simd::encode(k, m, &all).map_err(|_| Error::BadRatio)?;
+            all.extend(parity);
         }
     }
     Ok(all)
@@ -58,6 +70,9 @@ pub fn restore_data(
         return Err(Error::BadRatio);
     }
     let have = pieces.iter().filter(|p| p.is_some()).count();
+    // Data-only reads never allocate the absent parity shards. Budget the
+    // available inputs and reconstructed data, not the configured full code.
+    work_budget(k,have,len)?;
     if have < k {
         return Err(Error::NotEnoughPieces { have, need: k });
     }
@@ -139,5 +154,17 @@ mod tests {
                 prop_assert_eq!(&data[i][..], &pieces[i][from..to]);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+    #[test]
+    fn high_parity_ratio_is_refused_before_gigabyte_allocation(){
+        assert!(matches!(split(&vec![0;16*1024*1024],1,254),Err(Error::Refused(_))));
+        assert!(matches!(restore_data(&vec![None;255],255,0,64*1024*1024),Err(Error::Refused(_))));
+        let mut sparse=vec![None;255];sparse[0]=Some(vec![0;1024*1024]);
+        assert_eq!(restore_data(&sparse,1,254,1024*1024).unwrap().len(),1,"absent parity is never allocated for a healthy data-only read");
     }
 }

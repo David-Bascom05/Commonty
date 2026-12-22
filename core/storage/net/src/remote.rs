@@ -6,7 +6,8 @@ use commonty_storage::keys::KeySigner;
 use commonty_storage::{piece, spot};
 use std::collections::HashMap;
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::relay_budget::{RelayBudget, Urgency};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -55,6 +56,8 @@ impl Route {
 // yet measured counts as near on a shared network, far through the relay.
 pub const NEAR_US: u64 = 1_000;
 pub const RELAY_US: u64 = 50_000;
+/// What a box that did not answer counts as: behind any box that answers
+pub const FAILED_US: u64 = 60_000_000;
 
 #[derive(Default)]
 pub struct Latency {
@@ -64,9 +67,20 @@ pub struct Latency {
 impl Latency {
     pub fn note(&self, place: u64, micros: u64) {
         let mut m = self.by_place.lock().unwrap_or_else(|e| e.into_inner());
-        // a moving average, an eighth of each new round trip
+        // a moving average, an eighth of each new round trip; a box back
+        // after failing starts again from this answer
         let e = m.entry(place).or_insert(micros);
+        if *e >= FAILED_US {
+            *e = micros;
+        }
         *e = (*e * 7 + micros) / 8;
+    }
+
+    /// A box that did not answer: counted as far as a box can be for its
+    /// next reads, and back to its measured distance once it answers (an
+    /// answer replaces the penalty rather than averaging with it)
+    pub fn note_failed(&self, place: u64) {
+        self.by_place.lock().unwrap_or_else(|e| e.into_inner()).insert(place, FAILED_US);
     }
 
     pub fn get(&self, place: u64) -> Option<u64> {
@@ -112,6 +126,9 @@ impl Ranker for Nearest {
 
 // A box somewhere else, as a PieceStore: every call one signed request, and
 // every answer checked to be that box's, to that request.
+/// How long a caller keeps asking a busy box before giving up on this route.
+const BUSY_RETRY: Duration = Duration::from_secs(60);
+
 pub struct RemoteStore {
     pub key: Key,
     signer: Arc<dyn KeySigner>,
@@ -125,7 +142,22 @@ pub struct RemoteStore {
     disk: u64,
     // the transport, for Net routes
     link: Option<Arc<crate::link::Link>>,
+    // the Cloudflare relay's budget this store counts against (this
+    // process's for a relay over https unless one is given: one over plain
+    // http is a stand-in of ours, a test's or a local Worker, which bills
+    // nobody), and how urgent its requests are (relay_budget.rs)
+    budget: Option<Arc<RelayBudget>>,
+    urgency: Urgency,
+    // when the routes before a preferred relay were last tried again
+    probed: AtomicU64,
+    // how long this box is left alone through the relay after the relay
+    // refused or failed for it alone (its mailbox spent, not connected)
+    box_backoff: crate::backoff::Backoff,
 }
+
+// a relay preferred since the last answer: the routes before it are tried
+// again this often, so a box found directly again leaves the relay
+pub const PROBE_EVERY: u64 = 60;
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -155,7 +187,23 @@ impl RemoteStore {
             direct: Mutex::new(HashMap::new()),
             disk: 0,
             link: None,
+            budget: None,
+            urgency: crate::relay_budget::default_urgency(),
+            probed: AtomicU64::new(0),
+            box_backoff: crate::backoff::Backoff::new(),
         }
+    }
+
+    // counted against `budget` instead of this process's
+    pub fn with_budget(mut self, budget: Arc<RelayBudget>) -> RemoteStore {
+        self.budget = Some(budget);
+        self
+    }
+
+    // how urgent its relay requests are (relay_budget::Urgency)
+    pub fn urgency(mut self, urgency: Urgency) -> RemoteStore {
+        self.urgency = urgency;
+        self
     }
 
     // the same box, asking one of its other disks
@@ -230,14 +278,56 @@ impl RemoteStore {
         Ok(answer)
     }
 
+    // Through the Cloudflare relay, within the budget: a refusal here sends
+    // nothing; a refusal or failure from the Worker stops the relay a while.
+    // A refusal either way is WouldBlock: the box was not asked
     fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
+        let url = route.url(&self.key);
+        let budget = match &self.budget {
+            Some(b) => Some(b.clone()),
+            None if url.starts_with("https://") => Some(crate::relay_budget::global()),
+            None => None,
+        };
+        let urgency = crate::relay_budget::effective(self.urgency);
+        if let Some(b) = &budget {
+            if let Some(wait) = self.box_backoff.waiting(now()) {
+                return Err(crate::relay_budget::refusal(wait));
+            }
+            b.take(urgency, now()).map_err(crate::relay_budget::refusal)?;
+        }
         let mut resp = self
             .agent
-            .post(&route.url(&self.key))
+            .post(&url)
             .header("content-type", "application/octet-stream")
+            .header(crate::relay_budget::URGENT_HEADER, if urgency == Urgency::Urgent { "1" } else { "0" })
             .send(frame)
             .map_err(other)?;
         let status = resp.status().as_u16();
+        // Who the refusal is about. This box alone (its mailbox spent for
+        // everyone or for this node, or the box not connected or not
+        // answering): only this store waits. This node (its own caps at the
+        // Worker, or the fleet quiet) or the Worker failing: every relay
+        // request of the process waits. Either wait is the Retry-After at
+        // most backoff::CAP (half an hour), however long it says.
+        if let Some(b) = &budget {
+            b.heard(resp.headers().get(crate::relay_budget::HEADER).and_then(|v| v.to_str().ok()), now());
+            let one_box = resp.headers().get(crate::relay_budget::SPENT_HEADER).is_some() || status == 502 || status == 504;
+            if one_box {
+                let wait = self.box_backoff.failed(now(), crate::backoff::retry_after(&resp));
+                b.answered();
+                if status == 429 {
+                    return Err(crate::relay_budget::refusal(wait));
+                }
+            } else if crate::backoff::backs_off(status) {
+                let wait = b.refused(now(), crate::backoff::retry_after(&resp));
+                if status == 429 {
+                    return Err(crate::relay_budget::refusal(wait));
+                }
+            } else {
+                b.answered();
+                self.box_backoff.ok();
+            }
+        }
         let body = resp
             .body_mut()
             .with_config()
@@ -259,7 +349,9 @@ impl RemoteStore {
     // the preferred route first, then the others; an answer that is not the
     // box's own counts as no answer
     pub fn call(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Answer> {
-        let ans = self.call_at(op, name, a, b, body.clone(), None)?;
+        let mut req = Request::new(op, name, a, b, self.key, body);
+        req.disk = self.disk;
+        let ans = self.call_at(&mut req, None)?;
         // a box takes nothing signed in or before the second it started, and
         // says that second: a reader whose clock is behind the box's (within
         // SKEW: anything more is refused anyway) signs again just after it.
@@ -269,36 +361,61 @@ impl RemoteStore {
         }
         match started_from(&ans.body) {
             Some(started) if started < now().saturating_add(crate::server::SKEW) => {
-                self.call_at(op, name, a, b, body, Some(now().max(started + 1)))
+                self.call_at(&mut req, Some(now().max(started + 1)))
             }
             Some(_) => Ok(ans),
             // (this box's own refusals: a clock too far off, a nonce again)
             None if ans.body != b"repeated request" && !ans.body.starts_with(b"stale request:") => {
                 std::thread::sleep(Duration::from_millis(1100));
-                self.call_at(op, name, a, b, body, None)
+                self.call_at(&mut req, None)
             }
             None => Ok(ans),
         }
     }
 
-    fn call_at(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>, time: Option<u64>) -> io::Result<Answer> {
-        if body.len() > MOST_FRAME - 4096 {
+    fn call_at(&self, req: &mut Request, time: Option<u64>) -> io::Result<Answer> {
+        if req.body.len() > MOST_FRAME - 4096 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "too large to send",
             ));
         }
-        let small = body.len() < 64 * 1024;
-        let first = self.preferred.load(Ordering::Relaxed);
+        let small = req.body.len() < 64 * 1024;
+        let mut first = self.preferred.load(Ordering::Relaxed);
+        // a preferred relay: the routes before it again now and then
+        if first > 0 && matches!(self.routes.get(first), Some(Route::Relay(_))) {
+            let t = now();
+            if t.saturating_sub(self.probed.load(Ordering::Relaxed)) >= PROBE_EVERY {
+                self.probed.store(t, Ordering::Relaxed);
+                first = 0;
+            }
+        }
         let mut last = io::Error::new(io::ErrorKind::NotConnected, "no route to the box");
-        let mut req = Request::new(op, name, a, b, self.key, body);
-        req.disk = self.disk;
+        // the relay held back by its budget: the box was not asked, which
+        // says nothing of it, whatever the other routes said
+        let mut held = None;
         for i in 0..self.routes.len() {
             let at = (first + i) % self.routes.len();
             let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
-            let id = request_id(&frame).map_err(other)?;
+            let mut id = request_id(&frame).map_err(other)?;
             let started = Instant::now();
-            match self.send(at, &frame) {
+            let mut sent = self.send(at, &frame);
+            // A busy box has not taken the request: wait and ask it again,
+            // doubling the pause, for at most BUSY_RETRY. It is never an answer
+            // and never a missing piece.
+            let mut pause = Duration::from_millis(50);
+            while sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) && started.elapsed() < BUSY_RETRY {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_secs(2));
+                let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
+                id = request_id(&frame).map_err(other)?;
+                sent = self.send(at, &frame);
+            }
+            if sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) {
+                last = io::Error::new(io::ErrorKind::WouldBlock, "the box stayed busy");
+                continue;
+            }
+            match sent {
                 Ok(bytes) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);
@@ -312,10 +429,20 @@ impl RemoteStore {
                     }
                     Err(e) => last = io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
                 },
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => held = Some(e),
                 Err(e) => last = e,
             }
         }
-        Err(last)
+        // no route answered: the box goes behind the others for reads
+        // until it answers again (docs/design/storage.md, Reading on the
+        // device, rule 3); one the relay's budget held back was not asked,
+        // and keeps its place
+        if held.is_none() {
+            if let Some((place, l)) = &self.latency {
+                l.note_failed(*place);
+            }
+        }
+        Err(held.unwrap_or(last))
     }
 
     fn ok(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Vec<u8>> {
@@ -323,7 +450,8 @@ impl RemoteStore {
         let why = || String::from_utf8_lossy(&ans.body).into_owned();
         match ans.status {
             Status::Ok => Ok(ans.body),
-            Status::NotFound => Err(io::Error::new(io::ErrorKind::NotFound, name.to_string())),
+            // the box's own signed answer (Answer::open checked it)
+            Status::NotFound => Err(commonty_storage::boxes::absent(name)),
             Status::Refused => Err(io::Error::new(io::ErrorKind::PermissionDenied, why())),
             Status::Bad => Err(io::Error::new(io::ErrorKind::InvalidInput, why())),
             Status::Stale => Err(io::Error::new(io::ErrorKind::TimedOut, why())),
@@ -361,6 +489,80 @@ impl RemoteStore {
 }
 
 impl PieceStore for RemoteStore {
+    fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>>{self.ok(Op::ProtectionReceipt,&format!("{namespace}recovery/policy"),0,0,vec![])}
+    fn shared_challenge(&self, namespace: &str) -> io::Result<[u8;32]> {
+        self.ok(Op::SharedChallenge, &format!("{namespace}recovery/challenge"), 0, 0, vec![])?.try_into().map_err(|_|hostile("invalid shared retention challenge"))
+    }
+    fn authorize_shared(&self, namespace: &str, commit: [u8;32], authorization: &[u8]) -> io::Result<()> {
+        let mut body=commit.to_vec(); body.extend_from_slice(authorization);
+        self.ok(Op::SharedAuthorization, &format!("{namespace}recovery/authorization"), 0, 0, body).map(|_|())
+    }
+    fn retirement_proof(&self,name:&str)->io::Result<Vec<u8>> {self.ok(Op::RetirementProof,name,0,0,vec![])}
+    fn reserve_capacity(&self,namespace:&str,desired:u64)->io::Result<u64> {
+        let bytes=self.ok(Op::ReserveCapacity,&format!("{namespace}recovery/policy"),desired,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|hostile("invalid capacity grant"))?))
+    }
+    fn capacity_grant(&self,namespace:&str)->io::Result<u64> {
+        let bytes=self.ok(Op::CapacityGrant,&format!("{namespace}recovery/policy"),0,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|hostile("invalid capacity grant"))?))
+    }
+    fn charged_usage(&self,namespace:&str)->io::Result<u64> {
+        let bytes=self.ok(Op::ChargedUsage,&format!("{namespace}recovery/policy"),0,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|hostile("invalid charged usage"))?))
+    }
+    fn authority_key(&self)->io::Result<[u8;32]> {
+        self.ok(Op::RetentionAuthority,"",0,0,vec![])?.try_into().map_err(|_|hostile("invalid retention authority key"))
+    }
+
+    fn recovery_receipt(&self,name:&str,epoch:u64)->io::Result<Vec<u8>> {
+        self.ok(Op::RecoveryReceipt,name,epoch,0,vec![])
+    }
+
+    fn admit_recovery_certificate(&self,name:&str,bytes:&[u8])->io::Result<()> {
+        self.ok(Op::RecoveryCertificate,name,0,0,bytes.to_vec()).map(|_|())
+    }
+
+    fn retention_capability(&self) -> io::Result<bool> {
+        self.ok(Op::RetentionCapability, "", 0, 0, vec![]).map(|b| b == [1])
+    }
+
+    fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
+        self.ok(Op::ProtectionState, &format!("{namespace}recovery/policy"), 0, 0, vec![]).map(|b| b == [1])
+    }
+
+    fn latch_protection(&self, namespace: &str) -> io::Result<()> {
+        self.ok(Op::ProtectionLatch, &format!("{namespace}recovery/policy"), 0, 0, vec![]).map(|_| ())
+    }
+
+    fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8;32])]) -> io::Result<()> {
+        let encoded = dependencies.iter().try_fold(bytes.len().saturating_add(16), |total, (name, _)| {
+            total.checked_add(name.len()).and_then(|n| n.checked_add(40))
+        });
+        if encoded.is_none_or(|n| n > MOST_FRAME - 4096) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "recovery commit exceeds wire budget"));
+        }
+        let mut w = commonty_storage::codec::Writer::default();
+        w.bytes(bytes);
+        w.u64(dependencies.len() as u64);
+        let prefix=crate::server::owner_parts(name).map(|(_,inner)|&name[..name.len()-inner.len()]).unwrap_or("");
+        for (dependency,digest) in dependencies {
+            let relative=dependency.strip_prefix(prefix).ok_or_else(||hostile("dependency outside authenticated namespace"))?;
+            w.str(relative); w.raw(digest);
+        }
+        self.ok(Op::RecoveryCommit, name, 0, 0, w.buf).map(|_| ())
+    }
+
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
+        let index = serde_json::to_vec(list).map_err(other)?;
+        if bytes.len().saturating_add(index.len()).saturating_add(16) > MOST_FRAME - 4096 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "recovery commit exceeds wire budget"));
+        }
+        let mut w = commonty_storage::codec::Writer::default();
+        w.bytes(bytes);
+        w.bytes(&index);
+        self.ok(Op::RecoveryCommitListed, name, 0, 0, w.buf).map(|_| ())
+    }
+
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         self.ok(Op::Put, name, 0, 0, bytes.to_vec()).map(|_| ())
     }
@@ -388,6 +590,9 @@ impl PieceStore for RemoteStore {
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        if len > MOST_BLOB || offset.checked_add(len).is_none() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "range exceeds operation budget"));
+        }
         let mut out = Vec::new();
         while (out.len() as u64) < len {
             let want = (len - out.len() as u64).min(PART);
@@ -410,7 +615,29 @@ impl PieceStore for RemoteStore {
     }
 
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
-        Ok(names_of(&self.ok(Op::List, prefix, 0, 0, vec![])?))
+        let mut names = Vec::new();
+        let mut cursor = String::new();
+        let mut bytes = 0usize;
+        loop {
+            let page = self.list_page(prefix, &cursor, 1024)?;
+            let Some(last) = page.last() else { return Ok(names); };
+            cursor = last.clone();
+            bytes = bytes.saturating_add(page.iter().map(|n| n.len() + std::mem::size_of::<String>()).sum::<usize>());
+            if bytes > 16 << 20 { return Err(io::Error::new(io::ErrorKind::OutOfMemory, "inventory exceeds materialization budget; use list_page")); }
+            names.extend(page);
+        }
+    }
+
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        if limit == 0 || limit > 1024 || after.len() > crate::wire::MOST_NAME {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid inventory page"));
+        }
+        let names = names_of(&self.ok(Op::ListPage, prefix, limit as u64, 0, after.as_bytes().to_vec())?);
+        if names.len() > limit || names.iter().any(|n| !n.starts_with(prefix) || n.as_str() <= after || !crate::server::name_ok(n))
+            || names.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(hostile("invalid signed inventory page"));
+        }
+        Ok(names)
     }
 
     fn free(&self) -> io::Result<u64> {
@@ -596,5 +823,97 @@ mod tests {
         assert_eq!(parse_spec(&s), Some((key, routes)));
         assert_eq!(parse_spec("/srv/box"), None);
         assert_eq!(parse_spec(&format!("net:{}?nope=1", hex(&key))), None);
+    }
+
+    // A relay stand-in answering each request with the next canned answer
+    // for the box its path names, counting requests per box
+    fn canned(answers: Vec<(&'static str, String)>) -> (String, Arc<Mutex<HashMap<String, usize>>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let seen: Arc<Mutex<HashMap<String, usize>>> = Arc::default();
+        let queue = Arc::new(Mutex::new(answers));
+        let (counted, q) = (seen.clone(), queue.clone());
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let (counted, q) = (counted.clone(), q.clone());
+                std::thread::spawn(move || {
+                    let mut r = BufReader::new(s.try_clone().unwrap());
+                    loop {
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        let to = line.split_whitespace().nth(1).unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
+                        let mut len = 0;
+                        loop {
+                            let mut h = String::new();
+                            r.read_line(&mut h).unwrap();
+                            if h.trim().is_empty() {
+                                break;
+                            }
+                            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                                len = v.trim().parse().unwrap();
+                            }
+                        }
+                        let mut body = vec![0; len];
+                        r.read_exact(&mut body).unwrap();
+                        *counted.lock().unwrap().entry(to.clone()).or_default() += 1;
+                        let mut queue = q.lock().unwrap();
+                        let head = match queue.iter().position(|(k, _)| to.starts_with(k)) {
+                            Some(at) => queue.remove(at).1,
+                            None => "HTTP/1.1 200 OK\r\n".to_string(),
+                        };
+                        let mut w = &s;
+                        write!(w, "{head}content-length: 0\r\n\r\n").unwrap();
+                    }
+                });
+            }
+        });
+        (url, seen)
+    }
+
+    // A refusal about one box (its mailbox spent, or not connected) holds
+    // back that box alone; one about this node (its caps at the Worker, the
+    // fleet quiet) holds back every box; a Retry-After counts half an hour
+    // at most
+    #[test]
+    fn a_refusal_about_one_box_holds_back_that_box_alone() {
+        use crate::relay_budget::{Caps, RelayBudget};
+        let (a, b) = ([0xaa; 32], [0xbb; 32]);
+        let (ha, hb) = (hex(&a), hex(&b));
+        let (url, seen) = canned(vec![
+            ("aa", "HTTP/1.1 429 Too Many\r\nretry-after: 99999999\r\nx-commonty-spent: box\r\n".into()),
+            ("bb", "HTTP/1.1 200 OK\r\n".into()),
+            ("bb", "HTTP/1.1 502 Bad Gateway\r\n".into()),
+            ("aa", "HTTP/1.1 429 Too Many\r\nretry-after: 600\r\n".into()),
+        ]);
+        let budget = Arc::new(RelayBudget::new(Caps { minute: 100, day: 1000 }));
+        let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+        let store = |k: Key| RemoteStore::new(k, signer.clone(), vec![Route::Relay(url.clone())]).with_budget(budget.clone());
+        let (sa, sb) = (store(a), store(b));
+        let n = |k: &str| seen.lock().unwrap().get(k).copied().unwrap_or(0);
+        // box a's mailbox spent: a waits, at most CAP, b goes on
+        let e = sa.free().unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
+        let wait = sa.box_backoff.waiting(now()).unwrap();
+        assert!(wait <= crate::backoff::CAP, "a Retry-After past the cap: {wait}");
+        assert_eq!(sa.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(n(&ha), 1, "a box held back asks the Worker nothing");
+        let _ = sb.free();
+        assert_eq!(n(&hb), 1, "another box goes on");
+        // box b not connected: b alone waits
+        let _ = sb.free();
+        assert_eq!(n(&hb), 2);
+        assert_eq!(sb.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(n(&hb), 2);
+        assert!(budget.take(crate::relay_budget::Urgency::Background, now()).is_ok(), "the node's own budget is not held");
+        // the Worker refusing this node: a third box is held back too
+        let sc = store([0xcc; 32]);
+        sa.box_backoff.ok();
+        assert_eq!(sa.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(n(&ha), 2);
+        assert_eq!(sc.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(n(&hex(&[0xcc; 32])), 0, "every relay request waits when the node itself is refused");
     }
 }

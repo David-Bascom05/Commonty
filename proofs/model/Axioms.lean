@@ -46,6 +46,10 @@ import Music
 #print axioms Transport.RelayGuests.admit_inv
 #print axioms Transport.RelayGuests.admitted_listed
 #print axioms Transport.RelayGuests.revoked_refused
+#print axioms Transport.RelayGuests.admitL_inv
+#print axioms Transport.RelayGuests.admitL_granted
+#print axioms Transport.RelayGuests.sweepL_inv
+#print axioms Transport.RelayGuests.sweepL_granted
 #print axioms Transport.Notify.knows_notifyOnly
 #print axioms Transport.Notify.never_storage
 #print axioms Transport.Notify.revoked_gets_no_previews
@@ -406,6 +410,7 @@ import Music
 #print axioms Accounts.Guests.accept_needs_secret
 #print axioms Accounts.Guests.record_alone_not_enough
 #print axioms Accounts.Guests.revoke_is_immediate
+#print axioms Accounts.Guests.invite_takes_no_name
 #print axioms Accounts.Guests.revoked_stays_out
 #print axioms Accounts.Guests.granted_kept
 #print axioms Accounts.Guests.names_unique_kept
@@ -415,10 +420,6 @@ import Music
 #print axioms Accounts.Guests.guests_named_kept
 #print axioms Accounts.Guests.guest_stays
 #print axioms Accounts.Guests.accept_needs_no_admin
-#print axioms Accounts.Guests.guests_capped_kept
-#print axioms Accounts.Guests.accept_rate_limited
-#print axioms Accounts.Guests.close_frees_no_slot
-#print axioms Accounts.Guests.remove_frees_no_slot
 #print axioms Accounts.Guests.removed_members_invites_gone
 #print axioms Accounts.Guests.accept_by_members_invite
 #print axioms Accounts.Removals.gone_only_by_completion
@@ -635,3 +636,13 @@ import Music
 #print axioms Compute.Box.users_never_shared
 #print axioms Compute.Box.disks_only_grow
 #print axioms Compute.Box.networks_one_nic_each
+#print axioms Storage.OneBox.read_verified
+#print axioms Storage.OneBox.read_available
+#print axioms Storage.OneBox.asks_only_until_good
+#print axioms Storage.LocalRead.inv_step
+#print axioms Storage.LocalRead.read_not_older
+#print axioms Storage.LocalRead.read_mono_reach
+#print axioms Storage.LocalRead.refresh_converges
+#print axioms Storage.LocalRead.read_finishes
+#print axioms Storage.LocalRead.never_stuck
+#print axioms Storage.LocalRead.old_read_starves

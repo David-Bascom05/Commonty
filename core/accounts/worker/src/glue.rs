@@ -250,8 +250,13 @@ impl DurableObject for Users {
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
-        self.load().await?;
         let url = req.url()?;
+        if url.path() == "/v1/version" {
+            // the upload this Durable Object runs, as the deploy named it
+            // (deploy.sh waits until it answers the new one)
+            return Response::ok(self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default());
+        }
+        self.load().await?;
         let method = req.method().to_string();
         let body = if method == "POST" || method == "PUT" {
             req.bytes().await?
@@ -304,6 +309,20 @@ impl DurableObject for Users {
                 let mut end = prefix.clone();
                 end.push('\u{10ffff}');
                 let map = self.state.storage().list_with_options(ListOptions::new().start(&prefix).end(&end)).await?;
+                // the guests' rows come with their values: one read for all
+                if prefix == crate::guestbook::ROWS {
+                    let mut rows = Vec::new();
+                    for key in map.keys() {
+                        let key = key?;
+                        if let (Some(k), Some(v)) = (key.as_string(), map.get(&key).as_string()) {
+                            rows.push((k, v));
+                        }
+                    }
+                    if let Some(s) = self.service.borrow_mut().as_mut() {
+                        s.guestbook_rows(rows);
+                    }
+                    continue;
+                }
                 let mut keys = Vec::new();
                 for key in map.keys() {
                     if let Some(k) = key?.as_string() {

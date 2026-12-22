@@ -24,6 +24,9 @@ const MAX_FILES: usize = 100_000;
 pub struct BoxStore {
     // A stable physical disk identity. Never place two pieces on one disk.
     pub disk: Key,
+    /// Explicit owner-pinned physical failure domains, never Worker claims.
+    pub home:Option<u64>,
+    pub region:Option<u64>,
     pub store: Arc<dyn PieceStore>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -148,6 +151,7 @@ pub struct Content<'a> {
     // every space key this device reaches: the current one, the one the
     // manifest was sealed under, and all the chain gives from them
     keys: BTreeMap<KeyId, Zeroizing<Key>>,
+    reader_keys: BTreeMap<KeyId, Zeroizing<Key>>,
     // the epoch new writes are sealed under, and its key
     current: KeyId,
     key: Zeroizing<Key>,
@@ -161,6 +165,15 @@ pub struct Content<'a> {
     checked: std::sync::Mutex<BTreeSet<Checked>>,
     head: Head,
     write: bool,
+    bootstrap:bool,
+    bootstrap_anchors:Vec<commonty_storage::recovery_certificate::Binding>,
+    protection_witnesses:Vec<commonty_storage::recovery_certificate::ProtectionLatchReceipt>,
+    recovery_checks: std::sync::Mutex<recovery::Checks>,
+    recovery_work_budget: u64,
+    recovery_scrub: bool,
+    recovery_known:BTreeSet<String>,
+    recovery_frontier:BTreeSet<String>,
+    recovery_sources:BTreeMap<String,String>,
 }
 
 // an author checked: account, way, time, names and access positions, epoch
@@ -229,6 +242,38 @@ fn prefix(namespace: &Namespace) -> String {
 
 /// What opening a namespace needs before any box is asked: the ring synced,
 /// the current key, and the reader key made from it, named at the Worker.
+/// A creation witness can only name an internally generated unpredictable
+/// namespace. Imported names cannot be presented as a new bootstrap.
+pub struct Creation {namespace:Namespace,secret:Zeroizing<Key>,anchors:Vec<commonty_storage::recovery_certificate::Binding>}
+impl Creation {
+    fn thing(record:&str,service:&str,secret:&Key)->String {
+        let mut bytes=b"commonty fresh shared namespace v1\0".to_vec();bytes.extend(record.as_bytes());bytes.push(0);bytes.extend(service.as_bytes());bytes.extend(secret);
+        hex::encode(digest(&bytes))
+    }
+    pub fn new(record:&str,service:&str)->Result<Self,String>{
+        let secret=Zeroizing::new(crypto::random_bytes::<32>().map_err(err)?);
+        let namespace=Namespace{record:record.into(),service:service.into(),thing:Self::thing(record,service,&secret)};
+        namespace.parsed().map_err(|e|e.message())?;Ok(Self{namespace,secret,anchors:vec![]})
+    }
+    pub fn bind_anchors(&mut self,boxes:&[BoxStore])->Result<(),String>{
+        if !self.anchors.is_empty(){return Ok(());}
+        let box_=boxes.iter().find(|b|b.home.is_some_and(|h|h!=0) && b.store.retention_capability().unwrap_or(false)).ok_or("new shared namespace awaits a pinned retention authority")?;
+        self.anchors.push(commonty_storage::recovery_certificate::Binding{authority:box_.store.authority_key().map_err(err)?,
+            place:u64::from_le_bytes(box_.disk[..8].try_into().unwrap()),home:box_.home.unwrap(),region:box_.region.unwrap_or(0)});Ok(())
+    }
+    pub fn namespace(&self)->Namespace{self.namespace.clone()}
+    pub fn seal_local(&self,device:&dyn commonty_storage::keys::DeviceKey)->Result<Vec<u8>,String>{
+        let plain=Zeroizing::new(serde_json::to_vec(&(self.namespace.clone(),*self.secret,self.anchors.clone())).map_err(err)?);
+        commonty_storage::keys::seal_to(&device.seal_public(),&plain).map_err(err)
+    }
+    pub fn open_local(bytes:&[u8],device:&dyn commonty_storage::keys::DeviceKey)->Result<Self,String>{
+        let plain=Zeroizing::new(device.unseal(bytes).map_err(err)?);
+        let (namespace,secret,anchors):(Namespace,Key,Vec<commonty_storage::recovery_certificate::Binding>)=serde_json::from_slice(&plain).map_err(err)?;
+        if namespace.thing!=Self::thing(&namespace.record,&namespace.service,&secret){return Err("invalid fresh shared namespace witness".into());}
+        namespace.parsed().map_err(|e|e.message())?;Ok(Self{namespace,secret:Zeroizing::new(secret),anchors})
+    }
+}
+
 pub struct Prepared {
     namespace: Namespace,
     chain: commonty_accounts_worker::orgs::Chain,
@@ -325,7 +370,7 @@ impl<'a> Content<'a> {
 
     pub fn open_prepared(users: &'a Users, account: Key, way: &'a dyn Speaker, ring: &mut KeyRing,
         prepared: Prepared, boxes: &'a [BoxStore]) -> Result<Self, String> {
-        let Prepared { namespace, chain, write, set, id, key, .. } = prepared;
+        let Prepared { namespace, chain, write, set, id, key, reader } = prepared;
         let (record, _, _) = namespace.parsed().map_err(|e| e.message())?;
         let receipt = users.content_read(&namespace, &account, way)?;
         let head = Head { sequence: receipt.as_ref().map_or(0, |r| r.request.version.sequence.saturating_add(1)),
@@ -348,7 +393,7 @@ impl<'a> Content<'a> {
                 None => return Err("the keys for this shared item are still synchronising".into()),
             };
             let name = format!("{}manifests/{}", prefix(&namespace), hex::encode(h.ciphertext));
-            let bytes = boxes.iter().find_map(|b| b.store.get(&name).ok().filter(|x| x.len() <= MANIFEST_MAX + 40 && digest(x) == h.ciphertext))
+            let bytes = boxes.iter().find_map(|b| b.store.get_range(&name,0,(MANIFEST_MAX+41) as u64).ok().filter(|x| x.len() <= MANIFEST_MAX + 40 && digest(x) == h.ciphertext))
                 .ok_or("the encrypted shared manifest is unavailable")?;
             let plain = Zeroizing::new(crypto::open(&old, &aad(&namespace), &bytes).map_err(err)?);
             let mut manifest: Manifest = serde_json::from_slice(&plain).map_err(err)?;
@@ -369,9 +414,24 @@ impl<'a> Content<'a> {
             (Manifest { logical: Logical { salt: crypto::random_bytes().map_err(err)?, files: BTreeMap::new() }, chunks: BTreeMap::new(),
                 chain: Vec::new(), entries: BTreeMap::new() }, None, 0)
         };
-        Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, keys, current, key,
-            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write })
+        let mut reader_keys=BTreeMap::new();
+        reader_keys.insert(current.clone(),reader);
+        for id in keys.keys(){
+            let at=id.place().ok_or("invalid retained shared keyset")?;
+            if let Some(raw)=ring.key_at(&record,&at,(id.epoch,id.generation)){
+                reader_keys.insert(id.clone(),reader_seed(&raw,&namespace,&at,id.epoch,id.generation));
+            }
+        }
+        Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, keys, reader_keys, current, key,
+            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
     }
+
+    pub fn authorize_creation(&mut self,creation:&Creation)->Result<(),String>{
+        if creation.namespace!=self.namespace{return Err("creation witness belongs to another namespace".into());}
+        if creation.anchors.is_empty(){return Err("creation witness has no durable bootstrap authority".into());}
+        self.bootstrap_anchors=creation.anchors.clone();self.bootstrap=true;Ok(())
+    }
+    pub fn recovery_protected(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
 
     /// Who wrote a file: its signed entry's account, once checked against
     /// the access record (Write at the entry's ordered position). None for a
@@ -492,7 +552,7 @@ impl<'a> Content<'a> {
             (id, key, c, start)
         }).collect();
         if at != size { return Err("the shared file length does not match".into()); }
-        Ok(SharedFile { chunks, size, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt })
+        Ok(SharedFile { chunks, size, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt, cache:Default::default() })
     }
     // a chunk sealed under a random key of its own
     fn write_chunk(&self, id: &Key, plain: &[u8]) -> Result<Chunk, String> {
@@ -505,7 +565,8 @@ impl<'a> Content<'a> {
         let mut saved = 0;
         for (p, b) in pieces.iter().zip(stores) {
             let hash = hex::encode(digest(p));
-            if b.store.put(&format!("{}pieces/{hash}", prefix(&self.namespace)), p).is_ok() { saved += 1; }
+            let name=format!("{}pieces/{hash}",prefix(&self.namespace));
+            if commonty_storage::recovery::reserve_write(b.store.as_ref(),&name,p).is_ok() && b.store.put(&name,p).is_ok() {saved+=1;}
             hashes.push(hash);
             disks.push(b.disk);
         }
@@ -513,10 +574,14 @@ impl<'a> Content<'a> {
         Ok(Chunk { size: plain.len(), sealed: sealed.len(), piece_len, pieces: hashes, disks, commit: Some(crypto::key_commit(&key)), key: Some(*key), epoch: None })
     }
     fn distinct_boxes(&self) -> Result<Vec<&BoxStore>, String> {
-        let mut disks = BTreeSet::new();
-        let stores: Vec<_> = self.boxes.iter().filter(|b| disks.insert(b.disk)).take(3).collect();
-        if stores.len() < 3 { return Err("shared content needs three independent storage disks".into()); }
-        Ok(stores)
+        let mut disks=BTreeSet::new();let mut homes=BTreeSet::new();
+        let distinct:Vec<_>=self.boxes.iter().filter(|b|disks.insert(b.disk)).collect();
+        if distinct.is_empty(){return Err("shared content needs a reachable storage disk".into());}
+        let protected=self.recovery_protected();
+        let independent:Vec<_>=distinct.iter().copied().filter(|b|b.home.is_some_and(|h|h!=0 && homes.insert(h)) && b.store.retention_capability().unwrap_or(false)).take(3).collect();
+        if independent.len()==3{return Ok(independent);}
+        if protected{return Err("protected shared writes await capacity in three independent homes".into());}
+        Ok(distinct.into_iter().cycle().take(3).collect())
     }
     // A file's signed entry under the current epoch: a fresh file key
     // wrapped under the space key, its chunk list sealed under it.
@@ -669,9 +734,11 @@ impl<'a> Content<'a> {
         let name = format!("{}manifests/{}", prefix(&self.namespace), hex::encode(self.head.ciphertext));
         let accepted = self.distinct_boxes()?.iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
         if accepted < 2 { return Err("not enough boxes accepted the encrypted shared manifest".into()); }
+        self.commit_recovery_manifest(&sealed)?;
         let previous = self.receipt.as_ref().map(|r| r.request.version.parsed().map(|h| h.ciphertext).map_err(|e| e.message())).transpose()?.unwrap_or([0; 32]);
         let receipt = self.users.content_commit(&self.namespace, &self.account, self.way, &previous, &self.head, operation)?;
         self.receipt = Some(receipt.clone());
+        self.retire_legacy_manifests(&name);
         self.manifest_bytes = sealed.len() as u64;
         self.head.sequence = self.head.sequence.saturating_add(1);
         self.sealed_under = Some(self.current.clone());
@@ -680,25 +747,48 @@ impl<'a> Content<'a> {
     }
 }
 fn read_chunk(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, key: &Key, c: &Chunk) -> Result<Zeroizing<Vec<u8>>, String> {
-    let mut pieces = Vec::new();
-    for (hash, disk) in c.pieces.iter().zip(&c.disks) {
-        let name = format!("{prefix}pieces/{hash}");
-        let p = boxes.iter().filter(|b| &b.disk == disk).find_map(|b| b.store.get(&name).ok())
-            .filter(|p| p.len() == c.piece_len && hex::encode(digest(p)) == *hash);
-        pieces.push(p);
+    let mut budget=u64::MAX;let mut requests=0;
+    read_chunk_budgeted(boxes,prefix,salt,id,key,c,&mut budget,&mut requests)?.ok_or("shared read budget exhausted".into())
+}
+fn read_pieces_budgeted(boxes:&[BoxStore],prefix:&str,c:&Chunk,remaining:&mut u64,requests:&mut usize)->Result<Option<Vec<Option<Vec<u8>>>>,String>{
+    let mut pieces=vec![None;3];
+    // Try all original locations before searching alternate holders. One lost
+    // home should not cause a scan of the entire fleet for its missing shard.
+    for fallback in [false,true] {
+        for (i,(hash,disk)) in c.pieces.iter().zip(&c.disks).enumerate() {
+            if pieces[i].is_some(){continue;}
+            let name=format!("{prefix}pieces/{hash}");
+            for b in boxes.iter().filter(|b|(&b.disk!=disk)==fallback) {
+                let cap=c.piece_len as u64+1;
+                if *remaining<cap || *requests>=256{return Ok(None);}*requests+=1;
+                if let Ok(bytes)=b.store.get_range(&name,0,cap) {
+                    *remaining=remaining.saturating_sub(bytes.len() as u64);
+                    if bytes.len()==c.piece_len && hex::encode(digest(&bytes))==*hash{pieces[i]=Some(bytes);break;}
+                }
+            }
+            if pieces.iter().flatten().count()==2{break;}
+        }
+        if pieces.iter().flatten().count()==2{break;}
     }
+    Ok(Some(pieces))
+}
+#[allow(clippy::too_many_arguments)]
+fn read_chunk_budgeted(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, key: &Key, c: &Chunk, remaining:&mut u64,requests:&mut usize) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    let Some(pieces)=read_pieces_budgeted(boxes,prefix,c,remaining,requests)?else{return Ok(None);};
     let data = erasure::restore_data(&pieces, 2, 1, c.piece_len).map_err(err)?;
     let mut sealed = erasure::join(&data, 2, c.sealed);
     let mut plain = Zeroizing::new(vec![0; c.size]);
     if c.commit.is_some_and(|k| k != crypto::key_commit(key)) { return Err("the shared chunk key commitment does not match".into()); }
     crypto::open_chunk(key, salt, id, &mut sealed, &mut plain)
         .map_err(|_| "the shared chunk commitment does not match")?;
-    Ok(plain)
+    Ok(Some(plain))
 }
 
 /// A shared file's chunks, read by range (`Content::range_file`). Its keys
 /// open this file alone; it is dropped with the rest when the device locks.
 pub struct SharedFile {
+    // One authenticated plaintext chunk per stream; bounded by CHUNK.
+    cache: std::sync::Mutex<Option<(Key, Zeroizing<Vec<u8>>)>>,
     chunks: Vec<(Key, Zeroizing<Key>, Chunk, u64)>,
     size: u64,
     boxes: Vec<BoxStore>,
@@ -714,7 +804,11 @@ impl SharedFile {
         for (id, key, c, start) in &self.chunks {
             let (s, e) = (*start, start + c.size as u64);
             if e <= at || s >= end { continue; }
-            let plain = read_chunk(&self.boxes, &self.prefix, &self.salt, id, key, c)?;
+            let mut cache = self.cache.lock().map_err(|_| "shared read cache poisoned")?;
+            if cache.as_ref().is_none_or(|(cached, _)| cached != id) {
+                *cache = Some((*id, read_chunk(&self.boxes, &self.prefix, &self.salt, id, key, c)?));
+            }
+            let plain = &cache.as_ref().expect("cached authenticated chunk").1;
             out.extend_from_slice(&plain[(at.max(s) - s) as usize..(end.min(e) - s) as usize]);
         }
         Ok(out)
@@ -779,7 +873,6 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
         for id in &file.chunks {
             let c = manifest.chunks.get(id).ok_or("missing shared chunk")?;
             if c.size > CHUNK || c.sealed > CHUNK + 65536 || c.piece_len > CHUNK || c.pieces.len() != 3 || c.disks.len() != 3
-                || c.disks.iter().collect::<BTreeSet<_>>().len() != 3
                 || hex::decode(id).map_err(err)?.len() != 32
                 || c.pieces.iter().any(|p| hex::decode(p).map_or(true, |b| b.len() != 32)) { return Err("invalid shared chunk shape".into()); }
             size = size.checked_add(c.size as u64).ok_or("shared file too large")?;
@@ -944,3 +1037,16 @@ mod tests {
         assert!(!commonty_accounts_core::content::reaches(&links, &id(1).name(&n), &id(3).name(&n)));
     }
 }
+
+#[path="content_recovery.rs"]
+mod recovery;
+
+pub use recovery::export_shared as export_recovery;
+
+pub use recovery::export_shared_streaming as export_recovery_streaming;
+
+pub use recovery::{ScrubProgress,ScrubStep,PlainProgress,PlainStep};
+
+#[path = "content_stream.rs"]
+mod stream;
+pub use stream::StreamingEdit;

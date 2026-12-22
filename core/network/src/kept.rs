@@ -747,16 +747,23 @@ impl Keeper {
 
     /// The accounts whose newest chain (at the log's root) lists this device.
     pub fn accounts_of(&self, device: &Key) -> Vec<Key> {
+        accounts_in(&self.held(), device)
+    }
+
+    /// Whether the guests ledger held grants `thing` to a guest whose newest
+    /// chain (at the log's root) lists `device`, the grant made by a member
+    /// the log still holds: what a relay asks of a guest's key. None while
+    /// no ledger is held.
+    pub fn guest_reaches(&self, device: &Key, thing: &str) -> Option<bool> {
         let h = self.held();
-        h.log
-            .st
-            .signin
-            .accounts
-            .iter()
-            .filter(|w| h.chains.get(&w.storage).is_some_and(|a| a.root() == w.root && a.member(device).is_some()))
-            .map(|w| w.account)
-            .filter(|k| live(&h.log.st.names, k))
-            .collect()
+        let (_, g, _) = h.guests.as_ref()?;
+        let names = &h.log.st.names;
+        let kind = |k: &Key, guest: bool| {
+            !log::is_removed(names, k)
+                && log::account_of(&names.accounts, k).is_some_and(|i| if guest { log::is_guest_account(&names.accounts[i]) } else { log::is_person(&names.accounts[i]) })
+        };
+        let accounts = accounts_in(&h, device);
+        Some(g.grants.iter().any(|x| x.thing == thing && accounts.contains(&x.guest) && kind(&x.guest, true) && kind(&x.by, false)))
     }
 
     /// What one device may be sent: nothing unless a live member's or
@@ -850,6 +857,18 @@ fn placed_server(h: &Held, thing: &str, now: u64) -> bool {
 }
 
 // a person or a guest the log holds now: not removed, not an organisation
+fn accounts_in(h: &Held, device: &Key) -> Vec<Key> {
+    h.log
+        .st
+        .signin
+        .accounts
+        .iter()
+        .filter(|w| h.chains.get(&w.storage).is_some_and(|a| a.root() == w.root && a.member(device).is_some()))
+        .map(|w| w.account)
+        .filter(|k| live(&h.log.st.names, k))
+        .collect()
+}
+
 fn live(names: &log::Names, k: &Key) -> bool {
     !log::is_removed(names, k) && log::account_of(&names.accounts, k).is_some_and(|i| log::is_person(&names.accounts[i]) || log::is_guest_account(&names.accounts[i]))
 }
