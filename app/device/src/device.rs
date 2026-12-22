@@ -2208,6 +2208,19 @@ mod tests {
         }
     }
 
+    // the end of an upload tells the others by itself, the app staying open
+    #[test]
+    fn a_large_file_is_on_another_device_once_its_upload_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = sending(tmp.path());
+        let mut b = second(tmp.path(), keys, &box_dir);
+        let film: Vec<u8> = (0..20u32 << 18).flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()).collect();
+        d.with_client_mut(|c| c.put("film.mp4", &film).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        arrives(&mut b, "film.mp4", &film);
+    }
+
     // closing or quitting right after a save: it goes first, so another
     // device has it with this one already gone
     #[test]
