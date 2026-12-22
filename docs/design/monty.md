@@ -1493,6 +1493,7 @@ box on allowed routes, so the phone class is a model the benchmark must pick,
 not a "no model" case; voice uses the same decisions, so the set gets spoken
 phrasings (no punctuation, filler words) when W1's voice path lands.
 
+
 Mostly not built. This page is the design.
 
 ### W4, Docs knowledge, pull request 1 (branch `monty-w4`)
@@ -1520,3 +1521,19 @@ Built: `core/monty/docs` (`commonty-monty-docs`), no model and no network in it.
 Not yet: the Help manifest and Help places, "Show me", the answering path through W1's hand-off (PR 2);
 the coverage check and the real help pages (PR 3); the real embedder and the tuned `min_cosine` and
 `min_coverage` on it.
+
+
+Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`, `app/web/screens/settings/monty.js`):
+
+- the decision: opaque shuffled codes, the grammar, the prompt with foreign text only in escaped blocks, parse and second validation, the margin check, the decision route rule (and the fall back to a helper or the member's own box for more power), the persona
+- W2's registry, state, index and routines read through one adapter (`adapt.rs`); routines engine (interrupt, resume, preconditions, timeouts, branches)
+- the action gate and ask book, connector tools as actions, hand-off bookkeeping (context, big-model ask, 2 s watchdog, call cap), the chat store, the session that wires them, the debug view
+- memory (on by default, member's words only, retrieval, route ticks) and corrections (few-shot, private check, a share preview shown before anything is sent), both kept in the member's own files (`monty/memory.json`, `monty/corrections.json`; one file each, rewritten on a change)
+- the face scheduler (eyes, sleepy, hats, birthday, tuck and peek, reduced motion), the hidden 24 by 52 tuck arrow, the organisation switch
+- the `monty` window command, the corner button, the panel, the chip, and Settings, Monty (the memory switch, the list, edit, delete)
+
+Not yet:
+
+- no model runs: the app has no runtime job on main, so a message answers "no model" and the panel offers the lists. `types.rs` and `backend.rs` stand in for the runtime's `Generate` (which needs a grammar and per-choice probabilities added) and the router rule is a function for ai.md's router to call
+- the apps' manifests (W5 to W9), so the app's registry is empty until they land
+- the Connectors row for memory, the profile's birthday and Expand into the AI app wait for the AI app
