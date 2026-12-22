@@ -1,4 +1,4 @@
-# The benchmark's native engine, over a llama.cpp source tree:
+# The native engines (the translator and the recogniser), over a llama.cpp source tree:
 #   cmake -S core/translate/native -B <out> -DLLAMA=<llama.cpp> -DCMAKE_BUILD_TYPE=Release
 # For the phone add the NDK's toolchain (docs/design/translator.md, The phone session).
 cmake_minimum_required(VERSION 3.18)

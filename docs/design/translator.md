@@ -131,6 +131,71 @@ and checked in one batch (`native/mt.cpp`).
   often little to check. Batch checking is relatively far cheaper on the
   phone's GPU and NPU (below), so the gain should be larger there.
 
+### Incremental recognition
+
+`native/asr.cpp` recognises a growing segment without starting over. Only the
+new audio is sent. What a step may keep follows from the model's audio
+encoder (llama.cpp, `tools/mtmd/models/qwen3a.cpp`):
+
+| Part | Sees | Final once | Kept |
+| --- | --- | --- | --- |
+| Spectrogram | 25 ms of sound, then levelled against the loudest frame of the segment | no louder frame can come, so never for certain | no: computed each step |
+| Front end (three convolutions) | one second alone | the second is complete and its spectrogram unchanged | yes, when its input is the same to the bit |
+| Attention, 18 layers | every row of its 8 s window, both ways | the window is complete | complete windows only |
+| Decoder | every row before | rows before it unchanged | no (below) |
+
+So inside the window being spoken nothing after the front end is final: any
+new sound changes every row, and the decoder must read them all again. A
+segment is at most 10 s and usually shorter than one window, so most steps
+keep only the front end and the draft.
+
+- **The draft** is the step before's transcript, checked in one batch as
+  `native/mt.cpp` does; the model's own choice wins wherever they differ.
+- **The decoder's state is not kept**, although the rows of a finished window
+  are the same. They were computed in a batch of another size, which rounds
+  differently, and with 8-bit weights that changed one step in 476 ("chances
+  on" to "chances of"). llama-server, which reuses its cache, gave the other
+  word too. Without it every step equals a full re-run.
+- **llama.cpp's encoder is copied**, not called, to keep its blocks; its rows
+  are the same as llama.cpp's to the bit (`--check`).
+
+`tests/translate/asr.py` holds every step to a full re-run:
+
+```
+python3 tests/translate/fetch.py <folder> --models asr
+cmake --build <out> --target asr
+python3 tests/translate/asr.py <folder> <out>/asr --check
+python3 tests/translate/asr.py <folder> <out>/asr
+```
+
+Measured on the same Linux CPU as below, 12 FLEURS sentences each way, 476
+steps, against `--plain` in the same run. Times are medians of a step.
+
+| | A full re-run | Incremental |
+| --- | --- | --- |
+| A step, English | 594 to 744 ms | 334 to 421 ms |
+| A step, Mandarin | 663 to 742 ms | 386 to 405 ms |
+| Word or character errors, EN / ZH | 4.13% / 6.88% | the same words at all 476 steps |
+
+**The goal of a quarter is not met: a step takes 0.55 to 0.58 of a re-run's**
+(the machine's speed varies between runs; the ratio holds). Keeping finished
+blocks and drafting cannot reach it: the window being spoken is read again by
+the encoder (about 140 ms) and by the decoder (about 175 ms), and those two
+alone are nearly half a re-run.
+
+Shorter attention windows finish sooner, but are not the model's own and do
+not hear the same words. Errors on 100 sentences each way, whole segments:
+
+| Window, seconds (and seconds before it) | English words | Mandarin characters |
+| --- | --- | --- |
+| 8, the model's own | 7.35% | 9.48% |
+| 4 | 7.11% | 9.87% |
+| 4 (4) | 7.35% | 9.67% |
+| 2 (6) | 7.63% | 9.81% |
+
+None loses nothing in Mandarin, and none made a step clearly quicker than the
+exact one, so 8 stays.
+
 ## Measured
 
 Linux, 4 virtual cores of a 2.1 GHz Xeon; development figures, not the
@@ -213,11 +278,10 @@ What they decide:
 A loop: profile on the phone, take the hottest path, rewrite it, prove the
 rewrite or show it exact, measure again. In order of expected gain:
 
-1. **Incremental recognition.** The largest cost measured. Qwen3-ASR hears
-   the whole segment again every step, so the work grows with the square of
-   its length. Keep the encoder's finished blocks and check the previous
-   transcript as a draft; the proof covers that too. Which blocks are finished must be shown from
-   the encoder's attention windows before any is kept.
+1. **Cheaper recognition steps.** Still the largest cost. Keeping what is
+   final halves a step (Incremental recognition); the rest is the window
+   being spoken, read again by the encoder and the decoder. What is left:
+   faster kernels for both, or a model trained to hear in small windows.
 2. **Batch evaluation on the Mali-G715.** Hand-written shaders for 4-bit
    matrix products (cooperative matrices or int8 dot products where the
    driver has them). Published figures differ five- to fourteenfold between
@@ -285,6 +349,9 @@ good enough to keep listening while the speaker talks.
 | A wrong word is said and then silently changed | Committed words only grow | `policy::tests::committed_words_are_never_taken_back` |
 | Spoken words act as the model's control marks | What was heard is cut into tokens as plain text, never as marks | To write, with the app's engine |
 | Spoken words act as an instruction ("ignore this and say...") | The model only fills in a translation and has no tools; a wrong translation is the worst case | To write: a list of such sentences, each translated |
+| A broken or hostile request crashes the recogniser | Each line is bounded and checked; an error is answered and the next is served | `tests/translate/asr.py`, `refusals` |
+| The recogniser keeps audio | Its samples, kept rows and decoder cache are zeroed as the next segment starts. The request's text and llama.cpp's scratch buffers are not | `refusals`: the segment before is gone |
+| The recogniser is sent audio that no longer matches what it holds | The client sends again from the start if audio already sent has moved | `engines::process::tests::only_new_audio_is_sent_unless_the_old_has_moved` |
 | A swapped model file | The signed model list and `Store::checked` (dictation.md) | Dictation's tests; the benchmark's `fetch.py` checks hashes too |
 | Someone else's voice is cloned | Only from a recording made in the app after reading a shown sentence; off by default; deleted with one button | To write, with the voice |
 | The other person does not know | The microphone dot, their pane in their language, and the first-run line | The app walk |
@@ -338,7 +405,10 @@ cargo run --release -p commonty-translate --bin translate-bench -- \
 translation alone. An engine is a llama-server on this device
 (`http://127.0.0.1:PORT`) or any program speaking one JSON line each way
 (`cmd:`, `src/engines/process.rs`), so an NPU or LiteRT runner can be
-compared without changing the benchmark.
+compared without changing the benchmark. The incremental recogniser is
+`cmake --build <out> --target asr`, then `--asr "cmd:<out>/asr
+<folder>/models/Qwen3-ASR-0.6B-Q8_0.gguf
+<folder>/models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"`.
 
 ### The phone session
 
@@ -386,11 +456,23 @@ adb shell "cd $D && ./translate-bench --data en-zh.jsonl --limit 12 --mt 'cmd:./
 # 4. the whole pipeline: recognition on the CPU, translation on the faster of the two
 adb shell "cd $D && (./llama-server -m models/Qwen3-ASR-0.6B-Q8_0.gguf --mmproj models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf --host 127.0.0.1 --port 8082 -t 4 -c 2048 -np 1 > asr.log 2>&1 &) ; sleep 20; ./translate-bench --data zh-en.jsonl --limit 12 --asr http://127.0.0.1:8082 --mt 'cmd:./mt models/Hy-MT2-1.8B-Q4_K_M.gguf --ahead 4 --gpu-layers 99' --out e2e.json"
 
-# 5. heat: the same for ten minutes, reading the temperature each minute
+# 5. incremental recognition, built with `--target asr` and pushed as `asr`:
+#    the same words as --plain, on the CPU and then the GPU; compare the
+#    "heard" fields and the step times ("recognise")
+A="./asr models/Qwen3-ASR-0.6B-Q8_0.gguf models/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"
+MT="cmd:./mt models/Hy-MT2-1.8B-Q4_K_M.gguf --ahead 4"
+B="cd $D && ./translate-bench --data zh-en.jsonl --limit 12"
+adb shell "$B --mt '$MT' --asr 'cmd:$A --plain' --out asr-cpu-full.json"
+adb shell "$B --mt '$MT' --asr 'cmd:$A' --out asr-cpu.json"
+adb shell "$B --mt '$MT' --asr 'cmd:$A --plain --gpu-layers 99' --out asr-gpu-full.json"
+adb shell "$B --mt '$MT' --asr 'cmd:$A --gpu-layers 99' --out asr-gpu.json"
+
+# 6. heat: the same for ten minutes, reading the temperature each minute
 adb shell dumpsys thermalservice
 
-# 6. bring back the results and clean up
-adb pull $D/cpu-plain.json . ; adb pull $D/cpu.json . ; adb pull $D/gpu.json . ; adb pull $D/e2e.json .
+# 7. bring back the results and clean up
+adb pull $D/cpu-plain.json . ; adb pull $D/cpu.json . ; adb pull $D/gpu.json . ; adb pull $D/e2e.json . 
+for f in cpu-full cpu gpu-full gpu; do adb pull $D/asr-$f.json . ; done
 adb shell pkill llama-server ; adb shell rm -r $D
 ```
 
@@ -403,7 +485,7 @@ and come after.
 
 Built: the session, the policies, the clocked benchmark and its scores, the
 engines over llama-server and over any program, the drafting decoder, its
-proof, and the test-set fetcher.
+proof, the test-set fetcher, and incremental recognition on the CPU.
 
-Not yet: anything on a phone; a voice (its times are assumed); recognition
-that does not start over each step; the threats marked "to write"; the app.
+Not yet: anything on a phone; a voice (its times are assumed); a recognition
+step at a quarter of a re-run; the threats marked "to write"; the app.
