@@ -3,6 +3,7 @@
 //! runs: denied calls never run and the model is told so, asked calls wait
 //! for the member (or, unattended, are queued and the loop pauses), allowed
 //! calls run. Tool results go back to the model as data.
+pub mod folder;
 use commonty_ai::rules::{check, Decision, Mode, Request, Rules};
 use commonty_ai::runtime::backend::{Message, Part, Role, Tool, ToolCall};
 
