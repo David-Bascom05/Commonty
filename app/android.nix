@@ -94,12 +94,25 @@ let
   # pages and isolation frame, and fleet.json, as the Linux app's
   src = rustPkgs.cargoSource [
     ./tauri/build.rs
+    # the build scripts of the device's and the services' crates (desktop and
+    # mobile, the app's version)
+    ./device/build.rs
+    ./org/build.rs
+    ./photos/build.rs
+    ./movies/build.rs
+    ./mail/build.rs
+    ./git/build.rs
+    ./computers/build.rs
+    ./games/build.rs
+    ./updater/build.rs
     ./tauri/tauri.conf.json
     ./tauri/capabilities
     ./tauri/icons
     ./web
     ./isolation
     ../fleet/fleet.json
+    # the world the Map draws with no planet on the fleet (tauri/map/VENDOR)
+    ./tauri/map
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
   ];

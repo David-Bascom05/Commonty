@@ -23,7 +23,7 @@ name: release
 
 on:
   workflow_run:
-    workflows: [app, os, proofs, deps]
+    workflows: [app, os, proofs, deps, storage]
     types: [completed]
   # each hour from 23:15 to 02:15 in New York, before the boxes' 3-5 am
   # window: the first whose main has passed its checks releases, the later

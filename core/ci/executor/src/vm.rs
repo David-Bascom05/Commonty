@@ -52,6 +52,16 @@ pub struct WindowsFirmware {
     pub swtpm: PathBuf,
 }
 
+/// What a Windows guest's QEMU, swtpm and page cache take of the job's
+/// memory, beyond the guest's own RAM
+pub const WINDOWS_OVERHEAD_MIB: u64 = 768;
+
+/// A Windows guest's CPU: no VMX or SVM, so Windows starts no hypervisor of
+/// its own for VBS (one more level of virtualization, which crawled on
+/// GitHub's AMD runners), and Hyper-V's enlightenments, so its timers,
+/// interrupts and TLB flushes take far fewer exits. Also images/windows/build.sh
+pub const WINDOWS_CPU: &str = "host,-vmx,-svm,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-time,hv-synic,hv-stimer,hv-frequencies,hv-tlbflush,hv-ipi";
+
 /// The disks a Windows guest is given instead of fw_cfg and virtio-serial,
 /// which Windows has no driver for: each starts with a 512-byte sector
 /// naming it, so the guest finds them among its disks
@@ -250,20 +260,28 @@ impl Installed {
             return Err("not a Windows image".into());
         }
         let firmware = self.windows.as_ref().ok_or("this box runs no Windows guests")?;
+        if input.requirements.memory_bytes / (1024 * 1024) <= WINDOWS_OVERHEAD_MIB + 1024 {
+            return Err("a Windows job needs more than 1.75 GiB of memory".into());
+        }
         for path in [disk, key, request, source, output, vars, tpm, &firmware.code] {
             safe_option_path(path)?;
         }
         let mut command = Command::new(&self.qemu);
         command.env_clear().args([
             "-no-user-config", "-nodefaults", "-display", "none", "-monitor", "none", "-no-reboot",
-            "-machine", "q35,smm=on,accel=kvm", "-cpu", "host",
+            "-machine", "q35,smm=on,accel=kvm", "-cpu", WINDOWS_CPU,
             "-global", "driver=cfi.pflash01,property=secure,value=on",
             "-smp",
         ]);
         command
             .arg(input.requirements.cpu_millis.div_ceil(1000).to_string())
             .arg("-m")
-            .arg(format!("{}M", input.requirements.memory_bytes / (1024 * 1024) - 256))
+            // the attempt unit's MemoryMax is the job's whole memory: Windows'
+            // QEMU (UEFI, a TPM, NVMe queues, the encrypted disk) takes more
+            // of it than a Linux guest's 256 MiB, and with only that left the
+            // unit sat at its limit and Windows crawled (ci-vm-windows: 5 min
+            // of CPU in the job's 30, never done; with 768 MiB, done in 2)
+            .arg(format!("{}M", input.requirements.memory_bytes / (1024 * 1024) - WINDOWS_OVERHEAD_MIB))
             .arg("-drive")
             .arg(format!("if=pflash,format=raw,unit=0,readonly=on,file={}", firmware.code.display()))
             .arg("-drive")
@@ -359,6 +377,57 @@ mod tests {
         let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(!args.iter().any(|a| a == "-serial" || a.starts_with("file:")), "{args:?}");
         assert!(args.windows(2).any(|w| w[0] == "-nodefaults"));
+    }
+
+    // a Windows job's machine likewise: no monitor (a socket into a guest's
+    // memory) and no display, so no diagnostic run's build reaches a box
+    #[test]
+    fn a_windows_launch_has_no_monitor_or_display() {
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64),
+            "revision": "c".repeat(40), "workflow": ".github/workflows/ci.yml",
+            "workflow_digest": "d".repeat(64), "job_name": "test",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Windows", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": ["77".repeat(32)]},
+            "requirements": {"cpu_millis": 2000, "memory_bytes": 3758096384u64, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+            "network": "Outbound", "effect": "Unknown", "event": "push", "branch": "main",
+            "secrets": []
+        }))
+        .unwrap();
+        let installed = Installed {
+            qemu: "/qemu".into(),
+            qemu_img: "/qemu-img".into(),
+            images: BTreeMap::from([(
+                "e".repeat(64),
+                Image {
+                    path: "/image.qcow2".into(),
+                    os: Os::Windows,
+                    architecture: Architecture::X86_64,
+                    firmware: None,
+                    virtual_size: 1 << 20,
+                    name: None,
+                    previous: false,
+                },
+            )]),
+            host_os: Os::Linux,
+            host_architecture: Architecture::X86_64,
+            apple_hardware: false,
+            maximum_cpu_millis: 2000,
+            maximum_memory_bytes: 4 << 30,
+            maximum_scratch_bytes: 1 << 30,
+            windows: Some(WindowsFirmware { code: "/ovmf/code.fd".into(), vars: "/ovmf/vars.fd".into(), swtpm: "/swtpm".into() }),
+        };
+        let p = |s: &str| PathBuf::from(format!("/run/commonty-ci-x/{s}"));
+        let command = installed
+            .launch_windows(&input, &"e".repeat(64), &p("disk"), &p("key"), &p("request"), &p("source"), &p("output"), &p("vars.fd"), &p("tpm"))
+            .unwrap();
+        let args: Vec<String> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let monitors: Vec<&str> = args.windows(2).filter(|w| w[0] == "-monitor").map(|w| w[1].as_str()).collect();
+        assert_eq!(monitors, vec!["none"], "{args:?}");
+        assert!(args.windows(2).any(|w| w[0] == "-display" && w[1] == "none"), "{args:?}");
+        assert!(!args.iter().any(|a| a.contains("VGA") || a.contains("qxl") || a.contains("vnc") || a.contains("spice")), "{args:?}");
+        assert!(!args.iter().any(|a| a == "-serial" || a.starts_with("file:")), "{args:?}");
     }
 
     // a label runs the label's current image, never a previous one; a hash

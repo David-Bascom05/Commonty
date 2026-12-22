@@ -67,6 +67,12 @@ impl Target {
             format!("UserKnownHostsFile={known}"),
             "StrictHostKeyChecking=yes".into(),
             "BatchMode=yes".into(),
+            // a box that restarts mid-session (as install asks it to) sends
+            // nothing more: without these the session waited for it forever
+            // (TCP connect and the SSH handshake, then the session itself)
+            "ConnectTimeout=15".into(),
+            "ServerAliveInterval=5".into(),
+            "ServerAliveCountMax=6".into(),
         ];
         if let Some(identity) = &self.identity {
             options.push(format!("IdentityFile={identity}"));

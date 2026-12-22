@@ -14,6 +14,9 @@
 #   OVMF_CODE   SWTPM   MTOOLS   MKFS_VFAT   TIMEOUT seconds
 #   STAGE_KEY file: the build's stage key (hex), as the base was given it
 set -euo pipefail
+# the executor's Windows CPU (core/ci/executor/src/vm.rs, WINDOWS_CPU): no
+# VMX/SVM, so no VBS hypervisor in Windows, and Hyper-V's enlightenments
+WINDOWS_CPU=host,-vmx,-svm,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-time,hv-synic,hv-stimer,hv-frequencies,hv-tlbflush,hv-ipi
 tmp=$(mktemp -d)
 trap 'kill $replay $swtpm ${tailer:-} 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
@@ -65,7 +68,7 @@ rtc=()
 [ -n "${TIME:-}" ] && rtc=(-rtc "base=$(date -u -d "@${TIME%.*}" +%Y-%m-%dT%H:%M:%S),clock=host")
 fwd="guestfwd=tcp:10.0.2.100:443-cmd:$SOCAT - TCP:127.0.0.1:$port_https"
 fwd="$fwd,guestfwd=tcp:10.0.2.100:80-cmd:$SOCAT - TCP:127.0.0.1:$port_http"
-timeout "${TIMEOUT:-28800}" "$QEMU_DIR/qemu-system-x86_64" -machine q35,smm=on,accel=kvm -cpu host \
+timeout "${TIMEOUT:-28800}" "$QEMU_DIR/qemu-system-x86_64" -machine q35,smm=on,accel=kvm -cpu "$WINDOWS_CPU" \
   -smp "${CPUS:-4}" -m "${MEM:-6144}" -nodefaults -display none -no-reboot "${rtc[@]}" \
   -monitor "unix:$tmp/monitor,server,nowait" -device VGA -serial "file:$tmp/serial.log" \
   -global driver=cfi.pflash01,property=secure,value=on \
