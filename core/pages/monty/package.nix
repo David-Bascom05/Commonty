@@ -14,10 +14,10 @@ let
         ./src
         ./tests
       ];
-      commonty-monty-api = src ../monty/api [
-        ../monty/api/Cargo.toml
-        ../monty/api/src
-        ../monty/api/tests
+      commonty-monty-api = src ../../monty/api [
+        ../../monty/api/Cargo.toml
+        ../../monty/api/src
+        ../../monty/api/tests
       ];
     }).workspaceMembers.commonty-pages-monty;
 in
