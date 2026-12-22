@@ -89,6 +89,10 @@ jobs:
     if: needs.changes.outputs.boxes == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      # vm.yml's runs behind the full image's test (.github/full-image.py)
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,6 +101,12 @@ jobs:
       # the VM tests' two builds hold to the flake (tests/default.nix)
       - name: The VM tests' builds
         run: nix build -L --no-link .#checks.x86_64-linux.vm-builds
+      # a box offers the full Ubuntu image only once its test passed on the
+      # pinned commit (.github/full-image.py)
+      - name: The full image was tested before a box offers it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/full-image.py
       - name: Each box's toplevel, instantiated
         shell: bash
         run: |
