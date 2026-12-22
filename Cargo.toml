@@ -20,6 +20,7 @@ members = [
     "core/feed",
     "core/ai/runtime",
     "core/voice",
+    "core/voice/mic",
     "core/network",
     "core/network/testing",
     "core/accounts/core",

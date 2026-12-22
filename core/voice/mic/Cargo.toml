@@ -1,0 +1,11 @@
+[package]
+name = "commonty-voice-mic"
+description = "The microphone for Dictation: opened only while a dictation runs, 16 kHz mono out (docs/design/dictation.md, Microphone)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+commonty-voice = { path = ".." }
+cpal = "0.16"

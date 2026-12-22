@@ -21,10 +21,11 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" ]
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" ]
       (rust.workspace {
         commonty-ai-runtime = crate ./runtime [ ];
         commonty-voice = crate ../voice [ ];
+        commonty-voice-mic = crate ../voice/mic [ ];
         commonty-ai-engine = crate ./engine [
           ./engine/build.rs
           ./engine/native
@@ -62,5 +63,6 @@ in
 pkgs.linkFarm "commonty-ai-tests" [
   { name = "runtime"; path = (rust.tested members.commonty-ai-runtime).test; }
   { name = "voice"; path = (rust.tested members.commonty-voice).test; }
+  { name = "voice-mic"; path = (rust.tested members.commonty-voice-mic).test; }
   { name = "engine"; path = tested engine; }
 ]
