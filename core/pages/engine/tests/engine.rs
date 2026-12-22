@@ -1,0 +1,366 @@
+use commonty_pages_core::formula::Value;
+use commonty_pages_engine::*;
+use proptest::prelude::*;
+use serde_json::json;
+
+const ID: [u8; 16] = [5; 16];
+
+fn dev(n: u8) -> [u8; 32] {
+    [n; 32]
+}
+
+// two devices with the same starting page
+fn pair(text: &str) -> (Doc, Doc, String) {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    let b0 = a.add_block(None, 0, "paragraph").unwrap();
+    a.splice(&b0, 0, 0, text).unwrap();
+    let snap = a.snapshot().unwrap();
+    a.take().unwrap();
+    let b = Doc::load(ID, &dev(2), &snap).unwrap();
+    (a, b, b0)
+}
+
+fn exchange(a: &mut Doc, b: &mut Doc) {
+    let ua = a.take().unwrap();
+    let ub = b.take().unwrap();
+    if let Some(u) = ua {
+        b.import(&u).unwrap();
+    }
+    if let Some(u) = ub {
+        a.import(&u).unwrap();
+    }
+    assert_eq!(a.json(), b.json(), "diverged");
+    assert_eq!(a.state_hash(), b.state_hash());
+}
+
+fn text(d: &Doc, id: &str) -> Vec<(String, Vec<String>)> {
+    let b = d.blocks().into_iter().find(|b| b.id == id).unwrap();
+    b.text.iter().map(|s| (s.text.clone(), s.marks.keys().cloned().collect())).collect()
+}
+
+// T5: what a device hands out carries its own peer alone, even after it took
+// another device's edits
+#[test]
+fn a_device_hands_out_only_its_own_edits() {
+    let (mut a, mut b, id) = pair("hello");
+    b.splice(&id, 5, 0, " there").unwrap();
+    a.import(&b.take().unwrap().unwrap()).unwrap();
+    a.splice(&id, 0, 0, ">").unwrap();
+    let u = a.take().unwrap().unwrap();
+    assert_eq!(inspect(&u).unwrap().peers, vec![a.peer()]);
+    assert!(a.take().unwrap().is_none());
+}
+
+// T6: a mangled update is refused with the document as it was, or (a byte
+// the format does not use) takes exactly the real change: never anything else
+#[test]
+fn mangled_updates_are_refused_and_change_nothing() {
+    let (a0, mut b, id) = pair("hello world");
+    let snap = a0.snapshot().unwrap();
+    b.splice(&id, 0, 0, "abc").unwrap();
+    let u = b.take().unwrap().unwrap();
+    let before = a0.json();
+    for i in 0..u.len() {
+        let mut a = Doc::load(ID, &dev(1), &snap).unwrap();
+        let mut bad = u.clone();
+        bad[i] ^= 0x5a;
+        let _ = a.import(&bad);
+        let now = a.json();
+        assert!(now == before || now == b.json(), "byte {i} made another document: {now}");
+    }
+    let mut a = Doc::load(ID, &dev(1), &snap).unwrap();
+    assert!(a.import(&u[..u.len() / 2]).is_err());
+    assert!(a.import(&[]).is_err());
+    a.import(&u).unwrap();
+    assert_eq!(a.json(), b.json());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+    // T6, the fuzz target in CI: random bytes never panic the engine or change it
+    #[test]
+    fn random_bytes_never_panic_or_change_the_document(bytes in proptest::collection::vec(any::<u8>(), 0..400)) {
+        let (mut a, _b, _) = pair("hello");
+        let before = a.json();
+        let _ = inspect(&bytes);
+        let _ = a.import(&bytes);
+        prop_assert_eq!(a.json(), before);
+    }
+}
+
+// T10: updates delivered in any order, each twice, give the writer's page
+#[test]
+fn shuffled_repeated_delivery_converges() {
+    let mut w = Doc::new(ID, &dev(1)).unwrap();
+    let blk = w.add_block(None, 0, "paragraph").unwrap();
+    let mut ups = vec![w.take().unwrap().unwrap()];
+    let mut seed = 7u64;
+    for i in 0..120 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let len = w.blocks()[0].text.iter().map(|s| s.text.encode_utf16().count()).sum::<usize>();
+        let pos = (seed >> 33) as usize % (len + 1);
+        if i % 4 == 3 && len > 2 {
+            w.splice(&blk, pos.min(len - 1), 1, "").unwrap();
+        } else {
+            w.splice(&blk, pos, 0, &format!("{i} ")).unwrap();
+        }
+        if i % 10 == 9 {
+            w.mark(&blk, 0, 3, "bold", &json!(true)).unwrap();
+        }
+        ups.push(w.take().unwrap().unwrap());
+    }
+    let mut order: Vec<usize> = (0..ups.len()).chain(0..ups.len()).collect();
+    for i in (1..order.len()).rev() {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        order.swap(i, (seed >> 33) as usize % (i + 1));
+    }
+    let mut r = Doc::new(ID, &dev(3)).unwrap();
+    for i in order {
+        r.import(&ups[i]).unwrap();
+    }
+    assert!(!r.waiting());
+    assert_eq!(r.json(), w.json());
+}
+
+// T11: concurrent moves never duplicate or lose a page, the two-way cycle included
+#[test]
+fn concurrent_page_moves_keep_every_page_once_under_the_root() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    let mut ids = vec![];
+    for i in 0..10 {
+        let top = a.add_page(None, i, &format!("p{i}"), &format!("Page {i}"), "page").unwrap();
+        ids.push(top.clone());
+        for j in 0..9 {
+            ids.push(a.add_page(Some(&top), j, &format!("p{i}.{j}"), "Sub", "page").unwrap());
+        }
+    }
+    let snap = a.snapshot().unwrap();
+    a.take().unwrap();
+    let mut b = Doc::load(ID, &dev(2), &snap).unwrap();
+    a.move_page(&ids[0], Some(&ids[10]), 0).unwrap();
+    b.move_page(&ids[10], Some(&ids[0]), 0).unwrap();
+    exchange(&mut a, &mut b);
+    assert_eq!(a.page_census(), (100, 100));
+    let mut seed = 3u64;
+    for (d, k) in [(&mut a, 1u64), (&mut b, 2)] {
+        for _ in 0..150 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(k);
+            let x = &ids[(seed >> 33) as usize % ids.len()];
+            let y = &ids[(seed >> 13) as usize % ids.len()];
+            let _ = d.move_page(x, Some(y), 0);
+        }
+    }
+    exchange(&mut a, &mut b);
+    assert_eq!(a.page_census(), (100, 100));
+    assert_eq!(b.page_census(), (100, 100));
+}
+
+// T11 for rows: a row moved to two places at once sits in one
+#[test]
+fn a_row_moved_on_two_devices_appears_once() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    for i in 0..50 {
+        a.add_row(&format!("r{i:02}"), i).unwrap();
+        a.set_cell(&format!("r{i:02}"), "Name", &Value::Text(format!("Row {i}"))).unwrap();
+    }
+    let snap = a.snapshot().unwrap();
+    a.take().unwrap();
+    let mut b = Doc::load(ID, &dev(2), &snap).unwrap();
+    a.move_row(0, 30).unwrap();
+    b.move_row(0, 45).unwrap();
+    b.delete_row("r10").unwrap();
+    a.move_row(9, 2).unwrap();
+    a.set_cell("r05", "Done", &Value::Bool(true)).unwrap();
+    exchange(&mut a, &mut b);
+    let o = a.order();
+    assert_eq!(o.len(), 49);
+    assert_eq!(o.iter().collect::<std::collections::BTreeSet<_>>().len(), 49);
+    assert_eq!(o.iter().filter(|r| *r == "r00").count(), 1);
+    assert_eq!(a.rows()["r05"]["Done"], Value::Bool(true));
+    assert_eq!(a.order(), b.order());
+}
+
+// T12: the formatting cases of the benchmarks converge as the design lists
+#[test]
+fn concurrent_formatting_converges() {
+    let (mut a, mut b, id) = pair("hello world");
+    a.mark(&id, 0, 7, "bold", &json!(true)).unwrap();
+    b.mark(&id, 4, 11, "bold", &json!(true)).unwrap();
+    exchange(&mut a, &mut b);
+    assert_eq!(text(&a, &id), vec![("hello world".into(), vec!["bold".into()])]);
+
+    let (mut a, mut b, id) = pair("hello world");
+    a.mark(&id, 0, 5, "bold", &json!(true)).unwrap();
+    b.splice(&id, 5, 0, "!!").unwrap();
+    exchange(&mut a, &mut b);
+    // bold grows at its end, so the concurrent "!!" may join it; either way
+    // "hello" stays bold and both devices agree
+    let first = &text(&a, &id)[0];
+    assert!(first.0.starts_with("hello") && first.1 == vec!["bold".to_string()], "{first:?}");
+
+    let (mut a, mut b, id) = pair("hello world");
+    a.mark(&id, 0, 11, "link", &json!("https://a")).unwrap();
+    b.mark(&id, 0, 11, "link", &json!("https://b")).unwrap();
+    exchange(&mut a, &mut b);
+    assert_eq!(text(&a, &id).len(), 1);
+
+    // typing at the end of bold text stays bold; at the end of a link it does not
+    let (mut a, _b, id) = pair("hi");
+    a.mark(&id, 0, 2, "bold", &json!(true)).unwrap();
+    a.splice(&id, 2, 0, "!").unwrap();
+    assert_eq!(text(&a, &id), vec![("hi!".into(), vec!["bold".into()])]);
+    a.mark(&id, 0, 3, "link", &json!("https://x")).unwrap();
+    a.splice(&id, 3, 0, "?").unwrap();
+    assert_eq!(text(&a, &id).last().unwrap().0, "?");
+    assert!(a.mark(&id, 0, 1, "script", &json!(true)).is_err());
+}
+
+#[test]
+fn typing_at_one_place_on_two_devices_does_not_interleave() {
+    let (mut a, mut b, id) = pair("");
+    for c in ["d", "c", "b", "a"] {
+        a.splice(&id, 0, 0, c).unwrap();
+    }
+    for c in ["z", "y", "x", "w"] {
+        b.splice(&id, 0, 0, c).unwrap();
+    }
+    exchange(&mut a, &mut b);
+    let t: String = a.blocks()[0].text.iter().map(|s| s.text.clone()).collect();
+    assert!(t == "abcdwxyz" || t == "wxyzabcd", "{t}");
+}
+
+// T19: a guest's update that adds a page or a row is seen before it is taken
+#[test]
+fn an_update_that_creates_pages_is_seen_before_import() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    a.add_page(None, 0, "p0", "Home", "page").unwrap();
+    a.add_row("r1", 0).unwrap();
+    let blk = a.add_block(None, 0, "paragraph").unwrap();
+    let snap = a.snapshot().unwrap();
+    let first = a.pages()[0].id.clone();
+    // each case from a fresh guest device, so its update depends only on what `a` has
+    let guest = |n: u8| Doc::load(ID, &dev(n), &snap).unwrap();
+    let mut g = guest(9);
+    g.set_page(&first, "title", "Renamed").unwrap();
+    g.splice(&blk, 0, 0, "hello").unwrap();
+    g.add_block(None, 1, "todo").unwrap();
+    g.set_cell("r1", "Done", &Value::Bool(true)).unwrap();
+    let ordinary = g.take().unwrap().unwrap();
+    assert!(!a.would_create(&ordinary).unwrap(), "ordinary editing creates nothing");
+    let mut g = guest(10);
+    g.add_page(None, 1, "p1", "New", "page").unwrap();
+    assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
+    assert_eq!(a.pages().len(), 1, "asking changed nothing");
+    // made and deleted in one update: still a creation
+    let mut g = guest(11);
+    let p = g.add_page(None, 1, "p2", "Gone", "page").unwrap();
+    g.delete_page(&p).unwrap();
+    assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
+    let mut g = guest(12);
+    g.add_row("r2", 1).unwrap();
+    g.delete_row("r2").unwrap();
+    assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
+    let mut g = guest(13);
+    g.set_block_type(&blk, "page").unwrap();
+    g.set_block_type(&blk, "paragraph").unwrap();
+    assert!(a.would_create(&g.take().unwrap().unwrap()).unwrap());
+    // moving a page back that the receiver has deleted brings it back: a creation
+    let mut b = Doc::load(ID, &dev(2), &snap).unwrap();
+    let mut g = guest(15);
+    b.delete_page(&first).unwrap();
+    a.import(&b.take().unwrap().unwrap()).unwrap();
+    assert_eq!(a.page_census().0, 0);
+    for i in 0..5 {
+        g.set_page(&first, "icon", &format!("{i}")).unwrap();
+    }
+    g.move_page(&first, None, 0).unwrap();
+    let back = g.take().unwrap().unwrap();
+    let revived = a.would_create(&back).unwrap();
+    let mut probe = Doc::load(ID, &dev(16), &a.snapshot().unwrap()).unwrap();
+    probe.import(&back).unwrap();
+    assert!(revived || probe.page_census().0 == 0, "a page came back unseen");
+    // an update whose earlier changes are missing cannot be judged yet
+    let mut g = guest(14);
+    g.set_page(&first, "icon", "x").unwrap();
+    g.take().unwrap();
+    g.add_page(None, 1, "p3", "Later", "page").unwrap();
+    let later = g.take().unwrap().unwrap();
+    assert_eq!(a.would_create(&later), Err(Error::Waiting));
+}
+
+#[test]
+fn undo_takes_back_only_this_devices_edits() {
+    let (mut a, mut b, id) = pair("hello ");
+    a.track_undo();
+    a.splice(&id, 6, 0, "world").unwrap();
+    b.splice(&id, 0, 0, ">> ").unwrap();
+    a.import(&b.take().unwrap().unwrap()).unwrap();
+    assert!(a.undo().unwrap());
+    let t: String = a.blocks()[0].text.iter().map(|s| s.text.clone()).collect();
+    assert_eq!(t, ">> hello ");
+    assert!(a.redo().unwrap());
+    let t: String = a.blocks()[0].text.iter().map(|s| s.text.clone()).collect();
+    assert_eq!(t, ">> hello world");
+}
+
+#[test]
+fn positions_are_utf16_as_the_window_counts() {
+    let (mut a, _b, id) = pair("a😀b");
+    a.splice(&id, 3, 0, "c").unwrap();
+    let t: String = a.blocks()[0].text.iter().map(|s| s.text.clone()).collect();
+    assert_eq!(t, "a😀cb");
+    a.mark(&id, 1, 3, "bold", &json!(true)).unwrap();
+    assert_eq!(text(&a, &id)[1], ("😀".into(), vec!["bold".into()]));
+}
+
+#[test]
+fn blocks_nest_move_and_keep_props() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    let t = a.add_block(None, 0, "toggle").unwrap();
+    let c = a.add_block(Some(&t), 0, "todo").unwrap();
+    a.set_block_prop(&c, "checked", &json!(true)).unwrap();
+    let p = a.add_block(None, 1, "paragraph").unwrap();
+    a.move_block(&p, None, 0).unwrap();
+    let bl = a.blocks();
+    assert_eq!(bl[0].id, p);
+    assert_eq!(bl[1].children[0].props["checked"], json!(true));
+    // a block cannot go inside its own child
+    assert!(a.move_block(&t, Some(&c), 0).is_err());
+    a.set_block_type(&p, "heading1").unwrap();
+    a.delete_block(&t).unwrap();
+    assert_eq!(a.block_count(), 1);
+    assert_eq!(a.blocks()[0].kind, "heading1");
+}
+
+#[test]
+fn snapshots_load_with_and_without_history() {
+    let (mut a, _b, id) = pair("hello");
+    for i in 0..50 {
+        a.splice(&id, 0, 0, &format!("{i}")).unwrap();
+    }
+    a.splice(&id, 0, 20, "").unwrap();
+    let full = Doc::load(ID, &dev(4), &a.snapshot().unwrap()).unwrap();
+    let shallow = Doc::load(ID, &dev(5), &a.shallow().unwrap()).unwrap();
+    assert_eq!(full.json(), a.json());
+    assert_eq!(shallow.json(), a.json());
+    assert_eq!(shallow.state_hash(), a.state_hash());
+    assert!(a.shallow().unwrap().len() < a.snapshot().unwrap().len());
+    // an update missing from a device is found by its version
+    let mut c = Doc::load(ID, &dev(6), &a.snapshot().unwrap()).unwrap();
+    a.splice(&id, 0, 0, "new").unwrap();
+    a.take().unwrap();
+    c.import(&a.missing_since(&c.version()).unwrap()).unwrap();
+    assert_eq!(c.json(), a.json());
+}
+
+#[test]
+fn schema_views_and_entries() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    a.set_schema("Status", &json!({"name": "Status", "type": "select", "options": ["Todo", "Done"]})).unwrap();
+    a.set_view("v1", &json!({"type": "board", "group_by": "Status"})).unwrap();
+    a.put_entry("threads", "t1", &json!({"anchor": [0, 3], "replies": [{"by": "ann", "text": "hi"}]})).unwrap();
+    assert_eq!(a.schema()["Status"]["type"], json!("select"));
+    assert_eq!(a.views()["v1"]["group_by"], json!("Status"));
+    assert_eq!(a.entries("threads")["t1"]["replies"][0]["text"], json!("hi"));
+    assert!(a.put_entry("elsewhere", "x", &json!(1)).is_err());
+}
