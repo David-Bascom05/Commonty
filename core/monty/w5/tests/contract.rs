@@ -158,3 +158,29 @@ fn movies_index_and_state() {
     assert_eq!(s.place, "movies.films");
     assert_eq!(s.visible.len(), 1);
 }
+
+/// Every control a manifest publishes is marked in its screen, and every mark in
+/// those screens is a published control: the routines can point at what is there
+#[test]
+fn controls_are_marked_in_the_screens() {
+    let screens = [
+        include_str!("../../../../app/web/screens/files/files.js"),
+        include_str!("../../../../app/web/screens/photos/photos.js"),
+        include_str!("../../../../app/web/screens/movies/movies.js"),
+    ]
+    .join("\n");
+    // a mark is `dataset: { monty: "id" }` or `x.dataset.monty = "id"`
+    let mut marked: Vec<String> = screens.split("monty: \"").skip(1).chain(screens.split("dataset.monty = \"").skip(1)).map(|p| p.split('"').next().unwrap().to_string()).collect();
+    marked.sort();
+    marked.dedup();
+    let mut published: Vec<String> = commonty_monty_w5::manifests().iter().flat_map(|m| m.controls.iter().map(|c| c.id.clone())).collect();
+    published.sort();
+    assert_eq!(marked, published);
+}
+
+/// The sidebar lets a section carry its control id, and Movies opens the tab it is told
+#[test]
+fn the_kit_and_movies_take_the_marks_and_the_tab() {
+    assert!(include_str!("../../../../app/web/kit/sidenav.js").contains("t.monty"));
+    assert!(include_str!("../../../../app/web/screens/movies/movies.js").contains("p?.tab"));
+}

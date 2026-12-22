@@ -131,12 +131,12 @@ function draw(page, l) {
   page.__l = l;
   const films = l.films.map((id) => l.titles[id]).filter(Boolean);
   const shows = l.shows.map((id) => l.titles[id]).filter(Boolean);
-  const tabs = el("div", { className: "mv-tabs", role: "group", ariaLabel: "Show" },
+  const tabs = el("div", { className: "mv-tabs", role: "group", ariaLabel: "Show", dataset: { monty: "movies.tabs" } },
     ...[["all", "All"], ["films", "Films"], ["shows", "Shows"]].map(([k, label]) =>
       el("button", { type: "button", text: label, ariaPressed: String(tab === k), onclick: () => { tab = k; draw(page, l); } })));
   const head = el("div", { className: "mv-head" }, el("h1", { text: "Movies & TV" }), el("span", { className: "grow" }), tabs,
-    el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", onclick: () => downloadsDialog(l) }),
-    l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", onclick: openImport }));
+    el("button", { type: "button", className: "mv-btn quiet", text: "Downloads", dataset: { monty: "movies.downloads" }, onclick: () => downloadsDialog(l) }),
+    l.space?.write === false ? null : el("button", { type: "button", className: "mv-btn primary", text: "Import", dataset: { monty: "movies.import" }, onclick: openImport }));
   const parts = [head];
   // what the page is waiting on, or what went wrong, in a word: never a blank page
   if (page.__note) parts.push(el("p", { className: "mv-status", role: "status" }, el("span", { text: page.__note }),
@@ -187,7 +187,9 @@ function draw(page, l) {
 export const movies = {
   frame: "app",
   service: "Movies",
-  render() {
+  render(p) {
+    // a place can open the Films or Shows tab (`tab`); anything else keeps the person's own
+    if (["all", "films", "shows"].includes(p?.tab)) tab = p.tab;
     const page = el("div", { className: "mv-page" }, el("main", { className: "mv-main" }));
     page.__t0 = performance.now();
     const here = spaceId();
