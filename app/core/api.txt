@@ -422,6 +422,12 @@ crate::lock: pub const DEFAULT_IDLE_MINUTES: u64
 crate::lock: pub const OFF_SCREEN_MOST: u64
 crate::lock: pub fn in_front(answer: Result<&serde_json::Value, &str>) -> bool
 crate::lock: pub fn phone_locked(answer: Result<&serde_json::Value, &str>) -> bool
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub date: String
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub from: String
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub from_address: String
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub subject: String
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub to: String
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub attachments: Vec<Part>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub blocked: usize
@@ -457,6 +463,7 @@ crate::message: pub fn display_name(from: &str) -> String
 crate::message: pub fn extension(name: &str) -> String
 crate::message: pub fn fits(files: &[Attached], body: &str) -> bool
 crate::message: pub fn frame_document(body: &str) -> String
+crate::message: pub fn headers(raw: &[u8]) -> Headers
 crate::message: pub fn link(raw: &[u8], index: usize) -> Result<String, String>
 crate::message: pub fn mime_for(name: &str) -> &'static str
 crate::message: pub fn plain(s: &str) -> String
@@ -581,6 +588,8 @@ crate::spam: impl Filter :: pub fn decode(b: &[u8]) -> Filter
 crate::spam: impl Filter :: pub fn encode(&self) -> Vec<u8>
 crate::spam: impl Filter :: pub fn is_spam(&self, text: &str) -> bool
 crate::spam: impl Filter :: pub fn merge(&mut self, other: &Filter)
+crate::spam: impl Filter :: pub fn merge3(base: Option<&Filter>, a: &Filter, b: &Filter) -> Filter
+crate::spam: impl Filter :: pub fn read(b: &[u8]) -> Option<Filter>
 crate::spam: impl Filter :: pub fn retrain(&mut self, text: &str, now_spam: bool)
 crate::spam: impl Filter :: pub fn score(&self, text: &str) -> Option<f64>
 crate::spam: impl Filter :: pub fn train(&mut self, text: &str, spam: bool)

@@ -3,6 +3,7 @@
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e_mail;
+mod lists;
 pub mod mail;
 
 /// What this crate adds to the device

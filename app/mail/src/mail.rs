@@ -6,6 +6,9 @@
 //! deletes the box's copy. Member mail is believed by the sender's device
 //! signature, outside mail by the mail Worker's; anything else is unverified.
 //! The spam filter (`mail/filter.json`) learns only from the member's marks.
+//! Both files are written by every device: each read takes every version of
+//! them merged (`commonty_storage::merged`), and one that cannot be read is
+//! left as it is, never taken as empty (`lists`).
 //! Search runs here, on the summaries and on the messages' decoded text.
 //! Messages are read here too (`commonty_app_core::message`): the window
 //! gets text, HTML cleaned for its sandboxed frame, the links and the
@@ -20,6 +23,7 @@ use commonty_accounts_core::signin::{self as rules, DEVICE};
 use commonty_app_core::commands::{Alias, Mail, MailEntry, MailFilter, MailList, MailMessage};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
+use crate::lists::{self, filter_of, index_of};
 use commonty_accounts_worker::service::State;
 use commonty_mail::index::{Entry, Filter, Index};
 use commonty_mail::keys::{mail_public, secret_for};
@@ -48,7 +52,7 @@ pub enum Sent {
 
 // where a message is kept: named by its id and the hash of what was opened,
 // so nothing reusing an id ever stands in for a message already taken in
-fn message_file(e: &Entry) -> String {
+pub(crate) fn message_file(e: &Entry) -> String {
     format!("mail/{}.{}.eml", e.id, e.hash)
 }
 
@@ -64,19 +68,8 @@ impl KeySigner for Signer {
     }
 }
 
-fn index_of(c: &Client) -> Index {
-    c.get(INDEX)
-        .ok()
-        .and_then(|b| Index::decode(&b))
-        .unwrap_or_default()
-}
-
-fn filter_of(c: &Client) -> spam::Filter {
-    c.get(FILTER).map(|b| spam::Filter::decode(&b)).unwrap_or_default()
-}
-
 // what the spam filter reads of a message
-fn spam_text(e: &Entry, raw: &[u8]) -> String {
+pub(crate) fn spam_text(e: &Entry, raw: &[u8]) -> String {
     format!("{} {} {}", e.from, message::decode_header(&e.subject), message::text_of(raw))
 }
 
@@ -263,9 +256,15 @@ impl MailExt for Device {
         let hold_keys = self.cfg.mail_keys.clone();
         let devices_of = |a: &Key| devices_in(st.as_ref(), a);
         let username_of = |a: &Key| st.as_ref().and_then(|st| st.username(a));
+        let marker = self.dir.join(format!("mail-repaired-1-{}", hex::encode(account)));
+        let me = self.bound().map(|b| b.username).unwrap_or_default();
+        let domain = self.cfg.domain.clone();
         self.with_client_mut(|c| {
-            let mut index = index_of(c);
-            let filter = filter_of(c);
+            lists::settle(c)?;
+            lists::repair_when_due(c, &marker, &format!("{me}@{domain}"));
+            let (mut index, read) = lists::read_index(c)?;
+            // an unreadable filter is left alone; mail comes in unfiltered
+            let filter = filter_of(c).unwrap_or_default();
             let mut taken = Vec::new();
             for b in c.cat.boxes.clone() {
                 let Some(store) = c.store(b.place).cloned() else {
@@ -308,7 +307,7 @@ impl MailExt for Device {
             if taken.is_empty() {
                 return Ok(0);
             }
-            c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+            lists::write_index(c, &read, &index)?;
             c.save().map_err(|e| e.to_string())?;
             // A local catalogue save is not a protected handoff. The app's
             // uploader may still be working; keep every raw queue copy until
@@ -359,14 +358,14 @@ impl MailExt for Device {
             }
             Mail::Open { id } => {
                 let m = self.with_client_mut(|c| {
-                    let mut index = index_of(c);
+                    let (mut index, read) = lists::read_index(c)?;
                     let e = index.get_mut(id).ok_or("no such message")?;
                     let raw = raw_of(c, e)?;
                     let first = !e.read;
                     e.read = true;
                     let entry = view(e);
                     if first {
-                        c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+                        lists::write_index(c, &read, &index)?;
                         c.save().map_err(|e| e.to_string())?;
                     }
                     let shown = message::show(&raw);
@@ -386,8 +385,14 @@ impl MailExt for Device {
             }
             Mail::Mark { id, read, spam } => {
                 self.with_client_mut(|c| {
-                    let mut index = index_of(c);
-                    let mut filter = filter_of(c);
+                    let (mut index, read_from) = lists::read_index(c)?;
+                    let (mut filter, filter_from) = match lists::read_filter(c) {
+                        Ok((f, from)) => (f, Some(from)),
+                        Err(e) => {
+                            eprintln!("mail: the spam filter is left as it is: {e}");
+                            (spam::Filter::default(), None)
+                        }
+                    };
                     let file = index.entries.iter().find(|e| &e.id == id).map(message_file);
                     let raw = file.and_then(|f| c.get(&f).ok()).unwrap_or_default();
                     let e = index.get_mut(id).ok_or("no such message")?;
@@ -406,9 +411,11 @@ impl MailExt for Device {
                         }
                         e.spam = Some(*s);
                         e.labels.retain(|l| l != "filtered");
-                        c.put(FILTER, &filter.encode()).map_err(|e| e.to_string())?;
+                        if let Some(from) = &filter_from {
+                            lists::write_filter(c, from, &filter)?;
+                        }
                     }
-                    c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+                    lists::write_index(c, &read_from, &index)?;
                     c.save().map_err(|e| e.to_string())
                 })?;
                 json!({ "ok": true })
@@ -419,13 +426,13 @@ impl MailExt for Device {
                     return Err("a label is 1 to 40 characters".into());
                 }
                 self.with_client_mut(|c| {
-                    let mut index = index_of(c);
+                    let (mut index, read) = lists::read_index(c)?;
                     let e = index.get_mut(id).ok_or("no such message")?;
                     e.labels.retain(|l| l != label);
                     if *on {
                         e.labels.push(label.to_string());
                     }
-                    c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+                    lists::write_index(c, &read, &index)?;
                     c.save().map_err(|e| e.to_string())
                 })?;
                 json!({ "ok": true })
@@ -489,7 +496,7 @@ impl MailExt for Device {
 
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String> {
         self.with_client(|c| {
-            let index = index_of(c);
+            let index = index_of(c)?;
             let filter = Filter {
                 unread: f.unread,
                 members_only: f.members_only,
@@ -652,9 +659,9 @@ impl MailExt for Device {
             if opened.origin != Origin::Member(*account) {
                 return Err("the copy did not open as this account's own".into());
             }
-            let mut index = index_of(c);
+            let (mut index, read) = lists::read_index(c)?;
             keep(c, &mut index, &spam::Filter::default(), &opened, Some(me), account)?;
-            c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+            lists::write_index(c, &read, &index)?;
             c.save().map_err(|e| e.to_string())
         })
     }
@@ -697,7 +704,7 @@ impl MailExt for Device {
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String> {
         self.account_key()?;
         self.with_client(|c| {
-            let index = index_of(c);
+            let index = index_of(c)?;
             let e = index.entries.iter().find(|e| e.id == id).ok_or("no such message")?;
             f(&raw_of(c, e)?)
         })
