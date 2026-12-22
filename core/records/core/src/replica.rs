@@ -24,6 +24,8 @@ pub enum Refused {
     TooBig,
     /// own batches are missing from the journal (a box holds more than we do)
     Forked,
+    /// the journal could not be written: the write is not confirmed
+    Disk,
 }
 
 struct Held {
@@ -63,13 +65,16 @@ pub struct Replica<D: Disk, S: Seal> {
     /// a checkpoint being agreed, and the one this device will agree to next
     candidate: Option<(Hash, Checkpoint)>,
     ack: Option<Hash>,
+    /// a journal write failed: nothing more is confirmed until reopened
+    broken: bool,
 }
 
 impl<D: Disk, S: Seal> Replica<D, S> {
-    /// Opens what the journal holds; a torn tail is cut off
-    pub fn open(log: LogId, disk: D, seal: S, access: Access) -> Self {
-        let mut r = Replica { log, disk, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None };
-        let journal = r.disk.read();
+    /// Opens what the journal holds; a torn tail is cut off. An unreadable
+    /// journal is an error, never an empty store.
+    pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
+        let mut r = Replica { log, disk, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false };
+        let journal = r.disk.read()?;
         let (found, good) = entries(&journal);
         for (kind, body) in found {
             match kind {
@@ -79,16 +84,31 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                         r.hold(log, n, b.0);
                     }
                 }
-                E_BASE => r.base = read_base(body).unwrap_or_default(),
-                E_CANDIDATE => r.candidate = Checkpoint::decode(body).map(|c| (c.id(), c)),
+                E_BASE => {
+                    // what the batches stand on: without it, nothing is shown as if whole
+                    let base = r.seal.open_local(body).as_deref().and_then(read_base);
+                    r.base = base.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "the journal's checkpoint does not open"))?;
+                }
+                E_CANDIDATE => r.candidate = r.seal.open_local(body).as_deref().and_then(Checkpoint::decode).map(|c| (c.id(), c)),
                 _ => {}
             }
         }
         if good < journal.len() {
-            r.disk.replace(&journal[..good]);
+            r.disk.replace(&journal[..good])?;
         }
         r.refold();
-        r
+        Ok(r)
+    }
+
+    /// Whether the journal failed to take something: reopen before writing
+    pub fn broken(&self) -> bool {
+        self.broken
+    }
+
+    fn append(&mut self, entry: &[u8]) {
+        if !self.broken && self.disk.append(entry).is_err() {
+            self.broken = true;
+        }
     }
 
     /// A new device's start, or one left behind: a settled checkpoint taken
@@ -179,7 +199,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if !self.hold(log, n, sealed) {
             return false;
         }
-        self.disk.append(&Self::entry(&log, n, sealed));
+        self.append(&Self::entry(&log, n, sealed));
         // a second batch under an applied number undoes it
         if n < count(&self.fold.applied, &log) {
             self.refold();
@@ -332,8 +352,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return Err(Refused::TooBig);
         }
         let sealed = self.seal.seal(&self.log, n, &plain);
-        self.disk.append(&Self::entry(&self.log, n, &sealed));
-        self.disk.sync();
+        self.append(&Self::entry(&self.log, n, &sealed));
+        if self.broken || self.disk.sync().is_err() {
+            self.broken = true;
+            return Err(Refused::Disk);
+        }
         self.ack = None;
         self.held.insert((self.log, n), vec![Held { hash: hash(&plain), sealed, batch }]);
         let mut fold = std::mem::take(&mut self.fold);
@@ -374,7 +397,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     fn take_candidate(&mut self, cp: Checkpoint) {
-        self.disk.append(&frame(E_CANDIDATE, &cp.encode()));
+        let entry = frame(E_CANDIDATE, &self.seal.seal_local(&cp.encode()));
+        self.append(&entry);
         let id = cp.id();
         self.ack = Some(id);
         self.candidate = Some((id, cp));
@@ -419,7 +443,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     fn rewrite_journal(&mut self) {
-        let mut journal = frame(E_BASE, &write_base(&self.base));
+        let mut journal = frame(E_BASE, &self.seal.seal_local(&write_base(&self.base)));
         let under = self.base.checkpoint.frontier.clone();
         self.held.retain(|(log, n), _| *n >= count(&under, log));
         for ((log, n), variants) in &self.held {
@@ -428,9 +452,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             }
         }
         if let Some((_, c)) = &self.candidate {
-            journal.extend_from_slice(&frame(E_CANDIDATE, &c.encode()));
+            journal.extend_from_slice(&frame(E_CANDIDATE, &self.seal.seal_local(&c.encode())));
         }
-        self.disk.replace(&journal);
+        // a failure leaves the old journal, which says the same with more
+        if self.disk.replace(&journal).is_err() {
+            self.broken = true;
+        }
     }
 
     /// Own writes that do not count, for a device that must join again with a

@@ -7,15 +7,19 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 struct Mem(Vec<u8>);
 impl Disk for Mem {
-    fn append(&mut self, b: &[u8]) {
+    fn append(&mut self, b: &[u8]) -> std::io::Result<()> {
         self.0.extend_from_slice(b);
+        Ok(())
     }
-    fn sync(&mut self) {}
-    fn read(&self) -> Vec<u8> {
-        self.0.clone()
+    fn sync(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
-    fn replace(&mut self, b: &[u8]) {
+    fn read(&self) -> std::io::Result<Vec<u8>> {
+        Ok(self.0.clone())
+    }
+    fn replace(&mut self, b: &[u8]) -> std::io::Result<()> {
         self.0 = b.to_vec();
+        Ok(())
     }
 }
 /// No sealing: what the store's cipher costs is storage's to measure
@@ -27,10 +31,16 @@ impl Seal for Plain {
     fn open(&self, _: &LogId, _: u64, sealed: &[u8]) -> Option<Vec<u8>> {
         Some(sealed.to_vec())
     }
+    fn seal_local(&self, plain: &[u8]) -> Vec<u8> {
+        plain.to_vec()
+    }
+    fn open_local(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        Some(sealed.to_vec())
+    }
 }
 
 fn device(log: u8, a: &Access) -> Replica<Mem, Plain> {
-    Replica::open([log; 16], Mem::default(), Plain, a.clone())
+    Replica::open([log; 16], Mem::default(), Plain, a.clone()).unwrap()
 }
 fn id(i: u64) -> [u8; 16] {
     commonty_records::hash(&i.to_le_bytes())[..16].try_into().unwrap()

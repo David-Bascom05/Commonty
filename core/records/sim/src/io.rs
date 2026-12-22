@@ -36,24 +36,28 @@ impl MemDisk {
 }
 
 impl Disk for MemDisk {
-    fn append(&mut self, bytes: &[u8]) {
+    // a dead process hears nothing back, so a dead disk says nothing either
+    fn append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         if self.alive() {
             self.data.extend_from_slice(bytes);
         }
+        Ok(())
     }
-    fn sync(&mut self) {
+    fn sync(&mut self) -> std::io::Result<()> {
         if self.alive() {
             self.synced = self.data.len();
         }
+        Ok(())
     }
-    fn read(&self) -> Vec<u8> {
-        self.data.clone()
+    fn read(&self) -> std::io::Result<Vec<u8>> {
+        Ok(self.data.clone())
     }
-    fn replace(&mut self, bytes: &[u8]) {
+    fn replace(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         if self.alive() {
             self.data = bytes.to_vec();
             self.synced = bytes.len();
         }
+        Ok(())
     }
 }
 
@@ -78,5 +82,11 @@ impl Seal for SimSeal {
     fn open(&self, log: &LogId, n: u64, sealed: &[u8]) -> Option<Vec<u8>> {
         let (plain, t) = sealed.split_at_checked(sealed.len().checked_sub(32)?)?;
         (t == tag(log, n, plain)).then(|| plain.to_vec())
+    }
+    fn seal_local(&self, plain: &[u8]) -> Vec<u8> {
+        self.seal(&[0xff; 16], 0, plain)
+    }
+    fn open_local(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.open(&[0xff; 16], 0, sealed)
     }
 }

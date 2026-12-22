@@ -122,7 +122,7 @@ impl World {
         // a device alone could settle in the same step: then keep the batch first
         let log = self.people[i].replica.log;
         let before = self.people[i].replica.applied().get(&log).map_or(0, |h| h.count);
-        let mut probe = Replica::open(log, self.people[i].replica.disk.clone(), SimSeal, self.people[i].replica.access().clone());
+        let mut probe = Replica::open(log, self.people[i].replica.disk.clone(), SimSeal, self.people[i].replica.access().clone()).expect("a journal in memory");
         probe.disk.fuse = None;
         if let Ok(n) = probe.write(ops.clone(), time) {
             debug_assert_eq!(n, before);
@@ -250,7 +250,7 @@ impl World {
         }
         let log = self.new_log();
         self.admit(log);
-        let mut replica = Replica::open(log, MemDisk::default(), SimSeal, self.access.clone());
+        let mut replica = Replica::open(log, MemDisk::default(), SimSeal, self.access.clone()).expect("a journal in memory");
         for b in &self.boxes {
             if let Some((_, settled)) = &b.settled {
                 replica.start_from(settled);
@@ -283,7 +283,7 @@ impl World {
         self.people[i].replica.set_access(self.access.clone());
         let log = self.new_log();
         self.admit(log);
-        let mut fresh = Replica::open(log, MemDisk::default(), SimSeal, self.access.clone());
+        let mut fresh = Replica::open(log, MemDisk::default(), SimSeal, self.access.clone()).expect("a journal in memory");
         for b in &self.boxes {
             if let Some((_, settled)) = &b.settled {
                 fresh.start_from(settled);
@@ -354,7 +354,7 @@ impl World {
                 disk.crash(torn);
                 let log = p.replica.log;
                 let access = p.replica.access().clone();
-                p.replica = Replica::open(log, disk, SimSeal, access);
+                p.replica = Replica::open(log, disk, SimSeal, access).expect("a journal in memory");
                 // a write not yet confirmed may still have reached the disk
                 self.adopt(i);
             }

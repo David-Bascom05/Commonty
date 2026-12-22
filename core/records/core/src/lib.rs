@@ -37,6 +37,9 @@ pub trait Seal {
     fn seal(&self, log: &LogId, n: u64, plain: &[u8]) -> Vec<u8>;
     /// the plain bytes, if `sealed` is log `log`'s and was sealed for `n`
     fn open(&self, log: &LogId, n: u64, sealed: &[u8]) -> Option<Vec<u8>>;
+    /// seals what stays on this device (checkpoints in the journal)
+    fn seal_local(&self, plain: &[u8]) -> Vec<u8>;
+    fn open_local(&self, sealed: &[u8]) -> Option<Vec<u8>>;
 }
 
 pub fn hash(bytes: &[u8]) -> Hash {

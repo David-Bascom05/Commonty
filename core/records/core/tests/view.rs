@@ -19,6 +19,12 @@ impl Seal for Plain {
         let (plain, tag) = sealed.split_at_checked(sealed.len().checked_sub(8)?)?;
         (tag == n.to_le_bytes()).then(|| plain[..plain.len() - 8].to_vec())
     }
+    fn seal_local(&self, plain: &[u8]) -> Vec<u8> {
+        plain.to_vec()
+    }
+    fn open_local(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        Some(sealed.to_vec())
+    }
 }
 
 struct Rng(u64);

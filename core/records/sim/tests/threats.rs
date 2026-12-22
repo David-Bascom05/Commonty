@@ -20,7 +20,7 @@ fn access(logs: &[LogId]) -> Access {
     a
 }
 fn device(log: LogId, a: &Access) -> Device {
-    Replica::open(log, MemDisk::default(), SimSeal, a.clone())
+    Replica::open(log, MemDisk::default(), SimSeal, a.clone()).unwrap()
 }
 fn put(d: &mut Device, field: &str, value: &str) {
     d.write(vec![set("t", R, field, Kind::Latest, b"", Some(value.as_bytes()))], 0).unwrap();
@@ -230,7 +230,7 @@ fn a_crash_loses_nothing_confirmed() {
         let mut disk = a.disk.clone();
         disk.data.extend_from_slice(&[1, 40, 2, 3, 4, 5]);
         disk.crash(torn);
-        let again = Replica::open(A, disk, SimSeal, acc.clone());
+        let again = Replica::open(A, disk, SimSeal, acc.clone()).unwrap();
         assert_eq!(value(&again, "f").as_deref(), Some("confirmed"));
     }
 }

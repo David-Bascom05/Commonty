@@ -2,13 +2,14 @@
 //! confirmed only after `sync`; a crash may lose or tear what came after the
 //! last one.
 use crate::codec::{Reader, Writer};
+use std::io;
 
 pub trait Disk {
-    fn append(&mut self, bytes: &[u8]);
-    fn sync(&mut self);
-    fn read(&self) -> Vec<u8>;
+    fn append(&mut self, bytes: &[u8]) -> io::Result<()>;
+    fn sync(&mut self) -> io::Result<()>;
+    fn read(&self) -> io::Result<Vec<u8>>;
     /// swaps the whole journal at once: after a crash it is the old or the new
-    fn replace(&mut self, bytes: &[u8]);
+    fn replace(&mut self, bytes: &[u8]) -> io::Result<()>;
 }
 
 /// One entry, framed so a torn tail is told from a whole one
