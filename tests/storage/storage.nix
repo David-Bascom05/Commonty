@@ -20,6 +20,9 @@
   # all boxes in the first home, finding each other only by what the storage
   # Worker and the boxes say, at the relay's real caps
   flat ? false,
+  # seconds between reads of the signed boxes list, an hour as on a box when
+  # null (transport.md); 60 is the least either release takes
+  listEvery ? null,
 }:
 { pkgs, lib, ... }:
 let
@@ -306,6 +309,7 @@ let
       commonty.storage = {
         enable = true;
         package = if old then releasedPackage else package;
+        publicRelay.checkEvery = lib.mkIf (listEvery != null) listEvery;
         region = region b.home;
         home = homeName b.home;
         inherit name;
