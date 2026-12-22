@@ -120,6 +120,20 @@ reliably faster than real time. Q4_0 was tried and is not used: Mandarin errors
 went from 5.4% to 15.2% (12 sentences). Your own voice with it: 2.9% and 1.9%
 errors on 6 sentences each, none cut off.
 
+**In the whole translator it makes no clear difference.** A later run, with the
+recogniser of pull request 414 and both decoder files back to back, 12
+sentences each way (`translate-bench`, real recognition, translation and voice):
+
+| | EN to ZH, 8-bit | EN to ZH, Q4_K | ZH to EN, 8-bit | ZH to EN, Q4_K |
+| --- | --- | --- | --- | --- |
+| Real-time factor | 2.06 | 1.99 | 2.47 | 2.48 |
+| First sound | 3.3 s | 3.4 s | 3.0 s | 2.8 s |
+| Voice behind | 10.2 s | 9.5 s | 12.3 s | 13.2 s |
+
+The differences are within what the same setup varies by from run to run. The
+translator still does not keep up with a speaker on this CPU, and Q4_K does not
+change that.
+
 **Your own voice**, with the Base model, enrolled from a 7 s CC BY 4.0 FLEURS
 recording, 6 sentences each way, the recogniser loaded beside it (which slows
 the voice):
