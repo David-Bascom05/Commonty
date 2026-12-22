@@ -1594,7 +1594,7 @@ fn desktop() -> Vec<Step> {
         s("BackupsRecentlyDeleted", "__w.click('.bk-list .dev.small')", "=document.querySelector('.bk-list .dev.small.on')"),
         s("BackupsBack", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
         // first use: no folder chosen means nothing is backed up and "Back up now" only asks which
-        s("BackupsNoFolders", "__w.world({ backupsFolders: [] }).then(() => __w.menu('Backups'))", "=document.querySelectorAll('.btable .br[data-id]').length >= 3 && [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Back up this computer now'))"),
+        s("BackupsNoFolders", "__w.world({ backupsFolders: [] }).then(() => { __w.menu('Backups'); setTimeout(() => __w.click('.bk-list .dev', 'This computer'), 500); })", "=document.querySelectorAll('.btable .br[data-id]').length >= 3 && [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Back up this computer now'))"),
         s("BackupsAsksFirst", "__w.click('button', 'Back up this computer now')", "=document.querySelector('.panel h2')?.textContent === 'Which folders should be backed up?' && document.querySelectorAll('.panel input[type=checkbox]').length === 3 && !document.querySelector('.panel .figs')"),
         s("BackupsChosen", "document.querySelector('.panel input[type=checkbox]').click(); setTimeout(() => __w.click('.panel c-button button', 'Continue'), 200)", "=document.querySelector('.panel h2')?.textContent === 'Back up this computer now' && document.querySelectorAll('.panel .fig').length === 4"),
         s("BackupsBackAgain", "__w.click('.bk-back')", "=!document.querySelector('.bk-list')"),
