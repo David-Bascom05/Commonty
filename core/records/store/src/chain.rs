@@ -13,6 +13,8 @@ pub enum Change {
     Admit { log: LogId, signer: [u8; 32], start: Vec<(LogId, u64)> },
     /// only the first `count` batches of `log` count
     Remove { log: LogId, count: u64, last: Hash },
+    /// the same for a writer silent too long, who may join again
+    SetAside { log: LogId, count: u64, last: Hash },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,8 +41,8 @@ impl Link {
                     w.varint(*c);
                 }
             }
-            Change::Remove { log, count, last } => {
-                w.u8(2);
+            Change::Remove { log, count, last } | Change::SetAside { log, count, last } => {
+                w.u8(if matches!(self.change, Change::Remove { .. }) { 2 } else { 3 });
                 w.raw(log);
                 w.varint(*count);
                 w.raw(last);
@@ -68,6 +70,7 @@ impl Link {
                 Change::Admit { log, signer, start }
             }
             2 => Change::Remove { log: r.array()?, count: r.varint()?, last: r.array()? },
+            3 => Change::SetAside { log: r.array()?, count: r.varint()?, last: r.array()? },
             _ => return None,
         };
         r.done().then_some(Link { number, prev, change })
@@ -82,6 +85,8 @@ pub struct Chain {
     pub access: Access,
     /// which device writes each admitted log
     pub signers: std::collections::BTreeMap<LogId, [u8; 32]>,
+    /// the logs cut for silence alone
+    pub aside: std::collections::BTreeSet<LogId>,
 }
 
 impl Chain {
@@ -106,6 +111,12 @@ impl Chain {
                 self.access.admit(log, start);
             }
             Change::Remove { log, count, last } => self.access.remove(log, count, last),
+            Change::SetAside { log, count, last } => {
+                if self.access.cut(&log).is_none() {
+                    self.aside.insert(log);
+                }
+                self.access.remove(log, count, last);
+            }
         }
         self.length += 1;
         self.head = commonty_records::hash(plain);

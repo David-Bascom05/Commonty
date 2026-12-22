@@ -4,6 +4,7 @@ crate: pub mod app
 crate: pub mod chain
 crate: pub mod envelope
 crate: pub mod journal
+crate: pub mod rejoin
 crate: pub mod seal
 crate: pub mod store
 crate: pub use store::
@@ -12,6 +13,7 @@ crate::app: #[derive(Clone, Default)] pub struct Indexes(Declared)
 crate::app: impl Db
 crate::app: impl Db :: pub fn bytes(&self, table: &Table, id: RecordId, field: impl Single) -> Option<Vec<u8>>
 crate::app: impl Db :: pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::app: impl Db :: pub fn dismiss_unsent(&mut self) -> Result<(), Error>
 crate::app: impl Db :: pub fn edit<T>(&mut self, table: &Table, change: impl FnOnce(&mut Edit) -> T) -> Result<T, Error>
 crate::app: impl Db :: pub fn filter(&self, table: &Table, field: impl Single, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId>
 crate::app: impl Db :: pub fn find(&self, table: &Table, field: impl Single, value: impl AsRef<[u8]>) -> Vec<RecordId>
@@ -24,6 +26,7 @@ crate::app: impl Db :: pub fn store(&self) -> Result<&Store, Error>
 crate::app: impl Db :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::app: impl Db :: pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String>
 crate::app: impl Db :: pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64
+crate::app: impl Db :: pub fn unsent(&self) -> Vec<crate::rejoin::Unsent>
 crate::app: impl Db :: pub fn writable(&self, table: &Table) -> bool
 crate::app: impl Edit<'_>
 crate::app: impl Edit<'_> :: pub fn add(&mut self, id: RecordId, set: Set, member: &str)
@@ -46,12 +49,14 @@ crate::app: pub trait Single: Copy
 crate::app: pub trait Single: Copy :: fn spec(self) -> (&'static str, Kind)
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub access: Access
+crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub aside: std::collections::BTreeSet<LogId>
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub head: Hash
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub length: u64
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub signers: std::collections::BTreeMap<LogId, [u8; 32]>
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Admit { log: LogId, signer: [u8; 32], start: Vec<(LogId, u64)> }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Remove { log: LogId, count: u64, last: Hash }
+crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: SetAside { log: LogId, count: u64, last: Hash }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub change: Change
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub number: u64
@@ -74,6 +79,16 @@ crate::journal: impl Disk for Journal
 crate::journal: impl Journal
 crate::journal: impl Journal :: pub fn new(path: PathBuf) -> io::Result<Journal>
 crate::journal: pub struct Journal
+crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent
+crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub field: String
+crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub member: Vec<u8>
+crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub record: [u8; 16]
+crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub table: String
+crate::rejoin: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Unsent :: pub value: Option<Vec<u8>>
+crate::rejoin: impl Store
+crate::rejoin: impl Store :: pub fn dismiss_unsent(&mut self) -> Result<(), Error>
+crate::rejoin: impl Store :: pub fn unsent(&self) -> Vec<Unsent>
+crate::rejoin: pub const AWAY_MS: u64
 crate::seal: #[derive(Clone)] pub struct Keys
 crate::seal: #[derive(Clone)] pub struct Keys :: pub device: Arc<dyn KeySigner>
 crate::seal: #[derive(Clone)] pub struct Keys :: pub ring: Arc<Ring>
@@ -109,6 +124,7 @@ crate::store: impl Store :: pub fn log(&self) -> LogId
 crate::store: impl Store :: pub fn open(dir: &Path, keys: Keys, accepts: Accepts) -> Result<Store, Error>
 crate::store: impl Store :: pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error>
 crate::store: impl Store :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::store: impl Store :: pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error>
 crate::store: impl Store :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<(), Error>
 crate::store: impl std::error::Error for Error
 crate::store: impl std::fmt::Display for Error

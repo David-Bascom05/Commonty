@@ -352,7 +352,11 @@ impl Db {
         let before = store.replica.applied().clone();
         let version = store.replica.access().version;
         let synced = store.sync(boxes);
+        let log = store.log();
         let touched = (store.replica.access().version == version).then(|| store.replica.changed_since(&before)).flatten();
+        // a device that joined again writes under its new log
+        let touched = if log == self.log { touched } else { None };
+        self.log = log;
         self.follow(touched, MOST_LAID)?;
         synced
     }
@@ -367,6 +371,16 @@ impl Db {
         let touched = (store.replica.access().version == version).then(|| store.replica.changed_since(&before)).flatten();
         self.follow(touched, MOST_LAID)?;
         done
+    }
+
+    /// Changes this device made while away that it could not make by itself
+    /// on coming back: the person chooses, then [`Db::dismiss_unsent`]
+    pub fn unsent(&self) -> Vec<crate::rejoin::Unsent> {
+        self.store().map_or_else(|_| Vec::new(), Store::unsent)
+    }
+
+    pub fn dismiss_unsent(&mut self) -> Result<(), Error> {
+        self.store_mut()?.dismiss_unsent()
     }
 
     /// Up to `limit` records: a screen's first list
@@ -433,8 +447,10 @@ mod copy {
     /// and the indexes the app declares
     fn stamp(dir: &Path, declared: &Declared) -> Option<Vec<u8>> {
         let mut w = Writer::default();
-        for file in ["journal", "access"] {
-            w.varint(std::fs::metadata(dir.join(file)).map_or(0, |m| m.len()));
+        let log: LogId = std::fs::read(dir.join("log")).ok()?.try_into().ok()?;
+        w.raw(&log);
+        for file in [crate::store::journal_path(dir, &log), dir.join("access")] {
+            w.varint(std::fs::metadata(file).map_or(0, |m| m.len()));
         }
         for list in [&declared.by_value, &declared.words] {
             w.varint(list.len() as u64);

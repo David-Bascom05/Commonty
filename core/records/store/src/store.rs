@@ -60,18 +60,19 @@ pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>;
 
 pub struct Store {
     pub replica: Replica<Journal, Keys>,
-    keys: Keys,
-    chain: Chain,
+    pub(crate) keys: Keys,
+    pub(crate) chain: Chain,
+    pub(crate) dir: PathBuf,
     /// the links held, so the chain survives a restart and a box that forgot
     links: Vec<Vec<u8>>,
     links_file: PathBuf,
     /// where the signer of a change of who may write stands
-    accepts: Accepts,
+    pub(crate) accepts: Accepts,
 }
 
 /// The writers as this device sees them: itself among them until the chain
 /// says otherwise
-fn own(chain: &Chain, log: LogId) -> Access {
+pub(crate) fn own(chain: &Chain, log: LogId) -> Access {
     let mut access = chain.access.clone();
     access.expect(log);
     access
@@ -91,6 +92,12 @@ fn names(b: &dyn PieceStore, dir: &str) -> io::Result<Vec<String>> {
         n.sort_unstable();
         n
     })
+}
+
+/// Each log has a journal of its own, so a device that joins again changes
+/// over at once
+pub(crate) fn journal_path(dir: &Path, log: &LogId) -> PathBuf {
+    dir.join(format!("journal-{}", commonty_storage::stripe::hex(log)))
 }
 
 fn new_log(dir: &Path) -> io::Result<LogId> {
@@ -123,8 +130,8 @@ impl Store {
         }
         let log = new_log(dir)?;
         keys.expect(&chain, log);
-        let replica = Replica::open(log, Journal::new(dir.join("journal"))?, keys.clone(), own(&chain, log))?;
-        Ok(Store { replica, keys, chain, links, links_file, accepts })
+        let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
+        Ok(Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts })
     }
 
     pub fn log(&self) -> LogId {
@@ -201,7 +208,7 @@ impl Store {
 
     /// Puts the next link on the box, which takes each number once; false if
     /// another change got there first
-    fn append(&mut self, b: &dyn PieceStore, change: Change) -> Result<bool, Error> {
+    pub(crate) fn append(&mut self, b: &dyn PieceStore, change: Change) -> Result<bool, Error> {
         let link = self.chain.next(change);
         let name = self.keys.link_name(link.number);
         let plain = link.encode();
@@ -217,7 +224,7 @@ impl Store {
     }
 
     /// Admits this device's log, or a new one's: from what this device has
-    fn admit(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    pub(crate) fn admit(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         for _ in 0..64 {
             self.read_chain(b)?;
             if self.chain.signers.contains_key(&self.replica.log) {
@@ -253,6 +260,13 @@ impl Store {
     /// Both ways with every box that holds records. The first of them orders
     /// changes of who may write.
     pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        self.sync_at(boxes, now)
+    }
+
+    /// [`Store::sync`] with the device's clock read by the caller, in
+    /// milliseconds: it decides only how long a writer has been silent
+    pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         let able: Vec<&dyn PieceStore> = boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect();
         let Some(first) = able.first() else { return Err(Error::NoBox) };
         for b in &able {
@@ -267,6 +281,9 @@ impl Store {
                     b.put(&name, &sealed)?;
                 }
             }
+        }
+        if self.set_aside_itself() {
+            self.rejoin(&able)?;
         }
         if self.chain.access.cut(&self.replica.log).is_none() {
             self.admit(*first)?;
@@ -288,10 +305,11 @@ impl Store {
         for b in &able {
             self.push(*b)?;
         }
+        self.set_aside(*first, now)?;
         Ok(())
     }
 
-    fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    pub(crate) fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         // the settled checkpoint first: the batches under it may be gone. Only
         // a writer not removed is believed about it
         let have: u64 = self.replica.settled().map_or(0, |c| c.frontier.values().map(|h| h.count).sum());

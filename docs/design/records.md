@@ -156,7 +156,8 @@ checkpoint and the batches after it. The checkpoint carries each agreeing
 batch as its writer signed it, so no one writer can hand a newcomer a state
 of its own making.
 
-**A writer that stays away** blocks settling. After 180 days in which a device
+**A writer that stays away** blocks settling. A writer removed on purpose
+stays out; one set aside for silence may join again. After 180 days in which a device
 has itself seen no new batch from it, that device removes its log at what is
 held. Nothing is lost by a wrong clock doing this early: when the writer
 returns it joins with a new log, takes the current state, and writes again each
@@ -315,6 +316,9 @@ read copy is kept on the device with what changed since laid after it, so
 opening 100,000 records and showing a first list takes about 9 ms while the
 store loads behind it; a copy that does not match the journal is passed over.
 A device writes before it has reached any box, and joins at its first sync.
+
+Also built: the 180-day set-aside and the return from it
+(`store/src/rejoin.rs`), tested through a real box.
 
 Also built: the read copy (`view`, `words`): columns in sealed pages opened
 when looked at, declared indexes, the word index, changes laid over it.

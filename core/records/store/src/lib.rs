@@ -8,6 +8,7 @@ pub mod app;
 pub mod chain;
 pub mod envelope;
 pub mod journal;
+pub mod rejoin;
 pub mod seal;
 pub mod store;
 

@@ -284,3 +284,50 @@ fn an_owner_who_lost_every_old_device_still_reads_the_store() {
     assert_eq!(read(&new).as_deref(), Some("mine"));
     assert!(new.admitted());
 }
+
+#[test]
+fn a_device_away_half_a_year_is_set_aside_and_comes_back() {
+    const DAY: u64 = 24 * 3600 * 1000;
+    let w = world(1);
+    let mut a = w.device("a", 11);
+    let mut b = w.device("b", 12);
+    let other = |text: &str| vec![set("mail", [8; 16], "title", Kind::Latest, b"", Some(text.as_bytes()))];
+    a.sync_at(&w.all(), DAY).unwrap();
+    b.sync_at(&w.all(), DAY).unwrap();
+    b.write(title("shared"), 1).unwrap();
+    b.sync_at(&w.all(), DAY).unwrap();
+    a.sync_at(&w.all(), DAY).unwrap();
+    // b goes away with two changes unsent: one to a record only it knows,
+    // one to a cell that a then changes
+    b.write(other("made away"), 2).unwrap();
+    b.write(title("changed away"), 3).unwrap();
+    a.write(title("changed here"), 4).unwrap();
+    a.sync_at(&w.all(), 100 * DAY).unwrap();
+    a.sync_at(&w.all(), 179 * DAY).unwrap();
+    assert!(a.chain().access.cut(&b.log()).is_none());
+    a.sync_at(&w.all(), 182 * DAY).unwrap();
+    let old = b.log();
+    assert!(a.chain().access.cut(&old).is_some(), "not set aside");
+
+    b.sync_at(&w.all(), 200 * DAY).unwrap();
+    assert!(b.log() != old && b.admitted());
+    assert_eq!(read(&b).as_deref(), Some("changed here"));
+    let waiting = b.unsent();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0].value.as_deref(), Some(&b"changed away"[..]));
+    a.sync_at(&w.all(), 201 * DAY).unwrap();
+    for s in [&a, &b] {
+        assert!(s.replica.cells().record("mail", &[8; 16]).next().is_some(), "the offline record is lost");
+    }
+    // reopened, it is the new log
+    let log = b.log();
+    drop(b);
+    let mut b = w.device("b", 12);
+    assert_eq!(b.log(), log);
+    b.write(title("after"), 5).unwrap();
+    b.sync_at(&w.all(), 202 * DAY).unwrap();
+    a.sync_at(&w.all(), 202 * DAY).unwrap();
+    assert_eq!(read(&a).as_deref(), Some("after"));
+    b.dismiss_unsent().unwrap();
+    assert!(b.unsent().is_empty());
+}
