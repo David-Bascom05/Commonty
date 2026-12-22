@@ -15,7 +15,7 @@ pub mod prelude {
 
 /// Each service told what the device does, in the order the device calls
 /// them: Photos and its map, Movies, remote computers, Git, Games' covers,
-/// the updater
+/// the updater, the Files drive
 pub fn register() {
     commonty_app_photos::register();
     commonty_app_movies::register();
@@ -23,4 +23,5 @@ pub fn register() {
     commonty_app_git::register();
     commonty_app_games::register();
     commonty_app_updater::register();
+    crate::drive::register();
 }

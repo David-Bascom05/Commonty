@@ -181,7 +181,7 @@ pub(crate) fn org(action: Value, needs_pin: bool) -> Result<Value, String> {
 /// grants only, founding one, and the spaces (walk.rs puts them before Locked)
 #[cfg(not(target_os = "android"))]
 pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
-    ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidenav button', 'Organisations'), 400)",
+    ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidebar button', 'Organisations'), 400)",
      "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'Family,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
     ("OrgAcme", "[...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click()",
      "=document.querySelectorAll('.org-tab .sect')[0]?.querySelectorAll('c-row').length === 4 && document.querySelectorAll('.org-tab c-choice').length === 2"),
@@ -213,7 +213,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
      "=document.querySelector('.org-tab h2')?.textContent === 'Your access' && !document.querySelector('.org-tab c-choice') && document.querySelectorAll('.org-tab c-row').length === 2"),
     ("OrgFound", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list .sect')].find((x) => x.querySelector('h2').textContent === 'Organisations').querySelector('c-button button').click(), 400)", "=document.querySelector('.org-flow h1')?.textContent === 'New organisation' && document.querySelector('c-field#org-name')"),
     ("OrgFounded", "__w.type('#org-name input', 'garden-club'); __w.click('.org-flow c-button button', 'Create')",
-     "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Organisations' && document.querySelector('.org-head .org-name')?.textContent === 'garden-club'"),
+     "=document.querySelector('c-sidebar [aria-selected=true]')?.textContent === 'Organisations' && document.querySelector('.org-head .org-name')?.textContent === 'garden-club'"),
     // spaces (docs/design/app.md, Spaces), picked through space.js while the
     // header's switcher is held: Home, Files and Git scoped to one; Search
     // in every space, a filter narrowing it
@@ -221,7 +221,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
      "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Files,Git,Movies' && document.querySelector('.big-search input').placeholder === 'Search'"),
     ("SpaceFiles", "__w.click('.home-page .app', 'Files')", "=document.querySelector('.frow .fname')?.textContent === 'Design' && document.querySelectorAll('.frow').length === 1"),
     ("SpaceFolder", "__w.click('.frow', 'Design')", "=document.querySelector('.frow .fname')?.textContent === 'overview.txt'"),
-    ("SpaceFile", "__w.click('.frow', 'overview.txt')", "=document.querySelector('.viewer .page')?.textContent === \"Acme's private design\""),
+    ("SpaceFile", "__w.click('.frow', 'overview.txt'); setTimeout(() => __w.click('.fpane c-button button', 'Open'), 400)", "=document.querySelector('.viewer .page')?.textContent === \"Acme's private design\""),
     ("SpaceFileBack", "__w.click('c-header .home')", ".home-page"),
     ("SpaceGit", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)",
      "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet' && Boolean(document.querySelector('.git-home .head a.gbtn'))"),
@@ -245,7 +245,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
 #[cfg(not(target_os = "android"))]
 pub(crate) const PHONE: &[(&str, &str, &str)] = &[(
     "PhoneOrg",
-    "__w.click('c-sidenav button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
+    "__w.click('c-sidebar button', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click(), 400)",
     "=document.querySelectorAll('.org-tab c-row').length >= 4 && document.querySelector('.org-pair').getBoundingClientRect().width <= 390",
 )];
 

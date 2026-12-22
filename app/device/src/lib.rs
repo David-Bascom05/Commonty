@@ -25,6 +25,7 @@ pub mod plans;
 pub mod played;
 pub mod privnet;
 pub mod reads;
+pub mod recent;
 pub mod shared;
 pub mod signin;
 

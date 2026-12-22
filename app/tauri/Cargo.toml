@@ -78,6 +78,7 @@ commonty-storage-net = { path = "../../core/storage/net" }
 commonty-transport = { path = "../../core/transport" }
 # the live change feed (docs/design/feed.md)
 commonty-feed = { path = "../../core/feed" }
+commonty-drive = { path = "../../core/drive" }
 # the private networks (docs/design/compute.md, Networking)
 commonty-network = { path = "../../core/network" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
@@ -114,6 +115,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # logind: the session locking, the computer going to sleep
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+# the Files drive at ~/Commonty: FUSE in Rust, mounted through the system's
+# fusermount3 without libfuse (docs/design/files-drive.md, Dependencies)
+fuser = { version = "0.23", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # the session's lock notification

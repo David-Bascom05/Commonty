@@ -828,6 +828,28 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
             assert_eq!(f.read_range(at, len).unwrap(), want, "{at}+{len}");
         }
         assert!(c.range_file("missing").is_err());
+        // chunk by chunk, as the drive keeps them sealed: each opens only
+        // as itself, and a changed one never opens
+        let chunks = f.chunks();
+        assert!(chunks.len() > 1);
+        assert_eq!(chunks.iter().map(|c| c.1).sum::<u64>(), big.len() as u64);
+        let mut at = 0usize;
+        for (i, (_, len)) in chunks.iter().enumerate() {
+            let sealed = f.sealed_chunk(i).unwrap();
+            assert!(!sealed.windows(64).any(|w| w == &big[at..at + 64]), "sealed, not plain");
+            assert_eq!(f.open_chunk(i, &sealed).unwrap(), &big[at..at + *len as usize]);
+            let mut bad = sealed.clone();
+            bad[0] ^= 1;
+            assert!(f.open_chunk(i, &bad).is_err());
+            // (two chunks of the same bytes are one chunk: dedup)
+            if i > 0 && chunks[i - 1].0 != chunks[i].0 {
+                assert!(f.open_chunk(i - 1, &sealed).is_err(), "another chunk's bytes under its name");
+            }
+            at += *len as usize;
+        }
+        // the version: the same bytes are the same one, others another
+        assert_eq!(f.version(), c.range_file("large.bin").unwrap().version());
+        assert_ne!(f.version(), c.range_file("plans/private.txt").unwrap().version());
         struct Broken;
         impl std::io::Read for Broken {
             fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> { Err(std::io::Error::other("source failed")) }
@@ -2380,4 +2402,171 @@ fn streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_co
     assert_eq!(c.finish_streaming_edit(&progress).unwrap(),target,"lost response retry must be idempotent");
     let file=c.range_file(&target).unwrap();assert_eq!(file.read_range(5*1024*1024,17).unwrap(),vec![5;17]);
     assert_eq!(c.range_file("streamed").unwrap().read_range(0,17).unwrap(),b"concurrent change");
+}
+
+// The Files drive's space store (core/drive space.rs) on real shared
+// content: a Write member's files made, renamed and deleted through it land
+// in the namespace and another member reads them; a save over a version
+// another member made since lands beside it as a conflict; a Read
+// member's write is refused by the content itself, not the drive's marks
+mod drive_space {
+    use super::*;
+    use commonty_accounts_keys::content::{BoxStore, Content};
+    use commonty_accounts_worker::content::Namespace;
+    use commonty_drive::space::{version_id, SharedFiles, SpaceStore, Spaces, NO_FILE};
+    use commonty_drive::store::{DriveStore, Spot, StageId, StoreError};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    struct Files<'a, 'b>(&'a mut Content<'b>);
+
+    impl SharedFiles for Files<'_, '_> {
+        fn head(&self, name: &str) -> Result<Option<[u8; 32]>, String> {
+            match self.0.range_file(name) {
+                Ok(f) => Ok(Some(f.version())),
+                Err(e) if e == NO_FILE => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+        fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+            self.0.get(name)
+        }
+        fn put(&mut self, name: &str, from: &mut dyn std::io::Read, time: u64) -> Result<(), String> {
+            self.0.put_reader(name, from, time)
+        }
+        fn remove(&mut self, name: &str) -> Result<(), String> {
+            self.0.remove(name)
+        }
+        fn commit(&mut self) -> Result<(), String> {
+            self.0.commit().map(|_| ())
+        }
+    }
+
+    // one member's device opening the space's namespaces
+    struct Member<'a> {
+        d: RefCell<Device>,
+        account: Key,
+        way: SigningKey,
+        boxes: &'a [BoxStore],
+    }
+
+    impl Member<'_> {
+        fn ns(record: &str, thing: &str) -> Namespace {
+            Namespace { record: record.into(), service: "files".into(), thing: thing.into() }
+        }
+        fn get(&self, record: &str, thing: &str, name: &str) -> Result<Vec<u8>, String> {
+            let mut d = self.d.borrow_mut();
+            let d = &mut *d;
+            let c = Content::open(&d.users, d.t.as_ref(), self.account, &self.way, &mut d.ring, Self::ns(record, thing), self.boxes)?;
+            c.get(name)
+        }
+        fn version(&self, record: &str, thing: &str, name: &str) -> commonty_drive::VersionId {
+            let mut d = self.d.borrow_mut();
+            let d = &mut *d;
+            let c = Content::open(&d.users, d.t.as_ref(), self.account, &self.way, &mut d.ring, Self::ns(record, thing), self.boxes).unwrap();
+            version_id(c.range_file(name).unwrap().version())
+        }
+        fn save(&self, record: &str, thing: &str, name: &str, bytes: &[u8]) {
+            let mut d = self.d.borrow_mut();
+            let d = &mut *d;
+            let mut c = Content::open(&d.users, d.t.as_ref(), self.account, &self.way, &mut d.ring, Self::ns(record, thing), self.boxes).unwrap();
+            c.put(name, bytes, 5).unwrap();
+            c.commit().unwrap();
+        }
+    }
+
+    impl Spaces for Member<'_> {
+        fn open(&self, record: &str, thing: &str, _writing: bool, run: &mut dyn FnMut(&mut dyn SharedFiles) -> Result<(), String>) -> Result<(), String> {
+            let mut d = self.d.borrow_mut();
+            let d = &mut *d;
+            let mut c = Content::open(&d.users, d.t.as_ref(), self.account, &self.way, &mut d.ring, Self::ns(record, thing), self.boxes)?;
+            run(&mut Files(&mut c))
+        }
+        fn new_thing(&self) -> Result<String, String> {
+            Ok(hex::encode([50; 32]))
+        }
+        fn own_get(&self, _: &str) -> Result<Vec<u8>, String> {
+            Err("no own files here".into())
+        }
+        fn own_put(&self, _: &str, _: &[u8]) -> Result<commonty_drive::VersionId, String> {
+            Err("no own files here".into())
+        }
+        fn own_delete(&self, _: &str, _: bool) -> Result<(), String> {
+            Err("no own files here".into())
+        }
+        fn now(&self) -> u64 {
+            7
+        }
+    }
+
+    #[test]
+    fn the_drives_space_store_on_real_shared_content() {
+        let w = world();
+        let ravi = w.person(10, "ravi", 11, 12);
+        let rita = w.person(20, "rita", 21, 22);
+        w.change(json!({"do": "grant", "who": {"person": hex::encode(ravi)}, "rung": "write", "at": {"service": "files"}}));
+        w.change(json!({"do": "grant", "who": {"person": hex::encode(rita)}, "rung": "read", "at": {"service": "files"}}));
+        let mut owner = w.honest("owner", w.david, key(2));
+        let mut writer = w.honest("ravi", ravi, key(12));
+        let mut reader = w.honest("rita", rita, key(22));
+        settle(&mut [&mut owner, &mut writer, &mut reader], &w.record);
+        let boxes: Vec<_> = (0..3).map(|i| BoxStore { disk: [i + 1; 32], home: Some(i as u64 + 1), region: Some(1), store: retaining_store(&w, 32 << 20) }).collect();
+        let owner = Member { d: RefCell::new(owner), account: w.david, way: key(2), boxes: &boxes };
+        let writer = Member { d: RefCell::new(writer), account: ravi, way: key(12), boxes: &boxes };
+        let reader = Member { d: RefCell::new(reader), account: rita, way: key(22), boxes: &boxes };
+        let record = hex::encode(w.record);
+        let thing = hex::encode([50; 32]);
+        let stages: RefCell<HashMap<StageId, Vec<u8>>> = RefCell::new(HashMap::new());
+        let staged = |id: StageId| -> std::io::Result<Box<dyn std::io::Read>> {
+            let b = stages.borrow().get(&id).cloned().ok_or_else(|| std::io::Error::other("gone"))?;
+            Ok(Box::new(std::io::Cursor::new(b)))
+        };
+        let spot = |p: &str| Spot::space(&record, p);
+        let mut things: HashMap<Spot, String> = HashMap::new();
+
+        // a Write member makes a file: it lands, and the owner reads it
+        stages.borrow_mut().insert(StageId(1), b"the first draft".to_vec());
+        let mut store = SpaceStore { spaces: &writer, listing: &[], things: &things, staged: &staged };
+        store.put_on(&spot("docs/a.txt"), StageId(1), None).unwrap();
+        assert_eq!(owner.get(&record, &thing, "docs/a.txt").unwrap(), b"the first draft");
+        things.insert(spot("docs/a.txt"), thing.clone());
+
+        // renamed: one name gone, the other there
+        let mut store = SpaceStore { spaces: &writer, listing: &[], things: &things, staged: &staged };
+        let v = store.rename(&spot("docs/a.txt"), &spot("docs/b.txt"), None).unwrap();
+        assert!(owner.get(&record, &thing, "docs/a.txt").is_err());
+        assert_eq!(owner.get(&record, &thing, "docs/b.txt").unwrap(), b"the first draft");
+        things.insert(spot("docs/b.txt"), thing.clone());
+
+        // the owner saves over it; the writer's save on the version it had
+        // lands beside, twice in a row under two names, nothing overwritten
+        owner.save(&record, &thing, "docs/b.txt", b"the owner's");
+        let mut store = SpaceStore { spaces: &writer, listing: &[], things: &things, staged: &staged };
+        stages.borrow_mut().insert(StageId(2), b"ravi's edit".to_vec());
+        store.put_on(&spot("docs/b.txt"), StageId(2), Some(v)).unwrap();
+        stages.borrow_mut().insert(StageId(3), b"ravi again".to_vec());
+        store.put_on(&spot("docs/b.txt"), StageId(3), Some(v)).unwrap();
+        assert_eq!(owner.get(&record, &thing, "docs/b.txt").unwrap(), b"the owner's");
+        assert_eq!(owner.get(&record, &thing, "docs/b (conflict).txt").unwrap(), b"ravi's edit");
+        assert_eq!(owner.get(&record, &thing, "docs/b (conflict 2).txt").unwrap(), b"ravi again");
+        // on the version it has now, a save goes over it
+        let now = writer.version(&record, &thing, "docs/b.txt");
+        stages.borrow_mut().insert(StageId(4), b"agreed".to_vec());
+        store.put_on(&spot("docs/b.txt"), StageId(4), Some(now)).unwrap();
+        assert_eq!(owner.get(&record, &thing, "docs/b.txt").unwrap(), b"agreed");
+
+        // deleted: gone for everyone
+        things.insert(spot("docs/b (conflict).txt"), thing.clone());
+        let mut store = SpaceStore { spaces: &writer, listing: &[], things: &things, staged: &staged };
+        store.delete(&spot("docs/b (conflict).txt"), false).unwrap();
+        assert!(owner.get(&record, &thing, "docs/b (conflict).txt").is_err());
+
+        // a Read member's write: the content refuses it, kept local, marked
+        let mut store = SpaceStore { spaces: &reader, listing: &[], things: &things, staged: &staged };
+        assert_eq!(reader.get(&record, &thing, "docs/b.txt").unwrap(), b"agreed");
+        stages.borrow_mut().insert(StageId(5), b"rita's".to_vec());
+        assert!(matches!(store.put_on(&spot("docs/b.txt"), StageId(5), Some(now)), Err(StoreError::Refused(_))));
+        assert!(matches!(store.delete(&spot("docs/b.txt"), false), Err(StoreError::Refused(_))));
+        assert_eq!(owner.get(&record, &thing, "docs/b.txt").unwrap(), b"agreed");
+    }
 }

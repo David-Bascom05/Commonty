@@ -262,6 +262,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub users_forked: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub version: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub conflict: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub namespace: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub size: u64
@@ -551,14 +552,15 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub apps: crate::apps::Choices
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub autostart: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub background: bool
-crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub cache_mb: u64
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_always: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_reports: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_seen: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub developer: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub drive: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub home_order: crate::apps::Order
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub idle_minutes: u64
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub previews: std::collections::BTreeMap<String, bool>
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub recent_mb: Option<u64>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub services: Option<Vec<String>>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub space: Option<String>
 crate::settings: impl Default for Settings
@@ -568,9 +570,9 @@ crate::settings: impl Settings :: pub fn preview_on(&self, service: &str) -> boo
 crate::settings: impl Settings :: pub fn service_on(&self, service: &str) -> bool
 crate::settings: impl Settings :: pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String>
 crate::settings: pub const AGENT_SERVICES: &[&str]
-crate::settings: pub const DEFAULT_CACHE_MB: u64
 crate::settings: pub const MOST_CACHE_MB: u64
 crate::settings: pub const MOST_IDLE_MINUTES: u64
+crate::settings: pub const OLD_DEFAULT_CACHE_MB: u64
 crate::settings: pub const PREVIEW_SERVICES: &[&str]
 crate::spam: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Filter
 crate::spam: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Filter :: pub ham: u64
