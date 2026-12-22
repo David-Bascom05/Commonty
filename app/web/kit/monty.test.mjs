@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findControl, mark, markedIds, monty, validId } from "./monty.js";
+import { cornerState, findControl, mark, markedIds, monty, validId } from "./monty.js";
 
 // the little of a DOM these need
 function fake(ids) {
@@ -54,4 +54,16 @@ test("a screen going away does not take its successor's registration", () => {
   monty.state(() => ({ n: 2 }));
   off1();
   assert.deepEqual(monty.ask(), { n: 2 });
+});
+
+test("the corner sends the screen's state when it has one, else where the member is", () => {
+  const where = { app: "files", place: "files", title: "Files", summary: "" };
+  assert.deepEqual(cornerState(where), where, "nothing registered");
+  const off = monty.state(() => ({ app: "settings", place: "settings.apps", title: "Apps", fields: [] }));
+  assert.equal(cornerState(where).place, "settings.apps");
+  off();
+  monty.state(() => ({ note: "no app or place" }));
+  assert.deepEqual(cornerState(where), where, "a state without its app and place is not used");
+  monty.state(() => { throw new Error("screen bug"); });
+  assert.deepEqual(cornerState(where), where);
 });

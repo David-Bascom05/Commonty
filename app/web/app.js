@@ -35,6 +35,7 @@ import { screenOn, onApps, settingsChanged } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import * as monty from "./monty/monty.js";
+import { cornerState } from "./kit/monty.js";
 
 export const invoke = window.__TAURI__.core.invoke;
 export const $ = (id) => document.getElementById(id);
@@ -76,7 +77,7 @@ let current = null;
 let corner = null;
 function syncMonty() {
   if (status?.unlocked && !corner) {
-    corner = monty.mount(invoke, () => ({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }));
+    corner = monty.mount(invoke, () => cornerState({ app: current?.name ?? "", place: current?.name ?? "", title: current?.name ?? "", summary: "" }));
   } else if (!status?.unlocked && corner) {
     corner.unmount();
     corner = null;

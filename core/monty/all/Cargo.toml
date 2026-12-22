@@ -19,3 +19,6 @@ commonty-pages-monty = { path = "../../pages/monty" }
 
 [dev-dependencies]
 commonty-monty = { path = ".." }
+
+[dev-dependencies.serde_json]
+version = "1"

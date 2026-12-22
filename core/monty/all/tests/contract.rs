@@ -85,3 +85,22 @@ fn the_apps_registry_is_the_live_one_through_the_adapter() {
     }
     let _again = reg.clone();
 }
+
+#[test]
+fn a_screens_state_json_reads_into_the_decisions_state_and_never_fields_stay_out() {
+    // what the window sends (the page's state as JSON, from W9's hook) is read
+    // by the `monty` command as W1's AppState: same names, same enums
+    let r = registry().unwrap();
+    let m = r.app("settings").unwrap();
+    let st = commonty_monty_w9::settings_state("settings.apps", &["games"]);
+    let st = st.normalize(m, &Limits::default()).unwrap();
+    let json = serde_json::to_value(&st).unwrap();
+    let read: commonty_monty::types::AppState = serde_json::from_value(json).unwrap();
+    assert_eq!(read.app, "settings");
+    assert_eq!(read.place, "settings.apps");
+    assert!(!read.fields.is_empty());
+    // nothing marked never is in what is read for the decision
+    for f in &st.view(Audience::Decision).fields {
+        assert_ne!(f.share, Share::Never);
+    }
+}

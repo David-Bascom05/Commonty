@@ -69,3 +69,11 @@ export const monty = {
     return asked;
   },
 };
+
+// what the corner sends with a message: the screen's own state when it
+// registered one (Settings, Home and the screens that share state), else only
+// where the member is. The shell asks when the member sends, never on a timer.
+export function cornerState(fallback) {
+  const s = monty.ask();
+  return s && typeof s.app === "string" && typeof s.place === "string" ? s : fallback;
+}
