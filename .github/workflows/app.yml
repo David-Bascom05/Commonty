@@ -10,9 +10,6 @@ on:
   push:
     branches: [main]
     tags: ["app-v*"]
-  pull_request:
-    # a draft runs nothing; marking it ready starts the full run
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       base:
@@ -23,19 +20,19 @@ on:
 permissions:
   contents: read
 
-# Every pull request and merge starts this workflow, and the changes job says
+# The merge queue's run of a pull request (the only run a pull request
+# gets) and every merge start this workflow, and the changes job says
 # which jobs the change needs (.github/changes.py); "app-required" reports
 # for the whole run, so a skipped job still ends in a result. Linux first:
 # Windows and the Macs start only once Linux's tests, the walk and the
 # Android build passed, and only when the change needs them; a push to main
 # runs everything (docs/design/ci.md, Pull request checks of this repository).
-# A newer push to a pull request, or a merge queue branch built again
-# (queue/<n>), replaces its older run. Merges to main, tags
+# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main, tags
 # and dispatches each keep their own run to the end (cancelling main's left it
 # without a finished run for a day while merges landed one after another)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/')) && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/queue/') }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -51,7 +48,6 @@ env:
 
 jobs:
   changes:
-    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.changes.outputs.app }}
@@ -79,9 +75,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      # a pull request's labels: in the merge queue, its own run leaves
-      # Windows, the Macs and the bundles to the queue's (changes.py, queued)
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,23 +92,20 @@ jobs:
       # (docs/design/ci.md, Units and their promises)
       - name: Each unit's promised API
         run: python3 -B .github/api.py --check
-      # a pull request's own changes, or a merge queue run's against the main
-      # it is built on; everything else (main, tags, other dispatches) runs
+      # a merge queue run's changes against the main it is built on;
+      # everything else (main, tags, other dispatches) runs
       # everything
       - id: changes
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'workflow_dispatch' && inputs.base || '' }}
+          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
           # the queue's runs: what differs from main's tree (.github/queue.py)
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
-          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
       # every system's bundles for a tag, a dispatch by hand and every push
       # to main (which keeps each system's packages' cache warm,
-      # docs/design/ci.md, Caches from main); a pull request that changes the
-      # packaging bundles Linux's only, for linux-clean; the merge queue's
-      # dispatches (with a base) none
+      # docs/design/ci.md, Caches from main); the merge queue's run of a
+      # change to the packaging bundles Linux's only, for linux-clean
       - id: bundles
         env:
           ALL: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.base == '') || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
@@ -128,21 +118,17 @@ jobs:
       # on a queue branch the queue dispatched, ran that job on that very
       # commit's tree and passed: app-required leaves a
       # proven-app-<tree>-<job> artifact, and .github/proven.py checks the run
-      # behind it. Nothing but a pull request runs a job's tests again on a
-      # tree proven for it; one proven on Linux alone still runs Windows and
+      # behind it. Nothing but main runs a job's tests again on a tree
+      # proven for it; one proven on Linux alone still runs Windows and
       # the Macs
       - id: proven
         env:
           GH_TOKEN: ${{ github.token }}
-          LOOKUP: ${{ github.event_name != 'pull_request' }}
         run: |
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           for job in linux walk platforms android; do
-            proven=false
-            if [ "$LOOKUP" = true ]; then
-              proven=$(python3 .github/proven.py "$tree" "$job")
-            fi
+            proven=$(python3 .github/proven.py "$tree" "$job")
             echo "$job proven for tree $tree: $proven"
             echo "${job}_proven=$proven" >> "$GITHUB_OUTPUT"
           done
@@ -155,7 +141,6 @@ jobs:
           PACKAGING: ${{ steps.changes.outputs.packaging }}
           UNITS: ${{ steps.changes.outputs.units }}
           WALK: ${{ steps.changes.outputs.walk }}
-          QUEUED: ${{ steps.changes.outputs.queued }}
           LINUX_PROVEN: ${{ steps.proven.outputs.linux_proven }}
           WALK_PROVEN: ${{ steps.proven.outputs.walk_proven }}
           PLATFORMS_PROVEN: ${{ steps.proven.outputs.platforms_proven }}
@@ -163,8 +148,8 @@ jobs:
           OFF_MAIN: ${{ github.ref != 'refs/heads/main' }}
           APP_TAG: ${{ startsWith(github.ref, 'refs/tags/app-v') }}
           DISPATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.base == '' }}
-          PR: ${{ github.event_name == 'pull_request' }}
-          MAIN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.base != '' }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
           both() { [ "$1" = true ] && [ "$2" = true ] && echo true || echo false; }
           # off main (a tag, a dispatch, the merge queue) a tree proven for a
@@ -175,17 +160,11 @@ jobs:
             # section is to be walked
             echo "run_linux=$(both "$(both "$APP" "$([ -n "$UNITS" ] && echo true || echo false)")" "$(unproven "$LINUX_PROVEN")")"
             echo "run_walk=$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")"
-            # a pull request in the merge queue: Windows and the Macs only in
-            # the queue's run of it, which is what merges (docs/design/ci.md)
-            if [ "$QUEUED" = true ]; then
-              echo run_platforms=false
-            else
-              echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
-            fi
+            echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
             echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && echo false || echo true)")"
-            if [ "$QUEUED" = true ]; then
-              echo run_bundle=false
-            elif [ "$APP_TAG" = true ] || [ "$DISPATCH" = true ] || { { [ "$PR" = true ] || [ "$MAIN" = true ]; } && [ "$PACKAGING" = true ]; }; then
+            # a change to the packaging bundles Linux's for linux-clean in the
+            # queue's run of it, the one run a pull request gets
+            if [ "$APP_TAG" = true ] || [ "$DISPATCH" = true ] || { { [ "$QUEUE" = true ] || [ "$MAIN" = true ]; } && [ "$PACKAGING" = true ]; }; then
               echo run_bundle=true
             else
               echo run_bundle=false
@@ -194,22 +173,12 @@ jobs:
 
   # A skipped job passes only when the plan said it is not needed (never on
   # main, where every job is needed). Failed, cancelled, or needed and
-  # skipped fails the run, on main as on a pull request
+  # skipped fails the run, on main as in the queue
   app-required:
     if: always()
     needs: [changes, linux, walk, platforms, android, bundle, linux-clean]
     runs-on: ubuntu-24.04
     steps:
-      # a draft is never checked, so its gate never passes: drafts run
-      # nothing, and marking one ready starts the full run
-      - name: Not a draft
-        env:
-          DRAFT: ${{ github.event.pull_request.draft == true }}
-        run: |
-          if [ "$DRAFT" = true ]; then
-            echo "::error title=draft::a draft pull request is not checked: mark it ready for review to run CI"
-            exit 1
-          fi
       - env:
           CHANGES: ${{ needs.changes.result }}
           LINUX: ${{ needs.linux.result }}
@@ -227,7 +196,7 @@ jobs:
           NEED_PLATFORMS: ${{ needs.changes.outputs.platforms }}
           NEED_ANDROID: ${{ needs.changes.outputs.android }}
           NEED_PACKAGING: ${{ needs.changes.outputs.packaging }}
-          MAIN: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
           fail=0
           if [ "$CHANGES" != success ]; then echo "::error::changes: $CHANGES"; fail=1; fi
@@ -492,7 +461,7 @@ jobs:
 
   # Windows and the Macs, after Linux (its tests and the walk) and Android
   # passed: Mac runners are few, and a change Linux fails never takes one.
-  # A pull request runs them only when the change needs them (changes.py,
+  # The queue's run has them only when the change needs them (changes.py,
   # platforms); main always does. On a tree proven for them: a tag skips
   # them, main builds the tests (MODE cache) and runs nothing
   platforms:

@@ -35,7 +35,9 @@ class Workflows(unittest.TestCase):
         vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
         self.assertIn("runs-on: ubuntu-24.04", vm)
         self.assertIn("fail-fast: false", vm)
-        self.assertNotIn("max-parallel", vm)
+        # a bounded share of the account's runners, so other runs are not starved
+        self.assertIn("max-parallel: 3", vm)
+        self.assertIn("max-parallel: 1", jobs((WORKFLOWS / "vm.yml").read_text())["vm-windows"])
         self.assertRegex(vm, r"\n    timeout-minutes: (\d+|\$\{\{ .* \d+ \|\| \d+ \}\})\n")
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.checks) }}", vm)
         # KVM opened to the Nix build users, and Nix told it is there
@@ -46,7 +48,11 @@ class Workflows(unittest.TestCase):
     def test_vm_required_fails_for_anything_but_success(self):
         required = jobs((WORKFLOWS / "vm.yml").read_text())["vm-required"]
         self.assertIn("if: always()", required)
-        self.assertIn("needs: [list, vm]", required)
+        self.assertIn("needs: [changes, list, vm]", required)
+        self.assertIn('test "$CHANGES" = success', required)
+        # only a change no VM test reads passes without them, and never on main
+        self.assertIn('if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then', required)
+        self.assertIn("MAIN: ${{ github.ref == 'refs/heads/main' }}", required)
         self.assertIn('test "$VM" = success', required)
         self.assertIn('test "$LIST" = success', required)
 
@@ -61,19 +67,49 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
         # the same machine, KVM and steps as the gating job
-        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    # the Windows tests.*|\n        check: .*", "", j.split("\n", 1)[1])
+        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n      # .*|\n      max-parallel: .*|\n        check: .*", "", j.split("\n", 1)[1])
+        # never on the queue's runs, which wait for the whole run
+        self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}", js["vm-windows"])
         self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
 
-    def test_a_draft_runs_no_vm_test_and_never_passes_the_gate(self):
-        text = (WORKFLOWS / "vm.yml").read_text()
-        js = jobs(text)
-        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", text)
-        self.assertIn("if: github.event.pull_request.draft != true", js["list"])
-        self.assertIn('DRAFT: ${{ github.event.pull_request.draft == true }}', js["vm-required"])
+    # A merge queue means one pull request gets runs (David, 2026-12-22):
+    # pushing to a pull request, draft or ready, starts no test. The heavy
+    # workflows run for the queue's dispatches, main, schedules and by hand,
+    # never on pull_request (docs/design/ci.md, Merge queue). Only the label's
+    # workflow listens to pull requests, and it only starts the queue
+    def test_no_test_workflow_runs_on_a_pull_request(self):
+        listening = []
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = "\n".join(l for l in path.read_text().splitlines() if not l.lstrip().startswith("#"))
+            on = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
+            if re.search(r"^  pull_request", on, re.M):
+                listening.append(path.name)
+        self.assertEqual(listening, ["queue-label.yml"])
+        label = (WORKFLOWS / "queue-label.yml").read_text()
+        self.assertIn("types: [labeled]", label)
+        self.assertNotIn("actions/checkout", label)
+
+    # every workflow the queue gates on carries its base in the run name the
+    # queue checks, and the vm changes job runs the workflows' and the
+    # queue's own tests on every run
+    def test_the_gated_workflows_name_their_base_and_run_the_rules(self):
+        for name in ["app.yml", "os.yml", "proofs.yml", "deps.yml", "storage.yml", "vm.yml"]:
+            text = (WORKFLOWS / name).read_text()
+            self.assertIn("run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}", text, name)
+            self.assertNotIn("draft", text, name)
+        changes = jobs((WORKFLOWS / "vm.yml").read_text())["changes"]
+        self.assertNotIn("\n    if:", changes)
+        self.assertIn("python3 -m unittest discover -s .github/tests -p 'test_*.py'", changes)
+        self.assertIn("bash tests/ci/queue.sh", changes)
 
     def test_a_vm_test_is_never_advisory_retried_or_skipped(self):
         for name in ["check.yml", "vm.yml"]:
-            text = (WORKFLOWS / name).read_text().lower()
+            text = (WORKFLOWS / name).read_text()
+            # the Windows guest tests alone may fail without failing the run
+            if name == "vm.yml":
+                self.assertIn("continue-on-error: true", jobs(text)["vm-windows"])
+                text = text.replace(jobs(text)["vm-windows"], "")
+            text = text.lower()
             for word in ["advisory", "inconclusive", "retry", "continue-on-error", "--keep-going", "skip"]:
                 self.assertNotIn(word, text, name)
 
