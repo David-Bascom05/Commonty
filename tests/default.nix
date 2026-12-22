@@ -26,6 +26,9 @@ let
     # one storage test (memory peaks measured too) and one CI test
     "storage/storage" = "the storage test on the shipped build";
     "ci/ci-vm" = "the CI test on the shipped build";
+    # the one test of the full image: it boots what a box builds, our guest
+    # side and engine included
+    "ci/ci-vm-ubuntu-full" = "the full image as a box builds it";
     # speed and time budgets
     "storage/speed-net" = "speed targets";
     "transport/nat" = "a signal across homes within 2 s";

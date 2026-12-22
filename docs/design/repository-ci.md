@@ -352,7 +352,8 @@ compiling Rust. There are two builds of the same code:
 
 A test uses the test build unless [tests/default.nix](../../tests/default.nix)
 lists it in `shipped`, with the reason: the install and releases tests, one
-storage test, one CI test, every test that holds something to a time (the
+storage test, one CI test, the full Ubuntu image's test (the image it boots is
+the one a box builds), every test that holds something to a time (the
 `vm` helper refuses one that asserts a time on the test build), and the
 security tests whose proof is who is refused or what stays sealed or
 isolated. No budget differs between the two.
