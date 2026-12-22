@@ -116,14 +116,19 @@ pub struct Subtitles {
     pub vtt: String,
 }
 
+/// The language heard as a file-name part: a plain code, else `und`.
+pub fn language_code(t: &Transcribed) -> String {
+    t.language.as_deref().filter(|l| l.len() <= 8 && l.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')).unwrap_or("und").to_string()
+}
+
 /// Subtitles for a video: made only when it has none (or the member asked
 /// anyway), as `<name>.<lang>.auto.vtt` in the language heard.
 pub fn subtitles(video: &str, embedded_text_tracks: usize, sidecars: usize, asked_anyway: bool, t: &Transcribed) -> Option<Subtitles> {
     if !transcript::needs_subtitles(embedded_text_tracks, sidecars, asked_anyway) {
         return None;
     }
-    let lang = t.language.as_deref().filter(|l| l.len() <= 8 && l.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')).unwrap_or("und");
-    Some(Subtitles { name: transcript::subtitle_name(video, lang), vtt: t.vtt.clone() })
+    let lang = language_code(t);
+    Some(Subtitles { name: transcript::subtitle_name(video, &lang), vtt: t.vtt.clone() })
 }
 
 #[cfg(test)]

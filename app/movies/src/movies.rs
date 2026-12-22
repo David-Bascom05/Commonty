@@ -267,6 +267,7 @@ pub trait MoviesExt {
     fn movie_range(&self, video: &str, at: u64, len: u64) -> Result<Vec<u8>, String>;
     fn movie_cast_info(&self, video: &str) -> Result<(u64, String, Option<String>, f64), String>;
     fn movies_token(&self) -> Result<String, String>;
+    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>;
     #[cfg(not(target_os = "android"))]
     fn movies_import_picked(&self, picked: Vec<PathBuf>, show: bool) -> Result<Value, String>;
     #[cfg(not(target_os = "android"))]
@@ -573,6 +574,36 @@ impl MoviesExt for Device {
         Ok((v.size, v.container.clone(), commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"), v.duration_ms as f64 / 1000.0))
     }
     fn movies_token(&self) -> Result<String, String> { Ok(opened(self, &self.movies_space())?.token) }
+
+    /// Subtitles made on this computer for a video that has none (docs/design/dictation.md,
+    /// Subtitles for Movies): its sound decoded in ffmpeg's containment, recognised, kept with it
+    fn movie_make_subtitles(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
+        use commonty_app_dictation::prelude::*;
+        self.unlocked_here()?;
+        let space = self.movies_space();
+        let o = opened(self, &space)?;
+        let video = id_of(action, "video")?.to_string();
+        let anyway = action["anyway"].as_bool().unwrap_or(false);
+        let (size, container, name, text_tracks, sidecars) = {
+            let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
+            let v = m.library().videos.get(&video).ok_or("no such video")?;
+            (v.size, v.container.clone(), v.name.clone(), v.tracks.iter().filter(|t| t.kind == "text").count(), v.subtitles.len())
+        };
+        if !commonty_voice::transcript::needs_subtitles(text_tracks, sidecars, anyway) {
+            return Err("That video already has subtitles".into());
+        }
+        let handle = app.clone();
+        let v2 = video.clone();
+        let read: commonty_movies_convert::serve::Ranges = Arc::new(move |at, len| tauri::Manager::state::<Device>(&handle).movie_range(&v2, at, len));
+        let pcm = commonty_movies_convert::audio::pcm_of(&container, size, read, std::time::Duration::from_secs(4 * 3600))
+            .ok_or("This computer cannot decode that video safely")?;
+        let t = self.dictation_transcribe(&pcm)?;
+        let s = commonty_voice::recording::subtitles(&name, text_tracks, sidecars, anyway, &t).ok_or("That video already has subtitles")?;
+        let lang = commonty_voice::recording::language_code(&t);
+        self.with_movies(&space, true, |b, _| o.lib.write().unwrap_or_else(|e| e.into_inner()).add_subtitle(b, &video, &lang, &s.vtt))?;
+        Ok(json!({ "lang": lang }))
+    }
+
 
     /// Files and folders the person picked, read for the Import screen:
     /// parsed and grouped here; the window sees names, never paths.

@@ -455,6 +455,30 @@ impl Movies {
         Ok((lang.clone(), String::from_utf8_lossy(&text).into_owned()))
     }
 
+    /// A subtitle made later (Dictation's automatic ones) kept with its video as one
+    /// of its sidecars: its own object, before the entry that names it. Never more than
+    /// 32 to a video, never one larger than a subtitle file may be, and a language already
+    /// there is replaced, so making them again does not pile them up.
+    pub fn add_subtitle(&mut self, b: &dyn Blobs, video: &str, lang: &str, vtt: &str) -> Result<usize, String> {
+        Self::writable(b)?;
+        let lang_ok = !lang.is_empty() && lang.len() <= 16 && lang.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-');
+        if !lang_ok || vtt.len() > commonty_movies_core::subtitles::MOST_FILE { return Err("not a subtitle".into()); }
+        let mut v = self.local.lib.videos.get(video).cloned().ok_or("no such video")?;
+        let n = match v.subtitles.iter().position(|(l, _)| l == lang) {
+            Some(n) => n,
+            None if v.subtitles.len() < 32 => v.subtitles.len(),
+            None => return Err("this video has the most subtitles it can hold".into()),
+        };
+        // a free object name: replaced ones keep theirs
+        let name = if n < v.subtitles.len() { v.subtitles[n].1.clone() } else { subtitle_name(video, (0..).find(|k| !v.subtitles.iter().any(|(_, x)| *x == subtitle_name(video, *k))).unwrap_or(n)) };
+        b.put(&name, vtt.as_bytes())?;
+        if n < v.subtitles.len() { v.subtitles[n] = (lang.to_string(), name); } else { v.subtitles.push((lang.to_string(), name)); }
+        Self::put_json(b, &video_name(video), &v)?;
+        self.local.lib.videos.insert(video.to_string(), v);
+        self.save()?;
+        Ok(n)
+    }
+
     /// What TMDB said of a title, kept in the library (by whoever looked it
     /// up with Write).
     pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String> {

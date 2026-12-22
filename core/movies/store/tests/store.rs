@@ -132,6 +132,32 @@ fn subtitles_are_kept_with_their_video() {
     assert!(lib.list("movies/s/").unwrap().is_empty(), "gone with the video");
 }
 
+// a subtitle made later is kept beside the others, once per language, read back,
+// and refused when it is not a subtitle; the video does not change otherwise
+#[test]
+fn a_subtitle_made_later_joins_the_video_once_per_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let file = bytes(1 << 16, 6);
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = Adding { subtitles: vec![("en".into(), "WEBVTT\n".into())], ..adding("Heat (1995).mkv", file.len() as u64) };
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    assert_eq!(m.add_subtitle(&lib, &v, "fr", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSalut\n").unwrap(), 1);
+    assert_eq!(m.subtitle(&lib, &v, 1).unwrap().0, "fr");
+    // again for the same language: replaced, not added
+    assert_eq!(m.add_subtitle(&lib, &v, "fr", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nBonjour\n").unwrap(), 1);
+    assert!(m.subtitle(&lib, &v, 1).unwrap().1.contains("Bonjour"));
+    assert!(m.subtitle(&lib, &v, 2).is_err());
+    assert_eq!(lib.list("movies/s/").unwrap().len(), 2);
+    for bad in ["", "../x", "fr/../x", "a b"] {
+        assert!(m.add_subtitle(&lib, &v, bad, "WEBVTT\n").is_err(), "{bad:?}");
+    }
+    assert!(m.add_subtitle(&lib, "nope", "de", "WEBVTT\n").is_err());
+}
+
 // a download: parts sealed on this device, played from them with no
 // storage at all, gone when removed; room made from the oldest watched
 // downloads only

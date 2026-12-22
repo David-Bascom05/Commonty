@@ -628,6 +628,7 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     };
     match action["do"].as_str() {
         // the opening bytes of what Play would start, off the window's call
+        Some("makeSubtitles") => device.movie_make_subtitles(&app, &action),
         Some("warm") => { device.unlocked_here()?; later(|d, a| d.movies_warm(a), action); Ok(serde_json::json!({ "ok": true })) }
         // posters and details from TMDB, behind the screen
         Some("lookup") => { device.unlocked_here()?; later(|d, a| d.movies_lookup(a), action); Ok(serde_json::json!({ "ok": true })) }

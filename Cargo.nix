@@ -6574,6 +6574,10 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-app-dictation";
+            packageId = "commonty-app-dictation";
+          }
+          {
             name = "commonty-app-org";
             packageId = "commonty-app-org";
           }
@@ -6596,6 +6600,10 @@ rec {
           {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
+          }
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
           }
           {
             name = "hex";

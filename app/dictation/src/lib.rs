@@ -49,6 +49,9 @@ pub mod prelude {
 
 pub trait DictationExt {
     fn dictation(&self, action: &Value) -> Result<Value, String>;
+    /// A decoded recording's or film's sound as a transcript, with the member's own
+    /// language settings and vocabulary (Movies makes subtitles from it)
+    fn dictation_transcribe(&self, pcm: &[f32]) -> Result<commonty_voice::recording::Transcribed, String>;
 }
 
 static RECORDER: OnceLock<Recorder> = OnceLock::new();
@@ -209,6 +212,16 @@ impl Helpers for Device {
 static NOTES: Mutex<Vec<(f32, String)>> = Mutex::new(Vec::new());
 
 impl DictationExt for Device {
+    fn dictation_transcribe(&self, pcm: &[f32]) -> Result<commonty_voice::recording::Transcribed, String> {
+        let id = self
+            .with_client(|c| Ok(c.device_key().public()))
+            .map(|k| hex::encode(k).chars().take(16).collect::<String>())
+            .map_err(|_| "locked".to_string())?;
+        let api = Api { files: &Own(self), now: now(), device: &id, phone: cfg!(target_os = "android"), mac: cfg!(target_os = "macos") };
+        let (_, device, vocab) = api.current();
+        recorder().transcribe(&self.models_dir(), pcm, &device, &vocab)
+    }
+
     /// The window's `dictation` command
     fn dictation(&self, action: &Value) -> Result<Value, String> {
         let id = self

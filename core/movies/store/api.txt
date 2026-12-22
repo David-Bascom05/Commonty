@@ -16,6 +16,7 @@ crate: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct
 crate: impl Default for Prefs
 crate: impl Movies
 crate: impl Movies :: pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, a: Adding, title: &str, now: i64) -> Result<String, String>
+crate: impl Movies :: pub fn add_subtitle(&mut self, b: &dyn Blobs, video: &str, lang: &str, vtt: &str) -> Result<usize, String>
 crate: impl Movies :: pub fn apply(&mut self, f: Fetched) -> Result<bool, String>
 crate: impl Movies :: pub fn art(&self, b: &dyn Blobs, name: &str) -> Result<Arc<Vec<u8>>, String>
 crate: impl Movies :: pub fn art_local(&self, name: &str) -> Option<Arc<Vec<u8>>>

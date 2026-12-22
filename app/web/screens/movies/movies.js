@@ -575,7 +575,7 @@ function play(t, v, resume, convert = false, burn = null) {
     subsLine.dataset.text = text;
     subsLine.replaceChildren(...on.flatMap((t) => t.split("\n")).map((l) => el("span", { text: l })));
   };
-  const subsBtn = btn({ className: "mv-ic txt", ariaLabel: "Subtitles", ariaHasPopup: "menu", ariaExpanded: "false", text: "CC", hidden: choices.length < 2 });
+  const subsBtn = btn({ className: "mv-ic txt", ariaLabel: "Subtitles", ariaHasPopup: "menu", ariaExpanded: "false", text: "CC" });
   const showSubs = async (i, remember) => {
     const c = choices[i];
     if (!c) return;
@@ -607,7 +607,21 @@ function play(t, v, resume, convert = false, burn = null) {
         if (lib) lib.subtitles = { ...(lib.subtitles || {}), size: k };
         ask({ do: "prefs", language: lib?.subtitles?.language || "", size: k }).catch(() => {});
       } })));
-    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...choices.map(item), sizeRow);
+    // made on this computer from the film's sound, for a video with none (or when asked anyway)
+    const hasSubs = (v.subs || []).length > 0 || choices.length > 1;
+    const makeRow = btn({ className: "item", role: "menuitem", text: hasSubs ? "Make subtitles anyway" : "Make subtitles", onclick: async () => {
+      closeMenu();
+      toast("Making subtitles from the sound. This can take a while.");
+      try {
+        const r = await ask({ do: "makeSubtitles", video: v.id, anyway: hasSubs });
+        let n = (v.subs || []).indexOf(r.lang);
+        if (n < 0) { v.subs = [...(v.subs || []), r.lang]; n = v.subs.length - 1; choices.splice(1 + n, 0, { label: `${langName(r.lang) || r.lang} (made here)`, lang: r.lang, n }); }
+        subsBtn.hidden = false;
+        showSubs(1 + n, true);
+        toast("Subtitles are ready");
+      } catch (e) { fail(e); }
+    } });
+    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...choices.map(item), makeRow, sizeRow);
     controls.append(menu);
     subsBtn.ariaExpanded = "true";
     awake();

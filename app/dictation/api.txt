@@ -5,4 +5,5 @@ crate: impl Helpers for Device
 crate: pub mod prelude
 crate: pub trait DictationExt
 crate: pub trait DictationExt :: fn dictation(&self, action: &Value) -> Result<Value, String>
+crate: pub trait DictationExt :: fn dictation_transcribe(&self, pcm: &[f32]) -> Result<commonty_voice::recording::Transcribed, String>
 crate::prelude: pub use crate::DictationExt
