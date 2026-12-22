@@ -62,8 +62,21 @@ crate::background: #[cfg(desktop)] pub fn show<R: Runtime>(app: &AppHandle<R>)
 crate::background: #[cfg(desktop)] pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()>
 crate::background: #[cfg(mobile)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
 crate::background: pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
-crate::backups: impl Device
-crate::backups: impl Device :: pub fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
+crate::backups: impl BackupsExt for Device
+crate::backups: pub trait BackupsExt
+crate::backups: pub trait BackupsExt :: fn backup_me(&self) -> Result<String, String>
+crate::backups: pub trait BackupsExt :: fn backups(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_browse(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_estimate(&self) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_restore(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_search(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_start(&self, app: &tauri::AppHandle, confirmed: bool, scheduled: bool) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_tick(&self, app: &tauri::AppHandle)
+crate::backups: pub trait BackupsExt :: fn backups_versions(&self, app: &tauri::AppHandle, a: &Value) -> Result<Value, String>
+crate::backups: pub trait BackupsExt :: fn backups_view(&self) -> Value
+crate::backups: pub trait BackupsExt :: fn folder_plan(&self) -> Result<Plan, String>
+crate::backups: pub trait BackupsExt :: fn save_to_files(&self, store: &ClientStore, e: &commonty_app_backup::engine::tree::Entry, dir: &str, done: &mut restore::Restored) -> Result<(), String>
+crate::backups: pub trait BackupsExt :: fn write_shared(&self, f: impl FnOnce(&mut Shared) -> Result<(), String>) -> Result<(), String>
 crate::commands: pub fn activity(device: State<'_, Device>)
 crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String>
 crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
