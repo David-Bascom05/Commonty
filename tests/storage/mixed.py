@@ -7,6 +7,7 @@
 # reads. All that time no box of this release passes the Cloudflare relay's
 # budget (core/storage/net/src/relay_budget.rs, BOX).
 import json
+import re
 import time
 from typing import Any, cast
 
@@ -112,10 +113,10 @@ def lose(name, worker):
 
 
 def settled():
-    # every box's round finds nothing missing
+    # every box had a round lately, and none finds anything missing
     for m in named.values():
-        said = m.succeed("journalctl -u commonty-storage --no-pager -o cat --since -20s | grep -c 'waiting [1-9]\\|stuck [1-9]' || true").strip()
-        if said != "0":
+        said = m.succeed("journalctl -u commonty-storage --no-pager -o cat --since -20s | grep 'repair (disk' || true")
+        if not said.strip() or re.search(r"(waiting|stuck) [1-9]", said):
             return False
     return True
 
@@ -158,6 +159,18 @@ for name, m in named.items():
     m.wait_for_open_port(7480)
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
 
+
+# the four joined one after another, so the first read a list without the
+# last: nobody restarts anything, each reads the list again in its own time
+def all_listed():
+    return all(
+        all(b["key"] in m.succeed("cat /var/lib/storage-key/boxes-list 2>/dev/null || true") for b in boxes.values())
+        for m in named.values()
+    )
+
+
+until("every box has every other on its list", all_listed)
+
 with subtest("devices of both releases keep files on boxes of both"):
     device("/root/.local/share/commonty-storage", nix["recovery"])
     theirs = device("/tmp/other", nix["other_recovery"], "/etc/older/bin/commonty-storage")
@@ -170,6 +183,8 @@ with subtest("devices of both releases keep files on boxes of both"):
     )
     put(8)
     all_read()
+    # each box's rounds reach every sibling, before any is lost
+    until("every box sees its siblings", settled)
 
 with subtest("the released Worker: boxes of both releases repair"):
     lost_in_turn("old", {"old", "new"})
