@@ -102,7 +102,7 @@ fn routes_name_screens_the_window_has() {
 }
 
 #[test]
-fn every_id_has_at_least_three_phrasings() {
+fn every_id_has_at_least_five_phrasings() {
     let published: HashSet<String> = all()
         .iter()
         .flat_map(|a| {
@@ -116,7 +116,7 @@ fn every_id_has_at_least_three_phrasings() {
     let phrased: HashSet<String> = PHRASES.iter().map(|(id, _)| id.to_string()).collect();
     assert_eq!(published, phrased, "ids without phrasings, or phrasings for unknown ids");
     for (id, ps) in PHRASES {
-        assert!(ps.len() >= 3, "{id}");
+        assert!(ps.len() >= 5, "{id}");
         assert_eq!(ps.iter().collect::<HashSet<_>>().len(), ps.len(), "{id} repeats a phrasing");
     }
 }
@@ -153,4 +153,18 @@ fn a_state_for_an_unknown_place_is_refused() {
     let lim = Limits::default();
     let bad = W9App::new(settings()).with_state(settings_state("settings.nowhere", &[]));
     assert!(!kit::check_app(&bad, &requests(), &lim).is_empty());
+}
+
+#[test]
+fn the_written_evaluation_cases_are_the_phrasings() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("eval/w9.jsonl");
+    if std::env::var("COMMONTY_WRITE_EVAL").is_ok() {
+        std::fs::write(&path, commonty_monty_w9::phrases::eval_jsonl()).unwrap();
+    }
+    let written = std::fs::read_to_string(&path).expect("eval/w9.jsonl (COMMONTY_WRITE_EVAL=1 writes it)");
+    assert_eq!(written, commonty_monty_w9::phrases::eval_jsonl(), "eval/w9.jsonl is out of date");
+    for line in written.lines() {
+        // each case is a JSON object with the fields W3's format needs
+        assert!(line.starts_with('{') && line.ends_with('}') && line.contains("\"expect\":"), "{line}");
+    }
 }

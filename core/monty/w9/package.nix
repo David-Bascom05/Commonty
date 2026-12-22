@@ -15,6 +15,7 @@ let
         ./Cargo.toml
         ./src
         ./tests
+        ./eval
       ];
     }).workspaceMembers.commonty-monty-w9;
   window = lib.fileset.toSource {
