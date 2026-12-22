@@ -29,6 +29,7 @@ pub trait Model: Sync {
     fn run(&self, seed: u64, steps: &[Self::Step], run: &mut Run) -> Result<(), Fail<Self::Kind>>;
 }
 
+pub type Coverage = BTreeMap<&'static str, u64>;
 pub struct Fail<K> { pub kind: K, pub detail: String }
 
 impl Run {
@@ -42,26 +43,31 @@ impl Run {
     pub fn op(&mut self);
     /// Simulated milliseconds the run spanned
     pub fn spanned(&mut self, ms: u64);
+    pub fn at(&self) -> usize;
+    pub fn telling(&self) -> bool;
 }
 
 pub struct Outcome<K> {
     pub failure: Option<(usize, Fail<K>)>,
     pub story: Vec<String>,
-    pub coverage: BTreeMap<&'static str, u64>,
+    pub coverage: Coverage,
     pub ops: u64,
     pub millis: u64,
 }
+impl<K: Copy> Outcome<K> { pub fn kind(&self) -> Option<K>; pub fn counted(&self, what: &str) -> u64; }
 
 pub fn run_seed<M: Model>(m: &M, seed: u64, tell: bool) -> Outcome<M::Kind>;
 pub fn run_script<M: Model>(m: &M, seed: u64, steps: &[M::Step], tell: bool) -> Outcome<M::Kind>;
+/// Steps taken out while `fails` still holds, for a script of any shape
+pub fn shrink_steps<S: Clone>(steps: Vec<S>, fails: impl Fn(&[S]) -> bool) -> Vec<S>;
 /// The shortest script found that still fails the same way, or None if the seed passes
 pub fn shrink<M: Model>(m: &M, seed: u64) -> Option<(Vec<M::Step>, Outcome<M::Kind>)>;
-pub fn story<S, K: Debug>(seed: u64, steps: &[S], outcome: &Outcome<K>) -> String;
+pub fn story<S, K>(seed: u64, steps: &[S], outcome: &Outcome<K>) -> String;
 /// One thread a core
 pub fn run_many<M: Model>(m: &M, seeds: Range<u64>, each: impl Fn(u64, Outcome<M::Kind>) + Sync);
 /// Seeds run on every core and timed
 pub fn measure<M: Model>(m: &M, seeds: Range<u64>) -> Speed;
-pub struct Speed { pub runs: u64, pub ops: u64, pub secs: f64, pub cores: usize, pub coverage: BTreeMap<&'static str, u64> }
+pub struct Speed { pub runs: u64, pub ops: u64, pub secs: f64, pub cores: usize, pub coverage: Coverage }
 impl Speed { pub fn ops_a_second(&self) -> f64; pub fn years_a_second(&self, ops_a_year: u64) -> f64; }
 /// Fixed seeds 0..n and n fresh ones (printed); SIM_SEED=<s> gives that one alone
 pub fn gate_seeds(n: u64) -> [Range<u64>; 2];
@@ -88,7 +94,7 @@ impl<E> Schedule<E> {
     pub fn now(&self) -> Time;
     pub fn at(&mut self, when: Time, e: E);
     pub fn after(&mut self, delay: Time, e: E);
-    pub fn next(&mut self) -> Option<E>;          // moves now() to the event
+    pub fn next_event(&mut self) -> Option<E>;    // moves now() to the event
     pub fn next_until(&mut self, t: Time) -> Option<E>;
     pub fn advance(&mut self, to: Time);
     pub fn len(&self) -> usize;
@@ -101,6 +107,7 @@ impl Clock { pub fn wall(&self, now: Time) -> u64; }
 /// Who hears whom. The model schedules what `send` returns
 pub struct Net { pub drop: u64, pub repeat: u64, pub delay: (Time, Time) }  // per thousand; range
 impl Net {
+    pub fn new(delay: (Time, Time)) -> Net;
     pub fn cut(&mut self, a: u32, b: u32);
     pub fn heal(&mut self, a: u32, b: u32);
     pub fn heal_all(&mut self);

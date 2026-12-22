@@ -603,6 +603,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-sim" = rec {
+      packageId = "commonty-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sim";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -8696,6 +8706,14 @@ rec {
             packageId = "x509-parser";
           }
         ];
+
+      };
+      "commonty-sim" = rec {
+        crateName = "commonty-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sim; };
+        libName = "commonty_sim";
 
       };
       "commonty-storage" = rec {

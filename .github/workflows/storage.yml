@@ -112,7 +112,7 @@ jobs:
       # which only means anything optimised. A failing seed is printed, and
       # is a real bug (docs/design/storage-sim.md)
       - name: Storage simulator
-        run: cargo test --release --locked -p commonty-storage-sim -- --nocapture
+        run: cargo test --release --locked -p commonty-sim -p commonty-storage-sim -- --nocapture
       # 1,000,000 pins and 1,000,000 accounted entries, peak heap and time bounded
       - name: Storage scale tests
         run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
