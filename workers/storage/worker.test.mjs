@@ -394,57 +394,62 @@ test('a box of 0.46 is not held to the budget it does not know, up to its own ca
   assert.deepEqual([said.filter((x) => x === 502).length, said.at(-1)], [RELAY_OLD.minute, 429], 'let through to a box not connected, then refused');
 });
 
-test('the caps of a box of 0.46 end for good once it shows it knows the budget', async () => {
+const REPORT = { stripes: 0, rebuilt: 0, removed: 0, bad_pieces: 0, waiting: 0, stuck: 0, no_room: 0, lease_refused: 0 };
+// how many of a minute's frames from `who`, saying nothing, get through
+async function through(send, who) {
+  const { RELAY_BOX } = await import('./worker.js');
+  let n = 0;
+  later(60 - (now() % 60));
+  for (let i = 0; i < RELAY_BOX.minute; i += 1) n += (await send(who)) === 200;
+  return n;
+}
+
+test('a box gone back to 0.46 has the caps of one again, and the status names it', async () => {
   const { RELAY_BOX, RELAY_SHARE } = await import('./worker.js');
   const share = Math.ceil(RELAY_BOX.minute * RELAY_SHARE);
-  const heldTo = async (send, who, to) => {
-    let through = 0;
-    for (let i = 0; i < 2 * share; i += 1) through += (await send(who, undefined, to)) === 200;
-    return through;
-  };
-  const { env, call, send } = await olderBoxes();
-  const unknowing = async () => (await call(owner, 'status', {}))[1].relay_budget_unknown_to;
-  const names = await unknowing();
-  assert.equal(names.length, 2, JSON.stringify(names));
+  const { call, send } = await olderBoxes();
+  const unknowing = async () => (await call(owner, 'status', {}))[1].relay_budget_unknown_to.length;
+  assert.equal(await unknowing(), 2);
+  assert.equal((await call(boxB, 'report', { report: { ...REPORT, relay_budget: true } }))[0], 200);
+  assert.equal(await unknowing(), 1);
+  // it knows the budget, and is held to it
   later(60 - (now() % 60));
-  // by a frame, then silent again, as after a way back to 0.46
-  assert.equal(await send(boxB, '0'), 200);
-  assert.equal((await unknowing()).length, 1);
-  assert.equal(await heldTo(send, boxB, boxA), share - 1);
-  // by a repair report; one without the word says nothing
-  const report = { stripes: 0, rebuilt: 0, removed: 0, bad_pieces: 0, waiting: 0, stuck: 0, no_room: 0, lease_refused: 0 };
-  assert.equal((await call(boxA, 'report', { report }))[0], 200);
-  assert.equal((await unknowing()).length, 1);
-  assert.equal((await call(boxA, 'report', { report: { ...report, relay_budget: true } }))[0], 200);
-  assert.deepEqual(await unknowing(), []);
+  for (let i = 0; i < share; i += 1) assert.equal(await send(boxB, '1'), 200);
+  assert.equal(await send(boxB, '1'), 429);
+  // its update failed, and it went back by itself
+  assert.equal((await call(boxB, 'report', { report: REPORT }))[0], 200);
+  assert.equal(await unknowing(), 2);
+  assert.equal(await through(send, boxB), RELAY_BOX.minute);
   // the override, for every box at once
   const other = await olderBoxes({ RELAY_ALL_KNOW: '1' });
-  later(60 - (now() % 60));
-  assert.equal(await heldTo(other.send, boxB, boxA), share);
-  assert.ok(env);
+  assert.equal(await through(other.send, boxB), share);
 });
 
-test('the caps of boxes of 0.46 end at the date set, mailed each day of the week before', async () => {
+test('the caps of boxes of 0.46 end at the date set, with a mail each day from the week before', async () => {
   const { RELAY_BOX, RELAY_SHARE } = await import('./worker.js');
   const until = (Math.floor(now() / 86400) + 20) * 86400;
   const { env, mail, call, send } = await olderBoxes({ RELAY_OLD_UNTIL: new Date(until * 1000).toISOString().slice(0, 10) });
   const fleet = env.STORAGE.get(env.STORAGE.idFromName('fleet'));
-  const said = () => mail.filter((m) => JSON.stringify(m).includes('not updated yet')).length;
+  const said = () => mail.map((m) => JSON.stringify(m)).filter((m) => m.includes('not updated yet'));
   await fleet.ring();
-  assert.equal(said(), 0, 'three weeks before');
+  assert.equal(said().length, 0, 'three weeks before');
   later(until - now() - 6 * 86400);
   await fleet.ring();
   await fleet.ring();
-  assert.equal(said(), 1, 'once a day');
+  assert.equal(said().length, 1, 'once a day');
+  later(until - now() - 60);
+  assert.equal(await through(send, boxB), Math.ceil(RELAY_BOX.minute * RELAY_SHARE), 'the date has come');
+  // both updated: no mail; one gone back since is named
+  for (const b of [boxA, boxB]) await call(b, 'report', { report: { ...REPORT, relay_budget: true } });
   later(86400);
   await fleet.ring();
-  assert.equal(said(), 2);
-  later(until - now() + 60 - (now() % 60));
-  const share = Math.ceil(RELAY_BOX.minute * RELAY_SHARE);
-  let through = 0;
-  for (let i = 0; i < 2 * share; i += 1) through += (await send(boxB)) === 200;
-  assert.equal(through, share);
-  assert.deepEqual((await call(owner, 'status', {}))[1].relay_budget_unknown_to, []);
+  const before = said().length;
+  await call(boxB, 'report', { report: REPORT });
+  later(86400);
+  await fleet.ring();
+  assert.equal(said().length, before + 1);
+  assert.match(said().at(-1), /b runs a release/);
+  assert.doesNotMatch(said().at(-1), /a runs a release that/);
 });
 
 // Spraying made-up sender keys (each signs its own frame) resets nobody's

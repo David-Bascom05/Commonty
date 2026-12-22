@@ -211,13 +211,12 @@ what nobody lost, round after round. So a box of the fleet that says nothing
 of urgency, as every later sender does, has a cap of its own. This gives up
 part of what the caps were made for: such a box on a bad day (2026-12-20) can
 spend 10,000 requests, a tenth of the free plan's day, and three of them
-nearly a third. It ends by itself: for a box the first time a relay frame or a
-repair report of its shows it knows the budget, for good and by its name (a
-box gone back to 0.46 is held to the caps like any other), and for all at
-`RELAY_OLD_UNTIL` (fleet/workers.json), with a mail each day of the week before
-that names the boxes not updated. `RELAY_ALL_KNOW` set to `1` ends it at once.
-`commonty-storage fleet status` lists the boxes that still have it
-(`relay_budget_unknown_to`).
+nearly a third. A box that once knew the budget and keeps silent now gets the
+same, as boxes go back to 0.46 by themselves when an update fails. It ends for
+all at `RELAY_OLD_UNTIL` (fleet/workers.json): from a week before it, a mail
+each day names the boxes that do not know the budget, and after it any box
+gone back since. `RELAY_ALL_KNOW` set to `1` ends it at once. `commonty-storage
+fleet status` lists those boxes (`relay_budget_unknown_to`).
 
 No one sender can lock others out of a box: past its share its frames are
 refused and only its own (the mailbox says `x-commonty-spent: sender`).
