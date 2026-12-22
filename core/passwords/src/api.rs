@@ -1015,6 +1015,19 @@ impl Api {
                     self.hub.sync_vault(&o.keys.user);
                     ok(self.shared_sealed(o, &f, &r)?)
                 }
+                // which folder an item is in is Commonty's to say (sharing is made in the Passwords
+                // screen); an item that is not here is not found
+                ("PUT" | "POST", ["ciphers", id, "share"]) => {
+                    known(&o.vault, id)?;
+                    Err(error(400, "A shared folder is chosen in Commonty."))
+                }
+                ("PUT" | "POST", ["ciphers", id, "collections"]) => {
+                    if self.shared_find(id).is_some() {
+                        return Err(error(400, "Who a folder is shared with is changed in Commonty."));
+                    }
+                    let (r, e) = o.vault.item(id).ok_or_else(|| error(404, "Resource not found."))?;
+                    ok(self.sealed(o, &r, e)?)
+                }
                 // a new item made in a shared folder
                 ("POST", ["ciphers", "create"]) if body.get("collectionIds").and_then(Value::as_array).is_some_and(|c| !c.is_empty()) => {
                     let (f, sh) = self.shared_target(&body)?;

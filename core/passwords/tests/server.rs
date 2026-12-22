@@ -1250,3 +1250,37 @@ fn shared_folders_from_the_screen() {
     api.screen(&json!({ "do": "sharedDelete", "folder": fam, "id": made["id"] })).unwrap();
     assert_eq!(d.host.shared.0.lock().unwrap()[0].items.len(), 1);
 }
+
+// The model of what the pinned clients call (passwords.md, Bitwarden API it implements): every
+// route the list names has a handler here. A route that answers "Not found." is one nobody wrote;
+// "Resource not found." and the like are a handler saying the thing asked for is not there. The
+// daily run (clients.toml) adds the routes a newer client calls to this table when it finds one
+#[test]
+fn every_route_the_clients_call_has_a_handler() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let routes: &[(&str, String)] = &[
+        ("GET", "/api/config".into()), ("GET", "/api/accounts/profile".into()), ("PUT", "/api/accounts/profile".into()),
+        ("GET", "/api/accounts/revision-date".into()), ("POST", "/api/accounts/request-otp".into()), ("POST", "/api/accounts/verify-otp".into()),
+        ("POST", "/api/accounts/set-key-connector-key".into()), ("POST", "/api/accounts/key-management/user-key-id".into()),
+        ("GET", "/api/sync".into()), ("GET", "/api/ciphers".into()), ("POST", "/api/ciphers".into()), ("POST", "/api/ciphers/create".into()),
+        ("GET", format!("/api/ciphers/{id}")), ("PUT", format!("/api/ciphers/{id}")), ("DELETE", format!("/api/ciphers/{id}")),
+        ("PUT", format!("/api/ciphers/{id}/delete")), ("PUT", format!("/api/ciphers/{id}/restore")), ("PUT", format!("/api/ciphers/{id}/partial")),
+        ("PUT", format!("/api/ciphers/{id}/share")), ("GET", format!("/api/ciphers/{id}/details")),
+        ("PUT", "/api/ciphers/delete".into()), ("PUT", "/api/ciphers/restore".into()), ("POST", "/api/ciphers/move".into()), ("POST", "/api/ciphers/import".into()),
+        ("POST", format!("/api/ciphers/{id}/attachment/v2")), ("GET", format!("/api/ciphers/{id}/attachment/abc")), ("DELETE", format!("/api/ciphers/{id}/attachment/abc")),
+        ("GET", "/api/folders".into()), ("POST", "/api/folders".into()), ("PUT", format!("/api/folders/{id}")), ("DELETE", format!("/api/folders/{id}")),
+        ("GET", "/api/settings/domains".into()), ("PUT", "/api/settings/domains".into()), ("GET", "/api/devices/knowndevice".into()),
+        ("PUT", "/api/devices/identifier/abc/token".into()), ("GET", "/api/auth-requests/pending".into()), ("GET", "/api/notifications".into()),
+        ("POST", "/events/collect".into()), ("GET", "/api/sends".into()),
+    ];
+    for (m, p) in routes {
+        let (s, b) = call(&d, m, p, Some(&token), Some(("application/json", b"{}".to_vec())));
+        let msg = b["message"].as_str().unwrap_or("");
+        assert!(!(s == 404 && msg == "Not found."), "{m} {p} has no handler ({s} {b})");
+        assert_ne!(s, 405, "{m} {p}");
+        assert_ne!(s, 500, "{m} {p}: {b}");
+    }
+}
