@@ -26,14 +26,20 @@ def load_os():
 def run(path, number, status="completed", conclusion="success", **over):
     r = {"path": path, "head_sha": REV, "event": "push", "head_branch": "main",
          "head_repository": {"full_name": gate.REPO}, "repository": {"full_name": gate.REPO},
-         "check_suite_id": number * 10, "run_number": number, "run_attempt": 1,
+         "id": number, "check_suite_id": number * 10, "run_number": number, "run_attempt": 1,
          "status": status, "conclusion": conclusion}
     r.update(over)
     return r
 
 
-def check_run(name, suite, status="completed", conclusion="success"):
-    return {"name": name, "head_sha": REV, "check_suite": {"id": suite}, "status": status, "conclusion": conclusion}
+def check_run(name, suite, status="completed", conclusion="success", id=None):
+    return {"name": name, "head_sha": REV, "check_suite": {"id": suite}, "status": status, "conclusion": conclusion,
+            "id": id if id is not None else suite * 100 + 1}
+
+
+def job(name, conclusion="success", machine=True, id=None):
+    return {"name": name, "conclusion": conclusion, "id": id, "runner_name": "GitHub Actions 1" if machine else "",
+            "steps": [{"started_at": "2026-12-22T00:00:00Z"}] if machine else []}
 
 
 def facts():
@@ -45,10 +51,68 @@ def facts():
         "compared": {"status": "ahead"},
         "runs": [run(p, i + 1) for i, p in enumerate(gate.FLOOR)],
         "check_runs": [check_run(n, (i + 1) * 10) for i, n in enumerate(names)],
+        # each run's one attempt, as GitHub's job data has it
+        "jobs": {(i + 1, 1): [job(n, id=(i + 1) * 1000 + 1)] for i, n in enumerate(names)},
     }
 
 
+def attempts(f, *said):
+    """app.yml's run (id 1) with an attempt for each of said, the last the
+    newest: 'green', 'no machine', 'failed' (a test that ran), 'cut short'
+    (a job with a machine, cancelled) or 'red' (the newest failed)"""
+    f["runs"][0]["run_attempt"] = len(said)
+    f["check_runs"] = [c for c in f["check_runs"] if c["name"] != "app-required"]
+    for a, how in enumerate(said, 1):
+        gate_id = 10_000 + a
+        ok = how == "green"
+        jobs = {"green": [job("linux")],
+                "no machine": [job("platforms (macos-latest)", "cancelled", machine=False)],
+                "failed": [job("linux", "failure")],
+                "cut short": [job("platforms (macos-latest)", "cancelled")],
+                "red": [job("linux", "failure")]}[how]
+        f["jobs"][(1, a)] = jobs + [job("app-required", "success" if ok else "failure", id=gate_id)]
+        f["check_runs"].append(check_run("app-required", 10, "completed", "success" if ok else "failure", id=gate_id))
+    if said[-1] != "green":
+        f["runs"][0]["conclusion"] = "failure"
+    return f
+
+
+
 class Gate(unittest.TestCase):
+    def test_attempts_given_no_machine_then_green_pass(self):
+        self.assertIsNone(gate.judge(attempts(facts(), "no machine", "no machine", "green"), REV))
+
+    def test_a_real_failure_then_green_refuses(self):
+        why = gate.judge(attempts(facts(), "failed", "green"), REV)
+        self.assertIn("attempt 1 failed, and not for want of a machine", why)
+
+    def test_a_job_with_a_machine_cancelled_then_green_refuses(self):
+        self.assertIn("attempt 1 failed", gate.judge(attempts(facts(), "cut short", "green"), REV))
+        self.assertIn("attempt 2 failed", gate.judge(attempts(facts(), "no machine", "cut short", "green"), REV))
+
+    def test_a_missing_attempt_refuses(self):
+        f = attempts(facts(), "no machine", "green")
+        del f["jobs"][(1, 1)]
+        self.assertIn("attempt 1's jobs not read", gate.judge(f, REV))
+
+    def test_green_then_red_refuses(self):
+        self.assertIsNotNone(gate.judge(attempts(facts(), "green", "red"), REV))
+
+    def test_an_old_attempts_check_counts_unless_its_jobs_had_no_machine(self):
+        # a failed app-required whose id belongs to no attempt GitHub gave no machine
+        f = attempts(facts(), "no machine", "green")
+        f["check_runs"].append(check_run("app-required", 10, "completed", "failure", id=999_999))
+        self.assertIsNotNone(gate.judge(f, REV))
+
+    def test_the_rule_is_the_queues(self):
+        import json
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from no_machine import classify
+        with open(os.path.join(REPO, "core/cli/src/releases/no_machine_cases.json")) as fh:
+            cases = json.load(fh)
+        for c in cases:
+            self.assertEqual(classify(c["jobs"], c["gate"])[0], c["want"], c["case"])
+
     def test_every_required_check_passed_on_its_push_to_main(self):
         self.assertIsNone(gate.judge(facts(), REV))
 

@@ -18,6 +18,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from no_machine import classify  # noqa: E402
+
 REPO = os.environ.get("GITHUB_REPOSITORY", "David-Bascom05/Commonty")
 OWNER, NAME = REPO.split("/")
 BASE = os.environ.get("QUEUE_BASE", "main")
@@ -352,11 +355,9 @@ class Queue:
     def no_machine(self, r, wf):
         attempt = r.get("run_attempt") or 1
         jobs = api(f"repos/{REPO}/actions/runs/{r['id']}/attempts/{attempt}/jobs?per_page=100")["jobs"]
-        bad = [j for j in jobs if j.get("conclusion") not in ("success", "skipped", "neutral")]
-        unstarted = [j for j in bad if not j.get("runner_name") and not any(s.get("started_at") for s in j.get("steps") or [])
-                     and j.get("conclusion") in ("cancelled", "failure")]
-        rest = [j for j in bad if j not in unstarted and j.get("name") != GATES[wf]]
-        return [j["name"] for j in unstarted] if unstarted and not rest else None
+        # the rule the release gates use too (.github/no_machine.py)
+        said, lost = classify(jobs, GATES[wf])
+        return lost if said == "no machine" else None
 
     # pass, fail (with the run that failed), nomachine or pending, for one
     # combination
