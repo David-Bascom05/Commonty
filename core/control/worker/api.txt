@@ -638,6 +638,7 @@ crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail :: pub transport: Option<String>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail :: pub waiting: Vec<PublicNotice>
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub assignment: String
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub box_key: String
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub delivery: ObjectRef
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub job: String

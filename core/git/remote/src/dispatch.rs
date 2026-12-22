@@ -63,6 +63,17 @@ pub struct JobSpec {
     /// the pull request it is for
     #[serde(default)]
     pub pull: Option<u64>,
+    /// the leg's name as GitHub shows it (`test (linux)`)
+    #[serde(default)]
+    pub name: Option<String>,
+    /// what the job cannot work out itself: `needs`, its `matrix`, `inputs`
+    #[serde(default)]
+    pub resolved: Option<commonty_ci_workflow::graph::Resolved>,
+    #[serde(default)]
+    pub timeout_minutes: Option<u64>,
+    /// the run it is part of (runs.rs); None for one waiting for approval
+    #[serde(default)]
+    pub run_key: Option<String>,
 }
 
 pub fn job_id(repo: &str, commit: &str, workflow: &str, job: &str, event: &str, run_id: u64) -> String {
@@ -245,6 +256,11 @@ impl Queue {
         out
     }
 
+    /// The runs these jobs are legs of
+    pub fn runs(&self) -> crate::runs::Runs {
+        crate::runs::Runs::at(self.dir.parent().and_then(Path::parent).unwrap_or(&self.dir))
+    }
+
     /// The sender took it
     pub fn take(&self, job: &str) -> Result<(), String> {
         if job.len() != 64 || !job.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -269,6 +285,15 @@ pub struct Dispatch<'a> {
     pub now: u64,
     /// the action lock the jobs carry, signed
     pub actions: Option<&'a commonty_ci_workflow::actions::Lock>,
+    /// the pull request the jobs are for
+    pub pull: Option<PullSource>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullSource {
+    pub number: u64,
+    /// its source when a fork's: the fork's storage space (hex) and repository
+    pub fork: Option<(String, String)>,
 }
 
 /// The jobs `event` makes, from the workflow files at its commit; queued.
@@ -290,12 +315,32 @@ pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue:
     let p = plan(&facts, files, event);
     let images = commonty_ci_workflow::images::builtin();
     let mut specs = Vec::new();
-    for j in &p.jobs {
-        let spec = spec_of(d, event, j, &images, j.context.github["run_id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(run_id));
-        queue.put(&spec)?;
-        specs.push(spec);
+    let mut invalid = p.invalid;
+    for (path, bytes) in files {
+        let jobs: Vec<JobSpec> = p
+            .jobs
+            .iter()
+            .filter(|j| &j.workflow == path)
+            .map(|j| spec_of(d, event, j, &images, j.context.github["run_id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(run_id)))
+            .collect();
+        if jobs.is_empty() {
+            continue;
+        }
+        // a stranger's jobs are only listed until approved: the approval
+        // dispatches them again, as a run
+        if jobs.iter().all(|s| s.runs == "wait") {
+            for spec in &jobs {
+                queue.put(spec)?;
+            }
+            specs.extend(jobs);
+            continue;
+        }
+        match queue.runs().start(bytes, jobs, queue, d.now) {
+            Ok(moved) => specs.extend(moved.queued),
+            Err(e) => invalid.push((path.clone(), e)),
+        }
     }
-    Ok((specs, p.invalid))
+    Ok((specs, invalid))
 }
 
 fn spec_of(d: &Dispatch, event: &Event, j: &Planned, images: &[commonty_ci_workflow::images::Image], run_id: u64) -> JobSpec {
@@ -323,9 +368,13 @@ fn spec_of(d: &Dispatch, event: &Event, j: &Planned, images: &[commonty_ci_workf
         run_id,
         queued: d.now,
         actions: d.actions.cloned(),
-        fork: event.fork,
-        source: None,
-        pull: None,
+        fork: event.fork || d.pull.as_ref().is_some_and(|p| p.fork.is_some()),
+        source: d.pull.as_ref().and_then(|p| p.fork.clone()),
+        pull: d.pull.as_ref().map(|p| p.number),
+        name: None,
+        resolved: None,
+        timeout_minutes: None,
+        run_key: None,
     }
 }
 
@@ -337,7 +386,7 @@ pub fn assignment(spec: &JobSpec, owner: &str, runner_key: &str, now: u64) -> co
         repository: format!("{owner}/{}", spec.repo),
         commit: spec.commit.clone(),
         workflow: spec.workflow.clone(),
-        name: spec.job_name.clone(),
+        name: spec.name.clone().unwrap_or_else(|| spec.job_name.clone()),
         run_id: spec.run_id,
         attempt: 1,
         runner: runner_key.into(),
@@ -424,7 +473,7 @@ mod tests {
         let files = workflow_files(&bare, &two, ".commonty").unwrap();
         assert_eq!(files.len(), 1);
         let settings = Settings::default();
-        let d = Dispatch { repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false }, allowance_left: false, now: 1_000, actions: None };
+        let d = Dispatch { repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false }, allowance_left: false, now: 1_000, actions: None, pull: None };
         let queue = Queue::at(tmp.path());
         // README only: the paths filter skips it
         let events = push_events(&repo, &[("refs/heads/main".into(), one.clone(), one.clone())], &bare, "ann");
@@ -452,7 +501,7 @@ mod tests {
         assert!(!allowance_left(tmp.path(), 5_000));
         // with minutes left a public repository's push goes to any box
         save_allowance(tmp.path(), 940, 1_000).unwrap();
-        let public = Dispatch { allowance_left: allowance_left(tmp.path(), 1_000), ..d };
+        let public = Dispatch { allowance_left: allowance_left(tmp.path(), 1_000), pull: None, ..d };
         let (any, _) = dispatch(&public, &files, &events[0], &queue).unwrap();
         assert_eq!(any[0].runs, "any-box");
         queue.take(&any[0].job).unwrap();

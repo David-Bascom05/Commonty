@@ -26,7 +26,15 @@ fn run() -> Result<(), String> {
                 transport::initialize(&config)?;
                 serde_json::to_value(transport::info(&config)?).map_err(|e| e.to_string())?
             } else if command == "transport-info" {
-                serde_json::to_value(transport::info(&config)?).map_err(|e| e.to_string())?
+                let mut info = serde_json::to_value(transport::info(&config)?).map_err(|e| e.to_string())?;
+                // the most the box's owner gives one job, published beside
+                // the signed record so a sender asks for no more
+                info["limits"] = serde_json::json!(commonty_ci_workflow::images::Size {
+                    cpu_millis: config.installed.maximum_cpu_millis,
+                    memory_bytes: config.installed.maximum_memory_bytes,
+                    scratch_bytes: config.installed.maximum_scratch_bytes,
+                });
+                info
             } else {
                 let mut bytes = zeroize::Zeroizing::new(Vec::new());
                 std::io::stdin()

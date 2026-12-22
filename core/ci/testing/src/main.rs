@@ -473,6 +473,7 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
     let delivery = ci::objects::put(&[&store], &prepared.deliveries).unwrap();
     let source = ci::objects::put(&[&store], &prepared.source).unwrap();
     let notice = commonty_control_worker::jobs::JobNotice {
+        assignment: String::new(),
         job: prepared.kept.job.clone(),
         box_key: public(9),
         space: hex::encode(SPACE),

@@ -49,13 +49,17 @@ crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Publi
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub assignment: JobAssignment
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub notice: JobNotice
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub signed: Option<Signed>
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Running :: pub started: u64
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub event: String
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub job_name: String
+crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub name: Option<String>
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub repository: Option<String>
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub revision: String
 crate::private: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Signed :: pub workflow: String
 crate::private: pub const IMAGE_NOT_READY: &str
+crate::private: pub fn checked(job: &Running, mut report: JobReport, store: &dyn PieceStore, key: &ed25519_dalek::SigningKey, now: u64) -> Result<JobReport, String>
 crate::private: pub fn claimed(owner: bool, left: bool) -> bool
 crate::private: pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> Result<Option<JobReport>, String>
 crate::private: pub fn poll_public(job: &PublicRunning, store: &dyn PieceStore, exec: &mut impl Executor, key: &ed25519_dalek::SigningKey, now: u64) -> Result<Option<JobReport>, String>

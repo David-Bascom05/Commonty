@@ -396,6 +396,7 @@ fn queue_pushed(with: With, local: &Local, repo: &str, done: &[String], listed: 
         })?;
         let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| !failed.iter().any(|(f, _)| f == p)).collect();
         let d = crate::dispatch::Dispatch {
+            pull: None,
             repo: &r,
             settings: &settings,
             account_mode: commonty_ci_core::trigger::SecretMode::Broker,

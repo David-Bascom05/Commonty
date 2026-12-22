@@ -80,6 +80,31 @@ matrix leg at a time.
   engine reports neither. Annotations are read from the log.
 - A job can report a leg only once, and only a leg that was sent.
 
+### The run and the sender
+
+The dispatcher keeps a run beside its queue (`<app dir>/ci/runs/`,
+`core/git/remote/src/runs.rs`) and queues each leg once what it needs is
+done. The app's sender takes the queue:
+
+- A public repository's Linux job that needs nothing of the owner's goes to
+  any box. Every other approved job (a private repository, Windows, Android,
+  minutes used up) goes to one of the owner's own boxes that has its image
+  ready, one at a time per box. A job that needs a secret, an OIDC token or
+  an environment waits in the queue: the sender cannot give those yet.
+- Size comes from the job's labels (`cpu-8`, `memory-32gb`; GitHub has no
+  labels for this, so these are Commonty's), else GitHub's standard runner,
+  and never more than the box's owner gives one job: the box publishes its
+  limits beside its CI key. A box that publishes none is asked for 1 CPU
+  and 1.5 GiB.
+- Time is the job's `timeout-minutes`: else 6 hours on the owner's box and
+  30 minutes on others', where it is at most 6 hours (the minutes are
+  reserved from the account's month).
+- A Windows job uses the box's own licence and its one Windows slot.
+- A box the job was sent to signs its check, for own boxes as for public
+  jobs, so a required check can pass on either.
+- A box silent for a day has failed the job. `fail-fast` stops the legs not
+  yet sent; one already on a box runs out.
+
 `tests/ci/plan-repository.sh` works out every Linux, Windows and Android job
 of this repository's workflows (not `release.yml`) and has the pinned engine
 plan each one as written.
@@ -1572,6 +1597,8 @@ Built (`core/ci`, `os/services/ci`):
 
 Not yet:
 
+- Secrets, OIDC tokens and environments on queued jobs; artifacts passed
+  between the jobs of a run; stopping a job already on a box.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's

@@ -17,7 +17,7 @@ pub const MOST_LEGS: usize = 256;
 pub const MOST_JOBS: usize = 256;
 /// One job's outputs, as GitHub limits them
 pub const MOST_OUTPUT_BYTES: usize = 1 << 20;
-/// GitHub's default `timeout-minutes`
+/// GitHub's default `timeout-minutes`, where a job writes none
 pub const DEFAULT_TIMEOUT_MINUTES: u64 = 360;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +74,9 @@ pub struct Progress {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Resolved {
+    /// the leg's name, when not the job's id: what its check is called
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// `needs.<job>.{result,outputs}` of the jobs it names
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub needs: Map<String, Value>,
@@ -94,7 +97,8 @@ pub struct Ready {
     pub name: String,
     pub runs_on: Vec<String>,
     pub environment: Option<String>,
-    pub timeout_minutes: u64,
+    /// `timeout-minutes`, where the job writes one
+    pub timeout_minutes: Option<u64>,
     pub resolved: Resolved,
 }
 
@@ -456,10 +460,10 @@ impl Graph {
             Some(v) => strings(json(v, &c, 0)?),
         };
         let timeout_minutes = match get(node.body, "timeout-minutes") {
-            None => DEFAULT_TIMEOUT_MINUTES,
+            None => None,
             Some(v) => {
                 let v = json(v, &c, 0)?;
-                v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n > 0).ok_or("timeout-minutes: a number of minutes")?
+                Some(v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n > 0).ok_or("timeout-minutes: a number of minutes")?)
             }
         };
         let environment = match get(node.body, "environment") {
@@ -482,6 +486,7 @@ impl Graph {
             }
         };
         let inputs = c.roots.get("inputs").and_then(Value::as_object).cloned().unwrap_or_default();
+        let called = if name == node.id { String::new() } else { name.clone() };
         Ok(Ready {
             job: node.id.clone(),
             leg,
@@ -489,7 +494,7 @@ impl Graph {
             runs_on,
             environment,
             timeout_minutes,
-            resolved: Resolved { needs, matrix, inputs },
+            resolved: Resolved { name: called, needs, matrix, inputs },
         })
     }
 
@@ -629,7 +634,7 @@ jobs:
         let two = g.advance(&mut p, &base).unwrap();
         assert_eq!(two.len(), 2);
         assert_eq!(two[0].runs_on, ["a"]);
-        assert_eq!(two[0].timeout_minutes, 45);
+        assert_eq!(two[0].timeout_minutes, Some(45));
         assert_eq!(Value::Object(two[0].resolved.matrix.clone()), json!({"os": "a", "n": 1, "extra": "x"}));
         assert_eq!(two[0].resolved.needs["changes"]["outputs"]["app"], "true");
         let Some(JobState::Legs(legs)) = p.jobs.get("test") else { panic!() };

@@ -198,3 +198,12 @@ fn a_value_filled_into_a_job_never_becomes_an_expression() {
     };
     assert!(commonty_ci_workflow::resolve::job_document(&mut document, "a", Some(&resolved), &["KEY"]).is_err());
 }
+
+#[test]
+fn a_job_never_asks_for_more_than_the_boxs_owner_gives_one() {
+    use commonty_ci_workflow::images::{builtin, size, Size};
+    let most = Size { cpu_millis: 2000, memory_bytes: 4 << 30, scratch_bytes: 8 << 30 };
+    let asked = vec!["nixos".to_string(), "cpu-64".to_string(), "memory-512gb".to_string()];
+    let image = &builtin()[0];
+    assert_eq!(size(image, &asked, Size { cpu_millis: 1000, memory_bytes: 1 << 30, scratch_bytes: 1 << 40 }, Some(most)), most);
+}

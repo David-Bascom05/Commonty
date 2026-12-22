@@ -282,6 +282,7 @@ crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub inputs: Map<String, Value>
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub matrix: Map<String, Value>
+crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub name: String
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub needs: Map<String, Value>
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub environment: Option<String>
@@ -290,7 +291,7 @@ crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub leg: us
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub name: String
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub resolved: Resolved
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub runs_on: Vec<String>
-crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub timeout_minutes: u64
+crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub timeout_minutes: Option<u64>
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Invalid(String)
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Legs(Vec<Leg>)
@@ -326,6 +327,10 @@ crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserializ
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Linux
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: MacOs
 crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Os :: Windows
+crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Size
+crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Size :: pub cpu_millis: u64
+crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Size :: pub memory_bytes: u64
+crate::images: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Size :: pub scratch_bytes: u64
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub box_licence: bool
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub built: bool
@@ -339,6 +344,7 @@ crate::images: pub fn allowed(image: &Image, job_owner_is_box_owner: bool, membe
 crate::images: pub fn builtin() -> Vec<Image>
 crate::images: pub fn pick<'a>(images: &'a[Image], runs_on: &[String]) -> Option<&'a Image>
 crate::images: pub fn scratch_bytes(image: &Image, default: u64) -> u64
+crate::images: pub fn size(image: &Image, runs_on: &[String], standard: Size, most: Option<Size>) -> Size
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Nixos
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Ubuntu

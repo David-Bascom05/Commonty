@@ -143,8 +143,9 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
         }
         match store(config, &notice.space).and_then(|s| private::start(&notice, &s, &mut exec, Some(&ready))) {
             Err(e) if e == private::IMAGE_NOT_READY => continue,
-            Ok(r) => {
+            Ok(mut r) => {
                 told(config, key, &notice.space, &JobReport { job: notice.job.clone(), state: "running".into(), outputs: vec![], at: 0, ran_seconds: None })?;
+                r.started = super::now()?;
                 running.push(r);
             }
             Err(e) => {
@@ -180,7 +181,11 @@ pub fn tick(config: &Config, journal: &Journal, journal_path: &Path, key: &Signi
     }
     let mut still = Vec::new();
     for job in running {
-        match store(config, &job.notice.space).and_then(|s| private::poll(&job, &s, &mut exec)) {
+        let now = super::now()?;
+        match store(config, &job.notice.space).and_then(|s| match private::poll(&job, &s, &mut exec)? {
+            Some(r) => private::checked(&job, r, &s, key, now).map(Some),
+            None => Ok(None),
+        }) {
             Ok(Some(r)) => {
                 hand_to_storage(config);
                 told(config, key, &job.notice.space, &r)?;
@@ -241,7 +246,8 @@ fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, ex
     images.extend(config.capabilities.iter().filter_map(|c| c.strip_prefix("ci-image:").map(str::to_string)));
     images.sort();
     images.dedup();
-    let payload = serde_json::json!({ "info": t, "images": images, "named": named }).to_string();
+    // "limits": the most one job may ask of this box (absent: an older release)
+    let payload = serde_json::json!({ "info": t, "images": images, "named": named, "limits": info.get("limits") }).to_string();
     let now = super::now()?;
     let last: Option<(String, u64)> = std::fs::read(sent).ok().and_then(|b| serde_json::from_slice(&b).ok());
     if let Some((was, at)) = last {

@@ -42,6 +42,10 @@ pub struct JobNotice {
     pub space: String,
     pub delivery: ObjectRef,
     pub source: ObjectRef,
+    /// the run's check assignment and event, as a public notice carries
+    /// them (JSON), for the box to sign its check with
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assignment: String,
     /// set by the controller
     #[serde(default)]
     pub sent: u64,
@@ -91,7 +95,7 @@ impl BoxMail {
     /// The owner sends a notice: refused past MOST_WAITING; the same job
     /// sent again replaces its notice
     pub fn send(&mut self, mut notice: JobNotice, now: u64) -> Result<(), String> {
-        if !hex64(&notice.job) || !hex64(&notice.space) || !notice.delivery.valid() || !notice.source.valid() {
+        if !hex64(&notice.job) || !hex64(&notice.space) || !notice.delivery.valid() || !notice.source.valid() || notice.assignment.len() > 4096 {
             return Err("job notice bounds".into());
         }
         self.expire(now);

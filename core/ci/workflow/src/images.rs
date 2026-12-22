@@ -73,12 +73,52 @@ pub fn builtin() -> Vec<Image> {
     ]
 }
 
+/// What a job's machine has: asked for by the job, never more than its box's
+/// owner allows
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Size {
+    pub cpu_millis: u64,
+    pub memory_bytes: u64,
+    pub scratch_bytes: u64,
+}
+
+/// GitHub's labels name no size, so these do: `cpu-8`, `memory-32gb`
+fn size_label(label: &str) -> Option<(bool, u64)> {
+    let (cpu, number) = match label.strip_prefix("cpu-") {
+        Some(n) => (true, n),
+        None => (false, label.strip_prefix("memory-")?.strip_suffix("gb")?),
+    };
+    let n: u64 = number.parse().ok()?;
+    (1..=1024).contains(&n).then_some((cpu, n))
+}
+
+/// The size a job asks for: what its labels say, else `standard`; a disk as
+/// large as its image needs; each held to `most` (the box's limits)
+pub fn size(image: &Image, runs_on: &[String], standard: Size, most: Option<Size>) -> Size {
+    let mut size = standard;
+    for (cpu, n) in runs_on.iter().filter_map(|l| size_label(l)) {
+        if cpu {
+            size.cpu_millis = n * 1000;
+        } else {
+            size.memory_bytes = n << 30;
+        }
+    }
+    size.scratch_bytes = scratch_bytes(image, size.scratch_bytes);
+    if let Some(most) = most {
+        size.cpu_millis = size.cpu_millis.min(most.cpu_millis);
+        size.memory_bytes = size.memory_bytes.min(most.memory_bytes);
+        size.scratch_bytes = size.scratch_bytes.min(most.scratch_bytes);
+    }
+    size
+}
+
 /// The image a job's `runs-on` asks for: the first image answering every
 /// label (GitHub's rule: all labels must match one runner). `self-hosted`
 /// and the architecture labels match any image of that kind.
 pub fn pick<'a>(images: &'a [Image], runs_on: &[String]) -> Option<&'a Image> {
     let generic = ["self-hosted", "x64", "X64", "linux", "Linux"];
-    let wanted: Vec<&str> = runs_on.iter().map(String::as_str).filter(|l| !generic.contains(l)).collect();
+    let wanted: Vec<&str> = runs_on.iter().map(String::as_str).filter(|l| !generic.contains(l) && size_label(l).is_none()).collect();
     if wanted.is_empty() {
         return images.iter().find(|i| i.name == "nixos");
     }
@@ -124,6 +164,18 @@ mod tests {
         assert_eq!(pick(&all, &labels(&["windows"])).unwrap().name, "windows");
         assert_eq!(pick(&all, &labels(&["commonty"])).unwrap().name, "commonty");
         assert!(pick(&all, &labels(&["no-such"])).is_none());
+    }
+
+    #[test]
+    fn sizes_come_from_labels_within_the_owners_limits() {
+        let all = builtin();
+        let asked = labels(&["ubuntu-24.04", "cpu-8", "memory-32gb"]);
+        let image = pick(&all, &asked).unwrap();
+        let standard = Size { cpu_millis: 4000, memory_bytes: 16 << 30, scratch_bytes: 32 << 30 };
+        assert_eq!(size(image, &asked, standard, None), Size { cpu_millis: 8000, memory_bytes: 32 << 30, ..standard });
+        let most = Size { cpu_millis: 6000, memory_bytes: 8 << 30, scratch_bytes: 20 << 30 };
+        assert_eq!(size(image, &asked, standard, Some(most)), most);
+        assert_eq!(size(image, &labels(&["ubuntu-24.04", "cpu-0", "memory-9999gb"]), standard, None), standard);
     }
 
     #[test]

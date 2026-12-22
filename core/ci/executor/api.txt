@@ -198,6 +198,7 @@ crate::transport: #[derive(Serialize)] pub struct Part :: pub eof: bool
 crate::transport: #[derive(Serialize)] pub struct PublicJob
 crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub event: String
 crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub job_name: String
+crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub name: Option<String>
 crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub repository: Option<String>
 crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub revision: String
 crate::transport: #[derive(Serialize)] pub struct PublicJob :: pub workflow: String
