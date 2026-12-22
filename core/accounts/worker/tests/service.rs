@@ -3212,7 +3212,7 @@ mod content_rows {
         assert!(w.store.0.contains_key(&ns.storage_key().unwrap()));
     }
 
-    use commonty_accounts_worker::content::{sweep, sweep_due, RefsPost, Sweep, MOST_UNSAVED, SWEPT, UNSAVED, UNSAVED_FOR, UNSAVED_HELD};
+    use commonty_accounts_worker::content::{sweep, sweep_due, Due, RefsPost, Sweep, SWEEP_GRACE, MOST_UNSAVED, SWEPT, UNSAVED, UNSAVED_FOR, UNSAVED_HELD};
 
     fn reader_row(w: &World, ns: &Namespace) -> bool {
         w.store.0.contains_key(&ns.reader_key().unwrap())
@@ -3237,16 +3237,28 @@ mod content_rows {
         w.s.content.lazy = true;
     }
 
-    // glue.rs's sweep
-    fn swept(w: &mut World) -> Option<Sweep> {
-        if !w.s.content.look(w.now) || !sweep_due(w.store.0.get(SWEPT).map(String::as_str), w.now) {
+    // glue.rs's sweep, as the upload `version`
+    fn swept_as(w: &mut World, version: &str) -> Option<Sweep> {
+        if !w.s.content.look(w.now) {
             return None;
         }
+        match sweep_due(w.store.0.get(SWEPT).map(String::as_str), version, w.now) {
+            Due::No => return None,
+            Due::Later(value) => {
+                w.store.0.insert(SWEPT.into(), value);
+                return None;
+            }
+            Due::Now => {}
+        }
         let rows = w.store.0.iter().filter(|(k, _)| k.starts_with('~')).map(|(k, v)| (k.clone(), v.clone())).collect();
-        let (writes, done) = sweep(&rows, w.now);
+        let (writes, done) = sweep(&rows, version, w.now);
         w.s.content.swept(&writes);
         w.keep(&writes);
         Some(done)
+    }
+
+    fn swept(w: &mut World) -> Option<Sweep> {
+        swept_as(w, "one")
     }
 
     // One member, a new thing each time and nothing ever saved: at most
@@ -3294,6 +3306,35 @@ mod content_rows {
         assert_eq!(refs_rows(&w), held - 1);
     }
 
+    // A row the old Worker wrote a moment before the deploy, for a save still
+    // in flight, has no age: nobody's first save after the deploy loses it
+    #[test]
+    fn the_first_sweep_after_a_deploy_leaves_young_rows() {
+        let (mut w, rec) = shared();
+        let ns = space(&rec, 1);
+        assert_eq!(name_reader(&mut w, &ns, 1, 51).status, 200);
+        w.store.0.retain(|k, _| !k.starts_with(UNSAVED));
+        evicted(&mut w);
+        for _ in 0..3 {
+            assert_eq!(swept(&mut w), None);
+            assert!(reader_row(&w, &ns));
+            w.now += SWEEP_GRACE / 3 - 1;
+        }
+        assert_eq!(save(&mut w, &ns, 1, 51).status, 200);
+        assert!(!gate(&mut w, &ns)["reader"].is_null());
+        w.now += SWEEP_GRACE;
+        assert_eq!(swept(&mut w).unwrap().readers_removed, 0, "saved by now");
+        // rolled back and deployed again: the old code's rows are young again
+        let other = space(&rec, 2).reader_key().unwrap();
+        let row = w.store.0[&ns.reader_key().unwrap()].clone();
+        w.store.0.insert(other.clone(), row);
+        w.now += 2 * 86_400;
+        assert_eq!(swept_as(&mut w, "two"), None);
+        assert!(w.store.0.contains_key(&other));
+        w.now += SWEEP_GRACE;
+        assert_eq!(swept_as(&mut w, "two").unwrap().readers_removed, 1);
+    }
+
     #[test]
     fn rows_of_things_never_saved_run_out_and_saved_things_keep_theirs() {
         let (mut w, rec) = shared();
@@ -3307,13 +3348,16 @@ mod content_rows {
         let old = space(&rec, 9).reader_key().unwrap();
         let row = w.store.0[&saved.reader_key().unwrap()].clone();
         w.store.0.insert(old.clone(), row);
+        // the first content request after a deploy takes nothing away
+        assert_eq!(swept(&mut w), None);
+        w.now += SWEEP_GRACE;
         let done = swept(&mut w).unwrap();
         assert_eq!(done, Sweep { saved: 1, readers_removed: 1, refs_removed: 0, unsaved_kept: 2 });
         assert!(!w.store.0.contains_key(&old) && reader_row(&w, &unsaved));
         // once a day, and a cold object reads when it last did
         w.now += 3600;
         assert_eq!(swept(&mut w), None);
-        w.now += UNSAVED_FOR - 3600;
+        w.now += UNSAVED_FOR - 3600 - SWEEP_GRACE;
         evicted(&mut w);
         assert_eq!(name_reader(&mut w, &later, 1, 51).status, 200);
         let done = swept(&mut w).unwrap();

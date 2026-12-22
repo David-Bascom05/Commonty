@@ -29,7 +29,7 @@ pub const CACHE: usize = 256;
 // Reader and reference rows of things not saved yet, listed per account that
 // wrote them: what one member may cause, and what runs out (`sweep`)
 pub const UNSAVED: &str = "~cu:";
-// when the object last swept
+// when the next sweep is due, and the upload that said so: "<time> <version>"
 pub const SWEPT: &str = "~cs";
 /// The most rows of unsaved things one account holds. Saving a thing frees
 /// its place.
@@ -40,6 +40,10 @@ pub const UNSAVED_HELD: u64 = 3600;
 /// it names it again when it next opens the thing.
 pub const UNSAVED_FOR: u64 = 7 * 86_400;
 pub const SWEEP_EVERY: u64 = 86_400;
+/// A Worker that kept no lists wrote rows with no age, and a save in flight
+/// may have just named one. So an upload's first sweep waits this long:
+/// whatever it then finds in no list is at least that old.
+pub const SWEEP_GRACE: u64 = 3600;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -1091,8 +1095,20 @@ fn head_of(row: &str) -> String {
     format!("{STORED}{}", rest.split(':').take(3).collect::<Vec<_>>().join(":"))
 }
 
-pub fn sweep_due(last: Option<&str>, now: u64) -> bool {
-    last.and_then(|s| s.parse::<u64>().ok()).is_none_or(|at| now >= at.saturating_add(SWEEP_EVERY))
+/// What the object does about sweeping, from what SWEPT holds.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Due {
+    No,
+    /// Store this in SWEPT: a new upload's first sweep comes later.
+    Later(String),
+    Now,
+}
+
+pub fn sweep_due(stored: Option<&str>, version: &str, now: u64) -> Due {
+    match stored.and_then(|s| s.split_once(' ')).and_then(|(at, v)| Some((at.parse::<u64>().ok()?, v))) {
+        Some((at, v)) if v == version => if now >= at { Due::Now } else { Due::No },
+        _ => Due::Later(format!("{} {version}", now.saturating_add(SWEEP_GRACE))),
+    }
 }
 
 /// What a sweep did, in counts alone: for the object's log.
@@ -1109,7 +1125,7 @@ pub struct Sweep {
 /// `rows` holds every stored key under STORED, READERS, REFS and UNSAVED,
 /// with the values of the last (the others' are not looked at). A saved
 /// thing's rows are never touched.
-pub fn sweep(rows: &BTreeMap<String, String>, now: u64) -> (Writes, Sweep) {
+pub fn sweep(rows: &BTreeMap<String, String>, version: &str, now: u64) -> (Writes, Sweep) {
     let under = |prefix: &'static str| rows.range(prefix.to_string()..).take_while(move |(k, _)| k.starts_with(prefix));
     let saved = |row: &str| rows.contains_key(&head_of(row));
     let mut writes = Writes::default();
@@ -1136,7 +1152,7 @@ pub fn sweep(rows: &BTreeMap<String, String>, now: u64) -> (Writes, Sweep) {
             }
         }
     }
-    writes.put.insert(SWEPT.into(), now.to_string());
+    writes.put.insert(SWEPT.into(), format!("{} {version}", now.saturating_add(SWEEP_EVERY)));
     (writes, done)
 }
 

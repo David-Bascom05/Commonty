@@ -158,9 +158,12 @@ impl Users {
         if !self.service.borrow_mut().as_mut().is_some_and(|s| s.content.look(now)) {
             return Ok(());
         }
-        let last = self.state.storage().get::<String>(SWEPT).await?;
-        if !crate::content::sweep_due(last.as_deref(), now) {
-            return Ok(());
+        let version = self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default();
+        let stored = self.state.storage().get::<String>(SWEPT).await?;
+        match crate::content::sweep_due(stored.as_deref(), &version, now) {
+            crate::content::Due::No => return Ok(()),
+            crate::content::Due::Later(value) => return self.state.storage().put(SWEPT, value).await,
+            crate::content::Due::Now => {}
         }
         // every key, a page at a time: of the values only the lists' are kept
         let mut rows = std::collections::BTreeMap::new();
@@ -184,7 +187,7 @@ impl Users {
                 }
             }
         }
-        let (writes, done) = crate::content::sweep(&rows, now);
+        let (writes, done) = crate::content::sweep(&rows, &version, now);
         console_log!("content sweep: {done:?}");
         if let Some(s) = self.service.borrow_mut().as_mut() {
             s.content.swept(&writes);

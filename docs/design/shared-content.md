@@ -181,7 +181,9 @@ rules, reviewed as a whole on 2026-12-07:
    that the request is refused with the wait. A row goes 7 days after it was
    made if the thing still has no head (a writer names it again when it next
    opens the thing); a daily sweep removes these, and any such row no list
-   holds. A saved thing's rows are never removed by either.
+   holds. An upload's first sweep waits an hour, so a row with no list and no
+   age, named by the Worker before it, is at least that old when it goes. A
+   saved thing's rows are never removed by either.
 
 What could go wrong at the users Worker's own rows, and the test for each
 (`core/accounts/worker/tests/service.rs`, `content_rows`, and
@@ -193,6 +195,7 @@ What could go wrong at the users Worker's own rows, and the test for each
 | A request that cannot be served is told to try again for ever | `more_rows_than_fit_is_said_so_never_busy` |
 | One member or device stores rows without end for things never saved | `one_member_holds_only_so_many_rows_of_things_never_saved` |
 | Those rows stay for ever, or clearing them takes a saved thing's rows | `rows_of_things_never_saved_run_out_and_saved_things_keep_theirs` |
+| The first sweep takes the row a save in flight has just named | `the_first_sweep_after_a_deploy_leaves_young_rows` |
 | A client asks again at once | `the_asks_an_hour_refusal_says_how_long`, `a_full_mailbox_says_how_long_to_wait` |
 
 The object keeps 256 rows in memory between requests, the least lately asked
