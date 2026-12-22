@@ -295,7 +295,7 @@ impl World {
             }
         }
         let old = std::mem::replace(&mut self.people[i].replica, fresh);
-        let (safe, unsure) = old.unsent(count, self.people[i].replica.cells());
+        let (safe, unsure) = old.unsent(count, &self.people[i].replica);
         self.coverage.rejoins += 1;
         self.coverage.unsure += unsure.len() as u64;
         self.coverage.replayed += safe.len() as u64;

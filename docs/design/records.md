@@ -161,7 +161,8 @@ has itself seen no new batch from it, that device removes its log at what is
 held. Nothing is lost by a wrong clock doing this early: when the writer
 returns it joins with a new log, takes the current state, and writes again each
 unsent change whose cell nobody has changed since it saw it; the others are
-listed for the person to choose.
+listed for the person to choose. A change that creates a record now gone is
+written again only if it was made having seen everything forgotten since.
 
 ### Versions
 

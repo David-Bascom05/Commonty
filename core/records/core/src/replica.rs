@@ -138,11 +138,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     fn agreed(&self, base: &Base) -> bool {
         let version = base.checkpoint.access;
         let was_writer = |log: &LogId| self.access.since(log).is_some_and(|since| since <= version);
+        // a writer removed since may have agreed past where it was cut
         let said = |log: &LogId| {
-            base.acks.get(log).is_some_and(|a| {
-                a.n < self.access.upto(log)
-                    && self.seal.open(log, a.n, &a.sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && b.n == a.n && b.ack == base.id)
-            })
+            base.acks.get(log).is_some_and(|a| self.seal.open(log, a.n, &a.sealed).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == *log && b.n == a.n && b.ack == base.id))
         };
         self.access.open().filter(|log| was_writer(log)).all(said) && base.acks.keys().any(|log| was_writer(log) && said(log))
     }
@@ -492,14 +490,19 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Own writes that do not count, for a device that must join again with a
     /// new log: from batch `from` on, those that may be written again as they
     /// are (`safe`), and the rest, for the person to choose (`unsure`).
-    /// `now` is the store as the new log sees it.
+    /// `now` is the new log's store.
     ///
     /// Safe: nobody changed the cell since it was written over, and its record
     /// still exists, or these writes are what creates it. A record that is
-    /// gone may have been deleted and forgotten.
-    pub fn unsent(&self, from: u64, now: &Cells) -> (Vec<Op>, Vec<Op>) {
+    /// gone may have been deleted and forgotten: so these writes create it
+    /// only if they were made having seen all that has been forgotten since
+    /// (another device may have made the same id, and deleted it).
+    pub fn unsent(&self, from: u64, now: &Self) -> (Vec<Op>, Vec<Op>) {
+        let floor = &now.base.checkpoint.floor;
+        let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
+        let now = now.cells();
         let own = || self.held.range((self.log, from)..=(self.log, u64::MAX)).flat_map(|((_, n), v)| v.iter().map(move |h| (*n, h)));
-        let created: std::collections::BTreeSet<(&str, [u8; 16])> = own().flat_map(|(_, h)| &h.batch.ops).filter(|o| o.creates).map(|o| (o.table.as_str(), o.record)).collect();
+        let created: std::collections::BTreeSet<(&str, [u8; 16])> = own().filter(|(_, h)| seen_floor(&h.batch)).flat_map(|(_, h)| &h.batch.ops).filter(|o| o.creates).map(|o| (o.table.as_str(), o.record)).collect();
         let (mut safe, mut unsure) = (Vec::new(), Vec::new());
         for (n, h) in own() {
             // everything there now was seen when this was written

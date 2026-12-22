@@ -144,6 +144,15 @@ fn a_newcomer_takes_only_what_every_writer_agreed_to() {
     let mut newcomer = device([4; 16], &without_b);
     assert!(newcomer.start_from(&settled));
     assert_eq!(value(&newcomer, "f").as_deref(), Some("v"));
+    // found: every writer that agreed was removed since, cut below where it
+    // said so: the newcomer still reads what they settled
+    let mut both_lost = without_b.clone();
+    remove(&mut both_lost, &a, A);
+    remove(&mut both_lost, &a, C);
+    both_lost.admit([4; 16], Vec::new());
+    let mut newcomer = device([4; 16], &both_lost);
+    assert!(newcomer.start_from(&settled));
+    assert_eq!(value(&newcomer, "f").as_deref(), Some("v"));
 }
 
 #[test]
@@ -175,14 +184,37 @@ fn found_replay_does_not_bring_back_a_forgotten_record() {
     delete(&mut a);
     remove(&mut acc, &a, B);
     a.set_access(acc.clone());
-    b.set_access(acc);
-    let gone = commonty_records::Cells::default();
+    b.set_access(acc.clone());
+    let gone = device(C, &acc);
     let (safe, unsure) = b.unsent(0, &gone);
     assert_eq!(safe.iter().map(|o| o.record).collect::<Vec<_>>(), [[9; 16]]);
     assert_eq!(unsure.iter().map(|o| o.record).collect::<Vec<_>>(), [R]);
     // still there but deleted, unseen: for the person to choose
-    let (_, unsure) = b.unsent(0, a.cells());
+    let (_, unsure) = b.unsent(0, &a);
     assert!(unsure.iter().any(|o| o.record == R));
+}
+
+/// Found: two devices made the same record id apart (an import does); one
+/// deleted it and it was forgotten, then the other's creation was written again
+#[test]
+fn found_replay_of_a_creation_does_not_undo_a_forgotten_deletion() {
+    let mut acc = access(&[A, B, C]);
+    let (mut a, mut b, mut c) = (device(A, &acc), device(B, &acc), device(C, &acc));
+    put(&mut b, "g", "made offline");
+    put(&mut a, "f", "v");
+    delete(&mut a);
+    remove(&mut acc, &a, B);
+    for d in [&mut a, &mut b, &mut c] {
+        d.set_access(acc.clone());
+    }
+    exchange(&mut a, &mut c);
+    settle(&mut a, &mut c);
+    exchange(&mut a, &mut c);
+    settle(&mut c, &mut a);
+    assert!(a.cells().map.is_empty(), "not forgotten");
+    let (safe, unsure) = b.unsent(0, &a);
+    assert!(safe.is_empty(), "{safe:?}");
+    assert_eq!(unsure.len(), 1);
 }
 
 /// Found: a log admitted while the boxes were empty wrote before it could
