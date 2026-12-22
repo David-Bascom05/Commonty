@@ -19,7 +19,7 @@ srv.listen(0, async () => {
         if (a.do==='read') return { title: pagesData.tree.find(n=>n.id===a.page).title, blocks: blocks[a.page] };
         if (a.do==='prefs_read') return { resume:true };
         if (a.do==='search') return { hits: [{ id:'a', title:'Welcome', section:'private', snippet:'…hello…' }] };
-        if (a.do==='db_read') return { title:'Costs', icon:'', columns:[{id:'name',name:'Name',type:'text'},{id:'c1',name:'Cost',type:'number'},{id:'c2',name:'Double',type:'formula'},{id:'s',name:'Status',type:'select',options:['todo','done']}], groups: a.group ? [{key:'todo',rows:['r1']},{key:'done',rows:['r2']}] : [], rows:[{id:'r1',cells:{name:'Tiles',c1:300,c2:600}},{id:'r2',cells:{name:'Paint',c1:40,c2:80}}] };
+        if (a.do==='db_read') return { title:'Costs', icon:'', columns:[{id:'name',name:'Name',type:'text'},{id:'dt',name:'Due',type:'date'},{id:'c1',name:'Cost',type:'number'},{id:'c2',name:'Double',type:'formula'},{id:'s',name:'Status',type:'select',options:['todo','done']}], groups: a.group ? [{key:'todo',rows:['r1']},{key:'done',rows:['r2']}] : [], rows:[{id:'r1',cells:{name:'Tiles',c1:300,c2:600,dt:{date:Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),5)}}},{id:'r2',cells:{name:'Paint',c1:40,c2:80}}] };
         if (a.do==='comment_list') return { threads: [{ id:'t1', block:null, resolved:false, replies:[{ device:'abcd', at: 1700000000000, text:'Looks good', mine:false }] }] };
         if (a.do==='export') return { name:'Welcome.md', text:'# Welcome\n' };
         return {}; }
@@ -42,13 +42,18 @@ srv.listen(0, async () => {
   await pg.click('.phit'); await pg.waitForSelector('.pbody');
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'd' }); }); await pg.waitForSelector('.dbtable');
   if ((await pg.locator('.dbtable tbody tr').count()) !== 2) { console.log('FAIL db rows'); process.exitCode = 1; }
-  await pg.locator('.dbtable tbody tr').first().locator('input').nth(1).fill('350'); await pg.locator('.dbtable tbody tr').first().locator('input').nth(1).blur();
+  await pg.locator('.dbtable tbody tr').first().locator('input[aria-label="Cost"]').fill('350'); await pg.locator('.dbtable tbody tr').first().locator('input[aria-label="Cost"]').blur();
   await pg.waitForTimeout(100);
   if (!(await pg.evaluate(() => window.__sent.some((a) => a.do === 'db_edit' && a.edits[0].do === 'set_cell' && a.edits[0].value === 350)))) { console.log('FAIL db cell edit'); process.exitCode = 1; }
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages-db.png' });
   await pg.click('text=Board'); await pg.waitForSelector('.lane');
   if ((await pg.locator('.lane').count()) !== 3 || (await pg.locator('.card-b').count()) !== 2) { console.log('FAIL board', await pg.locator('.lane').count()); process.exitCode = 1; }
   await pg.screenshot({ path: (process.argv[2] || '.') + '/pages-board.png' });
+  await pg.click('.dbmodes >> text=List'); await pg.waitForSelector('.dbrow');
+  await pg.click('.dbmodes >> text=Gallery'); await pg.waitForSelector('.gcard');
+  await pg.click('.dbmodes >> text=Calendar'); await pg.waitForSelector('.calgrid');
+  if (!(await pg.locator('.calrow:has-text("Tiles")').count())) { console.log('FAIL calendar'); process.exitCode = 1; }
+  await pg.screenshot({ path: (process.argv[2] || '.') + '/pages-calendar.png' });
   await pg.evaluate(async () => { const m = await import('./app.js'); m.go('pages', { page: 'a' }); }); await pg.waitForSelector('.blk');
   await pg.click('text=Comments'); await pg.waitForSelector('.cthread');
   if (!(await pg.locator('.cthread:has-text("Looks good")').count())) { console.log('FAIL comments'); process.exitCode = 1; }

@@ -106,12 +106,16 @@ async function databaseView(page, spaces) {
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: async () => { await dbEdit(page, [{ do: "delete_row", row: r.id }]); draw(); } }, icon("trash", 14)))));
     const selects = d.columns.filter((c) => c.type === "select");
     if (state.mode === "board" && !state.group) { state.group = selects[0]?.id; if (state.group) return draw(); state.mode = "table"; }
-    const board = state.mode === "board" ? boardView(page, d, state, draw) : null;
+    const board = state.mode === "board" ? boardView(page, d, state, draw)
+      : state.mode === "list" ? listView(page, d, draw)
+        : state.mode === "gallery" ? galleryView(page, d, draw)
+          : state.mode === "calendar" ? calendarView(page, d, state, draw) : null;
     holder.replaceChildren(
       el("div", { className: "dbbar" },
         el("span", { className: "dbmodes", role: "group", ariaLabel: "View" },
-          ...[["table", "Table"], ["board", "Board"]].map(([m, t]) => el("button", { type: "button", className: "plain-btn", ariaPressed: String(state.mode === m),
-            title: m === "board" && !selects.length ? "Add a Select column to group a board by" : t, disabled: m === "board" && !selects.length,
+          ...[["table", "Table"], ["board", "Board"], ["list", "List"], ["gallery", "Gallery"], ["calendar", "Calendar"]].map(([m, t]) => el("button", { type: "button", className: "plain-btn", ariaPressed: String(state.mode === m),
+            title: m === "board" && !selects.length ? "Add a Select column to group a board by" : m === "calendar" && !d.columns.some((c) => c.type === "date") ? "Add a Date column to place rows on a calendar" : t,
+            disabled: (m === "board" && !selects.length) || (m === "calendar" && !d.columns.some((c) => c.type === "date")),
             onclick: () => { state.mode = m; draw(); } }, t))),
         el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows", value: state.find,
           oninput: (e) => { state.find = e.target.value; clearTimeout(state.t); state.t = setTimeout(draw, 200); } }),
@@ -128,6 +132,57 @@ async function databaseView(page, spaces) {
   return el("article", { className: "pbody wide" }, el("div", { className: "crumbs" }, el("span", { text: where }),
     el("span", { className: "crumb-acts" }, el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
   iconPicker(page, d.icon ?? ""), title, holder);
+}
+
+const openRow = (page, d, r, redraw) => {
+  const body = el("div", { className: "dbform" }, ...d.columns.map((c) => el("label", { className: "rowfield" }, el("span", { text: c.name }), cellInput(page, c, r, {}))));
+  const p = popup({ title: r.cells.name || "Untitled", body, onclose: redraw });
+  return p;
+};
+
+// the list: one line a row, its Name and its other cells beside it
+function listView(page, d, redraw) {
+  const rest = d.columns.filter((c) => c.id !== "name");
+  const show = (c, v) => (v == null || v === "" ? "" : c.type === "checkbox" ? (v ? "✓" : "") : c.type === "date" ? dayOf(v) : String(v));
+  return el("div", { className: "dblist" }, ...d.rows.map((r) => el("button", { type: "button", className: "dbrow", onclick: () => openRow(page, d, r, redraw) },
+    el("b", { text: r.cells.name || "Untitled" }), el("span", { className: "rest", text: rest.map((c) => show(c, r.cells[c.id])).filter(Boolean).join(" · ") }))));
+}
+
+// the gallery: a card a row, its first few cells on it
+function galleryView(page, d, redraw) {
+  const rest = d.columns.filter((c) => c.id !== "name").slice(0, 3);
+  return el("div", { className: "gallery" }, ...d.rows.map((r) => el("button", { type: "button", className: "gcard", onclick: () => openRow(page, d, r, redraw) },
+    el("b", { text: r.cells.name || "Untitled" }),
+    ...rest.map((c) => el("span", { className: "gline" }, el("i", { text: c.name }), c.type === "date" ? dayOf(r.cells[c.id]) : String(r.cells[c.id] ?? ""))))));
+}
+
+// the calendar: a month, each row on the day of its Date column
+function calendarView(page, d, state, redraw) {
+  const col = d.columns.find((c) => c.id === state.dateCol && c.type === "date") ?? d.columns.find((c) => c.type === "date");
+  state.dateCol = col.id;
+  state.month ??= new Date().toISOString().slice(0, 7);
+  const [yr, mo] = state.month.split("-").map(Number);
+  const first = new Date(Date.UTC(yr, mo - 1, 1));
+  const days = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
+  const lead = (first.getUTCDay() + 6) % 7;
+  const step = (n) => { const x = new Date(Date.UTC(yr, mo - 1 + n, 1)); state.month = x.toISOString().slice(0, 7); redraw(); };
+  const on = (day) => d.rows.filter((r) => dayOf(r.cells[col.id]) === `${state.month}-${String(day).padStart(2, "0")}`);
+  const cells = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
+  return el("div", { className: "cal" },
+    el("div", { className: "calbar" },
+      el("button", { type: "button", className: "plain-btn", ariaLabel: "Previous month", onclick: () => step(-1) }, "‹"),
+      el("b", { text: first.toLocaleString(undefined, { month: "long", year: "numeric", timeZone: "UTC" }) }),
+      el("button", { type: "button", className: "plain-btn", ariaLabel: "Next month", onclick: () => step(1) }, "›")),
+    el("div", { className: "calgrid" },
+      ...["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((n) => el("div", { className: "calh", text: n })),
+      ...cells.map((day) => day === null ? el("div", { className: "calday blank" }) : el("div", { className: "calday" },
+        el("button", { type: "button", className: "calnum", ariaLabel: `Add a row on day ${day}`, text: String(day),
+          onclick: async () => {
+            const id = newId();
+            await dbEdit(page, [{ do: "add_row", row: id }, { do: "set_cell", row: id, prop: col.id, value: { date: Date.UTC(yr, mo - 1, day) } }]);
+            redraw();
+          } }),
+        ...on(day).map((r) => el("button", { type: "button", className: "calrow", text: r.cells.name || "Untitled", onclick: () => openRow(page, d, r, redraw) }))))));
 }
 
 // the board: a column for each value of the Select column, a card for each row; a card moves by its own menu
