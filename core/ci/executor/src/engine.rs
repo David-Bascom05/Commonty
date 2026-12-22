@@ -412,6 +412,8 @@ pub fn run(
     let mut document: yaml_serde::Value = yaml_serde::from_slice(&bytes).map_err(|e| e.to_string())?;
     // the owner's action lock: each `uses:` to its pinned commit, and git
     // sending GitHub's addresses to the Commonty copies (actions.rs)
+    // GitHub's emulator action is the image's own emulator, so never fetched
+    commonty_ci_workflow::images::emulator_steps(&mut document, &input.job_name)?;
     if let Some(lock) = &input.actions {
         let redirects = commonty_ci_workflow::actions::rewrite(&mut document, lock)?;
         write_git_config(workspace, &redirects)?;

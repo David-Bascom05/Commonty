@@ -331,6 +331,9 @@ pub fn dispatch(d: &Dispatch, files: &[(String, Vec<u8>)], event: &Event, queue:
         }
         for spec in &mut jobs {
             spec.kvm = commonty_ci_workflow::images::needs_kvm(bytes, &spec.job_name);
+            if commonty_ci_workflow::images::uses_emulator(bytes, &spec.job_name) {
+                (spec.image, spec.kvm) = (Some("android".into()), true);
+            }
         }
         // a stranger's jobs are only listed until approved: the approval
         // dispatches them again, as a run

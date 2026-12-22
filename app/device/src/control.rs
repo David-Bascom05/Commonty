@@ -929,7 +929,12 @@ impl Device {
         let images = commonty_ci_workflow::images::builtin();
         for spec in waiting {
             // the image asked for on any free box, before one standing in
-            let Some((image, a, offer)) = commonty_ci_workflow::images::candidates(&images, &spec.runs_on).into_iter().find_map(|image| {
+            let mut wanted = commonty_ci_workflow::images::candidates(&images, &spec.runs_on);
+            // an image the steps chose, not the labels (the emulator's)
+            if !wanted.iter().any(|i| Some(&i.name) == spec.image.as_ref()) {
+                wanted = images.iter().filter(|i| Some(&i.name) == spec.image.as_ref()).collect();
+            }
+            let Some((image, a, offer)) = wanted.into_iter().find_map(|image| {
                 let (a, offer) = free.iter().find(|(a, o)| !busy.contains(&a.box_key) && o.named.contains_key(&image.name))?;
                 Some((image, a, offer))
             }) else { continue };

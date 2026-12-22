@@ -341,13 +341,16 @@ crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub os: Os
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub owner_only: bool
 crate::images: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Image :: pub scratch_gib: u64
+crate::images: pub const EMULATOR_ACTION: &str
 crate::images: pub fn allowed(image: &Image, job_owner_is_box_owner: bool, member_licensed: bool, box_licensed: bool, windows_busy: bool) -> bool
 crate::images: pub fn builtin() -> Vec<Image>
 crate::images: pub fn candidates<'a>(images: &'a[Image], runs_on: &[String]) -> Vec<&'a Image>
+crate::images: pub fn emulator_steps(document: &mut yaml_serde::Value, job: &str) -> Result<(), String>
 crate::images: pub fn needs_kvm(source: &[u8], job: &str) -> bool
 crate::images: pub fn pick<'a>(images: &'a[Image], runs_on: &[String]) -> Option<&'a Image>
 crate::images: pub fn scratch_bytes(image: &Image, default: u64) -> u64
 crate::images: pub fn size(image: &Image, runs_on: &[String], standard: Size, most: Option<Size>) -> Size
+crate::images: pub fn uses_emulator(source: &[u8], job: &str) -> bool
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Nixos
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)] pub enum Os :: Ubuntu

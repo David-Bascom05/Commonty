@@ -460,6 +460,16 @@ largest surface nesting opens: it gets no virtualization
 owner's switch). The owner's own workflow can, as their own code on their
 own box.
 
+## Android emulator jobs
+
+A job whose step uses `reactivecircus/android-emulator-runner` runs on the
+`android` image on the owner's own box (it needs nested KVM), and that step
+is replaced by one that boots the image's own emulator, runs each line of
+`script` as the action does, and stops it. The action is not fetched, and its
+other inputs (`api-level` among them) are ignored: the image has one system.
+This repository's workflows do not use the action; not run on an emulator
+yet (needs a box).
+
 ## Secrets
 
 - Secrets per repository and per environment, as GitHub has. Environments

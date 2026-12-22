@@ -61,7 +61,7 @@ pub fn builtin() -> Vec<Image> {
         i("ubuntu-slim", Os::Linux, &["ubuntu-slim"], "core/ci/images/ubuntu.nix", 0, false, false, false),
         // GitHub's own ubuntu-24.04 build (core/ci/images/ubuntu-full)
         i("ubuntu-full", Os::Linux, &["ubuntu-latest", "ubuntu-24.04", "ubuntu-full"], "core/ci/images/ubuntu-full", 0, false, false, false),
-        i("android-emulator", Os::Android, &["android", "android-emulator"], "core/ci/images/android.nix", 0, false, false, false),
+        i("android", Os::Android, &["android", "android-emulator"], "core/ci/images/android.nix", 0, false, false, false),
         i("android-device", Os::Android, &["android-device", "phone"], "", 0, false, true, false),
         // Windows writes more of its own (page file, updates' caches) than a
         // Linux guest; what Commonty's own Windows jobs use is
@@ -133,6 +133,42 @@ pub fn pick<'a>(images: &'a [Image], runs_on: &[String]) -> Option<&'a Image> {
         return images.iter().find(|i| i.name == "nixos");
     }
     images.iter().find(|i| wanted.iter().all(|w| i.labels.iter().any(|l| l == w)))
+}
+
+/// GitHub's usual emulator action, by any reference
+pub const EMULATOR_ACTION: &str = "reactivecircus/android-emulator-runner@";
+
+/// Whether the job asks for an Android emulator by GitHub's action: it runs on
+/// the emulator image, the action replaced (`emulator_steps`)
+pub fn uses_emulator(source: &[u8], job: &str) -> bool {
+    let Ok(document) = yaml_serde::from_slice::<yaml_serde::Value>(source) else { return false };
+    let steps = document.get("jobs").and_then(|j| j.get(job)).and_then(|j| j.get("steps")).and_then(yaml_serde::Value::as_sequence);
+    steps.is_some_and(|s| s.iter().any(|s| s.get("uses").and_then(yaml_serde::Value::as_str).is_some_and(|u| u.starts_with(EMULATOR_ACTION))))
+}
+
+/// The action's step as the emulator image runs it: the image's own SDK and
+/// system image (one API level, whatever `api-level` asks), an emulator booted,
+/// each line of `script` run as the action runs them, the emulator stopped
+pub fn emulator_steps(document: &mut yaml_serde::Value, job: &str) -> Result<(), String> {
+    let Some(steps) = document.get_mut("jobs").and_then(|j| j.get_mut(job)).and_then(|j| j.get_mut("steps")).and_then(yaml_serde::Value::as_sequence_mut) else {
+        return Ok(());
+    };
+    for step in steps {
+        if !step.get("uses").and_then(yaml_serde::Value::as_str).is_some_and(|u| u.starts_with(EMULATOR_ACTION)) {
+            continue;
+        }
+        let script = step.get("with").and_then(|w| w.get("script")).and_then(yaml_serde::Value::as_str).ok_or("the emulator step has no script")?.to_string();
+        let map = step.as_mapping_mut().ok_or("a step is a mapping")?;
+        let key = |k: &str| yaml_serde::Value::String(k.into());
+        map.remove(key("uses"));
+        map.remove(key("with"));
+        let mut env = map.get(key("env")).and_then(yaml_serde::Value::as_mapping).cloned().unwrap_or_default();
+        env.insert(key("COMMONTY_EMULATOR_SCRIPT"), yaml_serde::Value::String(script));
+        map.insert(key("env"), yaml_serde::Value::Mapping(env));
+        map.insert(key("shell"), key("bash"));
+        map.insert(key("run"), key(include_str!("emulator.sh")));
+    }
+    Ok(())
 }
 
 /// The images a job may run on, the asked one first. `ubuntu-24.04` and
@@ -212,6 +248,19 @@ mod tests {
         assert_eq!(names(&["ubuntu-full"]), ["ubuntu-full"]);
         assert_eq!(names(&["windows-latest"]), ["windows-lean"]);
         assert!(names(&["no-such"]).is_empty());
+    }
+
+    #[test]
+    fn githubs_emulator_action_runs_on_the_emulator_image() {
+        let yaml = "jobs: {t: {steps: [{uses: 'reactivecircus/android-emulator-runner@v2', env: {A: '1'}, with: {api-level: 30, script: './gradlew test'}}]}, u: {steps: [{run: x}]}}";
+        assert!(uses_emulator(yaml.as_bytes(), "t") && !uses_emulator(yaml.as_bytes(), "u"));
+        let mut d: yaml_serde::Value = yaml_serde::from_str(yaml).unwrap();
+        emulator_steps(&mut d, "t").unwrap();
+        let step = &d["jobs"]["t"]["steps"][0];
+        assert!(step.get("uses").is_none() && step.get("with").is_none());
+        assert_eq!(step["env"]["A"].as_str(), Some("1"));
+        assert_eq!(step["env"]["COMMONTY_EMULATOR_SCRIPT"].as_str(), Some("./gradlew test"));
+        assert!(step["run"].as_str().unwrap().contains("sys.boot_completed"));
     }
 
     #[test]
