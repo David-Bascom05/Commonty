@@ -83,6 +83,10 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - name: Cargo.nix is current
         run: nix build -L --no-link .#checks.x86_64-linux.cargo-nix
+      # no box binary built with a feature for tests (tests/default.nix);
+      # evaluation only, from the same manifests
+      - name: No test features in a box binary
+        run: nix build -L --no-link .#checks.x86_64-linux.shipped-features
 
   boxes:
     needs: changes
