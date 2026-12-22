@@ -1,0 +1,188 @@
+diff --git a/conversion/qwen3tts.py b/conversion/qwen3tts.py
+index 1ea1469..159ee53 100644
+--- a/conversion/qwen3tts.py
++++ b/conversion/qwen3tts.py
+@@ -223,27 +223,30 @@ class Qwen3TTSSpeakerEncoderModel(MmprojModel):
+         if "speaker_encoder_config" in hparams:
+             hparams["speaker_encoder_config"]["n_layers"] = 4
+         super().__init__(dir_model, *args, hparams=hparams, **kwargs)
++        self.has_audio_encoder = "speaker_encoder_config" in self.global_config
+         self._wav_config_cache = None
+ 
+     def get_audio_config(self) -> dict[str, Any] | None:
+-        return self.global_config.get("speaker_encoder_config")
++        # none for CustomVoice: an empty one still lets its generator be converted
++        return self.global_config.get("speaker_encoder_config", {"n_layers": 4})
+ 
+     def set_gguf_parameters(self):
+         self.gguf_writer.add_file_type(self.ftype)
+-        self.gguf_writer.add_clip_has_audio_encoder(True)
+-        self.gguf_writer.add_clip_audio_projector_type(gguf.VisionProjectorType.QWEN3TTS_SPKENC)
+-
+-        # handle speaker encoder config
+-        self.gguf_writer.add_audio_projection_dim(self.n_embd_text)
+-        # mel_spectrogram() front-end: sr=24000, n_fft=1024, hop=256, n_mels=128, fmin=0, fmax=12000 (=sr/2, the mtmd default)
+-        self.gguf_writer.add_audio_num_mel_bins(128)
+-        # 3 SE-Res2Net stages; the stem conv, mfa, asp and fc are not counted here
+-        self.gguf_writer.add_audio_block_count(3)
+-        # ECAPA-TDNN has no attention/FFN, these are dummy to allow mtmd to load it
+-        self.gguf_writer.add_audio_embedding_length(1536)
+-        self.gguf_writer.add_audio_head_count(1)
+-        self.gguf_writer.add_audio_feed_forward_length(1536)
+-        self.gguf_writer.add_audio_attention_layernorm_eps(1e-5)
++        if self.has_audio_encoder:
++            self.gguf_writer.add_clip_has_audio_encoder(True)
++            self.gguf_writer.add_clip_audio_projector_type(gguf.VisionProjectorType.QWEN3TTS_SPKENC)
++
++            # handle speaker encoder config
++            self.gguf_writer.add_audio_projection_dim(self.n_embd_text)
++            # mel_spectrogram() front-end: sr=24000, n_fft=1024, hop=256, n_mels=128, fmin=0, fmax=12000 (=sr/2, the mtmd default)
++            self.gguf_writer.add_audio_num_mel_bins(128)
++            # 3 SE-Res2Net stages; the stem conv, mfa, asp and fc are not counted here
++            self.gguf_writer.add_audio_block_count(3)
++            # ECAPA-TDNN has no attention/FFN, these are dummy to allow mtmd to load it
++            self.gguf_writer.add_audio_embedding_length(1536)
++            self.gguf_writer.add_audio_head_count(1)
++            self.gguf_writer.add_audio_feed_forward_length(1536)
++            self.gguf_writer.add_audio_attention_layernorm_eps(1e-5)
+ 
+         # handle code predictor config
+         self.gguf_writer.add_clip_has_gen_audio_encoder(True)
+@@ -268,6 +271,9 @@ class Qwen3TTSSpeakerEncoderModel(MmprojModel):
+         return self._wav_config_cache
+ 
+     def tensor_force_quant(self, name, new_name, bid, n_dims):
++        # voices are read on the host
++        if new_name.startswith("voice."):
++            return gguf.GGMLQuantizationType.F32
+         # conv1d/conv1d_dw kernels must be F16, ggml_conv_1d(_dw) has no BF16 path
+         if new_name.endswith(".weight") and (
+             new_name in ("a.gen.wav.pre_conv.weight", "a.gen.wav.dac.entry.weight", "a.gen.wav.dac.post_conv.weight")
+@@ -306,6 +312,10 @@ class Qwen3TTSSpeakerEncoderModel(MmprojModel):
+         return super().filter_tensors((name, gen))
+ 
+     def modify_tensors(self, data_torch: Tensor, name: str, bid: int | None) -> Iterable[tuple[str, Tensor]]:
++        if name.startswith("voice."):
++            yield (name, data_torch)
++            return
++
+         # code2wav and reference encoder tensors are already named by generate_extra_tensors(), pass them through
+         if name.startswith(("a.gen.wav.", "a.gen.enc.", "a.seanet.", "a.downsample.")):
+             yield (name, data_torch)
+@@ -365,9 +375,27 @@ class Qwen3TTSSpeakerEncoderModel(MmprojModel):
+     def generate_extra_tensors(self) -> Iterable[tuple[str, Tensor]]:
+         yield from self._generate_code2wav_tensors()
+         yield from self._generate_ref_encoder_tensors()
++        yield from self._generate_voice_tensors()
++
++    # a CustomVoice speaker is one row of the codec embedding, put where a cloned voice's row goes
++    def _generate_voice_tensors(self) -> Iterable[tuple[str, Tensor]]:
++        speakers = self.global_config["talker_config"].get("spk_id") or {}
++        if not speakers:
++            return
++
++        from safetensors import safe_open
++
++        with safe_open(self.dir_model / "model.safetensors", framework="pt") as f:
++            table = f.get_tensor("talker.model.codec_embedding.weight")
++        for name, row in speakers.items():
++            yield (f"voice.{name}", table[row:row + 1].clone().float())
+ 
+     # mimi encoder of the speech tokenizer: reference clip -> codes, for voice cloning with a transcript (ICL)
+     def _generate_ref_encoder_tensors(self) -> Iterable[tuple[str, Tensor]]:
++        # only a model that clones has a use for it
++        if not self.has_audio_encoder:
++            return
++
+         from safetensors.torch import load_file
+ 
+         state_dict = load_file(self.dir_model / "speech_tokenizer" / "model.safetensors")
+diff --git a/tools/mtmd/models/qwen3tts-gen.cpp b/tools/mtmd/models/qwen3tts-gen.cpp
+index 8cee944..c1df607 100644
+--- a/tools/mtmd/models/qwen3tts-gen.cpp
++++ b/tools/mtmd/models/qwen3tts-gen.cpp
+@@ -819,7 +819,11 @@ ggml_cgraph * mtmd_graph_qwen3tts_gen::build() {
+     cb(out_embd, "gen_audio_out", -1);
+ 
+     // ---- MTMD_SUBCTX_GEN_PROCESS_GEN_WAV: 16 RVQ codes -> raw PCM ----
+-    const int n_frames = hparams.wav_tfm_swa; // frames per batch, == the attention window
++    // frames per batch: exactly those given, at most the attention window. The decoder is causal and
++    // carries its state, so a short batch gives the same sound as a long one, with no padding in the state
++    const int n_frames = gen_process == MTMD_SUBCTX_GEN_PROCESS_GEN_WAV
++                       ? (int) std::min<int64_t>(img.nx(), hparams.wav_tfm_swa)
++                       : hparams.wav_tfm_swa;
+ 
+     ggml_tensor * inp_codes = ggml_new_tensor_2d(ctx0, GGML_TYPE_I32, n_frames, n_codes);
+     ggml_set_name(inp_codes, "inp_codes");
+diff --git a/tools/mtmd/mtmd-model.cpp b/tools/mtmd/mtmd-model.cpp
+index 97dc475..e90e048 100644
+--- a/tools/mtmd/mtmd-model.cpp
++++ b/tools/mtmd/mtmd-model.cpp
+@@ -2932,6 +2932,24 @@ struct mtmd_model_loader {
+                     // code2wav: RVQ codes -> raw PCM, lives in the same ctx as code_predictor
+                     load_code2wav(true);
+ 
++                    // voice.<name>: a CustomVoice speaker's row
++                    for (int64_t i = 0; i < gguf_get_n_tensors(ctx_gguf.get()); ++i) {
++                        const char * name = gguf_get_tensor_name(ctx_gguf.get(), i);
++                        if (strncmp(name, "voice.", 6) != 0) {
++                            continue;
++                        }
++                        const ggml_tensor * t = ggml_get_tensor(ctx_meta.get(), name);
++                        if (t->type != GGML_TYPE_F32 || ggml_n_dims(t) > 2 || t->ne[0] != model.gen_code_out_embd_w->ne[0]) {
++                            throw std::runtime_error(mtmd_format("%s: invalid voice tensor %s\n", __func__, name));
++                        }
++                        auto & embd = model.gen_voices[name + 6].rows;
++                        embd.resize(ggml_nelements(t));
++                        fin.seekg(tensor_offset.at(name), std::ios::beg);
++                        if (!fin.read(reinterpret_cast<char *>(embd.data()), ggml_nbytes(t))) {
++                            throw std::runtime_error(mtmd_format("%s: failed to read %s\n", __func__, name));
++                        }
++                    }
++
+                     // reference encoder, absent from files converted before it was added
+                     model.ref_quant_rest_cb = get_tensor(mtmd_format(TN_A_GEN_ENC_QUANT_REST_CB, "weight"), false);
+                     if (model.ref_quant_rest_cb) {
+diff --git a/tools/mtmd/mtmd-subcontext.cpp b/tools/mtmd/mtmd-subcontext.cpp
+index 078f154..17432ab 100644
+--- a/tools/mtmd/mtmd-subcontext.cpp
++++ b/tools/mtmd/mtmd-subcontext.cpp
+@@ -2064,9 +2064,10 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
+ 
+                     // frame-major input to group-major, rear-padded with code 0 up to one window
+                     const int64_t n_codes  = model.gen_code_head_w->ne[2] + 1;
+-                    const int64_t n_frames_w = hparams.wav_tfm_swa;
+                     const int64_t n_frames   = (int64_t) params->codes->size() / n_codes;
+-                    GGML_ASSERT(n_frames > 0 && n_frames <= n_frames_w);
++                    GGML_ASSERT(n_frames > 0 && n_frames <= hparams.wav_tfm_swa);
++                    // the graph was built for exactly these frames, see mtmd_graph_qwen3tts_gen::build()
++                    const int64_t n_frames_w = n_frames;
+ 
+                     // codes are used as ggml_get_rows indices, so check them against the codebook vocab
+                     const int64_t vocab_first = model.c2w.quant_first_cb_w->ne[1];
+@@ -2950,7 +2951,7 @@ bool mtmd_subcontext::encode(mtmd_subctx_encode_params * params) {
+ 
+         // drop the tail audio that comes from the code-0 rear padding, drama3, fish_s2, yue2 and minimax_music3 have no padding
+         if (model.proj_type != PROJECTOR_TYPE_DRAMA3_GEN && model.proj_type != PROJECTOR_TYPE_FISH_S2_GEN && model.proj_type != PROJECTOR_TYPE_YUE2_GEN &&
+-                model.proj_type != PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN) {
++                model.proj_type != PROJECTOR_TYPE_MINIMAX_MUSIC3_GEN && model.proj_type != PROJECTOR_TYPE_QWEN3TTS_GEN) {
+             const int64_t n_codes    = params->codes ? model.gen_code_head_w->ne[2] + 1 : 0;
+             const int64_t n_frames_w = hparams.wav_tfm_swa;
+             const int64_t n_frames   = params->codes ? (int64_t) params->codes->size() / n_codes : n_frames_w;
+diff --git a/tools/mtmd/mtmd.cpp b/tools/mtmd/mtmd.cpp
+index fdac762..4edbb7c 100644
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -4500,6 +4500,12 @@ static int32_t mtmd_gen_audio_process_impl(mtmd_context * ctx, mtmd_gen_state *
+         n_frames = in_codes.size() / n_codes;
+     }
+ 
++    // qwen3tts builds its graph for the frames given, so the batch says how many
++    if (n_frames > 0) {
++        batch.entries[0].set_size({(int) std::min<size_t>(n_frames, (size_t) sctx->model.hparams.wav_tfm_swa), 1}, false, true);
++        batch.entries[0].cpy_buf(std::vector<float>(batch.entries[0].nx(), 0.0f));
++    }
++
+     params.codes = has_codes ? &in_codes : nullptr;
+     params.feats = has_feats ? &in_feats : nullptr;
+     if (!sctx->encode(&params)) {

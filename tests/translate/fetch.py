@@ -7,7 +7,7 @@ Test set: Google FLEURS (CC-BY-4.0), dev split, en_us and cmn_hans_cn. The
 two share sentence ids, so each pair is a source recording with a human
 reference in the other language. Nothing from it is committed.
 
-    python3 tests/translate/fetch.py <folder> [--sentences 40] [--models mt,asr]
+    python3 tests/translate/fetch.py <folder> [--sentences 40] [--models mt,asr,tts,tts-own]
 """
 
 import argparse
@@ -26,12 +26,20 @@ from pathlib import Path
 HF = "https://huggingface.co"
 FLEURS = ("datasets/google/fleurs", "70bb2e84b976b7e960aa89f1c648e09c59f894dd")
 LANGS = {"en": "en_us", "zh": "cmn_hans_cn"}
+# The voices' weights, converted to GGUF by tests/translate/convert_tts.sh
+TTS_FILES = ["config.json", "generation_config.json", "merges.txt", "model.safetensors", "preprocessor_config.json",
+             "tokenizer_config.json", "vocab.json", "speech_tokenizer/config.json",
+             "speech_tokenizer/model.safetensors", "speech_tokenizer/preprocessor_config.json"]
 # group: (repository, commit, files). Licences: all Apache-2.0.
 MODELS = {
     "mt": ("tencent/Hy-MT2-1.8B-GGUF", "6c541cd9ceb0f6ae60efb2c29fb597a498203db1",
            ["Hy-MT2-1.8B-Q4_K_M.gguf"]),
     "asr": ("ggml-org/Qwen3-ASR-0.6B-GGUF", "b98bf4381df3b400b929dcaff0dc83b6dafe221b",
             ["Qwen3-ASR-0.6B-Q8_0.gguf", "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"]),
+    # the stock voices
+    "tts": ("Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", "85e237c12c027371202489a0ec509ded67b5e4b5", TTS_FILES),
+    # the member's own voice, only if they turn it on
+    "tts-own": ("Qwen/Qwen3-TTS-12Hz-0.6B-Base", "5d83992436eae1d760afd27aff78a71d676296fc", TTS_FILES),
 }
 
 
@@ -41,7 +49,8 @@ def get(url):
 
 
 def lfs_hashes(repo, commit, folder=""):
-    with get(f"{HF}/api/{repo if repo.startswith('datasets/') else 'models/' + repo}/tree/{commit}/{folder}") as r:
+    tree = f"{repo if repo.startswith('datasets/') else 'models/' + repo}/tree/{commit}/{folder}"
+    with get(f"{HF}/api/{tree}?recursive=true") as r:
         return {e["path"]: e["lfs"]["oid"] for e in json.load(r) if "lfs" in e}
 
 
@@ -131,15 +140,18 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("folder", type=Path)
     p.add_argument("--sentences", type=int, default=40)
-    p.add_argument("--models", default="mt,asr", help="comma list of mt, asr; empty for none")
+    p.add_argument("--models", default="mt,asr", help="comma list of mt, asr, tts, tts-own; empty for none")
     args = p.parse_args()
     args.folder.mkdir(parents=True, exist_ok=True)
     fleurs(args.folder, args.sentences)
     for group in filter(None, args.models.split(",")):
         repo, commit, files = MODELS[group]
         hashes = lfs_hashes(repo, commit)
+        # the voices share file names, so each has its own folder
+        into = args.folder / "models" / (repo.split("/")[1] if files is TTS_FILES else "")
         for name in files:
-            download(f"{HF}/{repo}/resolve/{commit}/{name}", args.folder / "models" / name, hashes[name])
+            # small files have no recorded hash; the commit pins them
+            download(f"{HF}/{repo}/resolve/{commit}/{name}", into / name, hashes.get(name))
             print(name)
 
 
