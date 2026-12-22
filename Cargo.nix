@@ -133,6 +133,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ai-box" = rec {
+      packageId = "commonty-ai-box";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ai-box";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ai-runtime" = rec {
       packageId = "commonty-ai-runtime";
       build = internal.buildRustCrateWithFeatures {
@@ -4889,6 +4899,31 @@ rec {
           {
             name = "sha2";
             packageId = "sha2 0.10.9";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
+      "commonty-ai-box" = rec {
+        crateName = "commonty-ai-box";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ai/box; };
+        libName = "commonty_ai_box";
+        dependencies = [
+          {
+            name = "commonty-ai";
+            packageId = "commonty-ai";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
           }
         ];
         devDependencies = [

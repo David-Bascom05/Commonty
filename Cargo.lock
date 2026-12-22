@@ -1357,6 +1357,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-ai-box"
+version = "0.1.0"
+dependencies = [
+ "commonty-ai",
+ "proptest",
+ "serde",
+]
+
+[[package]]
 name = "commonty-ai-runtime"
 version = "0.1.0"
 dependencies = [
