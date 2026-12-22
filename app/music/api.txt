@@ -1,0 +1,24 @@
+# commonty-app-music: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl Service for Music
+crate: pub fn register()
+crate: pub mod music
+crate: pub mod prelude
+crate::music: impl Backend for DeviceBackend
+crate::music: impl Backend for NoStorage
+crate::music: impl Blobs for Store<'_>
+crate::music: impl FileHandle for Handle
+crate::music: impl FileHandle for Kept
+crate::music: impl FileSource
+crate::music: impl Items for Maker
+crate::music: impl MusicExt for Device
+crate::music: impl RangeSource for Bytes
+crate::music: impl RangeSource for FileSource
+crate::music: impl tags::Source for FileSource
+crate::music: pub fn forget(device: &Device)
+crate::music: pub trait MusicExt
+crate::music: pub trait MusicExt :: fn music(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Vec<u8>, String>
+crate::music: pub trait MusicExt :: fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
+crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
+crate::prelude: pub use crate::music::MusicExt

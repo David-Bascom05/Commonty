@@ -1,0 +1,18 @@
+//! What the app's Mail promises the device's storage: its index and its
+//! filter keep their places, so a device upgraded finds the mail it had,
+//! and they are among the files the device keeps for screens to draw from
+use commonty_app_device::reads;
+use commonty_app_mail::mail::{FILTER, INDEX};
+
+#[test]
+fn the_index_and_the_filter_keep_their_places() {
+    assert_eq!(INDEX, "mail/index.json");
+    assert_eq!(FILTER, "mail/filter.json");
+}
+
+#[test]
+fn the_device_keeps_the_index_and_the_filter() {
+    assert_eq!(reads::MAIL_INDEX, INDEX);
+    assert_eq!(reads::MAIL_FILTER, FILTER);
+    assert!(reads::KEPT.contains(&INDEX) && reads::KEPT.contains(&FILTER));
+}

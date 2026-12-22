@@ -1,0 +1,23 @@
+[package]
+name = "commonty-app-music"
+description = "The app's Music: the library opened on this device, Import, the player and the covers the window shows (docs/design/music.md)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-app-device = { path = "../device" }
+commonty-music-core = { path = "../../core/music/core" }
+commonty-music-store = { path = "../../core/music/store" }
+commonty-music-play = { path = "../../core/music/play" }
+commonty-storage = { path = "../../core/storage/store" }
+blake3 = "1"
+hex = "0.4"
+serde_json = "1"
+zeroize = { version = "1", features = ["serde"] }
+# the window's state: covers and commands answer through its handle
+tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
+
+[dev-dependencies]
+tempfile = "3"

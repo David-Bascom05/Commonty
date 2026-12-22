@@ -1,0 +1,82 @@
+# commonty-pages-engine: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect :: pub changes: u32
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Inspect :: pub peers: Vec<u64>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub children: Vec<Block>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub id: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub kind: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub props: BTreeMap<String, serde_json::Value>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Block :: pub text: Vec<Span>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub children: Vec<PageNode>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub icon: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub id: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub kind: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub page: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub title: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span :: pub marks: BTreeMap<String, serde_json::Value>
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span :: pub text: String
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Corrupt(String)
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: NoSuchBlock
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Refused(String)
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: TooLarge
+crate: #[derive(Debug, Clone, PartialEq, Eq)] pub enum Error :: Waiting
+crate: impl Doc
+crate: impl Doc :: pub fn add_block(&mut self, parent: Option<&str>, index: usize, kind: &str) -> Result<String, Error>
+crate: impl Doc :: pub fn add_page(&mut self, parent: Option<&str>, index: usize, page: &str, title: &str, kind: &str) -> Result<String, Error>
+crate: impl Doc :: pub fn add_row(&mut self, row: &str, index: usize) -> Result<(), Error>
+crate: impl Doc :: pub fn block_census(&self) -> (usize, usize)
+crate: impl Doc :: pub fn block_count(&self) -> usize
+crate: impl Doc :: pub fn blocks(&self) -> Vec<Block>
+crate: impl Doc :: pub fn delete_block(&mut self, id: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn delete_page(&mut self, id: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn delete_row(&mut self, row: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn entries(&self, map: &str) -> BTreeMap<String, serde_json::Value>
+crate: impl Doc :: pub fn id(&self) -> DocId
+crate: impl Doc :: pub fn import(&mut self, bytes: &[u8]) -> Result<(), Error>
+crate: impl Doc :: pub fn json(&self) -> serde_json::Value
+crate: impl Doc :: pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error>
+crate: impl Doc :: pub fn mark(&mut self, id: &str, start: usize, end: usize, key: &str, value: &serde_json::Value) -> Result<(), Error>
+crate: impl Doc :: pub fn missing_since(&self, version: &[u8]) -> Result<Vec<u8>, Error>
+crate: impl Doc :: pub fn move_block(&mut self, id: &str, parent: Option<&str>, index: usize) -> Result<(), Error>
+crate: impl Doc :: pub fn move_page(&mut self, id: &str, parent: Option<&str>, index: usize) -> Result<(), Error>
+crate: impl Doc :: pub fn move_row(&mut self, from: usize, to: usize) -> Result<(), Error>
+crate: impl Doc :: pub fn new(id: DocId, device: &DeviceKey) -> Result<Doc, Error>
+crate: impl Doc :: pub fn order(&self) -> Vec<String>
+crate: impl Doc :: pub fn page_census(&self) -> (usize, usize)
+crate: impl Doc :: pub fn pages(&self) -> Vec<PageNode>
+crate: impl Doc :: pub fn peer(&self) -> u64
+crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
+crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>
+crate: impl Doc :: pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn rows(&self) -> BTreeMap<String, BTreeMap<String, Value>>
+crate: impl Doc :: pub fn schema(&self) -> BTreeMap<String, serde_json::Value>
+crate: impl Doc :: pub fn set_block_prop(&mut self, id: &str, key: &str, value: &serde_json::Value) -> Result<(), Error>
+crate: impl Doc :: pub fn set_block_type(&mut self, id: &str, kind: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn set_cell(&mut self, row: &str, prop: &str, v: &Value) -> Result<(), Error>
+crate: impl Doc :: pub fn set_page(&mut self, id: &str, key: &str, value: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn set_schema(&mut self, prop: &str, def: &serde_json::Value) -> Result<(), Error>
+crate: impl Doc :: pub fn set_view(&mut self, view: &str, def: &serde_json::Value) -> Result<(), Error>
+crate: impl Doc :: pub fn shallow(&self) -> Result<Vec<u8>, Error>
+crate: impl Doc :: pub fn snapshot(&self) -> Result<Vec<u8>, Error>
+crate: impl Doc :: pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn state_hash(&self) -> [u8; 32]
+crate: impl Doc :: pub fn take(&mut self) -> Result<Option<Vec<u8>>, Error>
+crate: impl Doc :: pub fn track_undo(&mut self)
+crate: impl Doc :: pub fn undo(&mut self) -> Result<bool, Error>
+crate: impl Doc :: pub fn version(&self) -> Vec<u8>
+crate: impl Doc :: pub fn views(&self) -> BTreeMap<String, serde_json::Value>
+crate: impl Doc :: pub fn waiting(&self) -> bool
+crate: impl Doc :: pub fn would_create(&self, bytes: &[u8]) -> Result<bool, Error>
+crate: impl std::fmt::Display for Error
+crate: pub const FIXED: &[&str]
+crate: pub const GROWING: &[&str]
+crate: pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error>
+crate: pub fn json_to_loro(v: &serde_json::Value) -> LoroValue
+crate: pub fn loro_json(v: &LoroValue) -> serde_json::Value
+crate: pub fn loro_to_value(v: &LoroValue) -> Value
+crate: pub fn value_to_loro(v: &Value) -> LoroValue
+crate: pub struct Doc

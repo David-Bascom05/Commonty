@@ -1,19 +1,28 @@
-# Storage checks on every pull request and push to main. One of the workflows
+# Storage checks in the merge queue's runs and on every push to main. One of the workflows
 # the release tools require to have passed (docs/design/repository-ci.md).
 name: storage
+# the merge queue's runs carry their base in their name, which the queue
+# checks (.github/queue.py); every other run keeps GitHub's own name
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      base:
+        description: the commit the change is measured against (the merge queue's runs)
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
+# dispatches each keep their own run to the end
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
   # which jobs the change needs (.github/changes.py); "storage-required"
@@ -30,8 +39,11 @@ jobs:
           persist-credentials: false
       - id: changes
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
-          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          # a merge queue run's change against the main
+          # it is built on (its tree, .github/queue.py), or main's push
+          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
+          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
+          HEAD: ${{ github.sha }}
         run: python3 .github/changes.py "$BASE" "$HEAD"
 
   coverage:
@@ -51,15 +63,17 @@ jobs:
       # Feedback can be reviewed while final implementation checks are pending.
       # A manually requested readiness check must expose that incompleteness
       # as failure, not turn a green feedback run into a protection claim.
+      # The merge queue's dispatches (with a base) are not that request.
       - name: Require complete coverage for requested readiness validation
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.base == ''
         run: python3 .github/storage/coverage.py --require-complete
 
-  # skipped only on a pull request that does not touch storage: a push to
-  # main (what the release tools count) and a dispatch always test the tree
+  # skipped only in a queue run that does not touch storage: a push to
+  # main (what the release tools count) and a dispatch by hand have
+  # changes.py plan everything
   tests:
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.storage == 'true'
+    if: needs.changes.outputs.storage == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -108,12 +122,14 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           COVERAGE: ${{ needs.coverage.result }}
           TESTS: ${{ needs.tests.result }}
-          PR: ${{ github.event_name == 'pull_request' }}
+          # the merge queue's run: main runs everything
+          PR: ${{ github.ref != 'refs/heads/main' }}
         run: |
           echo "changes: $CHANGES, coverage: $COVERAGE, tests: $TESTS"
           test "$CHANGES" = success
           test "$COVERAGE" = success
-          # a skip passes only a pull request's gate; anywhere else the tests ran
+          # a skip passes only the queue's gate (changes.py
+          # found nothing for the storage tests); on main the tests ran
           if [ "$PR" = true ]; then
             case $TESTS in success|skipped) ;; *) exit 1 ;; esac
           else
