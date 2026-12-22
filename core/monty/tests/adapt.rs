@@ -45,6 +45,7 @@ fn every_fixture_routine_becomes_a_script_that_runs_to_an_end() {
         let mut now = 0;
         let mut fx = e.start(s.clone(), &ctx, now);
         // answer or skip whatever blocks, as a member would
+        #[allow(clippy::explicit_counter_loop)]
         for _ in 0..200 {
             if matches!(e.status(), Some(Status::Done | Status::Stopped)) {
                 break;

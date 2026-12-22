@@ -62,6 +62,12 @@ impl Corrections {
     pub fn offer_share(&self) -> bool {
         self.session >= SHARE_OFFER_AT
     }
+    /// What the share button would send, shown to the member first: the
+    /// phrasing and the choice they wanted, nothing about their screen or
+    /// files. Nothing is sent by building this.
+    pub fn share_preview(&self) -> Vec<(String, Decision)> {
+        self.items.iter().map(|c| (c.message.clone(), c.wanted.clone())).collect()
+    }
     /// Use 2: "Check Monty on my corrections": accuracy of `decide` against
     /// what the member wanted.
     pub fn check(&self, mut decide: impl FnMut(&Correction) -> Decision) -> (usize, usize) {

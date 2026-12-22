@@ -360,3 +360,43 @@ fn memory_and_corrections_are_kept_and_read_back() {
     let b = m.add("b", Kind::Fact, None, true, 1).unwrap();
     assert_ne!(a, b);
 }
+
+#[test]
+fn connector_tools_default_risky_and_only_simple_ones_are_doable() {
+    use commonty_monty::connectors::*;
+    let t = |name: &str, tool: &str, simple: bool, effect| ConnectorTool { connector: name.into(), tool: tool.into(), description: "d".into(), params: vec![], simple, effect };
+    let (doable, hand) = split(&[t("notes", "add", true, None), t("notes", "export", false, None), t("a.b", "x", true, None), t("n", "../y", true, None), t("n", "ok", true, Some(Effect::Read))]);
+    assert_eq!(doable.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["connector.notes.add", "connector.n.ok"]);
+    assert_eq!(doable[0].effect, Effect::Risky, "a new tool is risky");
+    assert_eq!(doable[1].effect, Effect::Read);
+    assert_eq!(hand, vec!["connector.notes.export"]);
+}
+
+#[test]
+fn more_power_falls_back_to_a_helper_or_own_box_only() {
+    use commonty_monty::route::*;
+    let s = RouteSettings::default();
+    assert_eq!(more_power(&[Route::CommunityBox, Route::OwnBox], &s), Some(Route::OwnBox));
+    assert_eq!(more_power(&[Route::OwnBox, Route::Helper], &s), Some(Route::Helper));
+    assert_eq!(more_power(&[Route::Provider, Route::FamilyBox], &s), None);
+    assert_eq!(more_power(&[Route::OwnBox], &RouteSettings { my_devices_only: true }), None);
+    assert_eq!(tier(Class::Phone), Tier::Small);
+    assert_eq!(tier(Class::GpuComputer), Tier::Better);
+    assert!(describer_allowed(Route::OwnBox, &MemoryTicks::default()));
+    assert!(!describer_allowed(Route::Provider, &MemoryTicks::default()));
+}
+
+#[test]
+fn the_share_preview_has_no_screen_in_it() {
+    let mut c = Corrections::default();
+    c.add(Correction { message: "open taxes".into(), state_digest: "SECRET screen".into(), shown: d("a"), wanted: d("b") });
+    let p = format!("{:?}", c.share_preview());
+    assert!(!p.contains("SECRET"));
+}
+
+#[test]
+fn the_debug_view_shows_prompt_and_grammar() {
+    let out = commonty_monty::debug::explain(&registry(), &state(), &[], "where is the trash", 1);
+    assert!(out.contains("== prompt") && out.contains("== grammar ==") && out.contains("root ::="));
+    assert!(!out.contains("devices.remove"));
+}

@@ -58,3 +58,41 @@ pub fn choose(offered: &[(Route, bool)], s: &RouteSettings) -> Option<Route> {
     }
     None
 }
+
+/// More power than this device has: any Monty interaction may fall back to a
+/// box, on the routes the member allows (David 2026-12-21). A helper first,
+/// then the member's own box; never a family box, a community box or a
+/// provider for a decision. `offered` are the routes that are up.
+pub fn more_power(offered: &[Route], s: &RouteSettings) -> Option<Route> {
+    [Route::Helper, Route::OwnBox].into_iter().find(|r| offered.contains(r) && route_allowed(*r, s))
+}
+
+/// The size of decision model a device runs resident: a weak phone runs the
+/// small one locally (and may fall back to a box); a computer with a GPU the
+/// better one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Phone,
+    CpuComputer,
+    GpuComputer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Small,
+    Better,
+}
+
+pub fn tier(c: Class) -> Tier {
+    match c {
+        Class::Phone | Class::CpuComputer => Tier::Small,
+        Class::GpuComputer => Tier::Better,
+    }
+}
+
+/// A model may write item descriptions in the background on any route the
+/// member allows (David 2026-12-21): the member's ticks decide, and the
+/// result stays on the device, sealed.
+pub fn describer_allowed(r: Route, ticks: &crate::memory::MemoryTicks) -> bool {
+    ticks.allows(r)
+}
