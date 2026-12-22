@@ -134,6 +134,12 @@
 .mu-q.now b { color: var(--mu-amber); }
 @media (max-width: 720px) {
   .mu-side { display: none; }
+  /* the bar in two rows: what plays and its controls, then the position */
+  .mu-bar { height: auto; flex-wrap: wrap; gap: 4px 12px; padding: 8px 16px; }
+  .mu-now { flex: 1 1 0; }
+  .mu-mid { display: contents; }
+  .mu-ctls { gap: 12px; }
+  .mu-prog { order: 3; flex: 1 1 100%; max-width: none; }
   .mu-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mu-right { display: none; }
   .mu-hero { flex-direction: column; align-items: flex-start; }

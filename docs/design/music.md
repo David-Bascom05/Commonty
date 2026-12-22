@@ -929,6 +929,12 @@ first:
    files); the Music screen (library, ribbon, now playing, queue, the
    walk's timing targets); quality on metered networks, downloads and the
    smart cache.
+   When part 1 was built, three pieces of it moved to part 2 (2026-12-22,
+   see Built and not yet): the family library in the app (it needs the
+   signed Music rights record in accounts), the system's metered-network
+   signal feeding the player's quality (the player takes it; each platform
+   gives it differently), and the screens for downloads and cache caps (the
+   store and the queue's own caching are built).
 2. Beyond the library: the in-app Subsonic server over HTTPS on the
    shared loopback crate (with Passwords' step 1), tested against the
    OpenAPI files; the free catalogues and Radio Browser; podcasts;
@@ -966,17 +972,21 @@ Not yet, and what each waits for:
   at the lock, with its keys, and the player stops. Tests: the store's
   `t19_a_kept_file_plays_from_its_own_key_alone`, the app's
   `a_queue_kept_whole_plays_on_when_locked_and_any_other_stops`.
-- **A family library.** The store and Service::Music in accounts are
-  ready; the app opens the person's own library only. The organisation's
-  Open change and the space switch are to wire as Movies' are.
+- **A family library in the app** moves to part 2. The store, the keys
+  tests (T5, T16) and Service::Music in accounts are built; what the app
+  needs is the access record's signed rights for Music (who adds, edits and
+  deletes: `Rights`), which accounts does not hold yet, so a writer's
+  standing at a record position cannot be folded for the app. Part 2 adds
+  that record with the organisation's Open change and the space switch, as
+  Movies' are.
 - **Metered detection, downloads and the cache from the window,** history
   (`played`), playlists and stars written from the window, the speaker
   picker beyond "This device", volume, Radio and Podcasts (part 2),
   casting and media controls (part 3). Their places on the screens are
   drawn and say "Soon" or are left out; nothing claims them.
 - **The walk's timing steps** (first paint under 100 ms, play under 200
-  ms) and `lake build` of the re-extracted accounts proofs: need the
-  laptop (a display, Lean).
+  ms) are in the walk (app/tauri/src/walk_music.rs, the Music steps) and
+  hold; `lake build` of the accounts proofs needs the laptop (Lean).
 - **Storage's own ingest position** per object version: the store uses the
   newest record position the device knew when it first saw the version.
 
