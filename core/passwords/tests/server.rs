@@ -27,6 +27,8 @@ struct FakeHost {
     icons: IconHost,
     links: Arc<FakeLinks>,
     shared: Arc<FakeShared>,
+    /// folders are shared with the member only in the test that says so
+    shared_on: std::sync::atomic::AtomicBool,
     emergency: Arc<FakeEmergency>,
     me: std::sync::OnceLock<std::sync::Weak<FakeHost>>,
 }
@@ -181,7 +183,7 @@ impl Host for FakeHost {
         Some(self.links.clone())
     }
     fn shared(&self) -> Option<Arc<dyn commonty_passwords::sharing::Shared>> {
-        Some(self.shared.clone())
+        self.shared_on.load(std::sync::atomic::Ordering::SeqCst).then(|| self.shared.clone() as Arc<dyn commonty_passwords::sharing::Shared>)
     }
     fn emergency(&self) -> Option<Arc<dyn commonty_passwords::emergency::Emergency>> {
         Some(self.emergency.clone())
@@ -1151,6 +1153,7 @@ fn emergency_access() {
 fn shared_folders() {
     use commonty_passwords::crypto::RsaKey;
     let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
     let (_, answer) = sign_in(&d, approve);
     let token = answer["access_token"].as_str().unwrap().to_string();
     let user = user_key(&d, &answer);
