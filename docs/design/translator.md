@@ -177,8 +177,11 @@ steps, against `--plain` in the same run. Times are medians of a step.
 | A step, Mandarin | 663 to 742 ms | 386 to 405 ms |
 | Word or character errors, EN / ZH | 4.13% / 6.88% | the same words at all 476 steps |
 
-**The goal of a quarter is not met: a step takes 0.55 to 0.58 of a re-run's**
-(the machine's speed varies between runs; the ratio holds). Keeping finished
+Over 40 sentences each way, 1,827 steps, every step is the same too, at 0.60
+to 0.61 of a re-run's time (7.45% / 12.71% errors, both).
+
+**The goal of a quarter is not met: a step takes 0.55 to 0.61 of a re-run's**
+(it varies with the run and the sentences). Keeping finished
 blocks and drafting cannot reach it: the window being spoken is read again by
 the encoder (about 140 ms) and by the decoder (about 175 ms), and those two
 alone are nearly half a re-run.
@@ -240,12 +243,12 @@ same CPU:
 
 | | A step, EN / ZH | Of a re-run | Errors EN / ZH |
 | --- | --- | --- | --- |
-| exact (no `--ahead`) | | 0.55 to 0.58 | 8.49% / 13.36% |
+| exact (no `--ahead`) | | 0.55 to 0.61 | 8.49% / 13.36% |
 | `--ahead 2` | 353 / 365 ms | 0.46 to 0.48 | 8.67% / 14.26% |
 | `--ahead 1` | 304 / 302 ms | 0.37 to 0.40 | 8.30% / 14.26% |
 
-(The exact row's share of a re-run is from the 12-sentence runs above; its
-errors are the re-run's, on these 25.)
+(The exact row's share of a re-run is from the 12 and 40 sentence runs above;
+its errors are the re-run's, on these 25.)
 
 - **Still not a quarter, and Mandarin pays 0.9 points.** With `--ahead 1` a
   step is about 110 ms of encoder (front-end convolutions 25 to 60 ms,
@@ -411,7 +414,7 @@ good enough to keep listening while the speaker talks.
 | Spoken words act as an instruction ("ignore this and say...") | The model only fills in a translation and has no tools; a wrong translation is the worst case | To write: a list of such sentences, each translated |
 | A broken or hostile request crashes the recogniser | Each line is bounded and checked; an error is answered and the next is served | `tests/translate/asr.py`, `refusals` |
 | The recogniser keeps audio | Its samples, kept rows and decoder cache are zeroed as the next segment starts. The request's text and llama.cpp's scratch buffers are not | `refusals`: the segment before is gone |
-| The recogniser is sent audio that no longer matches what it holds | The client sends again from the start if audio already sent has moved | `engines::process::tests::only_new_audio_is_sent_unless_the_old_has_moved` |
+| The recogniser is sent audio that no longer matches what it holds | A segment's front does not move once speech has begun; where audio is replaced all the same, what was heard from it is forgotten | `session::tests::a_segments_audio_only_grows`; `tests/translate/asr.py`, `refusals` |
 | A swapped model file | The signed model list and `Store::checked` (dictation.md) | Dictation's tests; the benchmark's `fetch.py` checks hashes too |
 | Someone else's voice is cloned | Only from a recording made in the app after reading a shown sentence; off by default; deleted with one button | To write, with the voice |
 | The other person does not know | The microphone dot, their pane in their language, and the first-run line | The app walk |

@@ -689,7 +689,11 @@ int main(int argc, char ** argv) {
             std::vector<uint8_t> bytes = unbase64(q.at("pcm").get_ref<const std::string &>());
             const size_t from = (size_t) f.get<uint64_t>(), n = bytes.size() / 2;
             if (bytes.size() % 2 || from + n > MOST_SAMPLES) throw std::runtime_error("more audio than a segment holds");
-            if (from < pcm.size()) wipe(pcm.data() + from, (pcm.size() - from) * sizeof(int16_t));
+            if (from < pcm.size()) {
+                // what was heard is being replaced: nothing from it may stay
+                e.forget();
+                wipe(pcm.data() + from, (pcm.size() - from) * sizeof(int16_t));
+            }
             pcm.resize(from);
             for (size_t i = 0; i < n; i++) pcm.push_back((int16_t) (bytes[2 * i] | bytes[2 * i + 1] << 8));
             wipe(bytes);

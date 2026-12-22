@@ -103,6 +103,17 @@ def refusals(binary, models, threads):
     e.p.stdin.close()
     if e.p.wait() != 0:
         sys.exit("the engine did not end cleanly")
+    # audio replaced by less: nothing frozen from the old may be kept
+    e = Engine(binary, models, "--ahead", "1", *threads)
+    for start, seconds in ((0, 4), (0, 1)):
+        answer = e.ask({"segment": 1, "from": start, "pcm": base64.b64encode(bytes(2 * seconds * RATE)).decode()})
+        if "error" in answer:
+            sys.exit(answer["error"])
+    if answer["audio"] > 20:
+        sys.exit("rows of replaced audio were still held")
+    e.p.stdin.close()
+    if e.p.wait() != 0:
+        sys.exit("the engine did not end cleanly")
 
 
 def units(text, lang):
