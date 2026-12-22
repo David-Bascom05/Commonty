@@ -8,27 +8,16 @@
 import { el } from "../kit/dom.js";
 import { empty, member, applyAll, chip } from "./model.js";
 
-const NS = "http://www.w3.org/2000/svg";
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 const touch = () => window.matchMedia?.("(pointer: coarse)").matches === true;
 
-function svg(tag, attrs = {}, ...kids) {
-  const e = document.createElementNS(NS, tag);
-  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
-  e.append(...kids);
-  return e;
-}
-
-// the chat mark is the mouth; eyes are drawn over it by face events
+// the chat mark is the mouth; eyes are drawn over it by face events. Drawn
+// with CSS shapes: properties only, no attributes set from script
 function face() {
-  const eyes = svg("g", { class: "m-eyes", hidden: "" },
-    svg("circle", { class: "m-eye m-l", cx: 14, cy: 15, r: 3.2 }),
-    svg("circle", { class: "m-eye m-r", cx: 26, cy: 15, r: 3.2 }));
-  const z = svg("text", { class: "m-z", x: 30, y: 10, hidden: "" }, "z");
-  const hat = svg("path", { class: "m-hat", d: "M8 10 L20 -2 L32 10 Z", hidden: "" });
-  const root = svg("svg", { viewBox: "-2 -6 44 50", width: 44, height: 50, "aria-hidden": "true" },
-    svg("path", { class: "m-mark", d: "M6 8h28a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H20l-8 7v-7H6a4 4 0 0 1-4-4V12a4 4 0 0 1 4-4z" }),
-    eyes, z, hat);
+  const eyes = el("span", { className: "m-eyes", hidden: true }, el("span", { className: "m-eye" }), el("span", { className: "m-eye" }));
+  const z = el("span", { className: "m-z", hidden: true, text: "z" });
+  const hat = el("span", { className: "m-hat", hidden: true });
+  const root = el("span", { className: "m-face", ariaHidden: "true" }, el("span", { className: "m-mark" }), eyes, z, hat);
   return { root, eyes, z, hat };
 }
 

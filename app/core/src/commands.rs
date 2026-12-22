@@ -17,6 +17,7 @@ pub const COMMANDS: &[&str] = &[
     "sign_in",
     "manage",
     "mail",
+    "monty",
     "set_setting",
     "my_boxes",
     "rename_box",
@@ -583,7 +584,8 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 31);
+        assert_eq!(COMMANDS.len(), 32);
+        assert!(COMMANDS.contains(&"monty"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
         assert!(COMMANDS.contains(&"computers"));

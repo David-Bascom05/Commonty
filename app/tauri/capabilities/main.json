@@ -13,6 +13,7 @@
     "allow-sign-in",
     "allow-manage",
     "allow-mail",
+    "allow-monty",
     "allow-set-setting",
     "allow-my-boxes",
     "allow-rename-box",
