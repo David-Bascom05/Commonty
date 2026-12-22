@@ -126,6 +126,8 @@ async fn run_cf(listen: &str) {
     let boxes: Boxes = Default::default();
     let frames = Arc::new(AtomicUsize::new(0));
     let ids = Arc::new(AtomicU64::new(1));
+    // where it listens, for a caller that asked for any free port (:0)
+    println!("cf listening {}", l.local_addr().unwrap());
     println!("cf ready");
     loop {
         let (s, _) = l.accept().await.unwrap();
