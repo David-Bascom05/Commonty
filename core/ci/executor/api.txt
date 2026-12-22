@@ -247,6 +247,8 @@ crate::vm: impl Installed :: pub fn image(&self, input: &Input) -> Result<(&Stri
 crate::vm: impl Installed :: pub fn launch(&self, input: &Input, image: &str, disk: &Path, key: &Path, request: &Path, source: &Path, output: &Path) -> Result<Command, String>
 crate::vm: impl Installed :: pub fn launch_windows(&self, input: &Input, image: &str, disk: &Path, key: &Path, request: &Path, source: &Path, output: &Path, vars: &Path, tpm: &Path) -> Result<Command, String>
 crate::vm: pub const SECTOR: u64
+crate::vm: pub const WINDOWS_CPU: &str
 crate::vm: pub const WINDOWS_OUTPUT: &[u8; 8]
+crate::vm: pub const WINDOWS_OVERHEAD_MIB: u64
 crate::vm: pub const WINDOWS_REQUEST: &[u8; 8]
 crate::vm: pub const WINDOWS_SOURCE: &[u8; 8]
