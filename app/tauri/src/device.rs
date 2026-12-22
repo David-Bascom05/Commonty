@@ -677,6 +677,7 @@ impl Device {
     fn after_sync(&self, client: &mut Client) -> Result<(), String> {
         // apps turned on or off on another device, and this one's to keep
         self.sync_apps(client);
+        self.sync_pages(client);
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
@@ -905,6 +906,7 @@ impl Device {
         self.net.stop_transport(epoch);
         crate::photos::forget(self);
         crate::movies::forget(self);
+        crate::pages::forget();
         // the users service's way for git held this device's key
         commonty_git::order::clear();
         self.locking.fetch_sub(1, Ordering::SeqCst);

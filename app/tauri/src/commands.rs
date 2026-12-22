@@ -615,6 +615,13 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     }
 }
 
+/// Pages (docs/design/pages.md): the page tree, a page's blocks and edits
+#[tauri::command(async)]
+pub fn pages(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.pages(&action)
+}
+
 /// Movies (docs/design/movies.md): the library, a title, progress and
 /// Import; pictures and video bytes come by the `photo:` scheme
 #[tauri::command(async)]

@@ -9,7 +9,9 @@
 //! real ones (a block it made while typing is `new-…`); `alias` maps one to
 //! the other for the page, so later edits find the block.
 use commonty_pages_engine::{Block, Doc, PageNode};
-use commonty_pages_core::update::{DeviceKey, DocId};
+use commonty_pages_core::access::{Kind, Level};
+use commonty_pages_core::update::{self, DeviceKey, DocId, DocKind, Ledger, Read, Record};
+use std::collections::HashSet;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -36,6 +38,71 @@ pub struct Pages {
     last: Option<String>,
     // documents changed since `drain`
     touched: Vec<DocId>,
+    // what has been taken from the boxes' objects, and refused
+    ledgers: HashMap<DocId, Ledger>,
+    seen: HashSet<String>,
+    refused: usize,
+    own_seq: HashMap<DocId, u64>,
+}
+
+/// Where Pages keeps its documents: update objects, one per update, each
+/// device writing under its own name so no two devices write one path
+pub const ROOT: &str = ".commonty/pages/";
+
+/// What Pages needs of storage (the app's client; a map in the tests)
+pub trait Objects {
+    /// every object path under `prefix`
+    fn list(&self, prefix: &str) -> Vec<String>;
+    fn get(&self, path: &str) -> Result<Vec<u8>, String>;
+    fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
+    /// this device's signature, made where its key is kept
+    fn sign(&self, message: &[u8]) -> [u8; 64];
+    fn device(&self) -> DeviceKey;
+    /// whether the account lists this device (and has not removed it)
+    fn member(&self, device: &DeviceKey) -> bool;
+}
+
+// The account's own devices write Private and every page in it, at the top
+// level: the owner's devices all hold Full
+struct Owners<'a>(&'a dyn Objects);
+
+impl Record for Owners<'_> {
+    fn level_at(&self, device: &DeviceKey, _at: u64) -> Option<(Level, Kind)> {
+        self.0.member(device).then_some((Level::Full, Kind::Person))
+    }
+    fn revoked_at(&self, _device: &DeviceKey) -> Option<u64> {
+        None
+    }
+    fn now_at(&self) -> u64 {
+        0
+    }
+}
+
+fn object_path(doc: &DocId, device: &DeviceKey, seq: u64) -> String {
+    format!("{ROOT}{}/u/{}/{seq:016}", hex(doc), device.iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+// ".commonty/pages/<doc>/u/<device>/<seq>" taken apart
+fn parse_path(path: &str) -> Option<(DocId, DeviceKey, u64)> {
+    let rest = path.strip_prefix(ROOT)?;
+    let mut it = rest.split('/');
+    let doc = unhex(it.next()?)?;
+    if it.next()? != "u" {
+        return None;
+    }
+    let dev = it.next()?;
+    if dev.len() != 64 || !dev.is_ascii() {
+        return None;
+    }
+    let mut device = [0u8; 32];
+    for (i, o) in device.iter_mut().enumerate() {
+        *o = u8::from_str_radix(&dev[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    let seq = it.next()?;
+    if it.next().is_some() || seq.len() != 16 {
+        return None;
+    }
+    Some((doc, device, seq.parse().ok()?))
 }
 
 pub fn hex(id: &DocId) -> String {
@@ -98,7 +165,8 @@ pub fn diff(old: &str, new: &str) -> (usize, usize, String) {
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
         Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![],
-            prefs: Prefs::default(), last: None, touched: vec![] }
+            prefs: Prefs::default(), last: None, touched: vec![], ledgers: HashMap::new(), seen: HashSet::new(), refused: 0,
+            own_seq: HashMap::new() }
     }
 
     /// The spaces the person is in, as (id, title); each has a section
@@ -144,6 +212,76 @@ impl Pages {
         }
         Ok(out)
     }
+
+    fn kind_of(&self, id: &DocId) -> DocKind {
+        if *id == sidebar_id(PRIVATE) { DocKind::Sidebar } else { DocKind::Page }
+    }
+
+    /// This device's new updates, signed and written as objects
+    pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String> {
+        let me = o.device();
+        let mut n = 0;
+        for (id, body) in self.drain()? {
+            let seq = self.own_seq.get(&id).copied().unwrap_or(0) + 1;
+            let signed = update::seal_with(id, self.kind_of(&id), seq, 0, &body, me, &|m| o.sign(m));
+            let path = object_path(&id, &me, seq);
+            o.put(&path, &update::pack(&signed, &body))?;
+            self.own_seq.insert(id, seq);
+            self.seen.insert(path);
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Other devices' updates (and this device's own, on a fresh start),
+    /// each checked before it is taken; one that fails is left out, counted
+    /// in `refused`, and never read again. Returns how many were taken
+    pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String> {
+        let mut found: Vec<(DocId, DeviceKey, u64, String)> = o.list(ROOT).into_iter()
+            .filter(|p| !self.seen.contains(p))
+            .filter_map(|p| parse_path(&p).map(|(d, v, s)| (d, v, s, p)))
+            .collect();
+        found.sort();
+        let mut fresh: Vec<DocId> = vec![];
+        let mut taken = 0;
+        let rec = Owners(o);
+        for (id, dev, seq, path) in found {
+            self.seen.insert(path.clone());
+            let bytes = match o.get(&path) { Ok(b) => b, Err(_) => { self.seen.remove(&path); continue; } };
+            let kind = self.kind_of(&id);
+            let ok = (|| {
+                let (signed, body) = update::unpack(&bytes).ok()?;
+                if signed.header.device != dev || signed.header.seq != seq { return None; }
+                let peers = commonty_pages_engine::inspect(body).ok()?.peers;
+                let ledger = self.ledgers.entry(id).or_default();
+                update::check(&signed, &id, kind, body, &Read { peers: &peers, creates_pages: false }, &rec, ledger).ok()?;
+                Some((signed, body.to_vec()))
+            })();
+            let Some((signed, body)) = ok else { self.refused += 1; continue };
+            let doc = if kind == DocKind::Sidebar { self.sidebar(PRIVATE).ok() } else {
+                if !self.pages.contains_key(&id) {
+                    self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?);
+                    fresh.push(id);
+                }
+                self.pages.get_mut(&id)
+            };
+            let Some(doc) = doc else { continue };
+            if doc.import(&body).is_err() { self.refused += 1; continue; }
+            self.ledgers.entry(id).or_default().took(&signed.header);
+            if dev == o.device() {
+                let s = self.own_seq.entry(id).or_insert(0);
+                *s = (*s).max(seq);
+            }
+            taken += 1;
+        }
+        // a document read back from this device's own objects has nothing of
+        // its own to hand out: what it holds was already written
+        for id in fresh { if let Some(d) = self.pages.get_mut(&id) { let _ = d.take(); } }
+        if let Some(d) = self.sidebars.get_mut(PRIVATE) { if !self.touched.contains(&sidebar_id(PRIVATE)) { let _ = d.take(); } }
+        Ok(taken)
+    }
+
+    pub fn refused(&self) -> usize { self.refused }
 
     /// Every document whole, to keep on this device
     pub fn snapshots(&self) -> Result<Vec<(DocId, Vec<u8>)>, String> {
@@ -490,6 +628,126 @@ mod tests {
             if id == sidebar_id(PRIVATE) { q.load_sidebar(PRIVATE, &s).unwrap(); } else { q.load_page(id, &s).unwrap(); }
         }
         assert_eq!(q.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "saved");
+    }
+
+    // ---- storage ----
+
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    type Shared = Rc<RefCell<BTreeMap<String, Vec<u8>>>>;
+
+    // a map standing in for the boxes, and one device's key over it
+    struct Mem {
+        files: Shared,
+        key: ed25519_dalek::SigningKey,
+        members: Vec<DeviceKey>,
+    }
+    impl Objects for Mem {
+        fn list(&self, prefix: &str) -> Vec<String> {
+            self.files.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
+        }
+        fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.files.borrow().get(path).cloned().ok_or("none".into()) }
+        fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+            self.files.borrow_mut().insert(path.into(), bytes.to_vec());
+            Ok(())
+        }
+        fn sign(&self, m: &[u8]) -> [u8; 64] { ed25519_dalek::Signer::sign(&self.key, m).to_bytes() }
+        fn device(&self) -> DeviceKey { self.key.verifying_key().to_bytes() }
+        fn member(&self, d: &DeviceKey) -> bool { self.members.contains(d) }
+    }
+
+    fn two() -> (Mem, Mem, Shared) {
+        let files: Shared = Default::default();
+        let (a, b) = (ed25519_dalek::SigningKey::from_bytes(&[1; 32]), ed25519_dalek::SigningKey::from_bytes(&[2; 32]));
+        let members = vec![a.verifying_key().to_bytes(), b.verifying_key().to_bytes()];
+        (Mem { files: files.clone(), key: a, members: members.clone() }, Mem { files: files.clone(), key: b, members }, files)
+    }
+
+    #[test]
+    fn two_devices_meet_through_objects() {
+        let (mut ma, mut mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let mut b = Pages::new(mb.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "from a" }, { "do": "set_title", "title": "Shared" }]));
+        assert!(a.push(&mut ma).unwrap() >= 2);
+        assert_eq!(b.pull(&mb).unwrap(), a.seen.len());
+        let r = b.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["title"].as_str(), r["blocks"][0]["text"].as_str()), (Some("Shared"), Some("from a")));
+        // b edits the same block's text further and a takes it
+        let bb = r["blocks"][0]["id"].as_str().unwrap().to_string();
+        edit(&mut b, &page, json!([{ "do": "set_text", "block": bb, "text": "from a, and b" }]));
+        b.push(&mut mb).unwrap();
+        a.pull(&ma).unwrap();
+        assert_eq!(a.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "from a, and b");
+        // nothing is written twice: a second push has nothing to send
+        assert_eq!(a.push(&mut ma).unwrap(), 0);
+        assert!(files.borrow().keys().all(|k| k.starts_with(ROOT)));
+    }
+
+    #[test]
+    fn a_fresh_start_reads_its_own_objects_and_hands_out_nothing_old() {
+        let (mut ma, _, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "kept" }]));
+        a.push(&mut ma).unwrap();
+        let before = files.borrow().len();
+        let mut again = Pages::new(ma.device());
+        again.pull(&ma).unwrap();
+        assert_eq!(again.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "kept");
+        assert_eq!(again.push(&mut ma).unwrap(), 0);
+        // and what it writes next continues the numbering
+        let b2 = again.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
+        edit(&mut again, &page, json!([{ "do": "set_text", "block": b2, "text": "kept!" }]));
+        assert_eq!(again.push(&mut ma).unwrap(), 1);
+        assert_eq!(files.borrow().len(), before + 1);
+    }
+
+    #[test]
+    fn what_a_stranger_or_a_forger_writes_is_refused() {
+        let (mut ma, mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "mine" }]));
+        a.push(&mut ma).unwrap();
+        let good = files.borrow().clone();
+        // a device the account does not list writes an update of its own
+        let mut stranger = Mem { files: files.clone(), key: ed25519_dalek::SigningKey::from_bytes(&[9; 32]), members: vec![] };
+        let mut s = Pages::new(stranger.device());
+        s.pages.insert(unhex(&page).unwrap(), Doc::new(unhex(&page).unwrap(), &stranger.device()).unwrap());
+        s.sidebar(PRIVATE).unwrap().add_page(None, 0, &"ab".repeat(16), "evil", "page").unwrap();
+        s.touched.push(sidebar_id(PRIVATE));
+        s.push(&mut stranger).unwrap();
+        // a member's object with a flipped byte in its body, and one under another device's name
+        let (path, bytes) = good.iter().next().map(|(k, v)| (k.clone(), v.clone())).unwrap();
+        let mut bent = bytes.clone();
+        let last = bent.len() - 1;
+        bent[last] ^= 1;
+        files.borrow_mut().insert(path.replace("/0000000000000001", "/0000000000000009"), bent);
+        let other = path.replace(&hex_dev(&ma.device()), &hex_dev(&mb.device()));
+        files.borrow_mut().insert(other, bytes);
+        let mut r = Pages::new(mb.device());
+        r.pull(&mb).unwrap();
+        assert!(r.refused() >= 3, "refused {}", r.refused());
+        let tree = r.handle(&json!({ "do": "open" })).unwrap();
+        assert!(tree["tree"].as_array().unwrap().iter().all(|n| n["title"] != "evil"));
+        // and what it refused it does not read again
+        let n = r.refused();
+        r.pull(&mb).unwrap();
+        assert_eq!(r.refused(), n);
+    }
+
+    fn hex_dev(d: &DeviceKey) -> String { d.iter().map(|b| format!("{b:02x}")).collect() }
+
+    #[test]
+    fn paths_that_are_not_ours_are_ignored() {
+        for bad in ["", ".commonty/pages/", ".commonty/pages/x/u/y/1", ".commonty/pages/../etc/passwd", ".commonty/other/00"] {
+            assert!(parse_path(bad).is_none(), "{bad}");
+        }
+        let (d, v) = ([3u8; 16], [4u8; 32]);
+        assert_eq!(parse_path(&object_path(&d, &v, 12)), Some((d, v, 12)));
     }
 
     #[test]

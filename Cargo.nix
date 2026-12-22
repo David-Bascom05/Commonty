@@ -5463,6 +5463,10 @@ rec {
             packageId = "commonty-mail-core";
           }
           {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
             name = "hex";
             packageId = "hex";
           }

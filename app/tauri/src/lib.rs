@@ -23,6 +23,7 @@ mod plans;
 mod reads;
 mod photos_agent;
 mod photos_albums;
+mod pages;
 mod movies;
 mod movies_convert;
 mod movies_cast;
@@ -124,6 +125,7 @@ fn handler() -> Handler {
         commands::guests,
         commands::photos,
         commands::movies,
+        commands::pages,
         commands::apps,
         commands::agent,
         commands::network,
