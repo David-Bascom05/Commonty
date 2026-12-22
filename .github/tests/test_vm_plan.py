@@ -41,7 +41,9 @@ RUN = {"id": 7, "run_attempt": 1, "event": "schedule", "head_branch": "main", "s
 CERT = {"buildTrigger": "schedule", "sourceRepositoryRef": "refs/heads/main",
         "buildSignerURI": "https://github.com/o/r/.github/workflows/vm.yml@refs/heads/main",
         "sourceRepositoryDigest": HEAD, "runInvocationURI": "https://github.com/o/r/actions/runs/7/attempts/1"}
-LISTED = {c: {"drv": f"/nix/store/{c}.drv", "container": c == "boxed"} for c in ("a", "b", "boxed")}
+HOSTS = {"boxed": {"image": "ubuntu24 1", "kernel": "6.8", "zfs": "2.2"}}
+LISTED = {"tests": {c: {"drv": f"/nix/store/{c}.drv", "container": c == "boxed", "named": True}
+                    for c in ("a", "b", "boxed")}, "hosts": HOSTS}
 
 
 def job(name, conclusion="success", **more):
@@ -77,11 +79,11 @@ class Baseline(unittest.TestCase):
             return m.baseline(NOW)
 
     def none(self, **kw):
-        self.assertEqual(self.baseline(**kw), {"run": "", "tests": {}})
+        self.assertEqual(self.baseline(**kw), {"run": "", "tests": {}, "hosts": {}})
 
     def test_what_the_nightly_run_passed_and_signed(self):
-        self.assertEqual(self.baseline(), {"run": RUN["html_url"],
-                                           "tests": {"a": "/nix/store/a.drv", "b": "/nix/store/b.drv"}})
+        self.assertEqual(self.baseline(), {"run": RUN["html_url"], "hosts": HOSTS,
+                                           "tests": {c: f"/nix/store/{c}.drv" for c in ("a", "b", "boxed")}})
         verify = next(c for c in self.calls if c[:3] == ("gh", "attestation", "verify"))
         for flag, value in (("--signer-workflow", "o/r/.github/workflows/vm.yml"), ("--repo", "o/r"),
                             ("--source-ref", "refs/heads/main")):
@@ -122,10 +124,6 @@ class Baseline(unittest.TestCase):
                     job("a", head_sha="b" * 40), {"name": "a", "conclusion": "success"}):
             with self.subTest(bad):
                 self.assertEqual(list(self.baseline(jobs=[bad, job("b")])["tests"]), ["b"])
-
-    def test_a_box_container_is_never_in_it(self):
-        self.assertNotIn("boxed", self.baseline()["tests"])
-        self.assertEqual(self.baseline(listed={"a": {"drv": "x", "container": "false"}})["tests"], {})
 
     def test_any_error_leaves_no_baseline(self):
         for fail in ("download", "attestation", "api"):
@@ -181,7 +179,8 @@ class History(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
-    base = {"run": "URL", "tests": {"a": "da", "b": "db", "c": "dc"}}
+    base = {"run": "URL", "tests": {"a": "da", "b": "db", "c": "dc"},
+            "hosts": {"a": {"image": "ubuntu24 1", "kernel": "6.8", "zfs": "2.2"}}}
 
     def test_what_is_not_in_the_baseline_starts_at_once(self):
         m = load()
@@ -196,7 +195,7 @@ class Plan(unittest.TestCase):
             m.split("full", ["a"], self.base)
 
     def shards(self, **drvs):
-        return {"shard0": json.dumps({c: {"drv": d, "container": False} for c, d in drvs.items()}), "shard1": ""}
+        return {"shard0": json.dumps({c: {"drv": d, "container": False, "named": True} for c, d in drvs.items()}), "shard1": ""}
 
     def test_only_the_very_same_drv_is_left_out(self):
         out = load().combine("skip", ["a", "b"], self.shards(a="da", b="other"), self.base)
@@ -209,15 +208,40 @@ class Plan(unittest.TestCase):
             out = m.combine("skip", ["a"], shards, self.base)
             self.assertEqual((out["rest"], out["skipped"]), ([{"check": "a", "drv": ""}], {}), shards)
 
-    def test_a_test_now_a_box_container_runs(self):
-        shards = {"shard0": json.dumps({"a": {"drv": "da", "container": True}})}
-        self.assertEqual(load().combine("skip", ["a"], shards, self.base)["skipped"], {})
+    def test_a_box_container_is_left_out_like_any_other(self):
+        m = load()
+        for drv, named, left_out in (("da", True, True), ("other", True, False), ("da", False, False),
+                                     ("da", "true", False)):
+            shards = {"shard0": json.dumps({"a": {"drv": drv, "container": True, "named": named}})}
+            out = m.combine("skip", ["a"], shards, self.base)
+            self.assertEqual(out["skipped"], {"a": "URL"} if left_out else {}, (drv, named))
+
+    def test_a_different_machine_is_printed_beside_and_runs_nothing(self):
+        m = load()
+        now = {"image": "ubuntu24 2", "kernel": "6.11", "zfs": "2.3"}
+        self.assertEqual(m.hosts_lines({"a": "URL", "b": "URL"}, {"a"}, self.base, now),
+                         ["a: image ubuntu24 1 last night, ubuntu24 2 now, kernel 6.8 last night, 6.11 now, "
+                          "zfs 2.2 last night, 2.3 now"])
+        self.assertIn("not recorded", m.hosts_lines({"a": "URL"}, {"a"}, {"run": "", "tests": {}}, now)[0])
+        with mock.patch.dict(os.environ, ImageOS="ubuntu24", ImageVersion="9"):
+            self.assertEqual(m.host()["image"], "ubuntu24 9")
+
+    def test_only_a_derivation_that_just_runs_its_driver_is_named(self):
+        m = load()
+        ran = "mkdir -p $out\n\n# mute\nexport LOGFILE=/dev/null\n\n/nix/store/d/bin/nixos-test-driver \\\n  -o $out \\\n  \n"
+        for cmd, ok in ((ran, True), (ran + "touch $out/more\n", False), ("export X=1\n" + ran, False),
+                        (ran.replace("-o $out", "-o $out --global-timeout 5"), False),
+                        (ran.replace("/nix/store/d/", "/nix/store/e/"), False)):
+            for shown in ({"derivations": {"x": {"env": {"buildCommand": cmd}}}, "version": 4},
+                          {"/nix/store/x.drv": {"env": {"buildCommand": cmd}}}):
+                with mock.patch.object(m, "run", lambda *a, env=None: json.dumps(shown)):
+                    self.assertIs(m.named("/nix/store/x.drv", "/nix/store/d"), ok, cmd)
 
     def test_the_nightly_run_leaves_nothing_out_and_lists_every_test(self):
         m = load()
         out = m.combine("nightly", ["a"], self.shards(a="da"), self.base)
         self.assertEqual(out["skipped"], {})
-        self.assertEqual(out["drvs"], {"a": {"drv": "da", "container": False}})
+        self.assertEqual(out["drvs"], {"a": {"drv": "da", "container": False, "named": True}})
         with self.assertRaises(m.Refused):
             m.combine("nightly", ["a", "b"], self.shards(a="da"), self.base)
 
@@ -240,18 +264,23 @@ class Plan(unittest.TestCase):
 # stand-ins for the runner's nix and gh, over one commit of this .github
 NIX = """import json, os, re, sys
 names = ["ci-vm-windows", "kept", "changed", "boxed", "new"]
-expr = sys.argv[sys.argv.index("--apply") + 1]
-if "driverInteractive" in expr:
+expr = sys.argv[sys.argv.index("--apply") + 1] if "--apply" in sys.argv else ""
+if sys.argv[1:3] == ["derivation", "show"]:
+    print(json.dumps({"derivations": {"x": {"env": {"buildCommand": "mkdir -p $out\\nexport LOGFILE=/dev/null\\n"
+                                                   "/nix/store/driver/bin/nixos-test-driver -o $out\\n"}}}}))
+elif "driverInteractive" in expr:
     print(json.dumps(names))
 else:
     assert "GH_TOKEN" not in os.environ
-    asked = re.findall(r'"([^"]+)"', expr)
+    asked = re.findall(r'"([^"]+)"', expr[expr.rindex(" [ "):])
     print(json.dumps({c: {"drv": f"/nix/store/{c}-now.drv" if c == "changed" else f"/nix/store/{c}.drv",
-                          "container": c == "boxed"} for c in asked}))
+                          "container": c == "boxed", "driver": "/nix/store/driver" if c == "boxed" else ""}
+                      for c in asked}))
 """
 GH = """import datetime, json, os, pathlib, sys
 a, sha = sys.argv[1:], os.environ["STUB_SHA"]
-listed = {c: {"drv": f"/nix/store/{c}.drv", "container": c == "boxed"} for c in ("kept", "changed", "boxed")}
+listed = {"tests": {c: {"drv": f"/nix/store/{c}.drv", "container": c == "boxed", "named": True}
+                    for c in ("kept", "changed", "boxed")}, "hosts": {}}
 if a[:2] == ["run", "download"]:
     pathlib.Path(a[a.index("--dir") + 1], "vm-baseline.json").write_text(json.dumps(listed))
 elif a[:2] == ["attestation", "verify"]:
@@ -266,7 +295,7 @@ elif "event=schedule" in a[1]:
         "html_url": "URL", "repository": {"id": 1}, "head_repository": {"id": 1}}]}))
 elif "/attempts/1/jobs" in a[1]:
     print(json.dumps({"jobs": [{"name": f"vm ({c})", "conclusion": "success", "run_id": 7, "head_sha": sha}
-                               for c in listed]}))
+                               for c in listed["tests"]]}))
 else:
     print(json.dumps({"workflow_runs": []}))
 """
@@ -339,9 +368,9 @@ class Steps(unittest.TestCase):
     def test_a_queue_run(self):
         mode, out = self.steps()
         self.assertEqual(mode, "skip")
-        self.assertEqual(out["early"], ["boxed", "new"])
+        self.assertEqual(out["early"], ["new"])
         self.assertEqual(out["rest"], [{"check": "changed", "drv": "/nix/store/changed-now.drv"}])
-        self.assertEqual(out["skipped"], {"kept": "URL"})
+        self.assertEqual(out["skipped"], {"boxed": "URL", "kept": "URL"})
         self.assertEqual(out["windows"], ["ci-vm-windows"])
 
     def test_a_queue_run_of_a_change_to_dot_github(self):

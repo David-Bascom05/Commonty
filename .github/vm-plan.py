@@ -4,7 +4,9 @@
 # The merge queue's run leaves out a test only when main's nightly run passed
 # that very derivation. Everything else, and any error, runs the test.
 #   vm-plan.py flake                                   the flake reference of every eval and build
-#   vm-plan.py eval '<checks>'                         {check: {drv, container}}
+#   vm-plan.py eval '<checks>'                         {check: {drv, container, named}}
+#   vm-plan.py named <drv> <driver>                    fails unless the drv runs that driver
+#   vm-plan.py host <check> <file>                     the machine a box container ran on
 #   vm-plan.py baseline                                what main's last nightly passed
 #   vm-plan.py split <mode> '<checks>' '<baseline>'
 #   vm-plan.py combine <mode> '<candidates>' '<shards>' '<baseline>'
@@ -14,6 +16,7 @@
 # the change's flake and gets no token.
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -58,6 +61,29 @@ def flake(root=None, sha=None):
     return f"git+file://{root}?shallow=1&rev={sha}"
 
 
+def named(drv, driver):
+    """A box container's test runs outside the sandbox (vm-test): this says
+    the derivation does nothing but run that very driver, so the same drv is
+    the same run. Anything else in its builder is something the job would not do"""
+    shown = json.loads(run("nix", "derivation", "show", f"{drv}^*"))
+    (d,) = shown.get("derivations", shown).values()
+    lines = d["env"]["buildCommand"].replace("\\\n", " ").splitlines()
+    got = [" ".join(line.split()) for line in lines if line.strip() and not line.strip().startswith("#")]
+    return got == ["mkdir -p $out", "export LOGFILE=/dev/null", f"{driver}/bin/nixos-test-driver -o $out"]
+
+
+def host():
+    """what a box container shares with the machine it runs on: GitHub's,
+    and no change can alter them"""
+    try:
+        with open("/sys/module/zfs/version") as f:
+            zfs = f.read().strip()
+    except OSError:
+        zfs = "not loaded"
+    image = f"{os.environ.get('ImageOS', '?')} {os.environ.get('ImageVersion', '?')}"
+    return {"image": image, "kernel": platform.release(), "zfs": zfs}
+
+
 def evaluate(checks, ref=None):
     ref = f"{ref or flake()}#checks.x86_64-linux"
     # the evaluated code is a change's own: no token in its environment
@@ -65,9 +91,16 @@ def evaluate(checks, ref=None):
     out = {}
     for i in range(0, len(checks), CHUNK):
         names = " ".join(json.dumps(c) for c in checks[i:i + CHUNK])
-        expr = ("cs: builtins.listToAttrs (map (n: { name = n; value = { drv = cs.${n}.drvPath; "
-                "container = cs.${n} ? config && cs.${n}.config.containers != { }; }; }) [ " + names + " ])")
-        out.update(json.loads(run("nix", "eval", "--json", "--no-write-lock-file", ref, "--apply", expr, env=env)))
+        expr = ("cs: builtins.listToAttrs (map (n: let c = cs.${n}; box = c ? config && c.config.containers != { }; in "
+                "{ name = n; value = { drv = c.drvPath; container = box; "
+                "driver = if box then c.driver.outPath else \"\"; }; }) [ " + names + " ])")
+        got = json.loads(run("nix", "eval", "--json", "--no-write-lock-file", ref, "--apply", expr, env=env))
+        for name, t in got.items():
+            driver = t.pop("driver")
+            t["named"] = not t["container"] or named(t["drv"], driver)
+            if not t["named"]:
+                print(f"::warning::{name}: its derivation does more than run its driver: it always runs", file=sys.stderr)
+        out.update(got)
         print(f"evaluated {names}", file=sys.stderr, flush=True)
     return out
 
@@ -131,10 +164,10 @@ def passed(r):
 
 
 def baseline(now=None):
-    """{"run": url, "tests": {check: drv}} from the newest nightly run alone.
-    A test counts when the signed list holds it, it is not a box container
-    (those run as root on the runner's own kernel) and its job passed"""
-    none = {"run": "", "tests": {}}
+    """{"run": url, "tests": {check: drv}, "hosts": {check: facts}} from the
+    newest nightly run alone. A test counts when the signed list holds it and
+    its job passed. hosts is only printed: what a box container ran on"""
+    none = {"run": "", "tests": {}, "hosts": {}}
     try:
         main = landed()
         now = now or datetime.now(timezone.utc)
@@ -155,8 +188,8 @@ def baseline(now=None):
             with open(path) as f:
                 listed = json.load(f)
         ok = passed(r)
-        return {"run": r["html_url"], "tests": {c: t["drv"] for c, t in listed.items()
-                                                if c in ok and t["container"] is False}}
+        return {"run": r["html_url"], "hosts": listed.get("hosts", {}),
+                "tests": {c: t["drv"] for c, t in listed["tests"].items() if c in ok}}
     except (Refused, OSError, subprocess.TimeoutExpired, KeyError, TypeError, ValueError, AttributeError) as e:
         print(f"::warning::no baseline, every test runs: {e}", file=sys.stderr)
         return none
@@ -182,7 +215,8 @@ def combine(mode, candidates, shards, base):
     drvs = {}
     for text in shards.values():
         try:
-            drvs.update({c: {"drv": t["drv"], "container": t["container"]} for c, t in json.loads(text).items()})
+            drvs.update({c: {"drv": t["drv"], "container": t["container"], "named": t["named"]}
+                         for c, t in json.loads(text).items()})
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
     rest, skipped = [], {}
@@ -192,12 +226,25 @@ def combine(mode, candidates, shards, base):
             if mode == "nightly":
                 raise Refused(f"{c} was not evaluated: the nightly run lists every test")
             rest.append({"check": c, "drv": ""})
-        elif mode == "skip" and t["container"] is False and base["tests"].get(c) == t["drv"]:
+        elif mode == "skip" and t["named"] is True and base["tests"].get(c) == t["drv"]:
             skipped[c] = base["run"]
         else:
             rest.append({"check": c, "drv": t["drv"]})
     listed = {c: drvs[c] for c in candidates} if mode == "nightly" else {}
     return {"rest": rest, "skipped": skipped, "drvs": listed}
+
+
+def hosts_lines(skipped, drvs_of, base, now):
+    """for each box container left out: what the nightly ran it on, beside
+    this run's machine. A difference is printed, never a reason to run: a
+    change cannot alter these, and the next nightly tests them"""
+    out = []
+    for c in sorted(skipped):
+        if c in drvs_of:
+            then = base.get("hosts", {}).get(c) or {}
+            out.append(f"{c}: " + ", ".join(
+                f"{k} {then.get(k, 'not recorded')} last night, {now[k]} now" for k in ("image", "kernel", "zfs")))
+    return out
 
 
 def emit(**values):
@@ -212,13 +259,28 @@ def main():
         print(flake())
     elif cmd == "eval":
         print(json.dumps(evaluate(json.loads(args[0])), separators=(",", ":")))
+    elif cmd == "named":
+        if not named(args[0], args[1]):
+            raise Refused(f"{args[0]} does more than run {args[1]}: this job's run would not be the test")
+    elif cmd == "host":
+        with open(args[1], "w") as f:
+            json.dump({args[0]: host()}, f)
     elif cmd == "baseline":
         print(json.dumps(baseline(), separators=(",", ":")))
     elif cmd == "split":
         out = split(args[0], json.loads(args[1]), json.loads(args[2]))
         emit(early=out["early"], candidates=out["candidates"], **{f"shard{i}": s for i, s in enumerate(out["shards"])})
     elif cmd == "combine":
-        out = combine(args[0], json.loads(args[1]), json.loads(args[2]), json.loads(args[3]))
+        base, shards = json.loads(args[3]), json.loads(args[2])
+        out = combine(args[0], json.loads(args[1]), shards, base)
+        boxes = set()
+        for text in shards.values():
+            try:
+                boxes |= {c for c, t in json.loads(text).items() if t["container"]}
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+        for line in hosts_lines(out["skipped"], boxes, base, host()):
+            print(line, file=sys.stderr)
         for t in out["rest"]:
             print(f"{t['check']}: runs", file=sys.stderr)
         for c, u in out["skipped"].items():

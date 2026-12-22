@@ -365,7 +365,10 @@ and the VMs it starts run on the runner's own KVM beside it. These are
 `private-ci-vm`, `public-ci-vm`, `compute-boot` and `compute-storage`;
 their other machines (`compute-boot`'s home network, router, internet and
 laptop) stay VMs. vm.yml runs such a test's driver itself, as root, in a
-systemd scope that delegates its cgroup (`Delegate=yes`), after loading the
+systemd scope that delegates its cgroup (`Delegate=yes`): the test's
+derivation does nothing but run that driver, which the job checks
+(`vm-plan.py named`), so the same derivation is the same run, `nspawn`
+included (the driver's own, from Nix). It does so after loading the
 runner's ZFS module and installing machined (`systemd-container`); nspawn
 registers the container with machined, which delegates the container's
 cgroup in turn. The container gets the host's `/dev/kvm`, `/dev/net/tun`,
@@ -385,6 +388,12 @@ egress rules; storage access from a computer.
 
 What changes in coverage:
 
+- A queue run may leave such a test out on the nightly's result like any
+  other, though the runner's image may have changed since: no change under
+  test can alter it, GitHub does so for every pull request alike, and the
+  next nightly tests it. The signed list records the image, kernel and ZFS
+  module the nightly's containers ran on; a run that leaves one out prints
+  them beside its own.
 - The box's kernel is the runner's (Ubuntu's, 7.0 in December 2026), not
   the box's NixOS kernel, and its ZFS module is Ubuntu's (2.4.1 under the
   box's 2.4.3 tools). The box's own kernel, initrd, boot and kernel

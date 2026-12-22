@@ -1132,14 +1132,14 @@ a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
 
 A queue run leaves a test out only when main's nightly run (22:23 UTC, every
-test, list signed) passed that very derivation in the last 36 hours
-(`.github/vm-plan.py`); box containers always run, any doubt or error runs.
-Who could have a test left out, and what stops each: a run of another branch,
-event or workflow (GitHub's run data and the signature's signer, ref and
-trigger); a merged branch's own commit (first-parent history); a forged or
-swapped list (the signature; it is signed in a job that runs no code of ours);
-a re-run until green (attempt 1 only); a change to `.github` (runs everything);
-a change faking its own `drvPath` (the same as editing its test: review).
+test, list signed) passed that very derivation in the last 36 hours, box
+containers too: the runner's kernel, KVM and ZFS are GitHub's, printed, and
+the next nightly's to test (`.github/vm-plan.py`). Any doubt or error runs.
+Who could have a test left out, and what stops each: another branch, event or
+workflow (GitHub's run data, the signature's signer, ref and trigger); a
+merged branch's commit (first parents); a forged list (signed where no code of
+ours runs); a re-run until green (attempt 1); a change to `.github` (all run);
+a change faking its `drvPath` (as editing its test: review).
 
 ## Required proofs
 

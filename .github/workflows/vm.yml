@@ -285,6 +285,10 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      # the box containers' machine, printed beside last night's: the module
+      # they would use here
+      - if: needs.baseline.outputs.mode == 'skip'
+        run: sudo modprobe zfs || true
       - id: plan
         env:
           MODE: ${{ needs.baseline.outputs.mode }}
@@ -348,9 +352,10 @@ jobs:
         with:
           check: ${{ matrix.check }}
 
-  # The nightly run's list, {check: drv}, signed: from the plan job's output,
-  # which no other job can change, in a job that runs no code of the
-  # repository at all. Whether each test passed is GitHub's own job data
+  # The nightly run's list, signed: tests {check: drv} from the plan job's
+  # output, which no other job can change, and hosts {check: the machine a box
+  # container ran on}, which is only ever printed. This job runs no code of
+  # the repository at all. Whether each test passed is GitHub's own job data
   sign:
     needs: [changes, list, plan, early, vm]
     if: always() && !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
@@ -358,12 +363,18 @@ jobs:
     permissions:
       id-token: write
       attestations: write
+      actions: read
     steps:
       - env:
           DRVS: ${{ needs.plan.outputs.drvs }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          printf '%s\n' "$DRVS" > "$RUNNER_TEMP/vm-baseline.json"
-          jq -e 'length > 0' "$RUNNER_TEMP/vm-baseline.json"
+          mkdir "$RUNNER_TEMP/hosts"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/hosts" \
+            --pattern "vm-host-$GITHUB_RUN_ATTEMPT-*" || echo "::warning::no record of the box containers' machines"
+          hosts=$(find "$RUNNER_TEMP/hosts" -name vm-host.json -exec cat {} + | jq -sc 'add // {}') || hosts='{}'
+          jq -n --argjson tests "$DRVS" --argjson hosts "$hosts" '{tests: $tests, hosts: $hosts}' > "$RUNNER_TEMP/vm-baseline.json"
+          jq -e '.tests | length > 0' "$RUNNER_TEMP/vm-baseline.json"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/vm-baseline.json
