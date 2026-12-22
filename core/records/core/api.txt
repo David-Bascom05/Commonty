@@ -7,6 +7,8 @@ crate: pub mod codec
 crate: pub mod disk
 crate: pub mod replica
 crate: pub mod state
+crate: pub mod view
+crate: pub mod words
 crate: pub trait Seal
 crate: pub trait Seal :: fn open(&self, log: &LogId, n: u64, sealed: &[u8]) -> Option<Vec<u8>>
 crate: pub trait Seal :: fn seal(&self, log: &LogId, n: u64, plain: &[u8]) -> Vec<u8>
@@ -161,3 +163,22 @@ crate::state: impl Cells :: pub fn shown(&self, key: &Key) -> Option<&Value>
 crate::state: impl Value
 crate::state: impl Value :: pub fn stamp(&self) -> (u64, LogId, u64, u32)
 crate::state: pub const DELETED: &str
+crate::view: #[derive(Clone, Debug, Default)] pub struct Declared
+crate::view: #[derive(Clone, Debug, Default)] pub struct Declared :: pub by_value: Vec<(String, String)>
+crate::view: #[derive(Clone, Debug, Default)] pub struct Declared :: pub words: Vec<(String, String)>
+crate::view: impl<'a> Column<'a>
+crate::view: impl<S: Seal + Sync> View<S>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn changed(&mut self, cells: &Cells, table: &str, id: RecordId)
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn damaged(&self) -> bool
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn find(&self, table: &str, field: &str, value: &[u8]) -> Vec<RecordId>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn get(&self, table: &str, id: &RecordId, field: &str) -> Option<Vec<u8>>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn list(&self, table: &str, limit: usize) -> Vec<RecordId>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn open(image: Vec<u8>, declared: Declared, seal: S) -> Option<View<S>>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn scan(&self, table: &str, field: &str, keep: impl Fn(&[u8]) -> bool + Sync) -> Vec<RecordId>
+crate::view: impl<S: Seal + Sync> View<S> :: pub fn search(&self, table: &str, text: &str) -> Vec<RecordId>
+crate::view: pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8>
+crate::view: pub fn record(cells: &Cells, table: &str, id: &RecordId) -> Option<Record>
+crate::view: pub struct View<S: Seal>
+crate::view: pub type Record = BTreeMap<String, Vec<u8>>
+crate::words: pub fn index(text: &str) -> Vec<String>
+crate::words: pub fn query(text: &str) -> Vec<String>

@@ -18,6 +18,17 @@ pub struct Box_ {
     pub candidates: BTreeMap<(u64, Option<Hash>), Vec<u8>>,
 }
 
+impl Box_ {
+    /// Written once, as far as what is held checks out: a box verifies what it
+    /// is given, so a good copy replaces one that has gone bad
+    fn put(&mut self, log: LogId, n: u64, sealed: &[u8]) {
+        match self.batches.get(&(log, n)) {
+            Some(held) if SimSeal.open(&log, n, held).is_some() => {}
+            _ => drop(self.batches.insert((log, n), sealed.to_vec())),
+        }
+    }
+}
+
 pub struct Person {
     pub replica: Device,
     skew: u64,
@@ -162,7 +173,7 @@ impl World {
             return;
         }
         for (log, n, sealed) in p.replica.batches() {
-            b.batches.entry((log, n)).or_insert_with(|| sealed.to_vec());
+            b.put(log, n, sealed);
         }
         let key = (p.replica.access().version, p.replica.settled().map(Checkpoint::id));
         if let Some(cp) = b.candidates.get(&key).and_then(|c| Checkpoint::decode(c)) {
@@ -178,7 +189,7 @@ impl World {
                 return;
             }
             for (log, n, sealed) in p.replica.batches() {
-                self.boxes[at].batches.entry((log, n)).or_insert_with(|| sealed.to_vec());
+                self.boxes[at].put(log, n, sealed);
             }
         }
         self.publish(i, was);
@@ -291,7 +302,7 @@ impl World {
         // what it keeps for others (batches not on a box) is not lost with it
         for (log, n, sealed) in old.batches() {
             if n < self.access.upto(&log) {
-                self.boxes[0].batches.entry((log, n)).or_insert_with(|| sealed.to_vec());
+                self.boxes[0].put(log, n, sealed);
             }
         }
         if !safe.is_empty() {

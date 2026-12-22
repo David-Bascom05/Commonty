@@ -172,7 +172,7 @@ aside only by the 180-day rule.
 
 A new object kind, the **log object**: `(store name, log name, n)` to bytes,
 where both names are keyed hashes. Operations: put (write once; a different
-second put is refused), list a store's log heads, get from `n`, drop up to `n`
+second put is refused, except over a copy whose signature no longer verifies), list a store's log heads, get from `n`, drop up to `n`
 (kept 90 days, as the retention protocol asks). Batches and pages are copied
 whole to as many boxes as the store's ratio survives losing, plus one: coding
 a few hundred bytes into pieces costs more than it saves.
@@ -189,8 +189,8 @@ Reads never ask a box. The device keeps its own sealed copy:
   confirmed;
 - tables in pages of about 4,096 records, held in columns (ids, stamps, value
   offsets, value bytes), each column of each page sealed by itself and mapped,
-  so a scan of one field unseals one column;
-- declared indexes as sorted pages of `(value, id)`;
+  so a scan of one field unseals one column (read whole today, not mapped);
+- declared indexes as sorted pages of `(value, id)`, comparing bytes;
 - one word index: words for spaced scripts, pairs of characters for Chinese,
   Japanese and Korean, so it needs no dictionary;
 - filters written in plain Rust. No SQL, no SQLite, no JSON, no allocation per
@@ -256,7 +256,21 @@ the journal) and `core/records/sim` (devices, two faulty boxes, crashes,
 removals and rejoins from a seed, against a reference model). Proofs of the
 model: `proofs/model/Records`.
 
-Budgets held by a test so far: merging 10,000 changes (6 ms of the laptop's
-25 ms in the sandbox this was built in) and a small change under 512 bytes.
+Also built: the read copy (`view`, `words`): columns in sealed pages opened
+when looked at, declared indexes, the word index, changes laid over it.
+
+Budgets held by tests, as measured in the sandbox this was built in, against a
+quarter of the phone's budget, with no cipher:
+
+| What | Measured | Allowed |
+| --- | --- | --- |
+| Merge 10,000 changes | 7 ms | 25 ms |
+| Open 100,000 records and show a first list | 0.06 ms | 12.5 ms |
+| Query through an index (25,000 found) | 0.4 ms | 1.25 ms |
+| Query without an index | 1.4 ms | 12.5 ms |
+| A small change | under 512 bytes | under 512 bytes |
+
+Not yet held: a write safe on disk in 5 ms (needs the disk journal), and memory
+(an opened page is kept until the copy is rebuilt).
 
 Not built: see the pull request's Handoff.

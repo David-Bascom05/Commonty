@@ -14,6 +14,8 @@ pub mod codec;
 pub mod disk;
 pub mod replica;
 pub mod state;
+pub mod view;
+pub mod words;
 
 pub use access::Access;
 pub use batch::{Batch, Kind, Op, OpRef};
