@@ -101,6 +101,14 @@ pub fn compare(line: &Line, r: &Report, l: &Limits) -> Vec<String> {
 /// A line is raised by a pull request that raises it, never lowered to pass.
 /// Returns why a new line may not replace the old, if it may not.
 pub fn may_record(old: &Line, new: &Line) -> Result<(), String> {
+    // The floor is a word-overlap baseline, not a model: its line only says
+    // what a bag of words scores on the set. When cases are added (a new
+    // service's phrasings), its score moves with the mix, so the floor's line
+    // may be re-recorded then, and only then: never with the same or fewer
+    // cases, and a real model's line is never lowered.
+    if old.model == "floor" && new.model == "floor" && new.cases > old.cases {
+        return Ok(());
+    }
     if new.accuracy < old.accuracy {
         return Err(format!("the new line {:.2}% is below the recorded {:.2}%", new.accuracy, old.accuracy));
     }

@@ -27,6 +27,8 @@ members = [
     "core/git/monty",
     "core/projects/monty",
     "core/pages/monty",
+
+    "core/monty/w8",
     "core/network",
     "core/network/testing",
     "core/accounts/core",

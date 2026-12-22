@@ -113,6 +113,26 @@ fn a_token_budget_breach_fails() {
 }
 
 #[test]
+fn the_floors_line_may_move_only_when_cases_are_added() {
+    let s = load(&default_root()).unwrap();
+    let old = s.line.clone().unwrap();
+    assert_eq!(old.model, "floor");
+    let mut more = old.clone();
+    more.cases += 1;
+    more.accuracy -= 5.0;
+    assert!(may_record(&old, &more).is_ok());
+    let mut same = old.clone();
+    same.accuracy -= 5.0;
+    assert!(may_record(&old, &same).is_err(), "same cases: still only raised");
+    let mut model = old.clone();
+    model.model = "qwen".into();
+    let mut model_more = model.clone();
+    model_more.cases += 1;
+    model_more.accuracy -= 5.0;
+    assert!(may_record(&model, &model_more).is_err(), "a real model's line is never lowered");
+}
+
+#[test]
 fn a_line_is_only_raised() {
     let s = load(&default_root()).unwrap();
     let old = s.line.clone().unwrap();
