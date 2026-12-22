@@ -108,6 +108,10 @@ pub fn blob_scope(job: &str, purpose: &str) -> [u8; 32] {
 }
 
 fn git(tools: &Tools, workspace: &Path, arguments: &[&str]) -> Result<(), String> {
+    git_indexed(tools, workspace, &workspace.join(".git").join("index"), arguments)
+}
+
+fn git_indexed(tools: &Tools, workspace: &Path, index: &Path, arguments: &[&str]) -> Result<(), String> {
     let status = Command::new(&tools.git)
         .env_clear()
         .envs(system_env())
@@ -115,6 +119,7 @@ fn git(tools: &Tools, workspace: &Path, arguments: &[&str]) -> Result<(), String
         .env("HOME", workspace)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_INDEX_FILE", index)
         .current_dir(workspace)
         .args([
             "-c",
@@ -133,6 +138,33 @@ fn git(tools: &Tools, workspace: &Path, arguments: &[&str]) -> Result<(), String
     } else {
         Err("guest Git checkout failed".into())
     }
+}
+
+/// Where the run's earlier artifacts are laid out for the job: the engine
+/// uploads them again before its steps (engine::inherit_steps)
+pub const INHERITED: &str = "commonty-inherited";
+
+fn inherit_artifacts(tools: &Tools, workspace: &Path, bundle: &Path, commit: &str) -> Result<(), String> {
+    if !(commit.len() == 40 || commit.len() == 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("the run's artifacts are not named by a commit".into());
+    }
+    if workspace.join(INHERITED).symlink_metadata().is_ok() {
+        return Err(format!("the repository holds {INHERITED}, which carries a run's artifacts"));
+    }
+    git(tools, workspace, &["fetch", "--no-tags", bundle.to_str().ok_or("bundle path")?, commit])?;
+    // beside the checkout's index, which stays the source's
+    let prefix = format!("--prefix={INHERITED}/");
+    git_indexed(tools, workspace, &workspace.join(".git").join("commonty-artifacts"), &["read-tree", commit])?;
+    git_indexed(tools, workspace, &workspace.join(".git").join("commonty-artifacts"), &["checkout-index", "-a", &prefix])?;
+    // never a change the job's `git status` shows
+    let exclude = workspace.join(".git").join("info").join("exclude");
+    fs::create_dir_all(exclude.parent().ok_or("git directory")?).map_err(|e| e.to_string())?;
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(exclude)
+        .and_then(|mut f| writeln!(f, "/{INHERITED}/"))
+        .map_err(|e| e.to_string())
 }
 
 fn bundle_output(root: &Path, file: &Path) -> Result<(), String> {
@@ -287,6 +319,9 @@ pub fn execute(
         .map_err(|e| e.to_string())?;
     if !head.status.success() || String::from_utf8_lossy(&head.stdout).trim() != input.revision {
         return Err("the checked-out commit is not the signed revision".into());
+    }
+    if let Some(commit) = input.resolved.as_ref().and_then(|r| r.artifacts.as_deref()) {
+        inherit_artifacts(tools, &workspace, &bundle, commit)?;
     }
     // the engine names the repository from origin and the actor from
     // user.name (commonty_ci_workflow::context)

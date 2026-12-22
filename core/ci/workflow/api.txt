@@ -280,6 +280,7 @@ crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize
 crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Conclusion :: Skipped
 crate::graph: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Conclusion :: Success
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved
+crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub artifacts: Option<String>
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub inputs: Map<String, Value>
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub matrix: Map<String, Value>
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub name: String

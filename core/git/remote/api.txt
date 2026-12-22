@@ -762,10 +762,13 @@ crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub cancel
 crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub finished: Option<Conclusion>
 crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub queued: Vec<JobSpec>
 crate::runs: impl Runs
+crate::runs: impl Runs :: pub fn artifacts_commit(&self, spec: &JobSpec, bare: &Path) -> Result<Option<String>, String>
 crate::runs: impl Runs :: pub fn at(app_dir: &Path) -> Runs
+crate::runs: impl Runs :: pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String>
 crate::runs: impl Runs :: pub fn report(&self, spec: &JobSpec, conclusion: Conclusion, outputs: BTreeMap<String, String>, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: pub fn report_of(artifacts: &[u8]) -> Report
+crate::runs: pub fn summary(log: &[u8], artifacts: &[u8]) -> Option<String>
 crate::runs: pub struct Runs
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub branches: Vec<String>

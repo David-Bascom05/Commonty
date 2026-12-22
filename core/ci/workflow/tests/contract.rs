@@ -193,6 +193,7 @@ fn a_job_starts_only_once_every_job_it_needs_has_finished() {
 fn a_value_filled_into_a_job_never_becomes_an_expression() {
     let mut document: yaml_serde::Value = yaml_serde::from_str("jobs: {a: {needs: b, env: {V: '${{ needs.b.outputs.x }}'}}}").unwrap();
     let resolved = commonty_ci_workflow::graph::Resolved {
+        artifacts: None,
         needs: serde_json::json!({"b": {"outputs": {"x": "${{ secrets.KEY }}"}}}).as_object().unwrap().clone(),
         ..Default::default()
     };

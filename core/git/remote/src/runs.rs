@@ -97,13 +97,87 @@ impl Runs {
         }
     }
 
+    fn artifacts(&self, key: &str) -> Result<PathBuf, String> {
+        key_ok(key)?;
+        Ok(self.dir.with_file_name("artifacts").join(key))
+    }
+
+    /// Keeps what a job uploaded for the jobs after it, while its run is
+    /// going: regular files under their artifact's folder, nothing else
+    pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String> {
+        let Some(key) = &spec.run_key else { return Ok(()) };
+        if self.load(key)?.is_none() {
+            return Ok(());
+        }
+        let dir = self.artifacts(key)?;
+        let mut archive = tar::Archive::new(tar);
+        for entry in archive.entries().map_err(|e| e.to_string())? {
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+            let parts: Vec<_> = path.components().filter(|c| *c != std::path::Component::CurDir).collect();
+            let plain = parts.len() > 1
+                && parts.iter().all(|c| matches!(c, std::path::Component::Normal(n) if !n.eq_ignore_ascii_case(".git")))
+                && parts[0].as_os_str() != FOLDER;
+            if !plain || !entry.header().entry_type().is_file() {
+                continue;
+            }
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            entry.unpack_in(&dir).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// The kept artifacts as a commit in the repository at `bare`
+    pub fn artifacts_commit(&self, spec: &JobSpec, bare: &Path) -> Result<Option<String>, String> {
+        let Some(key) = &spec.run_key else { return Ok(None) };
+        let dir = self.artifacts(key)?;
+        if !dir.is_dir() {
+            return Ok(None);
+        }
+        let index = self.dir.with_file_name("artifacts").join(format!(".{key}.index"));
+        let git = |args: &[&str]| -> Result<String, String> {
+            let o = std::process::Command::new("git")
+                .arg("--git-dir")
+                .arg(bare)
+                .arg("--work-tree")
+                .arg(&dir)
+                .args(["-c", "core.autocrlf=false", "-c", "core.hooksPath=/dev/null"])
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_INDEX_FILE", &index)
+                .env("GIT_AUTHOR_NAME", "commonty")
+                .env("GIT_AUTHOR_EMAIL", "ci@commonty.invalid")
+                .env("GIT_COMMITTER_NAME", "commonty")
+                .env("GIT_COMMITTER_EMAIL", "ci@commonty.invalid")
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !o.status.success() {
+                return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+            }
+            Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+        };
+        let _ = std::fs::remove_file(&index);
+        let made = git(&["add", "-A", "-f", "."])
+            .and_then(|_| git(&["write-tree"]))
+            .and_then(|tree| git(&["commit-tree", &tree, "-m", "the run's artifacts"]));
+        let _ = std::fs::remove_file(&index);
+        made.map(Some)
+    }
+
     /// Queues what may start now and keeps the run; the queue is written
     /// first, so a stop in between queues the same jobs again, not none
     fn advance(&self, key: &str, graph: &Graph, mut run: Run, queue: &Queue, now: u64) -> Result<Moved, String> {
         let base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
         let mut moved = Moved::default();
         for ready in graph.advance(&mut run.progress, &base)? {
-            let spec = leg_spec(&run, key, &ready, now)?;
+            let mut spec = leg_spec(&run, key, &ready, now)?;
+            // a job after others may download what they uploaded; which
+            // commit holds it is the sender's to say
+            if let Some(r) = spec.resolved.as_mut().filter(|r| !r.needs.is_empty()) {
+                if self.artifacts(key)?.is_dir() {
+                    r.artifacts = Some(String::new());
+                }
+            }
             queue.put(&spec)?;
             run.out.insert(spec.job.clone(), (ready.job.clone(), ready.leg));
             moved.queued.push(spec);
@@ -114,6 +188,7 @@ impl Runs {
         moved.finished = graph.conclusion(&run.progress)?;
         let path = self.path(key)?;
         if moved.finished.is_some() {
+            let _ = std::fs::remove_dir_all(self.artifacts(key)?);
             match std::fs::remove_file(path) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -179,6 +254,37 @@ pub fn report_of(artifacts: &[u8]) -> Report {
         return Report::read(&bytes).unwrap_or_default();
     }
     Report::default()
+}
+
+/// What a run shows beside its log and artifacts, as a page of Markdown: the
+/// log's annotations, the job's outputs and its step summary; nothing to
+/// show is no page
+pub fn summary(log: &[u8], artifacts: &[u8]) -> Option<String> {
+    let annotations = commonty_ci_workflow::report::annotations_of_log(&String::from_utf8_lossy(log));
+    let report = report_of(artifacts);
+    let mut out = String::new();
+    if !annotations.is_empty() {
+        out.push_str("## Annotations\n\n");
+        for a in &annotations {
+            let at = match (&a.file, a.line) {
+                (Some(f), Some(l)) => format!(" ({f}:{l})"),
+                (Some(f), None) => format!(" ({f})"),
+                _ => String::new(),
+            };
+            let title = a.title.as_ref().map(|t| format!("{t}: ")).unwrap_or_default();
+            out.push_str(&format!("- **{:?}**{at}: {title}{}\n", a.level, a.message.replace('\n', "\n  ")));
+        }
+        out.push('\n');
+    }
+    if !report.outputs.is_empty() {
+        out.push_str("## Outputs\n\n");
+        for (name, value) in &report.outputs {
+            out.push_str(&format!("- `{name}`: {}\n", value.replace('\n', "\n  ")));
+        }
+        out.push('\n');
+    }
+    out.push_str(&report.summary);
+    (!out.trim().is_empty()).then_some(out)
 }
 
 #[cfg(test)]
@@ -274,6 +380,49 @@ jobs:
         let moved = done(&queue, &first[0], Conclusion::Failure, &[]);
         assert_eq!(names(&moved.queued), ["done"]);
         assert_eq!(moved.queued[0].resolved.as_ref().unwrap().needs["test"]["result"], "skipped");
+    }
+
+    #[test]
+    fn what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = start(tmp.path());
+        let mut upload = tar::Builder::new(Vec::new());
+        for path in ["bundle/app.bin", ".commonty-report/report.json", "loose-file", "x/.git/config"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(3);
+            header.set_mode(0o644);
+            header.set_entry_type(tar::EntryType::Regular);
+            upload.append_data(&mut header, path, &b"abc"[..]).unwrap();
+        }
+        queue.runs().keep_artifacts(&first[0], &upload.into_inner().unwrap()).unwrap();
+        let moved = done(&queue, &first[0], Conclusion::Success, &[("crates", r#"["a"]"#)]);
+        let next = &moved.queued[0];
+        assert_eq!(next.resolved.as_ref().unwrap().artifacts.as_deref(), Some(""));
+        let bare = tmp.path().join("bare.git");
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&bare).status().unwrap().success());
+        let commit = queue.runs().artifacts_commit(next, &bare).unwrap().unwrap();
+        let listed = std::process::Command::new("git").arg("--git-dir").arg(&bare).args(["ls-tree", "-r", "--name-only", &commit]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&listed.stdout), "bundle/app.bin\n");
+        // the run over, nothing is kept
+        let last = done(&queue, next, Conclusion::Success, &[]);
+        let end = done(&queue, &last.queued[0], Conclusion::Success, &[]);
+        assert_eq!(end.finished, Some(Conclusion::Success));
+        assert_eq!(queue.runs().artifacts_commit(next, &bare).unwrap(), None);
+    }
+
+    #[test]
+    fn a_run_shows_its_annotations_outputs_and_summary() {
+        let log = serde_json::json!({"type": "step_finished", "output": "Standard Output:\n::error file=a.rs,line=3::broke\n"}).to_string();
+        let body = serde_json::to_vec(&Report { outputs: [("v".to_string(), "1".to_string())].into(), summary: "# Built".into() }).unwrap();
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        header.set_entry_type(tar::EntryType::Regular);
+        tar.append_data(&mut header, format!("{FOLDER}/{FILE}"), &body[..]).unwrap();
+        let page = summary(log.as_bytes(), &tar.into_inner().unwrap()).unwrap();
+        assert_eq!(page, "## Annotations\n\n- **Error** (a.rs:3): broke\n\n## Outputs\n\n- `v`: 1\n\n# Built");
+        assert_eq!(summary(b"", b""), None);
     }
 
     #[test]

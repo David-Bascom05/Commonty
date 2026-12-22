@@ -86,6 +86,10 @@ pub struct Resolved {
     /// workflow_dispatch's inputs
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub inputs: Map<String, Value>,
+    /// the commit, beside the source in its bundle, holding what the run's
+    /// finished jobs uploaded: a folder an artifact
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifacts: Option<String>,
 }
 
 /// One job leg that may start now
@@ -494,7 +498,7 @@ impl Graph {
             runs_on,
             environment,
             timeout_minutes,
-            resolved: Resolved { name: called, needs, matrix, inputs },
+            resolved: Resolved { name: called, needs, matrix, inputs, artifacts: None },
         })
     }
 

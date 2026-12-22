@@ -113,6 +113,7 @@ jobs:
             needs: json!({"changes": {"result": "success", "outputs": {"app": "true", "units": "a b"}}}).as_object().unwrap().clone(),
             matrix: json!({"os": "b"}).as_object().unwrap().clone(),
             inputs: json!({"base": "abc"}).as_object().unwrap().clone(),
+            artifacts: None,
         };
         job_document(&mut doc, "test", Some(&resolved), &["GIVEN"]).unwrap();
         assert!(doc.get("concurrency").is_none());

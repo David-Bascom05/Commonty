@@ -182,6 +182,52 @@ pub fn event_env(executable: &mut yaml_serde::Value, input: &Input) -> Result<()
 /// as the steps left them, written where the artifacts are (the engine
 /// reports neither). Output names go as data; only the job's own output
 /// expressions are evaluated.
+/// The run's earlier artifacts, uploaded again before the job's own steps. The
+/// engine's workspace starts empty and it uploads from nowhere else, so they
+/// are copied into it, uploaded, and removed.
+pub fn inherit_steps(executable: &mut yaml_serde::Value, job: &str, workspace: &Path) -> Result<Vec<String>, String> {
+    let folder = workspace.join(crate::guest::INHERITED);
+    let Ok(entries) = fs::read_dir(&folder) else { return Ok(vec![]) };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        // they reach a shell and `with:`: only what needs no quoting there,
+        // and nothing the engine would evaluate
+        .filter(|n| !n.starts_with('.') && n.chars().all(|c| c.is_alphanumeric() || " ._-+()=,@".contains(c)))
+        .collect();
+    names.sort();
+    if names.is_empty() {
+        return Ok(names);
+    }
+    let from = folder
+        .to_str()
+        .ok_or("guest workspace path encoding")?
+        .replace('\\', "/")
+        .replace('\'', "'\"'\"'");
+    let here = crate::guest::INHERITED;
+    let shell = |name: &str, run: String| serde_json::json!({ "name": name, "shell": "bash", "run": run });
+    let mut added = vec![shell("Commonty: bring the run's artifacts", format!("mkdir {here} && cp -R '{from}/.' {here}/"))];
+    added.extend(names.iter().map(|name| {
+        serde_json::json!({
+            "name": format!("Commonty: the run's artifact {name}"),
+            "uses": format!("actions/upload-artifact@commonty-engine-{}", commonty_ci_client::ENGINE_REV),
+            "with": {"name": name, "path": format!("{here}/{name}"), "include-hidden-files": true},
+        })
+    }));
+    added.push(shell("Commonty: clear them away", format!("rm -rf {here}")));
+    let steps = executable
+        .get_mut("jobs")
+        .and_then(|j| j.get_mut(job))
+        .and_then(|j| j.get_mut("steps"))
+        .and_then(yaml_serde::Value::as_sequence_mut)
+        .ok_or("the job has no steps")?;
+    for (i, step) in added.into_iter().enumerate() {
+        steps.insert(i, yaml_serde::to_value(step).map_err(|e| e.to_string())?);
+    }
+    Ok(names)
+}
+
 pub fn report_step(executable: &mut yaml_serde::Value, job: &str, helper: &str) -> Result<(), String> {
     let job = executable
         .get_mut("jobs")
@@ -404,6 +450,11 @@ pub fn run(
     // These adapter steps execute inside the same guest and receive no extra
     // authority. The original signed workflow bytes are kept unchanged.
     let mut executable = document;
+    // what came from earlier jobs is not exported again as this job's
+    let again: String = inherit_steps(&mut executable, &input.job_name, workspace)?
+        .iter()
+        .map(|n| format!("rm -rf '.commonty-ci-export/{n}'; "))
+        .collect();
     let steps = executable
         .get_mut("jobs")
         .and_then(|j| j.get_mut(&input.job_name))
@@ -425,7 +476,7 @@ pub fn run(
     steps.push(
         yaml_serde::to_value(serde_json::json!({
             "name":"Commonty: persist artifact output", "if":"${{ always() }}", "shell":"bash",
-            "run":format!("'{helper}' collect-artifacts")
+            "run":format!("{again}'{helper}' collect-artifacts")
         }))
         .map_err(|e| e.to_string())?,
     );

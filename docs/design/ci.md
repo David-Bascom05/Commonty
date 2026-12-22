@@ -401,6 +401,25 @@ Decided 2026-12-07 (David):
   at most 20 tokens, each with its own `jti`. A grant is material like a
   secret: it follows the mode.
 
+### Artifacts between a run's jobs
+
+The sender keeps what each finished job uploaded while the run is going,
+and hands it to the jobs after it: a second commit in the sealed source
+bundle, a folder an artifact, named by the signed input. The guest lays it
+out and uploads it again before the job's steps, so `download-artifact`
+finds it. A job with artifacts to take goes to the owner's own box: another's
+box builds a public job from the public repository alone. An artifact name
+holding characters a shell reads is not carried (checked by
+`earlier_artifacts_are_uploaded_again_before_the_jobs_steps`), and nothing
+but regular files under an artifact's folder is kept, so an uploading job
+cannot write outside it (`what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends`).
+
+A run also shows `summary.md` beside its log and artifacts: the log's
+annotations (GitHub's `::error`, `::warning`, `::notice`, at most 50), the
+job's outputs and its step summary. Read it with `commonty git run-output
+<repo> <run> summary.md`, or save it from the run in the app; the app does
+not yet draw it inline.
+
 ### Repository secrets on queued jobs
 
 Built: `commonty git secret-set <repo> <NAME>` (the value on stdin), with
@@ -1633,8 +1652,8 @@ Built (`core/ci`, `os/services/ci`):
 
 Not yet:
 
-- OIDC tokens and environments (and their secrets) on queued jobs; artifacts passed
-  between the jobs of a run; stopping a job already on a box.
+- OIDC tokens and environments (and their secrets) on queued jobs; stopping a job
+  already on a box.
 - Private jobs on a pinned box: it has no owner key to take a job with
   until it is claimed by its console code.
 - A page in the app for sending a private job (the `control` command's

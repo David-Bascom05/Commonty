@@ -147,3 +147,19 @@ fn every_job_of_this_repository_plans() {
     assert!(planned > 40, "only {planned} legs planned");
     println!("{planned} job legs planned");
 }
+
+#[test]
+fn earlier_artifacts_are_uploaded_again_before_the_jobs_steps() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    for name in ["bundle", "it's $(x)", ".hidden"] {
+        std::fs::create_dir_all(tmp.path().join("commonty-inherited").join(name)).unwrap();
+    }
+    let mut document: yaml_serde::Value = yaml_serde::from_str("jobs: {a: {steps: [{run: mine}]}}").unwrap();
+    let names = commonty_ci_executor::engine::inherit_steps(&mut document, "a", tmp.path()).unwrap();
+    // a name a shell would read as more than a name is not carried
+    assert_eq!(names, ["bundle"]);
+    let steps = document["jobs"]["a"]["steps"].as_sequence().unwrap();
+    assert_eq!(steps.len(), 4);
+    assert_eq!(steps[1]["with"]["path"].as_str(), Some("commonty-inherited/bundle"));
+    assert_eq!(steps[3]["run"].as_str(), Some("mine"));
+}

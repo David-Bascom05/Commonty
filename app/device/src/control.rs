@@ -850,7 +850,18 @@ impl Device {
         // a bundle names refs, and the commit may be no branch's tip now
         let named = "refs/heads/commonty-ci-send";
         git_in(bare, &["update-ref", named, &input.revision])?;
-        let made = git_in(bare, &["bundle", "create", &bundle_path.to_string_lossy(), named]);
+        // and what the run's earlier jobs uploaded, when the job is told of it
+        let inherited = "refs/heads/commonty-ci-artifacts";
+        let artifacts = input.resolved.as_ref().and_then(|r| r.artifacts.clone());
+        let mut create = vec!["bundle".to_string(), "create".into(), bundle_path.to_string_lossy().into_owned(), named.into()];
+        if let Some(commit) = &artifacts {
+            git_in(bare, &["update-ref", inherited, commit])?;
+            create.push(inherited.into());
+        }
+        let made = git_in(bare, &create.iter().map(String::as_str).collect::<Vec<_>>());
+        if artifacts.is_some() {
+            let _ = git_in(bare, &["update-ref", "-d", inherited]);
+        }
         let _ = git_in(bare, &["update-ref", "-d", named]);
         let bundle = made.and_then(|_| std::fs::read(&bundle_path).map_err(|e| e.to_string()));
         let _ = std::fs::remove_file(&bundle_path);
@@ -940,7 +951,10 @@ impl Device {
                 input.effect = commonty_control_worker::protocol::EffectClass::Unknown;
                 input.target.os = os_of(image.os);
                 input.timeout_seconds = spec.timeout_minutes.map_or(OWN_SECONDS, |m| m.saturating_mul(60).min(24 * 3600));
-                let input = for_box(input, image, &spec.runs_on, offer, &a.box_key)?;
+                let mut input = for_box(input, image, &spec.runs_on, offer, &a.box_key)?;
+                if let Some(r) = input.resolved.as_mut().filter(|r| r.artifacts.is_some()) {
+                    r.artifacts = queue.runs().artifacts_commit(&spec, &bare)?;
+                }
                 // the run's check, for the box to sign
                 let check = commonty_git::dispatch::assignment(&spec, &local.username, &a.box_key, now()).sign_with(key.public(), &sign)?;
                 let stub = serde_json::json!({ "assignment": check, "event": spec.event }).to_string();
@@ -1053,6 +1067,9 @@ impl Device {
         let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         let mut outputs = commonty_git::runs::report_of(&artifacts).outputs;
         outputs.retain(|_, v| !held.iter().any(|s| !s.is_empty() && v.contains(s.as_str())));
+        if let Some(spec) = &p.spec {
+            self.keep_artifacts(spec, &artifacts)?;
+        }
         self.moved_on(p, passed, outputs)?;
         Ok(run)
     }
@@ -1074,6 +1091,12 @@ impl Device {
     fn moved_on(&self, p: &Pending, passed: bool, outputs: BTreeMap<String, String>) -> Result<(), String> {
         let Some(spec) = &p.spec else { return Ok(()) };
         self.report_run(spec, passed, outputs)
+    }
+
+    fn keep_artifacts(&self, spec: &commonty_git::dispatch::JobSpec, artifacts: &[u8]) -> Result<(), String> {
+        let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
+        let queue = commonty_git::dispatch::Queue::at(&crate::gitlocal::local(&self.dir.join("git"), &me).dir);
+        queue.runs().keep_artifacts(spec, artifacts)
     }
 
     fn report_run(&self, spec: &commonty_git::dispatch::JobSpec, passed: bool, outputs: BTreeMap<String, String>) -> Result<(), String> {
@@ -1113,16 +1136,22 @@ impl Device {
             started,
             finished: now(),
         };
-        let files = [
+        let mut files = vec![
             commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path: log_path.clone() },
             commonty_git::ci::File { name: "artifacts.tar".into(), kind: commonty_git::record::OutputKind::Artifact, path: art_path.clone() },
         ];
+        let summary_path = tmp.join(format!("{}.md", &job[..16]));
+        if let Some(page) = commonty_git::runs::summary(log, artifacts) {
+            std::fs::write(&summary_path, page).map_err(|e| e.to_string())?;
+            files.push(commonty_git::ci::File { name: "summary.md".into(), kind: commonty_git::record::OutputKind::Artifact, path: summary_path.clone() });
+        }
         let r = self.with_client_mut(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
             commonty_git::ci::store(c, repo, run, &files, &[], &fresh)
         });
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_file(&art_path);
+        let _ = std::fs::remove_file(&summary_path);
         let rec = r?;
         Ok(serde_json::json!({ "job": job, "run": rec.run, "conclusion": conclusion, "image": output.image }))
     }
@@ -1276,6 +1305,8 @@ fn public_input(spec: &commonty_git::dispatch::JobSpec) -> Option<commonty_ci_cl
 fn goes_public(spec: &commonty_git::dispatch::JobSpec) -> bool {
     use commonty_ci_workflow::images::{builtin, Os};
     spec.public && spec.runs == "any-box" && spec.secrets == "none" && !spec.oidc && spec.environment.is_none()
+        // a box building from the public repository has no earlier job's files
+        && spec.resolved.as_ref().is_none_or(|r| r.artifacts.is_none())
         && builtin().iter().any(|i| Some(&i.name) == spec.image.as_ref() && i.os == Os::Linux)
 }
 
@@ -1554,6 +1585,7 @@ impl Device {
         let approval = commonty_control_worker::engine::Approval { result: attempt };
         control.call(sign, subject, "approve", serde_json::to_string(&approval).map_err(|e| e.to_string())?)?;
         let passed = output.verdict == commonty_ci_client::Verdict::Verified;
+        self.keep_artifacts(&p.spec, &artifacts)?;
         self.report_run(&p.spec, passed, commonty_git::runs::report_of(&artifacts).outputs)
     }
 }
