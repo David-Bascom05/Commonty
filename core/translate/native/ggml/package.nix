@@ -23,6 +23,7 @@ let
       ./0001-vulkan-mali-batch-kernels.patch
       ./0002-cpu-q6k-batch-kernel.patch
       ./0003-cpu-q4k-batch-kernel.patch
+      ./0004-cpu-q6k-repacked-batch-kernel.patch
     ];
   };
   common = {
@@ -33,6 +34,7 @@ let
       "${here}/0001-vulkan-mali-batch-kernels.patch"
       "${here}/0002-cpu-q6k-batch-kernel.patch"
       "${here}/0003-cpu-q4k-batch-kernel.patch"
+      "${here}/0004-cpu-q6k-repacked-batch-kernel.patch"
     ];
     dontUseCmakeConfigure = true;
     installPhase = "touch $out";

@@ -314,21 +314,22 @@ not repack it, and it unpacks the same two rows of weights again for every two
 columns of the batch. At 2048 by 120,818 it is about a quarter of the
 instructions of checking a token on the CPU.
 
-Two kernels take the two largest, for batches of 8 or more, in builds with
-`+i8mm` and without SVE for the second (`GGML_CPU_COMMONTY=0` keeps ggml's
+Three kernels take all three, for batches of 8 or more, in builds with
+`+i8mm`, the last two without SVE (`GGML_CPU_COMMONTY=0` keeps ggml's
 paths):
 
 | Patch | Product | Batch 8 | 16 | 32 | ggml |
 | --- | --- | --- | --- | --- | --- |
 | `0002-cpu-q6k-batch-kernel.patch` | Q6_K, not repacked | 4.1 | 5.1 | 5.1 | 2.2 |
 | `0003-cpu-q4k-batch-kernel.patch` | Q4_K, repacked | 6.7 | 7.8 | 8.4 | 5.8 |
+| `0004-cpu-q6k-repacked-batch-kernel.patch` | Q6_K, repacked | 4.4 | 5.8 | 6.8 | 3.9 |
 
-Both unpack the weights once for many columns or rows of the batch, where
-ggml unpacks them again for every two or four. Neither does anything for what
-the GPU takes. The repacked Q6_K layers are left as ggml has them.
+Each unpacks the weights once for many columns or rows of the batch, where
+ggml unpacks them again for every two or four. None does anything for what the
+GPU takes.
 
 **Correctness** (`test-cpu-kernels.cpp`, Nix check `translate-kernels-cpu`,
-emulated): 324 cases, rows and columns around the tiles' edges, through
+emulated): 421 cases, rows and columns around the tiles' edges, through
 `ggml_mul_mat` with threads and alone. The kernels' answers are the same to
 the bit as the arithmetic redone in the test (the rows left over from a
 multiple of four stay ggml's), and every input and output of a kernel called
@@ -337,21 +338,26 @@ emulated, gave the same words with the kernels on and off.
 
 ### The phone runs
 
-Untried: written here without an NDK or a phone. They need the NDK, `glslc`,
-and Vulkan-Headers and SPIRV-Headers for the build machine (the NDK ships no
-`vulkan.hpp`).
+The three builds below work with NDK r27c, and the CPU test built that way
+(statically, to run without a phone) passes its 421 cases in an emulator. The
+`adb` runs are untried: no phone yet. The build also needs `glslc`,
+Vulkan-Headers (the NDK ships no `vulkan.hpp`) and SPIRV-Headers for this
+machine, taken below from the repository's nixpkgs. On the laptop, run the
+builds under `lapcap`.
 
 ```
 pip download --no-deps --no-binary :all: llama-cpp-python==0.3.38
 tar xzf llama_cpp_python-0.3.38.tar.gz
 L=$PWD/llama_cpp_python-0.3.38/vendor/llama.cpp
 for p in core/translate/native/ggml/000*.patch; do patch -p1 -d $L < $p; done
+nix_path() { nix build --inputs-from . "nixpkgs#$1" --no-link --print-out-paths; }
+V=$(nix_path vulkan-headers) S=$(nix_path spirv-headers) G=$(nix_path shaderc.bin)
 android="-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 -DCMAKE_BUILD_TYPE=Release
   -DBUILD_SHARED_LIBS=OFF -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF
   -DGGML_CPU_ARM_ARCH=armv8.6-a+dotprod+i8mm
-  -DVulkan_INCLUDE_DIR=<Vulkan-Headers>/include -DVulkan_GLSLC_EXECUTABLE=$(command -v glslc)
-  -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DSPIRV-Headers_DIR=<SPIRV-Headers>/share/cmake/SPIRV-Headers"
+  -DVulkan_INCLUDE_DIR=$V/include -DVulkan_GLSLC_EXECUTABLE=$G/bin/glslc
+  -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DSPIRV-Headers_DIR=$S/share/cmake/SPIRV-Headers"
 cmake -S core/translate/native/ggml -B k-android -DLLAMA=$L $android && cmake --build k-android
 cmake -S core/translate/native -B mt-android -DLLAMA=$L $android && cmake --build mt-android --target mt
 cmake -S $L -B llama-android $android && cmake --build llama-android --target llama-bench
@@ -385,7 +391,7 @@ for c in 0 1 2; do
 done
 
 # 5. the CPU: right answers on the phone's cores, then the output layer's time
-#    and the widest Q4_K product, ours and ggml's, on one thread and on four
+#    and the layers' widest Q4_K and Q6_K ones, ours and ggml's, on one thread and on four
 adb shell "cd $D && ./test-cpu-kernels | tail -20"
 for t in 1 4; do for c in 0 1; do adb shell "cd $D && echo COMMONTY=$c; GGML_CPU_COMMONTY=$c ./test-cpu-kernels --time $t"; sleep 60; done; done
 ```
