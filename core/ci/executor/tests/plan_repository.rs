@@ -32,6 +32,7 @@ fn outputs_of(name: &str) -> String {
     match name {
         "bundles" => r#"[{"os":"ubuntu-24.04","platform":"linux-x86_64"},{"os":"windows-latest","platform":"windows-x86_64"}]"#.into(),
         "checks" => r#"["ci-vm","storage"]"#.into(),
+        "platform_os" => r#"["windows-latest","macos-latest"]"#.into(),
         "windows" => r#"["ci-vm-windows"]"#.into(),
         "units" | "app_units" => "commonty-app-core commonty-app".into(),
         "sections" => String::new(),
