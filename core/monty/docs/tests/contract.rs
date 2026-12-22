@@ -171,3 +171,17 @@ fn the_semantic_cases_are_well_formed_and_name_real_chunks() {
     ids.dedup();
     assert_eq!(ids.len(), f.cases.len(), "case ids are unique");
 }
+
+#[test]
+fn the_real_guide_answers_its_own_questions() {
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs");
+    if !docs.join("guide").exists() {
+        return; // the nix source holds only this crate; the repository's own run has the guide
+    }
+    let b = Bundle::build(&docs, "0.1", DocsSettings::default().chunk_bytes).unwrap();
+    let e = HashEmbedder::default();
+    let idx = DocsIndex::build(b, &e, settings());
+    let f: CaseFile = serde_json::from_slice(&std::fs::read(root().join("guide-cases.json")).unwrap()).unwrap();
+    let r = score(&idx, &e, &f.cases, false);
+    assert!(r.passes(&f.gate), "recall {} unknown {} facts {}\n{:#?}", r.recall(), r.unknown(), r.facts(), r.failures);
+}

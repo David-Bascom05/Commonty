@@ -1,0 +1,19 @@
+{
+  "_note": "Scored against the repository's real docs/guide with the stand-in embedder. semantic:true cases are for the laptop run with the catalogue's embedding model.",
+  "gate": { "min_recall": 1.0, "min_unknown": 1.0, "min_facts": 1.0 },
+  "cases": [
+    { "id": "g-linux", "question": "how do I install Commonty on Linux", "retrieve": ["install#linux"], "facts": ["AppImage"] },
+    { "id": "g-windows-warning", "question": "Windows says it protected my PC when I run the installer", "retrieve": ["install#windows"], "facts": ["Run anyway"] },
+    { "id": "g-mac", "question": "which download is right for an Apple silicon Mac", "retrieve": ["install#macos"] },
+    { "id": "g-android", "question": "install Commonty on Android", "retrieve": ["install#android"], "facts": ["Android 9"] },
+    { "id": "g-updates", "question": "does the app update itself", "retrieve": ["install#updates"], "facts": ["signed"] },
+    { "id": "g-checksum", "question": "how do I check the download fingerprint", "retrieve": ["install#check-the-download"] },
+    { "id": "g-join", "question": "how do I join with an invite", "retrieve": ["join#make-your-account"], "facts": ["Join with an invite"] },
+    { "id": "g-recovery", "question": "what is the recovery key for", "retrieve": ["join#your-recovery-key"], "facts": ["nobody, including us, can reset it"] },
+    { "id": "g-approve", "question": "sign in on another device", "retrieve": ["join#sign-in-on-another-device"], "facts": ["Approve from another device"] },
+    { "id": "g-none-1", "question": "what is the capital of France", "none": true },
+    { "id": "g-none-2", "question": "how do I configure a kubernetes cluster", "none": true },
+    { "id": "g-sem-1", "question": "my laptop runs Ubuntu, what do I download", "retrieve": ["install#linux"], "semantic": true },
+    { "id": "g-sem-2", "question": "I forgot my password and lost my phone", "retrieve": ["join#your-recovery-key"], "semantic": true }
+  ]
+}

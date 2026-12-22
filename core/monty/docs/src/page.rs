@@ -6,6 +6,7 @@
 //! title: Add a device
 //! id: devices            (optional; defaults to the file's name without .md)
 //! routine: settings.add-device-tour   (optional; what "Show me" starts)
+//! covers: settings.devices, settings.add-device-tour   (optional; what the coverage check holds it to)
 //! ---
 //! ```
 //!
@@ -22,6 +23,9 @@ pub struct Page {
     pub description: String,
     /// The routine id "Show me" starts, as the manifest publishes it (checked in the Help manifest, not here).
     pub routine: Option<String>,
+    /// Place and routine ids this page documents (`covers: settings.devices, git.add-repo-tour`), for the
+    /// coverage check.
+    pub covers: Vec<String>,
     pub body: String,
 }
 
@@ -35,6 +39,7 @@ pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<
     }
     let (mut help, mut title, mut id, mut routine) = (in_guide, None, None, None);
     let (mut section, mut description) = (String::new(), String::new());
+    let mut covers: Vec<String> = Vec::new();
     let mut closed = false;
     let mut header_bytes = text.lines().next().map_or(0, str::len) + 1;
     for line in lines {
@@ -52,6 +57,7 @@ pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<
                 "id" => id = Some(v),
                 "section" => section = v,
                 "description" => description = v,
+                "covers" => covers = v.split(',').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect(),
                 "routine" => routine = Some(v).filter(|r| !r.is_empty()),
                 _ => {}
             }
@@ -69,7 +75,7 @@ pub fn parse_page(file_stem: &str, text: &str, in_guide: bool) -> Result<Option<
         .filter(|t| !t.is_empty())
         .or_else(|| first_heading(&body))
         .unwrap_or_else(|| id.clone());
-    Ok(Some(Page { id, title, section, description, routine, body }))
+    Ok(Some(Page { id, title, section, description, routine, covers, body }))
 }
 
 /// Ids appear in links, in citations and in the Help place ids (`help.<id>`, which W2's validator holds to
