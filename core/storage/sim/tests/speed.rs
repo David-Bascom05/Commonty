@@ -4,11 +4,25 @@ use commonty_sim::measure;
 use commonty_storage_sim::{Config, Storage, OPS_PER_YEAR};
 
 /// Simulated years of household traffic each second of a four-core runner
-const YEARS_A_SECOND: f64 = 3.0;
+const YEARS_A_SECOND: f64 = 8.0;
+
+const MALLOC: &str = "glibc.malloc.top_pad=67108864:glibc.malloc.trim_threshold=134217728:glibc.malloc.tcache_count=1000:glibc.malloc.tcache_max=4096:glibc.malloc.mxfast=1024";
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release only: cargo test --release")]
 fn years_of_traffic_in_seconds() {
+    // glibc keeping what was freed, with large per-thread caches: a quarter
+    // of the run otherwise goes to giving memory back and asking again.
+    // It is read as a process starts, so this one starts itself again
+    if std::env::var_os("GLIBC_TUNABLES").is_none() {
+        let again = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", "years_of_traffic_in_seconds", "--nocapture"])
+            .env("GLIBC_TUNABLES", MALLOC)
+            .status()
+            .expect("this test starts again");
+        assert!(again.success());
+        return;
+    }
     // every fault on, no renames: those runs fail early today
     let model = Storage { cfg: Config { renames: false, ..Default::default() }, ..Default::default() };
     let speed = measure(&model, 0..6000);

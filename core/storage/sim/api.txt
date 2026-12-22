@@ -53,6 +53,7 @@ crate::remote: pub struct Faulty<'a, S: ?Sized> :: pub trouble: &'a mut Trouble
 crate::remote: pub trait Files
 crate::remote: pub trait Files :: fn content(&self, version: VersionId) -> Option<Content>
 crate::remote: pub trait Files :: fn files(&self) -> Vec<(String, Content, bool)>
+crate::remote: pub trait Files :: fn generation(&self) -> u64
 crate::remote: pub trait Files :: fn listing(&self) -> Listing
 crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
 crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>
@@ -137,6 +138,7 @@ crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub devices: u8
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub dirs: u32
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Shape :: pub names: u32
+crate::world: impl Boxed
 crate::world: impl Kind
 crate::world: impl Kind :: pub fn is_loss(self) -> bool
 crate::world: impl Model for Storage

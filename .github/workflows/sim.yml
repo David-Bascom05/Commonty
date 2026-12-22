@@ -19,6 +19,8 @@ jobs:
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_TERM_COLOR: never
+      # glibc keeps freed memory: more years of traffic in the same half hour
+      GLIBC_TUNABLES: glibc.malloc.top_pad=67108864:glibc.malloc.trim_threshold=134217728:glibc.malloc.tcache_count=1000:glibc.malloc.tcache_max=4096:glibc.malloc.mxfast=1024
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

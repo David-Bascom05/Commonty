@@ -20,6 +20,7 @@ use commonty_drive::VersionId;
 use commonty_storage_core::history::{thin, Policy};
 use commonty_storage_core::index::Index;
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const T0: u64 = 1_000_000;
@@ -129,9 +130,12 @@ struct Device {
     taken: [Option<(u64, u64)>; BOXES],
 }
 
+// boxes told the same things hold one index between them, merged once
+type Merged = Option<(Rc<Index>, Rc<Index>)>;
+
 #[derive(Default)]
 struct Boxed {
-    index: Index,
+    index: Rc<Index>,
     deaf: u32,
     // raised when `index` grows, and when it is wiped
     gen: u64,
@@ -139,12 +143,15 @@ struct Boxed {
 }
 
 impl Boxed {
-    fn merge(&mut self, other: &Index) {
-        let merged = commonty_storage_core::index::merge(&self.index, other);
+    fn merge(&mut self, other: &Index, last: &mut Merged) {
+        let merged = match last {
+            Some((before, after)) if Rc::ptr_eq(before, &self.index) => after.clone(),
+            _ => Rc::new(commonty_storage_core::index::merge(&self.index, other)),
+        };
         if merged.versions.len() != self.index.versions.len() || merged.forgotten.len() != self.index.forgotten.len() {
             self.gen += 1;
         }
-        self.index = merged;
+        *last = Some((std::mem::replace(&mut self.index, merged.clone()), merged));
     }
 }
 
@@ -283,6 +290,7 @@ impl<'r> World<'r> {
         let dev = &mut self.devices[d];
         let gen = dev.own.generation();
         let Some(replica) = dev.own.replica() else { return };
+        let mut last = None;
         for (i, b) in self.boxes.iter_mut().enumerate() {
             if b.deaf > 0 {
                 b.deaf -= 1;
@@ -295,7 +303,7 @@ impl<'r> World<'r> {
             // a box only grows until it is wiped: what was sent is there
             if dev.sent[i] != Some((gen, b.wipes)) {
                 dev.sent[i] = Some((gen, b.wipes));
-                b.merge(&replica.index);
+                b.merge(&replica.index, &mut last);
             }
         }
     }
@@ -595,14 +603,14 @@ impl<'r> World<'r> {
             Step::Box { which, what } => {
                 let b = &mut self.boxes[which as usize % BOXES];
                 if what == 0 {
-                    b.index = Index::default();
+                    b.index = Rc::default();
                     b.wipes += 1;
                     self.run.count("box_wipes");
                 } else {
                     b.deaf = what as u32 * 2;
                 }
                 for (i, index) in std::mem::take(&mut self.delayed).into_iter().rev() {
-                    self.boxes[i].merge(&index);
+                    self.boxes[i].merge(&index, &mut None);
                 }
                 self.run.say(|| format!("box {which} {}", if what == 0 { "is wiped" } else { "stops listening for a while" }));
             }

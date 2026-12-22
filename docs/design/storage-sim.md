@@ -75,12 +75,27 @@ nothing and counts for nothing. The speed test's runs are independent short
 households, so no run has a years-deep history, and the figure does not show how
 cost grows with one.
 
-Measured on 4 cores (release): 19.4 years in 3.0 s, 6.6 years a second,
-144,000 operations and 174,000 storage calls a second, with every fault on and
+Measured on 4 cores (release): 19.4 years in 1.3 s, about 14 years a second,
+310,000 operations and 380,000 storage calls a second, with every fault on and
 renames off (runs with renames fail early today). A hundred years takes about
-15 seconds. The speed test fails under 3 years a second. The cost is mostly the
-real code: the tree is rebuilt and the index listed after each commit, and both
-allocate.
+7 seconds. The speed test fails under 8 years a second. The target is 40.
+
+About three quarters of the instructions are the real code: `tree::build`, the
+stage's record and take, and the index's merge, listing and heads. A tree, a
+view and a merge are made only when something changed, and the speed test runs
+with glibc told to keep freed memory (`GLIBC_TUNABLES`), which alone is worth
+a quarter.
+
+The product's own costs at size, one core of the same machine:
+
+| files | `tree::build` | index merge | index listing |
+|---|---|---|---|
+| 1,000 | 1.5 ms | 0.05 ms | 0.01 ms |
+| 10,000 | 22 ms | 0.66 ms | 0.12 ms |
+| 100,000 | 450 ms | 7.8 ms | 1.8 ms |
+
+The app rebuilds the whole tree on each refresh (`app/tauri/src/drive/linux.rs`,
+`snapshot_with`), so at 100,000 files each change costs half a second.
 
 ## What must hold
 
