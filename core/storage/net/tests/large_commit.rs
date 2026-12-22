@@ -138,7 +138,7 @@ fn two_hundred_thousand_bundle_commit_travels_as_chunks_in_bounded_memory() {
     let space = Probe(Scoped::new(Arc::new(remote), &keys.owner()));
 
     let client = Client::init_keys_with(&dir.path().join("device"), "device", &keys,
-        Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81; 32]))).unwrap();
+        Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81; 32])), commonty_storage::FleetConfig::TOOL).unwrap();
     let bytes = recovery::Envelope::create(&client.cat, client.ring(), client.account(), client.device_key().as_ref(), false).unwrap();
     let name = recovery::name(&bytes);
 

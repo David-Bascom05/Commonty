@@ -3236,7 +3236,7 @@ fn recovery_operations_preserve_authenticated_scope_on_the_wire() {
     let _scenario = scenario_resources();
     use commonty_storage::{recovery, recovery_certificate::Receipt};
     let w=World::new(1);
-    let client=Client::init_keys_with(&w.dir.path().join("recovery-device"),"device",&w.keys,Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81;32]))).unwrap();
+    let client=Client::init_keys_with(&w.dir.path().join("recovery-device"),"device",&w.keys,Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81;32])), commonty_storage::FleetConfig::TOOL).unwrap();
     let remote=w.space(0,Arc::new(owner_signer(&w.keys)));
     assert!(remote.retention_capability().unwrap(),"network forwards the separate retention authority capability");
     let authority=remote.authority_key().unwrap();

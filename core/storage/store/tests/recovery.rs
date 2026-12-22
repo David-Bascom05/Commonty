@@ -271,7 +271,7 @@ fn supplied_owner_keys_take_protection_from_the_boxes() {
     assert!(owner.protection_status().established);
     let imported=tempfile::tempdir().unwrap();
     let mut c=Client::init_keys_with(imported.path(),"import",&Keys::from_recovery(&key).unwrap(),
-        Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([91;32]))).unwrap();
+        Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([91;32])), commonty_storage::FleetConfig::TOOL).unwrap();
     assert!(!c.protection_status().established);
     c.attach(100,"region","home0","box0",stores[0].clone());
     assert!(c.protection_status().established);assert!(c.protection_status().pending);

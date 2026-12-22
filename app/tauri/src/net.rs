@@ -781,7 +781,7 @@ mod tests {
         drop(old);
         let store = FileStore::new(tmp.path().join("keys"));
         let device: Arc<dyn DeviceKey> = Arc::new(HeldKey::load(&store, Some("123456")).unwrap());
-        let mut c = Client::open_with(&app_dir, device.clone()).unwrap();
+        let mut c = Client::open_with(&app_dir, device.clone(), commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         assert_eq!(net.connect(&mut c), 1);
         c.sync().unwrap();
@@ -844,7 +844,7 @@ mod tests {
         let held = HeldKey::load(&store, Some("123456")).unwrap();
         let secret = held.transport_secret();
         let device: Arc<dyn DeviceKey> = Arc::new(held);
-        let mut c = Client::open_with(&app_dir, device.clone()).unwrap();
+        let mut c = Client::open_with(&app_dir, device.clone(), commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         net.start_transport(&secret, &[], 0);
         net.connect(&mut c);
@@ -914,7 +914,7 @@ mod tests {
         let held = HeldKey::load(&FileStore::new(tmp.path().join("keys")), Some("123456")).unwrap();
         let secret = held.transport_secret();
         let device: Arc<dyn DeviceKey> = Arc::new(held);
-        let mut phone = Client::open_with(&app_dir, device).unwrap();
+        let mut phone = Client::open_with(&app_dir, device, commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         net.start_transport(&secret, &[], 0);
         net.connect(&mut phone);

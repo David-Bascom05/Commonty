@@ -1225,13 +1225,13 @@ impl Device {
         let device = Arc::new(device);
         // the keys made by an earlier try, with this root
         let earlier = if dir.join("account").exists() {
-            Client::open_with(&dir, device.clone()).ok().filter(|c| c.account().root() == root.owner())
+            Client::open_with(&dir, device.clone(), self.cfg.fleet()).ok().filter(|c| c.account().root() == root.owner())
         } else {
             None
         };
         let client = match earlier {
             Some(c) => c,
-            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device).map_err(|e| e.to_string())?,
+            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device, self.cfg.fleet()).map_err(|e| e.to_string())?,
         };
         self.signed_in(
             client,
@@ -1322,13 +1322,13 @@ impl Device {
         let dir = self.signin_dir();
         let device = Arc::new(device);
         let earlier = if dir.join("account").exists() {
-            Client::open_with(&dir, device.clone()).ok().filter(|c| c.account().root() == root.owner())
+            Client::open_with(&dir, device.clone(), self.cfg.fleet()).ok().filter(|c| c.account().root() == root.owner())
         } else {
             None
         };
         let client = match earlier {
             Some(c) => c,
-            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device).map_err(|e| e.to_string())?,
+            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device, self.cfg.fleet()).map_err(|e| e.to_string())?,
         };
         self.signed_in(client, Bound { username: name, account: hex::encode(account), joining: false, guest: true }, transport)?;
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
@@ -1435,7 +1435,7 @@ impl Device {
         let transport = device.transport_secret();
         let dir = self.signin_dir();
         let mut client =
-            Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage)
+            Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage, self.cfg.fleet())
                 .map_err(|e| e.to_string())?;
         // each box kept by its own record (how it is reached), not as a
         // store in memory: the feed and the private networks follow boxes

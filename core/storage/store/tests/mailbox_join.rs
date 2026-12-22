@@ -139,7 +139,7 @@ fn held_keys_from_the_start_recovery_and_a_way_in() {
         assert!(!dir.join(f).exists(), "{f}");
     }
     drop(first);
-    let first = Client::open_with(&dir, held(1)).unwrap();
+    let first = Client::open_with(&dir, held(1), commonty_storage::FleetConfig::TOOL).unwrap();
     assert_eq!(first.get("a.txt").unwrap(), b"one");
 
     // a way in, then a new device through it

@@ -60,6 +60,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// what every storage client this app makes is told of the fleet
+    pub fn fleet(&self) -> commonty_storage::FleetConfig {
+        commonty_storage::FleetConfig::app(self.storage_key)
+    }
+
     pub fn from_fleet() -> Config {
         let fleet: serde_json::Value = serde_json::from_str(FLEET).unwrap_or_default();
         let url = fleet["usersUrl"].as_str().unwrap_or(DEFAULT_URL);

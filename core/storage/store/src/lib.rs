@@ -41,6 +41,7 @@ pub mod stripe;
 pub mod time_evidence;
 
 pub use client::Client;
+pub use client::FleetConfig;
 
 #[derive(Debug)]
 pub enum Error {
