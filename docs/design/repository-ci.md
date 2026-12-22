@@ -333,7 +333,7 @@ queue's dispatches, main, and by hand, never on a pull request's push.
 
 The flake's other checks run in [os.yml](../../.github/workflows/os.yml):
 the quick ones on every change (`checks`), the crates' tests and what builds
-them in one job (`rust-checks`) on any change but notes and proofs.
+them in three jobs (`rust-checks`) on any change but notes and proofs.
 `.github/tests/test_checks_run.py` fails when a check, a test file or a
 crate with tests is added that no workflow runs, and lists what is left out
 and why.
