@@ -134,9 +134,12 @@ at each sync.
   same paged form, and a sync fetches the pages whose hashes changed.
 - Old apps: a space states its format. A release that reads pages ships
   before any that writes them; an older one says "update the app".
-- Records (branch records) is building paged, signed data for apps. Use its
-  pages if they fit; do not build a second record store. The storage
-  simulator takes the bucket operations.
+- Page ends come from a hash of the name, between a smallest and a largest
+  page, so equal lists make equal pages (as records' checkpoints do).
+- Records' pages (records.md) do not fit: flat, keyed by random id, with no
+  range read by name, and history dropped at clean-up. The Files tree is its
+  own, and is not a second record store. The storage simulator takes the
+  bucket operations.
 
 ## Speed, as budgets to test
 
