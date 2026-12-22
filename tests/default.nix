@@ -694,6 +694,8 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
+  # what an app tells Monty: the manifest, state, validators and the test kit
+  monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # the private networks' rules, names, router and in-app stack
   network = pkgs.callPackage ../core/network/package.nix { runTests = true; };
   # the control Worker as Cloudflare runs it: the wasm builds

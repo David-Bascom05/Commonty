@@ -114,6 +114,7 @@ repository's own KVM runner, and its `required` job is a required check
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
+| `monty-api`        | Monty's registration crate: manifest, state and validators |
 | `network`          | Private networks: rules, names, router, in-app stack |
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |

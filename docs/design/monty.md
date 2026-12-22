@@ -1366,4 +1366,17 @@ above; what is left:
 
 ## Built and not yet
 
-Nothing is built. This page is the design.
+Built (workstream 2, first pull request): `core/monty/api`
+(`commonty-monty-api`): the manifest, place, control, action, routine and
+step types, namespaced ids, `AppState` with its sanitising (caps, unlisted
+fields dropped, `never` fields stripped, foreign text noticed), the
+`IndexProvider` trait, the manifest validators (namespacing, forbidden
+account actions, places-only apps such as Passwords, routine steps naming
+published things, grammar-safe parameters), the contract test kit, and a
+Files and Passwords fixture with a mock index. Its tests are the nix check
+`monty-api`.
+
+Not yet: everything else. The UI hooks, the device-sealed index store and
+shortlist (workstream 2, later pull requests), the decision, the panel, the
+routines engine, memory, the face, the docs index, the evaluation set and the
+service manifests.

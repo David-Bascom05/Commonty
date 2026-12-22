@@ -1,0 +1,13 @@
+[package]
+name = "commonty-monty-api"
+description = "What an app tells Monty: its manifest (places, routines, actions, controls), the state it shares and its index, with the validators every app's contract test runs (docs/design/monty.md, Registration)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
