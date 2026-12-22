@@ -145,33 +145,19 @@ passing test and widen the gate to every kind.
 
 ## What it found
 
-**In released versions (v0.46, app-v0.12 and main): a disk full once loses
-every later save** (`tests/disk.rs`). `Client::commit_log` writes a record in
-two halves and, when the second fails, leaves the first in the log without
-moving `log_len` back. The same process goes on appending after it; its saves
-report success; reopening stops at the broken record and cuts it and
-everything after it off, until a save that rewrote the whole catalog (about
-`LOG_LIMIT` of log later). Fix: on any failure after the first byte, cut the
-log back to `log_len`, or set `log_len` to 0 so the next save writes the
-catalog whole.
+**Fixed here: four ways a full disk lost saves** (`core/storage/store/tests/disk_full.rs`). The first
+two are in v0.46 and app-v0.12; the other two were in main only.
 
-**Also released: a write of file data that stops partway corrupts the next
-file saved** (`tests/disk.rs`). `put_reader` appends sealed chunks to the open
-bundle's cache file; a `write_all` that fails leaves part of a chunk there
-while `rec.len` does not move, so the next chunk lands after it and is recorded
-where the leftover is. The save reports success, `flush` succeeds, and the file
-never reads back. `move_chunk` appends to the same file. Fix: cut the file back
-to `rec.len` before appending (as `open` already does at start).
+- A record half written stayed in the log, later saves went after it, and
+  reopening stopped there: all of them lost.
+- Half a chunk stayed in the open bundle's file, so the next file was recorded
+  where it was and never read back.
+- A record not written took its entries with it, the new bundle's among them:
+  the next file in that bundle was unreadable after a restart, or, the bundle
+  already recorded, cut off and gone, and reading it panicked.
 
-**In main, not yet released: a save that never reaches the log leaves the
-next one unreadable** (`tests/disk.rs`). `commit_log` takes `pending` before
-it writes, and drops it on failure. A bundle's own entry is recorded only when
-the bundle is new or full, so a bundle first used by the failed save is never
-recorded; the next save into it reads until a restart, then not at all unless
-it was uploaded first. Into a bundle recorded before, the next save reports
-done, the restart cuts its bytes off the cache file as never recorded, and
-after an upload reading it panics (`decode_range`): the data is gone. v0.46 and app-v0.12 record the bundle every time and do
-not have this. Fix: keep the entries when the append fails.
+A commit that fails now leaves the next one writing the whole catalog, and a
+bundle's file is cut back to its recorded length before more goes into it.
 
 ### In the drive (not released)
 
@@ -247,7 +233,7 @@ deletions, restores, uploads and restarts on the real `Client`, with the disk
 full at any write step (`boxes::Faults`) or the program stopped there with any
 length of the unsynced log tail kept. After each step every name holds what was
 last reported; after the last restart every content reported saved is in its
-name's history. Stops and torn tails pass. It uses real files (in `/dev/shm`
+name's history. It uses real files (in `/dev/shm`
 where there is one) and the client's random keys, so a seed gives the same
 steps and faults but not the same bytes on disk. It does not lose renames or
 unsynced whole files, which needs the client on the simulated disk, and reaches
