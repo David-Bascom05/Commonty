@@ -2099,6 +2099,7 @@ dependencies = [
  "aes-gcm 0.10.3",
  "blake3",
  "commonty-mail-core",
+ "commonty-monty",
  "commonty-monty-api",
  "commonty-storage",
  "ed25519-dalek 2.2.0",

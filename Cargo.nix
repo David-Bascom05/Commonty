@@ -7987,6 +7987,10 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
+          }
+          {
             name = "proptest";
             packageId = "proptest";
           }
