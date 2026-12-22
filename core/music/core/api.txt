@@ -145,6 +145,7 @@ crate::matching: pub fn split_artists(s: &str) -> Vec<String>
 crate::matching: pub struct Matcher
 crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Art
+crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Gone
 crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: LookedUp
 crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lyrics
 crate::names: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Original
@@ -155,6 +156,7 @@ crate::names: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub 
 crate::names: impl Library
 crate::names: impl Library :: pub fn art(name: &str) -> Option<Library>
 crate::names: impl Library :: pub fn as_str(&self) -> &str
+crate::names: impl Library :: pub fn gone(id: &str) -> Option<Library>
 crate::names: impl Library :: pub fn looked_up(mbid: &str) -> Option<Library>
 crate::names: impl Library :: pub fn lyrics(track: &str) -> Option<Library>
 crate::names: impl Library :: pub fn original(content: &str) -> Option<Library>
@@ -175,6 +177,7 @@ crate::names: pub const PERSONAL_PREFIX: &str
 crate::names: pub fn ok_content(s: &str) -> bool
 crate::names: pub fn ok_id(s: &str) -> bool
 crate::names: pub fn ok_month(m: &str) -> bool
+crate::names: pub fn parse_copy(name: &str) -> Option<(Kind, &str, bool)>
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Admin
 crate::rights: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Role :: Guest

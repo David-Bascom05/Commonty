@@ -41,6 +41,11 @@ impl Library {
     pub fn small(content: &str) -> Option<Library> {
         ok_content(content).then(|| Library(format!("music/c/{content}")))
     }
+    /// A mark that a track in Trash is due to be freed (music/gone/<id>): the
+    /// clean-up marks first and frees a week on, read again (music.md, Trash)
+    pub fn gone(id: &str) -> Option<Library> {
+        ok_id(id).then(|| Library(format!("music/gone/{id}")))
+    }
     /// The library's settings (whether small copies are made).
     pub fn settings() -> Library {
         Library("music/settings".into())
@@ -57,6 +62,7 @@ impl Library {
             "art" => Kind::Art,
             "o" => Kind::Original,
             "c" => Kind::Small,
+            "gone" => Kind::Gone,
             _ => return None,
         };
         let ok = match kind {
@@ -68,6 +74,21 @@ impl Library {
     }
 }
 
+/// What storage keeps when two devices changed one object at once: both
+/// versions, the second under "<name> (conflict from <device>)". This is
+/// `parse` of the name it is a copy of, and whether it is a copy.
+pub fn parse_copy(name: &str) -> Option<(Kind, &str, bool)> {
+    match name.split_once(" (conflict from ") {
+        Some((base, rest)) => {
+            let device = rest.strip_suffix(')')?;
+            if device.is_empty() || device.len() > 128 || device.chars().any(|c| c.is_control()) { return None; }
+            let (kind, id) = Library::parse(base)?;
+            Some((kind, id, true))
+        }
+        None => Library::parse(name).map(|(k, id)| (k, id, false)),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Track,
@@ -76,6 +97,7 @@ pub enum Kind {
     Art,
     Original,
     Small,
+    Gone,
 }
 
 /// A record of the person's own, in their own storage whichever library

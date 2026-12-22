@@ -454,8 +454,32 @@ Under `music/` in its space's storage, every object sealed by storage
   stored once (Movies' rule, after a byte-for-byte check).
 - Small copies (`music/c/<content>`): Opus, about 128 kbit/s, made at
   import (Quality, below).
-- Trash: removing moves to Music's Trash for 30 days, freed by the same
-  pass as Photos and Movies.
+- Trash: removing moves to Music's Trash for 30 days. The clean-up is
+  Photos' safe way, not a delete on what a device last read: it reads
+  storage again first, then MARKS each track whose time is up
+  (`music/gone/<id>`, the day and the Trash time it was marked for), and
+  frees it only when the mark is a week old by its own date and by when this
+  device first saw it, and a read then still has the track in that same
+  Trash. A track brought back, edited or put in Trash again by any device
+  in between loses its mark and stays; a mark dated from the future (a
+  clock that disagrees) stops the pass. Freed: its lyrics, the entry's last
+  version a signed tombstone, and the original and small copy only when no
+  entry refers to them.
+- Two devices changing one entry at once: storage keeps both, the second as
+  "music/t/<id> (conflict from <device>)". Every device reads those copies
+  too and merges them field by field, never by taking one: each version
+  carries how many times its tags changed and Trash was entered or left;
+  the tags and the Trash state of the one changed more win (ties by the
+  later writer), a cover or small copy and lyrics are kept if either has
+  them. Each copy is judged by the rights first, as any version is, and
+  one refused is left out and named.
+- A limit, not hidden: one shared space is described by a single list of its
+  files, at most 16 MiB, which is roughly 5 to 6 GB of content. A family's
+  music library lives in one shared space, so a large one reaches that
+  limit (a person's own library lives in their own space, with its own
+  list). The limit is being looked at in storage; until it moves, a family
+  library near it will refuse new songs, and Settings, Music will say how
+  full it is.
 
 The person's own, in their own space whichever library a song is in
 (`music/p/...`):

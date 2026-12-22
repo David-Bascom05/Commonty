@@ -422,11 +422,15 @@ fn trash_keeps_thirty_days_then_frees_what_nothing_refers_to() {
     assert!(m.trash().is_empty());
     m.remove(&lib, &a, 1_000).unwrap();
     assert_eq!(m.purge(&lib, &Mine(&mine), 1_000 + 29 * 86_400, &none).unwrap(), 0);
-    assert_eq!(m.purge(&lib, &Mine(&mine), 1_000 + 30 * 86_400, &none).unwrap(), 1);
+    // due: marked first, freed a week after the mark (the audit's safe clean-up)
+    assert_eq!(m.purge(&lib, &Mine(&mine), 1_000 + 30 * 86_400, &none).unwrap(), 0);
+    assert_eq!(m.purge(&lib, &Mine(&mine), 1_000 + 36 * 86_400, &none).unwrap(), 0, "six days after the mark is not a week");
+    assert_eq!(m.purge(&lib, &Mine(&mine), 1_000 + 37 * 86_400, &none).unwrap(), 1);
     assert!(lib.list("music/l/").unwrap().is_empty(), "its lyrics with it");
     assert_eq!(lib.list("music/o/").unwrap().len(), 1, "the other entry still refers to the bytes");
     m.remove(&lib, &b, 2_000).unwrap();
-    assert_eq!(m.purge(&lib, &Mine(&mine), 2_000 + 31 * 86_400, &none).unwrap(), 1);
+    assert_eq!(m.purge(&lib, &Mine(&mine), 2_000 + 31 * 86_400, &none).unwrap(), 0);
+    assert_eq!(m.purge(&lib, &Mine(&mine), 2_000 + 39 * 86_400, &none).unwrap(), 1);
     // nothing left but the two entries' signed tombstones
     let left: Vec<String> = lib.list("music/").unwrap().into_iter().map(|x| x.0).collect();
     let mut want = vec![format!("music/t/{a}"), format!("music/t/{b}")];
@@ -684,9 +688,13 @@ fn add_lyrics_are_bound_to_the_add_and_a_stale_view_purges_nothing() {
     assert_eq!(fam.list("music/").unwrap(), before, "nothing written or deleted");
     // with a fresh view it frees
     owner.set_standing(10, standing("own", 10), later);
-    assert_eq!(owner.purge(&fam, &Mine(&Mem::default()), later, &standing).unwrap(), 1);
-    let mut fresh = open(d2.path(), "dee", later);
-    fresh.refresh(&fam, &Mine(&Mem::default()), &standing, later).unwrap();
+    // marked on this pass, freed a week on (the record viewed fresh again then)
+    assert_eq!(owner.purge(&fam, &Mine(&Mem::default()), later, &standing).unwrap(), 0);
+    let week = later + 8 * 86_400;
+    owner.set_standing(10, standing("own", 10), week);
+    assert_eq!(owner.purge(&fam, &Mine(&Mem::default()), week, &standing).unwrap(), 1);
+    let mut fresh = open(d2.path(), "dee", week);
+    fresh.refresh(&fam, &Mine(&Mem::default()), &standing, week).unwrap();
     assert!(fresh.track(&first).is_none() && fresh.track(&second).is_some());
 }
 
@@ -735,4 +743,142 @@ fn t19_a_kept_file_plays_from_its_own_key_alone() {
     m.drop_cache().unwrap();
     assert!(file.read_at(0, &mut got).is_err());
     assert!(m.offline_file(&a, Quality::Original).is_none());
+}
+
+// ---- the audit's findings (2026-12-22): conflict copies and a safe Trash clean-up ----
+
+const DAY: i64 = 86_400;
+
+// two devices of one person: their own indexes, one library and one set of records in storage
+struct Two { lib: Mem, mine: Mem, d1: tempfile::TempDir, d2: tempfile::TempDir }
+impl Two {
+    fn new() -> Two { Two { lib: Mem::default(), mine: Mem::default(), d1: tempfile::tempdir().unwrap(), d2: tempfile::tempdir().unwrap() } }
+    fn one(&self) -> Music { own(self.d1.path(), 1) }
+    fn two(&self) -> Music { own(self.d2.path(), 2) }
+    fn look(&self, m: &mut Music, now: i64) { m.refresh(&self.lib, &Mine(&self.mine), &none, now).unwrap(); }
+}
+
+fn whole(two: &Two, m: &Music, id: &str) -> bool {
+    let (object, _) = m.stored(&two.lib, id, Quality::Original).unwrap();
+    two.lib.get_range(&object, 0, 1).is_ok()
+}
+
+// A device cleans Trash by what it last read. Another restored the track since: the clean-up reads again
+// first, so it frees nothing the other device brought back
+#[test]
+fn trash_cleanup_never_frees_what_another_device_restored() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let id = add(&mut a, &t.lib, &bytes(4000, 1), None, "Kept");
+    t.look(&mut b, 10);
+    a.remove(&t.lib, &id, 100).unwrap();
+    t.look(&mut b, 101);
+    b.restore(&t.lib, &id).unwrap();
+    // a has not looked since: it still holds the track in Trash, long enough ago
+    let freed = a.purge(&t.lib, &Mine(&t.mine), 100 + 40 * DAY, &none).unwrap();
+    assert_eq!(freed, 0);
+    assert!(whole(&t, &a, &id), "the original is still there");
+    t.look(&mut b, 100 + 40 * DAY);
+    assert!(b.entry(&id).is_some_and(|e| e.trashed.is_none() && !e.freed), "the restore stands");
+}
+
+// Nothing is freed on the first pass that finds it due: it is marked, and freed only a week after the mark,
+// read again then
+#[test]
+fn trash_cleanup_marks_then_waits_a_week_and_reads_again_before_it_frees() {
+    let t = Two::new();
+    let (mut a, mut b) = (t.one(), t.two());
+    let id = add(&mut a, &t.lib, &bytes(4000, 2), None, "Gone");
+    a.remove(&t.lib, &id, 100).unwrap();
+    let due = 100 + 30 * DAY;
+    assert_eq!(a.purge(&t.lib, &Mine(&t.mine), due, &none).unwrap(), 0, "first sight: marked, not freed");
+    assert!(whole(&t, &a, &id) && a.entry(&id).is_some_and(|e| !e.freed));
+    assert!(t.lib.get(&format!("music/gone/{id}")).is_ok(), "the mark is in storage");
+    assert_eq!(a.purge(&t.lib, &Mine(&t.mine), due + 3 * DAY, &none).unwrap(), 0, "three days on: still waiting");
+    assert!(whole(&t, &a, &id));
+    // another device brings it back inside the week: the next pass drops the mark and frees nothing
+    t.look(&mut b, due + 4 * DAY);
+    b.restore(&t.lib, &id).unwrap();
+    assert_eq!(a.purge(&t.lib, &Mine(&t.mine), due + 8 * DAY, &none).unwrap(), 0);
+    assert!(whole(&t, &a, &id) && t.lib.get(&format!("music/gone/{id}")).is_err(), "restored: the mark is gone");
+}
+
+#[test]
+fn trash_cleanup_frees_after_the_week_when_it_is_still_in_trash() {
+    let t = Two::new();
+    let mut a = t.one();
+    let id = add(&mut a, &t.lib, &bytes(4000, 3), None, "Gone");
+    let (object, _) = a.stored(&t.lib, &id, Quality::Original).unwrap();
+    a.remove(&t.lib, &id, 100).unwrap();
+    let due = 100 + 30 * DAY;
+    assert_eq!(a.purge(&t.lib, &Mine(&t.mine), due, &none).unwrap(), 0);
+    assert_eq!(a.purge(&t.lib, &Mine(&t.mine), due + 8 * DAY, &none).unwrap(), 1);
+    assert!(t.lib.get_range(&object, 0, 1).is_err(), "the bytes are freed");
+    assert!(a.entry(&id).is_none(), "the entry left");
+    // a clock that disagrees (a mark from the future) frees nothing at all
+    let id2 = add(&mut a, &t.lib, &bytes(4000, 4), None, "Later");
+    a.remove(&t.lib, &id2, due + 9 * DAY).unwrap();
+    t.lib.put(&format!("music/gone/{id2}"), format!("{} {}", due + 400 * DAY, due + 9 * DAY).as_bytes()).unwrap();
+    assert_eq!(a.purge(&t.lib, &Mine(&t.mine), due + 60 * DAY, &none).unwrap(), 0);
+    assert!(whole(&t, &a, &id2));
+}
+
+// A conflict copy of an entry (storage keeps both when two devices changed it at once) is read, and the
+// two are merged field by field: one device's tags, the other's Trash
+#[test]
+fn conflict_copies_of_an_entry_are_merged_field_by_field() {
+    let t = Two::new();
+    let (mut a, mut c) = (t.one(), t.two());
+    let id = add(&mut a, &t.lib, &bytes(4000, 5), None, "Original title");
+    a.edit(&t.lib, &id, |tr| tr.edited.title = Some("Edited title".into())).unwrap();
+    // the other device, not having seen the edit, put the track in Trash: storage kept its version beside
+    let path = format!("music/t/{id}");
+    let mut copy: serde_json::Value = serde_json::from_slice(&t.lib.get(&path).unwrap()).unwrap();
+    copy["track"]["edited"] = serde_json::json!({});
+    copy["edit_rev"] = serde_json::json!(0);
+    copy["trashed"] = serde_json::json!(500);
+    copy["trash_rev"] = serde_json::json!(1);
+    t.lib.put(&format!("{path} (conflict from phone)"), serde_json::to_vec(&copy).unwrap().as_slice()).unwrap();
+    t.look(&mut c, 600);
+    let e = c.entry(&id).expect("the track is there").clone();
+    assert_eq!(e.track.edited.title.as_deref(), Some("Edited title"), "the edit is kept");
+    assert_eq!(e.trashed, Some(500), "and so is the Trash");
+    // the same on the device that wrote the edit
+    t.look(&mut a, 600);
+    assert_eq!(a.entry(&id).unwrap().trashed, Some(500));
+}
+
+#[test]
+fn a_later_restore_beats_an_earlier_trash_in_a_conflict_copy_whichever_is_at_the_path() {
+    let t = Two::new();
+    let (mut a, mut c) = (t.one(), t.two());
+    let id = add(&mut a, &t.lib, &bytes(4000, 6), None, "Song");
+    a.remove(&t.lib, &id, 100).unwrap();
+    a.restore(&t.lib, &id).unwrap();
+    let path = format!("music/t/{id}");
+    // the path holds the older state (Trash, revision 1); the copy the newer (restored, revision 2)
+    let newer: serde_json::Value = serde_json::from_slice(&t.lib.get(&path).unwrap()).unwrap();
+    let mut older = newer.clone();
+    older["trashed"] = serde_json::json!(100);
+    older["trash_rev"] = serde_json::json!(1);
+    t.lib.put(&path, serde_json::to_vec(&older).unwrap().as_slice()).unwrap();
+    t.lib.put(&format!("{path} (conflict from laptop)"), serde_json::to_vec(&newer).unwrap().as_slice()).unwrap();
+    t.look(&mut c, 600);
+    assert_eq!(c.entry(&id).unwrap().trashed, None, "the restore stands");
+}
+
+#[test]
+fn a_conflict_copy_from_a_writer_without_the_right_changes_nothing() {
+    let t = Two::new();
+    let (mut a, mut c) = (t.one(), t.two());
+    let id = add(&mut a, &t.lib, &bytes(4000, 7), None, "Song");
+    let path = format!("music/t/{id}");
+    let mut copy: serde_json::Value = serde_json::from_slice(&t.lib.get(&path).unwrap()).unwrap();
+    // in a person's own library only the owner writes: a copy signed by anyone else is refused
+    copy["writer"] = serde_json::json!("mallory");
+    copy["trashed"] = serde_json::json!(500);
+    copy["trash_rev"] = serde_json::json!(9);
+    t.lib.put(&format!("{path} (conflict from mallory)"), serde_json::to_vec(&copy).unwrap().as_slice()).unwrap();
+    t.look(&mut c, 600);
+    assert_eq!(c.entry(&id).unwrap().trashed, None);
 }
