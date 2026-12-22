@@ -628,6 +628,7 @@ crate::glue: impl<'a> SqlStore<'a>
 crate::glue: pub struct Controller
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub reports: Vec<JobReport>
+crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub stop: std::collections::BTreeSet<String>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub transport: Option<String>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct BoxMail :: pub waiting: Vec<JobNotice>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct JobsMail
@@ -638,6 +639,7 @@ crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail :: pub transport: Option<String>
 crate::jobs: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct PublicMail :: pub waiting: Vec<PublicNotice>
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub assignment: String
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub box_key: String
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub delivery: ObjectRef
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub job: String
@@ -678,6 +680,7 @@ crate::jobs: impl BoxMail
 crate::jobs: impl BoxMail :: pub fn expire(&mut self, now: u64)
 crate::jobs: impl BoxMail :: pub fn report(&mut self, mut report: JobReport, now: u64) -> Result<(), String>
 crate::jobs: impl BoxMail :: pub fn send(&mut self, mut notice: JobNotice, now: u64) -> Result<(), String>
+crate::jobs: impl BoxMail :: pub fn stop(&mut self, job: &str, now: u64) -> Result<(), String>
 crate::jobs: impl JobReport
 crate::jobs: impl JobReport :: pub fn valid(&self) -> bool
 crate::jobs: impl ObjectRef

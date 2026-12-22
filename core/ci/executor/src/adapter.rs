@@ -37,6 +37,9 @@ pub struct Reply {
     pub generation: u64,
     pub state: String,
     pub candidate: Option<AttemptResult>,
+    /// still running, and a step of it has already failed
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failing: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,6 +68,18 @@ pub struct Config {
     /// spool (disks.rs); none: no job runs
     #[serde(default)]
     pub disks: Option<PathBuf>,
+    /// the owner's caches (cache.rs); none: jobs have none
+    #[serde(default)]
+    pub caches: Option<Caches>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Caches {
+    /// writable by the CI user alone
+    pub dir: PathBuf,
+    /// the most all of them take on disk
+    pub gib: u64,
 }
 
 /// Where a ready image came from: built on this box from the release's
@@ -94,6 +109,10 @@ pub struct Ready {
     /// the next is ready so that jobs which took it still find it
     #[serde(default)]
     pub previous: bool,
+    /// the engines it boots on (`crate::vm::Image::engines`), as its build
+    /// says: an image built before Cloud Hypervisor names none, so QEMU
+    #[serde(default = "commonty_vmm::qemu_only")]
+    pub engines: Vec<commonty_vmm::Engine>,
 }
 
 pub type Catalog = std::collections::BTreeMap<String, Ready>;
@@ -126,6 +145,7 @@ pub fn load_config(path: &Path) -> Result<Config, String> {
             virtual_size: r.virtual_size,
             name: Some(r.name),
             previous: r.previous,
+            engines: r.engines,
         });
     }
     if let Ok(text) = std::fs::read_to_string(dir.join("target-key")) {
@@ -457,7 +477,13 @@ pub fn reconcile(config: &Config, request: &Request) -> Result<Reply, String> {
         generation: a.generation,
         state: state.into(),
         candidate: output,
+        failing: state == "running" && failing_mark(config, &id).exists(),
     })
+}
+
+/// Where the host marks an attempt whose job has a failed step
+pub fn failing_mark(config: &Config, id: &str) -> PathBuf {
+    config.spool.join(format!("{id}.failing"))
 }
 
 /// The key of this box's owner and its version (when the box joined), which

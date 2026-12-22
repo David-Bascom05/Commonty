@@ -215,7 +215,7 @@ pub fn send(root: &Path, at: &Path, space: &str, repo_dir: &Path, account: &str)
         requirements: ResourceRequest { cpu_millis: 1000, memory_bytes: 1536 << 20, scratch_bytes: 32 << 30, named: vec![] },
         timeout_seconds: 300, private: false, deployment: false, fork: false,
         network: Network::None, effect: EffectClass::Pure, event: "push".into(), branch: "main".into(),
-        secrets: vec![], context: Some(context), actions: None,
+        secrets: vec![], context: Some(context), actions: None, resolved: None, cache: None,
     };
     let made = Made::new(input, &key(3)).unwrap();
     let submission = commonty_control_worker::protocol::JobSubmission {

@@ -45,7 +45,8 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
         let changed = crate::dispatch::changed_files(&bare, &on, commit);
         events.push(Event::merge_group(&r, dst, commit, &meta.default_branch, &on, &local.username, changed));
     }
-    let settings = commonty_ci_workflow::Settings::default();
+    let on_failure = crate::secrets::on_failure(c, repo);
+    let settings = commonty_ci_workflow::Settings { on_failure, ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     let public = repo::locate(c, repo).1;
     let signers = c.signers();
@@ -65,11 +66,16 @@ pub fn raise(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, 
             allowance_left: crate::dispatch::allowance_left(&local.dir, repo::now()),
             now: repo::now(),
             actions: Some(&lock),
+            pull: None,
         };
         let (specs, invalid) = crate::dispatch::dispatch(&d, &files, &event, &queue)?;
         let passed = held.runs(&event.sha, None);
-        for s in specs {
+        // a commit the queue tested and passed is not tested again as it is
+        // pushed: the job counts as done, so what needs it starts and the run ends
+        let mut todo = specs;
+        while let Some(s) = todo.pop() {
             if event.name == "push" && passed.iter().any(|r| r.passed && r.workflow == s.workflow.as_bytes() && r.name == s.job_name.as_bytes()) {
+                todo.extend(queue.runs().report(&s, commonty_ci_workflow::graph::Conclusion::Success, Default::default(), &queue, repo::now())?.queued);
                 queue.take(&s.job)?;
             }
         }
@@ -205,7 +211,7 @@ pub fn pass(c: &mut dyn Storage, local: &Local, repo: &str) -> Result<Passed, St
     // candidates of pull requests merged, closed or unknown
     for n in &numbers {
         if !h.fold.threads.iter().filter(open).any(|t| t.number == *n) {
-            drop_branch(c, local, repo, *n)?;
+            drop_branch(c, local, repo, *n, true)?;
         }
     }
     for base in bases {
@@ -257,11 +263,11 @@ fn one(c: &mut dyn Storage, local: &Local, repo: &str, base: &str, done: &mut Pa
         // not one the queue made (its tree is not the merge of its parents):
         // dropped, and made again from the records
         let [on, head, made] = parts.as_slice() else {
-            drop_branch(c, local, repo, t.number)?;
+            drop_branch(c, local, repo, t.number, true)?;
             continue;
         };
         if !crate::protect::is_merge_of(&git, commit, on, head) {
-            drop_branch(c, local, repo, t.number)?;
+            drop_branch(c, local, repo, t.number, true)?;
             continue;
         }
         let tested = tested(c, local, repo, &h, &l, &git, &rules, &sets, &asked, t.number, &base_ref, &default, on, commit)?;
@@ -271,7 +277,7 @@ fn one(c: &mut dyn Storage, local: &Local, repo: &str, base: &str, done: &mut Pa
     for step in plan(&oid(&base_tip), &entries, &candidates, asked.depth) {
         match step {
             Step::Eject { number, why } => eject(c, local, repo, number, &why, done)?,
-            Step::Drop { number } => drop_branch(c, local, repo, number)?,
+            Step::Drop { number } => drop_branch(c, local, repo, number, true)?,
             Step::Build { number, on, head } => build(c, local, repo, number, &hex(&on), &hex(&head), done)?,
             Step::Merge { number, commit } => {
                 let h = owned(c, local, repo)?;
@@ -280,7 +286,8 @@ fn one(c: &mut dyn Storage, local: &Local, repo: &str, base: &str, done: &mut Pa
                     Ok(()) => {
                         done.merged.push((base_ref.clone(), base_tip.clone(), commit.clone()));
                         done.steps.push(json!({ "number": number, "step": "merged", "commit": commit }));
-                        drop_branch(c, local, repo, number)?;
+                        // its jobs still waiting run: the commit is in the base
+                        drop_branch(c, local, repo, number, false)?;
                     }
                     // a rule the queue cannot meet (reviews, say): out, saying which
                     Err(e) => eject(c, local, repo, number, &e, done)?,
@@ -311,6 +318,20 @@ fn tested(
 ) -> Result<Tested, String> {
     if asked.names.is_empty() && asked.workflows.is_empty() {
         return Ok(Tested::Never("the merge queue needs a required check: none is set for this branch".into()));
+    }
+    // the jobs sent from this device, while they run: a required one that has
+    // failed ejects at once, and a required workflow is not done until all are
+    let live = crate::dispatch::Queue::at(&local.dir).runs().live(repo);
+    let mut running = false;
+    for run in live.iter().filter(|r| r.commit == commit) {
+        let workflow = asked.workflows.iter().any(|w| w.as_slice() == run.workflow.as_bytes());
+        match &run.failed {
+            Some(job) if workflow || asked.names.iter().any(|n| n.as_slice() == job.as_bytes()) => return Ok(Tested::Failed(format!("{job} failed"))),
+            _ => running |= workflow && run.running > 0,
+        }
+    }
+    if running {
+        return Ok(Tested::Pending);
     }
     let author = hex(&pull(h, number)?.author);
     if let Err(e) = crate::checks::ask_owners(c, repo, commit, &author) {
@@ -360,10 +381,17 @@ fn push(c: &mut dyn Storage, local: &Local, repo: &str, update: Update) -> Resul
     answers.into_iter().try_for_each(|(_, a)| a)
 }
 
-fn drop_branch(c: &mut dyn Storage, local: &Local, repo: &str, number: u64) -> Result<(), String> {
+fn drop_branch(c: &mut dyn Storage, local: &Local, repo: &str, number: u64, unsent: bool) -> Result<(), String> {
     let (l, _) = local.fill(c, repo)?;
-    if l.target(&branch(number)).is_none() {
+    let Some(commit) = l.target(&branch(number)) else {
         return Ok(());
+    };
+    // a dropped candidate's jobs still waiting are not sent
+    if unsent {
+        let jobs = crate::dispatch::Queue::at(&local.dir);
+        for s in jobs.list().into_iter().filter(|s| s.repo == repo && s.commit == commit) {
+            jobs.take(&s.job)?;
+        }
     }
     push(c, local, repo, Update { src: None, dst: branch(number), force: true })
 }

@@ -402,6 +402,10 @@ What changes in coverage:
 - The container shares the runner's kernel, so `boot.kernel.sysctl`,
   kernel module loading and udev in the box's configuration do nothing
   there; the box's memory is the runner's (16 GB), not a VM's.
+- Ubuntu's AppArmor refuses unprivileged user namespaces, which passt (a
+  Cloud Hypervisor VM's network, ci.md VM engines) needs for its sandbox and
+  a box allows: the workflows set `kernel.apparmor_restrict_unprivileged_userns=0`
+  on the runner, beside its KVM setup.
 - Its network is veth pairs on host bridges rather than QEMU NICs, and
   the runner's bridges carry the vlans' host addresses.
 - These tests need a host with the `zfs` module, `/dev/kvm` and root:

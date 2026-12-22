@@ -469,6 +469,11 @@ Threats, each with its test (`core/git/core/tests/queue.rs`,
   than was reviewed: a candidate counts only if its tree is exactly git's
   merge of its two parents.
 
+While the sending device sees a candidate's run going, a required job that
+has failed takes the pull request out at once, whatever still runs, and its
+jobs still waiting are not sent; a required workflow counts only once all its
+jobs are done (ci.md, a run fails with its first failed job).
+
 ### Programs
 
 Scripts and agents use `commonty` (cli.md) as they use `gh`, through the

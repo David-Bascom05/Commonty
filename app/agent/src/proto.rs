@@ -254,6 +254,32 @@ pub enum Request {
         #[serde(default)]
         key: Option<String>,
     },
+    /// a repository's CI secrets, without their values (ci.md, Secrets)
+    #[serde(rename = "git.secrets")]
+    GitSecrets { repo: String },
+    #[serde(rename = "git.secretSet")]
+    GitSecretSet {
+        repo: String,
+        name: String,
+        value: String,
+        /// the branches whose runs get it; empty, any
+        #[serde(default)]
+        branches: Vec<String>,
+        /// the workflow files whose runs get it; empty, any
+        #[serde(default)]
+        workflows: Vec<String>,
+    },
+    #[serde(rename = "git.secretDelete")]
+    GitSecretDelete { repo: String, name: String },
+    /// what a failed job does to a run's other jobs, unless the workflow
+    /// says (ci.md, Failing at once): "finish", "stop" or "default" to set
+    /// it, nothing to read it
+    #[serde(rename = "git.onFailure")]
+    GitOnFailure {
+        repo: String,
+        #[serde(default)]
+        choice: Option<String>,
+    },
     /// the actions the repository's workflows use, pinned (ci.md, Actions)
     #[serde(rename = "git.actions")]
     GitActions { repo: String },
@@ -437,6 +463,8 @@ pub enum Risk {
     DeletePackage { repo: String, registry: String, name: String, version: String },
     /// `key`: one key's caches, or every cache
     DeleteCaches { repo: String, key: Option<String> },
+    /// a secret set or deleted: what the repository's jobs can reach changes
+    ChangeSecret { repo: String, name: String },
     /// an action's pin moved to another commit: other code runs in the jobs
     UpdateAction { repo: String, uses: String, to: String },
     /// an action pinned; GitHub's copied into a new public repository first
@@ -455,9 +483,9 @@ impl Risk {
     pub fn in_owner(mut self, owner: &str) -> Self {
         match &mut self {
             Self::ForcePush { repo, .. } | Self::DeleteRef { repo, .. } | Self::MakePublic { repo }
-            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::Merge { repo, .. } | Self::DeleteRun { repo, .. }
-            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::UpdateAction { repo, .. }
-            | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } | Self::Restack { repo, .. } | Self::Mirror { repo, .. } => {
+            | Self::PrivateLosing { repo } | Self::DeleteRepo { repo } | Self::DeleteRun { repo, .. }
+            | Self::DeleteRelease { repo, .. } | Self::DeleteCaches { repo, .. } | Self::ChangeSecret { repo, .. } | Self::UpdateAction { repo, .. }
+            | Self::AddAction { repo, .. } | Self::DeletePackage { repo, .. } | Self::Merge { repo, .. } | Self::Restack { repo, .. } | Self::Mirror { repo, .. } => {
                 *repo = format!("{owner}/{repo}")
             }
             _ => {},
@@ -494,6 +522,7 @@ impl Risk {
             }
             Risk::DeleteCaches { repo, key: Some(key) } => format!("delete the CI caches {key} of {repo}"),
             Risk::DeleteCaches { repo, key: None } => format!("delete every CI cache of {repo}"),
+            Risk::ChangeSecret { repo, name } => format!("change the CI secret {name} of {repo}"),
             Risk::UpdateAction { repo, uses, to } => {
                 format!("run {uses} at commit {} in {repo}'s workflows from now on", to.get(..12).unwrap_or(to))
             }
@@ -707,7 +736,7 @@ impl Request {
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
-            | GitCacheDelete { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
+            | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
             | GitPackageDelete { .. } => Service::Git,
             FilesList { .. } | FilesGet { .. } | FilesPut { .. } | FilesDelete { .. } => Service::Files,
@@ -727,14 +756,14 @@ impl Request {
             GitAt { request, .. } => request.writes(),
             GitRepos | GitList { .. } | GitFetch { .. } | GitLfsDownload { .. } | GitRuns { .. } | GitChecks { .. }
             | GitRunOutput { .. } | GitReleases { .. } | GitReleaseDownload { .. } | GitPackages { .. }
-            | GitPackageDownload { .. } | GitCaches { .. } | GitActions { .. } | GitActionUpdates { .. }
+            | GitPackageDownload { .. } | GitCaches { .. } | GitSecrets { .. } | GitOnFailure { choice: None, .. } | GitActions { .. } | GitActionUpdates { .. }
             | FilesList { .. } | FilesGet { .. } | MailList { .. } | MailRead { .. } | PhotosList { .. }
             | PhotosGet { .. } | PhotosExport { .. } | PhotosAlbums | ComputersList | ComputersReach { .. }
             | ComputersKey => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
             | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
-            | GitCacheDelete { .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
+            | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
             | ComputersConnect { .. } | ComputersSign { .. } => true,
@@ -771,6 +800,10 @@ impl Request {
             GitPackageDownload { .. } => "git.packageDownload",
             GitPackageDelete { .. } => "git.packageDelete",
             GitCacheDelete { .. } => "git.cacheDelete",
+            GitSecrets { .. } => "git.secrets",
+            GitSecretSet { .. } => "git.secretSet",
+            GitOnFailure { .. } => "git.onFailure",
+            GitSecretDelete { .. } => "git.secretDelete",
             GitActions { .. } => "git.actions",
             GitActionUpdates { .. } => "git.actionUpdates",
             GitActionUpdate { .. } => "git.actionUpdate",
@@ -826,6 +859,9 @@ impl Request {
             Request::GitRunDelete { repo, run } => Some(Risk::DeleteRun { repo: repo.clone(), run: run.clone() }),
             Request::GitReleaseDelete { repo, tag } => Some(Risk::DeleteRelease { repo: repo.clone(), tag: tag.clone() }),
             Request::GitCacheDelete { repo, key } => Some(Risk::DeleteCaches { repo: repo.clone(), key: key.clone() }),
+            Request::GitSecretSet { repo, name, .. } | Request::GitSecretDelete { repo, name } => {
+                Some(Risk::ChangeSecret { repo: repo.clone(), name: name.clone() })
+            }
             Request::GitActionAdd { repo, uses } => Some(Risk::AddAction { repo: repo.clone(), uses: uses.clone() }),
             Request::GitActionUpdate { repo, uses, to } => {
                 Some(Risk::UpdateAction { repo: repo.clone(), uses: uses.clone(), to: to.clone() })
@@ -937,6 +973,28 @@ impl Request {
             GitReleaseDelete { repo: r, tag: t } => {
                 repo(r)?;
                 tag(t)
+            }
+            GitSecrets { repo: r } => repo(r),
+            GitOnFailure { repo: r, choice } => {
+                repo(r)?;
+                if !matches!(choice.as_deref(), None | Some("finish" | "stop" | "default")) {
+                    return Err("finish, stop or default".into());
+                }
+                Ok(())
+            }
+            GitSecretDelete { repo: r, name } => {
+                repo(r)?;
+                if !plain(name, 100) {
+                    return Err("not a secret's name".into());
+                }
+                Ok(())
+            }
+            GitSecretSet { repo: r, name, value, branches, workflows } => {
+                repo(r)?;
+                if !plain(name, 100) || value.len() > 48 * 1024 || branches.iter().chain(workflows).any(|p| !plain(p, 1024)) || branches.len() > 32 || workflows.len() > 32 {
+                    return Err("a secret is a name, at most 48 KiB, and at most 32 branches and workflows".into());
+                }
+                Ok(())
             }
             GitCacheDelete { repo: r, key } => {
                 repo(r)?;

@@ -646,6 +646,20 @@ impl Engine {
                         engine.jobs.mail.entry(mailbox).or_default().send(notice, now)?;
                         "\"sent\"".into()
                     }
+                    // the owner stops a job it sent (docs/design/ci.md,
+                    // Failing at once)
+                    "job-stop" => {
+                        let (proof, body) = proven(&req.payload)?;
+                        let (box_key, job): (String, String) = serde_json::from_str(&body).map_err(|_| "stop encoding")?;
+                        engine.owner_check(&config.fleet, &box_key, &req.subject, &req.nonce, &proof,
+                            accounts.map(|(a, _)| a), Purpose::JobSubmit, now, &tagger(signer))?;
+                        if engine.fleet.boxes.get(&box_key).is_none_or(|j| j.owner_key != req.subject) {
+                            return Err("no such box of yours".into());
+                        }
+                        let mailbox = engine.mailbox(&box_key)?;
+                        engine.jobs.mail.entry(mailbox).or_default().stop(&job, now)?;
+                        "\"stopped\"".into()
+                    }
                     // "null": the owner's notices (a claimed box); "public":
                     // those and the public ones, claimed or not
                     "job-take" => {
@@ -658,10 +672,12 @@ impl Engine {
                         if !private && !(public && engine.takes_public(&req.subject)) {
                             return Err("not a box taking part".into());
                         }
+                        let mut stop = std::collections::BTreeSet::new();
                         let waiting = if private {
                             let mailbox = engine.mailbox(&req.subject)?;
                             let mail = engine.jobs.mail.entry(mailbox).or_default();
                             mail.expire(now);
+                            stop = mail.stop.clone();
                             mail.waiting.clone()
                         } else {
                             vec![]
@@ -682,7 +698,7 @@ impl Engine {
                                 }
                                 None => vec![],
                             };
-                            serde_json::to_string(&serde_json::json!({ "private": waiting, "public": open }))
+                            serde_json::to_string(&serde_json::json!({ "private": waiting, "public": open, "stop": stop }))
                                 .map_err(|e| e.to_string())?
                         }
                     }

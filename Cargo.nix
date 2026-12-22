@@ -673,6 +673,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-vmm" = rec {
+      packageId = "commonty-vmm";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-vmm";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
   };
 
 
@@ -6891,6 +6901,10 @@ rec {
             packageId = "commonty-control-worker";
           }
           {
+            name = "commonty-vmm";
+            packageId = "commonty-vmm";
+          }
+          {
             name = "crypto_box";
             packageId = "crypto_box";
             features = [ "seal" "std" ];
@@ -6906,6 +6920,11 @@ rec {
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
           }
           {
             name = "rustix";
@@ -7652,12 +7671,21 @@ rec {
             packageId = "commonty-storage-core";
           }
           {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            features = [ "seal" "std" ];
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "flate2";
             packageId = "flate2";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
           }
           {
             name = "gix";
@@ -7702,6 +7730,10 @@ rec {
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
           {
             name = "zstd";
@@ -9359,6 +9391,27 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/updates/core; };
         libName = "commonty_updates_core";
+
+      };
+      "commonty-vmm" = rec {
+        crateName = "commonty-vmm";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/vmm; };
+        libName = "commonty_vmm";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
 
       };
       "concurrent-queue" = rec {

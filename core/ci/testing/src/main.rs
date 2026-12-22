@@ -140,6 +140,7 @@ fn env_u64(name: &str, default: u64) -> u64 {
 
 fn prepare(root: &Path, repo: &Path, image: &str) {
     let windows = std::env::var("COMMONTY_CI_FIXTURE_OS").is_ok_and(|v| v == "Windows");
+    let outbound = std::env::var("COMMONTY_CI_FIXTURE_NETWORK").is_ok_and(|v| v == "Outbound");
     fs::create_dir_all(root).unwrap();
     let out = Command::new("git")
         .arg("-C")
@@ -210,14 +211,16 @@ fn prepare(root: &Path, repo: &Path, image: &str) {
         private: true,
         deployment: false,
         fork: false,
-        network: Network::None,
+        // an outbound job (the egress test's) is not a pure one
+        network: if outbound { Network::Outbound } else { Network::None },
         // a licence entitlement is a named resource: not a pure job
-        effect: if windows { EffectClass::Unknown } else { EffectClass::Pure },
+        effect: if windows || outbound { EffectClass::Unknown } else { EffectClass::Pure },
         event: "push".into(),
         branch: "main".into(),
         secrets: vec![],
         context: None,
         actions: None,
+        resolved: None, cache: None,
     };
     let manifest = ci::seal_input(
         &serde_json::to_vec(&sign_input(&input, &key(3)).unwrap()).unwrap(),
@@ -451,6 +454,7 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
         secrets: vec![],
         context: None,
         actions: None,
+        resolved: None, cache: None,
     };
     // the box's CI transport record, signed with the box's key, as the agent
     // publishes it (ci-transport)
@@ -466,11 +470,12 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
     };
     info.signature = hex::encode(key(9).sign(&info.bytes().unwrap()).to_bytes());
     let now = host::now().unwrap();
-    let prepared = ci::private::prepare(input, &fs::read(&bundle).unwrap(), &key(3), &key(4), &info, &config().start_pins, now, now).unwrap();
+    let prepared = ci::private::prepare(input, &fs::read(&bundle).unwrap(), &key(3), &key(4), &info, &config().start_pins, now, now, &[]).unwrap();
     let store = space_store(root);
     let delivery = ci::objects::put(&[&store], &prepared.deliveries).unwrap();
     let source = ci::objects::put(&[&store], &prepared.source).unwrap();
     let notice = commonty_control_worker::jobs::JobNotice {
+        assignment: String::new(),
         job: prepared.kept.job.clone(),
         box_key: public(9),
         space: hex::encode(SPACE),

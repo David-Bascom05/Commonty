@@ -206,3 +206,27 @@ fn a_pull_requests_diff_and_line_conversations() {
     assert!(crate::git::action(json!({ "do": "lineComment", "repo": "garden", "number": n, "text": "x" })).is_err());
     assert!(refused(&w, json!({ "do": "lineComment", "repo": "garden", "number": n, "reply": "00", "text": "x" })).len() > 1);
 }
+
+#[test]
+fn a_required_job_that_fails_takes_it_out_while_others_still_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", WORKFLOW, "on: [merge_group]\njobs:\n  test:\n    runs-on: nixos\n    steps: [{run: make}]\n  slow:\n    runs-on: nixos\n    steps: [{run: make slow}]\n").unwrap();
+    let n = pull(&w, "beans");
+    let before = main_tip(&w);
+    ask(&w, json!({ "do": "queueSetting", "repo": "garden", "depth": 1, "checks": ["test"] }));
+    ask(&w, json!({ "do": "queue", "repo": "garden", "number": n, "on": true }));
+    let pass = ask(&w, json!({ "do": "queuePass", "repo": "garden" }));
+    let candidate = pass["steps"][0]["commit"].as_str().unwrap().to_string();
+
+    let queue = commonty_git::dispatch::Queue::at(&tmp.path().join("git"));
+    let test = queue.list().into_iter().find(|s| s.commit == candidate && s.job_name == "test").unwrap();
+    queue.take(&test.job).unwrap();
+    queue.runs().report(&test, commonty_ci_workflow::graph::Conclusion::Failure, Default::default(), &queue, 1).unwrap();
+    let out = ask(&w, json!({ "do": "queuePass", "repo": "garden" }));
+    assert_eq!(steps(&out), [(n, "ejected".to_string())], "{out}");
+    assert_eq!(main_tip(&w), before);
+    // the candidate's jobs still waiting are not sent
+    assert!(jobs(tmp.path(), &candidate).is_empty());
+}

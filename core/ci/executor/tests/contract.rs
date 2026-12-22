@@ -152,6 +152,14 @@ fn a_guest_result_is_taken_only_whole_within_capacity_and_matching_its_digests()
     lying.log = guest::stream_hash(&b"other"[..]).unwrap();
     assert!(guest::receive(&stream(&artifacts, &log, &lying)[..], scratch().path(), 1 << 20).is_err());
     assert!(guest::receive(&b"NOTMAGIC"[..], scratch().path(), 1 << 20).is_err());
+
+    // a failed step is told ahead of the result, once
+    let early = [&guest::FAILING[..], &wire].concat();
+    let mut told = 0;
+    assert_eq!(guest::receive_telling(&early[..], scratch().path(), 1 << 20, &mut || told += 1).unwrap(), report);
+    assert_eq!(told, 1);
+    let twice = [&guest::FAILING[..], &early].concat();
+    assert!(guest::receive(&twice[..], scratch().path(), 1 << 20).is_err());
 }
 
 #[test]

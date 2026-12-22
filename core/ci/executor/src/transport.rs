@@ -114,6 +114,9 @@ pub struct PublicJob {
     pub revision: String,
     pub workflow: String,
     pub job_name: String,
+    /// the matrix leg's name, when not the job's id
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub event: String,
     /// `owner/name`, from the signed context
     pub repository: Option<String>,
@@ -200,10 +203,12 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         &config.runtime.join("inbox").join(format!("{id}.json")),
         &bytes,
     )?;
-    let public = (!input.private).then(|| PublicJob {
+    // what the box's check must name, of a private job too
+    let public = Some(PublicJob {
         revision: input.revision.clone(),
         workflow: input.workflow.clone(),
         job_name: input.job_name.clone(),
+        name: input.resolved.as_ref().map(|r| r.name.clone()).filter(|n| !n.is_empty()),
         event: input.event.clone(),
         repository: input.context.as_ref().and_then(|c| c.github["repository"].as_str().map(str::to_string)),
     });

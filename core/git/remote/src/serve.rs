@@ -182,8 +182,13 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 eprintln!("git: not synced first: {e}");
             }
             let runs = crate::ci::runs(c, &repo)?;
+            // first the runs still going: one is failed as soon as a job is
+            let live = crate::dispatch::Queue::at(&local.dir).runs().live(&repo);
+            let going = live.iter().map(|l| json!({
+                "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true,
+            }));
             Ok(Reply::Json(Value::Array(
-                runs.values().filter(|r| !r.deleted).map(run_card).collect(),
+                going.chain(runs.values().filter(|r| !r.deleted).map(run_card)).collect(),
             )))
         }),
         Request::GitRunOutput { repo, run: id, name } => {
@@ -292,6 +297,24 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             let fresh = Fresh::sync(c, Settings::seen(&local.dir, &repo));
             let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
             Ok(Reply::Json(json!({ "deleted": n })))
+        }),
+        Request::GitSecrets { repo } => run(with, |c| {
+            let all = crate::secrets::list(c, &repo)?;
+            Ok(Reply::Json(serde_json::to_value(&all).map_err(|e| e.to_string())?))
+        }),
+        Request::GitSecretSet { repo, name, value, branches, workflows } => run(with, |c| {
+            crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, crate::repo::now())?;
+            Ok(Reply::Json(Value::Null))
+        }),
+        Request::GitSecretDelete { repo, name } => run(with, |c| {
+            crate::secrets::delete(c, &repo, &name)?;
+            Ok(Reply::Json(Value::Null))
+        }),
+        Request::GitOnFailure { repo, choice } => run(with, |c| {
+            if let Some(choice) = &choice {
+                crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;
+            }
+            Ok(Reply::Json(json!({ "onFailure": crate::secrets::on_failure(c, &repo) })))
         }),
         Request::GitActions { repo } => run(with, |c| {
             Ok(Reply::Json(json!({ "pins": crate::actions::list(c, &repo)?, "core": crate::actions::core() })))
