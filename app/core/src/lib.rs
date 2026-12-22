@@ -11,6 +11,7 @@ pub mod lock;
 pub mod message;
 pub mod org;
 pub mod release;
+pub mod recovery_schedule;
 pub mod settings;
 pub mod spam;
 pub mod sync;

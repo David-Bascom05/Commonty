@@ -1,5 +1,6 @@
 use crate::order::contains_u64;
 use crate::ratio::valid_ratio;
+use crate::place::{find_place, Place};
 
 // Piece `piece` of a stripe is stored at `place`; `gen` grows each time a
 // piece is rebuilt, so the newest copy of a piece is the one with highest gen.
@@ -41,4 +42,78 @@ pub fn spare(holders: &[Holder], k: u64, m: u64, failed: &[u64]) -> u64 {
     } else {
         0
     }
+}
+
+fn unique_places(places: &[Place]) -> bool {
+    let mut known: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < places.len() {
+        if contains_u64(&known, places[i].id) {
+            return false;
+        }
+        known.push(places[i].id);
+        i += 1;
+    }
+    true
+}
+
+fn unavailable_places(holders: &[Holder], places: &[Place]) -> Vec<u64> {
+    let mut unavailable: Vec<u64> = Vec::new();
+    let mut i = 0;
+    while i < places.len() {
+        if !places[i].up {
+            unavailable.push(places[i].id);
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < holders.len() {
+        if let None = find_place(places, holders[i].place) {
+            unavailable.push(holders[i].place);
+        }
+        i += 1;
+    }
+    unavailable
+}
+
+fn failed_home(places: &[Place], unavailable: &[u64], home: u64) -> Vec<u64> {
+    let mut failed: Vec<u64> = Vec::new();
+    let mut j = 0;
+    while j < unavailable.len() {
+        failed.push(unavailable[j]);
+        j += 1;
+    }
+    j = 0;
+    while j < places.len() {
+        if places[j].home == home {
+            failed.push(places[j].id);
+        }
+        j += 1;
+    }
+    failed
+}
+
+// Whether the known, currently available holders suffice after losing any
+// one complete home. Unlike spread(), this counts distinct piece numbers,
+// permits redundant holders of a piece, and never invents a home for an
+// unknown place. Down and unknown places are unavailable in every scenario.
+// Ambiguous topology is rejected rather than trusting the first matching id.
+//
+// This is evidence about one stripe's placement only. The caller must supply
+// authenticated home identities and verified holders. It does not establish
+// that catalogs, keys or retained versions have the same protection.
+pub fn survives_home_loss(holders: &[Holder], places: &[Place], k: u64, m: u64) -> bool {
+    if !valid_ratio(k, m) || places.is_empty() || !unique_places(places) {
+        return false;
+    }
+    let unavailable = unavailable_places(holders, places);
+    let mut i = 0;
+    while i < places.len() {
+        let failed = failed_home(places, &unavailable, places[i].home);
+        if !rebuildable(holders, k, m, &failed) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }

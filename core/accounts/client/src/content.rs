@@ -103,10 +103,14 @@ impl Users {
     /// The Worker's current word on a namespace, as a box sees it: its reader
     /// key, epoch and whether it was deleted. Signed for this challenge.
     pub fn content_gate(&self, namespace: &Namespace) -> Result<Gate, String> {
-        let names = self.names_key.lock().unwrap_or_else(|e| e.into_inner())
-            .ok_or("the fleet has no pinned users names key")?;
         let mut nonce = [0; 32];
         getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+        self.content_gate_challenge(namespace,&nonce)
+    }
+
+    /// Preserve the authority-generated challenge for independent retention admission.
+    pub fn content_gate_challenge(&self,namespace:&Namespace,nonce:&[u8;32])->Result<Gate,String> {
+        let names=self.names_key.lock().unwrap_or_else(|e|e.into_inner()).ok_or("the fleet has no pinned users names key")?;
         let query = GateQuery { namespace: namespace.clone(), challenge: hex::encode(nonce), object: None };
         let answer = self.raw("POST", "/v1/content/gate", json!(query).to_string().as_bytes())?;
         let gate: Gate = serde_json::from_value(answer).map_err(|e| e.to_string())?;

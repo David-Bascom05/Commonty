@@ -69,7 +69,7 @@ impl Stripe {
     }
 
     pub fn n(&self) -> u32 {
-        self.k + self.m
+        self.k.checked_add(self.m).unwrap_or(0)
     }
 
     fn signed_part(&self) -> Vec<u8> {
@@ -98,7 +98,8 @@ impl Stripe {
 
     // signed by the owner or one of its devices, and shaped as the signature says
     pub fn valid(&self, signers: &Signers) -> bool {
-        signers.accepts(&self.signer)
+        commonty_storage_core::ratio::valid_ratio(self.k as u64,self.m as u64)
+            && signers.accepts(&self.signer)
             && self.fingerprints.len() == self.n() as usize
             && self.roots.len() == self.n() as usize
             && self.k >= 1

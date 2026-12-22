@@ -129,13 +129,14 @@ fn spaces(data: &Path) -> Vec<(Key, Arc<dyn PieceStore>)> {
     let mut out = Vec::new();
     let Ok(root) = DirStore::reading(data) else { return out };
     let root: Arc<dyn PieceStore> = Arc::new(root);
-    for e in std::fs::read_dir(data.join("o")).into_iter().flatten().flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
+    let names: std::collections::BTreeSet<_> = root.list("o/").unwrap_or_default().into_iter()
+        .filter_map(|name| name.strip_prefix("o/").and_then(|rest| rest.split('/').next()).map(str::to_owned)).collect();
+    for name in names {
         if let Some(k) = commonty_git::record::unhex32(&name) {
             out.push((k, Arc::new(Scoped::new(root.clone(), &k)) as Arc<dyn PieceStore>));
         }
     }
-    if data.join("git/pub").is_dir() {
+    if root.list("git/pub/").is_ok_and(|names| !names.is_empty()) {
         if let Some(a) = root.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()) {
             out.push((a.owner, root.clone()));
         }

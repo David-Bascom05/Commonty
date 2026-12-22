@@ -108,6 +108,20 @@ impl Relay {
         rate: u32,
     ) -> Result<Relay, String> {
         let listener = std::net::TcpListener::bind(tcp).map_err(|e| format!("relay on tcp {tcp}: {e}"))?;
+        Self::spawn_public_on(listener, udp, cert, urls, admit, rate).await
+    }
+
+    /// The same on a listener already bound, and its QUIC address discovery
+    /// on `udp` (port 0: any free one, `quic_addr` says which). Nothing
+    /// frees a port to bind it again, so no other socket takes it between
+    pub async fn spawn_public_on(
+        listener: std::net::TcpListener,
+        udp: SocketAddr,
+        cert: &RelayCert,
+        urls: &[String],
+        admit: Arc<dyn Admit>,
+        rate: u32,
+    ) -> Result<Relay, String> {
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let mut relay = RelayConfig::new(([127, 0, 0, 1], 0));
         relay.tls = Some(
@@ -156,6 +170,11 @@ impl Relay {
 
     pub fn https_addr(&self) -> Option<SocketAddr> {
         self.server.https_addr()
+    }
+
+    /// where its QUIC address discovery answers
+    pub fn quic_addr(&self) -> Option<SocketAddr> {
+        self.server.quic_addr()
     }
 
     // every connection of `key` closed, as when its account's newer chain

@@ -41,10 +41,16 @@ later. What is and is not yet is listed at the end.
   seal and message signature verify for this very message, From and envelope
   sender; anything else is shown as unverified, never as passed.
 - The member's boxes take the sealed message from the hold and keep it in the
-  member's storage, where it counts against their limit; the hold then drops
-  it, once two of the boxes the member named have it (one, if only one is
-  named) or one of their devices took it in. A box keeps it sealed in the
-  member's space until the app, unlocked, takes it in as a file of its own.
+  member's incoming queue, where it counts against their limit. A raw box
+  count cannot prove home diversity or complete recovery metadata, so box
+  acknowledgements no longer release the hold. The unlocked app saves the
+  message and index through ordinary storage and obtains an immutable recovery
+  commitment before acknowledging the hold or deleting queue aliases. The
+  stored message, index and mail-generation keys then use the same recovery
+  guarantee as every other personal file. Unadmitted incoming mail remains
+  explicitly pending; it is not a protected save. One-home bootstrap remains
+  best effort with a persistent warning. Queue data is captured on write and
+  protected by the authority's minimum retention even after logical deletion.
   Until accounts' upload tokens, a box counts mail against a mail budget its
   secrets give per member, and never fills past the fill limit; over either,
   mail waits in the hold.

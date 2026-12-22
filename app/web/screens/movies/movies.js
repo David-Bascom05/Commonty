@@ -29,7 +29,10 @@ const may = () => lib?.space?.write !== false;
 const art = (name) => (name && base ? `${base}ma/${name}` : null);
 const videoUrl = (id) => `${base}mv/${id}`;
 // what timing the walk reads
-window.__movies = { first: -1, shell: -1, play: -1, seek: -1 };
+window.__movies = { first: -1, shell: -1, play: -1, seek: -1, trace: [] };
+// the player's last steps, for a test that finds it stuck to say where
+const trace = (...what) => { const t = (window.__movies.trace ||= []); t.push(`${Math.round(performance.now())} ${what.join(" ")}`); if (t.length > 60) t.shift(); };
+const ranges = (b) => { const r = []; for (let i = 0; i < (b?.length ?? 0); i++) r.push(`${b.start(i).toFixed(1)}-${b.end(i).toFixed(1)}`); return r.join(",") || "-"; };
 // the library before it answers: its head and Import, nothing more
 const nothing = (here) => ({ titles: {}, continuing: [], recent: [], shows: [], films: [], listed: [], next: {}, film: {}, credit: false,
   space: here ? { shared: true, ready: true, write: false } : { shared: false, ready: true, write: true } });
@@ -484,7 +487,7 @@ function play(t, v, resume, convert = false, burn = null) {
   // GStreamer 1.24, 2026-12-17)
   let nextSeek = null;
   const seekTo = (t) => { if (video.seeking) nextSeek = t; else video.currentTime = t; };
-  video.addEventListener("seeked", () => { if (nextSeek === null) return; const t = nextSeek; nextSeek = null; video.currentTime = t; });
+  video.addEventListener("seeked", () => { trace("seeked", video.currentTime.toFixed(1), `r${video.readyState}`, nextSeek ?? ""); if (nextSeek === null) return; const t = nextSeek; nextSeek = null; video.currentTime = t; });
   const skip = (d) => {
     if (cast) { cast.at = Math.max(0, cast.at + d); order("seek", cast.at); return; }
     seekTo(Math.max(0, Math.min((video.duration || 0) - 1, (nextSeek ?? video.currentTime) + d)));
@@ -821,24 +824,45 @@ function copying(v) {
 // order, appended as they come; a seek outside what is here starts the
 // conversion again there. The bar keeps the film's own time.
 function convertedStream(video, source, v, from, cannot, burnIn = null) {
-  let session = null, n = 0, stopped = false, sb = null, gen = 0;
-  // where the stream being started begins: a seek there is its own start,
-  // not a reason to start it again
-  let starting = null;
+  let session = null, stopped = false, sb = null, gen = 0;
+  // where the stream being asked for begins: a seek there is its own start,
+  // not a reason to ask again; and where the stream playing began
+  let starting = null, playingFrom = null, asked = 0;
   // the source buffer done with whatever it was doing, whoever asked
   const idle = async () => { while (sb?.updating) await new Promise((ok) => sb.addEventListener("updateend", ok, { once: true })); };
+  // A stream from `at`. The one playing goes on until this one has
+  // answered, and gives way only if the player still wants `at`: a seek
+  // back into what the playing one sent, while this one was asked for,
+  // keeps the playing one (its start cleared the place the player went back
+  // to, and the seek waited there for good: the bar dragged on and back,
+  // PlayerScrub, 2026-12-21)
   const begin = async (at) => {
-    const mine = ++gen;
+    const mine = ++asked;
     starting = at;
-    if (session) ask({ do: "convertStop", session }).catch(() => {});
+    trace("begin", mine, at.toFixed(1));
     let r;
-    const t0 = performance.now(), mark = (k) => { if (window.__movies.stages && n < 3) window.__movies.stages[k] = Math.round(performance.now() - t0); };
+    const t0 = performance.now(), mark = (what, piece = 0) => { if (window.__movies.stages && piece < 3) window.__movies.stages[what] = Math.round(performance.now() - t0); };
     window.__movies.stages = {};
-    try { r = await ask({ do: "convert", video: v.id, from: at, copy: copying(v), burn: burnIn }); } catch (e) { cannot(String(e)); return; }
-    if (stopped || mine !== gen) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
+    try { r = await ask({ do: "convert", video: v.id, from: at, copy: copying(v), burn: burnIn }); } catch (e) { if (!stopped && mine === asked) cannot(String(e)); return; }
+    if (stopped || mine !== asked) { ask({ do: "convertStop", session: r.session }).catch(() => {}); return; }
+    const now = video.currentTime;
+    if (!(now >= at - 0.01 && now - at < 10)) {
+      ask({ do: "convertStop", session: r.session }).catch(() => {});
+      starting = playingFrom;
+      const keep = sb && here(now);
+      trace("moved", mine, at.toFixed(1), now.toFixed(1), keep ? "kept" : "again");
+      if (!keep) begin(now);
+      return;
+    }
+    // this stream's now: the one before ends
+    const g = ++gen;
+    playingFrom = at;
+    if (session) ask({ do: "convertStop", session }).catch(() => {});
     session = r.session;
-    n = 0;
+    const sess = r.session;
+    let k = 0;
     mark("answered");
+    trace("answered", mine, r.on ?? "", r.offset ?? "");
     if (!sb) {
       if (!MediaSource.isTypeSupported(r.mime)) { cannot("no H.264 here"); return; }
       sb = source.addSourceBuffer(r.mime);
@@ -848,47 +872,53 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       // then the buffer is this stream's alone (setting its offset while it
       // updates threw, and this stream never began: a far seek never landed)
       await idle();
-      if (stopped || mine !== gen) return;
+      if (stopped || g !== gen) return;
+      trace("clear", mine, source.readyState, ranges(sb.buffered));
       if (source.readyState === "open") sb.abort();
       if (sb.buffered.length) { sb.remove(0, Infinity); await idle(); }
-      if (stopped || mine !== gen) return;
+      if (stopped || g !== gen) return;
     }
     // a rewrapped file keeps its own times; a converted one starts at 0
     sb.timestampOffset = r.offset ?? at;
-    while (!stopped && mine === gen) {
-      const res = await fetch(`${base}mc/${session}/${n}`).catch(() => null);
+    while (!stopped && g === gen) {
+      const res = await fetch(`${base}mc/${sess}/${k}`).catch(() => null);
       // a stream begun again elsewhere (a seek) or stopped: this one's end,
       // a refusal of its ended session, is not the film's end
-      if (stopped || mine !== gen) return;
+      if (stopped || g !== gen) return;
       // not made yet (the file reads slowly): asked again, never taken for the end
-      if (res?.status === 503) continue;
+      if (res?.status === 503) { trace("503", mine, k); continue; }
       // the end of the film; before any of it, the conversion stopped:
       // said, never a black screen waiting
       if (!res?.ok) {
-        if (n > 1) { if (source.readyState === "open") source.endOfStream(); return; }
+        if (k > 1) { if (source.readyState === "open") source.endOfStream(); return; }
         const why = res ? await res.text().catch(() => "") : "";
-        if (stopped || mine !== gen) return;
+        if (stopped || g !== gen) return;
         cannot(`the conversion stopped: ${why || (res ? res.status : "no answer")}`);
         return;
       }
       const piece = await res.arrayBuffer();
-      mark(`got ${n} (${Math.round(piece.byteLength / 1e3)} kB)`);
-      if (stopped || mine !== gen) return;
+      mark(`got ${k} (${Math.round(piece.byteLength / 1e3)} kB)`, k);
+      if (stopped || g !== gen) return;
       // a piece of a stream that has since begun again elsewhere is never appended
       await idle();
-      if (stopped || mine !== gen) return;
-      try { sb.appendBuffer(piece); } catch (e) { cannot(String(e)); return; }
+      if (stopped || g !== gen) return;
+      try { sb.appendBuffer(piece); } catch (e) { trace("append threw", mine, k, e); cannot(String(e)); return; }
       await idle();
-      mark(`appended ${n}`);
-      n++;
+      if (k < 3) trace("appended", mine, k, ranges(sb.buffered), `r${video.readyState}${video.seeking ? "s" : ""}@${video.currentTime.toFixed(1)}`);
+      mark(`appended ${k}`, k);
+      k++;
       // far enough ahead: wait for the player to catch up
-      while (!stopped && mine === gen && sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
+      while (!stopped && g === gen && sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) - video.currentTime > 30) await new Promise((ok) => setTimeout(ok, 500));
     }
   };
   const here = (t) => { for (let i = 0; i < (sb?.buffered.length ?? 0); i++) if (sb.buffered.start(i) <= t + 0.1 && t < sb.buffered.end(i)) return true; return false; };
   const seeking = () => {
     const t = video.currentTime;
-    if (!sb || here(t) || (starting !== null && Math.abs(t - starting) < 1)) return;
+    // a stream sends from where it began on: a seek just before that start
+    // is not its own, and begins one there
+    const why = !sb ? "no buffer" : here(t) ? "here" : starting !== null && t >= starting - 0.01 && t - starting < 1 ? "starting" : "";
+    trace("seeking", t.toFixed(1), why || "begin", ranges(sb?.buffered));
+    if (why) return;
     begin(t);
   };
   video.addEventListener("seeking", seeking);

@@ -73,6 +73,8 @@ let
       // fleet;
       facts = {
         system = "x86_64-linux";
+        # a box with the memory to store (os/services/storage/capability.nix)
+        memory = 8 * 1024 * 1024 * 1024;
         hostId = "8425e349";
         disks = {
           system = [ "/dev/disk/by-id/a" ];
@@ -92,9 +94,12 @@ let
   };
   fromEnrolled =
     area: name: more:
+    fromEnrolledFor 1200 area name more;
+  fromEnrolledFor =
+    timeout: area: name: more:
     vm area name {
       # several restarts each
-      timeout = 1200;
+      inherit timeout;
       helpers = [
         ./lib/installed.py
         ./lib/restore.py
@@ -309,6 +314,8 @@ in
     in
     assert !(storageOf { } place sealed).commonty.storage.enable;
     assert !(storageOf service { } sealed).commonty.storage.enable;
+    # a box below the storage memory floor keeps nothing (capability.nix)
+    assert !(storageOf service (place // { memory = 1024 * 1024 * 1024; }) sealed).commonty.storage.enable;
     assert !(storageOf service place null).commonty.storage.enable;
     assert !(storageOf service place other).commonty.storage.enable;
     assert on.enable && on.ownersFile == box.sops.secrets.storage-owner.path;
@@ -318,6 +325,11 @@ in
     assert on.worker == service.storageUrl && on.relay == service.storageUrl;
     assert on.workerKey == service.storageWorkerKey && on.checkers == [ service.storageWorkerKey ];
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
+    # every storage unit gives up on a thread stuck on a dead disk within
+    # seconds, so the box still shuts down (tests/storage/disks.py)
+    assert builtins.all (
+      u: builtins.elem (box.systemd.services.${u}.serviceConfig.TimeoutStopSec or "") [ "10s" "20s" ]
+    ) [ "commonty-storage" "commonty-retention" "commonty-retention-custodian" "commonty-retention-snapshots" ];
     # members an admin removed: read from the users log once the fleet names
     # its key, checked with the admin keys; nothing without it
     assert settings.users == null && settings.users_owner == null;
@@ -790,9 +802,15 @@ in
     '';
 
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
-  storage-boxes = vm "storage" "storage" { timeout = 1200; };
+  # every subtest runs now (the liar and box removal pass): about 25 minutes on the laptop
+  storage-boxes = vm "storage" "storage" { timeout = 1800; };
+  storage-retention = vm "storage" "retention" { timeout = 900; };
   # one box with four data disks beside one with one; a disk pulled out
   storage-disks = vm "storage" "disks" { timeout = 1200; };
+  # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
+  storage-protected = vm "storage" "protected" { timeout = 1200; };
+  # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
+  storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
   transport-nat = vm "transport" "nat" { timeout = 900; };
   # a member's private network across two homes: VMs, a database standby,
@@ -868,7 +886,8 @@ in
     in if lean.build == null then pkgs.runCommand "ci-windows-lean-no-lock-yet" { } "touch $out" else lean.build;
   # GitHub's whole Windows tool set, a later option built on no box: its
   # recorder (core/ci/images/windows-full)
-  ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { }).record;
+  # lean given: callPackage would otherwise fill it with pkgs.lean, a derivation
+  ci-windows-full-record = (pkgs.callPackage ../core/ci/images/windows-full { lean = false; }).record;
   ci-image-android = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/android.nix;
     diskSize = 40960;
@@ -930,7 +949,9 @@ in
   watchdog-vm = fromEnrolled "memory" "watchdog-vm" [ ./alerts/reporting.py ];
   unlock = fromEnrolled "disks" "unlock" [ ];
   releases-switch = fromEnrolled "updates" "releases-switch" [ ./updates/releases.py ];
-  releases-restart = fromEnrolled "updates" "releases-restart" [ ./updates/releases.py ];
+  # six restarts through the watchdog and the early boot: about 1,100 s on an
+  # idle laptop, so 1,200 s left no room for a loaded one
+  releases-restart = fromEnrolledFor 1800 "updates" "releases-restart" [ ./updates/releases.py ];
   # the admin's `commonty update`: outside the window, and still going back
   releases-now = fromEnrolled "updates" "releases-now" [ ./updates/releases.py ];
   # boxes taking a release in order, through the alerts service's own code

@@ -126,6 +126,9 @@ impl Ranker for Nearest {
 
 // A box somewhere else, as a PieceStore: every call one signed request, and
 // every answer checked to be that box's, to that request.
+/// How long a caller keeps asking a busy box before giving up on this route.
+const BUSY_RETRY: Duration = Duration::from_secs(60);
+
 pub struct RemoteStore {
     pub key: Key,
     signer: Arc<dyn KeySigner>,
@@ -346,7 +349,9 @@ impl RemoteStore {
     // the preferred route first, then the others; an answer that is not the
     // box's own counts as no answer
     pub fn call(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>) -> io::Result<Answer> {
-        let ans = self.call_at(op, name, a, b, body.clone(), None)?;
+        let mut req = Request::new(op, name, a, b, self.key, body);
+        req.disk = self.disk;
+        let ans = self.call_at(&mut req, None)?;
         // a box takes nothing signed in or before the second it started, and
         // says that second: a reader whose clock is behind the box's (within
         // SKEW: anything more is refused anyway) signs again just after it.
@@ -356,26 +361,26 @@ impl RemoteStore {
         }
         match started_from(&ans.body) {
             Some(started) if started < now().saturating_add(crate::server::SKEW) => {
-                self.call_at(op, name, a, b, body, Some(now().max(started + 1)))
+                self.call_at(&mut req, Some(now().max(started + 1)))
             }
             Some(_) => Ok(ans),
             // (this box's own refusals: a clock too far off, a nonce again)
             None if ans.body != b"repeated request" && !ans.body.starts_with(b"stale request:") => {
                 std::thread::sleep(Duration::from_millis(1100));
-                self.call_at(op, name, a, b, body, None)
+                self.call_at(&mut req, None)
             }
             None => Ok(ans),
         }
     }
 
-    fn call_at(&self, op: Op, name: &str, a: u64, b: u64, body: Vec<u8>, time: Option<u64>) -> io::Result<Answer> {
-        if body.len() > MOST_FRAME - 4096 {
+    fn call_at(&self, req: &mut Request, time: Option<u64>) -> io::Result<Answer> {
+        if req.body.len() > MOST_FRAME - 4096 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "too large to send",
             ));
         }
-        let small = body.len() < 64 * 1024;
+        let small = req.body.len() < 64 * 1024;
         let mut first = self.preferred.load(Ordering::Relaxed);
         // a preferred relay: the routes before it again now and then
         if first > 0 && matches!(self.routes.get(first), Some(Route::Relay(_))) {
@@ -389,14 +394,28 @@ impl RemoteStore {
         // the relay held back by its budget: the box was not asked, which
         // says nothing of it, whatever the other routes said
         let mut held = None;
-        let mut req = Request::new(op, name, a, b, self.key, body);
-        req.disk = self.disk;
         for i in 0..self.routes.len() {
             let at = (first + i) % self.routes.len();
             let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
-            let id = request_id(&frame).map_err(other)?;
+            let mut id = request_id(&frame).map_err(other)?;
             let started = Instant::now();
-            match self.send(at, &frame) {
+            let mut sent = self.send(at, &frame);
+            // A busy box has not taken the request: wait and ask it again,
+            // doubling the pause, for at most BUSY_RETRY. It is never an answer
+            // and never a missing piece.
+            let mut pause = Duration::from_millis(50);
+            while sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) && started.elapsed() < BUSY_RETRY {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_secs(2));
+                let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
+                id = request_id(&frame).map_err(other)?;
+                sent = self.send(at, &frame);
+            }
+            if sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) {
+                last = io::Error::new(io::ErrorKind::WouldBlock, "the box stayed busy");
+                continue;
+            }
+            match sent {
                 Ok(bytes) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);
@@ -431,7 +450,8 @@ impl RemoteStore {
         let why = || String::from_utf8_lossy(&ans.body).into_owned();
         match ans.status {
             Status::Ok => Ok(ans.body),
-            Status::NotFound => Err(io::Error::new(io::ErrorKind::NotFound, name.to_string())),
+            // the box's own signed answer (Answer::open checked it)
+            Status::NotFound => Err(commonty_storage::boxes::absent(name)),
             Status::Refused => Err(io::Error::new(io::ErrorKind::PermissionDenied, why())),
             Status::Bad => Err(io::Error::new(io::ErrorKind::InvalidInput, why())),
             Status::Stale => Err(io::Error::new(io::ErrorKind::TimedOut, why())),
@@ -469,6 +489,80 @@ impl RemoteStore {
 }
 
 impl PieceStore for RemoteStore {
+    fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>>{self.ok(Op::ProtectionReceipt,&format!("{namespace}recovery/policy"),0,0,vec![])}
+    fn shared_challenge(&self, namespace: &str) -> io::Result<[u8;32]> {
+        self.ok(Op::SharedChallenge, &format!("{namespace}recovery/challenge"), 0, 0, vec![])?.try_into().map_err(|_|hostile("invalid shared retention challenge"))
+    }
+    fn authorize_shared(&self, namespace: &str, commit: [u8;32], authorization: &[u8]) -> io::Result<()> {
+        let mut body=commit.to_vec(); body.extend_from_slice(authorization);
+        self.ok(Op::SharedAuthorization, &format!("{namespace}recovery/authorization"), 0, 0, body).map(|_|())
+    }
+    fn retirement_proof(&self,name:&str)->io::Result<Vec<u8>> {self.ok(Op::RetirementProof,name,0,0,vec![])}
+    fn reserve_capacity(&self,namespace:&str,desired:u64)->io::Result<u64> {
+        let bytes=self.ok(Op::ReserveCapacity,&format!("{namespace}recovery/policy"),desired,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|hostile("invalid capacity grant"))?))
+    }
+    fn capacity_grant(&self,namespace:&str)->io::Result<u64> {
+        let bytes=self.ok(Op::CapacityGrant,&format!("{namespace}recovery/policy"),0,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|hostile("invalid capacity grant"))?))
+    }
+    fn charged_usage(&self,namespace:&str)->io::Result<u64> {
+        let bytes=self.ok(Op::ChargedUsage,&format!("{namespace}recovery/policy"),0,0,vec![])?;
+        Ok(u64::from_le_bytes(bytes.try_into().map_err(|_|hostile("invalid charged usage"))?))
+    }
+    fn authority_key(&self)->io::Result<[u8;32]> {
+        self.ok(Op::RetentionAuthority,"",0,0,vec![])?.try_into().map_err(|_|hostile("invalid retention authority key"))
+    }
+
+    fn recovery_receipt(&self,name:&str,epoch:u64)->io::Result<Vec<u8>> {
+        self.ok(Op::RecoveryReceipt,name,epoch,0,vec![])
+    }
+
+    fn admit_recovery_certificate(&self,name:&str,bytes:&[u8])->io::Result<()> {
+        self.ok(Op::RecoveryCertificate,name,0,0,bytes.to_vec()).map(|_|())
+    }
+
+    fn retention_capability(&self) -> io::Result<bool> {
+        self.ok(Op::RetentionCapability, "", 0, 0, vec![]).map(|b| b == [1])
+    }
+
+    fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
+        self.ok(Op::ProtectionState, &format!("{namespace}recovery/policy"), 0, 0, vec![]).map(|b| b == [1])
+    }
+
+    fn latch_protection(&self, namespace: &str) -> io::Result<()> {
+        self.ok(Op::ProtectionLatch, &format!("{namespace}recovery/policy"), 0, 0, vec![]).map(|_| ())
+    }
+
+    fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8;32])]) -> io::Result<()> {
+        let encoded = dependencies.iter().try_fold(bytes.len().saturating_add(16), |total, (name, _)| {
+            total.checked_add(name.len()).and_then(|n| n.checked_add(40))
+        });
+        if encoded.is_none_or(|n| n > MOST_FRAME - 4096) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "recovery commit exceeds wire budget"));
+        }
+        let mut w = commonty_storage::codec::Writer::default();
+        w.bytes(bytes);
+        w.u64(dependencies.len() as u64);
+        let prefix=crate::server::owner_parts(name).map(|(_,inner)|&name[..name.len()-inner.len()]).unwrap_or("");
+        for (dependency,digest) in dependencies {
+            let relative=dependency.strip_prefix(prefix).ok_or_else(||hostile("dependency outside authenticated namespace"))?;
+            w.str(relative); w.raw(digest);
+        }
+        self.ok(Op::RecoveryCommit, name, 0, 0, w.buf).map(|_| ())
+    }
+
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
+        let index = serde_json::to_vec(list).map_err(other)?;
+        if bytes.len().saturating_add(index.len()).saturating_add(16) > MOST_FRAME - 4096 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "recovery commit exceeds wire budget"));
+        }
+        let mut w = commonty_storage::codec::Writer::default();
+        w.bytes(bytes);
+        w.bytes(&index);
+        self.ok(Op::RecoveryCommitListed, name, 0, 0, w.buf).map(|_| ())
+    }
+
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         self.ok(Op::Put, name, 0, 0, bytes.to_vec()).map(|_| ())
     }
@@ -496,6 +590,9 @@ impl PieceStore for RemoteStore {
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        if len > MOST_BLOB || offset.checked_add(len).is_none() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "range exceeds operation budget"));
+        }
         let mut out = Vec::new();
         while (out.len() as u64) < len {
             let want = (len - out.len() as u64).min(PART);
@@ -518,7 +615,29 @@ impl PieceStore for RemoteStore {
     }
 
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
-        Ok(names_of(&self.ok(Op::List, prefix, 0, 0, vec![])?))
+        let mut names = Vec::new();
+        let mut cursor = String::new();
+        let mut bytes = 0usize;
+        loop {
+            let page = self.list_page(prefix, &cursor, 1024)?;
+            let Some(last) = page.last() else { return Ok(names); };
+            cursor = last.clone();
+            bytes = bytes.saturating_add(page.iter().map(|n| n.len() + std::mem::size_of::<String>()).sum::<usize>());
+            if bytes > 16 << 20 { return Err(io::Error::new(io::ErrorKind::OutOfMemory, "inventory exceeds materialization budget; use list_page")); }
+            names.extend(page);
+        }
+    }
+
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        if limit == 0 || limit > 1024 || after.len() > crate::wire::MOST_NAME {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid inventory page"));
+        }
+        let names = names_of(&self.ok(Op::ListPage, prefix, limit as u64, 0, after.as_bytes().to_vec())?);
+        if names.len() > limit || names.iter().any(|n| !n.starts_with(prefix) || n.as_str() <= after || !crate::server::name_ok(n))
+            || names.windows(2).any(|w| w[0] >= w[1]) {
+            return Err(hostile("invalid signed inventory page"));
+        }
+        Ok(names)
     }
 
     fn free(&self) -> io::Result<u64> {

@@ -515,7 +515,7 @@ export function decodeAccount(bytes) {
     let raw = r.bytes();
     let kind = null;
     if (v2) {
-      if (!raw.length || raw[0] > 3) throw new Error('account link: kind');
+      if (!raw.length || raw[0] > 7) throw new Error('account link: kind');
       kind = raw[0];
       raw = raw.subarray(1);
     }
@@ -552,9 +552,10 @@ export function decodeAccount(bytes) {
     let witness = null;
     let proof = null;
     let witnessed = null;
+    // and the protection mark after those (PROTECT1)
     const left = raw.length - l.at;
-    const handsOver = kind === null ? left === 256 : (kind & 1) === 1;
-    if (kind === null && left !== 256 && left !== 64) throw new Error('account link');
+    const handsOver = kind === null ? left === 256 || left === 264 : (kind & 1) === 1;
+    if (kind === null && ![64, 72, 256, 264].includes(left)) throw new Error('account link');
     if (handsOver) {
       newRoot = hex(l.raw(32));
       witness = hex(l.raw(32));
@@ -571,6 +572,8 @@ export function decodeAccount(bytes) {
       if (l.bytes().length > MOST_ARCHIVE) throw new Error('account link: archive too long');
       checkpoint = { root, vouched: lists[0], roots: lists[1], devices: lists[2] };
     }
+    const protectedMark = kind === null ? left === 72 || left === 264 : (kind & 4) === 4;
+    if (protectedMark && decoder.decode(l.raw(8)) !== 'PROTECT1') throw new Error('account link');
     const body = raw.subarray(0, l.at);
     if (newRoot !== null) {
       proof = l.raw(64);
@@ -578,7 +581,7 @@ export function decodeAccount(bytes) {
     }
     const signature = l.raw(64);
     if (l.at !== raw.length) throw new Error('account link');
-    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint });
+    links.push({ raw, body, gen, recovery, devices, deviceSeals, sealedTo, signer, signature, newRoot, witness, proof, witnessed, sealsPrev: prev.length > 0, checkpoint, protected: protectedMark });
   }
   if (r.at !== bytes.length) throw new Error('account');
   // MOST_HAND_OVERS
@@ -662,7 +665,7 @@ const ACCOUNT_PART = 1024 * 1024;
 export const MOST_NAME = 64;
 export const MOST_SEALED = 160;
 export const MOST_PREV = 160;
-export const MOST_LINK_BYTES = 8 + 32 + 8 + 64 * (8 + 8 + MOST_NAME + 32 + 32) + 8 + 65 * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256;
+export const MOST_LINK_BYTES = 8 + 32 + 8 + 64 * (8 + 8 + MOST_NAME + 32 + 32) + 8 + 65 * (32 + 8 + MOST_SEALED) + 8 + MOST_PREV + 32 + 256 + 8;
 export const MOST_ACCOUNT_BYTES = 8 + 32 + 8 + 1024 * (8 + MOST_LINK_BYTES);
 // the body: the account in hex, in a little JSON
 export const MOST_ACCOUNT_BODY = 2 * MOST_ACCOUNT_BYTES + 1024;
@@ -764,6 +767,8 @@ export async function accountCheck(acc, owner, trusted = 0) {
     } else if (prev === null) {
       if (signer !== owner || l.newRoot !== null) return null;
     } else {
+      // protection is never taken back
+      if (prev.protected && !l.protected) return null;
       const byRoot = signer === root;
       if (!byRoot && !prev.devices.includes(signer)) return null;
       // the last HEADROOM links below MOST_LINKS are the root's alone, and a
@@ -772,7 +777,8 @@ export async function accountCheck(acc, owner, trusted = 0) {
       run = byRoot ? 0 : run + 1;
       if (run > DEVICE_RUN) return null;
       const pairs = (x) => x.devices.map((d, j) => `${d}:${x.deviceSeals[j]}`).sort().join(',');
-      if (!byRoot && l.gen === prev.gen && pairs(l) === pairs(prev)) return null;
+      // unless its one change is the protection mark (account.rs, mark_protected)
+      if (!byRoot && l.gen === prev.gen && pairs(l) === pairs(prev) && !(l.protected && !prev.protected)) return null;
       const removed = prev.devices.some((d) => !l.devices.includes(d));
       // a device moves the generation to the next; the root past any
       const up = byRoot ? l.gen > prev.gen : l.gen === prev.gen + 1n;
@@ -866,6 +872,8 @@ export function extendsKeeping(nextWhole, oldWhole) {
 // `logRoot`: the root the users log holds for this owner, when known
 export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
   if (hex(nextWhole.owner) !== hex(oldWhole.owner)) return false;
+  // a chain that drops the protection mark never replaces one holding it
+  if (oldWhole.links.some((l) => l.protected) && !nextWhole.links.some((l) => l.protected)) return false;
   const len = (a) => (a.start ?? 0) + a.links.length;
   const both = alignedAccounts(nextWhole, oldWhole);
   // a checkpoint past everything held, whose links before it are not here:
@@ -1223,7 +1231,7 @@ export class Mailbox {
 }
 
 // Leases, receipts, spot checks and what boxes report: one object for the fleet.
-// Storage: lease:<owner>:<name> {holder, until, gen, grants, owner}; box:<key> {pass, fail,
+// Storage: lease:<owner>:<name> {holder, until, gen, target, claimed, grants, owner}; box:<key> {pass, fail,
 // failing, report, behindSince, alerted, at}.
 export class Storage {
   constructor(ctx, env) {
@@ -2014,7 +2022,9 @@ export class Storage {
     if (e.holder !== key && t < e.until) return json({ granted: false });
     e.holder = key;
     e.until = t + LEASE_FOR;
-    e.target = place;
+    // the target the commit will name; `target` stays where the last
+    // committed rebuild went, the copy checks ask for, until then
+    e.claimed = place;
     await this.storage.put(`lease:${lease}`, e);
     return json({ granted: true });
   }
@@ -2032,6 +2042,9 @@ export class Storage {
     const gen = (e.gen ?? 0) + 1;
     e.until = 0;
     e.gen = gen;
+    // a lease claimed before claims kept their target apart has it in `target`
+    e.target = e.claimed ?? e.target;
+    delete e.claimed;
     e.grants = [...e.grants, { box: key, place: e.target, gen, at: t }].slice(-8);
     await this.storage.put(`lease:${lease}`, e);
     const message = receiptMessage(o, l, BigInt(e.target), gen);

@@ -67,6 +67,7 @@ in
       description = "Members' sealed mail, from the hold into their storage";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
+      requires = [ "commonty-retention.service" ];
       after = [
         "network-online.target"
         "commonty-storage.service"
@@ -83,7 +84,7 @@ in
         Group = "commonty-storage";
         ProtectSystem = "strict";
         ProtectHome = true;
-        ReadWritePaths = [ storage.dataDir ];
+        InaccessiblePaths = [ storage.dataDir ];
         ReadOnlyPaths = [ (dirOf storage.keyFile) ];
         PrivateTmp = true;
         PrivateDevices = true;

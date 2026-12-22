@@ -137,6 +137,13 @@ class Plan(unittest.TestCase):
         out, _ = decide(None)
         self.assertTrue(all(out.values()), out)
 
+    def test_a_manifest_or_the_lock_checks_cargo_nix(self):
+        for files in (["app/keystore/Cargo.toml"], ["Cargo.lock"], ["Cargo.nix"], ["Cargo.toml"]):
+            out, _ = decide(files)
+            self.assertTrue(out["cargo_nix"], files)
+        out, _ = decide(["app/web/app.css", "core/photos/core/src/lib.rs"])
+        self.assertFalse(out["cargo_nix"])
+
     def test_android_and_packaging(self):
         out, _ = decide(["app/keystore/src/lib.rs"])
         self.assertTrue(out["android"])

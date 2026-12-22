@@ -48,7 +48,7 @@ fn boxes(root: &Path, faults: Option<&Arc<Faults>>) -> Vec<Arc<DirStore>> {
         .collect()
 }
 
-fn attach(c: &mut Client, bs: &[Arc<DirStore>]) {
+fn attach<T:PieceStore+'static>(c: &mut Client, bs: &[Arc<T>]) {
     for (i, b) in bs.iter().enumerate() {
         c.attach(
             i as u64 + 1,
@@ -165,7 +165,8 @@ fn faults_count_every_step() {
     let faults = Arc::new(Faults::default());
     let bs = boxes(tmp.path(), Some(&faults));
     bs[0].put("a/b", b"xyz").unwrap();
-    assert_eq!(faults.steps.load(Ordering::SeqCst), 6);
+    // Payload + name mapping + retained reference + live alias publication.
+    assert_eq!(faults.steps.load(Ordering::SeqCst), 17);
     faults.crash_after(3);
     assert!(bs[0].put("a/c", b"xyz").is_err());
     assert!(bs[0].get("a/b").is_err(), "a crashed box answers nothing");
@@ -302,10 +303,10 @@ fn a_save_flushes_once_and_loses_nothing_at_any_step() {
     }
 }
 
-// What a box keeps without flushing: the health record and catalog marks
-// only; every other name (a catalog, pieces, records) is flushed
+// Health records, catalog marks and all other values now pass through
+// durable capture-on-write.
 #[test]
-fn a_box_flushes_all_but_health_and_marks() {
+fn a_box_flushes_all_captured_values_including_health_and_marks() {
     let tmp = TempDir::new().unwrap();
     let b = DirStore::create(&tmp.path().join("box")).unwrap();
     for name in ["health", "o/ab/health", "index/0123456789abcdef.k3y", "o/ab/index/0123456789abcdef.k3y"] {
@@ -316,8 +317,8 @@ fn a_box_flushes_all_but_health_and_marks() {
     assert!(commonty_storage::boxes::flushes("o/ab/index/0123456789abcdef"));
     assert!(commonty_storage::boxes::flushes("index/xyz.k3y"));
     assert!(commonty_storage::boxes::flushes("pieces/ab/health.0"));
-    assert!(!commonty_storage::boxes::flushes("o/ab/health"));
-    assert!(!commonty_storage::boxes::flushes("o/ab/index/0123456789abcdef.k3y"));
+    assert!(commonty_storage::boxes::flushes("o/ab/health"));
+    assert!(commonty_storage::boxes::flushes("o/ab/index/0123456789abcdef.k3y"));
 }
 
 // A sync that took in nothing but the times places answered writes no
@@ -325,7 +326,7 @@ fn a_box_flushes_all_but_health_and_marks() {
 #[test]
 fn a_sync_with_nothing_new_writes_no_catalog() {
     let tmp = TempDir::new().unwrap();
-    let bs = boxes(tmp.path(), None);
+    let bs:Vec<_>=(0..3).map(|_|Arc::new(commonty_storage::boxes::MemStore::retaining(256<<20))).collect();
     let dev = tmp.path().join("dev");
     let (mut c, _) = init_client(&dev, "laptop");
     attach(&mut c, &bs);

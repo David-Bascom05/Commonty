@@ -1,0 +1,49 @@
+# The repository's KVM runner for VM tests (.github/workflows/vm.yml,
+# docs/design/repository-ci.md). Installed by setup.sh.
+#
+# Each start registers a fresh ephemeral runner, which takes one job and
+# leaves; systemd starts the next. Root (the + step) only fetches the
+# registration token, with a key gh-runner cannot read; the rest runs as
+# gh-runner, in its own home, emptied before and after each job.
+[Unit]
+Description=Commonty GitHub Actions runner (VM tests, one job per registration)
+Wants=network-online.target
+After=network-online.target nix-daemon.service
+
+[Service]
+User=gh-runner
+Group=gh-runner
+SupplementaryGroups=kvm
+Environment=HOME=/var/lib/gh-runner
+ExecStartPre=+/usr/local/lib/commonty-gh-runner/register
+ExecStart=/var/lib/gh-runner/runner/run.sh
+ExecStopPost=+/usr/local/lib/commonty-gh-runner/clean
+Restart=always
+RestartSec=15
+# every process of a job goes with it
+KillMode=control-group
+
+# the runner and the evaluation in its job; the VM test itself is built by
+# the nix-daemon, under that service's own MemoryMax (setup.sh checks one is set)
+MemoryMax=6G
+MemorySwapMax=0
+TasksMax=2048
+CPUWeight=50
+IOWeight=50
+
+NoNewPrivileges=yes
+# a job sees only its own processes
+ProtectProc=invisible
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# gh-runner's home: a fresh runner and the job's work, emptied after each job
+ReadWritePaths=/var/lib/gh-runner /nix/var/nix/daemon-socket
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
