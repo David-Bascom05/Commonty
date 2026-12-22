@@ -84,6 +84,24 @@ index, every title's details, every poster and backdrop at the sizes drawn,
 and the opening seconds of the videos most likely to be played next
 (Instant).
 
+## Several devices
+
+Every device writes the library's records, one file each. Threats, each with a
+test (`core/movies/store/tests/devices.rs`):
+
+- A rename, Trash or restore made from an old copy puts back what another
+  device (in a family library, another person) changed: each change reads the
+  record fresh and writes over what it read.
+- Two devices change a record before syncing and one change is hidden in a
+  conflict copy: copies are folded in field by field, from what both were made
+  from (`commonty_storage::merged`). A shared library keeps no conflict copies:
+  a write behind another is refused.
+- Emptying Trash takes a film another device restored: entries leave after
+  Trash's days, but their files are only marked, and freed at least 7 days
+  later, by the mark's clock and the device's own, if storage read again has
+  nothing referring to them. A record not read, or clocks that disagree, free
+  nothing (as Photos).
+
 ## Names
 
 Copied from the old system's `shelf.js` (M2), and tested on the same names:

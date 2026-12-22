@@ -45,18 +45,28 @@ impl<T> Merged<T> {
 /// The file at `path` with every version of it merged in. An error means it
 /// is there and cannot be read now: write nothing over it
 pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error> {
+    read_by(c, path, &Rules { decode: &T::decode, merge: &T::merge })
+}
+
+// how a file is read and joined: a type's (`Mergeable`), or a record's join
+struct Rules<'a, T> {
+    decode: &'a dyn Fn(&[u8]) -> Option<T>,
+    merge: &'a dyn Fn(Option<&T>, &T, &T) -> T,
+}
+
+fn read_by<T: Clone>(c: &Client, path: &str, rules: &Rules<T>) -> Result<Merged<T>, Error> {
     let heads = c.heads_of(path);
     let Some(first) = heads.first() else {
         // never saved (or purged); or every version deleted, and then the
         // last one there was
         let history = History::new(c.versions_of(path));
         let value = match history.last(c) {
-            Some(v) => Some(load(c, v)?),
+            Some(v) => Some(load(c, v, rules)?),
             None => None,
         };
         return Ok(Merged { value, base: None, over: vec![], unread: 0 });
     };
-    let mut value: T = load(c, first)?;
+    let mut value: T = load(c, first, rules)?;
     if heads.len() == 1 {
         return Ok(Merged { value: Some(value), base: Some(first.id), over: vec![], unread: 0 });
     }
@@ -64,7 +74,7 @@ pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error> {
     let mut over = Vec::new();
     let mut unread = 0;
     // by id, so the result does not depend on which copy holds the name
-    let mut copies: Vec<(VersionId, Option<T>)> = heads[1..].iter().map(|v| (v.id, load(c, v).ok())).collect();
+    let mut copies: Vec<(VersionId, Option<T>)> = heads[1..].iter().map(|v| (v.id, load(c, v, rules).ok())).collect();
     copies.push((first.id, Some(value.clone())));
     copies.sort_by_key(|(id, _)| *id);
     let mut folded: Option<(BTreeSet<VersionId>, T)> = None;
@@ -80,9 +90,9 @@ pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error> {
             None => (history.ancestry(id), copy),
             Some((mut seen, so_far)) => {
                 let theirs = history.ancestry(id);
-                let base = history.base(c, &seen, &theirs)?;
+                let base = history.base(c, rules, &seen, &theirs)?;
                 seen.extend(theirs);
-                (seen, T::merge(base.as_ref(), &so_far, &copy))
+                (seen, (rules.merge)(base.as_ref(), &so_far, &copy))
             }
         });
     }
@@ -111,8 +121,35 @@ pub fn settle<T: Mergeable>(c: &mut Client, path: &str) -> Result<bool, Error> {
     }
 }
 
-fn load<T: Mergeable>(c: &Client, v: &Version) -> Result<T, Error> {
-    T::decode(&c.read_version(v)?).ok_or(Error::Corrupt("a file that does not read as what it is"))
+/// Two sides of a record made from `base` (none when not known), joined: the
+/// same either way round; none if a side is not the record
+pub type Join = fn(Option<&[u8]>, &[u8], &[u8]) -> Option<Vec<u8>>;
+
+/// What a change makes of a record as it is (none: there is none): the new
+/// bytes, or none to leave it as it is
+pub type Change<'a> = dyn FnMut(Option<&[u8]>) -> Result<Option<Vec<u8>>, String> + 'a;
+
+/// One record every device writes: every version of it read and joined,
+/// `change`d, and written over what was read, the conflict copies let go with
+/// it. Folded copies are written even when `change` leaves the record. The
+/// record as it now is; one that cannot be read is an error, left as it is
+pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
+    let rules = Rules {
+        decode: &|b: &[u8]| join(None, b, b).map(|_| b.to_vec()),
+        merge: &|base: Option<&Vec<u8>>, a: &Vec<u8>, b: &Vec<u8>| join(base.map(Vec::as_slice), a, b).unwrap_or_else(|| a.clone()),
+    };
+    let r = read_by(c, path, &rules).map_err(|e| e.to_string())?;
+    let new = change(r.value.as_deref())?;
+    let changed = new.is_some() && new != r.value;
+    let now = new.or_else(|| r.value.clone());
+    if let Some(bytes) = now.as_ref().filter(|_| changed || r.conflicted()) {
+        c.put_over(path, bytes, r.base, &r.over).map_err(|e| e.to_string())?;
+    }
+    Ok(now)
+}
+
+fn load<T>(c: &Client, v: &Version, rules: &Rules<T>) -> Result<T, Error> {
+    (rules.decode)(&c.read_version(v)?).ok_or(Error::Corrupt("a file that does not read as what it is"))
 }
 
 struct History {
@@ -159,13 +196,13 @@ impl History {
     // what two sides were both made from: the latest versions they share,
     // merged if there is more than one (two devices merged the same two).
     // None when there is none, or history has let it go
-    fn base<T: Mergeable>(&self, c: &Client, a: &BTreeSet<VersionId>, b: &BTreeSet<VersionId>) -> Result<Option<T>, Error> {
+    fn base<T: Clone>(&self, c: &Client, rules: &Rules<T>, a: &BTreeSet<VersionId>, b: &BTreeSet<VersionId>) -> Result<Option<T>, Error> {
         let shared: BTreeSet<VersionId> = a.intersection(b).copied().collect();
         let older: BTreeSet<VersionId> = shared.iter().flat_map(|id| self.parents(*id)).collect();
         let mut out: Option<(BTreeSet<VersionId>, T)> = None;
         for id in shared.difference(&older) {
             let Some(v) = self.versions.get(id).filter(|v| !v.deleted) else { continue };
-            let value: T = match load(c, v) {
+            let value: T = match load(c, v, rules) {
                 Ok(v) => v,
                 Err(_) if c.is_forgotten(v.id) => return Ok(None),
                 Err(e) => return Err(e),
@@ -174,9 +211,9 @@ impl History {
                 None => (self.ancestry(*id), value),
                 Some((mut seen, so_far)) => {
                     let theirs = self.ancestry(*id);
-                    let below = self.base(c, &seen, &theirs)?;
+                    let below = self.base(c, rules, &seen, &theirs)?;
                     seen.extend(theirs);
-                    (seen, T::merge(below.as_ref(), &so_far, &value))
+                    (seen, (rules.merge)(below.as_ref(), &so_far, &value))
                 }
             });
         }

@@ -11,6 +11,7 @@
 //! that record (movies.md, Shared libraries). Its objects are the shared
 //! namespace's files; what each person watched stays in their own storage.
 #[allow(unused_imports)]
+use commonty_storage::merged;
 use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
@@ -147,6 +148,15 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
+    // read, changed and written with the client held, so nothing arrives between
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| {
+            let now = merged::update(c, name, join, change)?;
+            c.save().map_err(|e| e.to_string())?;
+            Ok(now)
+        })
+    }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
@@ -212,6 +222,9 @@ impl Blobs for Own<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).get(name).map_err(|e| e.to_string()) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).put(name, bytes).map(|_| ()).map_err(|e| e.to_string()) }
     fn delete(&self, name: &str) -> Result<(), String> { self.c.lock().unwrap_or_else(|e| e.into_inner()).delete(name).map(|_| ()).map_err(|e| e.to_string()) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        merged::update(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
+    }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())

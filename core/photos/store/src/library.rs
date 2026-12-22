@@ -38,6 +38,22 @@ pub trait Blobs: Sync {
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn delete(&self, name: &str) -> Result<(), String>;
+    /// A record other devices write too: read as they all left it, `change`d,
+    /// and written over what was read. `join` merges conflict copies, where
+    /// storage keeps them (`commonty_storage::merged::update`, which a
+    /// person's own storage answers with); without any, this read then write.
+    /// The record as it now is
+    fn update(&self, name: &str, _join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
+        let there = self.list(name)?.iter().any(|(n, _)| n == name);
+        let now = if there { Some(self.get(name)?) } else { None };
+        match change(now.as_deref())? {
+            Some(new) if Some(&new) != now.as_ref() => {
+                self.put(name, &new)?;
+                Ok(Some(new))
+            }
+            _ => Ok(now),
+        }
+    }
     /// Names under a prefix, each with a stamp that changes when it does.
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>;
     /// Seconds since this device last took storage's state, if it has.
