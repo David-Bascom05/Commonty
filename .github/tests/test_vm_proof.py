@@ -94,6 +94,23 @@ class Order(unittest.TestCase):
         self.assertEqual(out, ["new", "b", "c", "d", "a"])
         self.assertEqual(sorted(out), sorted(checks))
 
+    def test_a_passed_job_counts_whatever_became_of_its_run(self):
+        def job(name, conclusion, end):
+            return {"name": f"vm ({name})", "conclusion": conclusion,
+                    "started_at": "2026-12-22T00:00:00Z", "completed_at": end}
+
+        def api(path):
+            if "/workflows/vm.yml/runs?" in path:
+                self.assertNotIn("status=", path)
+                return {"workflow_runs": [{"id": 2, "conclusion": "cancelled"}, {"id": 1, "conclusion": "failure"}]}
+            if "/runs/2/" in path:
+                return {"jobs": [job("a", "success", "2026-12-22T00:01:00Z"),
+                                 job("b", "cancelled", "2026-12-22T00:09:00Z")]}
+            return {"jobs": [job("a", "success", "2026-12-22T00:05:00Z"), job("b", "success", "2026-12-22T00:02:00Z")]}
+
+        self.m.api = api
+        self.assertEqual(self.m.durations(), {"a": 60, "b": 120})
+
     def test_no_times_keeps_the_order(self):
         self.assertEqual(self.m.order(["x", "a", "m"], {}), ["x", "a", "m"])
 

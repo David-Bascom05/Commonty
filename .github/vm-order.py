@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # The VM tests in the order vm.yml starts them: the longest first, by how
-# long each took in the latest runs that ran them, so the slowest is never
-# the last to start (docs/design/ci.md, VM tests). A test with no time yet
+# long each took the last time its own job passed, in whatever run (most
+# vm.yml runs are replaced or fail somewhere: a passed job counts all the
+# same), so the slowest is never the last to start (docs/design/ci.md, VM tests). A test with no time yet
 # (new, or never passed) goes first. Only the order changes: every test
 # given is printed, once. Reading the times can fail; then the order is as
 # given.
@@ -30,10 +31,10 @@ def seconds(job):
     return (p(job["completed_at"]) - p(job["started_at"])).total_seconds()
 
 
-def durations(runs_wanted=10):
-    """check -> seconds, from the newest successful vm.yml runs that ran it"""
+def durations(runs_wanted=40):
+    """check -> seconds, from the newest vm.yml runs in which its job passed"""
     out = {}
-    runs = api(f"repos/{REPO}/actions/workflows/vm.yml/runs?status=success&per_page={runs_wanted}")["workflow_runs"]
+    runs = api(f"repos/{REPO}/actions/workflows/vm.yml/runs?per_page={runs_wanted}")["workflow_runs"]
     for run in runs:
         for job in api(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]:
             name = job.get("name", "")

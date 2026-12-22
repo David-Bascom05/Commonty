@@ -314,8 +314,8 @@ jobs:
     strategy:
       fail-fast: false
       # the nightly run eight, leaving the queue twelve jobs; a queue run six
-      # beside the four above
-      max-parallel: ${{ github.event_name == 'schedule' && 8 || 6 }}
+      # beside the four above, and all ten when nothing started above
+      max-parallel: ${{ github.event_name == 'schedule' && 8 || needs.list.outputs.early == '[]' && 10 || 6 }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.rest) }}
     steps:

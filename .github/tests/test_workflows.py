@@ -42,7 +42,8 @@ class Workflows(unittest.TestCase):
         # a bounded share of the account's twenty jobs, so the queue's other
         # workflows and main's are not starved: ten between the two
         self.assertIn("max-parallel: ${{ needs.list.outputs.candidates == '[]' && 10 || 4 }}", js["early"])
-        self.assertIn("max-parallel: ${{ github.event_name == 'schedule' && 8 || 6 }}", js["vm"])
+        self.assertIn("max-parallel: ${{ github.event_name == 'schedule' && 8 || needs.list.outputs.early == '[]' "
+                      "&& 10 || 6 }}", js["vm"])
         self.assertIn("max-parallel: 1", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.early) }}", js["early"])
         self.assertIn("include: ${{ fromJSON(needs.plan.outputs.rest) }}", js["vm"])
