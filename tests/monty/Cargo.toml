@@ -1,5 +1,5 @@
 [package]
-name = "commonty-monty-score"
+name = "commonty-decision-eval"
 description = "Monty's decision-model evaluation: the case format, the prompt and grammar stand-ins, the scorer and the CI gate (docs/design/monty.md, Evaluation)"
 version.workspace = true
 edition.workspace = true
@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [lib]
+name = "commonty_monty_score"
 path = "src/lib.rs"
 
 [[bin]]

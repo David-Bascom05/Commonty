@@ -1,5 +1,5 @@
 [package]
-name = "commonty-monty-bench"
+name = "commonty-decision-bench"
 description = "Monty's benchmark tool: runs the evaluation set and the latency harness against a decision model and prints one table (docs/design/monty.md, Model choice and benchmark plan)"
 version.workspace = true
 edition.workspace = true
@@ -11,5 +11,5 @@ name = "monty-bench"
 path = "src/main.rs"
 
 [dependencies]
-commonty-monty-score = { path = ".." }
+commonty-decision-eval = { path = ".." }
 serde_json = "1"

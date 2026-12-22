@@ -22,8 +22,8 @@ let
   };
   members =
     (rust.workspace {
-      commonty-monty-score = src;
-      commonty-monty-bench = lib.fileset.toSource {
+      commonty-decision-eval = src;
+      commonty-decision-bench = lib.fileset.toSource {
         root = ./bench;
         fileset = lib.fileset.unions [
           ./bench/Cargo.toml
@@ -36,12 +36,12 @@ if runTests then
   pkgs.linkFarm "commonty-monty-eval-tests" [
     {
       name = "score";
-      path = (rust.tested members.commonty-monty-score).test;
+      path = (rust.tested members.commonty-decision-eval).test;
     }
     {
       name = "bench";
-      path = (rust.tested members.commonty-monty-bench).test;
+      path = (rust.tested members.commonty-decision-bench).test;
     }
   ]
 else
-  members.commonty-monty-score.build
+  members.commonty-decision-eval.build

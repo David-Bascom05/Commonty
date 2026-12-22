@@ -7,22 +7,21 @@
 #   changes.py <base-rev|""> <head-rev>
 # With CHANGES_TREE=true (the merge queue's runs) the change is what differs
 # between the two trees: a queue commit is built on an earlier one, not on main.
-# A pull request in the merge queue (its `queue` label, read from the API when
-# the run starts) says queued=true: its own run leaves Windows, the Macs and
-# the bundles to the queue's run of it (docs/design/ci.md, Merge queue).
-import json
+# The queue's run is the only run a pull request gets (docs/design/ci.md,
+# Merge queue): nothing here assumes a run of the pull request's own.
 import os
 import re
 import subprocess
 import sys
 import tomllib
-import urllib.request
+
+import units
 
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
 
 # what every job reads besides its own files
-SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh",
-          ".github/actions/cargo-cache", ".github/tests/test_cache.py"]
+SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/units.py", ".github/tests/test_units.py",
+          ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
@@ -104,6 +103,11 @@ JOBS = {
 
 # Notes, never read by the app's builds or tests: no app job for them
 DOCS = ["*.md"]
+# The VM tests (vm.yml) read the whole flake: every file but the notes, the
+# Lean proofs and the other workflows' own files; vm.yml and what every job
+# reads are theirs too
+VM_UNREAD = DOCS + ["docs", "proofs", ".github"]
+VM_READ = SHARED + [".github/workflows/vm.yml", ".github/tests/test_workflows.py"]
 APP_JOBS = ("app", "android", "packaging")
 
 # Windows and the Macs ("platforms") run the app's cargo tests only; the walk
@@ -263,31 +267,6 @@ def main_push(env):
     return env.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch") and env.get("GITHUB_REF") == "refs/heads/main"
 
 
-QUEUE_LABEL = "queue"
-
-
-def queued(env, labels_of):
-    """A pull request's own run while the queue holds it: the label as the
-    API has it now (the event's payload has the labels of when it fired)"""
-    if env.get("GITHUB_EVENT_NAME") != "pull_request" or not env.get("PR_NUMBER"):
-        return False
-    return QUEUE_LABEL in labels_of(env["PR_NUMBER"])
-
-
-def api_labels(number):
-    """The pull request's labels from GitHub's API; on any failure none, so
-    the run tests everything"""
-    url = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{os.environ['GITHUB_REPOSITORY']}/pulls/{number}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ.get('GH_TOKEN', '')}",
-                                               "Accept": "application/vnd.github+json"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return [label["name"] for label in json.load(r).get("labels", [])]
-    except (OSError, ValueError, KeyError) as e:
-        print(f"labels of #{number} not read ({e}): everything runs", file=sys.stderr)
-        return []
-
-
 def plan(files, reasons_of):
     """name -> bool for every output; files None runs everything"""
     out = {}
@@ -298,6 +277,7 @@ def plan(files, reasons_of):
             read = [f for f in files if job not in APP_JOBS or not needs([f], DOCS)]
             out[job] = needs(read, prefixes)
     out["platforms"] = files is None or (out["app"] and bool(reasons_of(files)))
+    out["vm"] = files is None or any(needs([f], VM_READ) or not needs([f], VM_UNREAD) for f in files)
     return out
 
 
@@ -318,8 +298,27 @@ def main():
         return reasons
 
     out = plan(files, reasons_of)
-    out["queued"] = queued(os.environ, api_labels)
+    # the units the change touches, and their dependents where it changed
+    # their promises (units.py); a crate's own change now runs app.yml for
+    # that crate's tests alone
+    names, deps = units.graph()
+    u = units.plan(files, names, deps)
+    out["app"] = out["app"] or bool(u["units"]) or u["walk"]
     lines = [f"{k}={'true' if v else 'false'}" for k, v in out.items()]
+    # what Windows and the Macs test: the app's crates and the loopback servers
+    app_crates = sorted(names[d] for d in deps if d.startswith("app/") or d == "core/loopback")
+    lines += [
+        "units=" + " ".join(u["units"]),
+        "app_units=" + " ".join(n for n in u["units"] if n in app_crates),
+        # empty when the whole walk runs
+        "sections=" + ("" if u["all"] or u.get("every_section") else ",".join(u["sections"])),
+        f"walk={'true' if u['walk'] else 'false'}",
+        # a run that tested less than everything proves nothing for the merge
+        f"full={'true' if u['all'] or set(u['units']) == set(names.values()) else 'false'}",
+        f"full_walk={'true' if u['all'] or u.get('every_section') else 'false'}",
+    ]
+    for k in ("touched", "promised"):
+        print(f"{k}: {' '.join(u[k]) or '-'}", file=sys.stderr)
     print(f"{len(files) if files is not None else 'all'} files changed", file=sys.stderr)
     for f, why in reasons[:20]:
         print(f"platforms: {f}: {why}", file=sys.stderr)
