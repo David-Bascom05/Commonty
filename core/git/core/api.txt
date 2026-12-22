@@ -1,0 +1,477 @@
+# commonty-git-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod collab
+crate: pub mod glob
+crate: pub mod lfs
+crate: pub mod name
+crate: pub mod protect
+crate: pub mod rules
+crate: pub mod stack
+crate: pub mod tips
+crate: pub mod visibility
+crate: pub mod wire
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Issue = 0
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Pull = 1
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Method
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Method :: Merge = 1
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Method :: Rebase = 3
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Method :: Squash = 2
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Approve = 1
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Changes = 2
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Verdict :: Comment = 0
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Assignee = 8
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: AutoMerge = 16
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Base = 5
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Block = 35
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Body = 1
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Dismissed = 15
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Draft = 3
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Edit = 11
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Hidden = 12
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Label = 7
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: LabelDef = 32
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Locked = 4
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Milestone = 6
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: MilestoneDef = 33
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Pinned = 10
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Posting = 34
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Reaction = 14
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Resolved = 13
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Reviewer = 9
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Ruleset = 36
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: State = 2
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Field :: Title = 0
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Comment = 2
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Manage = 4
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: None = 0
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Owner = 5
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Read = 1
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Rung :: Write = 3
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)] pub struct Ref
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)] pub struct Ref :: pub batch: [u8; 16]
+crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)] pub struct Ref :: pub index: u16
+crate::collab: #[derive(Clone, Debug, Default)] pub struct Access
+crate::collab: #[derive(Clone, Debug, Default)] pub struct Access :: pub history: Vec<(Key, Rung, u64, u64)>
+crate::collab: #[derive(Clone, Debug, Default)] pub struct Access :: pub newest: u64
+crate::collab: #[derive(Clone, Debug, Default)] pub struct Access :: pub public: bool
+crate::collab: #[derive(Clone, Debug, Default)] pub struct Access :: pub rungs: Vec<(Key, Rung)>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub blocked: Vec<Key>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub disputed: Vec<u64>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub guests: bool
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub labels: Vec<Label>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub last_number: u64
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub milestones: Vec<Milestone>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub posting: u8
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub regs: Vec<(Reg, u64, Ref)>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub rulesets: Vec<(Vec<u8>, Vec<u8>)>
+crate::collab: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Fold :: pub threads: Vec<Thread>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Comment { thread: u64, text: Vec<u8> }
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Line { thread: u64, rev: u64, at: Option<Place>, reply: Option<Ref>, text: Vec<u8> }
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Merged { thread: u64, rev: u64, method: Method, commit: Vec<u8> }
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Open(Open)
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Review { thread: u64, rev: u64, verdict: Verdict, text: Vec<u8> }
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Revision { thread: u64, n: u64, head: Vec<u8>, base: Vec<u8>, patch: Vec<u8> }
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Body :: Set(Set)
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub at: Ref
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub author: Key
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub edited: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub hidden: u8
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub line: Option<(u64, Option<Place>, Option<Ref>)>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub reactions: Vec<(u8, Vec<Key>)>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub resolved: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub text: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Comment :: pub time: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head :: pub base: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head :: pub branch: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head :: pub draft: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Head :: pub fork: Option<(Key, Vec<u8>)>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Header
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Header :: pub author: Option<Key>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Header :: pub compressed: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Header :: pub device: [u8; 4]
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Header :: pub stamp: Option<(u64, [u8; 64])>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Header :: pub time: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Label
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Label :: pub color: [u8; 3]
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Label :: pub description: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Label :: pub name: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Merged
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Merged :: pub at: Ref
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Merged :: pub by: Key
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Merged :: pub commit: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Merged :: pub method: Method
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Merged :: pub rev: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Merged :: pub time: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Milestone
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Milestone :: pub description: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Milestone :: pub due: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Milestone :: pub open: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Milestone :: pub title: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub body: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub head: Option<Head>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub kind: Kind
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub number: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub salt: [u8; 16]
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub ticket: [u8; 64]
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Open :: pub title: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Place
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Place :: pub line: u32
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Place :: pub new_side: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Place :: pub path: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Place :: pub start: u32
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rec
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rec :: pub at: Ref
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rec :: pub author: Key
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rec :: pub body: Body
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rec :: pub stamp: Option<u64>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Rec :: pub time: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review :: pub at: Ref
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review :: pub author: Key
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review :: pub dismissed: Option<Vec<u8>>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review :: pub edited: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review :: pub rev: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review :: pub text: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review :: pub time: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Review :: pub verdict: Verdict
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Revision
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Revision :: pub at: Ref
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Revision :: pub author: Key
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Revision :: pub base: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Revision :: pub head: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Revision :: pub n: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Revision :: pub patch: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Revision :: pub time: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Set
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Set :: pub field: Field
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Set :: pub key: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Set :: pub seq: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Set :: pub thread: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Set :: pub value: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub assignees: Vec<Key>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub author: Key
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub auto_merge: u8
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub base: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub body: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub comments: Vec<Comment>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub draft: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub edited: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub head: Option<Head>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub hidden: u8
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub kind: Kind
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub labels: Vec<Vec<u8>>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub locked: u8
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub merged: Option<Merged>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub milestone: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub number: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub opened: Ref
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub pinned: bool
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub reviewers: Vec<Key>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub reviews: Vec<Review>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub revisions: Vec<Revision>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub state: u8
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub state_by: Option<Key>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub time: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub title: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Thread :: pub updated: u64
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Reg
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Reg :: pub field: u8
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Reg :: pub key: Vec<u8>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Reg :: pub scope: Option<Key>
+crate::collab: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Reg :: pub thread: u64
+crate::collab: impl Access
+crate::collab: impl Access :: pub fn posts(&self, k: &Key) -> bool
+crate::collab: impl Access :: pub fn posts_as(&self, r: Rung) -> bool
+crate::collab: impl Access :: pub fn rung(&self, k: &Key) -> Rung
+crate::collab: impl Access :: pub fn rung_at(&self, k: &Key, at: u64) -> Rung
+crate::collab: impl Body
+crate::collab: impl Body :: pub fn read(i: &mut In) -> Option<Body>
+crate::collab: impl Body :: pub fn shape_ok(&self) -> bool
+crate::collab: impl Body :: pub fn thread(&self) -> u64
+crate::collab: impl Body :: pub fn write(&self, o: &mut Out)
+crate::collab: impl Field
+crate::collab: impl Field :: pub fn from(b: u8) -> Option<Field>
+crate::collab: impl Field :: pub fn per_author(self) -> bool
+crate::collab: impl Field :: pub fn repo_wide(self) -> bool
+crate::collab: impl Method
+crate::collab: impl Method :: pub fn from(b: u64) -> Option<Method>
+crate::collab: impl Ref
+crate::collab: impl Ref :: pub fn read(i: &mut In) -> Option<Ref>
+crate::collab: impl Ref :: pub fn write(&self, o: &mut Out)
+crate::collab: pub const BATCH_CONTEXT: &[u8]
+crate::collab: pub const MOST_NAME: usize
+crate::collab: pub const MOST_OID: usize
+crate::collab: pub const MOST_PATH: usize
+crate::collab: pub const MOST_PAYLOAD: usize
+crate::collab: pub const MOST_RECORDS: usize
+crate::collab: pub const MOST_TEXT: usize
+crate::collab: pub const MOST_TITLE: usize
+crate::collab: pub const MOST_WRITES: usize
+crate::collab: pub const NUMBER_CONTEXT: &[u8]
+crate::collab: pub const SIG: usize
+crate::collab: pub const STAMP_CONTEXT: &[u8]
+crate::collab: pub const VERSION: u8
+crate::collab: pub fn decode_records(bytes: &[u8]) -> Option<Vec<Body>>
+crate::collab: pub fn encode_records(records: &[Body]) -> Vec<u8>
+crate::collab: pub fn fold(acc: &Access, records: &[Rec]) -> Fold
+crate::collab: pub fn key_of(r: &Ref) -> Vec<u8>
+crate::collab: pub fn milestone(v: &[u8]) -> Option<(bool, u64, Vec<u8>)>
+crate::collab: pub fn next_seq(f: &Fold, reg: &Reg) -> Option<u64>
+crate::collab: pub fn number_message(rid: &[u8; 16], number: u64, subject_hash: &[u8; 32]) -> Vec<u8>
+crate::collab: pub fn ref_key(k: &[u8]) -> Option<Ref>
+crate::collab: pub fn reg_of(r: &Rec, s: &Set) -> Reg
+crate::collab: pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize>
+crate::collab: pub fn signed_message(rid: &[u8; 16], author: &Key, signed: &[u8]) -> Vec<u8>
+crate::collab: pub fn split_batch(bytes: &[u8]) -> Option<(Header, &[u8], [u8; 64])>
+crate::collab: pub fn stamp_message(record: &Key, index: u64, subject_hash: &[u8; 32]) -> Vec<u8>
+crate::collab: pub fn stamp_subject(rid: &[u8; 16], author: &Key, h: &Header, stored: &[u8]) -> Vec<u8>
+crate::collab: pub fn ticket_subject(author: &Key, op: &Open) -> Vec<u8>
+crate::collab: pub fn write_header(h: &Header, o: &mut Out)
+crate::collab: pub type Key = [u8; 32]
+crate::glob: pub fn fold(name: &[u8]) -> Vec<u8>
+crate::glob: pub fn matches(pat: &[u8], s: &[u8]) -> bool
+crate::lfs: pub const MOST_OBJECT: u64
+crate::lfs: pub const MOST_POINTER: usize
+crate::lfs: pub fn oid_ok(s: &[u8]) -> bool
+crate::lfs: pub fn pointer(s: &[u8]) -> Option<(usize, u64)>
+crate::name: pub const MOST_REF: usize
+crate::name: pub const MOST_REPO: usize
+crate::name: pub const MOST_TOPIC: usize
+crate::name: pub fn branch_ok(s: &[u8]) -> bool
+crate::name: pub fn is_branch(s: &[u8]) -> bool
+crate::name: pub fn key(s: &[u8]) -> Vec<u8>
+crate::name: pub fn ref_ok(s: &[u8]) -> bool
+crate::name: pub fn repo_key(s: &str) -> String
+crate::name: pub fn repo_ok(s: &[u8]) -> bool
+crate::name: pub fn same_repo(a: &str, b: &str) -> bool
+crate::name: pub fn topic_ok(s: &[u8]) -> bool
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Enforcement
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Enforcement :: Active = 1
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Enforcement :: Disabled = 0
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Enforcement :: Evaluate = 2
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Op
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Op :: Contains = 2
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Op :: EndsWith = 1
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Op :: Glob = 3
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Op :: StartsWith = 0
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Target
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Target :: Branch = 0
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Target :: Tag = 1
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Who
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Who :: Person(Key)
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Who :: Rung(Rung)
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Bypass
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Bypass :: pub pulls_only: bool
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Bypass :: pub rule: Option<u8>
+crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Bypass :: pub who: Who
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Commit
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Commit :: pub author_email: Vec<u8>
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Commit :: pub committer_email: Vec<u8>
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Commit :: pub id: Vec<u8>
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Commit :: pub merge: bool
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Commit :: pub message: Vec<u8>
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Commit :: pub signed: bool
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct File
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct File :: pub owners: Vec<Key>
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct File :: pub path: Vec<u8>
+crate::protect: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct File :: pub size: u64
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: AuthorEmail(Pattern)
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Checks { names: Vec<Vec<u8>>, strict: bool, elsewhere: bool}
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: CommitterEmail(Pattern)
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Creation
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Deletion
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Deployments { envs: Vec<Vec<u8>> }
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Extension { exts: Vec<Vec<u8>> }
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: FilePath { paths: Vec<Vec<u8>> }
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: FileSize { most: u64 }
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Folder { path: Vec<u8>, approvals: u8, code_owners: bool, writers: Vec<Key> }
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: LinearHistory
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: MergeQueue
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Message(Pattern)
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: NonFastForward
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: PathLength { most: u32 }
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: PullRequest { approvals: u8, dismiss_stale: bool, code_owners: bool, last_push: bool, resolved: bool, methods: u8}
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: RefName(Pattern)
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Signatures
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Update
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Rule :: Workflows { paths: Vec<Vec<u8>> }
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Approval
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Approval :: pub current: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Approval :: pub rung: Rung
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Approval :: pub who: Key
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Broken
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Broken :: pub bypassed: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Broken :: pub evaluated: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Broken :: pub rule: u8
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Broken :: pub ruleset: Vec<u8>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Broken :: pub why: String
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct CheckRun
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct CheckRun :: pub authors_machine: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct CheckRun :: pub name: Vec<u8>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct CheckRun :: pub passed: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct CheckRun :: pub workflow: Vec<u8>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pattern
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pattern :: pub negate: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pattern :: pub op: Op
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pattern :: pub text: Vec<u8>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub approvals: Vec<Approval>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub author: Key
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub changes_requested: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub checks: Vec<CheckRun>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub deployed: Vec<Vec<u8>>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub last_pusher: Key
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub method: Method
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub stacked: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub unresolved: u32
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pull :: pub up_to_date: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub actor: Key
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub commits: Vec<Commit>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub created: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub default_branch: Vec<u8>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub deleted: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub files: Vec<File>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub forced: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub pull: Option<Pull>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub queued: bool
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub refname: Vec<u8>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Push :: pub rung: Rung
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Ruleset
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Ruleset :: pub bypass: Vec<Bypass>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Ruleset :: pub enforcement: Enforcement
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Ruleset :: pub exclude: Vec<Vec<u8>>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Ruleset :: pub include: Vec<Vec<u8>>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Ruleset :: pub rules: Vec<Rule>
+crate::protect: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Ruleset :: pub target: Target
+crate::protect: impl Pattern
+crate::protect: impl Pattern :: pub fn ok(&self, s: &[u8]) -> bool
+crate::protect: impl Rule
+crate::protect: impl Rule :: pub fn kind(&self) -> u8
+crate::protect: impl Ruleset
+crate::protect: impl Ruleset :: pub fn covers(&self, refname: &[u8], default_branch: &[u8]) -> bool
+crate::protect: impl Ruleset :: pub fn decode(bytes: &[u8]) -> Option<Ruleset>
+crate::protect: impl Ruleset :: pub fn encode(&self) -> Vec<u8>
+crate::protect: pub const R_AUTHOR_EMAIL: u8
+crate::protect: pub const R_CHECKS: u8
+crate::protect: pub const R_COMMITTER_EMAIL: u8
+crate::protect: pub const R_CREATION: u8
+crate::protect: pub const R_DELETION: u8
+crate::protect: pub const R_DEPLOYMENTS: u8
+crate::protect: pub const R_EXTENSION: u8
+crate::protect: pub const R_FILE_PATH: u8
+crate::protect: pub const R_FILE_SIZE: u8
+crate::protect: pub const R_FOLDER: u8
+crate::protect: pub const R_LINEAR: u8
+crate::protect: pub const R_MESSAGE: u8
+crate::protect: pub const R_NON_FAST_FORWARD: u8
+crate::protect: pub const R_PATH_LENGTH: u8
+crate::protect: pub const R_PULL: u8
+crate::protect: pub const R_QUEUE: u8
+crate::protect: pub const R_REF_NAME: u8
+crate::protect: pub const R_SIGNATURES: u8
+crate::protect: pub const R_UPDATE: u8
+crate::protect: pub const R_WORKFLOWS: u8
+crate::protect: pub fn allowed(broken: &[Broken]) -> bool
+crate::protect: pub fn bypassed(broken: &[Broken]) -> Vec<(Vec<u8>, u8)>
+crate::protect: pub fn check(rulesets: &[(Vec<u8>, Ruleset)], p: &Push) -> Vec<Broken>
+crate::protect: pub fn may_bypass(rs: &Ruleset, rule: u8, actor: &Key, rung: Rung, via_pull: bool) -> bool
+crate::protect: pub fn refusal(refname: &[u8], broken: &[Broken]) -> String
+crate::protect: pub fn rule_name(kind: u8) -> &'static str
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Need
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Need :: Manage
+crate::rules: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Need :: Write
+crate::rules: #[derive(Clone, Debug, Default)] pub struct Rules
+crate::rules: #[derive(Clone, Debug, Default)] pub struct Rules :: pub protected: Vec<Vec<u8>>
+crate::rules: pub fn paths_allowed(_rules: &Rules, _paths: &[Vec<u8>]) -> bool
+crate::rules: pub fn ref_need(rules: &Rules, refname: &[u8]) -> Need
+crate::stack: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pr
+crate::stack: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pr :: pub base: Vec<u8>
+crate::stack: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pr :: pub head: Option<Vec<u8>>
+crate::stack: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pr :: pub head_ok: bool
+crate::stack: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pr :: pub number: u64
+crate::stack: pub fn approval_holds(approved_patch: &[u8], now_patch: &[u8], dismiss_stale: bool) -> bool
+crate::stack: pub fn below(prs: &[Pr], pr: &Pr) -> Option<u64>
+crate::stack: pub fn head_ok(head: &[u8], base: &[u8], default_branch: &[u8], exists: bool, protected: bool, author_may_write_tip: bool) -> bool
+crate::stack: pub fn retarget(prs: &[Pr], merged: u64) -> Vec<(u64, Vec<u8>)>
+crate::stack: pub fn stack(prs: &[Pr], n: u64) -> Vec<u64>
+crate::stack: pub fn stacked(prs: &[Pr], pr: &Pr) -> bool
+crate::stack: pub fn to_rebase(prs: &[Pr], changed: u64) -> Vec<u64>
+crate::tips: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Mark
+crate::tips: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Mark :: pub id: Id
+crate::tips: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Mark :: pub seq: u64
+crate::tips: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Tip
+crate::tips: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Tip :: pub id: Id
+crate::tips: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Tip :: pub live: bool
+crate::tips: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Tip :: pub prev: Option<Id>
+crate::tips: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Tip :: pub seq: u64
+crate::tips: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Tip :: pub settles: Vec<Id>
+crate::tips: pub fn after(seq: u64, id: &Id, seq2: u64, id2: &Id) -> bool
+crate::tips: pub fn conflicts(tips: &[Tip]) -> Vec<usize>
+crate::tips: pub fn id_less(a: &Id, b: &Id) -> bool
+crate::tips: pub fn mark(t: &Tip) -> Mark
+crate::tips: pub fn next_seq(tips: &[Tip]) -> Option<u64>
+crate::tips: pub fn not_behind(seen: &Mark, now: &Mark) -> bool
+crate::tips: pub fn superseded(tips: &[Tip], i: usize) -> bool
+crate::tips: pub fn winner(tips: &[Tip]) -> Option<usize>
+crate::tips: pub type Id = [u8; 32]
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Behind
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotCurrent
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Older
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Private
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Unordered
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub index: u64
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub meta: Hash
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub prev: Hash
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub public: bool
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub seq: u64
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub id: Hash
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub public: bool
+crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub seq: u64
+crate::visibility: pub const MIGRATED_CONTEXT: &[u8]
+crate::visibility: pub const ORDER_CONTEXT: &[u8]
+crate::visibility: pub const PLACE_CONTEXT: &[u8]
+crate::visibility: pub const READ_CONTEXT: &[u8]
+crate::visibility: pub const VIEW_CONTEXT: &[u8]
+crate::visibility: pub fn may_publish(head: Option<&Head>, newest: Option<&Newest>, seen: u64, whole: bool) -> Result<(), Refused>
+crate::visibility: pub fn migrated_bytes(fleet: &Hash, account: &Hash, time: u64) -> Vec<u8>
+crate::visibility: pub fn next(head: Option<&Head>, seq: u64, meta: &Hash, public: bool, prev: &Hash) -> Result<Head, Refused>
+crate::visibility: pub fn order_bytes(fleet: &Hash, account: &Hash, repo: &Hash, seq: u64, meta: &Hash, public: bool, time: u64) -> Vec<u8>
+crate::visibility: pub fn order_first(migrated: bool, whole: bool) -> bool
+crate::visibility: pub fn place_bytes(fleet: &Hash, account: &Hash, repo: &Hash, h: &Head) -> Vec<u8>
+crate::visibility: pub fn read_bytes(fleet: &Hash, account: &Hash, repo: &Hash, nonce: &Hash, time: u64) -> Vec<u8>
+crate::visibility: pub fn view_bytes(fleet: &Hash, account: &Hash, repo: &Hash, head: Option<&Head>, migrated: bool, nonce: &Hash, at: u64) -> Vec<u8>
+crate::visibility: pub type Hash = [u8; 32]
+crate::wire: #[derive(Default, Clone, Debug, PartialEq, Eq)] pub struct Out
+crate::wire: #[derive(Default, Clone, Debug, PartialEq, Eq)] pub struct Out :: pub buf: Vec<u8>
+crate::wire: impl Out
+crate::wire: impl Out :: pub fn bytes(&mut self, v: &[u8])
+crate::wire: impl Out :: pub fn raw(&mut self, v: &[u8])
+crate::wire: impl Out :: pub fn u8(&mut self, v: u8)
+crate::wire: impl Out :: pub fn var(&mut self, mut v: u64)
+crate::wire: impl<'a> In<'a>
+crate::wire: impl<'a> In<'a> :: pub fn arr<const N: usize>(&mut self) -> Option<[u8; N]>
+crate::wire: impl<'a> In<'a> :: pub fn bytes(&mut self, most: usize) -> Option<&'a[u8]>
+crate::wire: impl<'a> In<'a> :: pub fn done(&self) -> bool
+crate::wire: impl<'a> In<'a> :: pub fn left(&self) -> usize
+crate::wire: impl<'a> In<'a> :: pub fn new(buf: &'a[u8]) -> In<'a>
+crate::wire: impl<'a> In<'a> :: pub fn raw(&mut self, n: usize) -> Option<&'a[u8]>
+crate::wire: impl<'a> In<'a> :: pub fn small(&mut self, most: u64) -> Option<u64>
+crate::wire: impl<'a> In<'a> :: pub fn u8(&mut self) -> Option<u8>
+crate::wire: impl<'a> In<'a> :: pub fn var(&mut self) -> Option<u64>
+crate::wire: pub fn line_ok(s: &[u8]) -> bool
+crate::wire: pub fn text_ok(s: &[u8]) -> bool
+crate::wire: pub struct In<'a>
