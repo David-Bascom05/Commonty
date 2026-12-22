@@ -18,6 +18,7 @@ members = [
     "core/transport/testing",
     "core/feed",
     "core/monty/docs",
+    "core/monty/api",
     "core/network",
     "core/network/testing",
     "core/accounts/core",
